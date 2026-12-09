@@ -262,7 +262,7 @@ warm_class_of_object_builds_no_atoms() ->
         {Cold, ColdCalls} = calls_during(Patterns, fun() ->
             beamtalk_primitive:class_of_object_by_name(?CLASS)
         end),
-        ?assertMatch({beamtalk_object, _, _, Pid}, Cold),
+        ?assertMatch({?BT_CLASS_OBJECT_TAG, 'PkgHotValue', Pid}, Cold),
         ?assertNotEqual([], [C || C = {beamtalk_class_registry, _, _} <- ColdCalls]),
         {Warm, WarmCalls} = calls_during(Patterns, fun() ->
             [beamtalk_primitive:class_of_object_by_name(?CLASS) || _ <- lists:seq(1, 10)]

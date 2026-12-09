@@ -11,7 +11,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
-use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
@@ -625,7 +625,7 @@ impl CoreErlangGenerator {
             let cf_tuple = self.fresh_temp_var("CfTuple");
             let cf_state = self.fresh_temp_var("CfSt");
             let thread_scope = self.thread_ahead(value, stmts, frame)?;
-            let value_code = self.expression_doc(value)?;
+            let value_code = self.lower_expression(value).map(Lowered::into_doc)?;
             self.finish_precompiled_scope(thread_scope)?;
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(

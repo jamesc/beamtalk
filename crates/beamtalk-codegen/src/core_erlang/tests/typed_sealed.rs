@@ -639,8 +639,8 @@ fn builtin_typed_keyword_send_binds_args_once() {
 #[test]
 fn builtin_special_selectors_stay_dynamic() {
     // BT-4390: every selector the fixture lists as special for a row (the
-    // `Pid` future protocol through `beamtalk_future`, the `String`
-    // byte-level selectors `module_for_value/2` sends to `bt@stdlib@binary`)
+    // `String` byte-level selectors `module_for_value/2` sends to
+    // `bt@stdlib@binary`)
     // stays a dynamic send, read from the routing table rather than a copy.
     let routed = crate::core_erlang::routing::rows()
         .iter()
@@ -667,11 +667,8 @@ fn builtin_special_selectors_stay_dynamic() {
                 &code,
                 &[format!("call '{module}':'dispatch'('{special}'").as_str()],
             );
-            // Unary `await`/`awaitForever` are claimed earlier, by the await
-            // intrinsics, which call `beamtalk_future` directly.
             assert!(
-                code.contains("beamtalk_message_dispatch':'send'(")
-                    || code.contains("call 'beamtalk_future':"),
+                code.contains("beamtalk_message_dispatch':'send'("),
                 "{}>>{special} should be a dynamic send. Got:\n{code}",
                 row.class
             );
@@ -875,8 +872,8 @@ fn erlang_module_typed_param_stays_dynamic() {
 
 #[test]
 fn class_object_typed_param_stays_dynamic() {
-    // `Class`/`Metaclass` instances are `#beamtalk_object{}` records, not
-    // maps: the tag guard could never match.
+    // `Class`/`Metaclass` instances are `{'$beamtalk_class' | '$beamtalk_metaclass', Name, Pid}`
+    // tuples (ADR 0158 D2), not maps: the tag guard could never match.
     let code = codegen(concat!(
         "Object subclass: Caller\n",
         "  useIt: c :: Class -> Object =>\n",
@@ -1725,9 +1722,9 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         ],
     );
     assert_has(
-        "a live class should answer the class object with the pinned module.",
+        "a live class should answer the module-less class object (ADR 0158 D2).",
         &code,
-        &["{'beamtalk_object', 'SealedWidget class', 'bt@sealed_widget', _TClassPid"],
+        &["{'$beamtalk_class', 'SealedWidget', _TClassPid"],
     );
     // Miss arms: the inner tag mismatch, the non-map arm and a removed class
     // (`whereis` answers 'undefined') each fall back to the dynamic call.
@@ -1781,7 +1778,7 @@ fn open_value_typed_class_is_inlined() {
     assert_has(
         "open typed receiver should inline the class object too.",
         &code,
-        &["{'beamtalk_object', 'OpenWidget class', 'bt@open_widget', _TClassPid"],
+        &["{'$beamtalk_class', 'OpenWidget', _TClassPid"],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -1801,7 +1798,7 @@ fn typed_class_inside_an_actor_is_verifier_clean() {
     assert_has(
         "actor-side typed receiver should inline the class object.",
         &code,
-        &["{'beamtalk_object', 'SealedWidget class', 'bt@sealed_widget', _TClassPid"],
+        &["{'$beamtalk_class', 'SealedWidget', _TClassPid"],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -1859,7 +1856,7 @@ fn module_less_ambient_class_of_stays_plain() {
     assert_has(
         "module-ful ambient receiver should inline the class object.",
         &code,
-        &["{'beamtalk_object', 'AmbientWidget class', 'bt@ambient_widget', _TClassPid"],
+        &["{'$beamtalk_class', 'AmbientWidget', _TClassPid"],
     );
 }
 
@@ -1885,9 +1882,9 @@ fn shadowed_class_of_stays_plain() {
 }
 
 #[test]
-fn packaged_ambient_class_of_pins_the_qualified_module() {
-    // The module pin is `typed_tagged_target`'s, so it follows the same
-    // resolution as the direct `dispatch/3` call.
+fn packaged_ambient_class_of_inlines_the_module_less_class_object() {
+    // ADR 0158 D2: the class object carries no module, so a packaged
+    // receiver's qualified module no longer appears in it.
     let code = codegen_with_ambient(
         concat!(
             "Object subclass: Caller\n",
@@ -1897,9 +1894,9 @@ fn packaged_ambient_class_of_pins_the_qualified_module() {
         ambient_sealed_object(false, Some("live")),
     );
     assert_has(
-        "packaged ambient receiver should pin the qualified module",
+        "packaged ambient receiver should inline the class object",
         &code,
-        &["{'beamtalk_object', 'AmbientWidget class', 'bt@live@ambient_widget', _TClassPid"],
+        &["{'$beamtalk_class', 'AmbientWidget', _TClassPid"],
     );
 }
 

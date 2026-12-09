@@ -54,7 +54,9 @@ direct_call_ok_test_() ->
                 Tag = tag('Bt5158Stateful'),
                 ?assert(beamtalk_class_shadow_flags:shadow_free(Tag, 'Bt5158Stateful')),
                 ?assert(
-                    beamtalk_class_dispatch:class_self_direct_ok(Tag, Tag, 'Bt5158Stateful', foo)
+                    beamtalk_class_dispatch:class_self_direct_ok(
+                        'Bt5158Stateful', Tag, 'Bt5158Stateful', foo
+                    )
                 )
             after
                 beamtalk_test_proc:stop(Stateful),
@@ -110,8 +112,8 @@ direct_call_ok_test_() ->
         {"trigger: class-side removeSelector: erases the derived flag", fun() ->
             Name = 'Bt4299RemoveSelector',
             Pid = beamtalk_test_class:start(Name, class_info(#{})),
-            MetaObj = #beamtalk_object{class = 'Metaclass', class_mod = ?HELPER, pid = Pid},
-            InstObj = #beamtalk_object{class = tag(Name), class_mod = ?HELPER, pid = Pid},
+            MetaObj = beamtalk_class_object:new_meta(Name, Pid),
+            InstObj = beamtalk_class_object:new(Name, Pid),
             try
                 install(Name),
                 %% Instance side does not touch the class-side flag.

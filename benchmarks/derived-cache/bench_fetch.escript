@@ -24,10 +24,16 @@ main(Args) ->
     end,
     [code:add_path(P) || P <- filelib:wildcard(filename:join(Root1, "runtime/_build/*/lib/*/ebin"))],
     Src = "runtime/apps/beamtalk_runtime/src/beamtalk_class_derived_cache.erl",
-    Variants = [
-        {ets, load(ets, file(Root1, Src))},
-        {map, load(map, git_show(Root1, "7f38838", Src))}
-    ],
+    %% The `map` variant needs git rev 7f38838, which a shallow clone lacks:
+    %% skip it there instead of failing, so `ets` (the current module) still runs.
+    MapRev = "7f38838",
+    Variants = [{ets, load(ets, file(Root1, Src))}] ++
+        case rev_available(Root1, MapRev) of
+            true -> [{map, load(map, git_show(Root1, MapRev, Src))}];
+            false ->
+                io:format("variant map skipped: git rev ~s is not in this clone~n", [MapRev]),
+                []
+        end,
     io:format("iterations per cell: ~p; ns per fetch/3 hit (allocation cost subtracted) (best of 5)~n", [Iters]),
     io:format("~-10s ~10s ~10s ~10s ~10s~n", ["variant", "1 key", "50 keys", "500 keys", "4000 keys"]),
     [begin
@@ -35,6 +41,9 @@ main(Args) ->
          io:format("~-10s ~10.1f ~10.1f ~10.1f ~10.1f~n", [atom_to_list(Name) | Cells])
      end || {Name, Mod} <- Variants],
     ok.
+
+rev_available(Root, Rev) ->
+    os:cmd("cd " ++ Root ++ " && git cat-file -e " ++ Rev ++ "^{commit} 2>&1 && echo yes") =:= "yes\n".
 
 git_show(Root, Rev, Path) ->
     Out = os:cmd("cd " ++ Root ++ " && git show " ++ Rev ++ ":" ++ Path),

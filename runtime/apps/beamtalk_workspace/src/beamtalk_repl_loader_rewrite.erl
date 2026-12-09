@@ -630,15 +630,16 @@ install_rewrite_group(Group, Compiled, Rest, DefinitionSite, InstalledRev) ->
     %% `partial_install_failure` coverage can intercept it via
     %% `meck:new(beamtalk_repl_loader_reload, [passthrough])` — see that test module's
     %% own moduledoc for why.
-    case beamtalk_repl_loader_reload:install_reload_result(Compiled, LoadPath) of
-        {ok, ClassNames} ->
-            NewSourceStr = unicode:characters_to_list(NewSource),
-            lists:foreach(
-                fun(#{name := Name}) ->
-                    beamtalk_repl_loader_support:store_class_source(Name, NewSourceStr)
-                end,
-                ClassNames
-            ),
+    %% The new source is stored as part of the journaled install
+    %% (ADR 0157 A1b), so a job killed after the load still leaves the stored
+    %% source agreeing with the live class.
+    NewSourceStr = unicode:characters_to_list(NewSource),
+    case
+        beamtalk_repl_loader_reload:install_reload_result(
+            {with_source, NewSourceStr, Compiled}, LoadPath
+        )
+    of
+        {ok, _ClassNames} ->
             install_rewrite_groups(Rest, DefinitionSite, [Group | InstalledRev]);
         {error, Reason} ->
             InstalledClasses = [G#rewrite_class_group.class || G <- lists:reverse(InstalledRev)],

@@ -34,8 +34,6 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     user_classes/0,
     inherits_from/2,
     class_object_tag/1,
-    class_display_name/1,
-    is_class_name/1,
     drain_class_warnings_by_names/1,
     drain_pending_load_errors_by_names/1,
     clear_pending_load_errors_by_names/1,
@@ -180,14 +178,6 @@ inherits_from(ClassName, SuperName) ->
 -spec class_object_tag(atom()) -> atom().
 class_object_tag(ClassName) ->
     beamtalk_class_registry:class_object_tag(ClassName).
-
--spec class_display_name(atom()) -> binary().
-class_display_name(Tag) ->
-    beamtalk_class_registry:class_display_name(Tag).
-
--spec is_class_name(atom()) -> boolean().
-is_class_name(Name) ->
-    beamtalk_class_registry:is_class_name(Name).
 
 -spec drain_class_warnings_by_names([atom()]) -> [{atom(), atom(), atom()}].
 drain_class_warnings_by_names(Names) ->

@@ -6,10 +6,24 @@
 %%% **DDD Context:** Concurrency Context
 
 -moduledoc """
-Beamtalk Future/Promise Runtime
+Beamtalk Future/Promise Runtime (FFI-only library)
 
 Implements futures (promises) as lightweight BEAM processes.
-Beamtalk is async-first: message sends return futures by default.
+
+**This is an FFI-only library (BT-5909).** Ordinary Beamtalk code never
+produces a future: message sends are synchronous (ADR 0043), the compiler emits
+no `async_send` and no `await` intrinsic, and no dispatcher
+(`beamtalk_message_dispatch`, `beamtalk_primitive`) has a future clause or
+answers a Future protocol on a bare pid. xref shows no in-tree caller of
+`new/0`, `beamtalk_actor:async_send/4` or `async_send_known/5`.
+
+The only producers are Erlang code and Beamtalk code that reaches this module
+through FFI, for example `(Erlang beamtalk_future) new` in
+`examples/cluster/src/demo.bt`, the ADR 0126 probe that a remote async send
+raises `unsupported_operation`. A holder of a future drives it through this
+module's API (`resolve/2`, `await/1,2`, `when_resolved/2`, ...), not through
+message sends. The REPL still auto-awaits a `{beamtalk_future, _}` value it is
+handed (`beamtalk_repl_eval`).
 
 Each future is a BEAM process (~2KB) that can be in one of three states:
 - pending: waiting for a value
@@ -91,8 +105,7 @@ beamtalk_future:resolve(Future, 42).
 
 -doc """
 Opaque tagged tuple wrapping a future process.
-This is an internal runtime detail — Beamtalk code never sees futures
-directly. They are always resolved before reaching the language layer.
+Only FFI code holds one; no message send produces or accepts it (BT-5909).
 """.
 -type future() :: {beamtalk_future, pid()}.
 

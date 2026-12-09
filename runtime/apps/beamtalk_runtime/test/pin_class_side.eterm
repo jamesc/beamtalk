@@ -1,34 +1,36 @@
 {{[],[]},
  {[],[]},
- {[{put_reflection,['PinFactory',
-                    #{instance_variables => [seed],
+ {[{publish_update,['PinFactory',
+                    #{doc => none,
                       instance_methods => [make,pinned],
+                      selectors => [create],
+                      is_sealed => false,is_typed => false,shape_version => 1,
                       method_return_types =>
                           #{make => {generic,'List',['Integer']}},
-                      class_method_return_types =>
-                          #{create => 'PinFactory'}}]},
-   {put_flags,['PinFactory',
-               #{is_sealed => false,is_typed => false,is_internal => true,
-                 shape_version => 1}]},
-   {put_method_records,['PinFactory',instance,
-                        #{make =>
-                              #{info => #{arity => 0},
-                                signature => nil,doc => nil,source => <<>>},
-                          pinned =>
-                              #{info => #{arity => 0,block => '$fun'},
-                                signature => nil,doc => nil,
-                                source => <<"pinned => 1">>}}]},
-   {put_method_records,['PinFactory',class,
-                        #{create =>
-                              #{info => #{arity => 1},
-                                signature => <<"create: seed">>,doc => nil,
-                                source => <<>>}}]},
-   {put_class_doc,['PinFactory',none]}],
+                      is_internal => true,
+                      class_method_return_types => #{create => 'PinFactory'},
+                      instance_variables => [seed],
+                      method_records =>
+                          #{instance =>
+                                #{make =>
+                                      #{info => #{arity => 0},
+                                        signature => nil,doc => nil,
+                                        source => <<>>},
+                                  pinned =>
+                                      #{info => #{arity => 0,block => '$fun'},
+                                        signature => nil,doc => nil,
+                                        source => <<"pinned => 1">>}},
+                            class =>
+                                #{create =>
+                                      #{info => #{arity => 1},
+                                        signature => <<"create: seed">>,
+                                        doc => nil,source => <<>>}}},
+                      runtime_funs => #{}}]}],
   [{register_class,['PinFactory',
                     #{module => pin_factory,
                       fields => [seed],
                       class => 'PinFactory',superclass => nil,
-                      is_abstract => false,is_sealed => false,
+                      is_sealed => false,is_abstract => false,
                       method_info =>
                           #{make =>
                                 #{arity => 0,

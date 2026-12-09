@@ -50,6 +50,34 @@ async fn save_method_error() {
     assert_eq!(result.is_error, Some(true));
 }
 
+/// BT-5928 (ADR 0157): an edit whose install committed before the interrupt
+/// arrived is reported as landed, in the tool result the agent reads.
+#[tokio::test]
+async fn save_method_interrupted_after_commit_says_the_edit_landed() {
+    let notice = "Interrupted, but the edit had already been installed and stays in place";
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "status": ["done", "error"],
+        "error": notice,
+        "error_kind": "interrupted",
+        "edit_landed": true,
+    })))
+    .await;
+    let result = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "increment".to_string(),
+            body: "1".to_string(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(
+        call_text(&result).contains("already been installed"),
+        "the tool result carries the notice: {}",
+        call_text(&result)
+    );
+}
+
 #[tokio::test]
 async fn save_method_dispatches_the_save_method_op_with_structured_params() {
     // The body carries a quote, a brace and a backslash: it must reach the

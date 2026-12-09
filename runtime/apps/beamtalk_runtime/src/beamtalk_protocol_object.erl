@@ -37,7 +37,7 @@ Return the required method selectors for this protocol.
 Called when a protocol class object receives `requiredMethods` as a class
 method. Extracts the protocol name from ClassSelf and queries the registry.
 """.
--spec class_requiredMethods(#beamtalk_object{}) -> [atom()].
+-spec class_requiredMethods(beamtalk_class_object:class_object()) -> [atom()].
 class_requiredMethods(ClassSelf) ->
     ProtocolName = protocol_name_from_class_self(ClassSelf),
     beamtalk_protocol_registry:required_methods(ProtocolName).
@@ -49,7 +49,8 @@ Called when a protocol class object receives `conformingClasses` as a class
 method. Extracts the protocol name from ClassSelf and queries the registry.
 Returns `Behaviour` class objects (not raw name atoms).
 """.
--spec class_conformingClasses(#beamtalk_object{}) -> [#beamtalk_object{}].
+-spec class_conformingClasses(beamtalk_class_object:class_object()) ->
+    [beamtalk_class_object:class_object()].
 class_conformingClasses(ClassSelf) ->
     beamtalk_protocol_registry:conforming_class_objects(
         protocol_name_from_class_self(ClassSelf)
@@ -62,31 +63,11 @@ class_conformingClasses(ClassSelf) ->
 -doc """
 Extract the protocol name from a class self object.
 
-Class self objects use the tag format `'ProtocolName class'`
-(from `beamtalk_class_registry:class_object_tag/1`). This function
-validates and strips the ` class` suffix to recover the protocol name atom
-without creating new atoms.
+A class self object is `{'$beamtalk_class', ProtocolName, Pid}`
+(`beamtalk_class_object`), so the protocol name is its name slot.
 """.
--spec protocol_name_from_class_self(#beamtalk_object{}) -> atom().
-protocol_name_from_class_self(#beamtalk_object{class = ClassTag}) ->
-    TagBin = atom_to_binary(ClassTag, utf8),
-    Suffix = <<" class">>,
-    SuffixSize = byte_size(Suffix),
-    TagSize = byte_size(TagBin),
-    case TagSize >= SuffixSize of
-        true ->
-            ProtocolSize = TagSize - SuffixSize,
-            case TagBin of
-                <<ProtocolBin:ProtocolSize/binary, Suffix/binary>> ->
-                    try binary_to_existing_atom(ProtocolBin, utf8) of
-                        ProtocolName -> ProtocolName
-                    catch
-                        error:badarg ->
-                            erlang:error({unknown_protocol_class_tag, ClassTag})
-                    end;
-                _ ->
-                    erlang:error({invalid_protocol_class_tag, ClassTag})
-            end;
-        false ->
-            erlang:error({invalid_protocol_class_tag, ClassTag})
-    end.
+-spec protocol_name_from_class_self(term()) -> atom().
+protocol_name_from_class_self({?BT_CLASS_OBJECT_TAG, ProtocolName, _Pid}) ->
+    ProtocolName;
+protocol_name_from_class_self(Other) ->
+    erlang:error({invalid_protocol_class_self, Other}).

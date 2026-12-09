@@ -192,7 +192,7 @@ beamtalk_actor_classified_test() ->
         [Actor] = [N || N <- Nodes, maps:get(parent_pid, N) =:= SupPid],
         ?assertEqual(beamtalkActor, maps:get(kind, Actor)),
         BClass = maps:get(behaviourClass, Actor),
-        ?assert(beamtalk_class_registry:is_class_object(BClass))
+        ?assert(beamtalk_class_object:is_class(BClass))
     after
         gen_server:stop(SupPid),
         beamtalk_test_class:stop(ClassName)

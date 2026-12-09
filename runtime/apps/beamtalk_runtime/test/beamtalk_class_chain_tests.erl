@@ -91,12 +91,12 @@ test_dispatch_fallthrough() ->
     Result = beamtalk_object_class:class_send(CounterPid, yourself, []),
 
     %% Result is Self, the class object
-    ?assertMatch(#beamtalk_object{}, Result).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter', _}, Result).
 
 %% Test 2: The virtual metaclass tag is preserved.
 %%
-%% The self received by yourself must have class = 'Counter class'
-%% (the metaclass tag), not 'Counter'.
+%% The self received by yourself must still be the class object of 'Counter'
+%% ({'$beamtalk_class', 'Counter', Pid}), not a bare name.
 %% This confirms that class objects retain their identity through dispatch.
 test_metaclass_tag_preserved() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
@@ -104,11 +104,11 @@ test_metaclass_tag_preserved() ->
 
     Self = beamtalk_object_class:class_send(CounterPid, yourself, []),
 
-    %% Self must be a beamtalk_object with the metaclass tag 'Counter class'
-    ExpectedTag = beamtalk_class_registry:class_object_tag('Counter'),
-    ?assertEqual(ExpectedTag, Self#beamtalk_object.class),
+    %% Self must be the class object naming 'Counter'
+    ?assertEqual('Counter', beamtalk_class_object:name(Self)),
+    ?assert(beamtalk_class_object:is_class(Self)),
     %% The pid in Self must be the Counter class process pid
-    ?assertEqual(CounterPid, Self#beamtalk_object.pid).
+    ?assertEqual(CounterPid, beamtalk_class_object:pid(Self)).
 
 %% Test 3: Unknown messages still raise does_not_understand.
 %%

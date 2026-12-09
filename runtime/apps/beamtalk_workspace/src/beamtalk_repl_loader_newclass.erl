@@ -73,7 +73,7 @@ On success returns `{ok, [ClassObject]}` (the loaded class object(s), matching
 `{error, #beamtalk_error{}}` so the FFI boundary can raise it.
 """.
 -spec new_class(binary() | string(), binary() | string()) ->
-    {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class(Source, TargetPath) when is_binary(Source) ->
     new_class(binary_to_list(Source), TargetPath);
 new_class(Source, TargetPath) when is_binary(TargetPath) ->
@@ -132,7 +132,7 @@ on-disk file has drifted from the recorded `prev_source_ref` snapshot —
 see that function's doc.
 """.
 -spec revert_remove_class(binary() | string(), binary() | string()) ->
-    {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 revert_remove_class(Source, TargetPath) when is_binary(Source) ->
     revert_remove_class(binary_to_list(Source), TargetPath);
 revert_remove_class(Source, TargetPath) when is_binary(TargetPath) ->
@@ -147,12 +147,12 @@ revert_remove_class(_Source, _TargetPath) ->
 %% (c) name == basename and (d) not already loaded, then install (+ log unless
 %% `Mode` is `no_log` — see `new_class_install/8`).
 -spec new_class_compile(string(), string(), string()) ->
-    {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_compile(Source, TargetPath, AbsPath) ->
     new_class_compile(Source, TargetPath, AbsPath, log).
 
 -spec new_class_compile(string(), string(), string(), log | no_log) ->
-    {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(TargetPath),
     %% `compile_file/4`'s success-typing return here is a class binary or an
@@ -182,12 +182,12 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
 %% then install the already-compiled binary (+ log unless `Mode` is `no_log`).
 -spec new_class_validate_and_install(
     string(), string(), string(), binary(), [map()], atom(), log | no_log
-) -> {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode) ->
     %% BT-5724: the "not loaded yet" check, the install and the source write
     %% under the classes' edit locks, so two creates of one class (or a create
     %% racing a file load of it) run one after the other.
-    beamtalk_workspace_class_lock:with_classes(
+    beamtalk_workspace_install_job:with_classes(
         beamtalk_repl_loader_support:class_lock_keys(ClassNames),
         fun() ->
             new_class_validate_and_install_locked(
@@ -198,7 +198,7 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
 
 -spec new_class_validate_and_install_locked(
     string(), string(), string(), binary(), [map()], atom(), log | no_log
-) -> {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install_locked(
     Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
 ) ->
@@ -232,45 +232,68 @@ new_class_validate_and_install_locked(
 %% never deleted, so there is nothing new to log or flush.
 -spec new_class_install(
     string(), string(), string(), binary(), [map()], atom(), binary(), log | no_log
-) -> {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, DeclaredName, Mode) ->
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
-    case beamtalk_repl_loader_support:load_class_binary(ModuleName, AbsPath, Binary, ClassNames) of
-        {ok, NewlyNonLeafSuperclasses} ->
-            case
-                beamtalk_repl_loader_activate:activate_module(
-                    ModuleName, ClassNames, AbsPath, NewlyNonLeafSuperclasses
-                )
-            of
-                ok ->
-                    %% Record class source so subsequent `>>` / compile:source: patches
-                    %% against the new class resolve their span (mirrors the file-load path).
-                    lists:foreach(
-                        fun(#{name := Name}) ->
-                            beamtalk_repl_loader_support:store_class_source(Name, Source)
+    %% ADR 0157 A1b: the load, activation, source store and (in `log` mode) the
+    %% new-class ChangeLog entry are one journaled install. The class source is
+    %% recorded so subsequent `>>` / compile:source: patches against the new
+    %% class resolve their span (mirrors the file-load path).
+    Step0 = #{
+        module => ModuleName,
+        classes => ClassNames,
+        binary => Binary,
+        source_path => AbsPath,
+        sources => [
+            {beamtalk_repl_loader_support:normalize_class_source_key(Name), Source}
+         || #{name := Name} <- ClassNames
+        ]
+    },
+    Step =
+        case Mode of
+            log ->
+                Step0#{
+                    log => #{
+                        emit => fun() ->
+                            ?ENTRIES:emit_new_class_entry(
+                                DeclaredName, list_to_binary(Source), list_to_binary(AbsPath)
+                            )
                         end,
-                        ClassNames
+                        class => DeclaredName,
+                        kind => 'new-class'
+                    }
+                };
+            no_log ->
+                Step0
+        end,
+    case
+        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
+            beamtalk_repl_loader_support:load_class_binary(
+                ModuleName, AbsPath, Binary, ClassNames, Journal
+            )
+        end)
+    of
+        {ok, Warnings} ->
+            case Mode of
+                log ->
+                    lists:foreach(
+                        fun(Text) ->
+                            beamtalk_refactor_support:note_changelog_result({warning, Text})
+                        end,
+                        Warnings
                     ),
-                    case Mode of
-                        log ->
-                            beamtalk_refactor_support:note_changelog_result(
-                                ?ENTRIES:emit_new_class_entry(
-                                    DeclaredName, list_to_binary(Source), list_to_binary(AbsPath)
-                                )
-                            ),
-                            %% ADR 0082 Phase 4: autoflush also covers new-class entries
-                            %% (they are durable + flushable by construction). See the
-                            %% analogous comment in load_recompiled_method/7 for the
-                            %% failure semantics.
-                            beamtalk_repl_loader_methods:maybe_autoflush(durable);
-                        no_log ->
-                            ok
-                    end,
-                    {ok, loaded_class_objects(ClassNames)};
-                {error, _} = ActivateError ->
-                    ActivateError
-            end;
-        {error, LoadReason} ->
+                    %% ADR 0082 Phase 4: autoflush also covers new-class entries
+                    %% (they are durable + flushable by construction). See the
+                    %% analogous comment in load_recompiled_method/7 for the
+                    %% failure semantics.
+                    beamtalk_repl_loader_methods:maybe_autoflush(durable);
+                no_log ->
+                    ok
+            end,
+            {ok, loaded_class_objects(ClassNames)};
+        {activation_failed, {error, _} = ActivateError} ->
+            ActivateError;
+        {load_error, LoadReason} ->
             ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ClassNames),
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
@@ -441,7 +464,7 @@ class_loaded(ClassNameBin) ->
 %% Resolve loaded class info maps to Beamtalk class objects (same shape `load:`
 %% returns). Reuses the workspace primitives' helper so the FFI surfaces the
 %% created class to the REPL identically to a file load.
--spec loaded_class_objects([map()]) -> [#beamtalk_object{}].
+-spec loaded_class_objects([map()]) -> [beamtalk_class_object:class_object()].
 loaded_class_objects(ClassNames) ->
     beamtalk_workspace_interface_primitives:loaded_class_objects(ClassNames).
 

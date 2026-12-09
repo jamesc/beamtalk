@@ -89,6 +89,7 @@ overlap one still in flight (the holder's release just logs).
     with_discovered/2,
     with_discovered_payload/2,
     held/0,
+    held_shared/0,
     queued/1,
     key/1
 ]).
@@ -462,7 +463,7 @@ mark_held(Keys) ->
     erlang:put(?HELD_KEY, maps:merge(held_map(), maps:from_keys(Keys, true))),
     ok.
 
-%% The keys the calling process holds shared, with their re-entry depth.
+%% The keys the calling process holds shared, sorted (`with_free/3`).
 -spec held_shared() -> [binary()].
 held_shared() ->
     case erlang:get(?SHARED_KEY) of

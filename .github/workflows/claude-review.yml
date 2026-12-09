@@ -133,7 +133,7 @@ jobs:
       - name: Run Claude review
         id: review
         continue-on-error: true
-        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The reviewer never mutates the repo directly: it reads code, runs
@@ -166,7 +166,7 @@ jobs:
         id: review_retry
         if: always() && hashFiles('.claude-verdict') == ''
         continue-on-error: true
-        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'

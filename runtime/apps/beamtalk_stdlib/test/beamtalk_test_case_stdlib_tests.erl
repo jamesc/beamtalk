@@ -790,15 +790,15 @@ suite_fixture_integer_test() ->
 
 %% Line 1130: runAll(ClassRef) → ffi_extract_class_name → 'TcStub' → run_all/1
 run_all_ffi_wrapper_test() ->
-    %% 'TcStub class': strip " class" → "TcStub" → list_to_existing_atom → 'TcStub'
+    %% A class object names its class in element 2 (ADR 0158 D2): 'TcStub'
     %% resolve_module('TcStub') → bt@tc_stub (loaded test helper)
-    ClassRef = {class_object, 'TcStub class'},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TcStub', self()},
     Result = beamtalk_test_case:runAll(ClassRef),
     ?assertMatch({beamtalk_string, B} when is_binary(B), Result).
 
 %% Line 1133: runClass(ClassRef, TestName) → ffi_extract_class_name → run_single/2
 run_class_ffi_wrapper_test() ->
-    ClassRef = {class_object, 'TcStub class'},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TcStub', self()},
     {beamtalk_string, Result} = beamtalk_test_case:runClass(ClassRef, testStubPass),
     ?assert(is_binary(Result)),
     ?assertNotEqual(nomatch, binary:match(Result, <<"passed">>)).
@@ -806,5 +806,5 @@ run_class_ffi_wrapper_test() ->
 %% Lines 1163-1173: ffi_extract_class_name/1 — list_to_existing_atom fails → DNU error
 run_all_ffi_unknown_class_test() ->
     %% This atom is never registered in any loaded module — badarg → does_not_understand
-    ClassRef = {class_object, 'BeamtalkNightlyCoverageXyzUniq99999 class'},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'BeamtalkNightlyCoverageXyzUniq99999', self()},
     ?assertBtError(does_not_understand, beamtalk_test_case:runAll(ClassRef)).

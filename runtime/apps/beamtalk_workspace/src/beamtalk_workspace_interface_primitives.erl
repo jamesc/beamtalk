@@ -257,10 +257,10 @@ Raises a structured `#beamtalk_error{}` for a non-class-object `aClass`, a
 non-String `aNewPath`, or any failure `move_class/2` reports. Returns `aClass`
 unchanged on success.
 """.
--spec moveClass(term(), term()) -> #beamtalk_object{}.
+-spec moveClass(term(), term()) -> beamtalk_class_object:class_object().
 moveClass(ClassArg, NewPath) ->
     ok = beamtalk_capability:require('moveClass:to:', 'Workspace', <<"Workspace moveClass:to:">>),
-    case beamtalk_class_registry:is_class_object(ClassArg) of
+    case beamtalk_class_object:is_class(ClassArg) of
         false ->
             beamtalk_error:raise(move_class_arg_type_error(<<"a Behaviour for aClass">>, ClassArg));
         true ->
@@ -275,8 +275,7 @@ moveClass(ClassArg, NewPath) ->
                     move_class_arg_type_error(<<"a String for aNewPath">>, NewPath)
                 )
         end,
-    ClassPid = erlang:element(4, ClassArg),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:name(ClassArg),
     case beamtalk_repl_loader_rewrite:move_class(ClassName, NewPathBin) of
         ok -> ClassArg;
         {error, Err} -> beamtalk_error:raise(Err)
@@ -646,13 +645,13 @@ existing instance (idempotent).
 """.
 -spec startSupervisor(term()) -> term().
 startSupervisor(ClassArg) ->
-    case beamtalk_class_registry:is_class_object(ClassArg) of
+    case beamtalk_class_object:is_class(ClassArg) of
         false ->
             raise_start_supervisor_type_error(<<"Expected a Supervisor class">>);
         true ->
             ok
     end,
-    ClassPid = element(4, ClassArg),
+    ClassPid = beamtalk_class_object:pid(ClassArg),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case beamtalk_supervisor:is_supervisor(ClassName) of
@@ -759,13 +758,13 @@ supervisor. Cleanly shuts down the supervisor and all its children.
 """.
 -spec stopSupervisor(term()) -> nil.
 stopSupervisor(ClassArg) ->
-    case beamtalk_class_registry:is_class_object(ClassArg) of
+    case beamtalk_class_object:is_class(ClassArg) of
         false ->
             raise_stop_supervisor_type_error(<<"Expected a Supervisor class">>);
         true ->
             ok
     end,
-    ClassPid = element(4, ClassArg),
+    ClassPid = beamtalk_class_object:pid(ClassArg),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     case beamtalk_supervisor:is_supervisor(ClassName) of
         false ->
@@ -993,9 +992,8 @@ lookup_class_object(Name) ->
             error;
         ClassPid ->
             try beamtalk_runtime_api:module_name(ClassPid) of
-                Module ->
-                    Tag = beamtalk_runtime_api:class_object_tag(Name),
-                    {ok, {beamtalk_object, Tag, Module, ClassPid}}
+                _Module ->
+                    {ok, beamtalk_class_object:new(Name, ClassPid)}
             catch
                 %% Class died between whereis and module_name — treat as unknown.
                 _:_ -> error
@@ -1196,8 +1194,7 @@ handle_bindings(UserBindings) ->
     Classes = handle_classes(),
     lists:foldl(
         fun
-            (#beamtalk_object{class = ClassTag} = ClassObj, Acc) ->
-                ClassName = base_class_name(ClassTag),
+            ({?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassObj, Acc) ->
                 Acc#{ClassName => ClassObj};
             (_, Acc) ->
                 Acc
@@ -1265,8 +1262,8 @@ maybe_warn_loaded_class(AtomName) ->
     Classes = handle_classes(),
     IsLoadedClass = lists:any(
         fun
-            (#beamtalk_object{class = ClassTag}) ->
-                base_class_name(ClassTag) =:= AtomName;
+            ({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+                ClassName =:= AtomName;
             (_) ->
                 false
         end,
@@ -1282,17 +1279,6 @@ maybe_warn_loaded_class(AtomName) ->
             ?LOG_WARNING("~s", [WarningMsg], #{domain => [beamtalk, runtime]});
         false ->
             ok
-    end.
-
--doc """
-Extract the base class name from a class tag (e.g. 'Counter class' -> 'Counter').
-""".
--spec base_class_name(atom()) -> atom().
-base_class_name(Tag) ->
-    Bin = beamtalk_runtime_api:class_display_name(Tag),
-    case beamtalk_text:to_existing_atom(Bin) of
-        {ok, Atom} -> Atom;
-        error -> Tag
     end.
 
 -doc """
@@ -1315,11 +1301,7 @@ loaded_class_objects(ClassNames) ->
                                 ),
                                 false;
                             ClassPid ->
-                                Mod = beamtalk_runtime_api:module_name(ClassPid),
-                                Tag = beamtalk_runtime_api:class_object_tag(Atom),
-                                {true, #beamtalk_object{
-                                    class = Tag, class_mod = Mod, pid = ClassPid
-                                }}
+                                {true, beamtalk_class_object:new(Atom, ClassPid)}
                         end
                 catch
                     error:badarg ->

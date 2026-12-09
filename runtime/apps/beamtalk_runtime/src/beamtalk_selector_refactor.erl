@@ -54,8 +54,8 @@ Backs `@primitive "classRenameSelector"` (`Behaviour>>renameSelector:to:`),
 modelled on `classRemoveSelector/2`'s shape immediately above and
 `classRenameTo/2`'s ordering: resolve the target, validate, discover sites,
 mutate, best-effort log, return the receiver. Side follows
-`classIncludesSelector/2`'s own convention (a `Self` tagged `class =
-'Metaclass'` is class-side; any other class object is instance-side).
+`classIncludesSelector/2`'s own convention (a metaclass object is
+class-side; any other class object is instance-side).
 
 ## Local-method-table scope only
 
@@ -110,7 +110,7 @@ only)/invalid-new-selector/collision/shape-mismatch refusals and for a `rewrite_
 failure; returns the receiver unchanged on success (unlike `classRenameTo/2`,
 a method rename never changes the class's own identity/pid).
 """.
--spec classRenameSelector(#beamtalk_object{}, atom(), atom()) -> #beamtalk_object{}.
+-spec classRenameSelector(beamtalk_class_object:t(), atom(), atom()) -> beamtalk_class_object:t().
 classRenameSelector(Self, OldSelector, NewSelector) when
     is_atom(OldSelector), is_atom(NewSelector)
 ->
@@ -142,8 +142,8 @@ gives its own fallback block.
 
 Returns the receiver on success, or `AbsentBlock`'s value on absence.
 """.
--spec classRenameSelectorIfAbsent(#beamtalk_object{}, atom(), atom(), fun(() -> term())) ->
-    #beamtalk_object{} | term().
+-spec classRenameSelectorIfAbsent(beamtalk_class_object:t(), atom(), atom(), fun(() -> term())) ->
+    beamtalk_class_object:t() | term().
 classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
     is_atom(OldSelector), is_atom(NewSelector)
 ->
@@ -158,12 +158,14 @@ classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
 %% this shared helper — only "OldSelector not found" is reported as `absent`
 %% for the two public functions above to handle differently.
 %% `Sent` is the selector that reached here, for a refusal's error.
--spec rename_selector(#beamtalk_object{}, atom(), atom(), atom()) -> renamed | absent.
+-spec rename_selector(beamtalk_class_object:t(), atom(), atom(), atom()) -> renamed | absent.
 rename_selector(Self, OldSelector, NewSelector, Sent) ->
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(erlang:element(4, Self), Sent),
+    ok = beamtalk_refactor_support:refuse_in_own_class_process(
+        beamtalk_class_object:pid(Self), Sent
+    ),
     ok = beamtalk_refactor_support:require_method_capability(
         'renameSelector:to:',
-        beamtalk_object_class_read:class_name_safe(erlang:element(4, Self)),
+        beamtalk_object_class_read:class_name_safe(beamtalk_class_object:pid(Self)),
         OldSelector
     ),
     %% A runtime class-method fun has no source to rewrite, so rename sees
@@ -289,12 +291,12 @@ found_site_classes({error, _}) ->
 %% `class_already_exists`, which is a class-identity collision, a
 %% different concept) — mirrors `selector_not_found`'s own existing
 %% selector-level-vs-class-level kind split (ADR 0112).
--spec ensure_rename_selector_collision_free(#beamtalk_object{}, atom()) -> ok.
+-spec ensure_rename_selector_collision_free(beamtalk_class_object:t(), atom()) -> ok.
 ensure_rename_selector_collision_free(Self, NewSelector) ->
     beamtalk_refactor_support:raise_if_colliding(
         beamtalk_behaviour_intrinsics:classIncludesSelector(Self, NewSelector),
         fun() ->
-            ClassPid = erlang:element(4, Self),
+            ClassPid = beamtalk_class_object:pid(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             beamtalk_refactor_support:rename_collision_error(selector, ClassName, NewSelector)
         end

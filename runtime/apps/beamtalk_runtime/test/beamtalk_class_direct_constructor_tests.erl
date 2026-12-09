@@ -158,7 +158,10 @@ direct_constructor_test_() ->
                 'BT4099Funs', class_info(#{direct_constructors => [new]})
             ),
             try
-                beamtalk_class_metadata:set_runtime_class_methods('BT4099Funs', [new]),
+                ok = beamtalk_class_metadata:put_class_method_fun('BT4099Funs', new, #{
+                    block => fun(_, CV) -> CV end, arity => 2
+                }),
+                beamtalk_test_class_row:set_runtime_class_methods('BT4099Funs', [new]),
                 ?assertEqual(
                     error,
                     beamtalk_class_metadata:lookup_direct_constructor('BT4099Funs', new)
@@ -717,7 +720,7 @@ static_new_key_test_() ->
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
             Tag = beamtalk_class_registry:class_object_tag(Name),
             try
-                Ref = {beamtalk_object, Tag, ?HELPER, Pid},
+                Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
                 ?assertEqual(Ref, ctor_target(Name)),
                 ?assertEqual(Ref, ctor_key_value(Name))
             after

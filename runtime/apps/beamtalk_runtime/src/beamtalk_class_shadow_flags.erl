@@ -27,7 +27,7 @@ BT-4808: the `runtime_fun` flag holds its writer's pid (`set/3`)
 rather than `true`, so the removal of a dead class erases them only while they
 still name it (`clear_if_owner/3`).
 Concurrency: the `runtime_fun` flag is unlocked and relies on a single writer
-per class. All its writers (`insert`, `set_runtime_class_methods`,
+per class. All its writers (`insert`, `publish`, `publish_update`,
 `reset_runtime_class_methods`, `delete` in `beamtalk_class_metadata`) run inside
 the class's own `beamtalk_object_class` gen_server, so they never interleave
 (the one cross-process writer, a dead class's removal, only erases that dead
@@ -51,7 +51,7 @@ lock holder re-derives the answer from the raw flags above, never from the
 reader's view.
 - Invalidation (`set/2`): under the lock, raise the raw flag, then
   erase the derived key. Both happen before the caller makes the change visible
-  (`beamtalk_class_metadata:set_runtime_class_methods/2` before the gate opens),
+  (`beamtalk_class_metadata:publish_update/2` before the gate opens),
   so a send that can see a shadow cannot see the class's derived `true`.
 - A class's static call keys also depend on its ancestors' metadata (an
   inherited owner, BT-4270), so `invalidate/1` erases the class's descendants'
@@ -668,13 +668,13 @@ the write. Never called from inside `with_tag_lock/2`. Declines (`false`) too wh
 lock stays held past the bounded wait (BT-4004).
 """.
 -spec static_call_target(static_call_key(), atom(), atom(), arity()) ->
-    #beamtalk_object{} | false.
+    beamtalk_class_object:class_object() | false.
 static_call_target(Key, ClassName, Selector, Arity) ->
     {_Module, _FunName, Tag} = key_target(Key),
     case static_call_ref(Key, ClassName, Selector, Arity) of
         false ->
             false;
-        #beamtalk_object{} ->
+        {?BT_CLASS_OBJECT_TAG, _, _} ->
             with_install_lock(
                 Tag,
                 fun() ->
@@ -684,7 +684,7 @@ static_call_target(Key, ClassName, Selector, Arity) ->
                     of
                         false ->
                             false;
-                        #beamtalk_object{} = Ref ->
+                        {?BT_CLASS_OBJECT_TAG, _, _} = Ref ->
                             install_static_call_locked(Tag, Key, Ref)
                     end
                 end,
@@ -713,13 +713,13 @@ row does not certify is returned uncached. Nothing is installed for an
 unregistered class: negative verdicts are never cached (ADR 0142 §2).
 Never called from inside `with_tag_lock/2`.
 """.
--spec class_ref(atom()) -> #beamtalk_object{} | undefined.
+-spec class_ref(atom()) -> beamtalk_class_object:class_object() | undefined.
 class_ref(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             Tag = beamtalk_class_registry:class_object_tag(ClassName),
             Module = beamtalk_object_class:module_name_safe(Pid),
-            Ref = #beamtalk_object{class = Tag, class_mod = Module, pid = Pid},
+            Ref = beamtalk_class_object:new(ClassName, Pid),
             with_install_lock(
                 Tag,
                 fun() ->
@@ -751,8 +751,10 @@ class_ref_certified(ClassName, Pid, Module) ->
 %% a restart) is replaced by the one just validated.
 %% The per-tag index records the tag first, so a map is never installed
 %% without the row that lets `erase_all_static_call_keys/0` find it.
--spec install_static_call_locked(atom(), static_call_key(), #beamtalk_object{}) ->
-    #beamtalk_object{}.
+-spec install_static_call_locked(
+    atom(), static_call_key(), beamtalk_class_object:class_object()
+) ->
+    beamtalk_class_object:class_object().
 install_static_call_locked(Tag, Key, Ref) ->
     MapKey = static_calls_key(Tag),
     Targets = persistent_term:get(MapKey, #{}),
@@ -778,8 +780,8 @@ install_static_call_locked(Tag, Key, Ref) ->
 %% caller installed the derived flag first, so `direct_call_ok/2` answers from
 %% it, and `in_caller_owner/2` reads readiness only (BT-5267).
 -spec static_call_ref(static_call_key(), atom(), atom(), arity()) ->
-    #beamtalk_object{} | false.
-static_call_ref({Module, new, Tag}, ClassName, new, 0) ->
+    beamtalk_class_object:class_object() | false.
+static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
     %% BT-4409: a constructor key. `new` is process-bound, so
     %% `in_caller_owner/2` never names it; the owner predicate is the dynamic
     %% `new` path's own (`lookup_direct_constructor/3`, which also requires
@@ -790,7 +792,7 @@ static_call_ref({Module, new, Tag}, ClassName, new, 0) ->
         is_pid(Pid) andalso is_process_alive(Pid) andalso
             beamtalk_class_dispatch:lookup_direct_constructor(Pid, new, [])
     of
-        {ok, Module} -> #beamtalk_object{class = Tag, class_mod = Module, pid = Pid};
+        {ok, Module} -> beamtalk_class_object:new(ClassName, Pid);
         _ -> false
     end;
 static_call_ref(Key, ClassName, Selector, Arity) ->
@@ -800,13 +802,13 @@ static_call_ref(Key, ClassName, Selector, Arity) ->
         is_pid(Pid) andalso direct_call_ok(Tag, ClassName) andalso
             beamtalk_class_dispatch:in_caller_owner(Pid, Selector)
     of
-        {owner, ClassName, Tag, ClassModule, DefiningClass, Module, FunName} ->
+        {owner, ClassName, Tag, _ClassModule, DefiningClass, Module, FunName} ->
             case
                 runs_compiled_function(ClassName, DefiningClass, Selector) andalso
                     erlang:function_exported(Module, FunName, Arity) andalso
                     key_body_holds(Key, ClassName, DefiningClass, Selector)
             of
-                true -> #beamtalk_object{class = Tag, class_mod = ClassModule, pid = Pid};
+                true -> beamtalk_class_object:new(ClassName, Pid);
                 false -> false
             end;
         _ ->

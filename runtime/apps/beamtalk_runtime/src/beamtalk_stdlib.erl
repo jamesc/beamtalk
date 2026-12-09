@@ -268,11 +268,8 @@ The Beamtalk class provides system reflection methods:
 dispatch(allClasses, [], _Receiver) ->
     %% Return list of all registered classes as class objects
     [
-        begin
-            ClassTag = beamtalk_class_registry:class_object_tag(Name),
-            {beamtalk_object, ClassTag, Mod, Pid}
-        end
-     || {Name, Mod, Pid} <- beamtalk_class_registry:live_class_entries()
+        beamtalk_class_object:new(Name, Pid)
+     || {Name, _Mod, Pid} <- beamtalk_class_registry:live_class_entries()
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.
@@ -284,7 +281,7 @@ dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
                 {ok, _Module} ->
                     case beamtalk_class_registry:restart_class(ClassName) of
                         {ok, NewPid} ->
-                            {beamtalk_object, ClassName, beamtalk_object_class, NewPid};
+                            beamtalk_class_object:new(ClassName, NewPid);
                         {error, _} ->
                             nil
                     end;
@@ -292,7 +289,7 @@ dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
                     nil
             end;
         Pid ->
-            {beamtalk_object, ClassName, beamtalk_object_class, Pid}
+            beamtalk_class_object:new(ClassName, Pid)
     end;
 dispatch(version, [], _Receiver) ->
     %% Return Beamtalk version from OTP application metadata

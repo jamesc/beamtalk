@@ -218,13 +218,72 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
+        self.lower_expression(expr)?
+            .into_value("generate_expression")
+    }
+
+    /// [`Self::generate_expression`] for a position that unpacks a threading
+    /// construct's carrier (BT-5913): errors when `expr` answers a plain value.
+    pub(in crate::core_erlang) fn generate_carrier_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<carrier::ThreadedCarrier> {
+        self.lower_expression(expr)?
+            .into_carrier("generate_carrier_expression")
+    }
+
+    /// Lowers an expression to a value or, for a threading construct, its
+    /// carrier. The only entry that can answer a carrier.
+    pub(in crate::core_erlang) fn lower_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<carrier::Lowered> {
         // BT-4366: the innermost expression being lowered names the line of
         // the call nodes it nests inside a `let`/`case` (see
         // `current_send_span`); a `MessageSend` sets its own below.
         let outer_span = self.current_send_span.replace(expr.span());
-        let result = self.generate_expression_inner(expr);
+        let result = self.lower_expression_inner(expr);
         self.current_send_span = outer_span;
         result
+    }
+
+    fn lower_expression_inner(&mut self, expr: &Expression) -> Result<carrier::Lowered> {
+        if let Some(doc) = self.take_precompiled_subexpr(expr) {
+            return Ok(doc.into());
+        }
+        match expr {
+            Expression::Parenthesized { expression, .. } => self.lower_expression(expression),
+            Expression::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                span,
+                is_cast,
+                ..
+            } => {
+                let repl_try_do = if *is_cast {
+                    None
+                } else {
+                    self.repl_try_do_tier2_send(expr)?
+                };
+                let lowered = if let Some(doc) = repl_try_do {
+                    doc.into()
+                } else if *is_cast {
+                    self.generate_cast_send(receiver, selector, arguments)?
+                        .into()
+                } else {
+                    self.lower_message_send(receiver, selector, arguments)?
+                };
+                Ok(match lowered {
+                    carrier::Lowered::Value(doc) => self.annotate_send_with_line(doc, *span).into(),
+                    carrier::Lowered::Carrier(c) => carrier::ThreadedCarrier::new(
+                        self.annotate_send_with_line(c.into_doc(), *span),
+                    )
+                    .into(),
+                })
+            }
+            _ => self.generate_expression_inner(expr).map(Into::into),
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -258,30 +317,9 @@ impl CoreErlangGenerator {
                 })
             }
             Expression::Block(block) => self.generate_block(block),
-            Expression::MessageSend {
-                receiver,
-                selector,
-                arguments,
-                span,
-                is_cast,
-                ..
-            } => {
-                // ADR 0131 §5 (Phase 4): `Result tryDo: [...]` writing a REPL
-                // binding compiles to its `{Value, Bindings}` construct tuple.
-                let repl_try_do = if *is_cast {
-                    None
-                } else {
-                    self.repl_try_do_tier2_send(expr)?
-                };
-                let doc = if let Some(doc) = repl_try_do {
-                    doc
-                } else if *is_cast {
-                    self.generate_cast_send(receiver, selector, arguments)?
-                } else {
-                    self.generate_message_send(receiver, selector, arguments)?
-                };
-                Ok(self.annotate_send_with_line(doc, *span))
-            }
+            Expression::MessageSend { .. } => self
+                .lower_expression_inner(expr)?
+                .into_value("message send"),
             Expression::Assignment { target, value, .. } => {
                 // Tier 2 only ever supported captured-local mutations, not
                 // field writes — a stored block with `self.field :=` is rejected by
@@ -331,7 +369,7 @@ impl CoreErlangGenerator {
                 }
                 #[cfg(any(test, feature = "test"))]
                 dropped_assignment_probe::record(expr.span());
-                self.generate_expression(value)
+                self.lower_expression(value).map(carrier::Lowered::into_doc)
             }
             Expression::Return { value, span, .. } => {
                 // If inside a block with NLR infrastructure active, generate a throw
@@ -451,7 +489,7 @@ impl CoreErlangGenerator {
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
                     // Return in Core Erlang is just the value
-                    self.generate_expression(value)
+                    self.lower_expression(value).map(carrier::Lowered::into_doc)
                 }
             }
             Expression::FieldAccess {
@@ -510,7 +548,7 @@ impl CoreErlangGenerator {
     ///
     /// A package-qualified reference (`pkg@Foo`, ADR 0070) compiles exactly
     /// like `Foo`: the registry lookup is by bare name, and the class object
-    /// carries the canonical `'Foo class'` tag so it compares equal to every
+    /// carries the canonical `{'$beamtalk_class', 'Foo', Pid}` shape so it compares equal to every
     /// runtime-built class object for the same class (BT-4074). Package-aware
     /// registry disambiguation is a future phase.
     pub(in crate::core_erlang) fn generate_class_reference(
@@ -523,7 +561,6 @@ impl CoreErlangGenerator {
         // class raises `class_not_found` identically everywhere (§10).
         if self.context == CodeGenContext::Repl {
             let class_pid_var = self.fresh_var("ClassPid");
-            let class_mod_var = self.fresh_var("ClassModName");
             let state_var = self.current_state_var();
             let error_doc = self.class_not_found_error_doc(class_name);
 
@@ -539,15 +576,14 @@ impl CoreErlangGenerator {
                 Self::registered_class_pid_doc(class_name),
                 " of ",
                 error_doc,
-                Self::class_object_from_registry_clause(&class_pid_var, &class_mod_var, class_name),
+                Self::class_object_from_registry_clause(&class_pid_var, class_name),
                 "end end",
             ];
         }
 
-        if let Some(module) = self.pinned_builtin_class_module(class_name) {
+        if self.pinned_builtin_class_module(class_name).is_some() {
             let class_pid_var = self.fresh_var("ClassPid");
-            let object_clause =
-                Self::class_object_with_module_clause(&class_pid_var, module, class_name);
+            let object_clause = Self::class_object_from_registry_clause(&class_pid_var, class_name);
             let error_doc = self.class_not_found_error_doc(class_name);
             return docvec![
                 "case ",
@@ -605,8 +641,9 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// BT-4411: the compile-time module of a built-in class literal, when its
-    /// routing-fixture row pins one ([`routing::pinned_class_module`]) and that
+    /// BT-4411: whether a built-in class literal's routing-fixture row pins a
+    /// compile-time module (the class object no longer carries it, ADR 0158
+    /// D2; the pin only selects the direct `whereis` path), when its row pins one ([`routing::pinned_class_module`]) and that
     /// module is the class's own compiled module (the one
     /// `module_name_safe/1` would read at run time). `None` for every other
     /// class, and for a name declared by more than one package
@@ -731,83 +768,43 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// Builds the `<ClassPid> when 'true' -> let ClassModName =
-    /// module_name_safe(ClassPid) in {'beamtalk_object', Tag, ClassModName,
-    /// ClassPid}` case clause shared by both registry-resolved
-    /// branches of [`Self::generate_class_reference`] above.
-    ///
-    /// `module_name_safe/1` reads the module from the class metadata table
-    /// (two ETS reads), not by a `gen_server:call` into the class process:
-    /// every class reference in the node (`on: Exception do:`, a class passed
-    /// as an argument) used to queue on that one process (BT-4065).
+    /// Builds the `<ClassPid> when 'true' -> {'$beamtalk_class', 'Name',
+    /// ClassPid}` case clause shared by the registry-resolved branches of
+    /// [`Self::generate_class_reference`] above. The class object carries no
+    /// module (ADR 0158 D2), so no `module_name_safe/1` lookup is needed.
     pub(in crate::core_erlang) fn class_object_from_registry_clause(
         class_pid_var: &str,
-        class_mod_var: &str,
         class_name: &str,
     ) -> Document<'static> {
         docvec![
             "<",
             leaf::var(class_pid_var.to_string()),
             "> when 'true' -> ",
-            "let ",
-            leaf::var(class_mod_var.to_string()),
-            " = call 'beamtalk_object_class':'module_name_safe'(",
-            leaf::var(class_pid_var.to_string()),
-            ") in ",
-            Self::class_object_tuple_doc(
-                class_name,
-                leaf::var(class_mod_var.to_string()),
-                leaf::var(class_pid_var.to_string()),
-            ),
+            Self::class_object_tuple_doc(class_name, leaf::var(class_pid_var.to_string())),
             " ",
         ]
     }
 
-    /// `{'beamtalk_object', '<Name> class', Module, ClassPid}`: the class object
-    /// for `class_name`, the shape `beamtalk_object_class` builds at run time
-    /// (tag, module, pid). Every codegen site that builds a class object from
-    /// a class pid uses this, so the field order lives in one place: the class
+    /// `{'$beamtalk_class', 'Name', ClassPid}`: the class object for
+    /// `class_name` (ADR 0158 D2), the shape `beamtalk_class_object` builds at
+    /// run time (tag, class name atom, pid; no module slot, no `" class"`
+    /// suffix). Every codegen site that builds a class object from a class
+    /// pid uses this, so the field order lives in one place: the class
     /// literal ([`Self::generate_class_reference`]), the typed `class` send
     /// (`generate_typed_class_of`) and the guarded class direct call
     /// (`guarded_class_direct_call_doc`).
     pub(in crate::core_erlang) fn class_object_tuple_doc(
         class_name: &str,
-        module: Document<'static>,
         class_pid: Document<'static>,
     ) -> Document<'static> {
         docvec![
-            "{'beamtalk_object', ",
-            leaf::atom(util::metaclass_tag(class_name)),
+            "{",
+            leaf::atom(sentinel_tags::CLASS_OBJECT),
             ", ",
-            module,
+            leaf::atom(class_name.to_string()),
             ", ",
             class_pid,
             "}",
-        ]
-    }
-
-    /// BT-4411: the `<ClassPid> when 'true' -> {'beamtalk_object', Tag,
-    /// 'module', ClassPid}` clause for a built-in whose module is known at
-    /// compile time ([`Self::pinned_builtin_class_module`]). The pid is still
-    /// the run-time `whereis` result, so a restarted class process is seen
-    /// (ADR 0025 amendment §3); only the `module_name_safe/1` lookup is
-    /// dropped. The tuple is `=:=` to the one
-    /// [`Self::class_object_from_registry_clause`] builds.
-    fn class_object_with_module_clause(
-        class_pid_var: &str,
-        module: &'static str,
-        class_name: &str,
-    ) -> Document<'static> {
-        docvec![
-            "<",
-            leaf::var(class_pid_var.to_string()),
-            "> when 'true' -> ",
-            Self::class_object_tuple_doc(
-                class_name,
-                leaf::atom(module),
-                leaf::var(class_pid_var.to_string()),
-            ),
-            " ",
         ]
     }
 

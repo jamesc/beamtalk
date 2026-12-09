@@ -79,26 +79,54 @@ verify_class_present(ExpectedClassName, ClassNames, Path) ->
 
 %% Load a protocol module without session state (stateless path).
 %% Used by reload_compile_and_load for load_files_stateless.
--spec load_protocol_module_stateless(map(), string()) -> {ok, [map()]} | {error, term()}.
-load_protocol_module_stateless(ProtocolInfo, Path) ->
+%% `Opts` is `install_reload_result/3`'s: `source` is the protocol source
+%% tracked once the module is live.
+-spec load_protocol_module_stateless(map(), string(), map()) -> {ok, [map()]} | {error, term()}.
+load_protocol_module_stateless(ProtocolInfo, Path, Opts) ->
     #{binary := Binary, module_name := ModuleName, protocols := Protocols} = ProtocolInfo,
     ProtocolClassNames = [
         #{name => binary_to_list(P), superclass => "Object"}
      || P <- Protocols
     ],
+    %% ADR 0157 A1b: the load, activation and protocol-source tracking are one
+    %% journaled install.
+    Step0 = #{
+        module => ModuleName,
+        classes => ProtocolClassNames,
+        binary => Binary,
+        source_path => Path,
+        sources => []
+    },
+    Step =
+        case maps:find(source, Opts) of
+            {ok, Source} ->
+                Step0#{
+                    track => fun() ->
+                        beamtalk_repl_loader_support:track_protocol_source(
+                            ProtocolInfo, Source, Path
+                        )
+                    end
+                };
+            error ->
+                Step0
+        end,
     case
-        beamtalk_repl_loader_support:load_binary_scoped(
-            ModuleName, Path, Binary, ProtocolClassNames
-        )
-    of
-        {module, ModuleName} ->
+        beamtalk_workspace_install_journal:install(Step, fun(_Journal) ->
             case
-                beamtalk_repl_loader_activate:activate_module(ModuleName, ProtocolClassNames, Path)
+                beamtalk_repl_loader_support:load_binary_scoped(
+                    ModuleName, Path, Binary, ProtocolClassNames
+                )
             of
-                ok -> {ok, ProtocolClassNames};
-                {error, _} = ActivateError -> ActivateError
-            end;
-        {error, Reason} ->
+                {module, ModuleName} -> {ok, []};
+                {error, _} = LoadError -> LoadError
+            end
+        end)
+    of
+        {ok, _Warnings} ->
+            {ok, ProtocolClassNames};
+        {activation_failed, {error, _} = ActivateError} ->
+            ActivateError;
+        {load_error, Reason} ->
             ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ProtocolClassNames),
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
@@ -196,19 +224,10 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% agree, and a concurrent save runs wholly before or after this.
             %% (`with_available`: `remove_method/3` reaches here holding its
             %% class's lock.)
-            InstallResult = beamtalk_workspace_class_lock:with_available(
+            InstallResult = beamtalk_workspace_install_job:with_available(
                 beamtalk_repl_loader_support:class_lock_keys(ClassNames),
                 fun() ->
-                    case install_reload_result(CompiledResult, Path) of
-                        {ok, Installed} = Ok ->
-                            _ = [
-                                beamtalk_repl_loader_support:store_class_source(Name, Source)
-                             || #{name := Name} <- Installed
-                            ],
-                            Ok;
-                        {error, _} = InstallErr ->
-                            InstallErr
-                    end
+                    install_reload_result({with_source, Source, CompiledResult}, Path)
                 end
             ),
             %% BT-5743: a protocol reload may have run since the compile read
@@ -322,12 +341,32 @@ from outside this module, and so `meck` can intercept it in
 `beamtalk_repl_loader_rewrite_sites_tests.erl`'s `partial_install_failure`
 coverage — not part of this module's intended public API otherwise.
 """.
+-type compiled_reload() ::
+    {ok, protocol_definition, map()} | {ok, compiled, binary(), [map()], atom()}.
+
+-doc """
+`{with_source, Source, Compiled}` asks `install_reload_result/2` to record the
+source too: `Source` is stored as each installed class's source (a protocol's is
+tracked as its protocol source). The load, activation and that record are one
+journaled install (ADR 0157 A1b, `beamtalk_workspace_install_journal`), so a job
+that dies after the load still ends with the stored source agreeing with the
+live class. A bare `Compiled` stores nothing (the caller does not own the
+source).
+""".
 -spec install_reload_result(
-    {ok, protocol_definition, map()} | {ok, compiled, binary(), [map()], atom()}, string()
-) -> {ok, [map()]} | {error, term()}.
-install_reload_result({ok, protocol_definition, ProtocolInfo}, Path) ->
-    load_protocol_module_stateless(ProtocolInfo, Path);
-install_reload_result({ok, compiled, Binary, ClassNames, ModuleName}, Path) ->
+    compiled_reload() | {with_source, string(), compiled_reload()}, string()
+) ->
+    {ok, [map()]} | {error, term()}.
+install_reload_result({with_source, Source, Compiled}, Path) ->
+    install_compiled(Compiled, Path, #{source => Source});
+install_reload_result(Compiled, Path) ->
+    install_compiled(Compiled, Path, #{}).
+
+-spec install_compiled(compiled_reload(), string(), #{source => string()}) ->
+    {ok, [map()]} | {error, term()}.
+install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
+    load_protocol_module_stateless(ProtocolInfo, Path, Opts);
+install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
     %% ADR 0105 Phase 2: see load_class_module/3's identical
     %% comment. Covers every caller of this helper: reload_class_file_impl/2
     %% (file reload after an on-disk edit), remove_method/3's "reload the
@@ -337,17 +376,29 @@ install_reload_result({ok, compiled, Binary, ClassNames, ModuleName}, Path) ->
     %% unchanged shape to itself, `no_op`).
     beamtalk_repl_loader_recheck:prime_shape_capture(ClassNames),
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
-    case beamtalk_repl_loader_support:load_class_binary(ModuleName, Path, Binary, ClassNames) of
-        {ok, NewlyNonLeafSuperclasses} ->
-            case
-                beamtalk_repl_loader_activate:activate_module(
-                    ModuleName, ClassNames, Path, NewlyNonLeafSuperclasses
-                )
-            of
-                ok -> {ok, ClassNames};
-                {error, _} = ActivateError -> ActivateError
-            end;
-        {error, Reason} ->
+    Step = #{
+        module => ModuleName,
+        classes => ClassNames,
+        binary => Binary,
+        source_path => Path,
+        sources => [
+            {beamtalk_repl_loader_support:normalize_class_source_key(Name), Source}
+         || #{name := Name} <- ClassNames,
+            {ok, Source} <- [maps:find(source, Opts)]
+        ]
+    },
+    case
+        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
+            beamtalk_repl_loader_support:load_class_binary(
+                ModuleName, Path, Binary, ClassNames, Journal
+            )
+        end)
+    of
+        {ok, _Warnings} ->
+            {ok, ClassNames};
+        {activation_failed, {error, _} = ActivateError} ->
+            ActivateError;
+        {load_error, Reason} ->
             %% BT-3722: surface a structured refusal (e.g. `abi_mismatch`)
             %% parked during the module's `-on_load` instead of `on_load_failure`.
             case

@@ -49,24 +49,21 @@ keep their module and name.
 
 -doc "Build a single OTP child spec from a class object or SupervisionSpec map.".
 -spec build_child_spec(term(), static | dynamic) -> map().
+build_child_spec(ClassObj, Mode) when ?IS_CLASS_OBJECT(ClassObj) ->
+    %% A bare class, actor or supervisor alike (ADR 0135 §3): its
+    %% `supervisionSpec`, then `childSpec`. A bare nested supervisor
+    %% is therefore an anonymous child, like any other.
+    %% BT-5274: a child class from another node is this node's class.
+    ChildClassPid = beamtalk_class_object:pid(
+        beamtalk_wire:ensure_local_class_object(ClassObj, 'supervisionSpec')
+    ),
+    BtSpec = beamtalk_object_class:class_send(ChildClassPid, 'supervisionSpec', []),
+    spec_to_otp(beamtalk_message_dispatch:send(BtSpec, 'childSpec', []), Mode);
 build_child_spec(ClassObj, Mode) when
     is_tuple(ClassObj), element(1, ClassObj) =:= beamtalk_object
 ->
-    case beamtalk_class_registry:is_class_object(ClassObj) of
-        true ->
-            %% A bare class, actor or supervisor alike (ADR 0135 §3): its
-            %% `supervisionSpec`, then `childSpec`. A bare nested supervisor
-            %% is therefore an anonymous child, like any other.
-            %% BT-5274: a child class from another node is this node's class.
-            ChildClassPid = element(
-                4, beamtalk_wire:ensure_local_class_object(ClassObj, 'supervisionSpec')
-            ),
-            BtSpec = beamtalk_object_class:class_send(ChildClassPid, 'supervisionSpec', []),
-            spec_to_otp(beamtalk_message_dispatch:send(BtSpec, 'childSpec', []), Mode);
-        false ->
-            %% Actor instance passed as spec — treat as SupervisionSpec-like value
-            spec_to_otp(beamtalk_message_dispatch:send(ClassObj, 'childSpec', []), Mode)
-    end;
+    %% Actor instance passed as spec — treat as SupervisionSpec-like value
+    spec_to_otp(beamtalk_message_dispatch:send(ClassObj, 'childSpec', []), Mode);
 build_child_spec(Spec, Mode) when is_map(Spec) ->
     %% SupervisionSpec value (tagged map): call childSpec directly
     spec_to_otp(beamtalk_message_dispatch:send(Spec, 'childSpec', []), Mode).
@@ -129,9 +126,8 @@ spec_to_otp(BtSpec, Mode) ->
     %% BT-5274: a child class from another node (a `SupervisionSpec` built
     %% from a peer's class object) is this node's class.
     ClassObj = beamtalk_wire:ensure_local_class_object(lists:nth(1, StartElems)),
-    ChildModule = element(3, ClassObj),
-    ChildClassPid = element(4, ClassObj),
-    ChildClass = beamtalk_object_class_read:class_name_safe(ChildClassPid),
+    ChildModule = beamtalk_class_object:module(ClassObj),
+    ChildClass = beamtalk_class_object:name(ClassObj),
     OtpStart =
         case beamtalk_supervisor:is_supervisor(ChildClass) of
             true ->

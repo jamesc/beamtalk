@@ -36,14 +36,14 @@ with_class_self(Fun) ->
         class_methods => #{}
     }),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Fun(#beamtalk_object{class = 'Bt5795Remote class', class_mod = test_counter, pid = Pid})
+        Fun({?BT_CLASS_OBJECT_TAG, 'Bt5795Remote', Pid})
     end).
 
 %% A class object whose process is already gone.
 dead_class_self() ->
     Pid = spawn(fun() -> ok end),
     beamtalk_test_proc:kill_and_wait(Pid),
-    #beamtalk_object{class = 'Bt5795Remote class', class_mod = test_counter, pid = Pid}.
+    {?BT_CLASS_OBJECT_TAG, 'Bt5795Remote', Pid}.
 
 hint_text(#beamtalk_error{hint = {beamtalk_string, Hint}}) -> Hint.
 

@@ -13,17 +13,17 @@ contexts read facts *about* the class without messaging it. This module holds
 the writers for those facts, none of which touch the `#class_state{}` record:
 
 * the unified `beamtalk_class_metadata` ETS row, published whole in one insert
-  (`publish_class/3`, used by `init/1` and the reload path), and the
-  process-dictionary caches that mirror it (`cache_identity/3`); rename still
-  writes identity with `sync_identity/6` and `seed_runtime_class_methods/2`;
+  (`publish_class/3`, used by `init/1`, the reload path and rename;
+  `publish_reflection/1` for every later change, BT-5938), and the
+  process-dictionary caches that mirror it (`cache_identity/3`);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
   `register_state_var_xref/2`, `refresh_xref/2`, `put_method_xref/4`);
 * the compiler-server registration (`notify_compiler_server_register/2`) and the
   `ClassLoaded`/`ClassRemoved` system announcements
   (`announce_class_lifecycle/2`).
 
-`sync_identity/6` and `cache_identity/3` write the *calling* process's
-dictionary, so they must be called from the class gen_server itself.
+`cache_identity/3` writes the *calling* process's
+dictionary, so it must be called from the class gen_server itself.
 
 `publish_reflection/1` and `notify_hot_patch/1` take a `reflection_view()`, a
 plain map of the class fields they read that `beamtalk_object_class` builds with
@@ -39,12 +39,10 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     put_method_xref/4,
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
-    sync_identity/6,
     cache_identity/3,
     publish_class/3,
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
-    seed_runtime_class_methods/2,
     publish_reflection/1,
     method_record/4,
     notify_hot_patch/1
@@ -242,42 +240,6 @@ notify_compiler_server_register(ClassName, Meta) ->
 %%====================================================================
 
 -doc """
-Write a class's identity facts — module, superclass, is_abstract, and local
-class-method selectors — to the process-dictionary caches and the unified
-`beamtalk_class_metadata` ETS row in one place.
-
-Now used by the rename path only: `init/1` and `apply_class_info/2` publish the
-whole row with `publish_class/3` (BT-5908). PD first (the self-view used by
-self-dispatch inside this gen_server), ETS last, published for other processes.
-
-`Mode` selects the ETS write:
-
-* `create` — `beamtalk_class_metadata:insert/5`, a full fresh row. Used by
-  `init/1`; `has_runtime_class_methods` starts `false` (a brand-new row has
-  no funs yet — the caller's own `seed_runtime_class_methods/2` call raises
-  the gate afterward if needed).
-* `merge` — `beamtalk_class_metadata:merge_identity/5`, a per-field update
-  that leaves `has_runtime_class_methods` untouched. Used by
-  a reload-style update; a caller that needs to drop the gate
-  (e.g. because it just purged the funs table) must call
-  `beamtalk_class_metadata:reset_runtime_class_methods/1` explicitly rather
-  than relying on this call's side effect.
-""".
--spec sync_identity(
-    class_name(), atom(), class_name() | none, boolean(), [selector()], create | merge
-) -> ok.
-sync_identity(ClassName, Module, Superclass, IsAbstract, Selectors, Mode) ->
-    cache_identity(Module, Superclass, IsAbstract),
-    case Mode of
-        create ->
-            beamtalk_class_metadata:insert(ClassName, Module, Selectors, Superclass, IsAbstract);
-        merge ->
-            beamtalk_class_metadata:merge_identity(
-                ClassName, Module, Selectors, Superclass, IsAbstract
-            )
-    end.
-
--doc """
 Cache the class's identity in the *calling* process's dictionary — the
 self-view self-dispatch inside the class gen_server reads without an ETS hop.
 """.
@@ -460,78 +422,46 @@ is_runtime_fun_info(Info) ->
     is_map(Info) andalso maps:is_key(block, Info).
 
 -doc """
-Seed the runtime class-method fun retrieval store from a class_methods map.
-
-ADR 0084: picks out the entries that carry a `block` (runtime/builder
-funs, as opposed to compiled `#{arity => N}` references), writes each into the
-metadata retrieval store, then sets the per-class gate flag. Classes with no fun
-entries leave the gate flag false so their dispatch never reads the funs table.
-""".
--spec seed_runtime_class_methods(class_name(), map()) -> ok.
-seed_runtime_class_methods(ClassName, ClassMethods) ->
-    Funs = maps:filter(fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods),
-    case maps:size(Funs) of
-        0 ->
-            ok;
-        _ ->
-            maps:foreach(
-                fun(Selector, Info) ->
-                    beamtalk_class_metadata:put_class_method_fun(ClassName, Selector, Info)
-                end,
-                Funs
-            ),
-            beamtalk_class_metadata:set_runtime_class_methods(ClassName, maps:keys(ClassMethods))
-    end.
-
--doc """
 Mirror this class's reflection state into its metadata row (BT-3826).
 
-Publishes the local instance-method selectors, declared instance variables and
-both return-type maps, so `instance_methods_safe/1`, `instance_variables_safe/1`,
-`has_method/2` and `beamtalk_class_registry:get_method_return_type/2` can answer
-for this class without a `gen_server:call` -- which, issued from inside another
-class's handler, deadlocks two busy classes against each other. Called after
-every state change to those four fields: `init/1`, `put_method`,
-`put_class_method`, `update_class` and `rename_class`. Also publishes the class
-doc (BT-4262; `set_doc` publishes it directly).
+Publishes the local instance-method selectors, declared instance variables,
+both return-type maps, the flags, the class doc, the class-method selector set
+and runtime-fun gate, and the per-method records, so `instance_methods_safe/1`,
+`instance_variables_safe/1`, `has_method/2` and
+`beamtalk_class_registry:get_method_return_type/2` can answer for this class
+without a `gen_server:call` -- which, issued from inside another class's
+handler, deadlocks two busy classes against each other.
+
+Called after every state change to those facts that is not a registration or a
+reload: `put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
+`set_method_doc`. BT-5938 (ADR 0158 D1): the row lands whole in one
+`ets:insert/2` (`beamtalk_class_metadata:publish_update/2`), so a concurrent
+reader sees the previous row or the new one, never a mix.
 """.
 -spec publish_reflection(reflection_view()) -> ok.
 publish_reflection(
-    #{
-        name := ClassName,
-        instance_methods := InstanceMethods,
-        fields := Fields,
-        method_return_types := MethodReturnTypes,
-        class_method_return_types := ClassMethodReturnTypes,
-        class_methods := ClassMethods,
-        is_sealed := IsSealed,
-        is_typed := IsTyped,
-        is_internal := IsInternal,
-        shape_version := ShapeVersion,
-        doc := Doc
-    } = View
+    #{name := ClassName, instance_methods := InstanceMethods, class_methods := ClassMethods} = View
 ) ->
-    beamtalk_class_metadata:put_reflection(ClassName, #{
+    %% BT-5938: one whole-row insert (see `beamtalk_class_metadata:publish_update/2`).
+    beamtalk_class_metadata:publish_update(ClassName, #{
+        selectors => maps:keys(ClassMethods),
         instance_methods => maps:keys(InstanceMethods),
-        instance_variables => Fields,
-        method_return_types => MethodReturnTypes,
-        class_method_return_types => ClassMethodReturnTypes
-    }),
-    %% BT-3832: flags, and the per-method records behind CompiledMethod lookups.
-    beamtalk_class_metadata:put_flags(ClassName, #{
-        is_sealed => IsSealed,
-        is_typed => IsTyped,
-        is_internal => IsInternal,
-        shape_version => ShapeVersion
-    }),
-    beamtalk_class_metadata:put_method_records(
-        ClassName, instance, method_records(instance, InstanceMethods, View)
-    ),
-    beamtalk_class_metadata:put_method_records(
-        ClassName, class, method_records(class, ClassMethods, View)
-    ),
-    %% BT-4262: the class doc, read by `beamtalk_behaviour_intrinsics:classDoc/1`.
-    beamtalk_class_metadata:put_class_doc(ClassName, Doc).
+        instance_variables => maps:get(fields, View),
+        method_return_types => maps:get(method_return_types, View),
+        class_method_return_types => maps:get(class_method_return_types, View),
+        is_sealed => maps:get(is_sealed, View),
+        is_typed => maps:get(is_typed, View),
+        is_internal => maps:get(is_internal, View),
+        shape_version => maps:get(shape_version, View),
+        doc => maps:get(doc, View),
+        method_records => #{
+            instance => method_records(instance, InstanceMethods, View),
+            class => method_records(class, ClassMethods, View)
+        },
+        runtime_funs => maps:filter(
+            fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods
+        )
+    }).
 
 %% `selector => #{info, source, signature, doc}` for one side of a class.
 -spec method_records(instance | class, #{selector() => map()}, reflection_view()) ->

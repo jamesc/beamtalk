@@ -170,7 +170,7 @@ rename_to_success(_Fixture) ->
 
     [
         %% Re-registered under the new name; old name is gone.
-        ?_assertMatch(#beamtalk_object{class = 'Bt3278WidgetRenamed class'}, Result),
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed', _}, Result),
         ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
         ?_assertMatch(P when is_pid(P), NewPid),
         %% Ordinary (project) class rename installs a FRESH class-object
@@ -459,7 +459,7 @@ dynamic_class_rename_orders_identity_move_before_reference_rewrite(#{class_obj :
     end),
     CallOrder = bt3278_drain_call_order(),
     [
-        ?_assertMatch(#beamtalk_object{class = 'Bt3278DynRenamed class'}, Result),
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278DynRenamed', _}, Result),
         %% Validate (non-mutating) THEN the identity move THEN the real
         %% rewrite — see do_rename_and_rewrite/5's own doc for why a dynamic
         %% class needs a third, earlier step here that an ordinary class
@@ -660,7 +660,7 @@ dynamic_class_rename_discovers_sites_under_lock(#{class_obj := ClassObj, proj_di
     Outcome = receive_tagged(bt5798_renamed),
     LateSource = beamtalk_workspace_meta:get_class_source(<<"Bt5798DynLate">>),
     [
-        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278DynRenamed class'}}, Outcome),
+        ?_assertMatch({returned, {?BT_CLASS_OBJECT_TAG, 'Bt3278DynRenamed', _}}, Outcome),
         ?_assertNotEqual(nomatch, string:find(LateSource, "Bt3278DynRenamed")),
         ?_assertEqual(nomatch, string:find(LateSource, "Bt3278DynSource"))
     ].
@@ -852,7 +852,7 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
         beamtalk_workspace_meta:get_class_source(<<"Bt5824Late">>)
     ),
     [
-        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278WidgetRenamed class'}}, Outcome),
+        ?_assertMatch({returned, {?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed', _}}, Outcome),
         ?_assertEqual(
             <<
                 "Value subclass: Bt5824Late\n"
@@ -1012,7 +1012,7 @@ class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
             nomatch, string:find(io_lib:format("~p", [Built]), "being changed by another edit")
         ),
         %% The rename went through, and the class it installed is the widget.
-        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278WidgetAaa class'}}, Outcome),
+        ?_assertMatch({returned, {?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetAaa', _}}, Outcome),
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
@@ -1162,20 +1162,25 @@ run_in_holder(Holder, Fun) ->
     end.
 
 %% Block until `Pid` is waiting to take a class lock.
-await_waiting_for_lock(Pid) ->
-    beamtalk_test_wait:until(fun() ->
-        case erlang:process_info(Pid, current_stacktrace) of
-            {current_stacktrace, Stack} ->
-                lists:any(
-                    fun({M, F, _, _}) ->
-                        M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
-                    end,
-                    Stack
-                );
-            undefined ->
-                false
-        end
-    end).
+%% `Pid`'s edit waits for a class lock. Since BT-5923 the edit runs in an
+%% install job (started under the job supervisor, or unlinked without one), so
+%% the process blocked in `acquire_all` is that job, not `Pid`; the one edit
+%% each caller starts here is the only one waiting.
+await_waiting_for_lock(_Pid) ->
+    beamtalk_test_wait:until(fun() -> lists:any(fun waiting_for_lock/1, processes()) end).
+
+waiting_for_lock(Pid) ->
+    case erlang:process_info(Pid, current_stacktrace) of
+        {current_stacktrace, Stack} ->
+            lists:any(
+                fun({M, F, _, _}) ->
+                    M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
+                end,
+                Stack
+            );
+        undefined ->
+            false
+    end.
 
 receive_tagged(Tag) ->
     receive

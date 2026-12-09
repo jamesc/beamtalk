@@ -42,11 +42,10 @@ Build a ClassSelf tuple for use in direct class method calls during supervisor i
 The pid field is set to the class gen_server pid (may be blocked, but ClassSelf is
 used only as a value object — pure class methods do not send messages to self).
 """.
--spec make_init_class_self(atom(), module()) -> beamtalk_object().
-make_init_class_self(ClassName, Module) ->
+-spec make_init_class_self(atom(), module()) -> beamtalk_class_object:class_object().
+make_init_class_self(ClassName, _Module) ->
     ClassPid = beamtalk_class_registry:whereis_class(ClassName),
-    ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-    {beamtalk_object, ClassTag, Module, ClassPid}.
+    beamtalk_class_object:new(ClassName, ClassPid).
 
 -doc """
 Call a class method directly by invoking the module function, bypassing the

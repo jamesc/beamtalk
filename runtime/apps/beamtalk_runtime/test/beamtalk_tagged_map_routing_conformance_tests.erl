@@ -73,9 +73,7 @@ routing_conformance_test_() ->
             fun string_special_selectors_match_runtime/0},
         {"String special selectors bypass the String module",
             fun string_special_selectors_bypass_target/0},
-        {"Pid special selectors equal the runtime's future protocol",
-            fun pid_special_selectors_match_runtime/0},
-        {"Pid special selectors bypass the Pid module", fun pid_special_selectors_bypass_target/0},
+        {"the Pid row has no special selectors (BT-5909)", fun pid_has_no_special_selectors/0},
         {"supervisor special selectors skip the hierarchy walk",
             fun supervisor_special_selectors_skip_lookup/0},
         {"observable dynamic_only reasons still hold", fun dynamic_only_reasons_hold/0},
@@ -189,25 +187,30 @@ proxy_routes_exhaustive() ->
         lists:sort(maps:to_list(beamtalk_primitive:proxy_routes()))
     ).
 
-%% BT-4206: a `record` class's values are `#beamtalk_object{}` records, never
-%% tagged maps: the class object of each is a record whose class is its
-%% metaclass.
+%% BT-4206 / ADR 0158 D2: a `record` class's values are class and metaclass
+%% object tuples, never tagged maps: the class object of each is
+%% `{'$beamtalk_class', Name, Pid}` and its class is its metaclass object.
 record_classes() ->
     Rows = rows_of(<<"record">>),
     ?assertNotEqual([], Rows),
     lists:foreach(
         fun(#{<<"class">> := ClassBin} = Row) ->
             ClassObj = beamtalk_class_registry:resolve_class_object(class_atom(Row)),
-            ?assert(is_record(ClassObj, beamtalk_object), ClassBin),
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassObj, ClassBin),
             ?assertNot(is_map(ClassObj), ClassBin),
-            ?assert(beamtalk_class_registry:is_class_object(ClassObj), ClassBin),
+            ?assert(beamtalk_class_object:is_class(ClassObj), ClassBin),
             ?assertEqual(
-                binary_to_atom(<<ClassBin/binary, " class">>, utf8),
-                beamtalk_primitive:class_of(ClassObj)
+                beamtalk_class_object:to_meta(ClassObj),
+                beamtalk_primitive:class_of_object(ClassObj)
             )
         end,
         Rows
-    ).
+    ),
+    %% The Rust and Erlang sides agree on the two tuple tags (the fixture pins
+    %% the Rust side to `sentinel_tags::CLASS_OBJECT` / `METACLASS_OBJECT`).
+    FixtureTags = [T || #{<<"tag">> := T} <- reserved_tuples()],
+    ?assert(lists:member(atom_to_binary(?BT_CLASS_OBJECT_TAG, utf8), FixtureTags)),
+    ?assert(lists:member(atom_to_binary(?BT_METACLASS_OBJECT_TAG, utf8), FixtureTags)).
 
 exception_family_routed() ->
     #{<<"exception_root">> := RootBin} = fixture(),
@@ -230,7 +233,14 @@ reserved_tuples_are_not_tuples() ->
             Tag = binary_to_atom(TagBin, utf8),
             Sample = reserved_sample(Tag),
             ?assertEqual(Size, tuple_size(Sample)),
-            ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
+            %% BT-5909: a future handle is an FFI-only value with no class; the
+            %% runtime no longer awaits it to find one, so `class_of/1` sees a
+            %% plain 2-tuple. The tag stays reserved so the compiler's guards
+            %% and `isKindOf:` still keep it out of the lowered Tuple tests.
+            case Tag of
+                beamtalk_future -> ok;
+                _ -> ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
+            end
         end,
         Tags
     ).
@@ -358,9 +368,8 @@ guard_disagreements(Rows) ->
 %% Every routed sample, plus values the fixture has no row for: empty
 %% containers, every reserved tuple head, a class object.
 agreement_samples() ->
-    %% A future is awaited before `isKindOf:` runs (the send answers for its
-    %% value) and `plain_value/1` keeps it out of the lowered test, so it is no
-    %% sample here.
+    %% A future handle is FFI-only (BT-5909) and `plain_value/1` keeps it out of
+    %% the lowered test, so it is no sample here.
     Reserved = [
         reserved_sample(binary_to_atom(T, utf8))
      || #{<<"tag">> := T} <- reserved_tuples(), T =/= <<"beamtalk_future">>
@@ -420,7 +429,14 @@ reserved_sample(beamtalk_future) ->
     beamtalk_future:resolve(Future, 42),
     Future;
 reserved_sample(beamtalk_object) ->
+    %% An actor instance: a live process, so the probe sends it answers.
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    {ok, Pid} = test_counter:start_link(0),
+    #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Pid};
+reserved_sample(?BT_CLASS_OBJECT_TAG) ->
     beamtalk_class_registry:resolve_class_object('Integer');
+reserved_sample(?BT_METACLASS_OBJECT_TAG) ->
+    beamtalk_class_object:new_meta('Integer', beamtalk_class_registry:whereis_class('Integer'));
 reserved_sample(beamtalk_supervisor) ->
     {beamtalk_supervisor, 'Supervisor', 'bt@stdlib@supervisor', beamtalk_test_proc:dead_pid()}.
 
@@ -532,29 +548,10 @@ string_special_selectors_bypass_target() ->
         special_selectors(Row)
     ).
 
-pid_special_selectors_match_runtime() ->
-    ?assertEqual(
-        lists:sort(special_selectors(row(<<"Pid">>))),
-        lists:sort(beamtalk_primitive:future_selectors())
-    ).
-
-%% `await` and `awaitForever` on a bare pid block until it answers, so only
-%% the selectors that return on a pid that is not a future are sent.
-pid_special_selectors_bypass_target() ->
-    Pid = spawn(fun() -> ok end),
-    Block = fun(_) -> ok end,
-    Sends = [{'await:', [0]}, {'whenResolved:', [Block]}, {'whenRejected:', [Block]}],
-    ?assertEqual([], [S || {S, _} <- Sends, not lists:member(S, special_selectors(row(<<"Pid">>)))]),
-    lists:foreach(
-        fun({Selector, Args}) ->
-            Calls = traced_calls(
-                [{'bt@stdlib@pid', dispatch, 3}],
-                fun() -> beamtalk_message_dispatch:send(Pid, Selector, Args) end
-            ),
-            ?assertEqual([], Calls, Selector)
-        end,
-        Sends
-    ).
+%% BT-5909: a bare pid answers no Future protocol, so `Pid` has no selector
+%% that bypasses `bt@stdlib@pid`.
+pid_has_no_special_selectors() ->
+    ?assertEqual([], special_selectors(row(<<"Pid">>))).
 
 supervisor_special_selectors_skip_lookup() ->
     lists:foreach(

@@ -27,6 +27,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     is_stdlib_path/1,
     load_binary_scoped/4,
     load_class_binary/4,
+    load_class_binary/5,
     store_class_source/2,
     class_lock_keys/1,
     module_class_keys/1,
@@ -73,9 +74,22 @@ re-check) otherwise.
 -spec load_class_binary(atom(), string(), binary(), [map()]) ->
     {ok, [binary()]} | {error, term()}.
 load_class_binary(ModuleName, LoadPath, Binary, Classes) ->
+    load_class_binary(ModuleName, LoadPath, Binary, Classes, undefined).
+
+-doc """
+`load_class_binary/4` for an install journalled by
+`beamtalk_workspace_install_journal`: the superclasses losing leaf status are
+noted in the journal entry before the load, so recovery activates with the
+same `activate_module/4` argument the forward path would have used.
+""".
+-spec load_class_binary(
+    atom(), string(), binary(), [map()], beamtalk_workspace_install_journal:id()
+) -> {ok, [binary()]} | {error, term()}.
+load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     NewlyNonLeafSuperclasses = beamtalk_repl_loader_recheck:superclasses_losing_leaf_status(
         Classes
     ),
+    beamtalk_workspace_install_journal:note(Journal, newly_non_leaf, NewlyNonLeafSuperclasses),
     case load_binary_scoped(ModuleName, LoadPath, Binary, Classes) of
         {module, ModuleName} -> {ok, NewlyNonLeafSuperclasses};
         {error, Reason} -> {error, Reason}
@@ -97,8 +111,10 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
     %% BT-5724: the one place a loader installs a class module, under the
     %% classes' edit locks (see `beamtalk_workspace_class_lock`).
     try
-        beamtalk_workspace_class_lock:with_available(class_lock_keys(Classes), fun() ->
+        beamtalk_workspace_install_job:with_available(class_lock_keys(Classes), fun() ->
             ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
+            %% BT-5928: past this claim an interrupt can no longer stop the install.
+            ok = beamtalk_workspace_install_job:claim_commit(),
             load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
         end)
     catch
@@ -149,7 +165,7 @@ installed.
 """.
 -spec with_module_classes_locked([binary() | atom()], fun(() -> T)) -> T.
 with_module_classes_locked(ClassNames, Fun) ->
-    beamtalk_workspace_class_lock:with_discovered(
+    beamtalk_workspace_install_job:with_discovered(
         fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
         fun(_Keys) -> Fun() end
     ).
@@ -197,7 +213,7 @@ taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
 with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
     answer_lock_refusal(
         fun(Locked) ->
-            beamtalk_workspace_class_lock:with_discovered_payload(
+            beamtalk_workspace_install_job:with_discovered_payload(
                 fun() ->
                     {ClassNames, Payload} = Discover(),
                     Keys = lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
@@ -262,7 +278,7 @@ edit's read of the source and its own write.
 -spec store_class_source(atom() | binary() | string(), string()) -> ok.
 store_class_source(Name, Source) ->
     Key = normalize_class_source_key(Name),
-    beamtalk_workspace_class_lock:with_available([Key], fun() ->
+    beamtalk_workspace_install_job:with_available([Key], fun() ->
         beamtalk_workspace_meta:set_class_source(Key, Source)
     end).
 

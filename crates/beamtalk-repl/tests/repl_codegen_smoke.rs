@@ -574,7 +574,8 @@ fn test_standalone_class_reference_uses_dynamic_module_name() {
     assert_has(&code, "call 'maps':'find'('Point', ");
     assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Point')");
     assert_lacks(&code, "resolve_class_reference");
-    assert_has(&code, "'Point class'");
+    // ADR 0158 D2: the class object is `{'$beamtalk_class', 'Point', Pid}`.
+    assert_has(&code, "{'$beamtalk_class', 'Point', ");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/dispatch.rs:1284-1330 ----
@@ -675,15 +676,15 @@ fn test_repl_expression_spawn_with_args_uses_class_module_index() {
 fn test_qualified_class_reference_standalone() {
     // ADR 0070 Phase 2: `json@Parser` as a standalone expression should use
     // the class registry with the short name 'Parser' and produce the
-    // canonical tag 'Parser class' in the class object tuple (BT-4074).
+    // canonical class name 'Parser' in the class object tuple (BT-4074, ADR 0158 D2).
     let code = repl_expression_code("json@Parser", "repl_eval");
 
     // Registry lookup uses the short class name
     assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Parser')");
 
-    // BT-4074: the class object carries the canonical tag, not a qualified one
-    assert_has(&code, "{'beamtalk_object', 'Parser class', ");
-    assert_lacks(&code, "json@Parser class");
+    // BT-4074: the class object carries the canonical name, not a qualified one
+    assert_has(&code, "{'$beamtalk_class', 'Parser', ");
+    assert_lacks(&code, "json@Parser");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/expressions.rs (4 string-interpolation tests) ----

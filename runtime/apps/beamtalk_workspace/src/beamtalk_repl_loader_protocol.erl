@@ -267,7 +267,7 @@ recheck_users(Result, _Classes, _Snapshot) ->
 %% protocols found under the lock (`with_discovered/2`). `Fun` gets the keys held.
 -spec with_recheck_locks([map()], [atom()], fun(([binary()]) -> T)) -> T.
 with_recheck_locks(Classes, ClassAtoms, Fun) ->
-    beamtalk_workspace_class_lock:with_discovered(
+    beamtalk_workspace_install_job:with_discovered(
         fun() ->
             beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
         end,
@@ -495,7 +495,7 @@ loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
 %% replaces too. `Fun` gets the keys held.
 -spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
 with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
-    beamtalk_workspace_class_lock:with_discovered(
+    beamtalk_workspace_install_job:with_discovered(
         fun() ->
             {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
             ProtocolKeys ++
@@ -732,14 +732,18 @@ install_protocol_fanout(
     %% `install_reload_result/2` lives) so this install can be intercepted by `meck` — see
     %% `beamtalk_repl_loader_tests.erl`'s
     %% `t_protocol_reload_rollback_merges_ambient_protocol_sources`.
-    case beamtalk_repl_loader_reload:install_reload_result(ProtocolResult, Path) of
+    %% Once the NEW protocol module is live, this reload's own edit becomes the
+    %% tracked source for any LATER cross-file `uses:` — see
+    %% `track_protocol_source/2`'s doc. The install journal tracks it with the
+    %% load (ADR 0157 A1b).
+    case
+        beamtalk_repl_loader_reload:install_reload_result(
+            {with_source, Source, ProtocolResult}, Path
+        )
+    of
         {error, Reason} ->
             {error, protocol_reload_install_failed_error(protocol, Reason)};
         {ok, ProtocolClassNames} ->
-            %% Now that the NEW protocol module is actually live, this
-            %% reload's own edit becomes the tracked source for any LATER
-            %% cross-file `uses:` — see `track_protocol_source/2`'s doc.
-            beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
             ProtocolInstalled = {protocol, Path, ProtocolClassNames},
             case install_fanout_users(CompiledUsers, [ProtocolInstalled]) of
                 {ok, InstalledRev} ->
@@ -828,13 +832,13 @@ rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources, Context)
                     {ok, protocol_definition, OldProtocolInfo} ->
                         case
                             beamtalk_repl_loader_reload:install_reload_result(
-                                {ok, protocol_definition, OldProtocolInfo}, Path
+                                {with_source, OldSource,
+                                    {ok, protocol_definition, OldProtocolInfo}},
+                                Path
                             )
                         of
                             {ok, _} ->
-                                beamtalk_repl_loader_support:track_protocol_source(
-                                    OldProtocolInfo, OldSource, Path
-                                );
+                                ok;
                             {error, Reason} ->
                                 log_rollback_failure(protocol, Reason, Context)
                         end;

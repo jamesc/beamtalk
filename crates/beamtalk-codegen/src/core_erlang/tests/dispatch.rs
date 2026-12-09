@@ -79,86 +79,6 @@ fn test_generate_keyword_message_send_creates_future() {
 }
 
 #[test]
-fn test_generate_await_message_uses_future_await() {
-    let mut generator = CoreErlangGenerator::new("test");
-
-    // Build: future await (special case - should NOT create new future)
-    let receiver = Expression::Identifier(Identifier::new("myFuture", Span::new(0, 8)));
-    let selector = MessageSelector::Unary("await".into());
-
-    let doc = generator
-        .generate_message_send(&receiver, &selector, &[])
-        .unwrap();
-    let output = doc.to_pretty_string();
-    // Special case: await uses beamtalk_future:await(), not the async protocol
-    assert_has(
-        "Should call beamtalk_future:await()",
-        &output,
-        &["beamtalk_future':'await'("],
-    );
-    assert_lacks(
-        "Should NOT use gen_server:cast for await",
-        &output,
-        &["gen_server':'cast'"],
-    );
-}
-
-#[test]
-fn test_generate_await_with_timeout() {
-    let mut generator = CoreErlangGenerator::new("test");
-
-    // Build: future await: 5000
-    let receiver = Expression::Identifier(Identifier::new("myFuture", Span::new(0, 8)));
-    let selector = MessageSelector::Keyword(vec![KeywordPart {
-        keyword: "await:".into(),
-        span: Span::new(9, 15),
-    }]);
-    let timeout = Expression::Literal(Literal::Integer(5000), Span::new(16, 20));
-
-    let doc = generator
-        .generate_message_send(&receiver, &selector, &[timeout])
-        .unwrap();
-    let output = doc.to_pretty_string();
-    // Should call beamtalk_future:await/2 with timeout
-    assert_has(
-        "Should call beamtalk_future:await()",
-        &output,
-        &["beamtalk_future':'await'("],
-    );
-    assert_has("Should include timeout value", &output, &["5000"]);
-    assert_lacks(
-        "Should NOT use gen_server:cast for await",
-        &output,
-        &["gen_server':'cast'"],
-    );
-}
-
-#[test]
-fn test_generate_await_forever() {
-    let mut generator = CoreErlangGenerator::new("test");
-
-    // Build: future awaitForever
-    let receiver = Expression::Identifier(Identifier::new("myFuture", Span::new(0, 8)));
-    let selector = MessageSelector::Unary("awaitForever".into());
-
-    let doc = generator
-        .generate_message_send(&receiver, &selector, &[])
-        .unwrap();
-    let output = doc.to_pretty_string();
-    // Should call beamtalk_future:await_forever/1
-    assert_has(
-        "Should call beamtalk_future:await_forever()",
-        &output,
-        &["beamtalk_future':'await_forever'("],
-    );
-    assert_lacks(
-        "Should NOT use gen_server:cast for awaitForever",
-        &output,
-        &["gen_server':'cast'"],
-    );
-}
-
-#[test]
 fn test_generate_binary_op_is_synchronous() {
     let mut generator = CoreErlangGenerator::new("test");
 
@@ -3408,9 +3328,10 @@ fn test_class_literal_reads_static_call_map() {
 }
 
 /// BT-4411: a literal naming a built-in whose routing-fixture row pins its
-/// own module (`String`) builds the class object with that module baked in:
-/// the pid is still the run-time `whereis` result and `class_not_found` is
-/// unchanged, but there is no `module_name_safe/1` lookup.
+/// own module (`String`) builds the class object straight from the run-time
+/// `whereis` result (`{'$beamtalk_class', 'String', Pid}`, no module slot,
+/// ADR 0158 D2); `class_not_found` is unchanged and there is no
+/// `module_name_safe/1` lookup.
 #[test]
 fn test_builtin_class_literal_bakes_pinned_module() {
     let mut generator = CoreErlangGenerator::new("bt@my_app@main");
@@ -3418,7 +3339,7 @@ fn test_builtin_class_literal_bakes_pinned_module() {
         .generate_class_reference("String")
         .to_pretty_string();
     let shape = regex::Regex::new(
-        r"(?s)case call 'erlang':'whereis'\('beamtalk_class_String'\) of\s*<'undefined'> when 'true' -> .*'class_not_found', 'String'.*<([\w@]+)> when 'true' -> \{'beamtalk_object', 'String class', 'bt@stdlib@string', ([\w@]+)\}\s*end",
+        r"(?s)case call 'erlang':'whereis'\('beamtalk_class_String'\) of\s*<'undefined'> when 'true' -> .*'class_not_found', 'String'.*<([\w@]+)> when 'true' -> \{'\$beamtalk_class', 'String', ([\w@]+)\}\s*end",
     )
     .unwrap();
     let caps = shape
@@ -3484,8 +3405,8 @@ fn test_every_stdlib_pinned_row_is_its_class_module() {
 // --- ADR 0070 Phase 2: Package-qualified class reference codegen tests ---
 
 /// BT-4074: a package-qualified class reference in compiled (non-REPL) code
-/// builds the canonical class object — tag `'Parser class'`, never
-/// `'json@Parser class'` — so it compares equal to the class object the
+/// builds the canonical class object — name `'Parser'`, never
+/// `'json@Parser'` — so it compares equal to the class object the
 /// runtime builds for the same class (`3 class == stdlib@Integer`).
 #[test]
 fn test_qualified_class_reference_uses_canonical_tag() {
@@ -3956,7 +3877,7 @@ fn test_class_method_explicit_class_reference_binds_the_named_class() {
     assert_has(
         "the guard does not depend on the receiver.",
         &code,
-        &["'class_self_direct_ok'('OpenCls class', 'OpenCls class', 'OpenCls', 'foo')"],
+        &["'class_self_direct_ok'('OpenCls', 'OpenCls class', 'OpenCls', 'foo')"],
     );
     assert_has(
         "the guarded arm passes the receiver, which is OpenCls in this arm.",
@@ -3990,7 +3911,7 @@ fn test_explicit_own_class_send_cases_on_the_receiver_tag() {
     let end = run[1..].find("\n'").map_or(run.len(), |e| e + 1);
     let run = &run[..end];
     let tag_case = run
-        .find("case call 'erlang':'element'(2, ClassSelf) of <'Base class'> when 'true' ->")
+        .find("case call 'erlang':'element'(2, ClassSelf) of <'Base'> when 'true' ->")
         .unwrap_or_else(|| panic!("the send cases on the receiver tag. Got:\n{run}"));
     let literal_arm = tag_case
         + run[tag_case..]
@@ -4058,7 +3979,7 @@ fn test_nested_own_class_sends_in_block_args_compile_once() {
         "one literal-send guard per send. Got:\n{go}"
     );
     assert_eq!(
-        go.matches("<'Base class'> when 'true'").count(),
+        go.matches("<'Base'> when 'true'").count(),
         4,
         "one receiver-tag case per send. Got:\n{go}"
     );
@@ -4072,7 +3993,7 @@ fn test_self_send_in_class_method_has_no_receiver_tag_case() {
     assert_lacks(
         "self sends are not own-class literal sends.",
         &code,
-        &["case call 'erlang':'element'(2, ClassSelf) of <'Base class'>"],
+        &["case call 'erlang':'element'(2, ClassSelf) of <'Base'>"],
     );
     assert_has(
         "self who walks from the receiver.",

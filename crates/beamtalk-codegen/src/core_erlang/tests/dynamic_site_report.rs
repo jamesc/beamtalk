@@ -145,24 +145,6 @@ fn builtin_without_a_single_module_reports_why() {
 }
 
 #[test]
-fn builtin_special_selector_reports_itself() {
-    // `Pid` answers the future protocol through `beamtalk_future`, so
-    // `whenResolved:` stays dynamic; the reason names that one selector (the
-    // old whole-row wording read "and 0 other selectors" for a one-entry
-    // list).
-    let hint = hint_for(
-        "Object subclass: Caller\n  run: p :: Pid => p whenResolved: [:v | v]\n",
-        "whenResolved:",
-    );
-    assert!(
-        hint.contains(
-            "reason: builtin — Pid: the dynamic path answers 'whenResolved:' outside bt@stdlib@pid"
-        ),
-        "{hint}"
-    );
-}
-
-#[test]
 fn open_value_class_send_is_converted() {
     // BT-4293: an open Value class takes the guarded direct call, so the
     // send is no longer a dynamic site (only the guard-miss fallback is).

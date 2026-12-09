@@ -1288,8 +1288,9 @@ source_file_unreadable_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assertEqual(<<"source_file_unreadable">>, maps:get(reason, hd(Conflicts)))
     ].
 
-%% Filter by a class *object* (`#beamtalk_object{class = 'Counter class'}`):
-%% normalise_filter strips the " class" suffix and matches the entry's class.
+%% Filter by a class *object* (`{?BT_CLASS_OBJECT_TAG, 'Counter', _}`):
+%% normalise_filter reads the class name from the tuple and matches the entry's
+%% class.
 filter_by_class_object(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
@@ -1309,12 +1310,7 @@ filter_by_class_object(#{proj_dir := ProjDir}) ->
             <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
-    %% The 'Counter class' atom must exist for class_display_name to resolve.
-    ClassObj = #beamtalk_object{
-        class = binary_to_atom(<<"Counter class">>, utf8),
-        class_mod = counter,
-        pid = self()
-    },
+    ClassObj = beamtalk_class_object:new('Counter', self()),
     {ok, Summary} = beamtalk_workspace_flush:flush(ClassObj),
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),

@@ -65,6 +65,20 @@
     pid :: pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()}
 }).
 
+%% Class and metaclass objects (ADR 0158 D2).
+%%
+%% A class object is `{?BT_CLASS_OBJECT_TAG, Name, Pid}` and a metaclass object
+%% `{?BT_METACLASS_OBJECT_TAG, Name, Pid}`: an explicit tuple tag, the class name
+%% (never a name with a suffix) and the class process (kept until the per-class
+%% process goes, ADR 0158 D3). Build and take them apart with
+%% `beamtalk_class_object`; the guard macros below are for function heads.
+-define(IS_CLASS_OBJECT(X),
+    (is_tuple(X) andalso tuple_size(X) =:= 3 andalso element(1, X) =:= ?BT_CLASS_OBJECT_TAG)
+).
+-define(IS_METACLASS_OBJECT(X),
+    (is_tuple(X) andalso tuple_size(X) =:= 3 andalso element(1, X) =:= ?BT_METACLASS_OBJECT_TAG)
+).
+
 %% @doc Structured error record for runtime errors.
 %%
 %% All Beamtalk errors use this consistent structure for better tooling

@@ -445,16 +445,16 @@ find stdlib/test -maxdepth 1 -name '*.bt' | wc -l
 TestCase subclass: CounterTest
 
   testInitialValue =>
-    self assert: (Counter spawn getValue await) equals: 0
+    self assert: (Counter spawn getValue) equals: 0
 
   testIncrement =>
-    self assert: (Counter spawn increment await) equals: 1
+    self assert: (Counter spawn increment) equals: 1
 
   testMultipleIncrements =>
     | counter |
     counter := Counter spawn.
-    3 timesRepeat: [counter increment await].
-    self assert: (counter getValue await) equals: 3
+    3 timesRepeat: [counter increment].
+    self assert: (counter getValue) equals: 3
 ```
 
 **Lifecycle:** For each test method: create fresh instance → `setUp` → test method → `tearDown`

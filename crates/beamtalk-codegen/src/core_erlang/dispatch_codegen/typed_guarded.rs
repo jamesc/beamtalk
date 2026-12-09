@@ -11,6 +11,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
@@ -249,7 +250,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         if !is_character_typed_receiver(receiver) {
             return Ok(None);
         }
@@ -266,22 +267,26 @@ impl CoreErlangGenerator {
                 let call_doc = Document::Str(
                     "call 'beamtalk_primitive':'class_of_object_by_name'('Character')",
                 );
-                return Ok(Some(self.close_prelude(&preamble, call_doc, "CharClsRes")));
+                return Ok(Some(Lowered::Value(self.close_prelude(
+                    &preamble,
+                    call_doc,
+                    "CharClsRes",
+                ))));
             }
             Some(WellKnownSelector::RespondsTo) => {
                 let exprs: [&Expression; 2] = [receiver, &arguments[0]];
-                return Ok(Some(self.sequenced_runtime_call(
+                return Ok(Some(Lowered::Value(self.sequenced_runtime_call(
                     "bt@stdlib@character",
                     "has_method",
                     &exprs,
                     "CharResp",
                     |operands| operands.into_iter().skip(1).collect(),
-                )?));
+                )?)));
             }
             Some(WellKnownSelector::Perform | WellKnownSelector::PerformWithArgs) => {
-                return Ok(Some(self.generate_character_typed_dispatch(
-                    receiver, selector, arguments,
-                )?));
+                return Ok(Some(Lowered::Value(
+                    self.generate_character_typed_dispatch(receiver, selector, arguments)?,
+                )));
             }
             _ => {}
         }
@@ -301,6 +306,9 @@ impl CoreErlangGenerator {
         // One walk for both, so a literal-block `ifFalse:ifTrue:` the
         // conditional lowering declines reaches the later handlers and the
         // Character dispatch under the selector as written (BT-4991).
+        // The remaining handlers may answer a carrier (the `object` handler's
+        // inlined nil conditional, `$a ifNotNil: [:c | n := n + 1]`), so the
+        // walk's `Lowered` passes straight through.
         Ok(Some(self.dispatch_send_through_handlers(
             receiver,
             selector,
@@ -1300,7 +1308,7 @@ impl CoreErlangGenerator {
     ///                     <'undefined'> when 'true' ->
     ///                         call 'beamtalk_primitive':'class_of_object'(R)
     ///                     <Pid> when 'true' ->
-    ///                         {'beamtalk_object', 'Pt class', 'bt@pt', Pid}
+    ///                         {'$beamtalk_class', 'Pt', Pid}
     ///                 end
     ///             <NoMatch> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
     ///         end
@@ -1310,20 +1318,11 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// On a tag match this is the tuple `class_of_object_by_name/1` derives
-    /// (`resolve_class_object/1`): the tag is `metaclass_tag` of the class
-    /// name (pinned to `class_object_tag/1` by the shared conformance
-    /// fixture), the pid is looked up live on every evaluation (a restarted
-    /// class process is found), and the module is the compile-time pin of
-    /// BT-4069's direct `dispatch/3` with the same trust model (see
-    /// [`Self::typed_tagged_target`]): a same-module redefinition or reload
-    /// keeps it current. A removed class (`whereis` answers `'undefined'`)
-    /// and every guard miss take the dynamic call, so a lying annotation, a
-    /// subclass instance or a future changes nothing.
-    ///
-    /// Known limitation (BT-4200, shared with the direct `dispatch/3`): a class
-    /// redefined into a *different* module after this unit compiled leaves
-    /// the pin stale, and the answer then differs from the class reference
-    /// in its module field until the caller is recompiled.
+    /// (`resolve_class_object/1`): `{'$beamtalk_class', Name, Pid}` (ADR 0158
+    /// D2, no module slot), the pid looked up live on every evaluation (a
+    /// restarted class process is found). A removed class (`whereis` answers
+    /// `'undefined'`) and every guard miss take the dynamic call, so a lying
+    /// annotation, a subclass instance or a future changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
         &mut self,
         receiver: &Expression,
@@ -1342,11 +1341,7 @@ impl CoreErlangGenerator {
             " <",
             leaf::var(pid_var.clone()),
             "> when 'true' -> ",
-            Self::class_object_tuple_doc(
-                &target.class_name,
-                leaf::atom(target.module_name.clone()),
-                leaf::var(pid_var),
-            ),
+            Self::class_object_tuple_doc(&target.class_name, leaf::var(pid_var)),
             " end",
         ];
         let case_doc = self.class_tag_guarded_doc(

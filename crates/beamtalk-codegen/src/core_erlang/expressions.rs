@@ -23,6 +23,7 @@ use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
 use super::synced_call::ActorStateSource;
 use super::threaded_ir::{self, StateReadSite, ThreadedStmt, ValueRef};
 use super::{CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -140,7 +141,7 @@ impl CoreErlangGenerator {
                     }
                 }
                 StringSegment::Interpolation(expr) => {
-                    let expr_doc = self.expression_doc(expr)?;
+                    let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                     let (chain_prefix, reference) =
                         self.interpolation_segment_chain(expr_doc, expr);
                     let_bindings.push(chain_prefix);
@@ -968,59 +969,6 @@ impl CoreErlangGenerator {
             self.threaded_scope(),
         );
         self.report_threaded_ir_verify_errors(&errors, invariant_label, span);
-    }
-
-    /// Generates await expression.
-    ///
-    /// Delegates to `beamtalk_future:await/1` which blocks until the future
-    /// is resolved or rejected (with 30-second default timeout):
-    /// ```erlang
-    /// call 'beamtalk_future':'await'(Future)
-    /// ```
-    pub(super) fn generate_await(&mut self, future: &Expression) -> Result<Document<'static>> {
-        // Delegate to beamtalk_future:await/1, which uses 30s default timeout
-        let future_doc = self.expression_doc(future)?;
-        Ok(docvec!["call 'beamtalk_future':'await'(", future_doc, ")"])
-    }
-
-    /// Generates await with explicit timeout.
-    ///
-    /// Delegates to `beamtalk_future:await/2` with an explicit timeout value:
-    /// ```erlang
-    /// call 'beamtalk_future':'await'(Future, Timeout)
-    /// ```
-    pub(super) fn generate_await_with_timeout(
-        &mut self,
-        future: &Expression,
-        timeout: &Expression,
-    ) -> Result<Document<'static>> {
-        let future_doc = self.expression_doc(future)?;
-        let timeout_doc = self.expression_doc(timeout)?;
-        Ok(docvec![
-            "call 'beamtalk_future':'await'(",
-            future_doc,
-            ", ",
-            timeout_doc,
-            ")"
-        ])
-    }
-
-    /// Generates awaitForever expression.
-    ///
-    /// Delegates to `beamtalk_future:await_forever/1` which waits indefinitely:
-    /// ```erlang
-    /// call 'beamtalk_future':'await_forever'(Future)
-    /// ```
-    pub(super) fn generate_await_forever(
-        &mut self,
-        future: &Expression,
-    ) -> Result<Document<'static>> {
-        let future_doc = self.expression_doc(future)?;
-        Ok(docvec![
-            "call 'beamtalk_future':'await_forever'(",
-            future_doc,
-            ")"
-        ])
     }
 
     /// Generates code for cascade expressions.

@@ -41,7 +41,7 @@ lookup first, then applies the lookup result here, or falls through to the class
     beamtalk_class_dispatch:selector(),
     list(),
     {ok, beamtalk_class_dispatch:class_name(), atom()} | not_found,
-    #beamtalk_object{}
+    beamtalk_class_object:class_object()
 ) -> term() | no_return().
 class_self_dispatch_chain(ClassName, Selector, Args, Found, ClassSelf) ->
     class_self_dispatch_chain(ClassName, Selector, Args, Found, ClassSelf, true).
@@ -58,7 +58,7 @@ sends `super` of the unknown selector cannot be re-entered.
     beamtalk_class_dispatch:selector(),
     list(),
     {ok, beamtalk_class_dispatch:class_name(), atom()} | not_found,
-    #beamtalk_object{},
+    beamtalk_class_object:class_object(),
     boolean()
 ) -> term() | no_return().
 class_self_dispatch_chain(ClassName, Selector, Args, Found, ClassSelf, Forward) ->
@@ -127,7 +127,7 @@ own). Raises the structured
     beamtalk_class_dispatch:class_name(),
     beamtalk_class_dispatch:selector(),
     list(),
-    #beamtalk_object{}
+    beamtalk_class_object:class_object()
 ) ->
     term() | no_return().
 class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf) ->
@@ -137,15 +137,15 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf) ->
     beamtalk_class_dispatch:class_name(),
     beamtalk_class_dispatch:selector(),
     list(),
-    #beamtalk_object{},
+    beamtalk_class_object:class_object(),
     boolean()
 ) ->
     term() | no_return().
 class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) ->
     case ClassSelf of
-        #beamtalk_object{pid = ReceiverPid} when not is_pid(ReceiverPid) ->
+        {?BT_CLASS_OBJECT_TAG, _Name, ReceiverPid} when not is_pid(ReceiverPid) ->
             raise_class_self_dnu(ClassName, Selector);
-        #beamtalk_object{pid = ReceiverPid} ->
+        {?BT_CLASS_OBJECT_TAG, _Name, ReceiverPid} ->
             try beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
                 {ok, Result} -> Result;
                 not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
@@ -179,7 +179,7 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) -
     beamtalk_class_dispatch:class_name(),
     beamtalk_class_dispatch:selector(),
     list(),
-    #beamtalk_object{}
+    beamtalk_class_object:class_object()
 ) ->
     term() | no_return().
 class_self_dispatch_local(ClassName, Selector, Args, ClassSelf) ->
@@ -294,7 +294,7 @@ raise_test_spawn_self_dispatch_unsupported(ClassName, Selector) ->
     beamtalk_class_dispatch:class_name(),
     beamtalk_class_dispatch:selector(),
     list(),
-    #beamtalk_object{},
+    beamtalk_class_object:class_object(),
     boolean()
 ) -> term() | no_return().
 class_self_unknown(ClassName, Selector, Args, ClassSelf, true) when

@@ -47,7 +47,6 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 -export([
     tagged_map_dispatch/1,
     proxy_routes/0,
-    future_selectors/0,
     is_string_binary_shared_selector/1
 ]).
 -endif.
@@ -146,12 +145,15 @@ class_of(X) when is_atom(X) -> 'Symbol';
 class_of(X) when is_list(X) -> 'List';
 class_of(X) when is_map(X) ->
     beamtalk_tagged_map:class_of(X, 'Dictionary');
-class_of({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before type inspection.
-    class_of(beamtalk_future:await(Future));
 class_of(X) when is_tuple(X), tuple_size(X) >= 2, element(1, X) =:= beamtalk_object ->
     % Extract class field from #beamtalk_object{}
     element(2, X);
+class_of({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    % A class object's class is its metaclass, named by the opaque class-side
+    % key (`'Foo class'`), as before ADR 0158 D2 moved the tag into the tuple.
+    beamtalk_class_registry:class_object_tag(Name);
+class_of({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
+    'Metaclass';
 class_of(X) when is_tuple(X), tuple_size(X) =:= 4, element(1, X) =:= beamtalk_supervisor ->
     % Extract class name from {beamtalk_supervisor, ClassName, Module, Pid}
     element(2, X);
@@ -267,28 +269,22 @@ deep_tag_strings(Other) ->
 -doc """
 Return the class of any value as a first-class class object.
 
-ADR 0036: For class objects (tagged with " class" suffix) returns a real
-metaclass object instead of the sentinel atom 'Metaclass'. For metaclass
-objects (tagged with 'Metaclass'), returns the same struct (idempotent) to
+ADR 0036: For class objects (`{'$beamtalk_class', Name, Pid}`) returns a real
+metaclass object (`{'$beamtalk_metaclass', Name, Pid}`) instead of the sentinel
+atom 'Metaclass'. For metaclass objects, returns the same struct (idempotent) to
 enable the self-grounding invariant: `Metaclass class class == Metaclass class`.
 """.
--spec class_of_object(term()) -> #beamtalk_object{} | atom().
-class_of_object({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before class object inspection.
-    class_of_object(beamtalk_future:await(Future));
-class_of_object(#beamtalk_object{class = 'Metaclass', class_mod = ClassMod, pid = Pid}) ->
+-spec class_of_object(term()) -> tuple() | atom().
+class_of_object({?BT_METACLASS_OBJECT_TAG, _Name, _Pid} = Meta) ->
     %% ADR 0036 self-grounding: class of a metaclass object is itself (idempotent).
     %% This ensures `Metaclass class class == Metaclass class` holds via structural
-    %% equality: both produce #beamtalk_object{class='Metaclass', pid=MetaclassPid}.
-    #beamtalk_object{class = 'Metaclass', class_mod = ClassMod, pid = Pid};
-class_of_object(#beamtalk_object{class = ClassName, pid = Pid}) ->
-    %% ADR 0036: class of a class object → real metaclass object (wraps same pid).
-    case beamtalk_class_registry:is_class_name(ClassName) of
-        true ->
-            #beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid};
-        false ->
-            class_of_object_inner(ClassName)
-    end;
+    %% equality.
+    Meta;
+class_of_object({?BT_CLASS_OBJECT_TAG, _Name, _Pid} = Class) ->
+    %% ADR 0036: class of a class object → real metaclass object (same name, same pid).
+    beamtalk_class_object:to_meta(Class);
+class_of_object(#beamtalk_object{class = ClassName}) ->
+    class_of_object_inner(ClassName);
 class_of_object(X) ->
     ClassName = class_of(X),
     class_of_object_inner(ClassName).
@@ -353,14 +349,13 @@ resolve_class_object(ClassName) ->
         undefined ->
             {nocache, ClassName};
         Pid when is_pid(Pid) ->
+            %% The class object carries no module (ADR 0158 D2); the cache still
+            %% holds only a registered class (one with a metadata row).
             case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, Module} ->
-                    ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-                    {cache, {beamtalk_object, ClassTag, Module, Pid}};
+                {ok, _Module} ->
+                    {cache, beamtalk_class_object:new(ClassName, Pid)};
                 not_found ->
-                    ModuleName = beamtalk_object_class:module_name(Pid),
-                    ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-                    {nocache, {beamtalk_object, ClassTag, ModuleName, Pid}}
+                    {nocache, beamtalk_class_object:new(ClassName, Pid)}
             end
     end.
 
@@ -374,7 +369,7 @@ removal) either rewrites the metadata row (flushing the cache) or kills
 the old pid. Anything else forces a re-derive.
 """.
 -spec valid_class_object(term()) -> boolean().
-valid_class_object({beamtalk_object, _, _, Pid}) when is_pid(Pid) ->
+valid_class_object({?BT_CLASS_OBJECT_TAG, _, Pid}) when is_pid(Pid) ->
     is_process_alive(Pid);
 valid_class_object(_) ->
     false.
@@ -415,23 +410,16 @@ print_string(X) when is_atom(X) ->
     iolist_to_binary([<<"#">>, erlang:atom_to_binary(X, utf8)]);
 print_string(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [print_string(E) || E <- X]), <<")">>]);
-print_string({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before string conversion.
-    print_string(beamtalk_future:await(Future));
-print_string(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
+print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
-    ClassName = beamtalk_object_class_read:class_name_safe(Pid),
-    iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
-print_string(#beamtalk_object{class = ClassName} = Obj) ->
-    case beamtalk_class_registry:is_class_name(ClassName) of
-        true ->
-            %% Class object — bare class name (ADR 0094).
-            beamtalk_class_registry:class_display_name(ClassName);
-        false ->
-            %% ADR 0094: live actor instances render kind-headed and positional,
-            %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
-            process_label(Obj)
-    end;
+    iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
+print_string({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    %% Class object — bare class name (ADR 0094).
+    atom_to_binary(Name, utf8);
+print_string(#beamtalk_object{} = Obj) ->
+    %% ADR 0094: live actor instances render kind-headed and positional,
+    %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
+    process_label(Obj);
 print_string(X) when is_map(X) -> print_string_map(X);
 print_string(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
@@ -550,20 +538,14 @@ display_string_1(nil) ->
 display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [display_string(E) || E <- X]), <<")">>]);
-display_string_1({beamtalk_future, _} = Future) ->
-    display_string(beamtalk_future:await(Future));
-display_string_1(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(Pid),
-    iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
-display_string_1(#beamtalk_object{class = ClassName} = Obj) ->
-    case beamtalk_class_registry:is_class_name(ClassName) of
-        true ->
-            beamtalk_class_registry:class_display_name(ClassName);
-        false ->
-            %% ADR 0094: displayString for actors delegates to printString;
-            %% BT-5894: an override is honoured, bounded, label on failure.
-            beamtalk_actor_print:render(Obj)
-    end;
+display_string_1({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
+    iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
+display_string_1({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    atom_to_binary(Name, utf8);
+display_string_1(#beamtalk_object{} = Obj) ->
+    %% ADR 0094: displayString for actors delegates to printString;
+    %% BT-5894: an override is honoured, bounded, label on failure.
+    beamtalk_actor_print:render(Obj);
 display_string_1(X) when is_map(X) ->
     beamtalk_tagged_map:format_for_display(X);
 display_string_1({beamtalk_supervisor, _, _, _} = Sup) ->
@@ -711,12 +693,9 @@ is_pid_alive_safe(Pid) ->
 
 -doc "Send a message to any value (actor or primitive).".
 -spec send(term(), atom(), list()) -> term().
-send({beamtalk_future, _} = Future, Selector, Args) ->
-    %% Auto-await tagged futures before dispatching.
-    send(beamtalk_future:await(Future), Selector, Args);
-send(#beamtalk_object{class = 'Metaclass', pid = Pid} = Self, Selector, Args) ->
+send({?BT_METACLASS_OBJECT_TAG, _Name, Pid} = Self, Selector, Args) ->
     %% ADR 0036: Route metaclass objects through the Metaclass dispatch chain.
-    %% Must be matched before the generic #beamtalk_object{} clause below.
+    %% Must be matched before the generic tuple clauses below.
     beamtalk_class_dispatch:metaclass_send(Pid, Selector, Args, Self);
 send(#beamtalk_object{pid = Pid}, Selector, Args) ->
     gen_server:call(Pid, {Selector, Args});
@@ -736,7 +715,7 @@ send(#{?BT_CLASS_TAG_KEY := Class} = X, Selector, Args) when
 send(X, Selector, Args) when is_map(X) ->
     send_map(X, Selector, Args);
 send(X, Selector, Args) when is_pid(X) ->
-    send_pid(X, Selector, Args);
+    dispatch_via_module(X, Selector, Args);
 send(X, Selector, Args) when is_bitstring(X), not is_binary(X) ->
     send_bitstring(X, Selector, Args);
 send(X, Selector, Args) ->
@@ -828,51 +807,6 @@ send_map(X, Selector, Args) ->
     end.
 
 -doc """
-Dispatch messages to a pid value.
-
-Routes Future-specific selectors directly to beamtalk_future.
-All other selectors fall through to the Pid stdlib module.
-""".
--spec send_pid(pid(), atom(), list()) -> term().
-send_pid(X, await, _Args) ->
-    beamtalk_future:await(X);
-send_pid(X, awaitForever, _Args) ->
-    beamtalk_future:await_forever(X);
-send_pid(X, 'await:', [#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}]) ->
-    %% `Future await:` accepts a Duration as well as Integer ms.
-    %% Matched structurally — beamtalk_runtime cannot call into
-    %% beamtalk_stdlib (beamtalk_duration), dependencies flow down only.
-    beamtalk_future:await(X, Ms);
-send_pid(X, 'await:', [Timeout]) ->
-    beamtalk_future:await(X, Timeout);
-send_pid(X, 'whenResolved:', [Block]) ->
-    beamtalk_future:when_resolved(X, Block);
-send_pid(X, 'whenRejected:', [Block]) ->
-    beamtalk_future:when_rejected(X, Block);
-send_pid(X, Selector, Args) ->
-    dispatch_via_module(X, Selector, Args).
-
--doc """
-True if the selector belongs to the Future protocol.
-
-Used by both send_pid/3 and responds_to/2 to recognise Future-specific
-messages on bare pids.
-""".
--spec is_future_selector(atom()) -> boolean().
-is_future_selector(Selector) ->
-    lists:member(Selector, future_selectors()).
-
--doc """
-The Future protocol `send_pid/3` answers on a bare pid instead of the `Pid`
-module. The routing conformance test pins this list against the `Pid` row's
-`special_selectors` in `test/fixtures/tagged_map_routing_conformance.json`
-(BT-4292); `send_pid/3` has one clause per selector.
-""".
--spec future_selectors() -> [atom()].
-future_selectors() ->
-    [await, awaitForever, 'await:', 'whenResolved:', 'whenRejected:'].
-
--doc """
 Check if a value responds to a given selector.
 
 ADR 0032 Phase 3: For actor instances (#beamtalk_object{}), delegate to
@@ -881,45 +815,27 @@ The previous approach (Mod:has_method/1) only checked locally-defined methods,
 causing inherited methods (e.g. 'class' from ProtoObject) to return false.
 """.
 -spec responds_to(term(), atom()) -> boolean().
-responds_to({beamtalk_future, _} = Future, Selector) ->
-    %% Auto-await tagged futures before protocol checking.
-    responds_to(beamtalk_future:await(Future), Selector);
-responds_to(#beamtalk_object{class = Tag} = Obj, Selector) ->
+responds_to({?BT_CLASS_OBJECT_TAG, Name, _Pid}, Selector) ->
     %% Class objects (e.g., Counter as a value) are instances
     %% of 'Class', so fall back to the Class -> Behaviour -> Object hierarchy
     %% for generic protocol — but first check the class's OWN class-side
     %% methods (class_understands_class_selector/2), since those
-    %% are not reachable via the generic 'Class' walk (the metaclass tag is
-    %% virtual, per class_object_tag/1's own doc comment).
-    case beamtalk_class_registry:is_class_object(Obj) of
-        true ->
-            class_responds_to(class_name_from_tag(Tag), Selector);
-        false ->
-            ClassName = class_name_from_tag(Tag),
-            beamtalk_dispatch:responds_to(Selector, ClassName)
-    end;
+    %% are not reachable via the generic 'Class' walk.
+    class_responds_to(Name, Selector);
+responds_to({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Selector) ->
+    beamtalk_dispatch:responds_to(Selector, 'Metaclass');
+responds_to(#beamtalk_object{class = ClassName}, Selector) ->
+    beamtalk_dispatch:responds_to(Selector, ClassName);
 responds_to(X, Selector) when is_tuple(X) ->
     %% Handle tuples that might be beamtalk_objects not matching the record pattern
     case tuple_size(X) >= 4 andalso element(1, X) =:= beamtalk_object of
         true ->
-            %% Class objects — see the record-pattern clause above.
-            case beamtalk_class_registry:is_class_object(X) of
-                true ->
-                    Tag = element(2, X),
-                    class_responds_to(class_name_from_tag(Tag), Selector);
-                false ->
-                    Tag = element(2, X),
-                    ClassName = class_name_from_tag(Tag),
-                    beamtalk_dispatch:responds_to(Selector, ClassName)
-            end;
+            beamtalk_dispatch:responds_to(Selector, element(2, X));
         false ->
             responds_via_module(X, Selector)
     end;
 responds_to(X, Selector) when is_map(X) ->
     responds_to_map(X, Selector);
-responds_to(X, Selector) when is_pid(X) ->
-    %% Future-specific selectors are handled by send_pid/3.
-    is_future_selector(Selector) orelse responds_via_module(X, Selector);
 responds_to(X, Selector) ->
     %% All other primitives: route through module_for_value/1
     responds_via_module(X, Selector).
@@ -1709,20 +1625,13 @@ escape_string_char(0) -> <<"\\0">>;
 escape_string_char(C) -> <<C/utf8>>.
 
 -doc """
-Extract the class name atom from a class tag or class object tag.
+The class name a generated `element(2, ClassSelf)` carries.
 
-Handles both plain instance tags (e.g. 'Counter') and class object tags
-(e.g. 'Counter class') — in both cases returns the class name atom 'Counter'.
-Used by responds_to/2 to delegate to beamtalk_dispatch:responds_to/2, and
-(ADR 0109 amendment) called directly from generated Core Erlang to
-untag `element(2, ClassSelf)` at the inherited-self-dispatch and instantiation-
-intrinsic sites in `dispatch_codegen.rs`/`mod.rs` — hence the export.
+A class object's second element is already the class name (ADR 0158 D2), so this
+is the identity on an atom. It stays exported because generated Core Erlang calls
+it at the inherited-self-dispatch and instantiation-intrinsic sites
+(ADR 0109 amendment).
 """.
--spec class_name_from_tag(atom()) -> atom() | undefined.
-class_name_from_tag(Tag) ->
-    Bin = beamtalk_class_registry:class_display_name(Tag),
-    try
-        binary_to_existing_atom(Bin, utf8)
-    catch
-        error:badarg -> undefined
-    end.
+-spec class_name_from_tag(atom()) -> atom().
+class_name_from_tag(Name) when is_atom(Name) ->
+    Name.

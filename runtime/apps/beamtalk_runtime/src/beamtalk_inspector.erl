@@ -234,7 +234,7 @@ cursor(Subject, Parent, Path) ->
 %% foreign OTP pid is `#foreign`. A `List`/`Array`/`Set`/`Dictionary`/`Bag` is
 %% `#collection`. Everything else (including a tagged `Value`) is `#value`.
 -spec classify(term(), inspector() | nil, [term()], provenance()) -> inspector().
-classify(#beamtalk_object{pid = Pid} = Obj, Parent, Path, Prov) when is_pid(Pid) ->
+classify(#beamtalk_object{pid = Pid}, Parent, Path, _Prov) when is_pid(Pid) ->
     %% A class object (e.g. `Counter`) is a `#beamtalk_object{}` whose `pid` field
     %% holds its *class registry* gen_server — a live but unrelated pid. Without
     %% this guard it would classify as `#foreign` and surface the registry
@@ -243,10 +243,13 @@ classify(#beamtalk_object{pid = Pid} = Obj, Parent, Path, Prov) when is_pid(Pid)
     %% the class object record (no drillable slots — a `#beamtalk_object{}` is not
     %% a tagged map — a correct, non-leaky `Inspector(Counter class)`). An actor
     %% *instance* handle (not a class object) falls through to `process_cursor`.
-    case beamtalk_class_registry:is_class_object(Obj) of
-        true -> value_cursor(Obj, Parent, Path, Prov);
-        false -> process_cursor(Pid, Parent, Path)
-    end;
+    process_cursor(Pid, Parent, Path);
+classify(Obj, Parent, Path, Prov) when ?IS_CLASS_OBJECT(Obj); ?IS_METACLASS_OBJECT(Obj) ->
+    %% A class object (e.g. `Counter`) holds its *class registry* gen_server in
+    %% its pid slot — a live but unrelated pid. Inspecting a class should view
+    %% the class, not its backing process, so it is a `#value` cursor over the
+    %% class object (no drillable slots): `Inspector(Counter class)`.
+    value_cursor(Obj, Parent, Path, Prov);
 classify(#beamtalk_object{pid = {registered, Name}}, Parent, Path, Prov) ->
     case erlang:whereis(Name) of
         Pid when is_pid(Pid) -> process_cursor(Pid, Parent, Path);

@@ -34,6 +34,7 @@ bindings while sharing access to actors and loaded modules.
     eval_trace/2,
     interrupt/1,
     interrupt/2,
+    interrupted_error/1,
     get_bindings/1,
     get_alias_table/1,
     get_session_id/1,
@@ -450,6 +451,22 @@ spawn_eval_worker(Fun) ->
     Spawned.
 
 -doc """
+The error an interrupted eval answers. `Landed` is true when an install the eval
+waited on had already committed (BT-5928, ADR 0157): the edit stays, and the
+message and the `edit_landed` detail (the wire field of the same name) say so,
+so the interrupt is not read as a cancelled edit.
+""".
+-spec interrupted_error(boolean()) -> #beamtalk_error{}.
+interrupted_error(false) ->
+    beamtalk_error:with_message(beamtalk_error:new(interrupted, 'REPL'), <<"Interrupted">>);
+interrupted_error(true) ->
+    Err = beamtalk_error:with_message(
+        beamtalk_error:new(interrupted, 'REPL'),
+        <<"Interrupted, but the edit had already been installed and stays in place">>
+    ),
+    beamtalk_error:with_details(Err, #{edit_landed => true}).
+
+-doc """
 The error worker `Pid`'s exit `Reason` is reported as. An interrupt
 demonitors the worker before killing it, so a `killed` worker that
 `spawn_eval_worker/1` started under a heap limit was most likely stopped by
@@ -668,14 +685,16 @@ handle_call({interrupt, TargetId}, From, {SessionId, State, Worker} = FullState)
 handle_call(interrupt, _From, {SessionId, State, {WorkerPid, MonRef, EvalFrom}}) ->
     %% Kill the worker process and reply to the waiting eval caller
     erlang:demonitor(MonRef, [flush]),
+    %% BT-5928: ask before the kill whether an install the worker waits on has
+    %% committed; one that has not is cancelled and installs nothing.
+    Landed = beamtalk_workspace_install_job:interrupt(WorkerPid) =:= committed,
     exit(WorkerPid, kill),
     %% Flush any eval_result message the worker may have sent before dying
     receive
         {eval_result, WorkerPid, _} -> ok
     after 0 -> ok
     end,
-    Err0 = beamtalk_error:new(interrupted, 'REPL'),
-    Err1 = beamtalk_error:with_message(Err0, <<"Interrupted">>),
+    Err1 = interrupted_error(Landed),
     reply_eval(EvalFrom, {eval_error, Err1, <<>>, []}),
     %% Apply any pending module removals that accumulated while the
     %% worker was running.  No WorkerState is returned on interrupt, so we

@@ -17,7 +17,7 @@
 //! Each hint reads
 //!
 //! ```text
-//! Send 'whenResolved:' at line 12: dynamic dispatch (receiver: Pid [Object, declared]; reason: builtin — Pid: the dynamic path answers 'whenResolved:' outside bt@stdlib@pid)
+//! Send 'asHex' at line 12: dynamic dispatch (receiver: String [Object, declared]; reason: builtin — String: the dynamic path answers 'asHex' outside bt@stdlib@string)
 //! ```
 //!
 //! The word after `reason: ` is a stable token (`untyped`, `builtin`,

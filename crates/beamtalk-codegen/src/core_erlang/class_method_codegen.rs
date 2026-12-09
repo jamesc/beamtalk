@@ -15,6 +15,7 @@ use super::method_frame::{CLASS_SELF_VAR, MethodBoundary, MethodFrame};
 use super::selector_mangler::safe_class_method_fn_name;
 use super::value_type_codegen::VtBodyExprKind;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, threaded_ir};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
@@ -757,7 +758,7 @@ impl CoreErlangGenerator {
             | VtBodyExprKind::BlockWithCapturedMutations(_)
             | VtBodyExprKind::Pure => {
                 let tmp_var = self.fresh_temp_var("seq");
-                let expr_doc = self.expression_doc(expr)?;
+                let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                 Ok(docvec!["let ", leaf::var(tmp_var), " = ", expr_doc, " in ",])
             }
         }

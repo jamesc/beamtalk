@@ -61,7 +61,7 @@ class_object_returns_value() ->
     ?assert(is_pid(ClassPid)),
     ClassTag = beamtalk_class_registry:class_object_tag('Object'),
     ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = #beamtalk_object{class = ClassTag, class_mod = ClassMod, pid = ClassPid},
+    ClassObj = beamtalk_class_object:new('Object', ClassPid),
     Result = beamtalk_message_dispatch:send(ClassObj, name, []),
     ?assertEqual('Object', Result).
 
@@ -221,7 +221,7 @@ cast_actor_sends_message() ->
 
 cast_metaclass_returns_ok() ->
     %% Cast to a Metaclass object is silently ignored
-    MetaObj = #beamtalk_object{class = 'Metaclass', class_mod = undefined, pid = self()},
+    MetaObj = beamtalk_class_object:new_meta('Object', self()),
     ?assertEqual(ok, beamtalk_message_dispatch:cast(MetaObj, anySelector, [])).
 
 cast_class_object_returns_ok() ->
@@ -230,7 +230,7 @@ cast_class_object_returns_ok() ->
     ?assert(is_pid(ClassPid)),
     ClassTag = beamtalk_class_registry:class_object_tag('Object'),
     ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = #beamtalk_object{class = ClassTag, class_mod = ClassMod, pid = ClassPid},
+    ClassObj = beamtalk_class_object:new('Object', ClassPid),
     ?assertEqual(ok, beamtalk_message_dispatch:cast(ClassObj, name, [])).
 
 cast_dead_actor_returns_ok() ->
@@ -320,7 +320,9 @@ metaclass_dispatch_via_primitive() ->
     %% Use the real Object class pid, tagged as Metaclass so dispatch routes correctly.
     ClassPid = beamtalk_class_registry:whereis_class('Object'),
     ?assert(is_pid(ClassPid)),
-    MetaObj = #beamtalk_object{class = 'Metaclass', class_mod = undefined, pid = ClassPid},
+    MetaObj = beamtalk_class_object:new_meta(
+        beamtalk_object_class_read:class_name_safe(ClassPid), ClassPid
+    ),
     %% Sending 'name' to a Metaclass-tagged object goes through primitive dispatch
     %% which calls metaclass_send_dispatch and returns the metaclass name.
     %% name is a Symbol across the whole tower, so the metaclass name is the atom
@@ -332,41 +334,11 @@ send4_metaclass_ignores_timeout() ->
     %% send/4 with Metaclass receiver falls through to beamtalk_primitive:send
     ClassPid = beamtalk_class_registry:whereis_class('Object'),
     ?assert(is_pid(ClassPid)),
-    MetaObj = #beamtalk_object{class = 'Metaclass', class_mod = undefined, pid = ClassPid},
+    MetaObj = beamtalk_class_object:new_meta(
+        beamtalk_object_class_read:class_name_safe(ClassPid), ClassPid
+    ),
     Result = beamtalk_message_dispatch:send(MetaObj, name, [], 5000),
     ?assertEqual('Object class', Result).
-
-%% ============================================================================
-%% Future auto-await dispatch paths
-%% ============================================================================
-
-future_autoawait_test_() ->
-    {setup, fun actor_setup/0, fun actor_teardown/1, [
-        {"send/3 auto-awaits future and redispatches", fun send3_future_autoawait/0},
-        {"send/4 auto-awaits future and redispatches", fun send4_future_autoawait/0},
-        {"cast/3 auto-awaits future and redispatches", fun cast_future_autoawait/0}
-    ]}.
-
-send3_future_autoawait() ->
-    %% A {beamtalk_future, Pid} tagged future is auto-awaited before
-    %% redispatching. Resolve the future to an integer and verify that the
-    %% redispatch routes through primitive dispatch to produce the sum.
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 7),
-    Result = beamtalk_message_dispatch:send(Future, '+', [3]),
-    ?assertEqual(10, Result).
-
-send4_future_autoawait() ->
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 7),
-    Result = beamtalk_message_dispatch:send(Future, '+', [3], 5000),
-    ?assertEqual(10, Result).
-
-cast_future_autoawait() ->
-    %% cast/3 auto-awaits a future then silently ignores for primitive receivers.
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 42),
-    ?assertEqual(ok, beamtalk_message_dispatch:cast(Future, anySelector, [])).
 
 %% ============================================================================
 %% send/4 class object dispatch path
@@ -386,7 +358,7 @@ send4_class_object_delegates() ->
     ?assert(is_pid(ClassPid)),
     ClassTag = beamtalk_class_registry:class_object_tag('Object'),
     ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = #beamtalk_object{class = ClassTag, class_mod = ClassMod, pid = ClassPid},
+    ClassObj = beamtalk_class_object:new('Object', ClassPid),
     Result = beamtalk_message_dispatch:send(ClassObj, name, [], 5000),
     ?assertEqual('Object', Result).
 

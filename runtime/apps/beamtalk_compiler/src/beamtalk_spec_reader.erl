@@ -872,6 +872,12 @@ resolve_user_type_unknown(Name, Arity, OpaqueSet) ->
 %% Try to resolve a remote_type by loading the remote module's beam file.
 %% Returns the mapped Beamtalk type or <<"Dynamic">> if not resolvable.
 -spec resolve_remote_type(atom(), atom(), [tuple()]) -> binary().
+resolve_remote_type(beamtalk_class_object, TypeName, []) when
+    TypeName =:= class_object; TypeName =:= metaclass_object; TypeName =:= t
+->
+    %% BT-5939: a class or metaclass object is a Beamtalk object (the root
+    %% class), not a generic `Tuple', exactly as `beamtalk_object()' is.
+    <<"Object">>;
 resolve_remote_type(Mod, TypeName, Args) ->
     Arity = length(Args),
     case well_known_opaque_class(Mod, TypeName, Arity) of

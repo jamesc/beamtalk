@@ -29,7 +29,7 @@ use beamtalk_core::ast::{Expression, MessageSelector};
 /// ancestor `gen_server`).
 ///
 /// `superclass` is not on this path: its raw export returns the bare
-/// class-name atom, not the `#beamtalk_object{}` a Beamtalk-level
+/// class-name atom, not the class object a Beamtalk-level
 /// `self superclass` must produce. It takes the virtual self-send path,
 /// whose class-object protocol fallthrough (BT-4252) answers what an
 /// external `C superclass` answers. `class_name` stays here, returning the
@@ -226,7 +226,7 @@ impl CoreErlangGenerator {
             "case ",
             form::element(2, leaf::var(CLASS_SELF_VAR)),
             " of <",
-            leaf::atom(crate::core_erlang::util::metaclass_tag(class_name)),
+            leaf::atom(class_name.to_string()),
             "> when 'true' -> ",
             own_class_doc,
             " <_> when 'true' -> ",
@@ -359,7 +359,7 @@ impl CoreErlangGenerator {
                 )
             } else {
                 (
-                    leaf::atom(class_tag.clone()),
+                    leaf::atom(class_name.clone()),
                     docvec![
                         "call 'beamtalk_class_dispatch':'class_self_dispatch_local'(",
                         leaf::atom(class_name.clone()),

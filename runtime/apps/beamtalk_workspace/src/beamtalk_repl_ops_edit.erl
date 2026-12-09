@@ -301,7 +301,7 @@ with_method_side(Op, Params, Fun) ->
 %% A selector the class must already define, as its Symbol. No atom is created:
 %% a selector with no atom names no method, so it is the primitive's own
 %% `selector_not_found`, raised here (BT-5728).
--spec existing_selector(#beamtalk_object{}, binary()) -> atom().
+-spec existing_selector(beamtalk_class_object:t(), binary()) -> atom().
 existing_selector(Receiver, Selector) ->
     case beamtalk_text:to_existing_atom(Selector) of
         {ok, Atom} ->
@@ -343,7 +343,7 @@ name_atom(Op, Key, Value) ->
 %% class object as the request's author, collecting the ChangeLog warnings the
 %% primitive queues. A raised `#beamtalk_error{}` is the reply; anything else
 %% raised is logged and answered as a structured error.
--spec refactor(binary(), map(), binary(), fun((#beamtalk_object{}) -> map())) ->
+-spec refactor(binary(), map(), binary(), fun((beamtalk_class_object:class_object()) -> map())) ->
     beamtalk_repl_ops:op_result().
 refactor(Op, Params, Class, Fun) ->
     case author(Op, Params) of
@@ -358,7 +358,9 @@ refactor(Op, Params, Class, Fun) ->
             Err
     end.
 
--spec run_refactor(binary(), binary(), #beamtalk_object{}, fun((#beamtalk_object{}) -> map())) ->
+-spec run_refactor(binary(), binary(), beamtalk_class_object:class_object(), fun(
+    (beamtalk_class_object:class_object()) -> map()
+)) ->
     beamtalk_repl_ops:op_result().
 run_refactor(Op, Class, ClassObject, Fun) ->
     {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
@@ -381,7 +383,8 @@ run_refactor(Op, Class, ClassObject, Fun) ->
 
 %% The class object for a loaded class's name. A name with no atom names no
 %% class, so it is `class_not_found` without creating one.
--spec class_object(binary()) -> {ok, #beamtalk_object{}} | {error, #beamtalk_error{}}.
+-spec class_object(binary()) ->
+    {ok, beamtalk_class_object:class_object()} | {error, #beamtalk_error{}}.
 class_object(Class) ->
     Resolved =
         case beamtalk_text:to_existing_atom(Class) of
@@ -389,13 +392,14 @@ class_object(Class) ->
             error -> undefined
         end,
     case Resolved of
-        #beamtalk_object{} = ClassObject -> {ok, ClassObject};
+        {?BT_CLASS_OBJECT_TAG, _, _} = ClassObject -> {ok, ClassObject};
         undefined -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
     end.
 
 %% `Counter` for the instance side, `Counter class` for the class side: the
 %% receiver the Beamtalk message would have.
--spec side_receiver(#beamtalk_object{}, instance | class) -> #beamtalk_object{}.
+-spec side_receiver(beamtalk_class_object:class_object(), instance | class) ->
+    beamtalk_class_object:t().
 side_receiver(ClassObject, instance) -> ClassObject;
 side_receiver(ClassObject, class) -> beamtalk_behaviour_intrinsics:classClass(ClassObject).
 

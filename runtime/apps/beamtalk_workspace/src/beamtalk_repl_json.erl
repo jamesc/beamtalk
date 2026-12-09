@@ -120,8 +120,22 @@ encode_error(Err, Msg, Output, Warnings, Metadata) ->
         fun format_error_message/1,
         Output,
         Warnings,
-        maps:merge(error_kind_metadata(Err), Metadata)
+        maps:merge(maps:merge(error_kind_metadata(Err), edit_landed_metadata(Err)), Metadata)
     ).
+
+-doc """
+The `edit_landed` field of an error reply (BT-5928, ADR 0157): `true` when the
+reply answers an interrupted request whose install had already committed, so
+the edit stays despite the interrupt. Absent otherwise.
+""".
+-spec edit_landed_metadata(term()) -> map().
+edit_landed_metadata(Reason) ->
+    try beamtalk_repl_errors:ensure_structured_error(Reason) of
+        #beamtalk_error{details = #{edit_landed := true}} -> #{<<"edit_landed">> => true};
+        _ -> #{}
+    catch
+        _:_ -> #{}
+    end.
 
 -doc """
 The `error_kind` field of an error reply: the kind of the `#beamtalk_error{}`
@@ -243,24 +257,20 @@ render_term(Value) when is_tuple(Value) ->
             %% Supervisors dispatch in-process (no gen_server:call), so a direct
             %% tuple-derived label is both safe and canonical.
             beamtalk_runtime_api:process_label(Sup);
-        #beamtalk_object{class = 'Metaclass', pid = Pid} ->
+        {?BT_METACLASS_OBJECT_TAG, ClassName, _Pid} ->
             %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
-            ClassName = beamtalk_runtime_api:class_name(Pid),
             iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
+        {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} ->
+            %% Class object — bare class name (ADR 0094).
+            atom_to_binary(ClassName, utf8);
         #beamtalk_object{class = Class} = Obj ->
-            case beamtalk_runtime_api:is_class_name(Class) of
-                true ->
-                    %% Class object — bare class name (ADR 0094).
-                    beamtalk_runtime_api:class_display_name(Class);
-                false ->
-                    %% ADR 0094 / Critical Risk #3: live actor instance. Attempt a
-                    %% printString dispatch with a short timeout so custom overrides
-                    %% are honoured, and fall back to the tuple-derived
-                    %% `Actor(ClassName, pid)` label (no message round-trip) on
-                    %% timeout/error/dead-process. The REPL never hangs on a wedged
-                    %% actor.
-                    actor_label_with_fallback(Obj, Class)
-            end;
+            %% ADR 0094 / Critical Risk #3: live actor instance. Attempt a
+            %% printString dispatch with a short timeout so custom overrides
+            %% are honoured, and fall back to the tuple-derived
+            %% `Actor(ClassName, pid)` label (no message round-trip) on
+            %% timeout/error/dead-process. The REPL never hangs on a wedged
+            %% actor.
+            actor_label_with_fallback(Obj, Class);
         {future_timeout, {beamtalk_future, Pid}} when is_pid(Pid) ->
             PidStr = pid_to_list(Pid),
             Inner = lists:sublist(PidStr, 2, length(PidStr) - 2),
@@ -334,13 +344,12 @@ value_type(Value) when is_pid(Value) ->
     end;
 value_type(#beamtalk_error{}) ->
     <<"error">>;
-value_type(#beamtalk_object{class = 'Metaclass'}) ->
+value_type({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
     <<"class">>;
-value_type(#beamtalk_object{class = Class}) ->
-    case beamtalk_runtime_api:is_class_name(Class) of
-        true -> <<"class">>;
-        false -> <<"actor">>
-    end;
+value_type({?BT_CLASS_OBJECT_TAG, _Name, _Pid}) ->
+    <<"class">>;
+value_type(#beamtalk_object{}) ->
+    <<"actor">>;
 value_type({beamtalk_supervisor, _, _, _}) ->
     <<"actor">>;
 value_type(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{}}) ->

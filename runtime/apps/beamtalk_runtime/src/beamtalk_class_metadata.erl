@@ -109,12 +109,11 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_methods/1,
     lookup_superclass/1,
     %% BT-3826: reflection facts a class process would otherwise have to be
-    %% asked for with `gen_server:call` (see `put_reflection/2`).
-    put_reflection/2,
+    %% asked for with `gen_server:call` (see `publish_update/2`).
+    publish_update/2,
+    snapshot/1,
     %% BT-3832: class flags + per-method CompiledMethod records.
-    put_flags/2,
     lookup_flag/2,
-    put_class_doc/2,
     lookup_class_doc/1,
     put_method_records/3,
     lookup_method_record/3,
@@ -136,10 +135,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     put_class_method_fun/3,
     lookup_class_method_fun/2,
     delete_class_method_funs/1,
-    delete_class_method_fun/2,
-    set_class_method_selectors/2,
     has_runtime_class_methods/1,
-    set_runtime_class_methods/2,
     reset_runtime_class_methods/1,
     %% ADR 0129 Phase 0b: direct-dispatch eligibility set for dynamic class-side sends.
     %% ADR 0142 §1 rule 3 / ADR 0153 §5: the generated process-bound
@@ -245,14 +241,14 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-3826: the class process's reflection state, mirrored here so another
     %% class process (or anything else) can read it without a blocking
     %% `gen_server:call` into the owning class. Written only by
-    %% `put_reflection/2`; `undefined` until the owning class publishes it
+    %% `publish/3` and `publish_update/2`; `undefined` until the owning class publishes it
     %% (`init/1` publishes before the class is observable as registered).
     instance_methods :: [selector()] | undefined,
     instance_variables :: [atom()] | undefined,
     method_return_types :: #{selector() => term()} | undefined,
     class_method_return_types :: #{selector() => term()} | undefined,
     %% BT-3832: class flags, mirrored from the class process like the
-    %% reflection state above. Written only by `put_flags/2`; `undefined`
+    %% reflection state above. Written only by `publish/3` and `publish_update/2`; `undefined`
     %% until the owning class publishes. (`is_abstract` above is the same
     %% kind of flag, written with the identity fields.)
     is_sealed :: boolean() | undefined,
@@ -309,7 +305,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-4262: the class doc (ADR 0033), mirrored from the class process like
     %% the reflection state above, so `doc` answers without a `gen_server:call`
     %% into the class (which cannot answer from inside its own process, or
-    %% while it waits on another class). Written only by `put_class_doc/2`;
+    %% while it waits on another class). Written only by `publish/3` and `publish_update/2`;
     %% `undefined` until the owning class publishes it.
     doc :: term(),
     %% BT-4794: the process that wrote the row with `insert/5` (the class
@@ -362,7 +358,22 @@ a table deleted between an existence check and the op (teardown/shutdown).
     method_records := #{side() => #{selector() => method_record()}},
     runtime_funs := #{selector() => class_method_fun_info()}
 }.
--export_type([publish_facts/0]).
+%% What `publish_update/2` writes: the reflection subset of `publish_facts()`.
+-type update_facts() :: #{
+    selectors := [selector()],
+    instance_methods := [selector()],
+    instance_variables := [atom()],
+    method_return_types := map(),
+    class_method_return_types := map(),
+    is_sealed := boolean(),
+    is_typed := boolean(),
+    is_internal := boolean(),
+    shape_version := pos_integer(),
+    doc := term(),
+    method_records := #{side() => #{selector() => method_record()}},
+    runtime_funs := #{selector() => class_method_fun_info()}
+}.
+-export_type([publish_facts/0, update_facts/0]).
 
 %%====================================================================
 %% Table lifecycle
@@ -455,7 +466,7 @@ know `is_abstract` — ADR 0109 amendment).
 Do NOT call this to update an **existing** row — besides wiping any
 field you don't pass explicitly, it silently drops
 `has_runtime_class_methods`, discarding every runtime class method unless the
-caller remembers a follow-up `seed_runtime_class_methods/2`. Use
+caller remembers to seed the runtime funs again. Use
 `merge_identity/5` for updating an existing row instead; it never touches
 the gate.
 """.
@@ -579,6 +590,87 @@ publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) 
     beamtalk_class_derived_cache:invalidate(),
     beamtalk_class_shadow_flags:invalidate(Name).
 
+-doc """
+Republish a class's reflection state onto its **existing** row with one
+`ets:insert/2` (BT-5938, ADR 0158 D1).
+
+This is the writer for every change after registration that is not a reload:
+`put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
+`set_method_doc`. It reads the row, replaces the selectors, instance-method
+list, declared fields, return-type maps, flags, doc and runtime-fun gate from
+`Facts`, and inserts the result whole, so a concurrent reader sees the
+previous row or this one, never a mix (the same guarantee `publish/3` gives
+`init/1` and reload). Identity (module, superclass, `is_abstract`, owner) and
+the constructor, constant and process-bound facts are carried over from the
+existing row untouched.
+
+Ordering around the insert is that of `publish/3`: new method records and
+runtime funs first (nothing reads them until the row names them), what the new
+row no longer lists dropped afterwards. A missing row (class torn down) or
+table is a no-op, as the per-field setters it replaces were.
+""".
+-spec publish_update(class_name(), update_facts()) -> ok.
+publish_update(Name, #{method_records := Records, runtime_funs := Funs} = Facts) ->
+    new(),
+    case row(Name) of
+        not_found ->
+            ok;
+        {ok, Existing} ->
+            InstanceRecords = maps:get(instance, Records),
+            ClassRecords = maps:get(class, Records),
+            beamtalk_default_method:note_overrides(Name, InstanceRecords),
+            ok = write_method_records(Name, instance, InstanceRecords, keep_stale),
+            ok = write_method_records(Name, class, ClassRecords, keep_stale),
+            maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
+            HasFuns = map_size(Funs) > 0,
+            %% BT-3669: raise the shadow flag before the gate opens.
+            case HasFuns of
+                true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
+                false -> ok
+            end,
+            %% The class process is the row's only writer, so `Existing` is
+            %% still current; building on it keeps the missing-row no-op above.
+            insert_row(Existing#class_metadata{
+                selectors = maps:get(selectors, Facts),
+                has_runtime_class_methods = HasFuns,
+                instance_methods = maps:get(instance_methods, Facts),
+                instance_variables = maps:get(instance_variables, Facts),
+                method_return_types = maps:get(method_return_types, Facts),
+                class_method_return_types = maps:get(class_method_return_types, Facts),
+                is_sealed = maps:get(is_sealed, Facts),
+                is_typed = maps:get(is_typed, Facts),
+                is_internal = maps:get(is_internal, Facts),
+                shape_version = maps:get(shape_version, Facts),
+                doc = maps:get(doc, Facts)
+            }),
+            case HasFuns of
+                false -> beamtalk_class_shadow_flags:clear(runtime_fun, Name);
+                true -> ok
+            end,
+            drop_stale_method_records(Name, instance, InstanceRecords),
+            drop_stale_method_records(Name, class, ClassRecords),
+            drop_class_method_funs_except(Name, maps:keys(Funs)),
+            beamtalk_class_derived_cache:invalidate(),
+            beamtalk_class_shadow_flags:invalidate(Name)
+    end.
+
+-doc """
+One consistent copy of `Name`'s row as `field => value`, from a single
+`ets:lookup/2`. For tests and diagnostics that must judge several facts of the
+same row at one instant (separate `lookup_*` calls can straddle a write).
+""".
+-spec snapshot(class_name()) -> {ok, #{atom() => term()}} | not_found.
+snapshot(Name) ->
+    case row(Name) of
+        {ok, Row} ->
+            {ok,
+                maps:from_list(
+                    lists:zip(record_info(fields, class_metadata), tl(tuple_to_list(Row)))
+                )};
+        not_found ->
+            not_found
+    end.
+
 -spec publish_row(class_name(), create | reload, publish_facts(), boolean()) -> #class_metadata{}.
 publish_row(Name, Mode, Facts, HasFuns) ->
     Base =
@@ -635,11 +727,18 @@ Per-field update of `module`, `selectors`, `superclass`, and
 `is_abstract` via `ets:update_element/3`; unlike `insert/5` it never touches
 `has_runtime_class_methods`, so a caller that reloads a class's identity
 cannot accidentally wipe its runtime class methods by forgetting a follow-up
-`seed_runtime_class_methods/2` call. A caller that genuinely needs to drop the
+seeding call. A caller that genuinely needs to drop the
 gate (e.g. because it just purged the funs table via
 `delete_class_method_funs/1`) must say so explicitly via
 `reset_runtime_class_methods/1` — the two are never an implicit side effect of
 each other.
+
+Why one `ets:update_element/3` is safe here (BT-5941, ADR 0158 D1): the four
+fields go in a single call, which ETS applies atomically and in isolation to
+the one row, so a reader sees the old identity or the new one, never a mix.
+The multi-step per-field setters that ADR 0158 removed (reflection, flags, doc,
+selectors plus gate) were unsafe because their facts had to agree *across*
+calls; these four are written together and agree with nothing else in the row.
 
 Falls back to a full `insert/5` (gate defaults to `false`) if no row exists
 yet for `Name` — the update path this backs (the reload path now publishes with
@@ -858,99 +957,7 @@ lookup_methods(Name) ->
     end.
 
 -doc """
-Publish a class's reflection state (BT-3826): local instance-method selectors,
-declared instance variables, and the instance/class-side method return-type
-maps.
-
-These are the facts `Foo methods`, `allInstVarNames`, the protocol-conformance
-walk and the REPL return-type chain walk read from *other* classes. Reading
-them with `gen_server:call` from inside a class handler breaks the invariant
-"a class process never makes a blocking call into another class process while
-handling a call" (two busy classes deadlock until the 5s call timeout), so the
-owning class mirrors them here after every change to its own state
-(`beamtalk_class_publish:publish_reflection/1`).
-
-Per-field `ets:update_element/3` on an existing row; never touches the identity
-fields or `has_runtime_class_methods`. A missing row (class torn down) or table
-is a no-op, like `put_direct_constructors/2`.
-
-A write that lands invalidates `beamtalk_class_derived_cache` itself (BT-4281):
-the `{declared_fields, Class}` memo is derived from `instance_variables`, and
-must not rely on `beamtalk_class_publish:publish_reflection/1` happening to call
-`put_method_records/3` afterwards.
-""".
--spec put_reflection(class_name(), #{
-    instance_methods := [selector()],
-    instance_variables := [atom()],
-    method_return_types := map(),
-    class_method_return_types := map()
-}) -> ok.
-put_reflection(Name, #{
-    instance_methods := InstanceMethods,
-    instance_variables := InstanceVariables,
-    method_return_types := MethodReturnTypes,
-    class_method_return_types := ClassMethodReturnTypes
-}) ->
-    try
-        Updated = ets:update_element(?TABLE, Name, [
-            {#class_metadata.instance_methods, InstanceMethods},
-            {#class_metadata.instance_variables, InstanceVariables},
-            {#class_metadata.method_return_types, MethodReturnTypes},
-            {#class_metadata.class_method_return_types, ClassMethodReturnTypes}
-        ]),
-        %% BT-4281: `instance_variables` feeds the `{declared_fields, Class}`
-        %% memo; flush after the write lands, and only when a row was written.
-        case Updated of
-            true -> beamtalk_class_derived_cache:invalidate();
-            false -> ok
-        end
-    catch
-        error:badarg -> ok
-    end.
-
--doc """
-Publish a class's flags (BT-3832): `is_sealed`, `is_typed`, `is_internal` and
-`shape_version`. Same contract as `put_reflection/2` -- per-field
-`ets:update_element/3`, a missing row or table is a no-op -- and the same
-reason: another class's handler must be able to read them without a blocking
-`gen_server:call` into the owning class.
-""".
--spec put_flags(class_name(), #{
-    is_sealed := boolean(),
-    is_typed := boolean(),
-    is_internal := boolean(),
-    shape_version := pos_integer()
-}) -> ok.
-put_flags(Name, #{
-    is_sealed := IsSealed,
-    is_typed := IsTyped,
-    is_internal := IsInternal,
-    shape_version := ShapeVersion
-}) ->
-    try
-        ets:update_element(?TABLE, Name, [
-            {#class_metadata.is_sealed, IsSealed},
-            {#class_metadata.is_typed, IsTyped},
-            {#class_metadata.is_internal, IsInternal},
-            {#class_metadata.shape_version, ShapeVersion}
-        ]),
-        ok
-    catch
-        error:badarg -> ok
-    end.
-
--doc """
-Publish a class's doc (BT-4262, ADR 0033): `none` when unset, `nil` after
-`doc: nil`, else the stored binary or tagged string. Same contract as
-`put_reflection/2`: a per-field `ets:update_element/3`, and a missing row or
-table is a no-op.
-""".
--spec put_class_doc(class_name(), term()) -> ok.
-put_class_doc(Name, Doc) ->
-    set_field(Name, #class_metadata.doc, Doc).
-
--doc """
-Look up a class's published doc (see `put_class_doc/2`); `not_found` when the
+Look up a class's published doc (see `publish_update/2`); `not_found` when the
 class has not published it.
 """.
 -spec lookup_class_doc(class_name()) -> {ok, term()} | not_found.
@@ -962,7 +969,7 @@ lookup_class_doc(Name) ->
 
 -doc """
 Look up a published class flag; `not_found` when the class has not published
-it (see `put_flags/2`). `is_abstract` is answered by `lookup_is_abstract/1`.
+it (see `publish_update/2`). `is_abstract` is answered by `lookup_is_abstract/1`.
 """.
 -spec lookup_flag(class_name(), is_sealed | is_typed | is_internal | shape_version) ->
     {ok, boolean() | pos_integer()} | not_found.
@@ -1078,7 +1085,7 @@ drop_method_records(Name, Owner) ->
         error:badarg -> ok
     end.
 
--doc "Look up a class's local (non-inherited) instance-method selectors; see `put_reflection/2`.".
+-doc "Look up a class's local (non-inherited) instance-method selectors; see `publish_update/2`.".
 -spec lookup_instance_methods(class_name()) -> {ok, [selector()]} | not_found.
 lookup_instance_methods(Name) ->
     case field(Name, #class_metadata.instance_methods) of
@@ -1086,7 +1093,7 @@ lookup_instance_methods(Name) ->
         Selectors -> {ok, Selectors}
     end.
 
--doc "Look up a class's own declared instance variables (not inherited); see `put_reflection/2`.".
+-doc "Look up a class's own declared instance variables (not inherited); see `publish_update/2`.".
 -spec lookup_instance_variables(class_name()) -> {ok, [atom()]} | not_found.
 lookup_instance_variables(Name) ->
     case field(Name, #class_metadata.instance_variables) of
@@ -1438,8 +1445,8 @@ Write a runtime/builder-installed class-method fun into the retrieval store.
 
 Keyed by `{DefiningClass, Selector}` so inherited dispatch can fetch the fun
 after the chain walk resolves the defining class — without a `gen_server` hop.
-Callers must also flip the gate flag via `set_runtime_class_methods/2`
-(write the fun first, publish the flag second) so a reader never sees an enabled
+Callers must also publish the row through `publish/3` or `publish_update/2`
+(write the fun first, publish the row second; they derive the gate flag from the funs) so a reader never sees an enabled
 gate without the fun present.
 """.
 -spec put_class_method_fun(class_name(), selector(), class_method_fun_info()) -> ok.
@@ -1909,41 +1916,6 @@ drop_class_method_funs(Name, Owner) ->
     end.
 
 -doc """
-Remove the one runtime class-method fun installed for `{Name, Selector}`
-(BT-4438, `X class removeSelector:`), leaving the class's other funs alone.
-
-The caller publishes the class's new selector set first
-(`set_class_method_selectors/2`) and closes the gate afterwards
-(`reset_runtime_class_methods/1`) if no funs remain. Drops derived facts
-(the class-method owner memo) after the delete, as `set_runtime_class_methods/2`
-does after an install. A no-op if the table or row is absent.
-""".
--spec delete_class_method_fun(class_name(), selector()) -> ok.
-delete_class_method_fun(Name, Selector) ->
-    case ets:info(?FUN_TABLE) of
-        undefined ->
-            ok;
-        _ ->
-            try
-                ets:delete(?FUN_TABLE, {Name, Selector})
-            catch
-                error:badarg -> ok
-            end
-    end,
-    beamtalk_class_derived_cache:invalidate().
-
--doc """
-Publish the class's local class-side selector set without touching the
-runtime-fun gate (BT-4438). Used by a runtime-fun removal, which publishes the
-restored selector set before deleting the fun. A no-op if the row is absent.
-""".
--spec set_class_method_selectors(class_name(), [selector()]) -> ok.
-set_class_method_selectors(Name, Selectors) ->
-    new(),
-    set_field(Name, #class_metadata.selectors, Selectors),
-    beamtalk_class_derived_cache:invalidate().
-
--doc """
 Read the per-class "has runtime class methods" gate flag.
 
 `false` (the default for compile-time-only classes) means dispatch skips the
@@ -1957,34 +1929,6 @@ has_runtime_class_methods(Name) ->
     end.
 
 -doc """
-Atomically publish the class's local selectors and set the gate flag.
-
-Used by `init`/`update_class` seeding and live `put_class_method`: the funs are
-written first (`put_class_method_fun/3`), then this single `update_element`
-publishes the new selector set together with the gate flag, so a concurrent
-reader never observes a discoverable selector whose gate is still closed.
-Leaves `module` and `superclass` untouched. A no-op if the row is absent.
-""".
--spec set_runtime_class_methods(class_name(), [selector()]) -> ok.
-set_runtime_class_methods(Name, Selectors) ->
-    new(),
-    %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
-    beamtalk_class_shadow_flags:set(runtime_fun, Name, self()),
-    try
-        ets:update_element(?TABLE, Name, [
-            {#class_metadata.selectors, Selectors},
-            {#class_metadata.has_runtime_class_methods, true}
-        ])
-    catch
-        error:badarg -> ok
-    end,
-    %% ADR 0142 §2 (BT-4299): a runtime fun at an ancestor changes what a
-    %% descendant's send resolves to without touching the descendant's own
-    %% flag, so derived facts (the class-method owner memo) must go. Only
-    %% after the row has landed (see beamtalk_class_derived_cache).
-    beamtalk_class_derived_cache:invalidate().
-
--doc """
 Explicitly clear the "has runtime class methods" gate, independent of any
 other field.
 
@@ -1993,6 +1937,14 @@ table ahead of a reload — together they are the reload path's explicit,
 self-documenting substitute for a full-row overwrite's implicit reset
 (see `merge_identity/5`, which deliberately leaves the gate alone).
 A no-op if the row is absent.
+
+One `ets:update_element/3` of a single field is atomic, so no reader sees a
+partial row. The gate is the only field it touches, and a reader that still
+sees it open finds the funs table already purged by the caller
+(`delete_class_method_funs/1`) and answers `error`, as the gate contract
+allows. The class process does not call it (a reload publishes the gate through
+`publish/3`, a removal through `publish_update/2`); it stays for the
+`merge_identity/5` reload-sequence tests.
 """.
 -spec reset_runtime_class_methods(class_name()) -> ok.
 reset_runtime_class_methods(Name) ->
@@ -2009,6 +1961,12 @@ reset_runtime_class_methods(Name) ->
 %% Write one field of an existing row in place (BT-4891). `ets:update_element/3`
 %% returns `false` for a missing row and raises `badarg` for a missing table;
 %% both are a no-op, so a setter never has to handle either.
+%%
+%% Safe as a single-call update (BT-5941): every caller writes exactly one
+%% independent field (the constructor, constant-method and process-bound facts,
+%% field defaults, the gate reset), so there is no second field a reader could
+%% see out of step. A write that must change several facts together goes
+%% through `publish/3` or `publish_update/2` (one `ets:insert/2` of the row).
 -spec set_field(class_name(), pos_integer(), term()) -> ok.
 set_field(Name, Pos, Value) ->
     try

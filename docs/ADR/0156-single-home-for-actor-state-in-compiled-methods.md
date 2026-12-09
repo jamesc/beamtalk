@@ -1239,6 +1239,21 @@ proposed phases for Option 1 (Option 2 shares 0 and 1):
 | 3 | Delete `Hybrid` and `BEAMTALK_CHECK_NLR_COMMIT`; rework `super_send/5`, `reflect_cell/2`, `adapt/1`; bump `module_abi`; change the meaning of the `threads_actor_state` flag | `just ci`, mixed-mode (old superclass/new subclass and reverse) cells |
 | 4 | Rename the REPL prefix to `Bindings`; update `docs/development/actor-state-cell.md`, `docs/agents/expanded.md` § State-Threading Codegen, `docs/development/debugging.md`, ADR 0137 and ADR 0111 amendment notes | Docs |
 
+## Implementation Tracking
+
+**Epic:** BT-5945
+
+| Issue | Phase | Gate |
+|---|---|---|
+| BT-5946 | 0a: pin exception and evaluation-order rules (C1, C2) | tests merged |
+| BT-5947 | 0b: `ThreadingMode` histogram, lower-noise re-run, inline cell form (C3) | C3 at or under 1.05x, else Option 2 |
+| BT-5948 | 1: cell-mode compile flag, `OnDoCatch` snapshot/restore, agreement oracle | blocked by BT-5946, BT-5947 |
+| BT-5949 | 2: flip default, delete bracket machinery | blocked by BT-5948 |
+| BT-5950 | 3: delete `Hybrid`, rework `super_send/5` and friends, bump `module_abi` | blocked by BT-5949 |
+| BT-5951 | 4: docs, CHANGELOG, ADR 0137/0111 amendment notes | blocked by BT-5950 |
+
+BT-5919 and BT-5922 proceed independently: local, `Self` and REPL-binding threading stays. BT-5922 skips carriers that hold actor `State` only.
+
 ## Migration
 
 - **Option 3** is staged behind `core-diff:enforce`; that is the existing

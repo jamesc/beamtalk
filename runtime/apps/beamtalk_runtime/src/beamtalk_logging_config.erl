@@ -606,18 +606,11 @@ apply_format(Formatter) ->
 
 -doc "Detect whether a non-atom target is a class reference or actor instance.".
 -spec detect_target_type(term()) -> {class, atom()} | {actor, pid(), atom()} | unknown.
-detect_target_type(#beamtalk_object{class = ClassTag, pid = Pid}) ->
-    case beamtalk_class_registry:is_class_name(ClassTag) of
-        true ->
-            %% Class reference — strip " class" suffix to get the actual class name
-            ClassStr = atom_to_list(ClassTag),
-            % elp:fixme W0023 intentional atom creation - class name derived from known class tag
-            ClassName = list_to_atom(lists:sublist(ClassStr, length(ClassStr) - 6)),
-            {class, ClassName};
-        false ->
-            %% Actor instance — has a PID and a plain class name
-            {actor, Pid, ClassTag}
-    end;
+detect_target_type({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+    {class, ClassName};
+detect_target_type(#beamtalk_object{class = ClassName, pid = Pid}) ->
+    %% Actor instance — has a PID and a plain class name
+    {actor, Pid, ClassName};
 detect_target_type(_) ->
     unknown.
 

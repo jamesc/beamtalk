@@ -96,13 +96,13 @@ Every write that can change a class's `module`, `superclass` or published
 method records — `beamtalk_class_metadata:publish/3` (class `init/1`, hot
 reload, redefinition), `insert/5` and `merge_identity/5` (rename), instance-side
 `put_method_records/3` (every `beamtalk_class_publish:publish_reflection/1`: `put_method`,
-`put_class_method`, rename), `put_reflection/2` (instance variables, which the `declared_fields`
+`put_class_method`, rename), `publish_update/2` (instance variables, which the `declared_fields`
 memo reads; it invalidates on its own rather than relying on
 `beamtalk_class_publish:publish_reflection/1` calling `put_method_records/3` after it) and
 `delete/1` (removal, `terminate/2`), plus the
 (re)creation of the metadata table itself — calls `invalidate/0` *after* the
 write has landed. So do the class-side writes the `class_method_owner` memo
-reads: `set_runtime_class_methods/2` (an ADR 0084 fun's selector),
+reads: `publish/3` and `publish_update/2` (an ADR 0084 fun's selector),
 `put_process_bound_selectors/2`, on a change,
 and the constructor facts `put_direct_constructors/2` and
 `put_defines_user_class_new1/2` (BT-4409) and `put_defines_user_class_new0/2` (BT-4479).

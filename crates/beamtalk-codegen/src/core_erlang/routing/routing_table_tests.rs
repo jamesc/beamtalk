@@ -212,6 +212,25 @@ fn routing_table_reserved_tags_are_distinct() {
     }
 }
 
+/// ADR 0158 D2: the class and metaclass object tuples are reserved at size 3
+/// under the atoms in `sentinel_tags`, so the fixture (which the Erlang half
+/// reads) and codegen cannot disagree on the tags or leave `x :: Tuple`
+/// matching a class object.
+#[test]
+fn routing_table_reserves_the_class_and_metaclass_object_tags() {
+    for tag in [
+        super::super::sentinel_tags::CLASS_OBJECT,
+        super::super::sentinel_tags::METACLASS_OBJECT,
+    ] {
+        assert!(
+            table::RESERVED_TUPLE_TAGS
+                .iter()
+                .any(|reserved| reserved.tag == tag && reserved.size == 3),
+            "the routing fixture must reserve `{tag}` at size 3"
+        );
+    }
+}
+
 /// A row that names a target module but also a `dynamic_only` reason, or a
 /// guard-less row without a reason, would leave a later guarded-send consumer
 /// (BT-4294) to guess; every row says which it is.
@@ -349,8 +368,8 @@ fn builtin_send_routes_are_the_closed_table() {
 /// BT-4390: every special selector of a built-in row stays dynamic, naming
 /// itself, read from the fixture rather than a copied list. Among the rows a
 /// typed send can route (the supervisor rows' `isAlive`/`stop` belong to
-/// the supervisor family, which never routes), only `String` and `Pid` have
-/// any, and both are routed for every other selector.
+/// the supervisor family, which never routes), only `String` has
+/// any, and it is routed for every other selector.
 #[test]
 fn special_selectors_stay_dynamic_one_by_one() {
     use super::{NoBuiltinRoute, builtin_send_route, is_non_tagged_map_class};
@@ -363,7 +382,7 @@ fn special_selectors_stay_dynamic_one_by_one() {
         .filter(|row| !row.special_selectors.is_empty())
         .map(|row| row.class)
         .collect();
-    assert_eq!(with_specials, vec!["String", "Pid"]);
+    assert_eq!(with_specials, vec!["String"]);
     for row in routable() {
         for special in row.special_selectors {
             assert_eq!(
@@ -374,9 +393,8 @@ fn special_selectors_stay_dynamic_one_by_one() {
             );
         }
     }
-    // Another row's special selector is ordinary here: `await` on a String
-    // reaches bt@stdlib@string like any other selector.
-    assert!(matches!(builtin_send_route("String", "await"), Some(Ok(_))));
+    // Another row's special selector is ordinary here: `asBase64` on a Pid
+    // reaches bt@stdlib@pid like any other selector.
     assert!(matches!(builtin_send_route("Pid", "asBase64"), Some(Ok(_))));
 }
 

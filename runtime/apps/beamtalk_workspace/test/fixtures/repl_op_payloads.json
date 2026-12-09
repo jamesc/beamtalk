@@ -274,6 +274,20 @@
         ]
       }
     },
+    "eval/interrupted_edit_landed_error": {
+      "op": "eval",
+      "response": {
+        "edit_landed": true,
+        "error": "Interrupted, but the edit had already been installed and stays in place",
+        "error_kind": "interrupted",
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
+      }
+    },
     "eval/output_and_warnings": {
       "op": "eval",
       "response": {

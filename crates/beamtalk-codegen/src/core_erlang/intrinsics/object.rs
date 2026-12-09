@@ -14,8 +14,10 @@ use super::{
     MessageSelector, PERFORM_WITH_ARGS_TIMEOUT, Result, WellKnownSelector, docvec, leaf,
     nil_test_case, not_nil_apply, primitives, validate_if_not_nil_block,
 };
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use crate::core_erlang::dispatch_codegen::{runtime_send_args, runtime_send_doc};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
+use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::form::{self, Layout};
 
 /// The `beamtalk_behaviour_intrinsics` functions the `isKindOf:` lowerings
@@ -189,21 +191,21 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         if let Some(doc) = self.try_generate_nil_protocol(receiver, selector, arguments)? {
             return Ok(Some(doc));
         }
         if let Some(doc) = self.try_generate_error_signaling(receiver, selector, arguments)? {
-            return Ok(Some(doc));
+            return Ok(Some(Lowered::Value(doc)));
         }
         if let Some(doc) = self.try_generate_object_identity(receiver, selector, arguments)? {
-            return Ok(Some(doc));
+            return Ok(Some(Lowered::Value(doc)));
         }
         if let Some(doc) = self.try_generate_object_reflection(receiver, selector, arguments)? {
-            return Ok(Some(doc));
+            return Ok(Some(Lowered::Value(doc)));
         }
         if let Some(doc) = self.try_generate_builtin_is_kind_of(receiver, selector, arguments)? {
-            return Ok(Some(doc));
+            return Ok(Some(Lowered::Value(doc)));
         }
         Ok(None)
     }
@@ -584,7 +586,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Dispatch nil-protocol intrinsics via the `WellKnownSelector`
         // enum. The classifier guarantees arity (e.g. `ifNil:ifNotNil:` requires
         // exactly two keyword parts), so explicit `arguments.len()` guards become
@@ -595,14 +597,14 @@ impl CoreErlangGenerator {
                 self.nil_test_expr(receiver, "Obj", &[], "IsNilRes", |_, _| {
                     (leaf::atom("true"), leaf::atom("false"))
                 })
-                .map(Some)
+                .map(|doc| Some(Lowered::Value(doc)))
             }
             Some(WellKnownSelector::NotNil) => {
                 debug_assert!(arguments.is_empty());
                 self.nil_test_expr(receiver, "Obj", &[], "NotNilRes", |_, _| {
                     (leaf::atom("false"), leaf::atom("true"))
                 })
-                .map(Some)
+                .map(|doc| Some(Lowered::Value(doc)))
             }
             Some(WellKnownSelector::IfNil) => {
                 debug_assert_eq!(arguments.len(), 1);
@@ -613,7 +615,7 @@ impl CoreErlangGenerator {
                     None,
                     WellKnownSelector::IfNil.as_str(),
                 )? {
-                    return Ok(Some(doc));
+                    return Ok(Some(doc.into()));
                 }
                 self.nil_test_expr(
                     receiver,
@@ -634,7 +636,7 @@ impl CoreErlangGenerator {
                         (nil_branch, leaf::var(recv_var.clone()))
                     },
                 )
-                .map(Some)
+                .map(|doc| Some(Lowered::Value(doc)))
             }
             Some(WellKnownSelector::IfNotNil) => {
                 debug_assert_eq!(arguments.len(), 1);
@@ -649,7 +651,7 @@ impl CoreErlangGenerator {
                     Some(0),
                     selector_name,
                 )? {
-                    return Ok(Some(doc));
+                    return Ok(Some(doc.into()));
                 }
                 // If the block has 0 parameters, don't pass the receiver (avoids badarity)
                 let block_takes_arg = validate_if_not_nil_block(&arguments[0], selector_name)?;
@@ -670,7 +672,7 @@ impl CoreErlangGenerator {
                         (leaf::atom("nil"), apply)
                     },
                 )
-                .map(Some)
+                .map(|doc| Some(Lowered::Value(doc)))
             }
             Some(WellKnownSelector::IfNilIfNotNil) => {
                 self.nil_two_way(receiver, arguments, WellKnownSelector::IfNilIfNotNil, true)
@@ -692,7 +694,7 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
         selector: WellKnownSelector,
         nil_first: bool,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         debug_assert_eq!(arguments.len(), 2);
         let selector_name = selector.as_str();
         let (nil_idx, not_nil_idx) = if nil_first { (0, 1) } else { (1, 0) };
@@ -703,7 +705,7 @@ impl CoreErlangGenerator {
             Some(not_nil_idx),
             selector_name,
         )? {
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // If the notNil block has 0 parameters, don't pass the receiver
         let block_takes_arg = validate_if_not_nil_block(&arguments[not_nil_idx], selector_name)?;
@@ -737,7 +739,7 @@ impl CoreErlangGenerator {
                 this.two_way_nil_branches(recv_var, nil_var, not_nil_var, block_takes_arg)
             },
         )
-        .map(Some)
+        .map(|doc| Some(Lowered::Value(doc)))
     }
 
     /// The inline mutation-threading check shared by the four nil
@@ -756,7 +758,7 @@ impl CoreErlangGenerator {
         nil_idx: Option<usize>,
         not_nil_idx: Option<usize>,
         selector_name: &str,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<ThreadedCarrier>> {
         if !self.nil_conditional_inlines() {
             return Ok(None);
         }
@@ -780,7 +782,7 @@ impl CoreErlangGenerator {
             self.conditional_scratch(self.current_frame()),
             false,
         )?;
-        Ok(Some(doc.into_doc()))
+        Ok(Some(doc))
     }
 
     /// `let Obj = recv in <let Blk = arg in …> case Obj of <'nil'> -> … <_> -> … end`
@@ -1323,13 +1325,9 @@ impl CoreErlangGenerator {
             leaf::var(name_var.clone()),
             " = ",
             name_doc,
-            " in case case call 'erlang':'is_tuple'(",
-            leaf::var(receiver_var.clone()),
-            ") of <'true'> when 'true' -> case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            leaf::var(receiver_var.clone()),
-            "), 4) of <'true'> when 'true' -> call 'erlang':'=='(",
-            form::element(1, leaf::var(receiver_var.clone())),
-            ", 'beamtalk_object') <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end of ",
+            " in case ",
+            object_reference_test_doc(&receiver_var),
+            " of ",
             "<'true'> when 'true' -> ",
             dispatch_call,
             // Non-actor: delegate map receivers to beamtalk_primitive:send
@@ -1448,13 +1446,9 @@ impl CoreErlangGenerator {
             leaf::var(value_var.clone()),
             " = ",
             value_doc,
-            " in case case call 'erlang':'is_tuple'(",
-            leaf::var(receiver_var.clone()),
-            ") of <'true'> when 'true' -> case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            leaf::var(receiver_var.clone()),
-            "), 4) of <'true'> when 'true' -> call 'erlang':'=='(",
-            form::element(1, leaf::var(receiver_var.clone())),
-            ", 'beamtalk_object') <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end of ",
+            " in case ",
+            object_reference_test_doc(&receiver_var),
+            " of ",
             "<'true'> when 'true' -> ",
             dispatch_call,
             " <_> when 'true' -> let ",
@@ -1596,4 +1590,43 @@ impl CoreErlangGenerator {
         })
         .map(Some)
     }
+}
+
+/// `'true'` when the receiver is a `#beamtalk_object{}` actor reference
+/// (`{'beamtalk_object', _, _, _}`) or a class / metaclass object
+/// (`{'$beamtalk_class' | '$beamtalk_metaclass', _, _}`, ADR 0158 D2): the
+/// shapes `fieldAt:` / `fieldAt:put:` hand to the runtime send, whose
+/// `classify_receiver` tells an actor from a class object (a class object
+/// answers `does_not_understand`, not `immutable_value`).
+fn object_reference_test_doc(receiver_var: &str) -> Document<'static> {
+    let var = || leaf::var(receiver_var.to_string());
+    let tag_is = |tags: &[&'static str]| {
+        let mut arms: Vec<Document<'static>> = tags
+            .iter()
+            .map(|tag| docvec!["<", leaf::atom(*tag), "> when 'true' -> 'true' "])
+            .collect();
+        arms.push(docvec!["<_> when 'true' -> 'false' "]);
+        docvec![
+            "case ",
+            form::element(1, var()),
+            " of ",
+            Document::Vec(arms),
+            "end"
+        ]
+    };
+    docvec![
+        "case call 'erlang':'is_tuple'(",
+        var(),
+        ") of <'true'> when 'true' -> case call 'erlang':'tuple_size'(",
+        var(),
+        ") of <",
+        leaf::int_lit(3),
+        "> when 'true' -> ",
+        tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),
+        " <",
+        leaf::int_lit(4),
+        "> when 'true' -> ",
+        tag_is(&["beamtalk_object"]),
+        " <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end",
+    ]
 }

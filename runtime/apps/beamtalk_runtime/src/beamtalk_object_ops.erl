@@ -264,14 +264,11 @@ Three cases:
   reached via chain fallthrough) keeps the bare class name.
 """.
 -spec print_string_label(term(), map()) -> binary().
-print_string_label(#beamtalk_object{} = Self, State) ->
-    case beamtalk_class_registry:is_class_object(Self) of
-        true ->
-            class_display_name(Self, State);
-        false ->
-            %% Live actor instance — kind-headed positional label.
-            beamtalk_primitive:process_label(Self)
-    end;
+print_string_label(Self, State) when ?IS_CLASS_OBJECT(Self); ?IS_METACLASS_OBJECT(Self) ->
+    class_display_name(Self, State);
+print_string_label(#beamtalk_object{} = Self, _State) ->
+    %% Live actor instance — kind-headed positional label.
+    beamtalk_primitive:process_label(Self);
 print_string_label({beamtalk_supervisor, _, _, _} = Self, _State) ->
     %% Supervisors aren't #beamtalk_object{} but still get the
     %% ADR 0094 kind-headed positional label — derived directly from the
@@ -288,11 +285,10 @@ print_string_label(Self, State) ->
             beamtalk_object_printer:structural_from_state(State)
     end.
 
--doc "Return a display-friendly class name binary, stripping the \" class\" suffix.".
+-doc "Return a display-friendly class name binary.".
 -spec class_display_name(term(), map()) -> binary().
 class_display_name(Self, State) ->
-    ClassName = class_name(Self, State, 'Object'),
-    beamtalk_class_registry:class_display_name(ClassName).
+    atom_to_binary(class_name(Self, State, 'Object'), utf8).
 
 -doc """
 Extract class name from Self or State.
@@ -301,6 +297,8 @@ When dispatched on class objects via chain fallthrough, State is
 `#{}' (empty map). In that case, derive the class from Self.
 """.
 -spec class_name(term(), map()) -> atom() | undefined.
+class_name(Self, _State) when ?IS_CLASS_OBJECT(Self); ?IS_METACLASS_OBJECT(Self) ->
+    beamtalk_class_object:name(Self);
 class_name(#beamtalk_object{class = Class}, _State) ->
     Class;
 class_name(_Self, State) ->
@@ -308,6 +306,8 @@ class_name(_Self, State) ->
 
 -doc "Extract class name from Self or State, with a default fallback.".
 -spec class_name(term(), map(), atom()) -> atom().
+class_name(Self, _State, _Default) when ?IS_CLASS_OBJECT(Self); ?IS_METACLASS_OBJECT(Self) ->
+    beamtalk_class_object:name(Self);
 class_name(#beamtalk_object{class = Class}, _State, _Default) ->
     Class;
 class_name(_Self, State, Default) ->
@@ -334,14 +334,11 @@ with the direct compiled path instead of hand-copying the same
 check-then-fallback logic.
 """.
 -spec responds_to_result(atom(), term(), map()) -> boolean().
+responds_to_result(Selector, Self, _State) when ?IS_CLASS_OBJECT(Self) ->
+    beamtalk_primitive:class_responds_to(beamtalk_class_object:name(Self), Selector);
 responds_to_result(Selector, Self, State) when is_record(Self, beamtalk_object) ->
-    case beamtalk_class_registry:is_class_object(Self) of
-        true ->
-            ClassName = beamtalk_primitive:class_name_from_tag(Self#beamtalk_object.class),
-            beamtalk_primitive:class_responds_to(ClassName, Selector);
-        false ->
-            beamtalk_dispatch:responds_to(Selector, beamtalk_tagged_map:class_of(State))
-    end;
+    _ = Self,
+    beamtalk_dispatch:responds_to(Selector, beamtalk_tagged_map:class_of(State));
 responds_to_result(Selector, _Self, State) ->
     beamtalk_dispatch:responds_to(Selector, beamtalk_tagged_map:class_of(State)).
 

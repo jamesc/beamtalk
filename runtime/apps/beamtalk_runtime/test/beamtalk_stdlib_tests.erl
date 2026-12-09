@@ -242,39 +242,39 @@ beamtalk_all_classes_test() ->
     %% Call Beamtalk allClasses via dispatch
     Classes = beamtalk_stdlib:dispatch(allClasses, [], 'Beamtalk'),
 
-    %% Should return a list of class objects (beamtalk_object tuples)
+    %% Should return a list of class objects (class-tagged tuples)
     ?assert(is_list(Classes)),
     % At least bootstrap + stdlib classes
     ?assert(length(Classes) >= 10),
 
-    %% All entries should be beamtalk_object tuples
+    %% All entries should be class objects
     lists:foreach(
-        fun(C) -> ?assertMatch({beamtalk_object, _, _, _}, C) end,
+        fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
         Classes
     ),
 
-    %% Extract class tags for membership checks
+    %% Extract class names for membership checks
     ClassTags = [element(2, C) || C <- Classes],
-    ?assert(lists:member('Integer class', ClassTags)),
-    ?assert(lists:member('String class', ClassTags)),
-    ?assert(lists:member('True class', ClassTags)),
-    ?assert(lists:member('False class', ClassTags)),
-    ?assert(lists:member('Block class', ClassTags)),
-    ?assert(lists:member('Beamtalk class', ClassTags)),
-    ?assert(lists:member('TranscriptStream class', ClassTags)),
-    ?assert(lists:member('ProtoObject class', ClassTags)),
-    ?assert(lists:member('Object class', ClassTags)),
-    ?assert(lists:member('Actor class', ClassTags)).
+    ?assert(lists:member('Integer', ClassTags)),
+    ?assert(lists:member('String', ClassTags)),
+    ?assert(lists:member('True', ClassTags)),
+    ?assert(lists:member('False', ClassTags)),
+    ?assert(lists:member('Block', ClassTags)),
+    ?assert(lists:member('Beamtalk', ClassTags)),
+    ?assert(lists:member('TranscriptStream', ClassTags)),
+    ?assert(lists:member('ProtoObject', ClassTags)),
+    ?assert(lists:member('Object', ClassTags)),
+    ?assert(lists:member('Actor', ClassTags)).
 
 beamtalk_class_named_found_test() ->
     %% Look up an existing class
     Result = beamtalk_stdlib:dispatch('classNamed:', ['Integer'], 'Beamtalk'),
 
     %% Should return a wrapped class object
-    ?assertMatch({beamtalk_object, 'Integer', beamtalk_object_class, _Pid}, Result),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _Pid}, Result),
 
     %% Extract the pid and verify it's the Integer class
-    {beamtalk_object, 'Integer', beamtalk_object_class, Pid} = Result,
+    {?BT_CLASS_OBJECT_TAG, 'Integer', Pid} = Result,
     ?assert(is_pid(Pid)),
     ?assertEqual('Integer', beamtalk_object_class:class_name(Pid)).
 

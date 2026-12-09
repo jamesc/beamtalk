@@ -706,9 +706,9 @@ refuse_writing_fold(Class, Selector, Reason) ->
 %% define the collection selectors.
 -spec selector_provider(term(), atom()) -> {atom(), stdlib | user | dnu | none}.
 selector_provider(Recv, Selector) ->
-    case beamtalk_class_registry:is_class_object(Recv) of
+    case beamtalk_class_object:is_class(Recv) of
         true ->
-            Name = beamtalk_primitive:class_name_from_tag(element(2, Recv)),
+            Name = beamtalk_class_object:name(Recv),
             case beamtalk_primitive:class_responds_to(Name, Selector) of
                 true -> {Name, user};
                 false -> {Name, class_dnu_provider(Name)}

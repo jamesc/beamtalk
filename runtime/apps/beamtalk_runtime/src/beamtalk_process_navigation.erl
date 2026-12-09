@@ -1220,13 +1220,13 @@ child_label(BClass, RegName) ->
             atom_to_binary(ClassName, utf8)
     end.
 
-%% The class-name atom of a Beamtalk class object `{beamtalk_object, 'C class',
-%% Module, ClassPid}`, or `nil` for a foreign child.
--spec class_name_of(beamtalk_object() | nil) -> atom() | nil.
+%% The class-name atom of a Beamtalk class object `{'$beamtalk_class', 'C',
+%% ClassPid}`, or `nil` for a foreign child.
+-spec class_name_of(beamtalk_class_object:class_object() | nil) -> atom() | nil.
 class_name_of(nil) ->
     nil;
-class_name_of(BClass) when is_tuple(BClass) ->
-    beamtalk_object_class_read:class_name_safe(element(4, BClass)).
+class_name_of({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    Name.
 
 %% Best-effort behaviour-class atom for a restarting child id (a class atom when
 %% the id names a Beamtalk class), or `nil`.

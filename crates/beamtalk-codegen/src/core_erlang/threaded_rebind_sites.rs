@@ -11,6 +11,7 @@ use super::threaded_ir::{
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_core::ast::Expression;
@@ -794,7 +795,10 @@ impl CoreErlangGenerator {
         );
         self.loop_mode.discarded_fold_block = discard_block;
         let doc = self.with_fold_self_slot_consumer(expr, |this| {
-            this.with_cleared_direct_params_loop(|this| this.expression_doc(expr))
+            this.with_cleared_direct_params_loop(|this| {
+                this.generate_carrier_expression(expr)
+                    .map(ThreadedCarrier::into_doc)
+            })
         });
         self.loop_mode.discarded_fold_block = None;
         let doc = doc?;

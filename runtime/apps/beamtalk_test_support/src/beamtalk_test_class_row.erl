@@ -1,0 +1,100 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_test_class_row).
+
+%%% **DDD Context:** Runtime Context (test support)
+
+-moduledoc """
+Shared EUnit fixture: change part of an existing class-metadata row through the
+whole-row writer (BT-5941, ADR 0158 D1).
+
+Tests used to seed a row fact by fact with per-field `ets:update_element/3`
+setters on `beamtalk_class_metadata`. Those setters are gone: the class process
+publishes every post-registration change with
+`beamtalk_class_metadata:publish_update/2` (one `ets:insert/2` of the whole
+row), so a test that needs a row in a given state does the same. Each function
+here reads the row's current facts, replaces the ones it is named for and
+publishes the result with `publish_update/2`.
+
+A missing row (or table) is a no-op, as it is for `publish_update/2`.
+
+The runtime-fun gate is derived by `publish_update/2` from the funs table, so
+the funs a test wants gated must be installed first
+(`beamtalk_class_metadata:put_class_method_fun/3`); the gate then opens exactly
+when the class has at least one.
+""".
+
+-export([put_reflection/2, put_flags/2, put_class_doc/2, set_runtime_class_methods/2]).
+
+-define(FUN_TABLE, beamtalk_class_method_funs).
+
+-doc "Replace the reflection facts (instance methods, ivars, return-type maps).".
+-spec put_reflection(atom(), #{
+    instance_methods := [atom()],
+    instance_variables := [atom()],
+    method_return_types := map(),
+    class_method_return_types := map()
+}) -> ok.
+put_reflection(Name, Refl) ->
+    update(Name, Refl).
+
+-doc "Replace the flags (`is_sealed`, `is_typed`, `is_internal`, `shape_version`).".
+-spec put_flags(atom(), #{
+    is_sealed := boolean(),
+    is_typed := boolean(),
+    is_internal := boolean(),
+    shape_version := pos_integer()
+}) -> ok.
+put_flags(Name, Flags) ->
+    update(Name, Flags).
+
+-doc "Replace the class doc.".
+-spec put_class_doc(atom(), term()) -> ok.
+put_class_doc(Name, Doc) ->
+    update(Name, #{doc => Doc}).
+
+-doc "Replace the class-side selector set; the gate follows the installed funs.".
+-spec set_runtime_class_methods(atom(), [atom()]) -> ok.
+set_runtime_class_methods(Name, Selectors) ->
+    update(Name, #{selectors => Selectors}).
+
+%% Publish `Changes` over the row's current facts.
+update(Name, Changes) ->
+    beamtalk_class_metadata:new(),
+    case beamtalk_class_metadata:snapshot(Name) of
+        not_found ->
+            ok;
+        {ok, Row} ->
+            Current = maps:with(
+                [
+                    selectors,
+                    instance_methods,
+                    instance_variables,
+                    method_return_types,
+                    class_method_return_types,
+                    is_sealed,
+                    is_typed,
+                    is_internal,
+                    shape_version,
+                    doc
+                ],
+                Row
+            ),
+            beamtalk_class_metadata:publish_update(
+                Name,
+                maps:merge(Current, Changes#{
+                    method_records => #{
+                        instance => beamtalk_class_metadata:lookup_method_records(Name, instance),
+                        class => beamtalk_class_metadata:lookup_method_records(Name, class)
+                    },
+                    runtime_funs => funs(Name)
+                })
+            )
+    end.
+
+funs(Name) ->
+    maps:from_list([
+        {Sel, Info}
+     || [Sel, Info] <- ets:match(?FUN_TABLE, {{Name, '$1'}, '$2', '_'})
+    ]).

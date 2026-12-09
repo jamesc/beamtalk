@@ -88,7 +88,7 @@ Actor subclass: EventCollector
 
 **`reject:` removes by identity** — `self.subscribers reject: [:s | s == observer]` returns a new list with that exact actor removed. Identity (`==`) is the right comparison — two different collectors that happen to have the same events must stay independent.
 
-**`await` crosses process boundaries in tests** — Because actor sends are asynchronous, tests use a sync-barrier pattern: calling `subscriberCount await` on the bus guarantees the preceding `notify:` has been processed, and then `col events await` guarantees the collector has received it. Only then is it safe to assert on the count.
+**Sync sends order the events in tests** — Actor sends are synchronous (ADR 0043), so tests use a sync-barrier pattern: calling `subscriberCount` on the bus guarantees the preceding `notify:` has been processed, and then `col events` guarantees the collector has received it. Only then is it safe to assert on the count.
 
 ## Walking Through the Tests
 
@@ -104,15 +104,15 @@ sed -n '13,23p' ../../test/observer/event_bus_test.bt
     col := EventCollector spawn
     bus subscribe: col
     bus notify: "hello"
-    bus subscriberCount await
-    col events await
-    self assert: (col eventCount await) equals: 1
-    self assert: ((col events await) first) equals: "hello"
+    bus subscriberCount
+    col events
+    self assert: (col eventCount) equals: 1
+    self assert: ((col events) first) equals: "hello"
     bus stop
     col stop
 ```
 
-After `subscribe:` registers the collector, a single `notify: "hello"` call dispatches through the bus. The two `await` calls form a sync barrier — they ensure the `notify:` and subsequent `receive:` have both completed before the assertions run. The collector holds exactly one event with the value `"hello"`.
+After `subscribe:` registers the collector, a single `notify: "hello"` call dispatches through the bus. The two sync calls form a sync barrier — they ensure the `notify:` and subsequent `receive:` have both completed before the assertions run. The collector holds exactly one event with the value `"hello"`.
 
 ### Test 2 — multiple notifications arrive in order
 
@@ -128,9 +128,9 @@ sed -n '25,36p' ../../test/observer/event_bus_test.bt
     bus notify: "a"
     bus notify: "b"
     bus notify: "c"
-    bus subscriberCount await
-    col events await
-    self assert: (col eventCount await) equals: 3
+    bus subscriberCount
+    col events
+    self assert: (col eventCount) equals: 3
     bus stop
     col stop
 ```
@@ -151,10 +151,10 @@ sed -n '38,50p' ../../test/observer/event_bus_test.bt
     bus notify: "before"
     bus unsubscribe: col
     bus notify: "after"
-    bus subscriberCount await
-    col events await
-    self assert: (col eventCount await) equals: 1
-    self assert: ((col events await) first) equals: "before"
+    bus subscriberCount
+    col events
+    self assert: (col eventCount) equals: 1
+    self assert: ((col events) first) equals: "before"
     bus stop
     col stop
 ```
@@ -172,7 +172,7 @@ sed -n '68,75p' ../../test/observer/event_bus_test.bt
     bus := EventBus spawn
     col := EventCollector spawn
     bus notify: "ghost"
-    self assert: (col eventCount await) equals: 0
+    self assert: (col eventCount) equals: 0
     bus stop
     col stop
 ```

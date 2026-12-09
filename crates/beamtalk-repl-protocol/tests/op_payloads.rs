@@ -165,11 +165,22 @@ fn eval_payloads() {
 
     assert_eq!(reply("eval/script_exit").exit_code, Some(3));
 
+    // BT-5928: an interrupt after the install committed says the edit landed.
+    let landed = reply("eval/interrupted_edit_landed_error");
+    assert!(landed.edit_landed());
+    assert_eq!(landed.error_kind(), Some("interrupted"));
+    assert!(
+        landed
+            .error_message()
+            .is_some_and(|m| m.contains("already been installed"))
+    );
+
     let err = reply("eval/error");
     assert_eq!(err.error_message(), Some("Error: boom"));
     assert_eq!(err.line, Some(3));
     assert_eq!(err.hint.as_deref(), Some("check the receiver"));
     assert_eq!(err.output.as_deref(), Some("out\n"));
+    assert!(!err.edit_landed(), "an ordinary error did not land an edit");
     let frames: Vec<StackFrameInfo> = err.frames.expect("frames decode");
     assert_eq!(frames.len(), 2);
     assert_eq!(

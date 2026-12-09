@@ -329,16 +329,3 @@ datetime_subtract_test() ->
 datetime_subtract_type_error_test() ->
     A = beamtalk_datetime:year(2026, 1, 2),
     ?assertBtError(type_error, beamtalk_datetime:'-'(A, 42)).
-
-%%% ============================================================================
-%%% Integration — Future await: accepts Duration
-%%% ============================================================================
-
-future_await_duration_test() ->
-    F = beamtalk_future:new(),
-    {beamtalk_future, Pid} = F,
-    beamtalk_future:resolve(F, 42),
-    %% Route through beamtalk_primitive dispatch as `future await: duration`
-    ?assertEqual(
-        42, beamtalk_primitive:send(Pid, 'await:', [beamtalk_duration:seconds(5)])
-    ).
