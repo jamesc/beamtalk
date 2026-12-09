@@ -584,8 +584,7 @@ impl CoreErlangGenerator {
         {
             return self
                 .generate_on_do_with_mutations(recv_block, ex_class, handler_block, false)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use closure-based approach

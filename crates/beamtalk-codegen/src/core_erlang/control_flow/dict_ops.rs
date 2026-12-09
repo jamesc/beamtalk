@@ -38,8 +38,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_dict_do_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // No mutations: delegate to runtime helper
@@ -80,8 +79,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_dict_do_with_key_mutations(receiver, body_block, selector)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // No mutations: delegate to runtime helper

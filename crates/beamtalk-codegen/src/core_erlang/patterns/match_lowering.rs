@@ -18,6 +18,7 @@
 //! destructuring-assignment extraction helpers live in
 //! [`super::destructure`].
 
+use crate::core_erlang::carrier::Lowered;
 use super::super::control_flow::ArmFrame;
 use super::super::threaded_ir::{ThreadedValue, VersionPrefix};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
@@ -665,7 +666,7 @@ impl CoreErlangGenerator {
             && !self.evaluated_block_is_producer(body)
             && !self.is_construct_with_sequenced_operand(body)
         {
-            return self.expression_doc(body);
+            return self.lower_expression(body).map(Lowered::into_doc);
         }
         // ADR 0118 phase 4: an arm body that is plain AST-directed
         // code but contains a (possibly nested, hoistable) actor self-send —

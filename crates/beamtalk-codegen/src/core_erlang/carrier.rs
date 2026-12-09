@@ -111,6 +111,18 @@ impl From<ThreadedCarrier> for Lowered {
 }
 
 impl Lowered {
+    /// The document in whichever shape lowering produced, for a caller that
+    /// already decided the shape with its own predicate (an open-chain loop
+    /// or a conditional arm's statement walker). Prefer [`Self::into_value`]
+    /// or [`Self::into_carrier`]; each remaining caller is listed in
+    /// `docs/agents/expanded.md` § State-Threading Codegen.
+    pub(in crate::core_erlang) fn into_doc(self) -> Document<'static> {
+        match self {
+            Self::Value(doc) => doc,
+            Self::Carrier(carrier) => carrier.into_doc(),
+        }
+    }
+
     /// The value, or an internal error when a construct answered a carrier at
     /// a position that reads a value (the state it carries would be dropped).
     pub(in crate::core_erlang) fn into_value(
@@ -120,7 +132,7 @@ impl Lowered {
         match self {
             Self::Value(doc) => Ok(doc),
             Self::Carrier(_) => Err(super::error::CodeGenError::Internal(format!(
-                "{what}: a state-threading construct answered a carrier where a value is read {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(3).collect::<Vec<_>>().join(" | ")
+                "{what}: a state-threading construct answered a carrier where a value is read {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(5).collect::<Vec<_>>().join(" | ")
             ))),
         }
     }
@@ -133,7 +145,7 @@ impl Lowered {
         match self {
             Self::Carrier(carrier) => Ok(carrier),
             Self::Value(_) => Err(super::error::CodeGenError::Internal(format!(
-                "{what}: expected a state-threading carrier, got a plain value"
+                "{what}: expected a state-threading carrier, got a plain value {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(5).collect::<Vec<_>>().join(" | ")
             ))),
         }
     }

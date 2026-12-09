@@ -41,8 +41,7 @@ impl CoreErlangGenerator {
         {
             return self
                 .generate_ensure_with_mutations(recv_block, cleanup_block, false)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations

@@ -693,7 +693,7 @@ impl CoreErlangGenerator {
             // `generate_dict_do_with_mutations` sets) instead of assuming
             // every statement in this branch is an open chain.
             self.loop_mode.direct_params_do_open_chain = false;
-            let expr_code = self.expression_doc(expr)?;
+            let expr_code = self.lower_expression(expr)?.into_doc();
             if self.loop_mode.direct_params_do_open_chain {
                 self.loop_mode.direct_params_do_open_chain = false;
                 stmts.push(ThreadedStmt::Statement(expr_code, span));
@@ -969,7 +969,7 @@ impl CoreErlangGenerator {
         // (`ConstructLocalsNotRebound`) rather than reread out of the
         // carrier, the legacy write-back BT-4462 deleted.
         let in_place = self.construct_locals_in_place(expr, span);
-        let doc = self.generate_expression(expr)?;
+        let doc = self.generate_carrier_expression(expr)?.into_doc();
         let new_state = self.next_state_var();
         stmts.push(ThreadedStmt::Statement(
             docvec![

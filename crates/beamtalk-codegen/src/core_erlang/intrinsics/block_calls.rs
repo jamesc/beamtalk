@@ -208,7 +208,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, &[])?;
-            return Ok(Some(doc.into_doc().into()));
+            return Ok(Some(doc.into()));
         }
         let doc = if matches!(receiver, Expression::Block { .. }) {
             self.generate_block_value_call(receiver, &[])?
@@ -446,7 +446,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, arguments)?;
-            return Ok(Some(doc.into_doc().into()));
+            return Ok(Some(doc.into()));
         }
         // Fast path: block literal receiver -> fast inline apply
         if matches!(receiver, Expression::Block(_)) {
@@ -497,7 +497,7 @@ impl CoreErlangGenerator {
             // something to carry.
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc = self.generate_times_repeat_with_mutations(receiver, body_block)?;
-                return Ok(Some(doc.into_doc().into()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -524,7 +524,7 @@ impl CoreErlangGenerator {
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc =
                     self.generate_to_do_with_mutations(receiver, &arguments[0], body_block)?;
-                return Ok(Some(doc.into_doc().into()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -555,7 +555,7 @@ impl CoreErlangGenerator {
                     &arguments[1],
                     body_block,
                 )?;
-                return Ok(Some(doc.into_doc().into()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)

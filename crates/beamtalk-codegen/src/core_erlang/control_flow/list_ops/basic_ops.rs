@@ -38,8 +38,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_do_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use standard lists:foreach
@@ -245,8 +244,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_collect_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use standard lists:map

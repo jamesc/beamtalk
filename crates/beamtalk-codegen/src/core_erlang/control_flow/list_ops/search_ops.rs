@@ -31,8 +31,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_bool_predicate_with_mutations(receiver, body_block, false)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to simple BIF call (lists:any/2)
         let list_var = self.fresh_temp_var("temp");
@@ -84,8 +83,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_bool_predicate_with_mutations(receiver, body_block, true)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to simple BIF call (lists:all/2)
         let list_var = self.fresh_temp_var("temp");
@@ -167,8 +165,7 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_detect_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to BIF call (beamtalk_list:detect/2)
         let list_var = self.fresh_temp_var("temp");
@@ -280,8 +277,7 @@ impl CoreErlangGenerator {
         if let Some(pred_block) = self.block_needs_mutation_threading(predicate) {
             return self
                 .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
         // ADR 0118 phase 4: the predicate alone may be mutation-
         // free while the `ifNone:` handler itself contains a self-send or
@@ -312,8 +308,7 @@ impl CoreErlangGenerator {
         {
             return self
                 .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
-                .map(ThreadedCarrier::into_doc)
-                .map(Lowered::Value);
+                .map(Lowered::Carrier);
         }
 
         // No mutations: fall through to runtime dispatch

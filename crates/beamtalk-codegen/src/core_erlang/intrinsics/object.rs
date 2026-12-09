@@ -781,7 +781,7 @@ impl CoreErlangGenerator {
             self.conditional_scratch(self.current_frame()),
             false,
         )?;
-        Ok(Some(ThreadedCarrier::new(doc.into_doc())))
+        Ok(Some(doc))
     }
 
     /// `let Obj = recv in <let Blk = arg in …> case Obj of <'nil'> -> … <_> -> … end`

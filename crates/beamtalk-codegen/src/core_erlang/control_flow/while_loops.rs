@@ -127,8 +127,7 @@ impl CoreErlangGenerator {
             if self.while_loop_threads(condition, body_block) {
                 return self
                     .generate_while_true_with_mutations(condition, body_block)
-                    .map(ThreadedCarrier::into_doc)
-                    .map(Lowered::Value);
+                    .map(Lowered::Carrier);
             }
         }
 
@@ -173,8 +172,7 @@ impl CoreErlangGenerator {
             if self.while_loop_threads(condition, body_block) {
                 return self
                     .generate_while_false_with_mutations(condition, body_block)
-                    .map(ThreadedCarrier::into_doc)
-                    .map(Lowered::Value);
+                    .map(Lowered::Carrier);
             }
         }
 
@@ -872,7 +870,7 @@ impl CoreErlangGenerator {
             // promises). No further wrapping needed, unless the condition
             // carries `Self` (BT-4002): then the pair gains the `Self` the
             // statements before the tail left current.
-            let pair = self.generate_expression(tail)?;
+            let pair = self.lower_expression(tail)?.into_doc();
             if !carry_self {
                 stmts.push(ThreadedStmt::Statement(pair, span));
                 return Ok(());
