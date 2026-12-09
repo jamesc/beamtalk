@@ -27,7 +27,7 @@ BT-4808: the `runtime_fun` flag holds its writer's pid (`set/3`)
 rather than `true`, so the removal of a dead class erases them only while they
 still name it (`clear_if_owner/3`).
 Concurrency: the `runtime_fun` flag is unlocked and relies on a single writer
-per class. All its writers (`insert`, `set_runtime_class_methods`,
+per class. All its writers (`insert`, `publish`, `publish_update`,
 `reset_runtime_class_methods`, `delete` in `beamtalk_class_metadata`) run inside
 the class's own `beamtalk_object_class` gen_server, so they never interleave
 (the one cross-process writer, a dead class's removal, only erases that dead
@@ -51,7 +51,7 @@ lock holder re-derives the answer from the raw flags above, never from the
 reader's view.
 - Invalidation (`set/2`): under the lock, raise the raw flag, then
   erase the derived key. Both happen before the caller makes the change visible
-  (`beamtalk_class_metadata:set_runtime_class_methods/2` before the gate opens),
+  (`beamtalk_class_metadata:publish_update/2` before the gate opens),
   so a send that can see a shadow cannot see the class's derived `true`.
 - A class's static call keys also depend on its ancestors' metadata (an
   inherited owner, BT-4270), so `invalidate/1` erases the class's descendants'

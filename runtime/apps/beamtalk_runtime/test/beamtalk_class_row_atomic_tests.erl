@@ -12,7 +12,7 @@ facts.
 Each test runs reader processes that check an invariant tying two facts of the
 row together while a writer cycles through its writes. Before BT-5938 each of
 these writers updated the row in several steps (`insert/5` with `undefined`
-reflection fields, then `put_reflection`, `put_flags`, `set_runtime_class_methods`,
+reflection fields, then `put_reflection`, `put_flags`, `set_runtime_class_methods` (since removed),
 ...), and the invariants below fail on that code.
 
 * `put_method` -- a published instance selector always has its method record.

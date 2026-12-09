@@ -81,7 +81,7 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
             not_found -> none
         end,
     beamtalk_class_metadata:merge_identity(Name, undefined, undefined, Super, undefined),
-    ok = beamtalk_class_metadata:put_reflection(Name, #{
+    ok = beamtalk_test_class_row:put_reflection(Name, #{
         instance_methods => maps:keys(InstanceReturnTypes),
         instance_variables => [],
         method_return_types => InstanceReturnTypes,
