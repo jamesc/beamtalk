@@ -369,7 +369,7 @@ impl CoreErlangGenerator {
                 }
                 #[cfg(any(test, feature = "test"))]
                 dropped_assignment_probe::record(expr.span());
-                self.generate_expression(value)
+                self.lower_expression(value).map(carrier::Lowered::into_doc)
             }
             Expression::Return { value, span, .. } => {
                 // If inside a block with NLR infrastructure active, generate a throw
@@ -489,7 +489,7 @@ impl CoreErlangGenerator {
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
                     // Return in Core Erlang is just the value
-                    self.generate_expression(value)
+                    self.lower_expression(value).map(carrier::Lowered::into_doc)
                 }
             }
             Expression::FieldAccess {

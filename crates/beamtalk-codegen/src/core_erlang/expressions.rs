@@ -18,6 +18,7 @@
 //! [`super::patterns`]. Message sending is handled by
 //! [`super::dispatch_codegen`].
 
+use crate::core_erlang::carrier::Lowered;
 use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
 use super::synced_call::ActorStateSource;
@@ -140,7 +141,7 @@ impl CoreErlangGenerator {
                     }
                 }
                 StringSegment::Interpolation(expr) => {
-                    let expr_doc = self.expression_doc(expr)?;
+                    let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                     let (chain_prefix, reference) =
                         self.interpolation_segment_chain(expr_doc, expr);
                     let_bindings.push(chain_prefix);

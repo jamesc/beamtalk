@@ -1825,7 +1825,7 @@ impl CoreErlangGenerator {
                 ));
             } else {
                 let tuple_var = self.fresh_temp_var("Tuple");
-                let expr_str = self.generate_carrier_expression(expr)?.into_doc();
+                let expr_str = self.lower_expression(expr)?.into_doc();
                 self.finish_precompiled_scope(scope)?;
                 let source_version = self.state_version();
                 stmts.push(ThreadedStmt::Statement(

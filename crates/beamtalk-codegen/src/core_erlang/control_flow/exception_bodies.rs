@@ -697,7 +697,7 @@ impl CoreErlangGenerator {
                 // open scope to propagate.
                 // ADR 0118 phase 2a: see the E6 sub-branch above.
                 let hoist_scope = self.thread_ahead(expr, &mut stmts, frame)?;
-                let expr_doc = self.expression_doc(expr)?;
+                let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                 self.finish_precompiled_scope(hoist_scope)?;
                 stmts.push(ThreadedStmt::Statement(
                     form::let_header(leaf::var("_"), expr_doc),

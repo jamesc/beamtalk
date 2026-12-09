@@ -970,7 +970,7 @@ impl CoreErlangGenerator {
         // (`ConstructLocalsNotRebound`) rather than reread out of the
         // carrier, the legacy write-back BT-4462 deleted.
         let in_place = self.construct_locals_in_place(expr, span);
-        let doc = self.generate_carrier_expression(expr)?.into_doc();
+        let doc = self.lower_expression(expr)?.into_doc();
         let new_state = self.next_state_var();
         stmts.push(ThreadedStmt::Statement(
             docvec![
@@ -1990,7 +1990,7 @@ impl CoreErlangGenerator {
                 } else {
                     // see FoldlCollect — close a non-last statement.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.expression_doc(expr)?),
+                        form::let_discard(self.lower_expression(expr).map(Lowered::into_doc)?),
                         span,
                     ));
                 }
