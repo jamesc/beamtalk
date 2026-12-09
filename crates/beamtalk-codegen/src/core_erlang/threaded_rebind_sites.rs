@@ -5,14 +5,14 @@
 //! producer lowering and the verified root preludes (ADR 0131), split from
 //! `threaded_expr.rs`.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::threaded_ir::{
     self, BindOp, CarrierSlot, FrameId, RebindFrame, RebindFrameKind, RebindLowering, RebindShape,
     ThreadedLocalSlot, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use beamtalk_cerl_doc::docvec;
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
+use beamtalk_cerl_doc::docvec;
 use beamtalk_core::ast::Expression;
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
@@ -827,7 +827,10 @@ impl CoreErlangGenerator {
         if let Some(rebind) = self.extract_vt_loop_family_slot(&carrier, &self_families, span) {
             prelude.push(ThreadedStmt::Statement(docvec![rebind, " "], span));
         }
-        Ok((prelude, ValueRef::Doc(CarrierRef::new(carrier.clone()).value())))
+        Ok((
+            prelude,
+            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
+        ))
     }
 
     /// The prelude every local-threading producer ends with (ADR 0131 §1): the

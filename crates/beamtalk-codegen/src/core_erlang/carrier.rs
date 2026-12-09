@@ -9,10 +9,8 @@
 //! `{Value, State, Self}` (a value-type method also hands back `Self`).
 //!
 //! * [`ThreadedCarrier`] is that tuple *expression*. Only the construct
-//!   builders make one, and only [`CoreErlangGenerator::lower_expression`]'s
-//!   [`Lowered::Carrier`] arm carries it, so a plain value `Document` can
-//!   never be mistaken for one (and the reverse): `generate_expression` answers
-//!   a value only.
+//!   builders make one, so a builder's signature says it answers a carrier
+//!   and not a plain value `Document`.
 //! * [`CarrierRef`] is that tuple once bound to a variable. It is the one
 //!   place the slot positions (`element(1, …)`, `element(2, …)`, …) are
 //!   written, so no lowering code spells a raw `element(2, …)` unpack.

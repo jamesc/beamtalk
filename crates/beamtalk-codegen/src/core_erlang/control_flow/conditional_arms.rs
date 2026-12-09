@@ -4,7 +4,6 @@
 //! The conditional arm-statement walker and `render_branch_arm`
 //! (split from `conditionals.rs`).
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::gen_server::BodyExprKind;
 use super::super::statement_kinds::{StmtCx, StmtTail};
 use super::super::threaded_ir::{
@@ -16,6 +15,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;
 use super::StateAccFallbackReason;
 use super::conditionals::ArmFrame;
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;

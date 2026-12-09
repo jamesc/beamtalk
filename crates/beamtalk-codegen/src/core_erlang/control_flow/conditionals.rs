@@ -59,7 +59,6 @@
 //! that inner state variable names do not conflict with the outer
 //! `State{N}` chain managed by the method body generator.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::synced_call::ActorStateSource;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
@@ -69,6 +68,7 @@ use super::super::threaded_ir::{
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
 use super::family_slots::{self, FamilyVersionStep};
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -972,7 +972,7 @@ impl CoreErlangGenerator {
     /// references).
     pub(in crate::core_erlang::control_flow) fn conditional_tuple_to_threaded_value(
         &mut self,
-        tuple_doc: Document<'static>,
+        tuple_doc: ThreadedCarrier,
         frame: FrameId,
         span: Span,
         arms: &[&Block],
@@ -1011,7 +1011,13 @@ impl CoreErlangGenerator {
         }
         if !rebinds_locals {
             let mut prelude = vec![ThreadedStmt::Statement(
-                docvec!["let ", leaf::var(carrier.clone()), " = ", tuple_doc, " in "],
+                docvec![
+                    "let ",
+                    leaf::var(carrier.clone()),
+                    " = ",
+                    tuple_doc.into_doc(),
+                    " in "
+                ],
                 span,
             )];
             prelude.extend(family_binds);
@@ -1021,7 +1027,7 @@ impl CoreErlangGenerator {
         let prelude = self.construct_rebind_prelude(
             &enclosing,
             &carrier,
-            tuple_doc,
+            tuple_doc.into_doc(),
             &locals,
             tail,
             family_binds,
@@ -1046,7 +1052,7 @@ impl CoreErlangGenerator {
     /// direct-params.
     pub(super) fn control_flow_tuple_to_threaded_value(
         &mut self,
-        tuple_doc: Document<'static>,
+        tuple_doc: ThreadedCarrier,
         frame: FrameId,
         span: Span,
     ) -> Result<ThreadedValue> {

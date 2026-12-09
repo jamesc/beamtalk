@@ -61,6 +61,7 @@ use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{ThreadedStmt, ThreadedValue, VersionedVar};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{ProducerSeed, ScratchStart};
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -158,7 +159,7 @@ impl CoreErlangGenerator {
         arms: &LookupArms<'_>,
         handlers: &[&Block],
         scratch: ScratchStart,
-    ) -> Result<(Vec<ThreadedStmt>, Option<VersionedVar>, Document<'static>)> {
+    ) -> Result<(Vec<ThreadedStmt>, Option<VersionedVar>, ThreadedCarrier)> {
         let frame = self.current_frame();
         // The receiver is evaluated first and its value bound before the key's
         // own prelude (an actor self-send in the key) can run.
@@ -250,7 +251,7 @@ impl CoreErlangGenerator {
         Ok((
             head,
             scratch_base,
-            docvec![
+            ThreadedCarrier::new(docvec![
                 recv_preamble,
                 recv_let,
                 key_preamble,
@@ -269,7 +270,7 @@ impl CoreErlangGenerator {
                 " <_> when 'true' -> ",
                 absent_arm,
                 " end",
-            ],
+            ]),
         ))
     }
 }

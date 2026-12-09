@@ -7,8 +7,8 @@
 //!
 //! **DDD Context:** Code Generation
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::{VtBranchPieces, VtCondBaseline, VtConditionalLowered};
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_core::construct_descriptors::Construct;
 

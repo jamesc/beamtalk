@@ -19,7 +19,6 @@
 //! [`CoreErlangGenerator::generate_foldl_loop_body`] — no legacy dual
 //! path remains for either family.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
     VersionPrefix, VersionedVar,
@@ -28,6 +27,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;
 use super::list_ops::{BodyKind, EpilogueCx};
 use super::plan::ThreadingPlan;
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, form, leaf};

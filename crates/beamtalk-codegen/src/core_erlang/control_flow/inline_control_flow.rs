@@ -4,7 +4,6 @@
 //! Inline control-flow lowering and the field / local assignment binds
 //! (split from `conditionals.rs`).
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
     BindOp, FrameId, RebindFrameKind, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix,
@@ -12,6 +11,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
@@ -203,8 +203,14 @@ impl CoreErlangGenerator {
                 let tuple_doc = self.generate_match(value, arms)?;
                 let carrier = self.fresh_temp_var("CF");
                 let adopt = self.extract_state_family(&carrier, frame, span);
-                let prelude =
-                    self.repl_adoption_prelude(&carrier, tuple_doc, &cached, adopt, frame, span)?;
+                let prelude = self.repl_adoption_prelude(
+                    &carrier,
+                    ThreadedCarrier::new(tuple_doc),
+                    &cached,
+                    adopt,
+                    frame,
+                    span,
+                )?;
                 return Ok(Some(ThreadedValue {
                     prelude,
                     value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
@@ -212,9 +218,11 @@ impl CoreErlangGenerator {
             }
             let frame = self.current_frame();
             let tuple_doc = self.generate_match(value, arms)?;
-            return Ok(Some(
-                self.control_flow_tuple_to_threaded_value(tuple_doc, frame, span)?,
-            ));
+            return Ok(Some(self.control_flow_tuple_to_threaded_value(
+                ThreadedCarrier::new(tuple_doc),
+                frame,
+                span,
+            )?));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler
         // writes an outer local, a producer here (never `needs_threading`).

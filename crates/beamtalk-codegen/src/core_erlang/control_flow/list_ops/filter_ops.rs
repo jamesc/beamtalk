@@ -6,6 +6,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -29,7 +30,9 @@ impl CoreErlangGenerator {
 
         // Check if body has state-affecting operations
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_filter_with_mutations(receiver, body_block, false);
+            return self
+                .generate_list_filter_with_mutations(receiver, body_block, false)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // Simple case: no mutations, use standard lists:filter
@@ -52,7 +55,9 @@ impl CoreErlangGenerator {
 
         // Check if body has state-affecting operations
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_filter_with_mutations(receiver, body_block, true);
+            return self
+                .generate_list_filter_with_mutations(receiver, body_block, true)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // list reject: is opposite of filter - we need to negate the predicate
@@ -102,7 +107,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         negate: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let op = if negate {
             FoldOp::Reject
         } else {

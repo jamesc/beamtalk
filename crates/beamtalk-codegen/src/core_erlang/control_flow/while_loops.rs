@@ -26,7 +26,6 @@
 //! `case` is the tail of a `letrec`-bound `fun` entered via `apply`, a separate
 //! BEAM function from any enclosing `try`.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::intrinsics::{STATEFUL_BLOCK_DISPATCH_HINT, validate_block_arity_exact};
 use super::super::threaded_ir::{
     self, BindOp, FrameId, RenderCtx, StateAccFallbackReason, ThreadedStmt, ThreadingMode,
@@ -36,6 +35,8 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
 use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
 use super::{LocalWrite, ThreadingPlan};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
@@ -126,7 +127,9 @@ impl CoreErlangGenerator {
             // (see the `bt3414_*_inside_while_true_condition_panics_verifier`
             // tests, `tests/gen_server.rs`).
             if self.while_loop_threads(condition, body_block) {
-                return self.generate_while_true_with_mutations(condition, body_block);
+                return self
+                    .generate_while_true_with_mutations(condition, body_block)
+                    .map(ThreadedCarrier::into_doc);
             }
         }
 
@@ -146,7 +149,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_while_loop_with_mutations(condition, body, false)
     }
 
@@ -168,7 +171,9 @@ impl CoreErlangGenerator {
             // ADR 0118 phase 3: see the analogous comment in
             // `generate_while_true`.
             if self.while_loop_threads(condition, body_block) {
-                return self.generate_while_false_with_mutations(condition, body_block);
+                return self
+                    .generate_while_false_with_mutations(condition, body_block)
+                    .map(ThreadedCarrier::into_doc);
             }
         }
 
@@ -281,7 +286,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_while_loop_with_mutations(condition, body, true)
     }
 
@@ -298,15 +303,19 @@ impl CoreErlangGenerator {
         condition: &Expression,
         body: &Block,
         negate: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, Some(condition));
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
         if plan.use_direct_params {
-            return self.generate_while_loop_direct(condition, body, &plan, negate);
+            return self
+                .generate_while_loop_direct(condition, body, &plan, negate)
+                .map(ThreadedCarrier::new);
         }
         if plan.use_hybrid_params {
-            return self.generate_while_loop_hybrid(condition, body, &plan, negate);
+            return self
+                .generate_while_loop_hybrid(condition, body, &plan, negate)
+                .map(ThreadedCarrier::new);
         }
 
         let cond_var = self.fresh_temp_var("CondFun");
@@ -621,7 +630,7 @@ impl CoreErlangGenerator {
             threaded_ir::render(&ir, &mut ctx)
         };
 
-        Ok(docvec![pack_doc, rendered])
+        Ok(ThreadedCarrier::new(docvec![pack_doc, rendered]))
     }
 
     /// ADR 0118 phase 3: compiles a `whileTrue:`/`whileFalse:` condition

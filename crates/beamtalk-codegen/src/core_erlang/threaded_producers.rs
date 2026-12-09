@@ -4,12 +4,12 @@
 //! Exception / local-threading producer lowering and the REPL producers
 //! (ADR 0131), split from `threaded_expr.rs`.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::threaded_ir::{
     self, BindOp, CarrierSlot, FrameId, RebindFrame, RebindLowering, ThreadedLocalSlot,
     ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CoreErlangGenerator, Result, sentinel_tags};
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -85,7 +85,7 @@ impl CoreErlangGenerator {
         let mut prelude = self.construct_rebind_prelude(
             &enclosing,
             &carrier,
-            doc,
+            doc.into_doc(),
             locals,
             tail,
             family_binds,
@@ -95,7 +95,10 @@ impl CoreErlangGenerator {
         if let Some(rebind) = self.extract_vt_loop_family_slot(&carrier, &self_families, span) {
             prelude.push(ThreadedStmt::Statement(docvec![rebind, " "], span));
         }
-        Ok((prelude, ValueRef::Doc(CarrierRef::new(carrier.clone()).value())))
+        Ok((
+            prelude,
+            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
+        ))
     }
 
     /// Lowers the loop or fold `expr` to its construct-tuple prelude (ADR
@@ -245,12 +248,21 @@ impl CoreErlangGenerator {
             op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
             span,
         };
-        let adoption =
-            self.repl_adoption_prelude(&carrier, doc, &cached, vec![adopt], frame, span)?;
+        let adoption = self.repl_adoption_prelude(
+            &carrier,
+            ThreadedCarrier::new(doc),
+            &cached,
+            vec![adopt],
+            frame,
+            span,
+        )?;
         let mut prelude = seed_prelude;
         prelude.extend(adoption);
         prelude.extend(self.unseed_repl_params(&seeds, frame, span));
-        Ok((prelude, ValueRef::Doc(CarrierRef::new(carrier.clone()).value())))
+        Ok((
+            prelude,
+            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
+        ))
     }
 
     /// BT-4461: the bindings a REPL construct `expr` writes (the REPL's one
@@ -569,7 +581,7 @@ impl CoreErlangGenerator {
     pub(super) fn repl_adoption_prelude(
         &mut self,
         carrier: &str,
-        doc: Document<'static>,
+        doc: ThreadedCarrier,
         cached: &[String],
         adopt: Vec<ThreadedStmt>,
         frame: FrameId,
@@ -595,7 +607,7 @@ impl CoreErlangGenerator {
         let prelude = threaded_ir::build_local_threading_prelude(
             &enclosing,
             carrier,
-            doc,
+            doc.into_doc(),
             &slots,
             adopt,
             span,

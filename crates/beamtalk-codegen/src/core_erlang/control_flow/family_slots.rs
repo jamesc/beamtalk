@@ -63,6 +63,7 @@ use super::super::threaded_ir::{
 };
 use super::analysis::ThreadedFamilies;
 use super::plan::{LoopFamilyParam, ThreadingPlan};
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::{Document, form};
 use beamtalk_cerl_doc::{docvec, leaf};
 use beamtalk_core::source_analysis::Span;
@@ -403,7 +404,7 @@ impl FoldFamilySlots {
     fn element_binding(var: &str, tuple_var: &str, index: usize) -> Document<'static> {
         form::let_prefix(
             leaf::var(var.to_string()),
-            form::element(index, leaf::var(tuple_var.to_string())),
+            CarrierRef::new(tuple_var).family_slot(index),
         )
     }
 }

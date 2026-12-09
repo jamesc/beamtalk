@@ -8,6 +8,7 @@ use super::super::super::{CoreErlangGenerator, Result};
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use super::fold_driver::{FoldHead, FoldOp};
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -35,7 +36,9 @@ impl CoreErlangGenerator {
 
         // Check if body is a literal block (enables mutation analysis)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_do_with_mutations(receiver, body_block);
+            return self
+                .generate_list_do_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // Simple case: no mutations, use standard lists:foreach
@@ -47,7 +50,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         // Use tuple accumulator when eligible (no field/self-send mutations).
         let FoldHead {
             plan,
@@ -148,7 +151,7 @@ impl CoreErlangGenerator {
                 ]
             };
             docs.push(result_doc);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path (field mutations or complex control flow present).
@@ -219,7 +222,7 @@ impl CoreErlangGenerator {
         });
         docs.push(Document::Vec(post_docs));
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     pub(in crate::core_erlang) fn generate_list_collect(
@@ -238,7 +241,9 @@ impl CoreErlangGenerator {
 
         // Check if body has state-affecting operations (self-sends, field writes)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_collect_with_mutations(receiver, body_block);
+            return self
+                .generate_list_collect_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // Simple case: no mutations, use standard lists:map
@@ -250,7 +255,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Collect)
     }
 }

@@ -16,6 +16,7 @@ use super::super::{CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
 use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
 use super::plan::ThreadingPlan;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -115,7 +116,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -158,6 +159,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     pub(in crate::core_erlang) fn generate_to_do_with_mutations(
@@ -165,7 +167,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         limit: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -216,6 +218,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     /// BT-5136: `do case is_number(Step) and is_number(Limit) of 'false' ->
@@ -314,7 +317,7 @@ impl CoreErlangGenerator {
         limit: &Expression,
         step: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -397,6 +400,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     /// Generates a stateful counted loop using a `letrec`.

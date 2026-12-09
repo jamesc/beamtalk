@@ -65,12 +65,12 @@
 //! of that function is for an unrelated purpose (conditionals/exception-handling/match-arm
 //! classification), never a second recheck of the same Actor-body-mutation question.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::control_flow::ThreadingPlan;
 use super::threaded_ir::{
     BindOp, FrameId, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};

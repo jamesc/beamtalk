@@ -58,6 +58,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::family_slots;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -581,7 +582,9 @@ impl CoreErlangGenerator {
                     receiver, handler,
                 )
         {
-            return self.generate_on_do_with_mutations(recv_block, ex_class, handler_block, false);
+            return self
+                .generate_on_do_with_mutations(recv_block, ex_class, handler_block, false)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // Simple case: no mutations, use closure-based approach
@@ -696,7 +699,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn exception_producer_tuple_doc(
         &mut self,
         expr: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let Expression::MessageSend {
             receiver,
             selector: MessageSelector::Keyword(parts),
@@ -723,7 +726,7 @@ impl CoreErlangGenerator {
                         recv, &selector,
                     ) =>
             {
-                self.try_do_tier2_tuple_doc(body)
+                self.try_do_tier2_tuple_doc(body).map(ThreadedCarrier::new)
             }
             (
                 Some(Construct::OnDo),
@@ -862,7 +865,9 @@ impl CoreErlangGenerator {
         {
             return Ok(None);
         }
-        self.exception_producer_tuple_doc(expr).map(Some)
+        self.exception_producer_tuple_doc(expr)
+            .map(Some)
+            .map(|o| o.map(ThreadedCarrier::into_doc))
     }
 
     /// the real value to seed this construct's `StateAcc` scratch
@@ -966,7 +971,7 @@ impl CoreErlangGenerator {
         ex_class: &Expression,
         handler_block: &Block,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         if self.is_repl_mode() {
             self.set_repl_loop_mutated(true);
         }
@@ -1112,7 +1117,7 @@ impl CoreErlangGenerator {
         // as found.
         self.set_self_version(outer_self);
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 }
 

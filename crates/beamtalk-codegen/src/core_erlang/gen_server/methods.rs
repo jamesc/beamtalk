@@ -8,12 +8,12 @@
 //! Generates method dispatch case clauses, method body with state threading
 //! and reply tuples for actor (`gen_server`) methods.
 
-use crate::core_erlang::carrier::CarrierRef;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::sequencing::PrecompiledScope;
 use super::super::statement_kinds::{StmtCx, StmtTail};
 use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -1941,10 +1941,7 @@ impl CoreErlangGenerator {
                 leaf::var("_Result"),
                 CarrierRef::new(tuple_var.clone()).value(),
             ),
-            form::let_prefix(
-                leaf::var("_NewState"),
-                CarrierRef::new(tuple_var).state(),
-            ),
+            form::let_prefix(leaf::var("_NewState"), CarrierRef::new(tuple_var).state(),),
             form::tuple([
                 leaf::atom("reply"),
                 leaf::var("_Result"),

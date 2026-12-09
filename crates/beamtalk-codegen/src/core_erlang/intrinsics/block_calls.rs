@@ -15,6 +15,7 @@ use super::{
     STATEFUL_BLOCK_DISPATCH_HINT, WellKnownSelector, docvec, join, leaf,
     validate_block_arity_exact,
 };
+use crate::core_erlang::carrier::ThreadedCarrier;
 
 use crate::core_erlang::dispatch_codegen::runtime_send_doc;
 use beamtalk_cerl_doc::form::{self, Layout, let_in};
@@ -204,7 +205,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, &[])?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into_doc()));
         }
         let doc = if matches!(receiver, Expression::Block { .. }) {
             self.generate_block_value_call(receiver, &[])?
@@ -439,7 +440,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, arguments)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into_doc()));
         }
         // Fast path: block literal receiver -> fast inline apply
         if matches!(receiver, Expression::Block(_)) {
@@ -490,7 +491,7 @@ impl CoreErlangGenerator {
             // something to carry.
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc = self.generate_times_repeat_with_mutations(receiver, body_block)?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into_doc()));
             }
         }
         Ok(None)
@@ -517,7 +518,7 @@ impl CoreErlangGenerator {
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc =
                     self.generate_to_do_with_mutations(receiver, &arguments[0], body_block)?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into_doc()));
             }
         }
         Ok(None)
@@ -548,7 +549,7 @@ impl CoreErlangGenerator {
                     &arguments[1],
                     body_block,
                 )?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into_doc()));
             }
         }
         Ok(None)
@@ -1564,7 +1565,7 @@ impl CoreErlangGenerator {
         &mut self,
         block: &Block,
         arguments: &[Expression],
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         // For value: variants, bind block parameters to argument values.
         // Use a scope for parameter bindings so they don't leak.
         if !arguments.is_empty() {
@@ -1627,7 +1628,7 @@ impl CoreErlangGenerator {
             if !arguments.is_empty() {
                 self.pop_scope();
             }
-            return Ok(Document::Vec(parts));
+            return Ok(ThreadedCarrier::new(Document::Vec(parts)));
         }
 
         // BT-3982: for a block the actor producer claims
@@ -1684,6 +1685,6 @@ impl CoreErlangGenerator {
         if self.synced_calls_active() {
             self.set_state_version(version_on_entry);
         }
-        Ok(Document::Vec(parts))
+        Ok(ThreadedCarrier::new(Document::Vec(parts)))
     }
 }
