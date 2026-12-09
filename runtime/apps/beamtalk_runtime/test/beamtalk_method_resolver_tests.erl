@@ -105,14 +105,14 @@ test_resolve_with_integer() ->
 test_resolve_with_metaclass() ->
     NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
     ?assertNotEqual(undefined, NavPid),
-    MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(NavPid)), NavPid),
+    MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(NavPid), NavPid),
     Result = beamtalk_method_resolver:resolve(MetaObj, 'allClasses'),
     ?assertMatch(#{'__selector__' := 'allClasses'}, Result).
 
 test_resolve_with_metaclass_missing() ->
     NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
     ?assertNotEqual(undefined, NavPid),
-    MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(NavPid)), NavPid),
+    MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(NavPid), NavPid),
     Result = beamtalk_method_resolver:resolve(
         MetaObj, 'classSideSelectorThatDoesNotExistXyzzy'
     ),

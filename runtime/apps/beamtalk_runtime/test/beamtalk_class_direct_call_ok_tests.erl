@@ -110,8 +110,8 @@ direct_call_ok_test_() ->
         {"trigger: class-side removeSelector: erases the derived flag", fun() ->
             Name = 'Bt4299RemoveSelector',
             Pid = beamtalk_test_class:start(Name, class_info(#{})),
-            MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
-            InstObj = #beamtalk_object{class = tag(Name), class_mod = ?HELPER, pid = Pid},
+            MetaObj = beamtalk_class_object:new_meta(Name, Pid),
+            InstObj = beamtalk_class_object:new(Name, Pid),
             try
                 install(Name),
                 %% Instance side does not touch the class-side flag.

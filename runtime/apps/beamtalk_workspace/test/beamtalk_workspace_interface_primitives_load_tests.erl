@@ -131,7 +131,7 @@ load_success_returns_class_object(#{tmp := Tmp, unique := U}) ->
     Result = beamtalk_workspace_interface_primitives:load(list_to_binary(Path)),
     ClassAtom = binary_to_atom(ClassName, utf8),
     [
-        ?_assertMatch([#beamtalk_object{}], Result),
+        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result),
         ?_assertNotEqual(
             undefined, beamtalk_workspace_meta:get_class_source(ClassName)
         ),
@@ -248,7 +248,7 @@ new_class_success_installs_and_returns_class(#{tmp := Tmp, unique := U}) ->
     Result = beamtalk_workspace_interface_primitives:newClass(Source, Path),
     ClassAtom = binary_to_atom(ClassName, utf8),
     [
-        ?_assertMatch([#beamtalk_object{}], Result),
+        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result),
         ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
         %% newClass:at: installs in memory only — the disk write happens later,
         %% at `Workspace flush` (ADR 0082 Phase 2).
@@ -406,17 +406,17 @@ stop_supervisor_not_attached_raises_runtime_error(#{tmp := Tmp, unique := U}) ->
 %% locals > bind:as: > class registry order (ADR 0081 Phase 1).
 %%====================================================================
 
-%% Tier 3: a real registered class resolves to a `{beamtalk_object, '<Name>
-%% class', Module, Pid}` tuple via lookup_class_object/1.
+%% Tier 3: a real registered class resolves to a `{'$beamtalk_class', Name,
+%% Pid}` tuple via lookup_class_object/1.
 resolve_name_class_registry_tier_hit(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("WiResolveName" ++ U),
     {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
     ClassAtom = binary_to_atom(ClassName, utf8),
     Result = beamtalk_workspace_interface_primitives:resolve_name(#{}, ClassAtom),
     [
-        ?_assertMatch({beamtalk_object, _, _, _}, Result),
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Result),
         ?_assertEqual(
-            beamtalk_runtime_api:whereis_class(ClassAtom), erlang:element(4, Result)
+            beamtalk_runtime_api:whereis_class(ClassAtom), beamtalk_class_object:pid(Result)
         )
     ].
 
@@ -425,7 +425,7 @@ resolve_class_reference_class_registry_tier_hit(#{tmp := Tmp, unique := U}) ->
     {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
     ClassAtom = binary_to_atom(ClassName, utf8),
     Result = beamtalk_workspace_interface_primitives:resolve_class_reference(#{}, ClassAtom),
-    [?_assertMatch({beamtalk_object, _, _, _}, Result)].
+    [?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Result)].
 
 %% REPL resolver order (ADR 0081 / ADR 0129): session locals, then `bind:as:`,
 %% then the class registry. The same name is made visible at every tier and
@@ -446,7 +446,7 @@ resolve_name_order_locals_bind_class(#{tmp := Tmp, unique := U}) ->
         [
             ?_assertEqual(local_value, AllTiers),
             ?_assertEqual(bound_value, BindOverClass),
-            ?_assertMatch({beamtalk_object, _, _, _}, ClassOnly)
+            ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassOnly)
         ]
     after
         ets:delete(beamtalk_wi_user_bindings, Name)
@@ -505,12 +505,10 @@ define_supervisor_class(Tmp, Unique) ->
     SupPid = wait_for_class(SupAtom, 50),
     {class_object_for(SupAtom, SupPid), SupAtom}.
 
-%% Build the `#beamtalk_object{}` "class object" shape `is_class_object/1`
-%% recognises (class tag ends in `" class"`) — the receiver shape
-%% `moveClass/2`, `startSupervisor/1`, `stopSupervisor/1` expect.
+%% Build the class-object tuple `beamtalk_class_object:is_class/1` recognises —
+%% the receiver shape `moveClass/2`, `startSupervisor/1`, `stopSupervisor/1`
+%% expect.
 class_object_for(ClassAtom, Pid) ->
-    Tag = beamtalk_class_registry:class_object_tag(ClassAtom),
-    Module = beamtalk_object_class:module_name_safe(Pid),
     beamtalk_class_object:new(ClassAtom, Pid).
 
 %% Run `Fun/0` with a bare, locally-registered `beamtalk_workspace_sup`

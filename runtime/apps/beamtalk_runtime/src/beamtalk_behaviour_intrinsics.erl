@@ -1162,7 +1162,13 @@ kind_of_builtin(Receiver, Behaviour, TestAnswer, Overridden) ->
 %% `beamtalk_tagged_map_routing_conformance_tests`.
 -spec plain_value(term()) -> boolean().
 plain_value(Tuple) when is_tuple(Tuple), tuple_size(Tuple) >= 1 ->
-    not lists:member(element(1, Tuple), [beamtalk_object, beamtalk_supervisor, beamtalk_future]);
+    not lists:member(element(1, Tuple), [
+        beamtalk_object,
+        beamtalk_supervisor,
+        beamtalk_future,
+        ?BT_CLASS_OBJECT_TAG,
+        ?BT_METACLASS_OBJECT_TAG
+    ]);
 plain_value(Map) when is_map(Map) ->
     not beamtalk_tagged_map:is_tagged(Map);
 plain_value(_) ->

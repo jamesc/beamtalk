@@ -148,6 +148,12 @@ class_of(X) when is_map(X) ->
 class_of(X) when is_tuple(X), tuple_size(X) >= 2, element(1, X) =:= beamtalk_object ->
     % Extract class field from #beamtalk_object{}
     element(2, X);
+class_of({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    % A class object's class is its metaclass, named by the opaque class-side
+    % key (`'Foo class'`), as before ADR 0158 D2 moved the tag into the tuple.
+    beamtalk_class_registry:class_object_tag(Name);
+class_of({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
+    'Metaclass';
 class_of(X) when is_tuple(X), tuple_size(X) =:= 4, element(1, X) =:= beamtalk_supervisor ->
     % Extract class name from {beamtalk_supervisor, ClassName, Module, Pid}
     element(2, X);

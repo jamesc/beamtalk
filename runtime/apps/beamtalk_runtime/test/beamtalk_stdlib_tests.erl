@@ -260,7 +260,7 @@ beamtalk_all_classes_test() ->
     ?assert(lists:member('True', ClassTags)),
     ?assert(lists:member('False', ClassTags)),
     ?assert(lists:member('Block', ClassTags)),
-    ?assert(lists:member('Beamtalk class', ClassTags)),
+    ?assert(lists:member('Beamtalk', ClassTags)),
     ?assert(lists:member('TranscriptStream class', ClassTags)),
     ?assert(lists:member('ProtoObject class', ClassTags)),
     ?assert(lists:member('Object class', ClassTags)),

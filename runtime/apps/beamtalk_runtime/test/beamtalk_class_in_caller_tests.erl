@@ -94,9 +94,7 @@ in_caller_test_() ->
         {"the method receives the real class reference as ClassSelf", fun() ->
             with_class('Bt4300ClassSelf', none, fun(Pid) ->
                 ?assertEqual(
-                    #beamtalk_object{
-                        class = tag('Bt4300ClassSelf'), class_mod = ?HELPER, pid = Pid
-                    },
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4300ClassSelf', Pid},
                     send(Pid, testClassSelf, [])
                 )
             end)
@@ -226,8 +224,7 @@ runtime_fun_test_() ->
             %% The fun runs in the caller, which has none of the class
             %% process's dictionary: the class's own defaults come from its
             %% metadata row. `Make` is what codegen emits for `self new`.
-            Make = fun(#beamtalk_object{class = Tag}) ->
-                ClassName = beamtalk_primitive:class_name_from_tag(Tag),
+            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 {self(), beamtalk_class_instantiation:class_self_new(ClassName, Module, [])}
             end,
@@ -260,8 +257,7 @@ runtime_fun_test_() ->
             %% Inherited module-less defaults come from the ancestor's row
             %% too: suspending the ancestor neither stalls the send nor drops
             %% its defaults.
-            Make = fun(#beamtalk_object{class = Tag}) ->
-                ClassName = beamtalk_primitive:class_name_from_tag(Tag),
+            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 beamtalk_class_instantiation:class_self_new(ClassName, Module, [])
             end,
@@ -385,9 +381,10 @@ runtime_fun_test_() ->
                     )
                 end,
                 %% Unshadowed: the static key binds the compiled function.
-                ?assertMatch(#beamtalk_object{pid = Pid}, Target()),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, Target()),
                 ?assertMatch(
-                    #beamtalk_object{}, beamtalk_class_shadow_flags:static_call_key_value(Key)
+                    {?BT_CLASS_OBJECT_TAG, _, _},
+                    beamtalk_class_shadow_flags:static_call_key_value(Key)
                 ),
                 ok = beamtalk_object_class:put_class_method(
                     Pid, testSelf, fun(_Self) -> {from_fun, self()} end
@@ -406,7 +403,7 @@ runtime_fun_test_() ->
                 %% Removing the fun brings the compiled method back.
                 removed = beamtalk_object_class:remove_class_method(Pid, testSelf),
                 ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch(#beamtalk_object{pid = Pid}, Target())
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, Target())
             end)
         end},
         {"a fun installed while a caller loops is seen once installed, in the caller", fun() ->
@@ -820,7 +817,7 @@ class_in_variable_test_() ->
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
-                    Metaclass = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(RootPid)), RootPid),
+                    Metaclass = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(RootPid), RootPid),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
