@@ -725,6 +725,13 @@ fn attempt_reconnect_and_retry(
 /// `raw_mfa` is the session's `:raw-mfa` render option (BT-4821): an error
 /// reply is followed by its complete stack, each frame's display name beside
 /// its raw MFA. Without it, a reply that carries frames names the switch.
+/// Whether an error reply answers an `interrupt`: printed as a plain line, not
+/// as a diagnostic. The BT-5928 "edit landed despite the interrupt" notice is
+/// one.
+fn is_interrupt_notice(response: &ReplResponse) -> bool {
+    response.error_message() == Some("Interrupted") || response.error_kind() == Some("interrupted")
+}
+
 fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     // Print captured stdout before value/error
     if let Some(ref output) = response.output
@@ -749,8 +756,9 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     }
     if response.is_error() {
         if let Some(msg) = response.error_message() {
-            if msg == "Interrupted" {
-                // Clean interrupt message
+            if is_interrupt_notice(&response) {
+                // Clean interrupt message, including the BT-5928 notice that
+                // an install had already committed.
                 eprintln!("{msg}");
             } else {
                 eprintln!("{}", format_error(msg));
@@ -953,6 +961,22 @@ mod tests {
     use color::ColorGuard;
     use process::DEFAULT_REPL_PORT;
     use serial_test::serial;
+
+    #[test]
+    fn interrupt_replies_print_plainly_including_the_edit_landed_notice() {
+        let parse = |json: &str| -> ReplResponse { serde_json::from_str(json).unwrap() };
+        assert!(is_interrupt_notice(&parse(
+            r#"{"status":["done","error"],"error":"Interrupted","error_kind":"interrupted"}"#
+        )));
+        let landed = parse(
+            r#"{"status":["done","error"],"error":"Interrupted, but the edit had already been installed and stays in place","error_kind":"interrupted","edit_landed":true}"#,
+        );
+        assert!(landed.edit_landed());
+        assert!(is_interrupt_notice(&landed));
+        assert!(!is_interrupt_notice(&parse(
+            r#"{"status":["done","error"],"error":"boom","error_kind":"runtime_error"}"#
+        )));
+    }
 
     #[test]
     fn entry_lines_keep_indentation_inside_a_string() {

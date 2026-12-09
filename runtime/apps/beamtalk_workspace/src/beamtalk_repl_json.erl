@@ -120,8 +120,22 @@ encode_error(Err, Msg, Output, Warnings, Metadata) ->
         fun format_error_message/1,
         Output,
         Warnings,
-        maps:merge(error_kind_metadata(Err), Metadata)
+        maps:merge(maps:merge(error_kind_metadata(Err), edit_landed_metadata(Err)), Metadata)
     ).
+
+-doc """
+The `edit_landed` field of an error reply (BT-5928, ADR 0157): `true` when the
+reply answers an interrupted request whose install had already committed, so
+the edit stays despite the interrupt. Absent otherwise.
+""".
+-spec edit_landed_metadata(term()) -> map().
+edit_landed_metadata(Reason) ->
+    try beamtalk_repl_errors:ensure_structured_error(Reason) of
+        #beamtalk_error{details = #{edit_landed := true}} -> #{<<"edit_landed">> => true};
+        _ -> #{}
+    catch
+        _:_ -> #{}
+    end.
 
 -doc """
 The `error_kind` field of an error reply: the kind of the `#beamtalk_error{}`

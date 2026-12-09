@@ -99,6 +99,8 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
     try
         beamtalk_workspace_install_job:with_available(class_lock_keys(Classes), fun() ->
             ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
+            %% BT-5928: past this claim an interrupt can no longer stop the install.
+            ok = beamtalk_workspace_install_job:claim_commit(),
             load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
         end)
     catch

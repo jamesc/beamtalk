@@ -27,7 +27,10 @@ job_test_() ->
         fun the_memory_bound_ends_the_job/1,
         fun the_deadline_ends_the_job/1,
         fun no_lock_server_runs_inline/1,
-        fun no_job_supervisor_still_unlinks_the_job/1
+        fun no_job_supervisor_still_unlinks_the_job/1,
+        fun interrupt_after_the_claim_reports_committed/1,
+        fun interrupt_before_the_claim_cancels_the_job/1,
+        fun interrupt_without_a_job_is_none/1
     ]}.
 
 start() ->
@@ -266,4 +269,69 @@ wait_queued(Key, Waiter, N) ->
             %% sleep: polling for the other edit's job to queue on the lock.
             timer:sleep(10),
             wait_queued(Key, Waiter, N - 1)
+    end.
+
+%% BT-5928: the commit claim and the interrupt are one atomic step.
+interrupt_after_the_claim_reports_committed(_) ->
+    fun() ->
+        {Caller, Job} = park_job(claim_first),
+        ?assertEqual(committed, beamtalk_workspace_install_job:interrupt(Caller)),
+        Job ! release,
+        ?assertEqual(done, await_done(Caller)),
+        %% The row goes with the job.
+        ?assertEqual(none, beamtalk_workspace_install_job:interrupt(Caller))
+    end.
+
+interrupt_before_the_claim_cancels_the_job(_) ->
+    fun() ->
+        {Caller, Job} = park_job(claim_after),
+        ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Caller)),
+        %% A second interrupt finds it already cancelled, not committed.
+        ?assertEqual(none, beamtalk_workspace_install_job:interrupt(Caller)),
+        Job ! release,
+        %% At its claim the cancelled job installs nothing.
+        ?assertEqual({raised, install_interrupted}, await_done(Caller))
+    end.
+
+interrupt_without_a_job_is_none(_) ->
+    fun() ->
+        ?assertEqual(none, beamtalk_workspace_install_job:interrupt(self())),
+        %% Outside a job the claim is a no-op.
+        ?assertEqual(ok, beamtalk_workspace_install_job:claim_commit())
+    end.
+
+%% A caller waiting on a job that is parked until `release`: it claims its commit
+%% before parking (`claim_first`) or when released (`claim_after`).
+park_job(Claim) ->
+    Test = self(),
+    Caller = spawn(fun() ->
+        R =
+            try
+                beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                    Claim =:= claim_first andalso
+                        beamtalk_workspace_install_job:claim_commit(),
+                    Test ! {in_job, self()},
+                    receive
+                        release -> ok
+                    end,
+                    Claim =:= claim_after andalso
+                        beamtalk_workspace_install_job:claim_commit()
+                end),
+                done
+            catch
+                error:Reason -> {raised, Reason}
+            end,
+        Test ! {result, self(), R}
+    end),
+    Job =
+        receive
+            {in_job, J} -> J
+        after 5000 -> error(job_did_not_start)
+        end,
+    {Caller, Job}.
+
+await_done(Caller) ->
+    receive
+        {result, Caller, R} -> R
+    after 5000 -> error(caller_did_not_finish)
     end.

@@ -32,6 +32,8 @@ start_job(Job) ->
 
 -spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init([]) ->
+    %% The commit rows of running jobs (`beamtalk_workspace_install_job`).
+    _ = ets:new(beamtalk_install_job_commits, [named_table, public, set]),
     SupFlags = #{strategy => simple_one_for_one, intensity => 0, period => 1},
     Child = #{
         id => beamtalk_workspace_install_job,
