@@ -1299,26 +1299,29 @@ large_plain_collections_print_in_full_test() ->
 %% full: each one's printString text, never the structural fallback label, even
 %% though every value object renders in its own bounded worker. Covers a list,
 %% a tuple, a plain Dictionary, and a list nested in a tuple.
+%% The expected text is the stdlib `Set printString`, so the stdlib must be
+%% booted: run alone (`eunit-isolation (alone)`) nothing else loads it (BT-5962).
 large_collection_of_fast_value_objects_prints_in_full_test_() ->
-    {timeout, 60, fun() ->
-        Sets = [beamtalk_set:from_list([I, I + 1]) || I <- lists:seq(1, 5000)],
-        Expected = [beamtalk_runtime_api:print_string(S) || S <- Sets],
-        ?assertEqual(Expected, beamtalk_repl_json:term_to_json(Sets)),
-        ?assertEqual(
-            iolist_to_binary([<<"{">>, lists:join(<<", ">>, Expected), <<"}">>]),
-            beamtalk_repl_json:term_to_json(list_to_tuple(Sets))
-        ),
-        Dict = maps:from_list(lists:zip(lists:seq(1, 5000), Sets)),
-        ?assertEqual(
-            beamtalk_runtime_api:print_string(Dict), beamtalk_repl_json:term_to_json(Dict)
-        ),
-        ?assertEqual(
-            iolist_to_binary([
-                <<"{">>, beamtalk_runtime_api:print_string(Sets), <<"}">>
-            ]),
-            beamtalk_repl_json:term_to_json({Sets})
-        )
-    end}.
+    {setup, fun() -> ok = beamtalk_test_boot:boot_real_stdlib('Set') end, fun(_) -> ok end,
+        {timeout, 60, fun() ->
+            Sets = [beamtalk_set:from_list([I, I + 1]) || I <- lists:seq(1, 5000)],
+            Expected = [beamtalk_runtime_api:print_string(S) || S <- Sets],
+            ?assertEqual(Expected, beamtalk_repl_json:term_to_json(Sets)),
+            ?assertEqual(
+                iolist_to_binary([<<"{">>, lists:join(<<", ">>, Expected), <<"}">>]),
+                beamtalk_repl_json:term_to_json(list_to_tuple(Sets))
+            ),
+            Dict = maps:from_list(lists:zip(lists:seq(1, 5000), Sets)),
+            ?assertEqual(
+                beamtalk_runtime_api:print_string(Dict), beamtalk_repl_json:term_to_json(Dict)
+            ),
+            ?assertEqual(
+                iolist_to_binary([
+                    <<"{">>, beamtalk_runtime_api:print_string(Sets), <<"}">>
+                ]),
+                beamtalk_repl_json:term_to_json({Sets})
+            )
+        end}}.
 
 %% BT-5906: an answer that takes a few ms is credited back to the budget, but a
 %% slow-but-finishing printString is not, so many of them stay bounded.
