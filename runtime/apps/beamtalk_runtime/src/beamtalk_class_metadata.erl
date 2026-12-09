@@ -111,6 +111,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-3826: reflection facts a class process would otherwise have to be
     %% asked for with `gen_server:call` (see `put_reflection/2`).
     put_reflection/2,
+    publish_update/2,
+    snapshot/1,
     %% BT-3832: class flags + per-method CompiledMethod records.
     put_flags/2,
     lookup_flag/2,
@@ -362,7 +364,22 @@ a table deleted between an existence check and the op (teardown/shutdown).
     method_records := #{side() => #{selector() => method_record()}},
     runtime_funs := #{selector() => class_method_fun_info()}
 }.
--export_type([publish_facts/0]).
+%% What `publish_update/2` writes: the reflection subset of `publish_facts()`.
+-type update_facts() :: #{
+    selectors := [selector()],
+    instance_methods := [selector()],
+    instance_variables := [atom()],
+    method_return_types := map(),
+    class_method_return_types := map(),
+    is_sealed := boolean(),
+    is_typed := boolean(),
+    is_internal := boolean(),
+    shape_version := pos_integer(),
+    doc := term(),
+    method_records := #{side() => #{selector() => method_record()}},
+    runtime_funs := #{selector() => class_method_fun_info()}
+}.
+-export_type([publish_facts/0, update_facts/0]).
 
 %%====================================================================
 %% Table lifecycle
@@ -578,6 +595,89 @@ publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) 
     %% memoised verdicts), both only after the row has landed.
     beamtalk_class_derived_cache:invalidate(),
     beamtalk_class_shadow_flags:invalidate(Name).
+
+-doc """
+Republish a class's reflection state onto its **existing** row with one
+`ets:insert/2` (BT-5938, ADR 0158 D1).
+
+This is the writer for every change after registration that is not a reload:
+`put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
+`set_method_doc`. It reads the row, replaces the selectors, instance-method
+list, declared fields, return-type maps, flags, doc and runtime-fun gate from
+`Facts`, and inserts the result whole, so a concurrent reader sees the
+previous row or this one, never a mix (the same guarantee `publish/3` gives
+`init/1` and reload). Identity (module, superclass, `is_abstract`, owner) and
+the constructor, constant and process-bound facts are carried over from the
+existing row untouched.
+
+Ordering around the insert is that of `publish/3`: new method records and
+runtime funs first (nothing reads them until the row names them), what the new
+row no longer lists dropped afterwards. A missing row (class torn down) or
+table is a no-op, as the per-field setters it replaces were.
+""".
+-spec publish_update(class_name(), update_facts()) -> ok.
+publish_update(Name, #{method_records := Records, runtime_funs := Funs} = Facts) ->
+    new(),
+    case row(Name) of
+        not_found ->
+            ok;
+        {ok, Existing} ->
+            InstanceRecords = maps:get(instance, Records),
+            ClassRecords = maps:get(class, Records),
+            beamtalk_default_method:note_overrides(Name, InstanceRecords),
+            ok = write_method_records(Name, instance, InstanceRecords, keep_stale),
+            ok = write_method_records(Name, class, ClassRecords, keep_stale),
+            maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
+            HasFuns = map_size(Funs) > 0,
+            %% BT-3669: raise the shadow flag before the gate opens.
+            case HasFuns of
+                true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
+                false -> ok
+            end,
+            %% Re-read: the funs and records above took time, and the row is the
+            %% single store, so build on what is there now.
+            Base =
+                case row(Name) of
+                    {ok, Current} -> Current;
+                    not_found -> Existing
+                end,
+            insert_row(Base#class_metadata{
+                selectors = maps:get(selectors, Facts),
+                has_runtime_class_methods = HasFuns,
+                instance_methods = maps:get(instance_methods, Facts),
+                instance_variables = maps:get(instance_variables, Facts),
+                method_return_types = maps:get(method_return_types, Facts),
+                class_method_return_types = maps:get(class_method_return_types, Facts),
+                is_sealed = maps:get(is_sealed, Facts),
+                is_typed = maps:get(is_typed, Facts),
+                is_internal = maps:get(is_internal, Facts),
+                shape_version = maps:get(shape_version, Facts),
+                doc = maps:get(doc, Facts)
+            }),
+            case HasFuns of
+                false -> beamtalk_class_shadow_flags:clear(runtime_fun, Name);
+                true -> ok
+            end,
+            drop_stale_method_records(Name, instance, InstanceRecords),
+            drop_stale_method_records(Name, class, ClassRecords),
+            drop_class_method_funs_except(Name, maps:keys(Funs)),
+            beamtalk_class_derived_cache:invalidate(),
+            beamtalk_class_shadow_flags:invalidate(Name)
+    end.
+
+-doc """
+One consistent copy of `Name`'s row as `field => value`, from a single
+`ets:lookup/2`. For tests and diagnostics that must judge several facts of the
+same row at one instant (separate `lookup_*` calls can straddle a write).
+""".
+-spec snapshot(class_name()) -> {ok, #{atom() => term()}} | not_found.
+snapshot(Name) ->
+    case row(Name) of
+        {ok, Row} ->
+            {ok, maps:from_list(lists:zip(record_info(fields, class_metadata), tl(tuple_to_list(Row))))};
+        not_found ->
+            not_found
+    end.
 
 -spec publish_row(class_name(), create | reload, publish_facts(), boolean()) -> #class_metadata{}.
 publish_row(Name, Mode, Facts, HasFuns) ->
@@ -871,7 +971,10 @@ owning class mirrors them here after every change to its own state
 (`beamtalk_class_publish:publish_reflection/1`).
 
 Per-field `ets:update_element/3` on an existing row; never touches the identity
-fields or `has_runtime_class_methods`. A missing row (class torn down) or table
+fields or `has_runtime_class_methods`. **Not a class-process writer since
+BT-5938**: the class process publishes through `publish/3` and
+`publish_update/2` (one whole-row insert); this stays for tests that seed a row
+fact by fact. A missing row (class torn down) or table
 is a no-op, like `put_direct_constructors/2`.
 
 A write that lands invalidates `beamtalk_class_derived_cache` itself (BT-4281):

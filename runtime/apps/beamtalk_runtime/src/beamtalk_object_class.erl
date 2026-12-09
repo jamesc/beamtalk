@@ -1132,10 +1132,11 @@ handle_call(get_instance_methods, _From, #class_state{instance_methods = Instanc
 %% ADR 0033: Runtime-embedded documentation — class doc accessors.
 handle_call(get_doc, _From, #class_state{doc = Doc} = State) ->
     {reply, Doc, State};
-handle_call({set_doc, DocBinary}, _From, #class_state{name = ClassName} = State) ->
-    %% BT-4262: `doc` reads the published copy.
-    ok = beamtalk_class_metadata:put_class_doc(ClassName, DocBinary),
-    {reply, ok, State#class_state{doc = DocBinary}};
+handle_call({set_doc, DocBinary}, _From, State) ->
+    %% BT-4262: `doc` reads the published copy. BT-5938: whole-row publish.
+    NewState = State#class_state{doc = DocBinary},
+    ok = beamtalk_class_publish:publish_reflection(reflection_view(NewState)),
+    {reply, ok, NewState};
 handle_call({set_method_doc, Selector, DocBinary}, _From, State) ->
     NewMethodDocs = maps:put(Selector, DocBinary, State#class_state.method_docs),
     NewState = State#class_state{method_docs = NewMethodDocs},
@@ -1184,8 +1185,7 @@ call_rename_class(
         name = OldName,
         module = Module,
         superclass = Superclass,
-        is_abstract = IsAbstract,
-        class_methods = ClassMethods
+        is_abstract = IsAbstract
     } = State
 ) ->
     OldRegName = beamtalk_class_registry:registry_name(OldName),
@@ -1212,30 +1212,13 @@ call_rename_class(
     case Registered of
         true ->
             put(beamtalk_class_name, NewName),
-            beamtalk_class_publish:sync_identity(
-                NewName, Module, Superclass, IsAbstract, maps:keys(ClassMethods), create
-            ),
-            beamtalk_class_publish:seed_runtime_class_methods(NewName, ClassMethods),
-            ok = beamtalk_class_publish:publish_reflection(
-                reflection_view(State#class_state{name = NewName})
-            ),
-            beamtalk_class_metadata:put_direct_constructors(
-                NewName, maps:get(direct_constructors, Facts)
-            ),
-            %% BT-4409: the per-class `new:` fact moves too.
-            beamtalk_class_metadata:put_defines_user_class_new1(
-                NewName, maps:get(defines_new1, Facts)
-            ),
-            beamtalk_class_metadata:put_defines_user_class_new0(
-                NewName, maps:get(defines_new0, Facts)
-            ),
-            %% BT-4299: the process-bound list moves too.
-            beamtalk_class_metadata:put_process_bound_selectors(
-                NewName, maps:get(process_bound_selectors, Facts)
-            ),
-            %% BT-5161: and the field defaults a `self new` in the caller reads.
-            beamtalk_class_metadata:put_field_defaults(
-                NewName, maps:get(field_defaults, Facts)
+            beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
+            %% BT-5938: the renamed row lands whole in one insert, carrying the
+            %% facts that move with the class (BT-4409, BT-4299, BT-5161).
+            beamtalk_class_publish:publish_class(
+                create,
+                reflection_view(State#class_state{name = NewName}),
+                renamed_class_meta(Facts)
             ),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
@@ -1263,6 +1246,20 @@ call_rename_class(
             true = erlang:register(OldRegName, self()),
             {reply, {error, {already_registered, NewName}}, State}
     end.
+
+%% The `Meta` shape `publish_class/3` reads, rebuilt from the facts a rename
+%% carried over from the old row.
+-spec renamed_class_meta(#{atom() => term()}) -> map().
+renamed_class_meta(Facts) ->
+    maps:filter(
+        fun(_Key, Value) -> Value =/= undefined end,
+        #{
+            direct_constructors => maps:get(direct_constructors, Facts),
+            defines_user_class_new1 => maps:get(defines_new1, Facts),
+            defines_user_class_new0 => maps:get(defines_new0, Facts),
+            process_bound_class_selectors => maps:get(process_bound_selectors, Facts)
+        }
+    ).
 
 %% The class-metadata facts a rename copies from `OldName` to `NewName`, read
 %% before the old registered name is released (BT-4808).
@@ -1349,11 +1346,9 @@ call_put_class_method(Selector, Fun, Source, #class_state{name = ClassName} = St
             Selector, State#class_state.class_method_return_types
         )
     },
-    %% Write the fun first, then publish the selector + gate flag atomically so a
-    %% concurrent subclass dispatch never sees a discoverable selector whose fun
-    %% is not yet present.
-    beamtalk_class_metadata:put_class_method_fun(ClassName, Selector, MethodInfo),
-    beamtalk_class_metadata:set_runtime_class_methods(ClassName, maps:keys(NewClassMethods)),
+    %% The publish at the end writes the fun first, then the whole row (selector
+    %% set and gate flag together), so a concurrent subclass dispatch never sees
+    %% a discoverable selector whose fun is not yet present (BT-5938).
     %% BT-4126: the gate flag above turns this class's own direct paths off;
     %% a gained `new:` also reaches subclasses' dynamic `new:` through the
     %% run-time chain check (BT-4409), so the warning about their baked
@@ -1912,29 +1907,11 @@ do_remove_class_method(Selector, #class_state{name = ClassName} = State) ->
         )
     },
     %% A concurrent dispatch in another process that already resolved
-    %% `Selector` to this class may read the funs table after the delete below
-    %% and run the compiled branch instead; `put_class_method` has the mirror
-    %% window. Neither is new to removal (ADR 0084's lock-free reads).
-    Funs = maps:filter(
-        fun(_, Info) -> beamtalk_class_publish:is_runtime_fun_info(Info) end, NewClassMethods
-    ),
-    case maps:find(Selector, Funs) of
-        {ok, RestoredFun} ->
-            %% The first put replaced a builder-installed fun: put it back.
-            beamtalk_class_metadata:put_class_method_fun(ClassName, Selector, RestoredFun),
-            beamtalk_class_metadata:set_runtime_class_methods(
-                ClassName, maps:keys(NewClassMethods)
-            );
-        error ->
-            beamtalk_class_metadata:set_class_method_selectors(
-                ClassName, maps:keys(NewClassMethods)
-            ),
-            beamtalk_class_metadata:delete_class_method_fun(ClassName, Selector),
-            case maps:size(Funs) of
-                0 -> beamtalk_class_metadata:reset_runtime_class_methods(ClassName);
-                _ -> ok
-            end
-    end,
+    %% `Selector` to this class may read the funs table after the publish below
+    %% drops the fun and run the compiled branch instead; `put_class_method` has
+    %% the mirror window. Neither is new to removal (ADR 0084's lock-free reads).
+    %% BT-5938: the restored fun (if any) is written, then one whole-row insert
+    %% publishes the selector set and gate, then a removed fun is dropped.
     %% BT-4301 pattern: erase again now that the change is visible, so a flag
     %% derived from the half-written state in between does not survive.
     beamtalk_class_shadow_flags:invalidate(ClassName),
