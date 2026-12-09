@@ -14,6 +14,8 @@ use super::super::{CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm, ExceptionOuterState};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -38,7 +40,9 @@ impl CoreErlangGenerator {
                     receiver, cleanup,
                 )
         {
-            return self.generate_ensure_with_mutations(recv_block, cleanup_block, false);
+            return self
+                .generate_ensure_with_mutations(recv_block, cleanup_block, false)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // Simple case: no mutations
@@ -164,11 +168,11 @@ impl CoreErlangGenerator {
             " -> ",
             form::let_prefix(
                 leaf::var(result_from_try.clone()),
-                form::element(1, leaf::var(state_after_try.clone())),
+                CarrierRef::new(state_after_try.clone()).value(),
             ),
             form::let_prefix(
                 leaf::var("StateAcc"),
-                form::element(2, leaf::var(state_after_try.clone())),
+                CarrierRef::new(state_after_try.clone()).state(),
             ),
         ]);
         let entry = ArmEntry {
@@ -191,7 +195,7 @@ impl CoreErlangGenerator {
             let bare = Self::family_bare_var_name(prefix);
             docs.push(docvec![form::let_prefix(
                 leaf::var(bare.to_string()),
-                form::element(3, leaf::var(state_after_try))
+                CarrierRef::new(state_after_try).self_slot()
             )]);
             self.set_family_version(prefix, 0);
             0
@@ -248,7 +252,7 @@ impl CoreErlangGenerator {
         receiver_block: &Block,
         cleanup_block: &Block,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         if self.is_repl_mode() {
             self.set_repl_loop_mutated(true);
         }
@@ -368,7 +372,7 @@ impl CoreErlangGenerator {
         // the matching restore at the end of `generate_on_do_with_mutations`.
         self.set_self_version(outer_self);
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     /// The catch of [`Self::generate_ensure_with_mutations`]: the error path

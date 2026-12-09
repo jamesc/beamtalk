@@ -8,6 +8,7 @@
 //! **DDD Context:** Code Generation
 
 use super::{VtBranchPieces, VtCondBaseline, VtConditionalLowered};
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_core::construct_descriptors::Construct;
 
@@ -22,7 +23,6 @@ use super::super::threaded_ir::{
 use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression, MessageSelector};
 
@@ -197,7 +197,7 @@ impl CoreErlangGenerator {
                         " = ",
                         val_doc,
                         " in ",
-                        form::element(1, leaf::var(tuple_var)),
+                        CarrierRef::new(tuple_var).value(),
                     ]);
                 } else {
                     parts.push(self.expression_doc(value_expr)?);
@@ -606,7 +606,7 @@ impl CoreErlangGenerator {
             )?);
         }
         let value =
-            capture_value.then(|| ValueRef::Doc(docvec![form::element(1, leaf::var(result_var))]));
+            capture_value.then(|| ValueRef::Doc(docvec![CarrierRef::new(result_var).value()]));
         Ok(Some(VtConditionalLowered { prelude, value }))
     }
 
@@ -981,7 +981,7 @@ impl CoreErlangGenerator {
                 "let ",
                 leaf::var(state_var.clone()),
                 " = ",
-                form::element(2, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).state(),
                 " in ",
             ]);
             docs.extend(self.rebind_threaded_locals(

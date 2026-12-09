@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::control_flow::family_slots::{self};
 use crate::core_erlang::control_flow::{BodyKind, ListOpKind, ThreadingPlan};
@@ -12,7 +13,6 @@ use crate::core_erlang::intrinsics::validate_block_arity_exact;
 use crate::core_erlang::threaded_rebind::{RebindLayout, RebindNaming};
 use crate::core_erlang::{CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, concat, leaf};
 use beamtalk_core::ast::Expression;
 use beamtalk_core::construct_descriptors::Construct;
@@ -272,7 +272,7 @@ impl CoreErlangGenerator {
                 "    let ",
                 leaf::var(state_var.clone()),
                 " = ",
-                form::element(2, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).state(),
                 " in\n",
             ]);
 

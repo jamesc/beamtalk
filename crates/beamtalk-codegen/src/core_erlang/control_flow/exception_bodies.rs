@@ -16,6 +16,7 @@ use super::LocalWrite;
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm};
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -664,7 +665,7 @@ impl CoreErlangGenerator {
                                 form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
                                 form::let_prefix(
                                     leaf::var(rv.clone()),
-                                    form::element(1, leaf::var(tuple_var.clone()))
+                                    CarrierRef::new(tuple_var.clone()).value()
                                 )
                             ],
                             span,

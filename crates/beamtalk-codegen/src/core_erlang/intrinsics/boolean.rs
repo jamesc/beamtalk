@@ -110,7 +110,7 @@ impl CoreErlangGenerator {
                         self.conditional_scratch(self.current_frame()),
                         false,
                     )?;
-                    return Ok(Some(doc));
+                    return Ok(Some(doc.into_doc()));
                 }
             }
         }
@@ -147,7 +147,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into_doc()));
                     }
                 }
             }
@@ -169,7 +169,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into_doc()));
                     }
                 }
             }
@@ -194,7 +194,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into_doc()));
                     }
                 }
             }

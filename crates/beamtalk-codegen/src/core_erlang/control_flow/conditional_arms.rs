@@ -15,9 +15,9 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;
 use super::StateAccFallbackReason;
 use super::conditionals::ArmFrame;
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::source_analysis::Span;
@@ -669,7 +669,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(result_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -690,7 +690,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(discard_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -744,7 +744,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(result_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -831,7 +831,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(actual_val.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -936,7 +936,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -946,10 +946,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(tuple_var)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
                 span,
             });
             self.push_state_bind(
@@ -1017,7 +1014,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -1026,10 +1023,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(tuple_var)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
                 span,
             });
             self.push_state_bind(

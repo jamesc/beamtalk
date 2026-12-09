@@ -11,8 +11,8 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
@@ -202,18 +202,26 @@ impl CoreErlangGenerator {
                 let tuple_doc = self.generate_match(value, arms)?;
                 let carrier = self.fresh_temp_var("CF");
                 let adopt = self.extract_state_family(&carrier, frame, span);
-                let prelude =
-                    self.repl_adoption_prelude(&carrier, tuple_doc, &cached, adopt, frame, span)?;
+                let prelude = self.repl_adoption_prelude(
+                    &carrier,
+                    ThreadedCarrier::new(tuple_doc),
+                    &cached,
+                    adopt,
+                    frame,
+                    span,
+                )?;
                 return Ok(Some(ThreadedValue {
                     prelude,
-                    value: ValueRef::Doc(docvec![form::element(1, leaf::var(carrier)),]),
+                    value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
                 }));
             }
             let frame = self.current_frame();
             let tuple_doc = self.generate_match(value, arms)?;
-            return Ok(Some(
-                self.control_flow_tuple_to_threaded_value(tuple_doc, frame, span)?,
-            ));
+            return Ok(Some(self.control_flow_tuple_to_threaded_value(
+                ThreadedCarrier::new(tuple_doc),
+                frame,
+                span,
+            )?));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler
         // writes an outer local, a producer here (never `needs_threading`).
@@ -560,7 +568,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(t2_tuple.clone())),
+                    CarrierRef::new(t2_tuple.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -569,10 +577,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(t2_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(
@@ -632,7 +637,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(cf_tuple.clone())),
+                    CarrierRef::new(cf_tuple.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -641,10 +646,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(cf_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(cf_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(

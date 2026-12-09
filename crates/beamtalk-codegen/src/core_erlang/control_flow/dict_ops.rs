@@ -12,6 +12,7 @@
 use super::super::intrinsics::validate_block_arity_exact;
 use super::super::{CoreErlangGenerator, Result};
 use super::list_ops::fold_driver::DoSource;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -35,7 +36,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_dict_do_with_mutations(receiver, body_block);
+            return self
+                .generate_dict_do_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: delegate to runtime helper
@@ -47,7 +50,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_do_fold_with_mutations(receiver, body, DoSource::DictValues)
     }
 
@@ -74,7 +77,9 @@ impl CoreErlangGenerator {
         // it also sees a write buried in a nested loop or fold, which a bare
         // `analyze_block` does not propagate out of the nested block.
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_dict_do_with_key_mutations(receiver, body_block, selector);
+            return self
+                .generate_dict_do_with_key_mutations(receiver, body_block, selector)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: delegate to runtime helper
@@ -89,7 +94,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_do_fold_with_mutations(receiver, body, DoSource::DictPairs { selector })
     }
 }

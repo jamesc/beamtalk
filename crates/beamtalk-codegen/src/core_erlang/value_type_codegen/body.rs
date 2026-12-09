@@ -7,6 +7,7 @@
 //! **DDD Context:** Code Generation
 
 use super::VtBodyExprKind;
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
@@ -16,7 +17,6 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
@@ -424,7 +424,7 @@ impl CoreErlangGenerator {
         span: beamtalk_core::source_analysis::Span,
     ) -> Option<Document<'static>> {
         let prefix = families.as_slice().first()?;
-        let value_doc = docvec![form::element(3, leaf::var(tuple_var.to_string()))];
+        let value_doc = docvec![CarrierRef::new(tuple_var.to_string()).self_slot()];
         Some(match prefix {
             VersionPrefix::SelfVt => self.rebind_value_self_from_doc(value_doc, span),
             other => unreachable!(
@@ -466,7 +466,7 @@ impl CoreErlangGenerator {
             " in\n    let ",
             leaf::var(result_var.clone()),
             " = ",
-            form::element(1, leaf::var(tuple_var.clone())),
+            CarrierRef::new(tuple_var.clone()).value(),
             " in\n",
         ]);
         if let Some(rebind_doc) = self.extract_vt_loop_family_slot(&tuple_var, &families, span) {

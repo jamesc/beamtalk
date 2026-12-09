@@ -24,6 +24,8 @@ use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -97,9 +99,9 @@ fn bind_detect_found_or_raise_doc(
         "let ",
         leaf::var(found_result.to_owned()),
         " = case ",
-        form::element(2, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).state(),
         " of <'true'> when 'true' -> ",
-        form::element(1, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).value(),
         " <'false'> when 'true' -> let ",
         leaf::var(class_term.to_owned()),
         " = call 'beamtalk_primitive':'class_of'(",
@@ -670,7 +672,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         op: FoldOp<'_>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let label = op.label();
         let (plan, _) = self.begin_fold_plan(
             body,
@@ -835,7 +837,7 @@ impl CoreErlangGenerator {
                 repack_doc,
                 tail,
             ]);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path.
@@ -897,12 +899,12 @@ impl CoreErlangGenerator {
             "let ",
             leaf::var(state_out.clone()),
             " = ",
-            form::element(state_index, leaf::var(fold_result)),
+            CarrierRef::new(fold_result).family_slot(state_index),
             " in ",
             extract_doc,
             tail,
         ]);
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     /// What closes the fold: `{Result, State}` (with the `Self` slots after the
@@ -977,7 +979,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         source: DoSource<'_>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let (plan, discard) = self.begin_fold_plan(body, ListOpKind::Do, None, false, true)?;
 
         let dict_var = self.fresh_temp_var("temp");
@@ -1085,7 +1087,7 @@ impl CoreErlangGenerator {
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),
                 tail,
             ]);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path (field mutations or complex control flow present).
@@ -1113,7 +1115,7 @@ impl CoreErlangGenerator {
             leaf::var(fold_result),
             "}",
         ]);
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     /// The `{K, V}` pairs of the dictionary bound to `dict_var` that the keyed

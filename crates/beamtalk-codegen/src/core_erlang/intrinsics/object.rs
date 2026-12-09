@@ -780,7 +780,7 @@ impl CoreErlangGenerator {
             self.conditional_scratch(self.current_frame()),
             false,
         )?;
-        Ok(Some(doc))
+        Ok(Some(doc.into_doc()))
     }
 
     /// `let Obj = recv in <let Blk = arg in …> case Obj of <'nil'> -> … <_> -> … end`

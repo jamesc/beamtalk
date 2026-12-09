@@ -6,6 +6,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -28,7 +29,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_bool_predicate_with_mutations(receiver, body_block, false);
+            return self
+                .generate_list_bool_predicate_with_mutations(receiver, body_block, false)
+                .map(ThreadedCarrier::into_doc);
         }
         // No mutations: fall through to simple BIF call (lists:any/2)
         let list_var = self.fresh_temp_var("temp");
@@ -78,7 +81,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_bool_predicate_with_mutations(receiver, body_block, true);
+            return self
+                .generate_list_bool_predicate_with_mutations(receiver, body_block, true)
+                .map(ThreadedCarrier::into_doc);
         }
         // No mutations: fall through to simple BIF call (lists:all/2)
         let list_var = self.fresh_temp_var("temp");
@@ -129,7 +134,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         is_all: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let op = if is_all {
             FoldOp::AllSatisfy
         } else {
@@ -158,7 +163,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_detect_with_mutations(receiver, body_block);
+            return self
+                .generate_list_detect_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
         // No mutations: fall through to BIF call (beamtalk_list:detect/2)
         let list_var = self.fresh_temp_var("temp");
@@ -268,7 +275,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(pred_block) = self.block_needs_mutation_threading(predicate) {
-            return self.generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none);
+            return self
+                .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
+                .map(ThreadedCarrier::into_doc);
         }
         // ADR 0118 phase 4: the predicate alone may be mutation-
         // free while the `ifNone:` handler itself contains a self-send or
@@ -297,7 +306,9 @@ impl CoreErlangGenerator {
         if let Expression::Block(pred_block) = predicate
             && (self.block_needs_mutation_threading(if_none).is_some() || packs_handler_writes)
         {
-            return self.generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none);
+            return self
+                .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: fall through to runtime dispatch
@@ -355,7 +366,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         if_none: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::DetectIfNone { if_none })
     }
 
@@ -371,7 +382,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Detect)
     }
 }

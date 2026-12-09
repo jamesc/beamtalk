@@ -8,6 +8,7 @@ use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::{BodyKind, ThreadingPlan};
 use super::fold_driver::FoldOp;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, leaf};
@@ -71,7 +72,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_count_with_mutations(receiver, body_block);
+            return self
+                .generate_list_count_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
         // No mutations: use lists:filter + erlang:length
         let list_var = self.fresh_temp_var("temp");
@@ -109,7 +112,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Count)
     }
 
@@ -132,7 +135,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_flat_map_with_mutations(receiver, body_block);
+            return self
+                .generate_list_flat_map_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use lists:flatmap
@@ -166,7 +171,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::FlatMap)
     }
 
@@ -202,12 +207,9 @@ impl CoreErlangGenerator {
 
         // Check if body is a literal block (enables mutation analysis)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_inject_with_mutations(
-                receiver,
-                initial,
-                body_block,
-                guard_selector,
-            );
+            return self
+                .generate_list_inject_with_mutations(receiver, initial, body_block, guard_selector)
+                .map(ThreadedCarrier::into_doc);
         }
         // Pure-block fast path — emit inline lists:foldl instead of
         // calling beamtalk_collection:inject_into at runtime.
@@ -298,7 +300,7 @@ impl CoreErlangGenerator {
         initial: &Expression,
         body: &Block,
         guard_selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(
             receiver,
             body,
@@ -330,7 +332,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_take_while_with_mutations(receiver, body_block);
+            return self
+                .generate_list_take_while_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use lists:takewhile
@@ -363,7 +367,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::TakeWhile)
     }
 
@@ -386,7 +390,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_drop_while_with_mutations(receiver, body_block);
+            return self
+                .generate_list_drop_while_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use lists:dropwhile
@@ -417,7 +423,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::DropWhile)
     }
 
@@ -439,7 +445,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_partition_with_mutations(receiver, body_block);
+            return self
+                .generate_list_partition_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use beamtalk_list:partition
@@ -472,7 +480,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Partition)
     }
 
@@ -495,7 +503,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_group_by_with_mutations(receiver, body_block);
+            return self
+                .generate_list_group_by_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use beamtalk_list:group_by
@@ -527,7 +537,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::GroupBy)
     }
 
@@ -551,7 +561,9 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_sort_with_mutations(receiver, body_block);
+            return self
+                .generate_list_sort_with_mutations(receiver, body_block)
+                .map(ThreadedCarrier::into_doc);
         }
 
         // No mutations: use beamtalk_list:sort_with
@@ -601,7 +613,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -735,6 +747,6 @@ impl CoreErlangGenerator {
             ),
         ]);
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 }
