@@ -218,7 +218,9 @@ remove_class_selector(Self, ClassName, Side, Selector) ->
 remove_runtime_or_local_selector(Self, ClassName, class, Selector) ->
     case beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector) of
         true ->
-            case beamtalk_object_class:remove_class_method(beamtalk_class_object:pid(Self), Selector) of
+            case
+                beamtalk_object_class:remove_class_method(beamtalk_class_object:pid(Self), Selector)
+            of
                 removed -> removed;
                 absent -> remove_local_selector(Self, ClassName, class, Selector)
             end;
@@ -1216,7 +1218,8 @@ the MCP `try_method' tool. Identical install to `classCompileSource/3' but the
 ChangeLog entry is tagged `intent: ephemeral' so it auto-prunes on flush and on
 workspace restart unless promoted via `compile:source:'. Returns the receiver.
 """.
--spec classTryCompileSource(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
+-spec classTryCompileSource(beamtalk_class_object:t(), atom(), binary()) ->
+    beamtalk_class_object:t().
 classTryCompileSource(Self, Selector, Source) ->
     do_compile_source(Self, Selector, Source, ephemeral).
 

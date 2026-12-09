@@ -2616,8 +2616,7 @@ make_child_class_for_startchild(ChildClassName) ->
             end
         end)()
     end),
-    {ChildClassPid,
-        beamtalk_class_object:new(ChildClassName, ChildClassPid)}.
+    {ChildClassPid, beamtalk_class_object:new(ChildClassName, ChildClassPid)}.
 
 %% A DynamicSupervisor for startChild tests; the test records its child class
 %% with set_child_class/2.

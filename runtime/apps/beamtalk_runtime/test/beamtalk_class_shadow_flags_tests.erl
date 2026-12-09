@@ -830,7 +830,9 @@ static_call_target_test_() ->
             Leaf = start_inheriting_class('Bt4270FunLeaf', 'Bt4270FunRoot'),
             try
                 Key = static_key('Bt4270FunLeaf', class_testClassSelf),
-                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4270FunLeaf', Key, testClassSelf)),
+                ?assertMatch(
+                    {?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4270FunLeaf', Key, testClassSelf)
+                ),
                 ok = beamtalk_object_class:put_class_method(
                     Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
@@ -1027,7 +1029,9 @@ static_call_target_test_() ->
                     Key =
                         {caller_safe_raise, classSignal, Mod, class_testSelf,
                             'Bt4493RaiseLeaf class'},
-                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4493RaiseLeaf', Key, testSelf)),
+                    ?assertMatch(
+                        {?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4493RaiseLeaf', Key, testSelf)
+                    ),
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, key_value(Key)),
                     %% The publish erases the descendant's installed key.
                     ok = beamtalk_class_metadata:put_caller_safe_primitives('Bt4493RaiseRoot', #{}),

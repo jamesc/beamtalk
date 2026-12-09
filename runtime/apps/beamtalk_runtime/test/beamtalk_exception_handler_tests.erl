@@ -216,18 +216,31 @@ hierarchy_test_() ->
             Error = beamtalk_error:new(does_not_understand, 'Integer'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
             ?assertEqual(
-                true, beamtalk_exception_handler:matches_class({?BT_CLASS_OBJECT_TAG, 'RuntimeError', self()}, Wrapped)
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'RuntimeError', self()}, Wrapped
+                )
             )
         end},
         {"class object TypeError catches type_error", fun() ->
             Error = beamtalk_error:new(type_error, 'String'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
-            ?assertEqual(true, beamtalk_exception_handler:matches_class({?BT_CLASS_OBJECT_TAG, 'TypeError', self()}, Wrapped))
+            ?assertEqual(
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'TypeError', self()}, Wrapped
+                )
+            )
         end},
         {"class object Exception catches everything", fun() ->
             Error = beamtalk_error:new(does_not_understand, 'Integer'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
-            ?assertEqual(true, beamtalk_exception_handler:matches_class({?BT_CLASS_OBJECT_TAG, 'Exception', self()}, Wrapped))
+            ?assertEqual(
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'Exception', self()}, Wrapped
+                )
+            )
         end},
 
         %% User-defined error subclasses

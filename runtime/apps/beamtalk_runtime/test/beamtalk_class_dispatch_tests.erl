@@ -2077,7 +2077,9 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
                             ?assertEqual(
                                 test_stall_after_miss_class,
                                 beamtalk_class_object:module(
-                                    beamtalk_class_registry:resolve_class_object('StallResolveClass')
+                                    beamtalk_class_registry:resolve_class_object(
+                                        'StallResolveClass'
+                                    )
                                 )
                             )
                         after

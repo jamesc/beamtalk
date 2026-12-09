@@ -841,7 +841,12 @@ class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf) ->
 `beamtalk_class_dispatch_self:class_self_dispatch_chain/6`.
 """.
 -spec class_side_dispatch_found(
-    class_name(), selector(), list(), class_side_found(), beamtalk_class_object:class_object(), boolean()
+    class_name(),
+    selector(),
+    list(),
+    class_side_found(),
+    beamtalk_class_object:class_object(),
+    boolean()
 ) -> term() | no_return().
 class_side_dispatch_found(ClassName, Selector, Args, {method, Owner, Module}, ClassSelf, Forward) ->
     beamtalk_class_dispatch_self:class_self_dispatch_chain(
@@ -1598,7 +1603,13 @@ export. Shared by `apply_class_method_in_context/6` and the in-caller path
 (`in_caller_or/6`, ADR 0142).
 """.
 -spec apply_class_method_body(
-    beamtalk_class_object:class_object(), list(), class_name(), class_name(), atom(), selector(), atom()
+    beamtalk_class_object:class_object(),
+    list(),
+    class_name(),
+    class_name(),
+    atom(),
+    selector(),
+    atom()
 ) -> class_method_outcome().
 apply_class_method_body(
     ClassSelf, Args, ClassName, DefiningClass, DefiningModule, Selector, FunName
@@ -1677,7 +1688,9 @@ Same calling convention as the compiled path (`fun(ClassSelf, Args...)`,
 ADR 0130 §3). A fun has no module export to mismatch, so an `undef` here is always raised
 from inside the fun body (`undef_in_body`); any other error becomes `{raised,…}`.
 """.
--spec apply_class_method_fun(fun(), beamtalk_class_object:class_object(), list(), class_name(), selector()) ->
+-spec apply_class_method_fun(
+    fun(), beamtalk_class_object:class_object(), list(), class_name(), selector()
+) ->
     class_method_outcome().
 apply_class_method_fun(Fun, ClassSelf, Args, ClassName, Selector) ->
     try apply(Fun, [ClassSelf | Args]) of
@@ -1721,7 +1734,13 @@ Apply a compiled `class_<Selector>` export, `FunName`
 (`class_method_fun_name/1` of `Selector`).
 """.
 -spec apply_compiled_class_method(
-    beamtalk_class_object:class_object(), list(), class_name(), class_name(), atom(), selector(), atom()
+    beamtalk_class_object:class_object(),
+    list(),
+    class_name(),
+    class_name(),
+    atom(),
+    selector(),
+    atom()
 ) -> class_method_outcome().
 apply_compiled_class_method(
     ClassSelf, Args, ClassName, DefiningClass, DefiningModule, Selector, FunName
@@ -2189,7 +2208,8 @@ try_class_chain_fallthrough(ClassSelf, Selector, Args) ->
             class_chain_lookup(ClassSelf, Selector, Args)
     end.
 
--spec class_chain_lookup(beamtalk_class_object:class_object(), atom(), list()) -> {ok, term()} | not_found.
+-spec class_chain_lookup(beamtalk_class_object:class_object(), atom(), list()) ->
+    {ok, term()} | not_found.
 class_chain_lookup(ClassSelf, Selector, Args) ->
     %% Class objects have no mutable instance state; use an empty map.
     %% The Class methods receive ClassSelf (with its metaclass tag) as self.

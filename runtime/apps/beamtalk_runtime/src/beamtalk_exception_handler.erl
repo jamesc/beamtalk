@@ -1351,7 +1351,8 @@ answers (checked before the FFI-wrapper keys) and `beamtalk_error:format/1`
 shows in uncaught reports. Being plain data in the record, it survives
 cross-process propagation.
 """.
--spec class_signal_message_reason(term(), term(), beamtalk_class_object:t() | term()) -> no_return().
+-spec class_signal_message_reason(term(), term(), beamtalk_class_object:t() | term()) ->
+    no_return().
 class_signal_message_reason(Message, Reason, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
     signal_message(Message, ClassName, #{signal_reason => Reason});
 class_signal_message_reason(Message, Reason, ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->

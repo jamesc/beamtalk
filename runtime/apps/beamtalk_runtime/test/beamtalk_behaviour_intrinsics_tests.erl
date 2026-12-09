@@ -172,7 +172,9 @@ class_class_test_() ->
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
                 %% Build metaclass object: class = 'Metaclass', same pid
-                MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+                MetaObj = beamtalk_class_object:new_meta(
+                    beamtalk_object_class_read:class_name_safe(Pid), Pid
+                ),
                 Methods = beamtalk_behaviour_intrinsics:classLocalMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assert(lists:member('myClassMethod', Methods)),
@@ -188,7 +190,9 @@ class_class_test_() ->
                 #{'instanceMethod' => MethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+                MetaObj = beamtalk_class_object:new_meta(
+                    beamtalk_object_class_read:class_name_safe(Pid), Pid
+                ),
                 Methods = beamtalk_behaviour_intrinsics:classLocalMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assertEqual([], Methods),
@@ -206,7 +210,9 @@ class_class_test_() ->
                 #{'myClassMethod' => ClassMethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+                MetaObj = beamtalk_class_object:new_meta(
+                    beamtalk_object_class_read:class_name_safe(Pid), Pid
+                ),
                 ?assert(
                     beamtalk_behaviour_intrinsics:classIncludesSelector(
                         MetaObj, 'myClassMethod'
@@ -739,7 +745,9 @@ class_all_field_names_test_() ->
                 #{'metaFoo' => ClassMethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+                MetaObj = beamtalk_class_object:new_meta(
+                    beamtalk_object_class_read:class_name_safe(Pid), Pid
+                ),
                 Methods = beamtalk_behaviour_intrinsics:classMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assert(lists:member('metaFoo', Methods))
@@ -1168,7 +1176,9 @@ class_remove_from_system_dynamic_class_test_() ->
                 end,
             {ok, Pid} = beamtalk_object_class:start('BT1982RootMeta', ClassInfo),
             %% Metaclass receiver — what real metaclass objects look like.
-            MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+            MetaObj = beamtalk_class_object:new_meta(
+                beamtalk_object_class_read:class_name_safe(Pid), Pid
+            ),
             beamtalk_test_class:with_class([Pid | ClassPids], fun() ->
                 Result = beamtalk_behaviour_intrinsics:metaclassSuperclass(MetaObj),
                 %% parallel chain grounds at `Class` — expect the
@@ -1400,7 +1410,9 @@ meta_fast_path_reflection_test_() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            MetaObj = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(Pid), Pid),
+            MetaObj = beamtalk_class_object:new_meta(
+                beamtalk_object_class_read:class_name_safe(Pid), Pid
+            ),
             try
                 ?assert(
                     beamtalk_behaviour_intrinsics:classIncludesSelector(MetaObj, 'build')

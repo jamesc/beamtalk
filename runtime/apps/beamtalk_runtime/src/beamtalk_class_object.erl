@@ -85,7 +85,8 @@ pid({Tag, _Name, Pid}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_
     Pid.
 
 -doc "The same class or metaclass object with its process replaced.".
--spec with_pid(class_object(), pid()) -> class_object();
+-spec with_pid
+    (class_object(), pid()) -> class_object();
     (metaclass_object(), pid()) -> metaclass_object().
 with_pid({Tag, Name, _OldPid}, Pid) when
     Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG

@@ -51,7 +51,9 @@ predicates_tell_class_metaclass_and_actor_apart_test() ->
 an_atom_ending_in_class_is_not_a_class_object_test() ->
     Actor = #beamtalk_object{class = 'Weird class', class_mod = some_mod, pid = self()},
     ?assertNot(beamtalk_class_object:is_class(Actor)),
-    ?assertEqual({actor, self(), 'Weird class'}, beamtalk_message_dispatch:classify_receiver(Actor)).
+    ?assertEqual(
+        {actor, self(), 'Weird class'}, beamtalk_message_dispatch:classify_receiver(Actor)
+    ).
 
 accessors_and_conversions_test() ->
     Class = beamtalk_class_object:new(?NAME, self()),
@@ -65,7 +67,9 @@ accessors_and_conversions_test() ->
     ?assertEqual(Class, beamtalk_class_object:to_class(Meta)),
     ?assertEqual(Class, beamtalk_class_object:to_class(Class)),
     Other = spawn(fun() -> ok end),
-    ?assertEqual({?BT_CLASS_OBJECT_TAG, ?NAME, Other}, beamtalk_class_object:with_pid(Class, Other)).
+    ?assertEqual(
+        {?BT_CLASS_OBJECT_TAG, ?NAME, Other}, beamtalk_class_object:with_pid(Class, Other)
+    ).
 
 classify_receiver_matches_the_tag_test() ->
     Pid = self(),
@@ -94,7 +98,9 @@ legacy_shape_round_trips_through_from_legacy_test() ->
         #beamtalk_object{class = 'BT5939Shape class', pid = Pid},
         beamtalk_class_object:legacy_shape(Class)
     ),
-    ?assertEqual(Class, beamtalk_class_object:from_legacy(beamtalk_class_object:legacy_shape(Class))).
+    ?assertEqual(
+        Class, beamtalk_class_object:from_legacy(beamtalk_class_object:legacy_shape(Class))
+    ).
 
 from_legacy_leaves_everything_else_alone_test() ->
     Class = beamtalk_class_object:new(?NAME, self()),

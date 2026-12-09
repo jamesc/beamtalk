@@ -400,7 +400,9 @@ metaclass_wire_is_local(Name, LocalPid, PeerPid) ->
     ?assertMatch({ok, {?BT_METACLASS_OBJECT_TAG, Name, PeerPid}}, PeerMeta),
     %% ... and crosses the wire by name, never by pid.
     {ok, Meta} = PeerMeta,
-    ?assertEqual({ok, {?BT_METACLASS_REF_TAG, Name}}, rpc:call(PeerNode, beamtalk_wire, encode, [Meta])),
+    ?assertEqual(
+        {ok, {?BT_METACLASS_REF_TAG, Name}}, rpc:call(PeerNode, beamtalk_wire, encode, [Meta])
+    ),
     {ok, Wire} = beamtalk_wire:encode(Meta),
     ?assertEqual({?BT_METACLASS_REF_TAG, Name}, Wire),
     %% The receiver resolves it to its own metaclass.
@@ -454,12 +456,15 @@ nested_peer_metaclass_send_is_local(Name, LocalPid, PeerPid) ->
             beamtalk_class_registry:class_object_tag(Name),
             beamtalk_message_dispatch:send(PeerRef, name, [])
         ),
+        %% The answer is what this node's own metaclass answers, so the send
+        %% never reached the (suspended) peer.
+        LocalMeta = beamtalk_class_object:new_meta(Name, LocalPid),
         ?assertEqual(
-            beamtalk_class_object:new_meta(Name, LocalPid),
+            beamtalk_message_dispatch:send(LocalMeta, class, []),
             beamtalk_message_dispatch:send(PeerRef, class, [])
         ),
         ?assertEqual(
-            beamtalk_class_object:new_meta(Name, LocalPid),
+            beamtalk_message_dispatch:send(LocalMeta, class, []),
             beamtalk_message_dispatch:send(PeerRef, class, [])
         )
     end).

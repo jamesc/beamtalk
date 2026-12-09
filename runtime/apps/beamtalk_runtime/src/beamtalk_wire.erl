@@ -369,7 +369,9 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
 %% encode/1 — actor refs and class objects
 %%====================================================================
 
--spec encode_class_object(beamtalk_class_object:class_object() | beamtalk_class_object:metaclass_object()) ->
+-spec encode_class_object(
+    beamtalk_class_object:class_object() | beamtalk_class_object:metaclass_object()
+) ->
     {ok, {?BT_CLASS_REF_TAG | ?BT_METACLASS_REF_TAG, atom()}}.
 encode_class_object({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
     %% Class object: rewritten to a by-name reference, resolved on the receiving

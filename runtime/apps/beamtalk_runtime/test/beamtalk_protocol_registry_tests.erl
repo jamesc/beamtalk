@@ -873,7 +873,9 @@ class_objects_resolve_registered_classes_test() ->
     %% surfaces, so assert membership rather than an exact list.
     ?assert(
         lists:any(
-            fun(O) -> beamtalk_class_object:is_class(O) andalso beamtalk_class_object:pid(O) =:= Pid end,
+            fun(O) ->
+                beamtalk_class_object:is_class(O) andalso beamtalk_class_object:pid(O) =:= Pid
+            end,
             Objs
         )
     ),

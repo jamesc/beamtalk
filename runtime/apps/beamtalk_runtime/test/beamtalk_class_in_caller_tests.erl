@@ -817,7 +817,9 @@ class_in_variable_test_() ->
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
-                    Metaclass = beamtalk_class_object:new_meta(beamtalk_object_class_read:class_name_safe(RootPid), RootPid),
+                    Metaclass = beamtalk_class_object:new_meta(
+                        beamtalk_object_class_read:class_name_safe(RootPid), RootPid
+                    ),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
                     ?assertEqual(self(), send(Leaf, testSelf, [])),

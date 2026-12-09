@@ -160,7 +160,9 @@ classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
 %% `Sent` is the selector that reached here, for a refusal's error.
 -spec rename_selector(beamtalk_class_object:t(), atom(), atom(), atom()) -> renamed | absent.
 rename_selector(Self, OldSelector, NewSelector, Sent) ->
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(beamtalk_class_object:pid(Self), Sent),
+    ok = beamtalk_refactor_support:refuse_in_own_class_process(
+        beamtalk_class_object:pid(Self), Sent
+    ),
     ok = beamtalk_refactor_support:require_method_capability(
         'renameSelector:to:',
         beamtalk_object_class_read:class_name_safe(beamtalk_class_object:pid(Self)),

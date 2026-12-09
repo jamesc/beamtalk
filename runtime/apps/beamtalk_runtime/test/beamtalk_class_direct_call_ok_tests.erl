@@ -54,7 +54,9 @@ direct_call_ok_test_() ->
                 Tag = tag('Bt5158Stateful'),
                 ?assert(beamtalk_class_shadow_flags:shadow_free(Tag, 'Bt5158Stateful')),
                 ?assert(
-                    beamtalk_class_dispatch:class_self_direct_ok('Bt5158Stateful', Tag, 'Bt5158Stateful', foo)
+                    beamtalk_class_dispatch:class_self_direct_ok(
+                        'Bt5158Stateful', Tag, 'Bt5158Stateful', foo
+                    )
                 )
             after
                 beamtalk_test_proc:stop(Stateful),

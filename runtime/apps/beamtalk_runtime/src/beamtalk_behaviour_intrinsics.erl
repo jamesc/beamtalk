@@ -961,7 +961,9 @@ unpublished chain, an argument that is not a canonical class or metaclass
 object — takes the ordinary primitive send.
 """.
 -spec primitiveIsKindOf(term(), term()) -> term().
-primitiveIsKindOf(Receiver, Behaviour) when ?IS_CLASS_OBJECT(Behaviour); ?IS_METACLASS_OBJECT(Behaviour) ->
+primitiveIsKindOf(Receiver, Behaviour) when
+    ?IS_CLASS_OBJECT(Behaviour); ?IS_METACLASS_OBJECT(Behaviour)
+->
     C = beamtalk_primitive:class_of(Receiver),
     case
         beamtalk_class_derived_cache:fetch(
