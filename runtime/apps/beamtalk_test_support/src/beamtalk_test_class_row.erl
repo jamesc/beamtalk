@@ -81,13 +81,16 @@ update(Name, Changes) ->
                 ],
                 Row
             ),
-            beamtalk_class_metadata:publish_update(Name, maps:merge(Current, Changes#{
-                method_records => #{
-                    instance => beamtalk_class_metadata:lookup_method_records(Name, instance),
-                    class => beamtalk_class_metadata:lookup_method_records(Name, class)
-                },
-                runtime_funs => funs(Name)
-            }))
+            beamtalk_class_metadata:publish_update(
+                Name,
+                maps:merge(Current, Changes#{
+                    method_records => #{
+                        instance => beamtalk_class_metadata:lookup_method_records(Name, instance),
+                        class => beamtalk_class_metadata:lookup_method_records(Name, class)
+                    },
+                    runtime_funs => funs(Name)
+                })
+            )
     end.
 
 funs(Name) ->
