@@ -2035,12 +2035,13 @@ race(GateMod, GateFun, Key, First, Second) ->
         A = spawn(fun() ->
             Parent ! {race_result, self(), run_caught(First)}
         end),
-        GatedJob = receive
-            {gated, Gated} -> Gated;
-            %% `First` never reached the gate: report what it returned.
-            {race_result, A, Early} -> error({first_finished_ungated, Early})
-        after 30000 -> error(gate_timeout)
-        end,
+        GatedJob =
+            receive
+                {gated, Gated} -> Gated;
+                %% `First` never reached the gate: report what it returned.
+                {race_result, A, Early} -> error({first_finished_ungated, Early})
+            after 30000 -> error(gate_timeout)
+            end,
         B = spawn(fun() -> Parent ! {race_result, self(), run_caught(Second)} end),
         %% Generous: B compiles before it reaches the lock.
         wait_done_or_waiting(B, Key, 60000),
@@ -2769,7 +2770,9 @@ t_kill_before_store_each_site(Proj) ->
     %% rewrite (the install half of a rename)
     N6 = "KillSiteRewrite" ++ Id,
     {_, _} = load_race_class(N6),
-    Source = unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(list_to_binary(N6))),
+    Source = unicode:characters_to_binary(
+        beamtalk_workspace_meta:get_class_source(list_to_binary(N6))
+    ),
     {Start, 1} = binary:match(Source, <<"0">>, [{scope, {byte_size(Source) - 3, 3}}]),
     Site = #{
         class => list_to_binary(N6),
@@ -2777,7 +2780,9 @@ t_kill_before_store_each_site(Proj) ->
         span => #{start => Start, 'end' => Start + 1},
         new_text => <<"5">>
     },
-    kill_site(N6, "\n    5\n", fun() -> beamtalk_repl_loader_rewrite:rewrite_sites(undefined, [Site]) end).
+    kill_site(N6, "\n    5\n", fun() ->
+        beamtalk_repl_loader_rewrite:rewrite_sites(undefined, [Site])
+    end).
 
 class_with_marker(Name, Marker) ->
     list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n  " ++ Marker ++ " => 2\n").

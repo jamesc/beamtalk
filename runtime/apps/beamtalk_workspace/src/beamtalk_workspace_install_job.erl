@@ -313,7 +313,9 @@ job_died_error(killed) ->
     );
 job_died_error(Reason) ->
     error_with(
-        iolist_to_binary([<<"The edit stopped before it finished: ">>, io_lib:format("~0p", [Reason])]),
+        iolist_to_binary([
+            <<"The edit stopped before it finished: ">>, io_lib:format("~0p", [Reason])
+        ]),
         <<"The class may have been loaded without its source being stored; check it before editing it again.">>
     ).
 
