@@ -162,33 +162,38 @@ hostname_non_empty_test() ->
 %% function passes through to the real module.
 hostname_failure_result_raises_runtime_error_test() ->
     with_gethostname(fun() -> {error, einval} end, fun() ->
-        #{error := Error} = catch_bt_error(fun() -> beamtalk_system:hostname() end),
-        ?assertMatch(
-            #beamtalk_error{
-                kind = runtime_error,
-                class = 'System',
-                selector = hostname,
-                hint = {beamtalk_string, <<"Could not resolve hostname from OS">>}
-            },
-            Error
-        ),
         %% `{ok, _} = {error, einval}` fails to match, so the reason is a badmatch.
-        ?assertMatch(
-            #{class := error, reason := {badmatch, {error, einval}}},
-            Error#beamtalk_error.details
+        ?assertBtErrorWith(
+            runtime_error,
+            'System',
+            hostname,
+            fun(Error) ->
+                ?assertEqual(
+                    {beamtalk_string, <<"Could not resolve hostname from OS">>},
+                    Error#beamtalk_error.hint
+                ),
+                ?assertMatch(
+                    #{class := error, reason := {badmatch, {error, einval}}},
+                    Error#beamtalk_error.details
+                )
+            end,
+            beamtalk_system:hostname()
         )
     end).
 
 hostname_failure_throw_raises_runtime_error_test() ->
     with_gethostname(fun() -> throw(resolver_down) end, fun() ->
-        #{error := Error} = catch_bt_error(fun() -> beamtalk_system:hostname() end),
-        ?assertMatch(
-            #beamtalk_error{kind = runtime_error, class = 'System', selector = hostname},
-            Error
-        ),
-        ?assertMatch(
-            #{class := throw, reason := resolver_down},
-            Error#beamtalk_error.details
+        ?assertBtErrorWith(
+            runtime_error,
+            'System',
+            hostname,
+            fun(Error) ->
+                ?assertMatch(
+                    #{class := throw, reason := resolver_down},
+                    Error#beamtalk_error.details
+                )
+            end,
+            beamtalk_system:hostname()
         )
     end).
 
@@ -199,13 +204,6 @@ with_gethostname(Fun, Body) ->
         Body()
     after
         meck:unload(inet)
-    end.
-
-catch_bt_error(Fun) ->
-    try Fun() of
-        Other -> erlang:error({expected_bt_error, Other})
-    catch
-        error:#{error := #beamtalk_error{}} = Wrapped -> Wrapped
     end.
 
 %%% ============================================================================
