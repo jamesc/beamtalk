@@ -4,8 +4,9 @@
 
 Proposed (2026-12-09)
 
-This ADR presents three options with measurements and a recommendation. It
-does not decide the trade-off. The owner decides how much per-access cost is
+This ADR presents three options with measurements and a provisional
+recommendation. It does not decide the trade-off, and it has no Decision
+section: Options and Recommendation stand in for it until the owner chooses. The owner decides how much per-access cost is
 acceptable in exchange for removing the reconciliation machinery (see
 [What the owner decides](#what-the-owner-decides)). No implementation happens
 under BT-5918; `/plan-adr` cuts the implementation issues after acceptance.
@@ -47,8 +48,8 @@ Measured on `main` at `09e2474` (2026-12-09).
 | Bracket classification, `SyncedCall` emission, guarded-operator loop markers, read-source choke point | `core_erlang/synced_call.rs`, `synced_call/probe.rs` | 2,598 + 225 lines |
 | Closure cell mode (field read/write through the cell) | `core_erlang/actor_state_access.rs` | 456 lines |
 | `ensure:` write-through, exit store | `ensure_write_through` (`generator/mod.rs`, `control_flow/ensure.rs`, `threaded_ir/emit.rs`), `with_exit_store` | scattered |
-| Verifier | `threaded_ir/verify.rs` | 65 `VerifyError` variants, 16 of them exist to catch a missed bracket or a stale cell (below) |
-| Fault injection | `core_erlang/fault.rs` | 59 `Fault` variants, 14 of them aimed at those 16 |
+| Verifier | `threaded_ir/verify.rs` | 65 `VerifyError` variants, 15 of them exist to catch a missed bracket or a stale cell (below) |
+| Fault injection | `core_erlang/fault.rs` | 59 `Fault` variants, 13 of them aimed at those 15 |
 | Loop modes | `threaded_ir/ir.rs` `ThreadingMode` | 4 (`DirectParams`, `TupleAcc`, `Hybrid`, `StateAcc` with 14 `StateAccFallbackReason`s, 3 of which are about brackets or `^`) |
 | Tests that exist only for the bracket rules | `core_erlang/tests/{synced_calls,synced_call_sites_corpus,guarded_op_loops,stale_read_sites,field_write_sites,nlr_closure_call_corpus,hybrid_field_rebind_corpus,hybrid_loop_nlr_corpus,tuple_acc_state_read_corpus,tier2_merge}.rs` | about 4,100 lines |
 
@@ -59,8 +60,13 @@ as one" or "a read took the wrong home".
 
 ### Constraints
 
+- "Gate 1" to "gate 4" are the Phase 0 gates of ADR 0137's design note,
+  `docs/development/actor-state-cell.md` §7: (1) a ten-read, three-write
+  intrinsic-only method at most 1.05x; (2) a bracketed in-process send at most
+  10 ns dearer; (3) a self-send call site unchanged; (4) zero
+  `UnbracketedUserCodeSend` over the corpus.
 - Method calling convention `dispatch(Selector, Args, Self, State) ->
-  {reply, R, NewState}` and the `gen_server` callback contract (ADR 0137 §5
+  {reply, R, NewState}` and the `gen_server` callback contract (`actor-state-cell.md` §5
   table) are not up for change here.
 - Value types (`Self` family, immutable) and class methods have no cell and no
   actor `State`. Whatever is decided, they keep threading.
@@ -74,12 +80,12 @@ as one" or "a read took the wrong home".
 
 | Question (from BT-5918) | Short answer | Where |
 |---|---|---|
-| Per-field-access cost of cell-only | Reads ≈ a map lookup. Writes cost one `erlang:put` ≈ 14 ns, plus a tuple. Straight-line 13-access body 1.5x–2.0x; tight field loops 0.5x–1.9x depending on GC; self-send 1.5x–1.7x | [Measurements](#measurements) |
+| Per-field-access cost of cell-only | Reads ≈ a map lookup. Writes cost one `erlang:put` ≈ 14 ns, plus a tuple. The 13-access gate-1 body 1.4x with live writes (1.6x–2.0x with no-op writes); tight field loops 0.6x–2x depending on GC; self-send 1.7x–1.8x | [Measurements](#measurements) |
 | Are `Hybrid` and `TupleAcc` worth their verifier cost | `TupleAcc` yes (1.6x–2.5x faster than `StateAcc` on folds, and it carries locals, which no option touches). `DirectParams` yes (about 10x–40x). `Hybrid` is 15x–18x faster than the alternatives on the one loop shape it serves; how many real loops select it is **not measured** | [Loop modes](#loop-modes) |
 | `on:do:`, `ensure:`, NLR under each option | Cell write persists on an exception; threaded state rolls back. Option 1 needs a snapshot and restore at every actor `on:do:` | [Semantics](#semantics-on-do-ensure-and-non-local-return) |
 | Value-type `self` and class methods | No cell. They keep threading; the family framework survives all three options | [Class methods and value types](#class-methods-and-value-type-self) |
 | Does the REPL bindings map become a fourth family | It already rides the `State` prefix. The prefix cannot be deleted; rename it to a `Bindings` family | [REPL bindings](#repl-bindings) |
-| What each option retires | Option 1: 16 `VerifyError`, 14 `Fault`. Option 2: 7 + 3 made structural, 6 `Fault`. BT-5913/5922 retire 3 more under every option | [Deletion inventory](#deletion-inventory) |
+| What each option retires | Option 1: 15 `VerifyError`, 13 `Fault`. Option 2: 5 + 3 made structural, 3 `Fault`. BT-5913/5922 retire 3 more under every option | [Deletion inventory](#deletion-inventory) |
 | Why did ADR 0137 not choose cell-only | **It did weigh it**: its Alternatives Considered section has "A cell for every field access" (the first draft), rejected at 3.7x–6.9x. The issue's suspicion is wrong; the measurements here show why the figure was that high | [Prior decisions](#did-adr-0137-weigh-cell-only) |
 | Migration: staged or one switch | Option 3 staged behind `core-diff`. Option 2 and 1 staged by scope kind behind a temporary flag, gated by the agreement corpora, not by `core-diff` | [Migration](#migration) |
 
@@ -135,7 +141,7 @@ This is **not** the lowering actor closures use today. Closure cell mode
 (`actor_state_access.rs` `cell_field_read_doc`/`cell_field_write_doc`) calls
 `beamtalk_actor_state:get/3` and `put/3`, the API path with its `at_home`
 check and creation-time capture, which is what the benchmarks below call
-`o1_api` (2.3x–4.7x) and which closures must keep because a block can run away
+`o1_api` (2.3x–4.5x) and which closures must keep because a block can run away
 from home. Option 1 needs a **new inline lowering for method bodies** beside it,
 and the 260-cell closure corpus tests the API path, not the inline one. Cell
 mode does supply the structure (a field write is an expression with a side
@@ -214,8 +220,8 @@ one region and can keep today's `Hybrid` shape as its cache.
 
 **On the cost axis:** two models. *Strict regions* (every call that may run
 user code ends a region, loop back edges flush) is what `o2` measures below: it
-costs 1.0x on straight-line code, 1.3x–1.4x on a loop that calls out, 2.3x on a
-self-send. *Option 2 with ADR 0137 §2's threaded-self-send exception and the
+costs 1.0x on straight-line code, 1.4x on a loop that calls out, 2.5x on a
+self-send. *Option 2 with `actor-state-cell.md` §2's threaded-self-send exception and the
 cache carried across loop back edges* is the status quo's code by construction
 (`sq` already stores before a call, takes after it, and threads across the back
 edge), so its run-time cost is about 1.0x and its question is only complexity.
@@ -242,7 +248,7 @@ it.
 ### Option 3: Status quo, with the typed carrier and whole-method IR making the invariants structural
 
 Keep two homes. BT-5913 (typed `Lowered`/`ThreadedValue` carrier) and BT-5922
-(retire the 33 remaining `Lowered::into_doc` sites) delete the carrier-shape
+(retire the remaining `Lowered::into_doc` sites; BT-5922 counts about 33, a grep of uses finds 47 on `2d4bb13`, so treat the count as unreliable; it does not affect this decision) delete the carrier-shape
 `VerifyError`s. Later steps (typed `Let`/`Seq` in place of
 `ThreadedStmt::Statement(Document)`, whole-method IR) make state-mutating
 steps structural. The bracket rules stay and get better checkers over time.
@@ -263,121 +269,158 @@ no compiler prototype to review.
 
 - `runtime/perf/bench_actor_state_home.escript` (new, kept) generates one
   module per workload and variant from the tables at the top of the script.
-  It aborts if any variant ends in a different actor state from `sq`. The status
-  quo shape was read off `beamtalk build` output for
-  `runtime/perf/self_send_bench` (`SsbUntypedCounterActor loop:`: a recursive
-  loop over `StateAcc`, one `maps:get` per read, one `maps:put` per write, an
-  `is_number` guard before each arithmetic operator).
+  It aborts if any variant ends in a different actor state from `sq`, and
+  prints the number of garbage collections inside each timed call. Its
+  `prims` mode times the isolated cell primitives. The `sq` access shape (a
+  `maps:get` per read, a `maps:put` per write, an `is_number` guard before each
+  arithmetic operator) was read off `beamtalk build` output of
+  `runtime/perf/self_send_bench`. **`counter` is a simplified model** of
+  `SsbUntypedCounterActor loop:`: the compiled loop also allocates a condition
+  closure per iteration and unpacks a `{Bool, StateAcc}` tuple with two
+  `element/2`, which Option 1 would also avoid and `sq` here does not pay.
 - `runtime/perf/bench_loop_modes.escript` (new, kept) times the existing
   hand-written simulations in `runtime/perf/bench_block_threading.erl`
-  against each other and against option 1's cell loop.
+  against each other and against Option 1's cell loop.
 - The real compiler output was timed with `runtime/perf/self_send_bench`
   (`beamtalk run SsbMain counters`) and
   `benchmarks/dispatch-overhead/run.sh time 9`.
+- Both escripts are in `just test-perf-smoke`.
 
 Host: Intel Xeon @ 2.30 GHz, 4 vCPU shared container, OTP 28, load average
-0.2 to 0.6 during the runs. Compiler: `beamtalk 0.8.0-edge+817a925` (the
-sysroot's runtime beams were used for `beamtalk_actor_state`). `main` is
-`09e2474`.
+0.2 to 0.9 during the runs. Compiler: `beamtalk 0.8.0-edge+817a925` (the
+sysroot's runtime beams were used for `beamtalk_actor_state`). `main` was
+`09e2474` when the numbers were taken. An independent re-run on another host
+(OTP 28.5) reproduced the `wide_rw` row within a few percent.
 
 Variants:
 
 | Variant | What it is |
 |---|---|
 | `sq` | Status quo: threaded `State` map; `store`/`take` bracket around each call that may run user code |
-| `o1_api` | Option 1, every access through `beamtalk_actor_state:get/2` and `put/3` (what closures call today, with the home check) |
+| `o1_api` | Option 1, every access through `beamtalk_actor_state:get/2` and `put/3` (the closure path's `get/3` adds a capture argument; the home check is the same) |
 | `o1_tag` | Option 1, inline `erlang:get`/`erlang:put` on today's `{Owner, Map}` cell |
 | `o1_bare` | Option 1, inline, the cell holds the bare map. The floor for any pdict cell |
-| `o2` | Option 2: `take()` at region entry, `store()` before a call that may run user code and at region exit, `take()` after |
+| `o2` | Option 2 with **strict regions**: `take()` at region entry, `store()` before a call that may run user code and at region exit, `take()` after, back edges flush, self-sends bracketed |
 
 Workloads (one iteration = one loop turn; the guarded `+` and the
 `is_number` guards are identical in every variant):
 
 | Workload | Per iteration |
 |---|---|
-| `counter` | `[self.count < n] whileTrue: [self.count := self.count + 1]`: 2 reads, 1 write |
-| `wide_rw` | ADR 0137 gate 1: 10 reads, 3 writes, intrinsics only; 10-key state |
-| `wide_big_map` | the same on a 50-key state (past the flatmap limit) |
+| `wide_live` | 10 reads and 3 **live** writes (each written field is read back and changes every iteration, so every `maps:put` allocates, as the body of `ssb_field_probe_actor.bt` does); 10-key state. **The gate-1 workload.** |
+| `wide_rw` | the same reads, with 3 writes of an *unchanged* value. Such a `maps:put` allocates nothing, so this is the no-allocation bound, not a realistic body. An earlier draft reported it as the headline |
+| `wide_big_map` | `wide_rw` on a 50-key state (past the flatmap limit) |
 | `read_only` | 10 reads, 1 write |
+| `counter` | `[self.count < n] whileTrue: [self.count := self.count + 1]`: 2 reads, 1 write (simplified, above) |
 | `ucall` | 2 reads, 2 writes and one call that may run user code (`bench_ucode:send/3`, an external call to `erlang:max/2`) |
 | `self_send` | one self-send to a compiled method that bumps a field, a read and a write |
 
 `bench_ucode:send/3` is far cheaper than `beamtalk_message_dispatch:send/3`, so
-the relative cost of a bracket in `ucall` is an upper bound.
+the relative cost of a bracket in `ucall` is an upper bound. In `self_send` the
+Option 1 callee answers `ok` without the exit `take()` that the sketch shows, so
+its row is understated by about 5 ns per call.
+
+Every workload is a loop of 100,000 iterations in a fresh process, so none of
+them measures "straight-line code" as such; where this ADR says straight-line it
+means a loop body with no call in it.
 
 ### Headline results
 
 Median ns per iteration, two independent runs (A / B), 31 batches of 100,000
-iterations each, with a 1,000,000-word minimum heap so that no timed call
-collects garbage. The ratio is the mean of the two runs' ratios to `sq`. The
-full table with batch min–max and the default-heap run is in the
-[appendix](#appendix-raw-numbers).
+iterations each, in a process started with a **16,000,000-word minimum heap,
+which gives zero garbage collections in every timed call** (the GCs column in the
+appendix is 0 throughout). The ratio is the mean of the two runs' ratios to
+`sq`. The full table with batch min–max, and the 1,000,000-word and
+default-heap runs, is in the [appendix](#appendix-raw-numbers).
 
-| Workload | `sq` | `o1_tag` | `o1_bare` | `o1_api` | `o2` |
+| Workload | `sq` | `o1_tag` | `o1_bare` | `o1_api` | `o2` (strict regions) |
 |---|--:|--:|--:|--:|--:|
-| `wide_rw` (10R + 3W) | 70 / 66 | 142 / 122 (**1.9x**) | 118 / 101 (**1.6x**) | 349 / 295 (4.7x) | 70 / 68 (1.0x) |
-| `wide_big_map` | 90 / 88 | 150 / 130 (1.6x) | 129 / 125 (1.4x) | 364 / 331 (3.9x) | 90 / 86 (1.0x) |
-| `read_only` (10R + 1W) | 69 / 63 | 81 / 75 (1.2x) | 84 / 76 (1.2x) | 195 / 181 (2.9x) | 71 / 64 (1.0x) |
-| `counter` (2R + 1W) | 27 / 17 | 39 / 32 (1.7x) | 33 / 29 (1.5x) | 72 / 66 (3.3x) | 22 / 18 (0.9x) |
-| `ucall` (call + 2R + 2W) | 66 / 58 | 107 / 70 (1.4x) | 64 / 64 (1.0x) | 152 / 128 (2.3x) | 80 / 76 (1.3x) |
-| `self_send` | 48 / 41 | 76 / 68 (**1.6x**) | 71 / 66 (**1.5x**) | 156 / 148 (3.4x) | 108 / 100 (**2.3x**) |
+| `wide_live` (10R + 3 live W) | 87 / 87 | 124 / 126 (1.44x) | 121 / 121 (1.39x) | 264 / 269 (3.07x) | 86 / 87 (1.00x) |
+| `wide_rw` (10R + 3 no-op W) | 70 / 72 | 145 / 141 (2.02x) | 114 / 112 (1.59x) | 325 / 317 (4.54x) | 70 / 70 (0.99x) |
+| `wide_big_map` (no-op W, 50 keys) | 83 / 82 | 132 / 128 (1.57x) | 119 / 119 (1.44x) | 344 / 337 (4.12x) | 82 / 83 (1.00x) |
+| `read_only` (10R + 1W) | 63 / 64 | 79 / 80 (1.26x) | 80 / 78 (1.25x) | 182 / 184 (2.89x) | 64 / 64 (1.01x) |
+| `counter` (2R + 1W, simplified) | 16 / 16 | 33 / 32 (1.99x) | 30 / 29 (1.80x) | 68 / 67 (4.13x) | 18 / 18 (1.09x) |
+| `ucall` (call + 2R + 2W) | 56 / 55 | 71 / 67 (1.25x) | 66 / 65 (1.18x) | 128 / 129 (2.33x) | 77 / 76 (1.38x) |
+| `self_send` | 40 / 41 | 66 / 82 (1.83x) | 65 / 70 (1.67x) | 113 / 116 (2.84x) | 102 / 102 (2.52x) |
 
 What the table says:
 
-1. **An inline cell costs 1.2x–1.9x on straight-line field code; the
-   runtime API path costs 2.3x–4.7x.** `o1_api` is the figure that matches
-   ADR 0137's rejection of "a cell for every field access" (3.7x–6.9x). The
-   difference between `o1_api` and `o1_tag` is the home check
-   (`at_home/1`, pid compare, owner compare) that closures need and instance
-   methods do not. Option 1 is only viable with the inline form.
-2. **Writes dominate; reads are close to free.** Isolated, on this host, with
-   a 1M-word heap (median of 15, 3–5 million calls each): `take()` 4.8 ns,
-   `erlang:put/2` 13.6 ns, a get-and-retag of the `{Owner, Map}` cell 14.3 ns,
-   `beamtalk_actor_state:store/1` 24.8 ns. A `read_only` body (10 reads, 1
-   write) costs +12 ns over `sq`; a `wide_rw` body (3 writes) +35 to +72 ns.
-3. **Strict-region Option 2 is free on straight-line code and costs 1.3x–1.4x
-   on a loop that calls out every iteration**, because a region needs a
+1. **With live writes, an inline cell costs 1.4x on the gate-1 body**
+   (`wide_live`: +37 ns for 10 reads and 3 writes), against 1.6x–2.0x when the
+   writes are no-ops (`wide_rw`). The no-op rows are not the gate-1 body; the
+   difference is what an allocating `maps:put` costs the threaded version that
+   the cell version pays too. The runtime API path (`o1_api`) costs 3.1x–4.5x.
+   That is the figure that matches ADR 0137's rejection of "a cell for every
+   field access" (3.7x–6.9x). The difference between `o1_api` and `o1_tag` is
+   the home check (`at_home/1`: pid compare, owner compare). Option 1 is only
+   viable with an inline form.
+2. **Writes dominate; reads are close to free.** Isolated (`prims` mode, 1M-word
+   heap, median of 15, two runs): `beamtalk_actor_state:take()` 5.1 ns,
+   `erlang:put/2` 14.6 ns, a get-and-retag of the `{Owner, Map}` cell 14.6 ns–15.0
+   ns, `beamtalk_actor_state:store/1` 26.6 ns–27.2 ns. A `read_only` body (10 reads, 1
+   write) costs +16 ns; a `wide_live` body (3 writes) +37 ns.
+3. **Strict-region Option 2 is free on loops with no call in them (1.0x) and
+   costs 1.4x on a loop that calls out every iteration**, because a region needs a
    `take()` at its top and a `store()` at its end that the threaded loop does
    not. This is a pessimistic model: carrying the cache across the back edge,
    as `sq` does, removes the cost.
-4. **Strict-region Option 2 makes the self-send 2.3x**, because the model
+4. **Strict-region Option 2 makes the self-send 2.5x**, because the model
    brackets the self-send and adds a `take`/`store` inside the callee. Option 1
-   makes it 1.5x–1.7x (1M-word and default heap). Keeping ADR 0137 §2's
-   threaded self-send returns Option 2 to 1.0x at the price of keeping the
-   `State` family. `o2` also uses `beamtalk_actor_state:store/1` (24.8 ns, which
-   reads the owner first) and stores whether or not a write happened.
-5. **The bracket is about three times dearer on this host than ADR 0137 §7
-   measured.** `store/1` + `take()` is about 30 ns here against 7.8 ns to
-   9.0 ns on the 18-core machine of Phase 0. I did not establish why; candidates are the host, the OTP version and the
-   owner-preserving read `store/1` now does before it writes. The extra
-   cost sits in process-dictionary operations, which are the numerator of every
-   `o1` ratio and absent from `sq`'s intrinsic code, so the ratios may **not**
-   carry over: Option 1 may look better or worse on the target hardware. Re-run
-   the script there before relying on them (command below).
+   makes it 1.7x–1.8x here. Keeping `actor-state-cell.md` §2's threaded self-send (see
+   `actor-state-cell.md` §2) returns Option 2 to 1.0x at the price of keeping
+   the `State` family. `o2` also uses `beamtalk_actor_state:store/1` (27 ns,
+   which reads the owner first) and stores whether or not a write happened.
+   Option 1's self-send delta (+26 ns to +42 ns) is two field writes, one in the
+   caller and one in the callee, plus the callee's exit `take()`; it is not the
+   cost of the call, which needs no bracket and no `State` argument.
+5. **The bracket measures about three times what Phase 0 recorded, mostly
+   because of the host.** `store/1` + `take()` is 30 ns–31 ns here. The Phase 0
+   figure of 7.8 ns to 9.0 ns was a *bare* `erlang:put`/`erlang:get` pair on an
+   untagged cell (`pair_cell` in `bench_adr0137_gates.escript`). That same
+   bare pair measures 24 ns on this host (`prims` mode) and 14.6 ns on the
+   independent reviewer's, so the hosts differ by about 1.6x–3x, and the
+   runtime API's extra work over a bare pair (the owner read, the tag) is 6 ns here
+   and about 12 ns there. The extra cost sits in process-dictionary
+   operations, which are the numerator of every `o1` ratio and absent from
+   `sq`'s intrinsic code, so the ratios may **not** carry over: Option 1 may
+   look better or worse on the target hardware. Re-run the script there
+   before relying on them (commands in the appendix).
 
 ### Garbage collection moves the answer by more than the mechanism does
 
-At the default heap the same loops behave differently:
+The same loops at the default heap (a fresh process starts at 233 words and
+grows):
 
-| Workload (default heap, runs A / B) | `sq` | `o1_tag` | `o1_bare` | `o2` |
-|---|--:|--:|--:|--:|
-| `counter` | 58 / 55 | 36 / 35 (**0.6x**) | 28 / 28 (**0.5x**) | 60 / 56 (1.0x) |
-| `read_only` | 109 / 113 | 85 / 84 (0.8x) | 78 / 78 (0.7x) | 80 / 80 (0.7x) |
-| `wide_rw` | 66 / 67 | 124 / 126 (1.9x) | 110 / 112 (1.7x) | 68 / 69 (1.0x) |
-| `self_send` | 40 / 40 | 82 / 82 (2.0x) | 69 / 70 (1.7x) | 95 / 95 (2.4x) |
+| Workload | `sq` | `o1_tag` | `o1_bare` | `o1_api` | `o2` (strict regions) |
+|---|--:|--:|--:|--:|--:|
+| `wide_live` (10R + 3 live W) | 218 / 210 | 138 / 142 (0.65x) | 131 / 136 (0.62x) | 264 / 274 (1.26x) | 110 / 112 (0.52x) |
+| `wide_rw` (10R + 3 no-op W) | 71 / 70 | 131 / 135 (1.88x) | 117 / 117 (1.65x) | 305 / 312 (4.35x) | 69 / 69 (0.97x) |
+| `wide_big_map` (no-op W, 50 keys) | 82 / 82 | 137 / 135 (1.66x) | 125 / 124 (1.52x) | 303 / 302 (3.68x) | 82 / 83 (1.00x) |
+| `read_only` (10R + 1W) | 93 / 92 | 96 / 97 (1.05x) | 82 / 81 (0.89x) | 236 / 240 (2.58x) | 76 / 76 (0.82x) |
+| `counter` (2R + 1W, simplified) | 57 / 57 | 37 / 37 (0.65x) | 35 / 34 (0.60x) | 90 / 89 (1.57x) | 58 / 59 (1.03x) |
+| `ucall` (call + 2R + 2W) | 66 / 69 | 85 / 88 (1.28x) | 76 / 77 (1.13x) | 146 / 148 (2.18x) | 91 / 95 (1.37x) |
+| `self_send` | 55 / 54 | 106 / 91 (1.80x) | 72 / 71 (1.31x) | 124 / 124 (2.28x) | 96 / 96 (1.76x) |
 
-A tight field loop that threads `State` through its arguments takes about 3x
-longer per iteration at the default heap than at a 1M-word heap
-(`counter` `sq`: 55–58 ns against 17–27 ns), while the cell variants barely
-change. I did not find the cause. It is not an artefact of my harness:
-`runtime/perf/self_send_bench` shows the same effect in real compiled output.
-`actor_counter_loop_untyped` and `actor_counter_loop_typed` compile to the
-same `StateAcc` loop (the typed one without the `+` slow path) and measured
-20.2–21.6 ns and 61.5–66.9 ns per iteration in six runs, in either order.
-Treat any ratio on a tight field loop as good to a factor of two. `wide_rw`
-is steady across both settings (1.6x–1.9x); `self_send` is not (Option 1 is
-1.5x–1.6x at 1M words and 1.7x–2.0x at the default heap), and `read_only`
-flips from 1.2x to 0.7x.
+At the default heap the ordering **flips** on the allocating loops: `wide_live`
+`sq` is 218 / 210 ns against 138 / 142 for `o1_tag`, `read_only` 93 / 92 against
+96 / 97. The GCs column in the appendix shows why this is not the access
+mechanism: `sq` collects 75–376 times per call and the cell variants 1,600–11,000
+times, yet `sq` is slower. An independent re-run measured `sq`'s young heap
+growing to 20,000–33,000 words while the cell variants stayed under 3,000. The
+effect is a property of how a fresh process's heap grows under a loop that
+threads a map through its arguments, not of how a field is read or written.
+`runtime/perf/self_send_bench` shows it in real compiled output:
+`actor_counter_loop_untyped` and `actor_counter_loop_typed` compile to the same
+`StateAcc` loop (the typed one without the `+` slow path) and measured 20.2–21.6
+ns and 61.5–66.9 ns per iteration in six runs, in either order. I did not find
+the cause of that gap either.
+
+So the default-heap ratios say nothing about Option 1's mechanism, and the
+GC-free table above is the one that does. A long-lived actor has a grown heap
+and is closer to the GC-free regime for a loop like this, but no row here is a
+long-lived actor: the measurement that decides it is a real, warmed
+`gen_server` callback (pre-acceptance measurement 3 below). Until then the
+honest claim about a tight field loop is "between 0.6x and 2x".
 
 ### Loop modes
 
@@ -405,6 +448,18 @@ appendix.
 - **`DirectParams` and `TupleAcc` carry locals, not actor state.** They belong
   to ADR 0131 and are untouched by all three options; they are worth their
   cost on these numbers.
+- **What each mode costs the verifier** (by variant, fault and corpus; the
+  benefit column is the table above):
+
+  | Mode | `VerifyError`s | `Fault`s | Corpora and code |
+  |---|---|---|---|
+  | `DirectParams` | `NestedStateAccFallbackUnderDirectParams`, `ThreadingModeUnpackMismatch` (shared) | none | `plan.rs` selection |
+  | `TupleAcc` | `TupleAccWithFamily`, `TupleAccUnpackModeMismatch`, `UnpackShapeMismatch`, `BareAccTargets`, `FoldAccShapeMismatch`, `EarlyExitGateSlotMismatch`, `TupleAccStateReadNotEntryState`, `ThreadingModeUnpackMismatch` | `TupleAccNoEntryCapture`, `TupleAccRepackFromAmbientState`, `ForceStateAccFold`, `BareFoldTupleRepack` | `fold_acc.rs` (304), `tuple_acc_state_read_corpus.rs` (216) |
+  | `Hybrid` | `NlrThrowInHybridLoop`, the hybrid half of `UnbracketedGuardedOperator` | `HybridAdmitsNlr` | `hybrid_field_rebind_corpus.rs` (205), `hybrid_loop_nlr_corpus.rs` (199), `checkout_hybrid_loop`, 2 fallback reasons |
+
+  Only `TupleAccStateReadNotEntryState` and `TupleAccNoEntryCapture` of
+  `TupleAcc`'s cost is about actor state; the rest is about locals and stays
+  under every option.
 - **`Hybrid` is the one mode whose value depends on this decision.** For a
   loop that writes one field and one local it is 15x–18x faster than the
   `StateAcc` fallback or Option 1's bare-cell loop, and 21x faster than Option
@@ -412,7 +467,10 @@ appendix.
   2 keeps it, as the region cache of a loop with no user-code call.
 - **How many real loops select `Hybrid` is not measured.** Both loops in
   `self_send_bench` fall back to `StateAcc` because their `<` is a guarded
-  operator (`GuardedOperator` fallback). `just verify-threaded-ir` could print
+  operator (`GuardedOperator` fallback), and the independent reviewer reports
+  that `1 to: n do: [:i | self.count := self.count + 1. sum := sum + i]` with
+  `count :: Integer` also compiles to `StateAcc` with a guarded-operator
+  bracket today, not to `Hybrid`. `just verify-threaded-ir` could print
   a mode histogram over the stdlib and bootstrap corpus; that is the one
   measurement I could not make without changing the compiler, and the owner
   should have it before choosing Option 1.
@@ -422,13 +480,14 @@ appendix.
 From `benchmarks/dispatch-overhead/run.sh time 9` on this host, net of the
 bare loop: an actor sync call (`p7`) 1,830 ns, an actor method (`s4`) 1,934
 ns, `on: Error do:` with no raise (`e1`) 51 ns, `ensure:` with no raise
-(`e2`) 2 ns. A method that writes three fields pays about +35 ns to +70 ns under
-Option 1, about 2%–4% of the call that runs it. The cost is visible only in
+(`e2`) 2 ns. A method that writes three fields pays about +35 ns to +40 ns under
+Option 1 with live writes (up to +75 ns when the writes are no-ops), about 2% of
+the call that runs it. The cost is visible only in
 code whose time is the field access: tight field loops, and self-send chains.
 
 ## Semantics: `on:do:`, `ensure:` and non-local return
 
-The user-visible rule today (ADR 0137 §5, ADR 0146): an error that escapes a
+The user-visible rule today (`actor-state-cell.md` §5, ADR 0146): an error that escapes a
 callback discards its writes; `on:do:` continues with the state from before the
 protected block; an `ensure:` cleanup sees every write the method made on a
 normal exit or a `^`, and on an error the state at entry plus the protected
@@ -446,36 +505,52 @@ cell only + on:do: snapshot/restore: handler sees x = 0 (rolled back)
 | Concern | Status quo | Option 1 (cell only) | Option 2 (cache over cell) |
 |---|---|---|---|
 | `on:do:` rollback | The handler continues with the threaded entry `State` version. `OnDoCatch` also stores that version to the cell before the handler runs (`CatchWithoutStateRestore`) | The handler would see the write unless the catch restores. `OnDoCatch` takes a snapshot of the cell at entry (one `get`; maps are immutable so no copy) and restores it on catch (one `put`). `CatchWithoutStateRestore` becomes the *only* rollback mechanism and every actor `on:do:` needs it | As Option 1 at the boundary: store the cache before the protected body, snapshot, restore and reload in the catch arm. The protected body is a region boundary |
-| `ensure:` cleanup | Entry stores `State`; every field write inside the protected body writes through (`ensure_write_through`) so the cleanup, which reads the cell, sees them. After an error it sees the entry state plus the body's *lexical* writes, not a raising callee's | No write-through, no entry store. The cleanup sees every write, including a callee's that then raised. This is a behaviour change at the edge, and it is the more faithful one | Entry store only; the body's own writes reach the cell at the region end. A raising callee's writes are *not* visible (its cache dies with the exception), as today |
+| `ensure:` cleanup | Entry stores `State`; every field write inside the protected body writes through (`ensure_write_through`) so the cleanup, which reads the cell, sees them. After an error it sees the entry state plus the body's *lexical* writes. A raising callee's writes are seen only if the callee had bracketed a call before it raised (below) | No write-through, no entry store. The cleanup sees every write, including a callee's that then raised, whatever shape the callee has. The result no longer depends on the callee | Entry store only; the body's own writes reach the cell at the region end. A raising callee's writes are visible if a region boundary (a call) preceded the raise, and not if the raise left a region holding them in its cache: the same dependence on the callee's shape as today, with a different boundary |
 | `^` (NLR) | A `^` stores the current `State` to the cell before the `$bt_nlr` throw (`NlrThrowWithoutCellStore`); the boundary answers `commit(Self, State)`; the 4-tuple's `State` slot is not the state of record | A `^` stores nothing: the cell is always current. The boundary answers the cell. The actor 4-tuple's `State` slot is not needed at home, but `commit/2` still answers the carried state away from home (an away `super_send/5`) and closures stay on the API path, so the slot and `ActorNlrCommitBypassesCell` remain | A `^` ends a region, so the IR inserts the store before the throw. Same rule as today but placed by the builder |
 | Error escapes a callback | Wrapper returns the pre-call state | Unchanged (the wrapper holds the entry `State`) | Unchanged |
 | Closure `^` / `view/2` | Cell at home, capture away | Unchanged | Unchanged |
 | `sys:get_state`, `code_change`, `hibernate` | Between callbacks the `gen_server` state is the only copy | Unchanged | Unchanged |
 
 The `ensure:` edge, run on `main` with the installed compiler
-(`beamtalk 0.8.0-edge+817a925`):
+(`beamtalk 0.8.0-edge+817a925`). The cleanup prints what it sees, because the
+actor's own `seen` field cannot show it: an error that escapes the callback
+discards every write, the cleanup's included.
 
 ```beamtalk
 Actor subclass: Counter
   state: count = 0
-  state: seen = 0
 
   writeThenRaise =>
     self.count := 9
     self error: "boom"
 
-  cleanupSees =>
-    [self writeThenRaise] ensure: [self.seen := self.count]
+  writeThenRaiseInSend =>
+    self.count := 9
+    #(1) do: [:x | x foo]
 
-  peek => self.seen
+  lexical =>
+    [self.count := 7. 1 / 0] ensure: [Transcript showCr: self.count printString]
+
+  viaSelfSend =>
+    [self writeThenRaise] ensure: [Transcript showCr: self.count printString]
+
+  viaDoBlock =>
+    [self writeThenRaiseInSend] ensure: [Transcript showCr: self.count printString]
 ```
 
-`[c cleanupSees] on: Error do: [:e | e message]` answers `"boom"`, and
-`c peek` answers **`0`** today: the callee's write to `count` was held only in
-its locals when it raised, so the cleanup read the entry state. Under Option 1 it
-answers `9`, because the write went to the cell when it was made. Under Option 2
-it still answers `0`: the callee's region holds the write in its cache and the
-exception leaves the region before the store.
+Calling each through `[c lexical] on: Error do: [:e | e message]` prints
+**`7`**, **`0`** and **`9`**. Today the cleanup sees the body's own write (7); it
+misses the write of a callee that is a *threaded* self-send (0, the callee held
+the write in its locals when it raised); and it sees the write of a callee that
+had *bracketed a call* before it raised (9, the bracket stored it). The answer
+depends on the callee's shape. Under Option 1 all three print what the code
+wrote (7, 9, 9): every write went to the cell when it was made. Under Option 2
+with strict regions the second and third print 9 (a `self error:` or a `do:`
+call ends the region, which stores first); with the threaded self-send kept, the
+second still prints 0. The difference is visible only through something the
+cleanup does that leaves the actor (a send, a log line, a `Transcript` line), so
+owner question 4 is narrow: it concerns cleanups that observe actor state and
+act on it outside the actor.
 
 Option 1 also changes, beyond the `ensure:` edge above (found by review, not
 yet audited):
@@ -486,7 +561,7 @@ yet audited):
   now see a failed callee's partial writes, which threaded state discarded.
   Every non-`on:do:` catch site in the runtime needs listing;
 - a method entered with no cell installed fails with `badarg`.
-ADR 0137 §5 documents the present behaviour as a limit ("Writes made by a
+`actor-state-cell.md` §5 documents the present behaviour as a limit ("Writes made by a
 callee that then raised are not guaranteed"), not as a feature.
 
 ## Class methods and value-type `self`
@@ -538,8 +613,9 @@ Yes. Its Alternatives Considered section opens with:
 and `actor-state-cell.md` §7 says "the alternative designs either rejected
 those programs or cost more on every field access". The raw data behind
 3.7x–6.9x is not in the repository. My `o1_api` row (the runtime API with its
-home check) lands at 2.3x–4.7x on the same kind of body, so I believe that
-figure came from the API path. The inline forms are 1.2x–1.9x.
+home check) lands at 2.3x–4.5x on the same kind of body, so I believe that
+figure came from the API path. The inline forms are 1.25x–2.0x (1.4x on the
+live-write gate-1 body).
 
 What has changed since ADR 0137, and why that makes the question fair again:
 
@@ -557,9 +633,9 @@ What has changed since ADR 0137, and why that makes the question fair again:
   260 at-home and 6 away generated cells, but through the API path. Option 1
   needs an inline method lowering beside it (see Option 1).
 
-What has not changed: ADR 0137's gate 1 ("a method with ten field reads and
+What has not changed: gate 1 of `actor-state-cell.md` §7 ("a method with ten field reads and
 three writes, intrinsics only, at most 1.05x today"). Option 1 fails it at
-1.4x–2.0x. Accepting Option 1 means explicitly relaxing that gate.
+1.4x (live writes) to 2.0x (no-op writes). Accepting Option 1 means explicitly relaxing that gate.
 
 ## Deletion inventory
 
@@ -580,20 +656,20 @@ delete, and the reverse.
 | `StaleStateSeedInBracketedLoop` | retired | retired | kept |
 | `FieldWriteInBracketedLoop` | retired | retired | kept |
 | `StaleReadInBracketedLoop` | retired | retired | kept |
-| `FieldReadFromStateAcc` | retired | retired | kept |
+| `FieldReadFromStateAcc` | retired | kept (Tier 2 closures are unchanged) | kept |
 | `SyncedCallOnPrivateScratch` | retired | retired | kept |
-| `FieldWriteOnPrivateScratch` | retired | retired | kept |
-| `NlrThrowInHybridLoop` | retired | retired | kept |
-| `TupleAccStateReadNotEntryState` | retired | retired | kept |
+| `FieldWriteOnPrivateScratch` | retired | uncertain | kept |
+| `NlrThrowInHybridLoop` | retired | kept (Hybrid stays; a `^` there still carries every field written so far) | kept |
+| `TupleAccStateReadNotEntryState` | retired | uncertain | kept |
 | `FastPathOnUnsplittableBracket` | retired | kept | kept |
 | `NlrThrowWithoutCellStore` | retired | kept (placed by builder) | kept |
-| `ActorNlrCommitBypassesCell` | retired | kept | kept |
+| `ActorNlrCommitBypassesCell` | kept (`commit/2` still answers the carried state away from home) | kept | kept |
 | `EnsureForeignCleanupNotStored` | retired | kept | kept |
 | `CatchWithoutStateRestore` | narrowed, now the sole rollback | kept | kept |
 | `StaleConstructSeed`, `ConstructFamilyDropped`, `EnsureCleanupLostOnNlr`, `NlrThrowWithoutSlot`, `ActorStateInClassMethod` | narrowed (actor half goes, `Self` and locals half stays) | kept | kept |
 | `ConstructCarrierInPlace`, `UnthreadedEvaluatedBlock`, `ConstructLocalsNotRebound` | retired by BT-5913/5922 under every option | same | same |
 | `StateEffectEscapesExpression` | candidate (an actor self-send whose `NewState` is dropped: an actor-`State` carrier rule) | kept | kept |
-| the other 39 variants (locals, `Self` family, fold result lists, keyed folds, REPL, operand order) | kept | kept | kept (BT-5913 estimates about 5 retire; 3 are named) |
+| the other 40 variants (locals, `Self` family, fold result lists, keyed folds, REPL, operand order) | kept | kept | kept (BT-5913 estimates about 5 retire; 3 are named) |
 
 The three BT-5913/5922 variants retire under every option, because the carrier work
 proceeds regardless, and are not a saving of this decision. Of them,
@@ -601,23 +677,22 @@ proceeds regardless, and are not a saving of this decision. Of them,
 `UnthreadedEvaluatedBlock` (a raw `{Value, State}` tuple) are rules about the
 actor-`State` carrier, so Option 1 would have retired them too.
 
-Totals, excluding those three: Option 1 retires 16 and narrows 6, with 1
-candidate. Option 2 retires 7 (`UnbracketedGuardedOperator`,
+Totals, excluding those three: Option 1 retires 15 and narrows 6, with 1
+candidate. Option 2 retires 5 (`UnbracketedGuardedOperator`,
 `StaleStateSeedInBracketedLoop`, `FieldWriteInBracketedLoop`,
-`StaleReadInBracketedLoop`, `FieldReadFromStateAcc`, `SyncedCallOnPrivateScratch`,
-`NlrThrowInHybridLoop`), makes 3 structural and adds at least 1
-(`UserCodeCallInCacheRegion`). `TupleAccStateReadNotEntryState` and
-`FieldWriteOnPrivateScratch` are uncertain under Option 2: a region cache still
-reads an entry state and a private scratch map can still hold a field. Option 3
-retires none for the state home. Counts: 65 variants = 16 retired + 6 narrowed + 1 candidate + 3 carrier + 39
-others.
+`StaleReadInBracketedLoop`, `SyncedCallOnPrivateScratch`), makes 3 structural and
+adds at least 1 (`UserCodeCallInCacheRegion`); `TupleAccStateReadNotEntryState` and
+`FieldWriteOnPrivateScratch` are uncertain (a region cache still reads an entry
+state and a private scratch map can still hold a field). Option 3 retires none
+for the state home. Counts: 65 variants = 15 retired + 6 narrowed + 1 candidate
++ 3 carrier + 40 others (the others include `ActorNlrCommitBypassesCell`).
 
 ### `Fault` variants (`fault.rs`)
 
 | Option | Retired |
 |---|---|
-| 1 (14) | `NlrCommitCarried`, `NlrThrowWithoutCellStore`, `RelayForeignOnErrorPath`, `NoBrackets`, `LegacyTier2`, `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads`, `NlrClosuresUnstored`, `HybridAdmitsNlr`, `PrestoreReadsBeforeOperands`, `ComparisonBracketIgnoresRightOperand`, `TupleAccNoEntryCapture`, `InlinedClassScopeBlind` |
-| 2 (6) | `LegacyTier2`, `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads`, `HybridAdmitsNlr`, `TupleAccNoEntryCapture` |
+| 1 (13) | `NlrThrowWithoutCellStore`, `RelayForeignOnErrorPath`, `NoBrackets`, `LegacyTier2`, `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads`, `NlrClosuresUnstored`, `HybridAdmitsNlr`, `PrestoreReadsBeforeOperands`, `ComparisonBracketIgnoresRightOperand`, `TupleAccNoEntryCapture`, `InlinedClassScopeBlind` |
+| 2 (3) | `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads` |
 | 3 / all | `EvaluatedBlockNotAProducer` and whichever others BT-5913/5922 list, under every option |
 | candidates under 1, not counted | `SuperSendNotAProducer`, `SuperArgsNotPresequenced`, `FoldOperandFamilyOnlyInPlace`, `UnsequencedOperandInPlace`, `PlainArmOpaqueProducers`, `ReceiverPreludeInTuple`, `SeedBeforeScrutinee`: producer rules that exist because an actor `State` is threaded; each needs a per-variant read |
 
@@ -641,14 +716,16 @@ others.
 | `tests/{synced_calls,synced_call_sites_corpus,guarded_op_loops,stale_read_sites,field_write_sites,nlr_closure_call_corpus,hybrid_field_rebind_corpus,hybrid_loop_nlr_corpus,tuple_acc_state_read_corpus,tier2_merge}.rs` (about 4,100 lines) | deleted or reduced to a cell-mode agreement corpus | about half deleted | kept |
 | `beamtalk_actor_state.erl` | `note_unwound/1` and the `BEAMTALK_CHECK_NLR_COMMIT` check become unnecessary; `call_foreign/3` conflict detection **stays** (native methods answer `NewState`); `super_send/5`, `reflect_cell/2`, `adapt/1` are reworked; `store/1`'s owner read goes if the tag goes | unchanged | unchanged |
 
-The nine thread-local probes the issue mentions: 4 to 5 belong to the
-bracket machinery (listed above); `dropped_assignment_probe.rs`,
+The issue counts nine thread-local probes; counting every `static` inside a
+`thread_local!` block gives 13. Six belong to the bracket machinery (three in
+`probe.rs`, `CELL_STORE_EMITTED` in `emit.rs`, two in
+`tests/synced_call_sites_corpus.rs`) and go under Option 1; the other seven stay: `dropped_assignment_probe.rs`,
 `control_flow/analysis.rs`, `reach.rs`, `threading_analysis.rs` and the three in `fault.rs`
 concern locals and classification and stay under every option.
 
 ## How BT-5913 and BT-5922 fit
 
-BT-5913 (in progress; PRs #6180, #6183) makes `generate_expression` value-only
+BT-5913 (merged: #6180, #6183, `main` at `2d4bb13`) makes `generate_expression` value-only
 and routes every threading construct through `threaded_expression`. BT-5922
 retires the remaining `Lowered::into_doc` sites and deletes
 `ConstructCarrierInPlace`, `UnthreadedEvaluatedBlock` and
@@ -657,7 +734,7 @@ or loop modes", so they are orthogonal to this decision.
 
 | Option | Fit |
 |---|---|
-| 1 | Pure win. A value-only expression type and a typed `ThreadedValue` shrink with the `State` family: fewer carrier shapes exist to name, so the typed carrier has fewer variants. BT-5913/5922 do not need to wait, but the carriers for actor `State` (`{Value, State}` tuples in arms and folds) would never need to be typed at all if they are about to go. Land BT-5913 first for the locals and `Self`, then check what actor-`State` carrier shapes are left |
+| 1 | Compatible, with some of the carrier work becoming unnecessary. A value-only expression type and a typed `ThreadedValue` still serve locals, `Self` and the REPL bindings. The carriers for actor `State` (`{Value, State}` tuples in arms and folds) would not need typing if they are about to go. BT-5913 has merged; BT-5922 should check what actor-`State` carrier shapes remain before it types them |
 | 2 | Needed in full. The cache is a `ThreadedValue` family and the region edges are typed IR nodes |
 | 3 | The whole of Option 3. BT-5913, BT-5922, the typed `Let`/`Seq` step and whole-method IR are the program |
 
@@ -668,18 +745,18 @@ carriers that Option 1 deletes (the `ThreadedValue` shapes that carry only
 
 ## Recommendation
 
-**Provisional ordering: Option 1 if the owner accepts the cost, Option 3 if gate 1 must hold. Option 2 is not ruled out; the model measured here is a pessimistic strawman for it.** This ordering must be confirmed by the two measurements below before acceptance.
+**Provisional ordering: Option 1 if the owner accepts the cost, Option 3 if gate 1 must hold. Option 2 is not ruled out; the model measured here is a pessimistic strawman for it.** This ordering must be confirmed by the three measurements below before acceptance.
 
 - Option 1 removes the cause, not the symptom. The classifier that decides
   "may run user code" is no longer a correctness input for actor state, so a
   new send form, a new primitive or a reflective path cannot produce a stale
-  read. 16 `VerifyError`s, 14 faults, the `Hybrid` mode and about 4,100 lines
+  read. 15 `VerifyError`s, 13 faults, the `Hybrid` mode and about 4,100 lines
   of bracket-only tests go, and the closure cell mode that is already tested
   becomes the one lowering.
 - Option 2 keeps the classifier and its soundness obligation (a misclassified
   call is still a stale read) and the `State` family for the cache, and
-  retires fewer variants (7 against 16). Measured with strict regions it
-  loses on self-sends (2.3x) and on loops that call out (1.3x–1.4x); with the
+  retires fewer variants (5 against 15). Measured with strict regions it
+  loses on self-sends (2.5x) and on loops that call out (1.4x); with the
   threaded self-send and a cache carried across back edges it is the status
   quo's code and about 1.0x. It is the option to take if gate 1 (1.05x) must
   hold *and* the owner wants the region logic in the IR builder rather than at
@@ -706,18 +783,19 @@ Three measurements should come before acceptance:
 
 ### What the owner decides
 
-1. Is 1.4x–2.0x on field-heavy actor code acceptable (gate 1 of ADR 0137,
+1. Is 1.4x on the gate-1 body with live writes (up to 2.0x when the writes are no-ops) acceptable (gate 1 of `actor-state-cell.md` §7,
    currently 1.05x)? A method that writes three fields pays about +35 ns to
    +70 ns, which is 2%–4% of a 1.9 µs `gen_server` call but a larger share of
    the CPU time of a busy actor.
-2. Is 1.5x–2.0x on a self-send acceptable (+25 ns to +42 ns on a call of about
-   40 ns, across both heap settings)? Most of that is two field writes, not the
+2. Is 1.7x–1.8x on a self-send acceptable (+26 ns to +42 ns on a call of about
+   40 ns, GC-free)? Most of that is two field writes, not the
    call: Option 1 passes and rebinds no `State` and brackets nothing. ADR
    0137's gate 3 was about bracketing the call site.
 3. Is it acceptable to lose `Hybrid` (15x–18x on one loop shape) if the
    histogram shows it is rare?
-4. Accept the `ensure:`-after-error edge change (cleanup sees a raising
-   callee's writes)?
+4. Accept that an `ensure:` cleanup that observes actor state and acts on it
+   outside the actor (a send, a log line) sees a raising callee's writes
+   whatever the callee's shape, where today it sees them only for some shapes?
 
 ## Prior Art
 
@@ -729,7 +807,7 @@ Three measurements should come before acceptance:
 | **Elixir `Agent`** | State inside the process, accessed by a function passed in and run in the agent | One home, accessed through a function |
 | **Elixir process dictionary** | Used for per-process context (Logger metadata, `$ancestors`) | OTP and Elixir both use the pdict for process-scoped context; the cost model here (`get` cheap, `put` ≈ 14 ns) is the known one |
 | **Pony** | Behaviours run on the actor's own state; fields are plain mutable memory | One home. No equivalent of a cell is needed because there is no immutable-state encoding to reconcile |
-| **Akka (Scala)** | Mutable fields on the actor class (classic), or `Behaviors.receive` returning the next behaviour with new state (typed) | Both styles coexist; the typed style is the threaded-state analogue and is the one people hit stale-capture bugs in |
+| **Akka (Scala)** | Mutable fields on the actor class (classic), or `Behaviors.receive` returning the next behaviour with new state (typed) | Both styles coexist; the typed style is the threaded-state analogue; the stale-capture hazard (closing over mutable fields or `sender()` in a `Future`) belongs to the classic mutable style, which is the analogue of Beamtalk's closures over a live cell |
 
 What carries over: every comparable system has exactly one home for a running
 actor's mutable state. Two homes is a Beamtalk-specific consequence of
@@ -740,9 +818,9 @@ encoding mutation as immutable maps on the BEAM.
 | Persona | Impact |
 |---|---|
 | **Newcomer** | None under any option. They write `self.count := self.count + 1` and it works. Option 1 removes the class of "my block saw an old value" bugs that the bracket rules guard |
-| **Smalltalk developer** | Option 1 matches the Smalltalk model most closely: one home, every access sees the live value. The only observable change is the `ensure:`-after-error edge, towards Smalltalk behaviour |
+| **Smalltalk developer** | Option 1 matches the Smalltalk model most closely: one home, every access sees the live value. The observable changes are listed under Semantics; the `ensure:` one is towards Smalltalk behaviour |
 | **Erlang/Elixir developer** | `sys:get_state/1`, `format_status/1`, hot reload and supervision are unchanged (state is the `gen_server` state between callbacks). The generated Core reads and writes the process dictionary inside a method; OTP treats pdict context as ordinary. `recon` and `observer` are unaffected |
-| **Production operator** | Option 1 adds about +35 ns to +70 ns per method that writes three fields. A tight field loop can be 1.9x slower or 2x faster depending on GC. Nothing changes for hot reload (the cell lives only inside a callback) |
+| **Production operator** | Option 1 adds about +35 ns to +70 ns per method that writes three fields. A tight field loop moves between 0.6x and 2x depending on garbage-collection behaviour, which I could not resolve; it needs the `gen_server` measurement. Nothing changes for hot reload (the cell lives only inside a callback) |
 | **Tooling developer** | Option 1 shrinks `ThreadedIr`: fewer node kinds, fewer verifier states to explain, no bracket-region diagnostics. Option 2 adds region nodes. The LSP is unaffected: it does not read generated Core |
 
 ## Steelman Analysis
@@ -771,11 +849,11 @@ encoding mutation as immutable maps on the BEAM.
 
 | Cohort | Strongest argument |
 |---|---|
-| Newcomer | "If it isn't broken for me, don't change it" |
-| Smalltalk purist | "I want the fastest possible actor; I don't care what the compiler does" |
-| BEAM veteran | "Threaded state is the BEAM way, and the generated code is exactly what I'd write by hand" |
-| Operator | "No migration, no behavioural drift, no new failure modes in production. The verifier already catches the bugs that mattered" |
-| Language designer | "Making invariants structural (typed carrier, whole-method IR) is the right fix. The bracket rules become checkable, and this is the program already underway" |
+| Newcomer | "I write `self.count := self.count + 1` and it is fast and right. Don't change what works" |
+| Smalltalk purist | "I don't care how the compiler moves state, I care that a block sees the field. It does, today, and nothing is slower" |
+| BEAM veteran | "Threaded state is the BEAM way, and the generated code is what I would write by hand. A cell write is a hidden side effect I would have to reason about in every method" |
+| Operator | "No migration, no behavioural drift, and no new failure classes. A missed bracket is a *build failure* today (gate 4: zero `UnbracketedUserCodeSend` over the corpus), and nothing in this ADR cites a stale read that shipped. Option 1 brings its own silent classes: field-read operand order under erlc, and a partial write seen by a runtime catcher; the ADR says both are not yet audited" |
+| Language designer | "Making invariants structural (typed carrier, whole-method IR) is the right fix, and it is the program already underway. The bracket rules become checkable by construction without changing what the code does" |
 
 ### Tension points
 
@@ -783,7 +861,8 @@ encoding mutation as immutable maps on the BEAM.
   and prefer Option 1 for safety; BEAM veterans weigh the extra `put` in a tight
   loop and prefer threading.
 - Language designers split between Option 1 (delete the rule) and Option 3
-  (type the rule). Option 3's argument is stronger *if* whole-method IR lands;
+  (type the rule). Option 3's argument is stronger if whole-method IR lands and
+  no shipped stale read can be cited;
   Option 1's is stronger if the rules keep producing fixes (see the root-cause
   caveat in "Did ADR 0137 weigh cell-only?").
 - Option 2 has a real case (nothing slower, one place that places boundaries)
@@ -794,13 +873,13 @@ encoding mutation as immutable maps on the BEAM.
 
 ### Cell only, via `beamtalk_actor_state:get/put` (the API path)
 
-Rejected on the numbers: 2.3x–4.7x. This is what ADR 0137's "a cell for every
+Rejected on the numbers: 2.3x–4.5x. This is what ADR 0137's "a cell for every
 field access" measured. The inline form is the only viable Option 1.
 
 ### A bare map in the cell (no owner tag)
 
-The floor for any pdict cell (`o1_bare`: 1.4x–1.7x on `wide_rw`, against
-`o1_tag` 1.6x–1.9x). It drops the owner stamp that tells the host's own state
+The floor for any pdict cell (`o1_bare` against `o1_tag`: 1.39x against 1.44x on
+`wide_live`, 1.59x against 2.02x on `wide_rw`, a 2%–20% saving). It drops the owner stamp that tells the host's own state
 from another actor's during a nested away `super_send/5`. Left open for the
 implementation: the saving is about 15%, and the owner check is what makes
 away `super_send` sound.
@@ -834,7 +913,7 @@ This is Option 3.
 ### Negative
 
 - (Option 1) Gate 1 (1.05x) and gate 3 (unchanged self-send call site) of
-  ADR 0137 fail: writes cost ≈ 14 ns each, self-sends +25 ns to +30 ns, tight
+  ADR 0137 fail: writes cost ≈ 15 ns each, self-sends +26 ns to +42 ns, tight
   field loops move by a factor of up to 2 either way depending on GC.
 - (Option 1) `Hybrid` goes: 15x–18x on one loop shape, frequency unmeasured.
 - (Option 1) New inline lowering beside closure cell mode; method answer convention, `super_send/5` and `module_abi` change; field-read operand order needs a sequencing rule.
@@ -883,7 +962,8 @@ proposed phases for Option 1 (Option 2 shares 0 and 1):
 
 - Related issues: BT-5918 (this), BT-5913, BT-5922, BT-5919, BT-5903 (epic),
   BT-4121, BT-4179, BT-4180, BT-4369, BT-4523, BT-4524, BT-4532, BT-4606,
-  BT-4612, BT-4633, BT-5210, BT-5291 (the bracket-rule fixes)
+  BT-4633, BT-5291 (bracket-rule fixes of differing root cause; BT-5210 and
+  BT-4612 are discussed in the text)
 - Related ADRs: [0111](0111-lowered-ir-verifier-for-state-threading.md),
   [0118](0118-expression-level-state-threading-preludes.md), [0130](0130-class-variables-live-in-the-class-process.md),
   [0131](0131-outer-local-rebinds-as-threaded-value-preludes.md),
@@ -908,10 +988,11 @@ Reproduce:
 
 ```bash
 # per-access cost (needs the runtime ebin; `beamtalk --print-sysroot` has it)
-ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript \
-    "$(beamtalk --print-sysroot)/lib/beamtalk/lib/beamtalk_runtime/ebin" 31 100000 1000000   # no GC
-ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript \
-    "$(beamtalk --print-sysroot)/lib/beamtalk/lib/beamtalk_runtime/ebin" 31 100000           # default heap
+E="$(beamtalk --print-sysroot)/lib/beamtalk/lib/beamtalk_runtime/ebin"
+ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript "$E" 31 100000 16000000  # zero GCs
+ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript "$E" 31 100000 1000000   # 1-8 GCs
+ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript "$E" 31 100000           # default heap
+ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript "$E" prims
 
 # loop modes
 erlc -I runtime/apps -o "$TMPDIR" runtime/perf/bench_block_threading.erl
@@ -924,77 +1005,139 @@ benchmarks/dispatch-overhead/run.sh time 9 p7 s4 e1 e2
 
 Run A and run B were made back to back on the same host. Each row is the
 median of 31 batches of 100,000 iterations; brackets are the batch minimum
-and maximum.
+and maximum. Run with `ERL_FLAGS="+S 1"`.
 
-**min_heap_size = 1,000,000 words (no garbage collection in the timed call).** Median ns per iteration, run A / run B, with run A's batch min–max in brackets.
+**min_heap_size = 16,000,000 words (zero garbage collections in every timed call).** Median ns per iteration, run A / run B, with run A's batch min–max in brackets; GCs is the median number of garbage collections inside one timed call (run A / run B).
 
-| workload | variant | run A median [min–max] | run B median [min–max] | ratio to `sq` (A, B) |
-|---|---|--:|--:|--:|
-| counter | `sq` | 26.6 [19.7–63.4] | 17.3 [16.4–53.0] | 1.00, 1.00 |
-| counter | `o1_api` | 72.5 [68.4–147.8] | 65.5 [63.9–132.9] | 2.73, 3.79 |
-| counter | `o1_tag` | 39.4 [34.5–65.1] | 32.1 [31.3–54.1] | 1.48, 1.86 |
-| counter | `o1_bare` | 32.8 [31.2–70.5] | 28.8 [28.0–34.2] | 1.23, 1.66 |
-| counter | `o2` | 22.1 [21.0–32.4] | 18.0 [17.2–19.9] | 0.83, 1.04 |
-| wide_rw | `sq` | 69.8 [65.6–91.4] | 66.0 [64.1–69.0] | 1.00, 1.00 |
-| wide_rw | `o1_api` | 349.2 [336.6–375.7] | 294.8 [277.1–328.9] | 5.00, 4.47 |
-| wide_rw | `o1_tag` | 142.0 [126.5–162.9] | 121.8 [111.6–134.3] | 2.03, 1.85 |
-| wide_rw | `o1_bare` | 117.5 [106.8–131.9] | 100.9 [97.6–109.0] | 1.68, 1.53 |
-| wide_rw | `o2` | 69.8 [66.3–88.2] | 68.3 [66.1–71.5] | 1.00, 1.03 |
-| wide_big_map | `sq` | 90.3 [86.1–108.5] | 87.8 [85.5–91.5] | 1.00, 1.00 |
-| wide_big_map | `o1_api` | 364.0 [346.6–389.4] | 330.8 [315.6–340.2] | 4.03, 3.77 |
-| wide_big_map | `o1_tag` | 150.3 [142.0–175.1] | 129.5 [125.9–140.1] | 1.66, 1.47 |
-| wide_big_map | `o1_bare` | 129.1 [124.1–147.7] | 125.0 [121.4–127.9] | 1.43, 1.42 |
-| wide_big_map | `o2` | 90.0 [86.3–99.7] | 86.4 [83.4–89.1] | 1.00, 0.98 |
-| read_only | `sq` | 68.7 [64.8–89.3] | 63.1 [61.0–78.4] | 1.00, 1.00 |
-| read_only | `o1_api` | 194.7 [178.1–296.0] | 180.8 [172.4–191.3] | 2.83, 2.87 |
-| read_only | `o1_tag` | 81.1 [74.0–101.4] | 75.4 [73.8–81.4] | 1.18, 1.19 |
-| read_only | `o1_bare` | 83.5 [76.9–107.6] | 75.9 [74.2–78.9] | 1.22, 1.20 |
-| read_only | `o2` | 70.6 [66.2–92.6] | 63.9 [63.1–97.2] | 1.03, 1.01 |
-| ucall | `sq` | 66.5 [52.7–80.9] | 57.7 [52.4–97.4] | 1.00, 1.00 |
-| ucall | `o1_api` | 152.5 [139.0–181.6] | 128.2 [119.9–182.1] | 2.29, 2.22 |
-| ucall | `o1_tag` | 106.8 [78.1–132.8] | 69.7 [64.9–110.2] | 1.61, 1.21 |
-| ucall | `o1_bare` | 63.8 [62.9–94.7] | 63.7 [61.8–83.4] | 0.96, 1.10 |
-| ucall | `o2` | 80.2 [76.1–119.5] | 75.9 [73.4–120.5] | 1.21, 1.32 |
-| self_send | `sq` | 48.1 [43.9–68.9] | 41.1 [38.8–53.0] | 1.00, 1.00 |
-| self_send | `o1_api` | 156.2 [116.1–223.3] | 148.2 [109.5–157.2] | 3.25, 3.61 |
-| self_send | `o1_tag` | 75.8 [72.0–117.7] | 68.2 [64.7–106.5] | 1.58, 1.66 |
-| self_send | `o1_bare` | 71.1 [68.0–119.5] | 66.5 [63.7–75.3] | 1.48, 1.62 |
-| self_send | `o2` | 108.0 [101.2–127.5] | 99.9 [95.1–106.9] | 2.25, 2.43 |
+| workload | variant | run A median [min–max] | run B median [min–max] | ratio to `sq` (A, B) | GCs |
+|---|---|--:|--:|--:|--:|
+| wide_live | `sq` | 86.9 [83.0–96.3] | 86.7 [83.8–94.2] | 1.00, 1.00 | 0 / 0 |
+| wide_live | `o1_tag` | 123.9 [117.2–144.9] | 126.2 [121.4–146.8] | 1.43, 1.46 | 0 / 0 |
+| wide_live | `o1_bare` | 120.8 [114.5–135.3] | 121.3 [116.7–157.9] | 1.39, 1.40 | 0 / 0 |
+| wide_live | `o1_api` | 263.9 [245.1–370.9] | 268.8 [256.7–355.3] | 3.04, 3.10 | 0 / 0 |
+| wide_live | `o2` | 86.3 [82.9–91.4] | 86.9 [83.3–99.6] | 0.99, 1.00 | 0 / 0 |
+| wide_rw | `sq` | 70.1 [68.1–82.6] | 71.5 [68.3–76.0] | 1.00, 1.00 | 0 / 0 |
+| wide_rw | `o1_tag` | 144.8 [124.5–161.2] | 140.8 [123.6–159.2] | 2.07, 1.97 | 0 / 0 |
+| wide_rw | `o1_bare` | 113.8 [106.3–125.1] | 111.9 [103.0–128.6] | 1.62, 1.57 | 0 / 0 |
+| wide_rw | `o1_api` | 325.1 [306.5–353.6] | 317.1 [287.6–354.3] | 4.64, 4.43 | 0 / 0 |
+| wide_rw | `o2` | 70.1 [68.4–71.6] | 69.8 [65.6–75.7] | 1.00, 0.98 | 0 / 0 |
+| wide_big_map | `sq` | 83.1 [78.7–126.8] | 82.1 [77.8–87.2] | 1.00, 1.00 | 0 / 0 |
+| wide_big_map | `o1_tag` | 131.6 [120.7–181.4] | 128.0 [119.2–208.4] | 1.58, 1.56 | 0 / 0 |
+| wide_big_map | `o1_bare` | 118.8 [112.0–182.9] | 119.3 [113.0–176.1] | 1.43, 1.45 | 0 / 0 |
+| wide_big_map | `o1_api` | 343.8 [325.4–446.7] | 336.9 [303.9–479.6] | 4.14, 4.10 | 0 / 0 |
+| wide_big_map | `o2` | 81.7 [77.1–101.4] | 82.9 [77.4–134.2] | 0.98, 1.01 | 0 / 0 |
+| read_only | `sq` | 63.0 [60.0–69.4] | 63.5 [61.7–73.6] | 1.00, 1.00 | 0 / 0 |
+| read_only | `o1_tag` | 78.6 [75.0–86.0] | 80.2 [76.3–91.9] | 1.25, 1.26 | 0 / 0 |
+| read_only | `o1_bare` | 80.4 [75.2–83.5] | 77.5 [74.3–96.7] | 1.28, 1.22 | 0 / 0 |
+| read_only | `o1_api` | 181.6 [173.3–200.2] | 183.9 [170.9–250.4] | 2.88, 2.90 | 0 / 0 |
+| read_only | `o2` | 63.9 [60.5–65.8] | 63.8 [60.6–77.3] | 1.01, 1.00 | 0 / 0 |
+| counter | `sq` | 16.4 [16.0–48.9] | 16.3 [15.6–48.0] | 1.00, 1.00 | 0 / 0 |
+| counter | `o1_tag` | 32.7 [31.8–41.2] | 32.5 [31.2–37.8] | 1.99, 1.99 | 0 / 0 |
+| counter | `o1_bare` | 29.5 [28.6–32.4] | 29.4 [28.3–31.6] | 1.80, 1.80 | 0 / 0 |
+| counter | `o1_api` | 67.7 [66.2–109.3] | 67.4 [65.7–108.2] | 4.13, 4.13 | 0 / 0 |
+| counter | `o2` | 17.8 [17.0–19.1] | 18.0 [17.2–18.8] | 1.09, 1.10 | 0 / 0 |
+| ucall | `sq` | 55.5 [53.2–99.9] | 55.0 [52.5–62.7] | 1.00, 1.00 | 0 / 0 |
+| ucall | `o1_tag` | 70.9 [68.1–123.7] | 67.4 [64.4–78.2] | 1.28, 1.23 | 0 / 0 |
+| ucall | `o1_bare` | 65.7 [62.6–114.7] | 64.7 [61.1–75.2] | 1.18, 1.18 | 0 / 0 |
+| ucall | `o1_api` | 127.9 [121.5–202.0] | 129.2 [120.7–145.6] | 2.30, 2.35 | 0 / 0 |
+| ucall | `o2` | 77.2 [73.4–135.1] | 75.6 [72.2–81.6] | 1.39, 1.37 | 0 / 0 |
+| self_send | `sq` | 39.8 [38.4–119.1] | 41.1 [37.8–60.1] | 1.00, 1.00 | 0 / 0 |
+| self_send | `o1_tag` | 65.7 [63.6–74.5] | 82.2 [77.1–118.0] | 1.65, 2.00 | 0 / 0 |
+| self_send | `o1_bare` | 64.8 [63.1–72.7] | 70.2 [61.0–104.6] | 1.63, 1.71 | 0 / 0 |
+| self_send | `o1_api` | 113.4 [111.6–166.7] | 116.0 [107.9–164.7] | 2.85, 2.82 | 0 / 0 |
+| self_send | `o2` | 102.3 [98.6–113.1] | 101.5 [93.0–151.3] | 2.57, 2.47 | 0 / 0 |
 
-**default heap (233 words; the process grows it as it runs).** Median ns per iteration, run A / run B, with run A's batch min–max in brackets.
+**min_heap_size = 1,000,000 words (1 to 8 collections per call).** Median ns per iteration, run A / run B, with run A's batch min–max in brackets; GCs is the median number of garbage collections inside one timed call (run A / run B).
 
-| workload | variant | run A median [min–max] | run B median [min–max] | ratio to `sq` (A, B) |
-|---|---|--:|--:|--:|
-| counter | `sq` | 58.4 [56.6–91.0] | 54.9 [53.9–60.5] | 1.00, 1.00 |
-| counter | `o1_api` | 84.0 [82.6–123.0] | 83.3 [82.5–85.4] | 1.44, 1.52 |
-| counter | `o1_tag` | 35.5 [34.6–55.8] | 35.3 [34.8–36.3] | 0.61, 0.64 |
-| counter | `o1_bare` | 28.4 [27.6–46.1] | 27.9 [27.5–30.9] | 0.49, 0.51 |
-| counter | `o2` | 60.0 [57.4–91.5] | 56.1 [54.8–61.0] | 1.03, 1.02 |
-| wide_rw | `sq` | 65.9 [64.8–68.6] | 67.0 [66.0–88.4] | 1.00, 1.00 |
-| wide_rw | `o1_api` | 277.9 [273.8–289.0] | 279.5 [273.2–425.2] | 4.22, 4.17 |
-| wide_rw | `o1_tag` | 124.5 [122.6–130.2] | 126.2 [122.7–190.2] | 1.89, 1.88 |
-| wide_rw | `o1_bare` | 110.4 [108.9–116.2] | 111.9 [107.6–171.1] | 1.68, 1.67 |
-| wide_rw | `o2` | 68.2 [66.5–71.2] | 68.6 [66.5–90.3] | 1.03, 1.02 |
-| wide_big_map | `sq` | 88.1 [86.5–90.6] | 87.4 [84.7–98.8] | 1.00, 1.00 |
-| wide_big_map | `o1_api` | 319.6 [315.2–334.4] | 311.0 [301.9–326.9] | 3.63, 3.56 |
-| wide_big_map | `o1_tag` | 135.0 [132.5–140.8] | 133.0 [130.3–141.6] | 1.53, 1.52 |
-| wide_big_map | `o1_bare` | 128.3 [127.5–133.1] | 128.1 [124.0–137.1] | 1.46, 1.47 |
-| wide_big_map | `o2` | 85.4 [84.6–87.9] | 85.4 [83.0–93.7] | 0.97, 0.98 |
-| read_only | `sq` | 109.0 [106.8–127.4] | 113.0 [110.3–115.1] | 1.00, 1.00 |
-| read_only | `o1_api` | 190.7 [187.5–194.7] | 187.7 [184.0–191.0] | 1.75, 1.66 |
-| read_only | `o1_tag` | 84.6 [83.1–88.6] | 83.9 [83.1–88.0] | 0.78, 0.74 |
-| read_only | `o1_bare` | 78.4 [77.5–81.2] | 77.8 [76.4–78.8] | 0.72, 0.69 |
-| read_only | `o2` | 80.4 [79.5–84.0] | 80.4 [77.9–86.1] | 0.74, 0.71 |
-| ucall | `sq` | 63.3 [61.6–65.5] | 63.2 [60.9–72.4] | 1.00, 1.00 |
-| ucall | `o1_api` | 142.3 [137.3–148.0] | 141.0 [137.2–143.5] | 2.25, 2.23 |
-| ucall | `o1_tag` | 81.2 [79.4–85.9] | 80.8 [78.3–86.1] | 1.28, 1.28 |
-| ucall | `o1_bare` | 73.5 [70.9–75.5] | 73.1 [70.4–74.8] | 1.16, 1.16 |
-| ucall | `o2` | 90.5 [87.7–94.8] | 89.2 [86.2–93.2] | 1.43, 1.41 |
-| self_send | `sq` | 40.0 [38.9–41.9] | 39.9 [38.8–41.6] | 1.00, 1.00 |
-| self_send | `o1_api` | 147.0 [137.7–154.5] | 142.6 [140.3–147.6] | 3.67, 3.57 |
-| self_send | `o1_tag` | 81.6 [79.1–86.3] | 81.7 [80.3–85.3] | 2.04, 2.05 |
-| self_send | `o1_bare` | 68.9 [66.9–72.6] | 69.5 [67.7–71.7] | 1.72, 1.74 |
-| self_send | `o2` | 95.3 [92.9–101.0] | 95.1 [93.8–98.5] | 2.38, 2.38 |
+| workload | variant | run A median [min–max] | run B median [min–max] | ratio to `sq` (A, B) | GCs |
+|---|---|--:|--:|--:|--:|
+| wide_live | `sq` | 120.1 [84.3–131.7] | 116.5 [88.0–150.1] | 1.00, 1.00 | 3 / 3 |
+| wide_live | `o1_tag` | 130.4 [120.6–191.2] | 130.5 [120.4–166.7] | 1.09, 1.12 | 4 / 4 |
+| wide_live | `o1_bare` | 124.4 [115.8–130.4] | 127.5 [117.2–185.9] | 1.04, 1.09 | 4 / 4 |
+| wide_live | `o1_api` | 271.8 [251.2–315.0] | 273.7 [251.6–318.4] | 2.26, 2.35 | 8 / 8 |
+| wide_live | `o2` | 90.6 [85.2–100.4] | 93.5 [84.7–117.2] | 0.75, 0.80 | 3 / 3 |
+| wide_rw | `sq` | 72.0 [69.0–72.9] | 69.6 [66.0–82.1] | 1.00, 1.00 | 0 / 0 |
+| wide_rw | `o1_tag` | 137.3 [128.4–159.9] | 138.2 [123.2–159.0] | 1.91, 1.99 | 1 / 1 |
+| wide_rw | `o1_bare` | 106.4 [103.7–114.5] | 105.9 [97.8–162.7] | 1.48, 1.52 | 0 / 0 |
+| wide_rw | `o1_api` | 306.5 [289.5–331.2] | 298.3 [274.3–481.4] | 4.26, 4.29 | 4 / 4 |
+| wide_rw | `o2` | 69.5 [67.3–72.5] | 67.6 [64.3–80.3] | 0.97, 0.97 | 0 / 0 |
+| wide_big_map | `sq` | 81.2 [77.3–87.6] | 80.0 [77.7–83.9] | 1.00, 1.00 | 0 / 0 |
+| wide_big_map | `o1_tag` | 125.3 [120.6–136.1] | 126.9 [121.4–137.4] | 1.54, 1.59 | 1 / 1 |
+| wide_big_map | `o1_bare` | 117.7 [112.7–121.3] | 117.1 [113.2–122.5] | 1.45, 1.46 | 0 / 0 |
+| wide_big_map | `o1_api` | 325.3 [309.7–395.6] | 319.8 [303.2–348.9] | 4.01, 4.00 | 4 / 4 |
+| wide_big_map | `o2` | 81.3 [77.4–91.4] | 79.9 [76.6–84.5] | 1.00, 1.00 | 0 / 0 |
+| read_only | `sq` | 64.0 [61.8–94.9] | 67.2 [64.2–73.4] | 1.00, 1.00 | 1 / 1 |
+| read_only | `o1_tag` | 79.3 [76.2–113.3] | 82.3 [78.9–91.0] | 1.24, 1.22 | 1 / 1 |
+| read_only | `o1_bare` | 76.7 [75.0–124.9] | 79.5 [76.7–86.3] | 1.20, 1.18 | 1 / 1 |
+| read_only | `o1_api` | 183.1 [174.1–359.5] | 188.7 [177.9–202.9] | 2.86, 2.81 | 4 / 4 |
+| read_only | `o2` | 63.2 [61.8–93.6] | 66.8 [63.3–70.8] | 0.99, 0.99 | 1 / 1 |
+| counter | `sq` | 22.2 [19.4–52.8] | 20.2 [16.6–52.6] | 1.00, 1.00 | 1 / 1 |
+| counter | `o1_tag` | 37.0 [34.6–76.4] | 35.9 [31.8–56.5] | 1.67, 1.78 | 1 / 1 |
+| counter | `o1_bare` | 32.2 [31.1–41.6] | 30.6 [28.3–53.8] | 1.45, 1.51 | 1 / 1 |
+| counter | `o1_api` | 72.5 [70.0–144.6] | 71.1 [65.0–134.8] | 3.27, 3.52 | 2 / 2 |
+| counter | `o2` | 21.0 [20.1–24.2] | 20.0 [18.0–28.8] | 0.95, 0.99 | 1 / 1 |
+| ucall | `sq` | 53.0 [51.9–54.5] | 54.2 [52.3–60.1] | 1.00, 1.00 | 0 / 0 |
+| ucall | `o1_tag` | 65.8 [64.4–68.1] | 68.5 [64.7–72.6] | 1.24, 1.26 | 1 / 1 |
+| ucall | `o1_bare` | 62.2 [61.3–65.1] | 63.8 [61.3–77.6] | 1.17, 1.18 | 0 / 0 |
+| ucall | `o1_api` | 125.6 [120.4–133.1] | 127.6 [121.9–137.9] | 2.37, 2.35 | 2 / 2 |
+| ucall | `o2` | 73.7 [72.2–76.5] | 75.4 [72.7–84.3] | 1.39, 1.39 | 1 / 1 |
+| self_send | `sq` | 41.0 [38.8–65.4] | 43.9 [41.0–80.4] | 1.00, 1.00 | 2 / 2 |
+| self_send | `o1_tag` | 82.5 [78.0–121.4] | 71.7 [67.4–140.9] | 2.01, 1.63 | 3 / 3 |
+| self_send | `o1_bare` | 66.9 [63.3–102.9] | 77.4 [67.7–128.3] | 1.63, 1.76 | 2 / 2 |
+| self_send | `o1_api` | 136.3 [109.1–192.6] | 141.9 [114.9–211.5] | 3.32, 3.23 | 4 / 4 |
+| self_send | `o2` | 98.4 [92.9–151.7] | 102.2 [97.1–184.5] | 2.40, 2.33 | 3 / 3 |
+
+**default heap (233 words; the process grows it as it runs).** Median ns per iteration, run A / run B, with run A's batch min–max in brackets; GCs is the median number of garbage collections inside one timed call (run A / run B).
+
+| workload | variant | run A median [min–max] | run B median [min–max] | ratio to `sq` (A, B) | GCs |
+|---|---|--:|--:|--:|--:|
+| wide_live | `sq` | 217.5 [205.1–227.9] | 210.4 [207.4–226.5] | 1.00, 1.00 | 376 / 376 |
+| wide_live | `o1_tag` | 137.5 [132.4–146.0] | 142.0 [140.3–151.4] | 0.63, 0.67 | 10003 / 10003 |
+| wide_live | `o1_bare` | 130.6 [126.5–138.9] | 136.4 [134.1–176.2] | 0.60, 0.65 | 8335 / 8335 |
+| wide_live | `o1_api` | 264.5 [257.3–287.6] | 273.5 [271.0–281.6] | 1.22, 1.30 | 9697 / 9697 |
+| wide_live | `o2` | 110.1 [107.6–119.8] | 112.1 [109.4–123.2] | 0.51, 0.53 | 11083 / 11083 |
+| wide_rw | `sq` | 71.2 [67.2–93.4] | 70.5 [66.5–71.9] | 1.00, 1.00 | 0 / 0 |
+| wide_rw | `o1_tag` | 131.3 [125.4–146.8] | 134.6 [125.6–140.0] | 1.84, 1.91 | 8696 / 8696 |
+| wide_rw | `o1_bare` | 116.7 [110.3–183.7] | 117.1 [109.6–120.3] | 1.64, 1.66 | 4348 / 4348 |
+| wide_rw | `o1_api` | 304.9 [289.8–449.6] | 311.6 [294.0–343.8] | 4.28, 4.42 | 28571 / 28571 |
+| wide_rw | `o2` | 69.1 [65.1–98.3] | 68.9 [65.1–88.9] | 0.97, 0.98 | 0 / 0 |
+| wide_big_map | `sq` | 82.3 [78.2–91.6] | 82.0 [80.3–83.9] | 1.00, 1.00 | 1 / 1 |
+| wide_big_map | `o1_tag` | 136.8 [132.4–218.3] | 135.3 [131.3–138.4] | 1.66, 1.65 | 5265 / 5265 |
+| wide_big_map | `o1_bare` | 125.4 [120.8–145.5] | 123.6 [120.1–126.8] | 1.52, 1.51 | 2566 / 2566 |
+| wide_big_map | `o1_api` | 302.7 [288.6–367.0] | 302.2 [294.3–304.9] | 3.68, 3.69 | 16668 / 16668 |
+| wide_big_map | `o2` | 82.0 [80.1–90.3] | 82.9 [80.7–84.6] | 1.00, 1.01 | 1 / 1 |
+| read_only | `sq` | 92.7 [90.7–119.5] | 91.6 [88.9–97.3] | 1.00, 1.00 | 318 / 318 |
+| read_only | `o1_tag` | 95.9 [94.1–98.6] | 96.8 [93.4–99.7] | 1.03, 1.06 | 10000 / 10000 |
+| read_only | `o1_bare` | 81.9 [78.3–83.6] | 81.4 [79.5–82.7] | 0.88, 0.89 | 2780 / 2780 |
+| read_only | `o1_api` | 236.2 [229.8–276.8] | 240.0 [235.3–246.0] | 2.55, 2.62 | 28571 / 28571 |
+| read_only | `o2` | 76.3 [74.1–85.1] | 75.6 [73.4–78.9] | 0.82, 0.83 | 6653 / 6653 |
+| counter | `sq` | 56.9 [54.0–78.7] | 56.7 [54.2–94.6] | 1.00, 1.00 | 75 / 75 |
+| counter | `o1_tag` | 36.7 [34.9–60.1] | 37.0 [35.4–40.4] | 0.64, 0.65 | 1855 / 1855 |
+| counter | `o1_bare` | 34.6 [32.9–52.1] | 34.1 [33.1–58.9] | 0.61, 0.60 | 1580 / 1580 |
+| counter | `o1_api` | 90.0 [84.8–130.8] | 88.9 [86.2–106.0] | 1.58, 1.57 | 14286 / 14286 |
+| counter | `o2` | 58.4 [55.6–89.6] | 59.0 [57.1–67.7] | 1.03, 1.04 | 75 / 75 |
+| ucall | `sq` | 66.3 [63.4–81.1] | 68.7 [65.4–69.9] | 1.00, 1.00 | 3846 / 3846 |
+| ucall | `o1_tag` | 85.2 [80.9–93.4] | 87.7 [84.4–90.5] | 1.29, 1.28 | 6667 / 6667 |
+| ucall | `o1_bare` | 75.9 [73.7–81.6] | 76.6 [74.0–82.6] | 1.14, 1.11 | 3774 / 3774 |
+| ucall | `o1_api` | 146.4 [139.6–167.7] | 148.3 [144.6–154.1] | 2.21, 2.16 | 14286 / 14286 |
+| ucall | `o2` | 90.7 [88.0–148.9] | 94.8 [90.8–98.1] | 1.37, 1.38 | 6896 / 6896 |
+| self_send | `sq` | 55.4 [54.0–61.0] | 53.6 [51.2–61.0] | 1.00, 1.00 | 9091 / 9091 |
+| self_send | `o1_tag` | 105.5 [102.6–119.7] | 91.3 [89.3–100.9] | 1.90, 1.70 | 11766 / 11766 |
+| self_send | `o1_bare` | 72.0 [70.6–88.5] | 70.6 [68.4–72.8] | 1.30, 1.32 | 2824 / 2824 |
+| self_send | `o1_api` | 124.4 [120.3–132.3] | 123.9 [120.1–128.2] | 2.25, 2.31 | 8891 / 8891 |
+| self_send | `o2` | 95.7 [93.0–101.5] | 95.7 [93.5–97.5] | 1.73, 1.79 | 1739 / 1739 |
+
+### Isolated primitives (`prims` mode, 1M-word heap, median of 15, two runs)
+
+| Primitive | Run 1 ns | Run 2 ns |
+|---|--:|--:|
+| `beamtalk_actor_state:take()` | 5.1 | 5.1 |
+| `erlang:put(K, V)`, same term | 14.6 | 14.6 |
+| `erlang:put(K, {self(), M})` | 20.9 | 21.4 |
+| `erlang:get` + `put`, re-tag `{O, M}` | 14.6 | 15.0 |
+| `beamtalk_actor_state:store/1` | 26.6 | 27.2 |
+| bare `put`+`get` pair with a `maps:put` (`pair_cell` in `bench_adr0137_gates.escript`; Phase 0: 7.8–9.0) | 24.3 | 24.4 |
+| API pair `store/1` + `take()` | 30.2 | 31.0 |
 
 ### Loop modes, both heap settings
 

@@ -77,24 +77,30 @@ main([Dir, BatchesS, HeapS]) ->
 cell_field_loop(Kind, N) ->
     Base = #{?BT_CLASS_TAG_KEY => 'MyActor', ?BT_CLASS_MOD_KEY => test, '__methods__' => #{}, n => 0},
     case Kind of
-        bare -> erlang:put(cell, Base), cell_bare(1, N, 0), maps:get(n, erlang:get(cell));
-        tagged -> erlang:put('$bt_actor_state', {self(), Base}), cell_tagged(1, N, 0), maps:get(n, element(2, erlang:get('$bt_actor_state')))
+        bare -> erlang:put(cell, Base), cell_bare(1, N), maps:get(n, erlang:get(cell));
+        tagged -> erlang:put('$bt_actor_state', {self(), Base}), cell_tagged(1, N), maps:get(n, element(2, erlang:get('$bt_actor_state')))
     end.
-cell_bare(I, N, _) when I > N -> ok;
-cell_bare(I, N, Sum) ->
+cell_bare(I, N) when I > N -> ok;
+cell_bare(I, N) ->
     M = erlang:get(cell),
     erlang:put(cell, maps:put(n, maps:get(n, M) + 1, M)),
-    cell_bare(I + 1, N, Sum + 1).
-cell_tagged(I, N, _) when I > N -> ok;
-cell_tagged(I, N, Sum) ->
+    cell_bare(I + 1, N).
+cell_tagged(I, N) when I > N -> ok;
+cell_tagged(I, N) ->
     {O, M} = erlang:get('$bt_actor_state'),
     erlang:put('$bt_actor_state', {O, maps:put(n, maps:get(n, M) + 1, M)}),
-    cell_tagged(I + 1, N, Sum + 1).
+    cell_tagged(I + 1, N).
 
 timed(F, Heap) ->
     Parent = self(), Ref = make_ref(),
     Opts = case Heap of 0 -> []; _ -> [{min_heap_size, Heap}] end,
-    spawn_opt(fun() -> T0 = erlang:monotonic_time(nanosecond), _ = F(), Parent ! {Ref, erlang:monotonic_time(nanosecond) - T0} end, Opts),
-    receive {Ref, T} -> T end.
+    {Pid, MRef} = spawn_opt(
+        fun() -> T0 = erlang:monotonic_time(nanosecond), _ = F(), Parent ! {Ref, erlang:monotonic_time(nanosecond) - T0} end,
+        [monitor | Opts]
+    ),
+    receive
+        {Ref, T} -> erlang:demonitor(MRef, [flush]), T;
+        {'DOWN', MRef, process, Pid, Why} -> io:format("worker died: ~p~n", [Why]), halt(4)
+    end.
 
 rotate(L, N) -> {A, B} = lists:split(N, L), B ++ A.

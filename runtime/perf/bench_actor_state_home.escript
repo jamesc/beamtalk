@@ -24,9 +24,11 @@
 %% The modules are HAND-WRITTEN Erlang generated from the tables below, in the shape
 %% the generated Core Erlang has (precedent: `bench_adr0137_gates.escript`). The status
 %% quo shape was read off `beamtalk build` output of `runtime/perf/self_send_bench`
-%% (`SsbUntypedCounterActor loop:`: a recursive loop over `StateAcc`, one `maps:get` per
-%% read, one `maps:put` per write, an `is_number` guard before each arithmetic
-%% operator). Every variant keeps the same guard and arithmetic, so only state access
+%% (`SsbUntypedCounterActor loop:`: a `StateAcc` loop, one `maps:get` per read, one
+%% `maps:put` per write, an `is_number` guard before each arithmetic operator).
+%% `counter` is a SIMPLIFIED model of that loop: the compiled loop also allocates a
+%% condition closure per iteration and unpacks a `{Bool, StateAcc}` tuple with two
+%% `element/2`, which this script's loop does not. Every variant keeps the same guard and arithmetic, so only state access
 %% differs. The "user code" call is `bench_ucode:send/3` (an external call to
 %% `erlang:max/2`), much cheaper than `beamtalk_message_dispatch:send/3`, so the
 %% relative cost of a bracket measured here is an UPPER bound.
@@ -37,12 +39,18 @@
 %%   ERL_FLAGS="+S 1" escript runtime/perf/bench_actor_state_home.escript \
 %%       /usr/local/lib/beamtalk/lib/beamtalk_runtime/ebin 31 100000
 %%   args: <runtime ebin dir> <batches> <iterations per timed call> [min heap words]
-%% Each timed call runs in a fresh process. The default heap (0) is what an actor
-%% process starts with; a large `min_heap_size` (e.g. 1000000) removes garbage
-%% collection from the measurement. The threaded loops are GC-sensitive (see the
+%% Each timed call runs in a fresh process and the GCs column is the median number of
+%% garbage collections inside it. The default heap (0) is what an actor process starts
+%% with. A call of 100,000 iterations allocates a few million words, so only a heap
+%% of about 16,000,000 words (-> 0 GCs) takes garbage collection out of the
+%% measurement; 1,000,000 words still collects 1 to 8 times per call. Check the GCs column.
+%% `escript ... <ebin> prims` times the isolated pdict primitives instead. The threaded loops are GC-sensitive (see the
 %% BT-5918 ADR, "Measurement caveats"), so report both.
 -define(VARIANTS, [sq, o1_api, o1_tag, o1_bare, o2]).
 
+main([Ebin, "prims"]) ->
+    true = code:add_patha(Ebin),
+    prims();
 main([Ebin, BatchesS, RepsS]) ->
     main([Ebin, BatchesS, RepsS, "0"]);
 main([Ebin, BatchesS, RepsS, HeapS]) ->
@@ -57,13 +65,13 @@ main([Ebin, BatchesS, RepsS, HeapS]) ->
     io:format("OTP ~s, schedulers_online ~p, batches ~p, iterations per call ~p~n", [
         erlang:system_info(otp_release), erlang:system_info(schedulers_online), Batches, Reps
     ]),
-    io:format("~-13s ~-8s ~8s ~8s ~8s ~8s ~8s ~8s ~8s~n", [
-        workload, variant, "med ns", "min", "max", "p25", "p75", "vs sq", "+ns/it"
+    io:format("~-13s ~-8s ~8s ~8s ~8s ~8s ~8s ~8s ~8s ~6s~n", [
+        workload, variant, "med ns", "min", "max", "p25", "p75", "vs sq", "+ns/it", "GCs"
     ]),
     [report(W, Reps, Batches) || W <- workloads()],
     semantics().
 
-workloads() -> [counter, wide_rw, wide_big_map, read_only, ucall, self_send].
+workloads() -> [counter, wide_rw, wide_live, wide_big_map, read_only, ucall, self_send].
 
 %%% Workload tables. A statement is one of
 %%%   {get, Var, Field}          Var = self.Field
@@ -76,8 +84,18 @@ workloads() -> [counter, wide_rw, wide_big_map, read_only, ucall, self_send].
 body(counter) ->
     %% `[self.count < n] whileTrue: [self.count := self.count + 1]`
     [{get, "X", count}, {assert, "X < N"}, {get, "C", count}, {put, count, "add(C, 1)"}];
+body(wide_live) ->
+    %% Ten reads and three LIVE writes: each written field is read back and its value
+    %% changes every iteration, so every `maps:put` allocates (as the body of
+    %% `ssb_field_probe_actor.bt` does). `wide_rw` below writes the same value every
+    %% iteration, which allocates nothing: keep it only as the no-allocation bound.
+    [{get, "A", f1}, {get, "B", f2}, {get, "C", f3}, {get, "D", f4}, {get, "E", f5},
+     {get, "F", f6}, {get, "G", f7}, {get, "H", f8}, {get, "J", f1}, {get, "K", f2},
+     {put, f6, "add(F, add(A, B))"}, {put, f7, "add(G, add(C, D))"},
+     {put, f8, "add(H, add(E, add(J, K)))"}];
 body(W) when W =:= wide_rw; W =:= wide_big_map ->
-    %% ADR 0137 gate 1: ten reads and three writes, intrinsics only.
+    %% ADR 0137 gate 1 shape: ten reads and three writes, intrinsics only. The writes
+    %% store an unchanged value each iteration (no allocation); see `wide_live`.
     [{get, "A", f1}, {get, "B", f2}, {get, "C", f3}, {get, "D", f4}, {get, "E", f5},
      {get, "F", f1}, {get, "G", f2}, {get, "H", f3}, {get, "J", f4}, {get, "K", f5},
      {put, f6, "add(A, B)"}, {put, f7, "add(C, D)"},
@@ -260,8 +278,10 @@ report(W, Reps, Batches) ->
                 fun(V, A) ->
                     erlang:garbage_collect(),
                     Mod = modname(W, V),
-                    Ns = timed(Mod, Reps, State, Self),
-                    maps:update_with(V, fun(L) -> [Ns / Reps | L] end, [Ns / Reps], A)
+                    {Ns, Gcs} = timed(Mod, Reps, State, Self),
+                    maps:update_with(
+                        V, fun({L, G}) -> {[Ns / Reps | L], [Gcs | G]} end, {[Ns / Reps], [Gcs]}, A
+                    )
                 end,
                 Acc,
                 Order
@@ -270,12 +290,14 @@ report(W, Reps, Batches) ->
         #{},
         Rotations
     ),
-    SqMed = median(maps:get(sq, Samples)),
+    SqMed = median(element(1, maps:get(sq, Samples))),
     [begin
-         L = lists:sort(maps:get(V, Samples)),
+         {L0, Gs} = maps:get(V, Samples),
+         L = lists:sort(L0),
          Med = median(L),
-         io:format("~-13s ~-8s ~8.1f ~8.1f ~8.1f ~8.1f ~8.1f ~7.2fx ~8.1f~n", [
-             W, V, Med, hd(L), lists:last(L), pct(L, 0.25), pct(L, 0.75), Med / SqMed, Med - SqMed
+         io:format("~-13s ~-8s ~8.1f ~8.1f ~8.1f ~8.1f ~8.1f ~7.2fx ~8.1f ~6w~n", [
+             W, V, Med, hd(L), lists:last(L), pct(L, 0.25), pct(L, 0.75), Med / SqMed, Med - SqMed,
+             median(Gs)
          ])
      end || V <- Variants],
     ok.
@@ -288,10 +310,12 @@ timed(Mod, Reps, State, Self0) ->
     {Pid, MRef} = spawn_opt(
         fun() ->
             Self = setelement(4, Self0, self()),
+            {G0, _, _} = erlang:statistics(garbage_collection),
             T0 = erlang:monotonic_time(nanosecond),
             _ = Mod:run(Reps, State, Self),
             T1 = erlang:monotonic_time(nanosecond),
-            Parent ! {Ref, T1 - T0}
+            {G1, _, _} = erlang:statistics(garbage_collection),
+            Parent ! {Ref, {T1 - T0, G1 - G0}}
         end,
         [monitor | Opts]
     ),
@@ -312,6 +336,84 @@ pct(Sorted, P) -> lists:nth(max(1, round(P * length(Sorted))), Sorted).
 %%% What a handler, an ensure: cleanup and a `^` see after a field write and an error,
 %%% under each home. A threaded state that is not committed rolls back; a cell write persists.
 
+prims() ->
+    %% Isolated cost of each cell primitive, 1M-word heap (a 16M-word heap makes the
+    %% allocating primitives slower, from first-touch page faults, not faster).
+    N = 3000000,
+    M = #{a => 1, b => 2},
+    Rows = [
+        {"empty loop", fun() -> p_empty(N) end},
+        {"beamtalk_actor_state:take()", fun() -> p_take(N) end},
+        {"erlang:put(K, V), same term", fun() -> p_put(N, {x, M}) end},
+        {"erlang:put(K, {self(), M})", fun() -> p_put_new(N, M) end},
+        {"erlang:get + put, re-tag {O, M}", fun() -> p_getput(N) end},
+        {"beamtalk_actor_state:store/1", fun() -> p_store(N, M) end},
+        {"bare put+get pair (bench_adr0137_gates pair_cell)", fun() -> p_pair_bare(N, M) end},
+        {"API pair: store/1 + take()", fun() -> p_pair_api(N, M) end}
+    ],
+    Samples = lists:foldl(
+        fun(_, Acc) ->
+            lists:foldl(
+                fun({L, F}, A) ->
+                    maps:update_with(L, fun(X) -> [prim_timed(F) / N | X] end, [prim_timed(F) / N], A)
+                end,
+                Acc,
+                Rows
+            )
+        end,
+        #{},
+        lists:seq(1, 15)
+    ),
+    io:format("~-54s ~9s ~9s ~9s~n", [primitive, "med ns", "min", "max"]),
+    [begin
+         S = lists:sort(maps:get(L, Samples)),
+         io:format("~-54s ~9.1f ~9.1f ~9.1f~n", [L, lists:nth(8, S), hd(S), lists:last(S)])
+     end || {L, _} <- Rows],
+    ok.
+
+p_empty(0) -> ok;
+p_empty(N) -> p_empty(N - 1).
+p_take(0) -> ok;
+p_take(N) -> _ = beamtalk_actor_state:take(), p_take(N - 1).
+p_put(0, _) -> ok;
+p_put(N, V) -> erlang:put('$bt_actor_state', V), p_put(N - 1, V).
+p_put_new(0, _) -> ok;
+p_put_new(N, M) -> erlang:put('$bt_actor_state', {self(), M}), p_put_new(N - 1, M).
+p_getput(0) -> ok;
+p_getput(N) ->
+    {O, M} = erlang:get('$bt_actor_state'),
+    erlang:put('$bt_actor_state', {O, M}),
+    p_getput(N - 1).
+p_store(0, _) -> ok;
+p_store(N, M) -> _ = beamtalk_actor_state:store(M), p_store(N - 1, M).
+p_pair_bare(0, S) -> S;
+p_pair_bare(N, S) ->
+    erlang:put('$bt_actor_state', S),
+    S1 = erlang:get('$bt_actor_state'),
+    p_pair_bare(N - 1, maps:put(x, N, S1)).
+p_pair_api(0, _) -> ok;
+p_pair_api(N, M) -> _ = beamtalk_actor_state:store(M), _ = beamtalk_actor_state:take(), p_pair_api(N - 1, M).
+
+prim_timed(F) ->
+    Parent = self(),
+    Ref = make_ref(),
+    {Pid, MRef} = spawn_opt(
+        fun() ->
+            erlang:put('$bt_actor_state', {self(), #{a => 1}}),
+            T0 = erlang:monotonic_time(nanosecond),
+            _ = F(),
+            Parent ! {Ref, erlang:monotonic_time(nanosecond) - T0}
+        end,
+        [monitor, {min_heap_size, 1000000}]
+    ),
+    receive
+        {Ref, T} -> erlang:demonitor(MRef, [flush]), T;
+        {'DOWN', MRef, process, Pid, Why} -> io:format("worker died: ~p~n", [Why]), halt(4)
+    end.
+
+%% What a handler sees after a field write and an error, under each home. Models
+%% `on:do:` only; `ensure:` and `^` are discussed in the ADR and checked against the
+%% compiler there, not here.
 semantics() ->
     io:format("~nSemantics (field x starts 0; protected body writes x := 1, then raises):~n"),
     S0 = #{x => 0},
