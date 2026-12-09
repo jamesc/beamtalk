@@ -81,7 +81,7 @@ as one" or "a read took the wrong home".
 | Question (from BT-5918) | Short answer | Where |
 |---|---|---|
 | Per-field-access cost of cell-only | Reads ≈ a map lookup. Writes cost one `erlang:put` ≈ 14 ns, plus a tuple. The 13-access gate-1 body 1.4x with live writes (1.6x–2.0x with no-op writes); tight field loops 0.6x–2x depending on GC; self-send 1.7x–1.8x | [Measurements](#measurements) |
-| Are `Hybrid` and `TupleAcc` worth their verifier cost | `TupleAcc` yes (1.6x–2.5x faster than `StateAcc` on folds, and it carries locals, which no option touches). `DirectParams` yes (about 10x–40x). `Hybrid` is 15x–18x faster than the alternatives on the one loop shape it serves; how many real loops select it is **not measured** | [Loop modes](#loop-modes) |
+| Are `Hybrid` and `TupleAcc` worth their verifier cost | `TupleAcc` yes (1.6x–2.5x faster than `StateAcc` on folds, and it carries locals, which no option touches). `DirectParams` yes (about 10x–40x). `Hybrid` is 15x–18x faster than the alternatives on the one loop shape it serves; measured over 10 package repos and the stdlib test corpus: **0 real loops select it outside one regression fixture** (4 loops) — see [Real code](#real-code) | [Loop modes](#loop-modes) |
 | `on:do:`, `ensure:`, NLR under each option | Cell write persists on an exception; threaded state rolls back. Option 1 needs a snapshot and restore at every actor `on:do:` | [Semantics](#semantics-on-do-ensure-and-non-local-return) |
 | Value-type `self` and class methods | No cell. They keep threading; the family framework survives all three options | [Class methods and value types](#class-methods-and-value-type-self) |
 | Does the REPL bindings map become a fourth family | It already rides the `State` prefix. The prefix cannot be deleted; rename it to a `Bindings` family | [REPL bindings](#repl-bindings) |
@@ -234,7 +234,7 @@ guarded-operator loop markers, the stateless-loop rules and the Hybrid
 bracket checks. The soundness obligation does not change: a call misclassified
 as "no user code" is still a stale read.
 
-A variant of Option 2 I have not measured: **regions bounded syntactically**
+A variant of Option 2, measured in [Real code](#4-option-2-with-syntactic-cache-regions): **regions bounded syntactically**
 (a region ends at every call that is not a known intrinsic, so no classifier
 and no `no_user_code` marks, sound by construction) with **static dirty
 tracking** (store only if a write happened since the last flush). Gate 1's own
@@ -419,7 +419,7 @@ So the default-heap ratios say nothing about Option 1's mechanism, and the
 GC-free table above is the one that does. A long-lived actor has a grown heap
 and is closer to the GC-free regime for a loop like this, but no row here is a
 long-lived actor: the measurement that decides it is a real, warmed
-`gen_server` callback (pre-acceptance measurement 3 below). Until then the
+`gen_server` callback (measured in [Real code](#3-a-real-warmed-actor)). Until then the
 honest claim about a tight field loop is "between 0.6x and 2x".
 
 ### Loop modes
@@ -465,15 +465,9 @@ appendix.
   `StateAcc` fallback or Option 1's bare-cell loop, and 21x faster than Option
   1's tagged cell (36.1 against 1.7 ns), the form `super_send/5` needs. Option 1 deletes it. Option
   2 keeps it, as the region cache of a loop with no user-code call.
-- **How many real loops select `Hybrid` is not measured.** Both loops in
-  `self_send_bench` fall back to `StateAcc` because their `<` is a guarded
-  operator (`GuardedOperator` fallback), and the independent reviewer reports
-  that `1 to: n do: [:i | self.count := self.count + 1. sum := sum + i]` with
-  `count :: Integer` also compiles to `StateAcc` with a guarded-operator
-  bracket today, not to `Hybrid`. `just verify-threaded-ir` could print
-  a mode histogram over the stdlib and bootstrap corpus; that is the one
-  measurement I could not make without changing the compiler, and the owner
-  should have it before choosing Option 1.
+- **How many real loops select `Hybrid`: measured, see [Real code](#real-code).**
+  Zero in ten package repos; four in the stdlib test corpus, all in one
+  regression fixture (`bt4121tally_actor.bt`).
 
 ### Context for the absolute numbers
 
@@ -484,6 +478,245 @@ ns, `on: Error do:` with no raise (`e1`) 51 ns, `ensure:` with no raise
 Option 1 with live writes (up to +75 ns when the writes are no-ops), about 2% of
 the call that runs it. The cost is visible only in
 code whose time is the field access: tight field loops, and self-send chains.
+
+## Real code
+
+Everything above is a synthetic loop in a fresh process. This section measures
+the real thing, four ways. Host and method are as in
+[How they were made](#how-they-were-made); the extra scripts are
+`runtime/perf/loop_mode_histogram.py` (with `loop_mode_probe.patch`),
+`actor_static_profile.py`, `bench_actor_real.escript`, `lower_actor_state.py` and
+the `actor_real_bench/` package.
+
+### 1. Which loop mode the compiler selects for real loops
+
+A temporary probe (`runtime/perf/loop_mode_probe.patch`, **not** shipped: a
+five-line `eprintln!` in `ThreadingPlan::threading_mode`, the one place a plan's
+mode becomes the IR's) logged the mode of every loop and fold the compiler
+lowered while building: `stdlib/src`, the whole BUnit corpus `stdlib/test`
+(compiled by `beamtalk test`), and `beamtalk build` of each package below
+(a clone of `jamesc/beamtalk-<name>`, `src/` only; dependency files compiled into
+a repo's build are dropped). The bootstrap `.btscript` corpus lowers no loop
+through this path (0 lines). Counted once per `file:line`.
+
+| Corpus | Loops | Actor: `DirectParams` / `TupleAcc` / **`Hybrid`** / `StateAcc` | Value type: `DirectParams` / `TupleAcc` / `Hybrid` / `StateAcc` |
+|---|--:|---|---|
+| stdlib (`src` + `test`) | 5,764 | 288 / 1,079 / **4** / 1,176 | 760 / 1,830 / 0 / 627 |
+| exdura | 19 | 3 / 0 / **0** / 15 | 0 / 0 / 0 / 1 |
+| symphony | 12 | 0 / 0 / **0** / 8 | 0 / 0 / 0 / 4 |
+| buccaneer | 30 | 0 / 0 / **0** / 2 | 4 / 9 / 0 / 15 |
+| catalina | 9 | 0 / 0 / **0** / 2 | 1 / 2 / 0 / 4 |
+| http | 6 | 0 / 0 / **0** / 1 | 0 / 0 / 0 / 5 |
+| watcher | 13 | 0 / 0 / **0** / 10 | 3 / 0 / 0 / 0 |
+| mint | 13 | 0 / 0 / **0** / 0 | 4 / 1 / 0 / 8 |
+| liquid | 23 | 0 / 0 / 0 / 0 | 6 / 2 / 0 / 15 |
+| agents, collections | 0 | none | none |
+
+Columns are the probe's `ctx`: `Actor` is an actor instance method; `Value type` is every other context (value classes, class methods).
+
+`StateAccFallbackReason` over all corpora, actor loops: `NoThreadedLocals` 623,
+`ControlFlowMutations` 283, `GuardedOperator` 154, `SelfSendInBody` 64,
+`NestedListOpCrossScope` 36, `ConditionStateEffects` 24, `Tier2ValueCallOnThreaded`
+13, `SyncedUserCodeCall` 11, `NonLocalReturn` 5, `NotLetrec` 1. Value-type loops:
+`ValueTypeContext` 518, `SelfSendInBody` 93, `NoThreadedLocals` 54,
+`GuardedOperator` 11, `NotLetrec` 3. Per repo, the actor reasons are:
+exdura `NoThreadedLocals` 11, `ControlFlowMutations` 2, `GuardedOperator` 1,
+`SyncedUserCodeCall` 1; symphony `NoThreadedLocals` 8; watcher `NoThreadedLocals`
+10; buccaneer `SelfSendInBody` 1, `NoThreadedLocals` 1; catalina `SyncedUserCodeCall`
+1, `SelfSendInBody` 1; http `SelfSendInBody` 1.
+
+**Every `Hybrid` loop in the corpus** (all in one stdlib regression fixture for
+BT-4121, which exists to exercise exactly this mode):
+
+| Loop | Mutated fields | Read-only fields | Locals | Would hit the 15x–18x case? |
+|---|--:|--:|--:|---|
+| `bt4121tally_actor.bt:203` | 1 | 1 | 1 | yes (1 field written + 1 local) |
+| `bt4121tally_actor.bt:221` | 1 | 1 | 1 | yes |
+| `bt4121tally_actor.bt:242` | 1 | 0 | 1 | yes |
+| `bt4121tally_actor.bt:260` | 1 | 0 | 1 | yes |
+
+So `Hybrid` is selected by 4 of 5,764 loops, none in production-shaped code and
+none in any of the ten repos. Most real actor loops (`NoThreadedLocals`: nothing
+to optimise) already run the `StateAcc` fallback that Option 1 would replace
+with a cell loop: for those, Option 1's measured loop cost is 0.86x–1.27x of what
+they pay today (the "local + 1 field" rows above), and the compiler does less
+work for them. The `DirectParams` loops (288 actor, 760 value) do not touch actor
+state and are unchanged under every option.
+
+### 2. Static profile of real actor code
+
+`actor_static_profile.py` (a regex scan, so approximate) over the instance
+methods of every class that descends from `Actor`, `src/` only, ten repos:
+
+| Repo | Actor classes | Methods | Reads / method | Writes / method | Self-sends / method | Methods with a write | Methods with a self-send | Methods with a loop |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| exdura | 10 | 103 | 2.7 | 0.9 | 1.0 | 33% | 55% | 15% |
+| symphony | 4 | 62 | 1.8 | 0.4 | 1.4 | 29% | 56% | 19% |
+| agents | 2 | 36 | 1.1 | 0.1 | 1.9 | 14% | 72% | 0% |
+| http | 4 | 32 | 1.8 | 0.3 | 1.1 | 25% | 53% | 22% |
+| buccaneer | 12 | 68 | 0.5 | 0.4 | 1.7 | 28% | 66% | 15% |
+| catalina | 6 | 47 | 1.3 | 0.6 | 2.0 | 34% | 64% | 6% |
+| watcher | 8 | 77 | 1.8 | 0.7 | 0.9 | 42% | 47% | 27% |
+| **All** | | **425** | **1.7** | **0.6** | **1.4** | **31%** | **58%** | **16%** |
+
+(mint, collections and liquid have no actors in `src/`.) The largest method
+reads 43 fields (exdura), writes 11, and makes 13 self-sends (symphony). **5%** of
+actor methods contain both a loop and a field write, which is the only shape that
+could select `Hybrid`; a typical actor method is *1.7 reads, 0.6 writes and 1.4
+self-sends*, against the 10 reads and 3 writes of gate 1. Real actor methods are
+dominated by sends, not by field access. Reading symphony's `Orchestrator
+onCodexEvent:event:` shows why: of its roughly forty operations, two are field
+reads, one is a field write, and the rest are dictionary lookups, value-object
+`with…:` copies and two self-sends.
+
+### 3. A real, warmed actor
+
+`bench_actor_real.escript` times real compiled actors through the real generated
+`handle_call` (decode, `install`/`uninstall` of the cell, `safe_dispatch`,
+`notify_state_change`, reply encoding) in a long-lived process, warmed with 20,000
+calls first. Variants:
+
+| Variant | What it is |
+|---|---|
+| `sq` | the compiler's output, unchanged |
+| `ctl` | `sq` with only the module and class **renamed** (a control: identical code, so its spread from `sq` is the measurement's noise floor) |
+| `o1` | Option 1, hand-lowered from the real `.core` by `lower_actor_state.py` |
+| `o2` | Option 2 with syntactic regions (§4), hand-lowered the same way |
+
+**What was hand-lowered, exactly.** `lower_actor_state.py` rewrites the `.core`
+text of each module's `dispatch/4` clauses; nothing else (the generated
+`handle_call`, `safe_dispatch`, the runtime, the closure cell mode) is changed, and
+the variants are compiled by `erlc +from_core`. For `o1`: every `maps:get(K, StateN)`
+becomes `maps:get(K, element(2, erlang:get('$bt_actor_state')))`; every
+`StateM = maps:put(K, V, StateN)` becomes an `erlang:get` + `erlang:put` of the
+re-tagged `{Owner, Map}` cell (the `o1_tag` shape); every `store(..)`/`take()`
+bracket is deleted; every method exit answers `take()`. A self-send keeps its
+(now dead) `State` argument and unpack. The `__local__*` keys that `StateAcc`
+loops use for **locals** stay threaded, because locals are not actor state. For
+`o2`: each method entry does `State = take()`; each self-send is bracketed with
+`store(StateK)` before and `State = take()` after; a method whose compiled exit
+has no store (the compiler only emits one when the method has a bracketed call)
+stores its answered state; guarded operators are unchanged, since their slow
+path already stores and takes. No whole-compiler change was made. **Not
+hand-lowered:** loop back-edge caches, `on:do:` snapshot/restore (Option 1's
+snapshot at every actor `on:do:`), `ensure:`, the `super_send`/`call_foreign`/
+`adapt` rework, the `module_abi` bump and mixed-mode cells; none of the four
+workloads uses them, so their cost is **not** in these numbers. Every variant must
+return the same answers and end in the same actor state after 50 calls per
+workload, or the run aborts; all four workloads passed.
+
+Workloads (`actor_real_bench/src/`): **gate1** the gate-1 body with live
+writes (`rb_gate1.bt`, 4 fields, 12 reads and 3 live writes); **selfsend** a method
+calling four small helpers that each read or write a field
+(`rb_self_send.bt`); **orch** and **eventstore** *shaped on* symphony's
+`Orchestrator onCodexEvent:` (a dictionary-valued field read and written, a
+counter, three self-sends) and exdura's `EventStore appendEvents:` (a
+dictionary field, a counter, a loop that writes a field and a local), written
+as small standalone actors because the real classes need a Linear client, ETS
+tables and files. They are **models of the state-access pattern, not the real
+classes**; the real classes' time is mostly ETS, file I/O and value-object work
+that has no state-home dependence. The hottest real paths of exdura and symphony
+were therefore *not* run through the lowered variants; §2 is the evidence about
+them.
+
+Median ns per synchronous call from one client, and calls per second at saturation
+(several clients on one actor), median of rounds. Run A: `+S 1`, one client, 11
+rounds of 30,000 calls, 300 ms saturation. Run B: four schedulers, 9 rounds of
+10,000 calls, six concurrent clients, 1,000 ms saturation. The first column
+after the name is median / p99 latency, the second is throughput; each is
+followed by its ratio to `sq`.
+
+| Workload | Var | A: median / p99 ns | A: vs `sq` | A: calls/s vs `sq` | B: median / p99 ns | B: vs `sq` | B: calls/s vs `sq` |
+|---|---|--:|--:|--:|--:|--:|--:|
+| gate1 | `sq` | 2,681 / 7,354 | 1.00x | 1.00x | 2,980 / 8,374 | 1.00x | 1.00x |
+| | `ctl` | 2,649 / 7,581 | 0.99x | 0.85x | 2,966 / 8,973 | 1.00x | 1.04x |
+| | `o1` | 2,775 / 8,782 | 1.04x | 0.95x | 2,979 / 8,297 | 1.00x | 1.00x |
+| | `o2` | 2,669 / 9,412 | 1.00x | 0.77x | 2,964 / 8,902 | 1.00x | 1.00x |
+| selfsend | `sq` | 3,009 / 9,311 | 1.00x | 1.00x | 3,479 / 12,677 | 1.00x | 1.00x |
+| | `ctl` | 2,885 / 9,038 | 0.96x | 1.11x | 3,155 / 10,573 | 0.91x | 1.04x |
+| | `o1` | 3,034 / 9,883 | 1.01x | 1.10x | 3,236 / 10,888 | 0.93x | 1.08x |
+| | `o2` | 3,385 / 12,103 | 1.13x | 1.11x | 3,424 / 10,296 | 0.98x | 0.99x |
+| orch (shaped) | `sq` | 2,972 / 9,974 | 1.00x | 1.00x | 3,182 / 9,663 | 1.00x | 1.00x |
+| | `ctl` | 4,469 / 13,371 | 1.50x | 1.03x | 3,570 / 12,452 | 1.12x | 0.94x |
+| | `o1` | 2,867 / 9,740 | 0.97x | 1.17x | 3,059 / 10,846 | 0.96x | 1.04x |
+| | `o2` | 3,438 / 9,091 | 1.16x | 1.07x | 3,698 / 10,023 | 1.16x | 1.00x |
+| eventstore (shaped) | `sq` | 3,731 / 12,130 | 1.00x | 1.00x | 4,009 / 12,308 | 1.00x | 1.00x |
+| | `ctl` | 3,902 / 13,254 | 1.05x | 1.03x | 6,474 / 18,488 | 1.62x | 0.98x |
+| | `o1` | 3,284 / 12,665 | 0.88x | 1.23x | 5,072 / 14,956 | 1.27x | 1.12x |
+| | `o2` | 4,176 / 13,751 | 1.12x | 1.11x | 3,875 / 16,042 | 0.97x | 1.00x |
+
+Minor GCs of the actor process per 1,000 calls (a separate traced pass, so tracing
+never perturbs the timed runs; `sq` / `o1` / `o2`): gate1 67 / 125 / 67,
+selfsend 231 / 250 / 333, orch 153 / 333 / 500, eventstore 1,000 / 248 / 500
+(run A). The cell variants allocate an extra `{Owner, Map}` tuple per write, which
+shows as more minor collections on gate1 and orch and did not slow them; the
+`eventstore` figures for `sq` are the same threaded-loop heap-growth effect shown
+under [Garbage collection moves the answer](#garbage-collection-moves-the-answer-by-more-than-the-mechanism-does).
+
+What this does and does not show:
+
+- **A real call is 2.7 µs–4 µs**, of which the state access is tens of
+  nanoseconds. The generated `handle_call` (cell install and uninstall,
+  `safe_dispatch`, `notify_state_change`, reply encoding) and the scheduler hop
+  dominate. That is the dilution the ADR's "2%–4% of 1.9 µs" estimate predicted,
+  and it is now measured.
+- **The noise floor is larger than the effect.** `ctl` runs byte-identical code to
+  `sq` and still ranges from 0.85x to 1.62x between the two runs; one
+  1.5x outlier is a single bad round, not a mechanism. No variant is distinguishable
+  from `sq` on latency or throughput at this precision. The honest reading is
+  "about 1.0x, with a resolution of roughly ±10%", **not** "proved ≤5%": 11 rounds
+  per cell cannot show a 5% difference when the control moves by 10% or more.
+  The per-primitive deltas (+37 ns for the gate-1 body, +26 ns–+42 ns for a
+  self-send) predict 1%–2% of a 3 µs call, consistent with that.
+- **Self-send, as compiled, is not the 40 ns call of the microbenchmark.** In an
+  open actor the compiler emits each self-send as `safe_dispatch/3,4` behind a
+  `function_exported` check and a per-send `maps:get('__class_mod__')`, with a
+  `try`-shaped unpack of the answer. That is several hundred ns, so the cell's
+  +26 ns–+42 ns on a self-send is a smaller share than the isolated figure
+  suggests, and the strict-region `o2`'s 2.5x on self-sends (isolated) did not
+  appear (0.98x–1.13x, within the noise).
+- **Not measured:** loops over a field inside an actor method (the `eventstore`
+  workload has one, a `StateAcc` loop of three iterations, too short to isolate
+  the loop), `on:do:` snapshots, `ensure:`, and a method that does enough work
+  for GC growth to matter. The run was on one 4-vCPU shared host.
+
+### 4. Option 2 with syntactic cache regions
+
+In this variant the local `StateN` cache spans only straight-line code containing
+**no message send at all**, so the "may this run user code" classifier is not a
+correctness input: anything that is a send ends a region, whether or not it can
+run user code.
+
+Which operations are sends:
+
+| Operation | Send? | Why |
+|---|---|---|
+| field read `self.x`, field write | no | `maps:get`/`maps:put` on the cache |
+| `+ - * < > =<` etc. **after the `is_number` guard, fast path** | no | a BIF; the fast path is inline |
+| the same operator's **slow path** (non-number operand) | yes | it sends; but it is a branch, so the `store`/`take` bracket is inside the slow arm only, exactly where the compiler already emits it. The straight-line fast path keeps its cache |
+| the same operator on a receiver typed `Integer`/`Float` | no | no guard, no slow path |
+| a self-send | yes | the callee reads the cell |
+| any `beamtalk_message_dispatch:send`, a call to a compiled class's method, a block call, `on:do:`, `ensure:` | yes | |
+| a call the classifier today marks "no user code" (e.g. a collection primitive) | **yes** | this is what the syntactic rule adds: it costs a `store` + `take` (about 30 ns here, 7.8–9 ns on ADR 0137's host) where today it costs nothing |
+| `ifTrue:`/`whileTrue:` and other inlined control flow | no | a loop whose body contains a send is one region per iteration (the back edge flushes) |
+
+Effect on region size, from §2's static counts: 42% of real actor methods have no
+self-send and are one region plus whatever sends they contain; the 58% that have
+one split into at least two regions (mean 1.4 self-sends per method, so about 2.4
+regions). A typical region holds about 1 field read and 0.4 writes. So the cache
+amortises almost nothing in real code, and a region boundary is cheap relative to
+the sends that cause it. Dirty tracking (store only if a field was written since
+the last flush) would save the store on about 69% of methods (those with no write);
+it is not in the numbers below.
+
+Measured in §3 as `o2`: **gate1 1.00x / 1.00x**, **selfsend 1.13x / 0.98x**, orch
+1.16x / 1.16x, eventstore 1.12x / 0.97x (latency, run A / run B), throughput
+0.99x–1.11x. The two shaped actors show 1.16x on the orch workload in both runs
+(it has three self-sends per call, each now a `store` + `take` pair and a
+callee `take`), which is the one place `o2` differs from `ctl` by more than the
+noise in the same direction twice. That is consistent with the isolated
+`o2` self-send cost (+60 ns per bracketed self-send) and is the price of the
+syntactic rule in self-send-heavy code.
 
 ## Semantics: `on:do:`, `ensure:` and non-local return
 
@@ -745,57 +978,91 @@ carriers that Option 1 deletes (the `ThreadedValue` shapes that carry only
 
 ## Recommendation
 
-**Provisional ordering: Option 1 if the owner accepts the cost, Option 3 if gate 1 must hold. Option 2 is not ruled out; the model measured here is a pessimistic strawman for it.** This ordering must be confirmed by the three measurements below before acceptance.
+**Provisional ordering after the real-code measurements: Option 1, if a quieter re-run confirms the self-send number; the syntactic Option 2 is the fallback if it does not; Option 3 only if both lose clearly.** The decision stays the owner's. This is a recommendation, not a decision.
+
+What the [real-code](#real-code) measurements changed:
+
+- **`Hybrid` is rare, so the 15x–18x loss almost never applies.** 4 of 5,764
+  loops select it, all in one BT-4121 regression fixture, and none of the ten
+  package repos has one. Most real actor loops already run the `StateAcc`
+  fallback Option 1 would replace. The cost the previous draft called unmeasured
+  is small in practice.
+- **Real actor methods are not field-bound.** The average is 1.7 reads, 0.6 writes
+  and 1.4 self-sends per method (425 methods, 7 repos); only 5% have both a loop
+  and a write. Through a real, warmed `gen_server` a call costs 2.7 µs–4 µs and
+  neither Option 1 nor the syntactic Option 2 is distinguishable from the
+  status quo at this precision (gate-1 body 1.00x–1.04x, self-send-heavy
+  0.93x–1.01x for Option 1, 0.98x–1.13x for Option 2). That is the figure the
+  ADR's owner questions were really about.
+- **The precision is the open point.** The control (`ctl`, identical code) moves by
+  up to 1.5x between runs, so these data support "about 1.0x, within roughly
+  ±10%", not "at most 5%". The owner's rule below needs the second number.
+  What is needed is a re-run on the target hardware, more rounds, one
+  scheduler per role and the actor pinned; `bench_actor_real.escript` takes the
+  round count as an argument.
+
+Per option:
 
 - Option 1 removes the cause, not the symptom. The classifier that decides
   "may run user code" is no longer a correctness input for actor state, so a
   new send form, a new primitive or a reflective path cannot produce a stale
   read. 15 `VerifyError`s, 13 faults, the `Hybrid` mode and about 4,100 lines
   of bracket-only tests go, and the closure cell mode that is already tested
-  becomes the one lowering.
-- Option 2 keeps the classifier and its soundness obligation (a misclassified
-  call is still a stale read) and the `State` family for the cache, and
-  retires fewer variants (5 against 15). Measured with strict regions it
-  loses on self-sends (2.5x) and on loops that call out (1.4x); with the
-  threaded self-send and a cache carried across back edges it is the status
-  quo's code and about 1.0x. It is the option to take if gate 1 (1.05x) must
-  hold *and* the owner wants the region logic in the IR builder rather than at
-  call sites. The syntactic-region variant (unmeasured, see Option 2) could
-  remove the classifier from its correctness path too, and deserves the same
-  measurement before Option 1 is chosen over it.
+  becomes the one lowering. Its measured costs are on the primitives (+37 ns
+  for the gate-1 body, +26 ns to +42 ns for a self-send) and are small against a
+  real call; its unmeasured costs are the work listed under "Not hand-lowered"
+  (ABI bump, `super_send`, `on:do:` snapshots, operand order).
+- Option 2 with syntactic regions removes the classifier from its correctness
+  path, keeps the `State` family as a cache, and retires fewer variants (5
+  against 15, plus 3 faults). Measured, it is 1.00x on the gate-1 body and
+  1.0x–1.16x on self-send-heavy code (the orch-shaped actor, 1.16x in both
+  runs, is the worst case). It is the option to take if the owner wants gate 1
+  (1.05x) to hold *and* no classifier in the correctness path.
 - Option 3 costs nothing at run time and carries no migration risk. It is the
-  right choice if gate 1 stays at 1.05x. The bracket rules then remain the
-  largest source of conventions in codegen, with better checkers.
+  right choice if both of the above lose clearly. The bracket rules then remain
+  the largest source of conventions in codegen, with better checkers.
 
-Three measurements should come before acceptance:
+**The owner's proposed decision rule** (recorded as given, not applied here):
 
-1. A `ThreadingMode` histogram over the stdlib and bootstrap corpus, to
-   see how many real loops select `Hybrid` (the 15x–18x case Option 1
-   deletes).
-2. `bench_actor_state_home.escript` on the production hardware, because the
-   bracket cost differs by about 3x between this host and ADR 0137's Phase 0
-   host, and the cost sits in the operations Option 1 adds.
-3. The same workloads through a real, warmed `gen_server` callback, and actor
-   throughput at saturation. Every figure here is a 100,000-iteration loop in a
-   fresh process at one of two heap sizes, not a long-lived actor, so "straight
-   line" means a loop body, and the 2%–4% figure divides by a 1.9 µs call
-   that is not the bound for a busy actor.
+1. **Option 1** if a real actor pays at most 5% on self-send-heavy work **and**
+   `Hybrid` is rare.
+2. **The syntactic Option 2** if it measures near 1.0x.
+3. **Option 3** only if both lose clearly.
+
+Where the evidence stands against that rule: `Hybrid` is rare (condition met).
+The 5% condition is *not demonstrated*: Option 1 measured 1.01x and 0.93x on the
+self-send workload, but the noise floor is about ±10%. The syntactic Option 2
+measured 1.13x and 0.98x there, and 1.00x on gate 1. Neither loses clearly, so
+Option 3 is not indicated. Rule 1 applies if a lower-noise re-run keeps Option 1
+at or under 1.05x; if it does not, rule 2 applies.
+
+Remaining measurements before acceptance:
+
+1. `bench_actor_real.escript` and `bench_actor_state_home.escript` on the
+   production hardware with more rounds, because the bracket cost differs by
+   about 3x between hosts and the cost sits in the operations Option 1 adds.
+2. A loop-heavy actor method in the real gen_server (the `eventstore` workload's
+   three-iteration loop is too short to isolate loop cost).
+3. The real exdura and symphony classes (not the shaped models) through lowered
+   variants, once the hand-lowering handles ETS/closure-heavy methods.
 
 ### What the owner decides
 
-1. Is 1.4x on the gate-1 body with live writes (up to 2.0x when the writes are no-ops) acceptable (gate 1 of `actor-state-cell.md` §7,
-   currently 1.05x)? A method that writes three fields pays about +35 ns to
-   +70 ns, which is 2%–4% of a 1.9 µs `gen_server` call but a larger share of
-   the CPU time of a busy actor.
-2. Is 1.7x–1.8x on a self-send acceptable (+26 ns to +42 ns on a call of about
-   40 ns, GC-free)? Most of that is two field writes, not the
-   call: Option 1 passes and rebinds no `State` and brackets nothing. ADR
-   0137's gate 3 was about bracketing the call site.
-3. Is it acceptable to lose `Hybrid` (15x–18x on one loop shape) if the
-   histogram shows it is rare?
+1. Is about 1.0x (resolution ±10%) on a real actor call, with the isolated
+   primitives at +37 ns for the gate-1 body and 1.4x on that body in a bare
+   loop, acceptable? Gate 1 of `actor-state-cell.md` §7 (1.05x) is measured on a
+   body that real methods barely resemble (10 reads and 3 writes against 1.7 and
+   0.6).
+2. Is the self-send cost acceptable? Option 1: +26 ns to +42 ns on the
+   isolated 40 ns call, and 0.93x–1.01x of a real self-send-heavy call.
+   Syntactic Option 2: 2.5x on the isolated self-send, 0.98x–1.13x on the real one.
+3. Is it acceptable to lose `Hybrid`? It is selected by 4 of 5,764 loops, in one
+   regression fixture, and by none of ten package repos.
 4. Accept that an `ensure:` cleanup that observes actor state and acts on it
    outside the actor (a send, a log line) sees a raising callee's writes
    whatever the callee's shape, where today it sees them only for some shapes?
+5. Which rule applies: the one above, or a stricter threshold once the
+   lower-noise re-run is in?
 
 ## Prior Art
 
@@ -915,7 +1182,7 @@ This is Option 3.
 - (Option 1) Gate 1 (1.05x) and gate 3 (unchanged self-send call site) of
   ADR 0137 fail: writes cost ≈ 15 ns each, self-sends +26 ns to +42 ns, tight
   field loops move by a factor of up to 2 either way depending on GC.
-- (Option 1) `Hybrid` goes: 15x–18x on one loop shape, frequency unmeasured.
+- (Option 1) `Hybrid` goes: 15x–18x on one loop shape, 4 of 5,764 real loops, none in ten package repos.
 - (Option 1) New inline lowering beside closure cell mode; method answer convention, `super_send/5` and `module_abi` change; field-read operand order needs a sequencing rule.
 - (Option 1, 2) Not byte-identical to today's Core Erlang, so the `core-diff`
   harness cannot gate the change. The agreement corpora do.
