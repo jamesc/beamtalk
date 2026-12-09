@@ -282,6 +282,7 @@ impl CoreErlangGenerator {
                     .into(),
                 })
             }
+            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
     }
@@ -511,7 +512,10 @@ impl CoreErlangGenerator {
                 span,
                 ..
             } => self.generate_primitive(name, *is_quoted, *span),
-            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
+            Expression::Match { .. } => Err(CodeGenError::Internal(
+                "a match: is lowered by lower_expression, not generate_expression_inner"
+                    .to_string(),
+            )),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)
             }
