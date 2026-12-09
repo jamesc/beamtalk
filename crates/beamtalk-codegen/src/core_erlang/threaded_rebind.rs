@@ -31,7 +31,7 @@ use beamtalk_cerl_doc::{Document, docvec, leaf};
 /// the choice affects the minted-name sequence (`fresh_temp_var` /
 /// `fresh_var` counters) and so the generated `.core`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RebindNaming<'a> {
+pub(super) enum RebindNaming {
     /// Reuse the name the local is already bound to (falling back to the
     /// canonical spelling) and leave the scope untouched. The rebind
     /// *shadows* the old Core variable with a new `let` of the same name.
@@ -40,9 +40,6 @@ pub(super) enum RebindNaming<'a> {
     Canonical,
     /// A `fresh_var` name (counter-suffixed), bound in the current scope.
     FreshBound,
-    /// A `fresh_temp_var(base)` name (unbindable temp marker), bound in the
-    /// current scope.
-    FreshTemp(&'a str),
 }
 
 /// How one rebind `let` is laid out around [`CoreErlangGenerator::state_get_let_doc`].
@@ -66,7 +63,7 @@ impl RebindLayout {
 impl CoreErlangGenerator {
     /// Picks (and, for the binding policies, binds) the Core Erlang variable
     /// that `local` is rebound to under `naming`.
-    pub(super) fn rebind_local_name(&mut self, local: &str, naming: RebindNaming<'_>) -> String {
+    pub(super) fn rebind_local_name(&mut self, local: &str, naming: RebindNaming) -> String {
         match naming {
             RebindNaming::ReuseBound => self.resolve_local_core_var(local),
             RebindNaming::Canonical => {
@@ -75,11 +72,6 @@ impl CoreErlangGenerator {
                 core_var
             }
             RebindNaming::FreshBound => self.fresh_var(local),
-            RebindNaming::FreshTemp(base) => {
-                let core_var = self.fresh_temp_var(base);
-                self.bind_var(local, &core_var);
-                core_var
-            }
         }
     }
 
@@ -119,7 +111,7 @@ impl CoreErlangGenerator {
         locals: impl IntoIterator<Item = &'l String>,
         key_of: impl Fn(&Self, &str) -> String,
         state_var: &str,
-        naming: RebindNaming<'_>,
+        naming: RebindNaming,
         layout: RebindLayout,
     ) -> Vec<Document<'static>> {
         locals

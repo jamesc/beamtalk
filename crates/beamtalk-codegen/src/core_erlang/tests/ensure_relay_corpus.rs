@@ -8,7 +8,7 @@
 //! runs the cleanup, and the throw must resume with the cleanup's writes
 //! (`ensure_nlr_relay`). The corpus crosses every scope kind a `^` can be
 //! thrown from in a compiled class (an actor method, an actor closure, a
-//! merged Tier 2 fun, a value-type method, a class method) with the
+//! value-type method, a class method) with the
 //! positions an `ensure:` sits in (a statement, a conditional arm, a loop
 //! body, an `on:do:` protected block) and the `ensure:` shapes: both
 //! operands block literals (the cleanup inlined), and a receiver or cleanup
@@ -54,10 +54,7 @@
 //! answers the carried state
 //! ([`an_ensure_inside_an_away_super_send_relays_its_own_return`]).
 //!
-//! The merged Tier 2 fun is reachable only in an unvalidated compile (ADR
-//! 0133 rejects a stored block that assigns a captured local), like
-//! `tier2_merge.rs`; codegen here never runs the validator. The runtime
-//! answers are the `BUnit` cells of `stdlib/test/actor_closure_cell_test.bt`
+//! The runtime answers are the `BUnit` cells of `stdlib/test/actor_closure_cell_test.bt`
 //! (`ClosureCellEnsure`).
 
 use super::{assert_compiles_through_erlc, erlc_available, erlc_rejected_rows};
@@ -74,7 +71,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 enum Scope {
     ActorMethod,
     ActorClosure,
-    MergedTier2Fun,
     ValueTypeMethod,
     /// ADR 0146: a REPL input, whose `^` carries the workspace bindings.
     Repl,
@@ -83,7 +79,6 @@ enum Scope {
 const SCOPES: &[Scope] = &[
     Scope::ActorMethod,
     Scope::ActorClosure,
-    Scope::MergedTier2Fun,
     Scope::ValueTypeMethod,
     Scope::Repl,
 ];
@@ -101,10 +96,6 @@ impl Scope {
             ),
             Self::ActorClosure => (
                 "Actor subclass: Bt4312RelayClosure\n  state: n = 0\n  bump => self.n := self.n + 1\n",
-                "n",
-            ),
-            Self::MergedTier2Fun => (
-                "Actor subclass: Bt4312RelayMerged\n  state: n = 0\n  bump => self.n := self.n + 1\n",
                 "n",
             ),
             // A value type's `bump` answers a new value; it cannot rebind the
@@ -140,12 +131,6 @@ impl Scope {
             Self::ActorClosure => {
                 format!("  {name} =>\n    b := [{stmt}. 0]\n    b value\n    0\n")
             }
-            // BT-4122: a stored block that writes a captured local and a
-            // field lowers as a merged Tier 2 fun; its `^` carries the cell
-            // with the captured locals flushed over it.
-            Self::MergedTier2Fun => format!(
-                "  {name} =>\n    count := 0\n    b := [count := count + 1. self.n := self.n + 1. {stmt}. count]\n    b value\n    0\n"
-            ),
         }
     }
 }
@@ -294,7 +279,7 @@ const SHAPES: &[Shape] = &[
 /// carries, as far as the `ensure:` site can tell, so the catch needs a
 /// relay. A block literal that writes nothing never does. A closure the site
 /// cannot see into may write the actor-state cell: the state of an actor
-/// closure or merged Tier 2 fun, and the cell an actor method's `^` stored
+/// closure, and the cell an actor method's `^` stored
 /// its `State` to before it threw. A value type's `Self` is written only by
 /// an inlined cleanup (a closure cannot rebind it, and one that assigns a
 /// field is rejected), and a class method's throw carries nothing (a class
@@ -326,7 +311,7 @@ fn rejected_value_type_closure(cell: &Cell, why: &str) -> bool {
 /// ADR 0146 R1, the oracle: whether a foreign `^` crossing the cell's
 /// `ensure:` must find the cleanup's writes stored to the actor-state cell.
 /// That is where the cell is live and the cleanup is inlined and writes: an
-/// actor method's threaded body. Not an actor closure or merged Tier 2 fun,
+/// actor method's threaded body. Not an actor closure,
 /// whose state already is the cell; not a value type or class method, which
 /// have no actor state (a class method runs in its caller, ADR 0142). Who
 /// throws plays no part: an `ensure:` of an actor method's threaded body
@@ -561,7 +546,7 @@ fn ensure_relay_corpus_compiles_and_relays() {
         .count();
     assert_eq!(
         indirect,
-        3 * THROWERS.len() * POSITIONS.len() * indirect_shapes,
+        2 * THROWERS.len() * POSITIONS.len() * indirect_shapes,
         "an indirect-write actor cell does not compile"
     );
     assert!(
@@ -622,7 +607,7 @@ fn ensure_relay_corpus_fails_without_the_relay() {
 
 /// Proof 3 (finding A): with a cell-carried throw resumed with the state a
 /// `^` at the `ensure:` site would carry, every cell of a scope whose state
-/// lives in the cell (an actor closure, a merged Tier 2 fun) and that needs a
+/// lives in the cell (an actor closure) and that needs a
 /// relay fails `RebuildsCarriedStateAtSite`, and no value-type or class
 /// cell fails. An actor method's `ensure:` sits in a closure, whose state is
 /// the cell, in some positions (an arm or a loop body that holds a `^`), so
@@ -640,7 +625,7 @@ fn ensure_relay_corpus_fails_when_the_relay_rebuilds_at_the_site() {
         let needed = cell.relay_needed();
         let agrees = match cell.scope {
             _ if cell.thrower == Thrower::OtherMethod => report.is_none(),
-            Scope::ActorClosure | Scope::MergedTier2Fun => rebuilt == needed,
+            Scope::ActorClosure => rebuilt == needed,
             Scope::ActorMethod => rebuilt || report.is_none(),
             Scope::ValueTypeMethod | Scope::Repl => report.is_none(),
         };
@@ -652,7 +637,7 @@ fn ensure_relay_corpus_fails_when_the_relay_rebuilds_at_the_site() {
         }
     }
     assert!(
-        fired >= 40,
+        fired >= 26,
         "too few cells relay a cell-carried throw: {fired}"
     );
     assert!(

@@ -6,44 +6,34 @@
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! This module handles code generation for Beamtalk blocks (closures):
-//! - Tier 1 (plain fun) and Tier 2 (stateful `StateAcc`-threading) block
-//!   compilation, and the Erlang-interop wrapper that strips the Tier 2
-//!   protocol for a block crossing into plain Erlang code
-//!
-//! # Where Tier 2 is still reached (BT-5914)
-//!
-//! A Tier 2 `fun` is emitted only for a block that writes a captured local and
-//! reaches [`CoreErlangGenerator::generate_block`] instead of being lowered in
-//! place by the construct that holds it. ADR 0133 makes that a compile error
-//! for every stored or escaping block, so what is left is the blocks a
-//! construct lowers as a `fun` itself. Probed with `reach::hit` markers on the
-//! two Tier 2 builders and on prescan promotion, over the stdlib build,
-//! `BUnit`, examples and REPL protocol corpora:
-//!
-//! - **Reached, validated source:** the arms of a `match:` that assign a
-//!   captured local, inside a loop of an actor method
-//!   (`tests/open_reach.rs`, `the_tier2_stateful_fun_is_reached_by_a_writing_match_arm_in_a_loop`):
-//!   the legacy `generate_block_stateful_fun`.
-//! - **Not reached by any corpus, and rejected by the validator:** the prescan
-//!   promotion of `v := [writing block]` (`prescan_tier2_local_vars`), whose
-//!   shape is `Escape::Stored`
-//!   (`stdlib/test/fixtures/adr0132stored_value_*.bt.rejected`), and the
-//!   merged `fun` (`generate_block_merged_fun`).
-//! - **Reached only by codegen unit tests** that call `generate_module`
-//!   without semantic analysis.
-//!
-//! Do not delete Tier 2 before the first shape lowers in place.
+//! - Block (plain fun) compilation, and the Erlang-interop wrapper for a block
+//!   crossing into plain Erlang code
 //! - Block-body statement sequencing (classification and per-statement
 //!   dispatch: destructure, field/local assignment, threaded control flow)
-//! - The captured-mutation / unsafe-self-send analysis shared by both
+//! - The captured-mutation / unsafe-self-send analysis
 //!
 //! Note: pattern matching (`match:`) and destructuring extraction live in
 //! [`super::patterns`]; other expression code generation stays in
 //! [`super::expressions`].
+//!
+//! # A block that writes a captured local is never a closure that runs
+//!
+//! The construct that runs such a block lowers it in place (a loop, a
+//! conditional, `value`, `on:do:` ...). ADR 0133 makes every other position a
+//! compile error: a stored, returned or passed block may read a captured local
+//! but not assign it. The stateful (`StateAcc`-threading) closure that once
+//! served those positions is gone (BT-5914, BT-5919).
+//!
+//! What still reaches [`CoreErlangGenerator::generate_block`] with a write is a
+//! block literal that is only *answered*, never run: the arm of a `match:`
+//! (`#a -> [t := t + 1]` answers the block, it does not run it), a conditional's
+//! arm, a loop body or a handler whose value is dropped.
+//! `generate_unrun_writing_block` lowers it in place, as a closed `fun` of the
+//! block's arity that raises `stateful_block_dispatch` if it is ever applied.
+//! `tests/tier2_dead_corpus.rs` compiles a generated corpus (host kind x position
+//! x holder x what the block writes) through the full pipeline to show that
+//! every validated source takes one of those two routes.
 
-use super::control_flow::ArmFrame;
-use super::threaded_ir::{self, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar};
-use super::threaded_rebind::RebindNaming;
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
@@ -51,18 +41,6 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
-use beamtalk_core::source_analysis::Span;
-
-/// A merged Tier 2 `fun` being lowered (BT-4122): the locals its body
-/// threads through its `StateAcc` parameter/return. Its fields go
-/// straight to the cell. (A Tier 2 call inside the fun cannot happen:
-/// a use inside a nested block is never a safe use, so no Tier 2 local
-/// is promotable there.)
-#[derive(Clone)]
-pub(in crate::core_erlang) struct Tier2MergedFun {
-    /// Captured locals the fun threads (its `captured_vars`).
-    pub(in crate::core_erlang) captured: Vec<String>,
-}
 
 /// Classification of how a block body expression should be handled.
 /// Produced by [`CoreErlangGenerator::classify_block_expr`] and consumed
@@ -108,27 +86,13 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// This is the Tier 2 promotion check: non-empty → stateful block, empty → pure block.
-    /// Centralised here so both `generate_block` and `generate_erlang_interop_block`
-    /// use identical logic and cannot drift independently.
+    /// The captured locals `block` writes (empty for a block that only reads
+    /// its captures). Centralised here so `generate_block`,
+    /// `generate_erlang_interop_block` and the inline-block sites use identical
+    /// logic and cannot drift independently.
     pub(super) fn captured_mutations_for_block(block: &Block) -> Vec<String> {
         use crate::core_erlang::block_analysis::analyze_block;
         Self::captured_mutations_from_analysis(&analyze_block(block))
-    }
-
-    /// Whether a Tier 2 `fun` for a block with this analysis takes the
-    /// merged shape (BT-4122): a cell-mode body for fields, `StateAcc` for
-    /// locals only. Actor instance methods only — anywhere else (and under
-    /// the legacy fault) Tier 2 keeps threading everything through
-    /// `StateAcc`, which is self-consistent there.
-    pub(super) fn tier2_merged_for_analysis(
-        &self,
-        analysis: &super::block_analysis::BlockMutationAnalysis,
-    ) -> bool {
-        if fault!(LegacyTier2) {
-            return false;
-        }
-        self.synced_calls_scope() && analysis.may_write_actor_state()
     }
 
     /// Same check as [`Self::captured_mutations_for_block`], but from an already-computed
@@ -178,13 +142,11 @@ impl CoreErlangGenerator {
 
     /// Generates code for a block (closure).
     ///
-    /// Automatically selects Tier 1 (plain) or Tier 2 (stateful) codegen
-    /// based on `BlockMutationAnalysis`:
-    ///
-    /// - **Tier 2 (stateful):** blocks with captured variable mutations emit
-    ///   `fun(Params..., StateAcc) -> {Result, NewStateAcc}`
-    /// - **Plain fun:** pure blocks (no captured mutations) emit
-    ///   `fun(Params...) -> Result` — zero overhead for stateless blocks
+    /// - **Plain fun:** a block with no captured local mutations emits
+    ///   `fun(Params...) -> Result`.
+    /// - **Unrun closure:** a block that writes a captured local is never run
+    ///   as a closure (ADR 0133), only answered; it emits a `fun` of its arity
+    ///   that raises `stateful_block_dispatch` (`generate_unrun_writing_block`).
     ///
     /// Captured mutations = variables written inside the block that were also
     /// read from the outer scope (i.e. `local_writes ∩ captured_reads`).
@@ -194,7 +156,7 @@ impl CoreErlangGenerator {
         self.with_actor_closure(block.span, |this| this.generate_block_fun(block))
     }
 
-    /// The `fun` of [`Self::generate_block`], selecting Tier 1 or Tier 2.
+    /// The `fun` of [`Self::generate_block`], a plain `fun` or the unrun closure of a writing block.
     fn generate_block_fun(&mut self, block: &Block) -> Result<Document<'static>> {
         use crate::core_erlang::block_analysis::analyze_block;
         let analysis = analyze_block(block);
@@ -203,18 +165,17 @@ impl CoreErlangGenerator {
 
         let captured_mutations = Self::captured_mutations_from_analysis(&analysis);
 
-        // Blocks with captured local mutations use Tier 2 stateful calling convention.
+        // A block that writes a captured local is lowered in place by the construct
+        // that runs it (a loop, conditional, `value`, `on:do:` ...), never as a
+        // closure value: semantic analysis rejects every position that would run
+        // one (ADR 0133, `Escape::*`). What is left reaching here is a block
+        // literal that is only *answered*: the arm of a `match:` or conditional,
+        // the body of a loop, a handler's value (BT-5919).
         if !captured_mutations.is_empty() {
-            // BT-4122: a may-write block lowers merged (cell mode for
-            // fields); the actor closure is already pushed by
-            // `generate_block`, so the merged builder reuses it.
-            if self.tier2_merged_for_analysis(&analysis) {
-                return self.generate_block_merged_fun(block, &captured_mutations);
-            }
-            return self.generate_block_stateful_fun(block, &captured_mutations);
+            return Ok(self.generate_unrun_writing_block(block));
         }
 
-        // Pure block: plain fun (no mutations to thread via Tier 2)
+        // Pure block: plain fun (no captured mutations)
         //
         // `with_closed_fun_scope` saves and restores `state_version` (BT-3737
         // made this the one shared discipline for every closed `fun`). A pure
@@ -259,6 +220,43 @@ impl CoreErlangGenerator {
         Ok(docvec![header, body])
     }
 
+    /// A block literal that writes a captured local and is only answered as a
+    /// value, never run (BT-5919): `1 match: [1 -> [count := count + 1]; _ -> 0]`
+    /// answers the block without running it, so its write never happens, and the
+    /// validator accepts the shape wherever the answered value is dropped
+    /// (a statement, a loop body, a handler's value).
+    ///
+    /// Lowered in place, with no threading of the local: a closed `fun` of the
+    /// block's own arity that raises `stateful_block_dispatch` when applied. A
+    /// write has nowhere to go from a closure (ADR 0133), so applying one
+    /// raises the structured error that a stateful block reached by a
+    /// structural fallback raises, instead of dropping the write.
+    fn generate_unrun_writing_block(&mut self, block: &Block) -> Document<'static> {
+        crate::core_erlang::reach::hit("unrun_writing_block");
+        let selector = match block.parameters.len() {
+            0 => "value".to_string(),
+            n => "value:".repeat(n),
+        };
+        let (header, body) = self.with_closed_fun_scope(|this| {
+            let mut param_parts: Vec<Document<'static>> = Vec::new();
+            for (i, param) in block.parameters.iter().enumerate() {
+                if i > 0 {
+                    param_parts.push(Document::Str(", "));
+                }
+                let var_name = this.fresh_var(&param.name);
+                param_parts.push(leaf::var(var_name));
+            }
+            let header = docvec!["fun (", Document::Vec(param_parts), ") -> "];
+            let body = this.generate_stateful_block_dispatch_error(
+                &selector,
+                "Block",
+                super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT,
+            );
+            (header, body)
+        });
+        docvec![header, body]
+    }
+
     /// The rejection [`Self::generate_block`] applies to a block that writes a
     /// field it cannot write as a closure value, as an `Err` and with no side
     /// effects, so a caller that may compile the block as a closure can ask
@@ -271,24 +269,18 @@ impl CoreErlangGenerator {
     ) -> Result<()> {
         // `self.field :=` inside a block that reaches this generic
         // fallback can't correctly thread state — see `validate_stored_closure`
-        // for why. Lifting this once stored/opaque blocks get proper Tier 2
-        // support is tracked separately. Checked (by `generate_block_fun`) *before* the
-        // captured-local-mutation promotion below: a block with both a field
-        // write and a captured-local mutation (e.g. `[:x | outerCount :=
-        // outerCount + x. self.total := self.total + outerCount]`) would
-        // otherwise be routed to Tier 2 for the local mutation alone, which
-        // fixes nothing — `generate_block_value_call` and friends still call
-        // the resulting 2-arity stateful fun with only its declared params
-        // (no `StateAcc` argument), producing a `badarity` crash at runtime
-        // instead of the erlc-time failure this check exists to catch.
+        // for why. Checked (by `generate_block_fun`) *before* the
+        // captured-local-mutation lowering: a block with both a field write and
+        // a captured-local mutation (e.g. `[:x | outerCount := outerCount + x.
+        // self.total := self.total + outerCount]`) must report the field write,
+        // which has no lowering as a closure.
         // Location is a lazy thunk: format!/span_to_line only run on the
         // (rare) error path, not on every block that reaches this line.
         //
         // Guarded on field_writes specifically (not a bare call to
         // validate_stored_closure) so a block with *only* captured-local
-        // mutations — the legitimate Tier 2 case handled below — doesn't
-        // spuriously trip validate_stored_closure's separate local-mutation
-        // branch, which only applies to blocks that never reach Tier 2 at all.
+        // mutations, which lowers as the unrun closure, doesn't spuriously trip
+        // validate_stored_closure's separate local-mutation branch.
         //
         // Not in a class method, where `self.x :=` is a compile error (a class
         // has no slots, ADR 0153), so there is no field write to thread.
@@ -308,343 +300,11 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    /// Generates a Tier 2 stateful block (ADR 0041 Phase 0).
-    ///
-    /// Emits a block with the stateful calling convention:
-    /// `fun(Param1, ..., ParamN, StateAcc) -> {Result, NewStateAcc}`
-    ///
-    /// Captured-mutated variables are unpacked from `StateAcc` at the start,
-    /// assignments thread through `StateAcc` via `maps:put`, and the final
-    /// expression is wrapped in a `{Result, StateAccN}` tuple.
-    ///
-    /// # Generated Code
-    ///
-    /// ```erlang
-    /// fun (X, StateAcc) ->
-    ///     let Count = call 'maps':'get'('__local__count', StateAcc) in
-    ///     let _Sum = call 'erlang':'+'(Count, X) in
-    ///     let StateAcc1 = call 'maps':'put'('__local__count', _Sum, StateAcc) in
-    ///     {_Sum, StateAcc1}
-    /// end
-    /// ```
-    ///
-    /// ADR 0111 close-out: this arm's mutation sequence is built
-    /// as real [`ThreadedStmt`]s (the same C1/C2-style shapes
-    /// `conditionals.rs`'s ADR 0111 Addendum 5 pinned, via
-    /// `lower_field_assignment_bind`/`lower_local_var_assignment_bind`),
-    /// wrapped in one [`threaded_ir::ThreadedStmt::Threaded`] node (this
-    /// single-arm `with_branch_context`'s own [`threaded_ir::FrameId`]),
-    /// [`threaded_ir::verify`]d and [`threaded_ir::render`]ed via
-    /// `conditionals.rs`'s `render_branch_arm`. `UnboundVersion`
-    /// is a live check against this arm's real IR (see the scalar-synthesis
-    /// `check_branch_frame_linearity` scaffolding's own doc comment for why
-    /// it could not check this before).
-    pub(super) fn generate_block_stateful(
-        &mut self,
-        block: &Block,
-        captured_vars: &[String],
-    ) -> Result<Document<'static>> {
-        // BT-4122 (ADR 0137 Tier 2 merge): a Tier 2 `fun` that may write the
-        // actor's fields lowers merged — a cell-mode body for fields with
-        // the captured locals unpacked from `StateAcc` on entry and flushed
-        // back on exit — instead of threading fields through `StateAcc`.
-        // Anywhere else a Tier 2 `fun` takes the caller's `State` as its
-        // `StateAcc` argument and answers it back (`{Result, NewStateAcc}`),
-        // the convention of a compiled method, threading fields and locals
-        // through that map like one.
-        let analysis = super::block_analysis::analyze_block(block);
-        if self.tier2_merged_for_analysis(&analysis) {
-            return self.with_actor_closure(block.span, |this| {
-                this.generate_block_merged_fun(block, captured_vars)
-            });
-        }
-        self.generate_block_stateful_fun(block, captured_vars)
-    }
-
-    /// One `let` unpacking a captured local from the Tier 2 `StateAcc`
-    /// parameter (falling back to the creation-site value), binding its
-    /// Core var. Shared by the legacy and merged Tier 2 funs (BT-4122).
-    fn tier2_entry_unpack_doc(&mut self, var_name: &str) -> Document<'static> {
-        let key = Self::local_state_key(var_name);
-        // Look up the outer binding BEFORE rebinding so the fallback refers to the
-        // value at block-definition time (not the newly introduced inner binding).
-        // If no outer binding exists (e.g. REPL mode where vars come from state dict),
-        // fall back to maps:get/2 (original behavior) to avoid referencing unbound vars.
-        let outer_binding = self.lookup_var(var_name).cloned();
-        let core_var = self.rebind_local_name(var_name, RebindNaming::Canonical);
-        docvec![
-            Self::state_get_let_doc(core_var, key, "StateAcc", outer_binding),
-            " in "
-        ]
-    }
-
-    /// [`Self::generate_block_stateful`] without the capture binding.
-    fn generate_block_stateful_fun(
-        &mut self,
-        block: &Block,
-        captured_vars: &[String],
-    ) -> Result<Document<'static>> {
-        crate::core_erlang::reach::hit("tier2_stateful_fun");
-        // BT-4122: mark the body so field access lowerings can report the
-        // `FieldReadFromStateAcc` fun-body arm. Save/restore: Tier 2 nests.
-        let saved = std::mem::replace(&mut self.in_tier2_stateful_body, true);
-        let out = self.generate_block_stateful_fun_inner(block, captured_vars);
-        self.in_tier2_stateful_body = saved;
-        out
-    }
-
-    /// [`Self::generate_block_stateful_fun`] without the body mark.
-    fn generate_block_stateful_fun_inner(
-        &mut self,
-        block: &Block,
-        captured_vars: &[String],
-    ) -> Result<Document<'static>> {
-        self.push_scope();
-        // Track block nesting so self-cast sends route through the mailbox
-        self.block_depth += 1;
-        // A Tier 2 body is its own bracket scope: a window open around the call
-        // this block is an operand of does not cover the body's own sends, so they
-        // are checked against the body's brackets (ADR 0137).
-        let outer_window_depth = std::mem::replace(&mut self.synced.window_depth, 0);
-
-        // Bind block parameters
-        let mut param_parts: Vec<Document<'static>> = Vec::new();
-        for (i, param) in block.parameters.iter().enumerate() {
-            if i > 0 {
-                param_parts.push(Document::Str(", "));
-            }
-            let var_name = self.fresh_var(&param.name);
-            param_parts.push(leaf::var(var_name));
-        }
-
-        // Add StateAcc parameter
-        if !block.parameters.is_empty() {
-            param_parts.push(Document::Str(", "));
-        }
-        param_parts.push(Document::Str("StateAcc"));
-
-        let header = docvec!["fun (", Document::Vec(param_parts), ") -> "];
-
-        // Set up loop body context for StateAcc-based threading
-        let result = self.with_branch_context(|this| {
-            let frame = this.current_branch_frame();
-            let mut stmts: Vec<ThreadedStmt> = Vec::new();
-
-            // Unpack captured-mutated vars from StateAcc.
-            // Use maps:get/3 with the current outer value as fallback so the block
-            // remains callable even when StateAcc was not pre-seeded with the local state keys
-            // (e.g. when called through the runtime arity normalization wrapper).
-            for var_name in captured_vars {
-                let unpack_doc = this.tier2_entry_unpack_doc(var_name);
-                stmts.push(ThreadedStmt::Statement(unpack_doc, block.span));
-            }
-
-            // BT-3939: the body is an arm frame (ADR 0131 §2, `BranchArm`)
-            // that carries every local its `StateAcc` scratch map holds: the
-            // captured-mutated ones unpacked above and the block's own
-            // top-level assignments. A loop or fold statement of the body is
-            // then a local-threading producer whose `LocalRebind`s this frame
-            // lowers (a `Put` into the map for a carried local), spliced into
-            // the body's statement list — not scoped inside an opaque
-            // `let _ = ( ... )` that drops the post-loop local and state.
-            let body = super::util::collect_body_exprs(&block.body);
-            let arm = ArmFrame {
-                threads: Self::tier2_body_threads(captured_vars, &body),
-            };
-            let rebind = threaded_ir::RebindFrame {
-                frame,
-                kind: threaded_ir::RebindFrameKind::BranchArm,
-                threads: arm.threads.clone(),
-            };
-            this.with_rebind_frame(rebind, |this| {
-                // Test-only fault (`Tier2OpaqueProducers`): the producer sites
-                // BT-3939 registers, withheld.
-                if fault!(Tier2OpaqueProducers) {
-                    return this.generate_block_stateful_body(block, frame, &mut stmts);
-                }
-                // Generate body expressions with state threading
-                if this.is_repl_mode() {
-                    return this.generate_block_stateful_body(block, frame, &mut stmts);
-                }
-                this.with_body_producer_sites(&body, false, true, |this| {
-                    this.generate_block_stateful_body(block, frame, &mut stmts)
-                })
-            })?;
-            let branch_final = this.state_version();
-            Ok::<_, crate::core_erlang::CodeGenError>(this.render_branch_arm(
-                stmts,
-                frame,
-                branch_final,
-                block.span,
-                Some(&arm),
-            ))
-        });
-        // Ensure block_depth and scope are restored even on error.
-        self.synced.window_depth = outer_window_depth;
-        self.block_depth -= 1;
-        self.pop_scope();
-        // Stateful blocks are also closed `fun (...) -> {Result, NewStateAcc}`
-        // expressions and must not propagate an open scope from their body to
-        // the outer context.
-        self.loop_mode.direct_params_do_open_chain = false;
-
-        let (body_doc, _branch_final) = result?;
-
-        Ok(docvec![header, body_doc])
-    }
-
-    /// Builds a merged Tier 2 `fun` (BT-4122, ADR 0137 Tier 2 merge): the
-    /// same `(params, StateAcc) -> {Result, StateAcc}` protocol as the
-    /// legacy one, but the body lowers Tier-1-style — fields through the
-    /// cell — with the captured locals unpacked from `StateAcc` on entry
-    /// and flushed back on exit. The actor closure must already be pushed
-    /// (by `generate_block`, or by `generate_block_stateful` for the
-    /// prescan path) — see [`Tier2MergedFun`].
-    fn generate_block_merged_fun(
-        &mut self,
-        block: &Block,
-        captured_vars: &[String],
-    ) -> Result<Document<'static>> {
-        crate::core_erlang::reach::hit("tier2_merged_fun");
-        self.with_closed_fun_scope(|this| {
-            // Track block nesting so self-cast sends route through the mailbox
-            this.block_depth += 1;
-            // Tier 2 marks (save/restore: Tier 2 nests — no `?`
-            // between, so the error path restores too, like the legacy
-            // builder below).
-            let saved_body = std::mem::replace(&mut this.in_tier2_stateful_body, true);
-            let saved_merged = this.tier2_merged_fun.replace(Tier2MergedFun {
-                captured: captured_vars.to_vec(),
-            });
-            let result = this.generate_block_merged_fun_inner(block, captured_vars);
-            this.tier2_merged_fun = saved_merged;
-            this.in_tier2_stateful_body = saved_body;
-            this.block_depth -= 1;
-            result
-        })
-    }
-
-    /// [`Self::generate_block_merged_fun`] without the scope and marks.
-    fn generate_block_merged_fun_inner(
-        &mut self,
-        block: &Block,
-        captured_vars: &[String],
-    ) -> Result<Document<'static>> {
-        // Parameters (mirrors Tier 1), plus the `StateAcc` accumulator map.
-        let mut param_parts: Vec<Document<'static>> = Vec::new();
-        for (i, param) in block.parameters.iter().enumerate() {
-            if i > 0 {
-                param_parts.push(Document::Str(", "));
-            }
-            let var_name = self.fresh_var(&param.name);
-            param_parts.push(leaf::var(var_name));
-        }
-        if !block.parameters.is_empty() {
-            param_parts.push(Document::Str(", "));
-        }
-        param_parts.push(Document::Str("StateAcc"));
-        let header = docvec!["fun (", Document::Vec(param_parts), ") -> "];
-
-        // Entry: unpack the captured locals from `StateAcc`.
-        let mut prefix: Vec<Document<'static>> = Vec::with_capacity(captured_vars.len());
-        for var_name in captured_vars {
-            prefix.push(self.tier2_entry_unpack_doc(var_name));
-        }
-
-        // Body, Tier-1-style: fields through the cell, locals as Core vars.
-        let body_doc = self.generate_block_body(block)?;
-
-        // Exit: the body wrote fields straight to the cell, so the
-        // threaded accumulator holds stale fields — take the live cell,
-        // flush the current Core-var values into it, store the merged map
-        // back (the operand bracket's `take()` reads it there), and answer
-        // it. Both callers — the statement unpacker (element 2) and the
-        // operand bracket (the cell) — see one complete state. (Mirrors the
-        // `^` flush in `mod.rs`, which throws past this exit.)
-        let take_var = self.fresh_temp_var("T2Cell");
-        let (flush_doc, final_acc) = self.tier2_flush_locals_doc(&take_var, captured_vars);
-        let result_var = self.fresh_temp_var("T2Res");
-        let fun_doc = docvec![
-            header,
-            Document::Vec(prefix),
-            "let ",
-            leaf::var(result_var.clone()),
-            " = ",
-            body_doc,
-            " in let ",
-            leaf::var(take_var.clone()),
-            " = ",
-            threaded_ir::cell_take_call(),
-            " in ",
-            flush_doc,
-            "let _ = ",
-            threaded_ir::cell_put_call(leaf::var(final_acc.clone())),
-            " in ",
-            "{",
-            leaf::var(result_var),
-            ", ",
-            leaf::var(final_acc),
-            "}",
-        ];
-
-        // No capture binding here (mirrors Tier 1): the body references
-        // the pushed closure's capture directly, and `with_actor_closure`
-        // binds `ASCapture` itself when nested.
-        Ok(fun_doc)
-    }
-
-    /// The `FieldReadFromStateAcc` fun-body read arm (BT-4122): a Tier 2
-    /// `fun` reads this field through its `StateAcc`. Merged bodies never
-    /// reach here (their pushed actor closure routes reads through the
-    /// cell first), so a hit is a legacy `fun`, which drops field writes
-    /// in positions that discard its return — loud, forcing the merged
-    /// shape.
-    pub(super) fn note_tier2_fun_body_field_read(&mut self, name: &str, span: Span) {
-        if self.in_tier2_stateful_body && self.synced_calls_scope() {
-            self.record_tier2_stateacc_gap(
-                format!("{name} (tier2 fun body reads field via StateAcc)"),
-                span,
-            );
-        }
-    }
-
-    /// Opaque `let`s putting `captured` locals' current Core-var values
-    /// into the map `base_var`, answering the lets and the final variable.
-    /// The merged Tier 2 `fun`'s exit flush (and its `^` flush) share this:
-    /// fresh temps throughout, so no `State` version is minted or consumed.
-    pub(super) fn tier2_flush_locals_doc(
-        &mut self,
-        base_var: &str,
-        captured: &[String],
-    ) -> (Document<'static>, String) {
-        let mut acc = base_var.to_string();
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        for var_name in captured {
-            // The entry unpack bound every captured local; nested scopes
-            // rebind by shadowing, so the innermost binding is the live value.
-            let core_var = self.resolve_local_core_var(var_name);
-            let next = self.fresh_temp_var("T2Acc");
-            parts.push(docvec![
-                "let ",
-                leaf::var(next.clone()),
-                " = call 'maps':'put'(",
-                leaf::atom(Self::local_state_key(var_name)),
-                ", ",
-                leaf::var(core_var),
-                ", ",
-                leaf::var(acc.clone()),
-                ") in ",
-            ]);
-            acc = next;
-        }
-        (Document::Vec(parts), acc)
-    }
-
     /// Generates a block literal handed to an Erlang call site (an FFI
     /// argument, or the callable of `lists:foreach/map/filter`).
     ///
-    /// Erlang calls the block as a plain fun and cannot carry the Tier 2
-    /// `StateAcc` protocol back, so only a Tier 1 block may cross. A block
+    /// Erlang calls the block as a plain fun and cannot thread a captured
+    /// local back, so only a block that writes none may cross. A block
     /// literal that writes a captured local is rejected at compile time by
     /// semantic analysis (ADR 0133 `Escape::Ffi`, BT-3917) and the list ops
     /// route a mutating block down their `_with_mutations` path first, so a
@@ -664,191 +324,6 @@ impl CoreErlangGenerator {
             )));
         }
         self.generate_block(block)
-    }
-
-    /// The locals a Tier 2 block body's `StateAcc` scratch map carries (the
-    /// `threads` of its `BranchArm` frame): the captured-mutated locals the
-    /// caller seeded, then the block's own top-level assignment targets, each
-    /// once, in first-appearance order.
-    fn tier2_body_threads(captured_vars: &[String], body: &[&Expression]) -> Vec<String> {
-        let mut threads: Vec<String> = Vec::new();
-        let assigned = body.iter().filter_map(|stmt| match stmt {
-            Expression::Assignment { target, .. } => match target.as_ref() {
-                Expression::Identifier(id) => Some(id.name.to_string()),
-                _ => None,
-            },
-            _ => None,
-        });
-        for name in captured_vars.iter().cloned().chain(assigned) {
-            if !threads.contains(&name) {
-                threads.push(name);
-            }
-        }
-        threads
-    }
-
-    /// Generates the body of a Tier 2 stateful block with state threading.
-    ///
-    /// ADR 0111 close-out (the last real production
-    /// caller of `check_branch_frame_linearity`'s scalar-synthesis
-    /// scaffolding): field-/local-var-assignment mutations lower
-    /// through `conditionals.rs`'s `lower_field_assignment_bind`/
-    /// `lower_local_var_assignment_bind` — real [`ThreadedStmt::Bind`]
-    /// nodes, not a hand-rolled `maps:put` `Document` fragment — appended
-    /// to `stmts` alongside every other (non-mutating) statement as an
-    /// opaque [`ThreadedStmt::Statement`]. The two shared helpers only
-    /// build the *mutation* itself; this function's own is-last/non-last
-    /// result wrapping (the `maps:get` re-read on `is_last`, the
-    /// `Refreshed` rebind on non-last local-var assignment) is unchanged —
-    /// neither shape appears in `conditionals.rs`'s own C1/C2 arm closer,
-    /// which uses the freshly-bound value var directly instead of
-    /// re-reading it back out of the state map — so it stays here,
-    /// modeled as its own `Statement`/[`ThreadedStmt::Return`], preserving
-    /// the exact pre-migration bytes.
-    #[allow(clippy::too_many_lines)]
-    fn generate_block_stateful_body(
-        &mut self,
-        block: &Block,
-        frame: threaded_ir::FrameId,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let filtered_body = super::util::collect_body_exprs(&block.body);
-        // BT-3939: the producer sites this body threads a local through,
-        // read off the AST just before the statement that holds them is
-        // lowered (a local bound by an earlier statement is live), and checked
-        // against the lowered IR once the body is built.
-        let mut producer_sites: Vec<(beamtalk_core::source_analysis::Span, Vec<String>)> =
-            Vec::new();
-
-        for (i, expr) in filtered_body.iter().enumerate() {
-            let is_last = i == filtered_body.len() - 1;
-            let span = expr.span();
-            // (Not in the REPL: its producers adopt the bindings map, which a
-            // stored block's `StateAcc` is not, and no source reaches a Tier 2
-            // body there: a block that writes a captured binding is an ADR 0133
-            // error.)
-            producer_sites.extend(self.frame_producer_sites(expr, false, true));
-
-            if self.is_field_assignment(expr) {
-                let _val_var = self.lower_field_assignment_bind(expr, frame, span, stmts)?;
-                if is_last {
-                    // Return the assigned value and updated state.
-                    // Extract the field name from the assignment target.
-                    let final_version = self.state_version();
-                    let state = self.current_state_var();
-                    if let Expression::Assignment { target, .. } = expr
-                        && let Expression::FieldAccess { field, .. } = target.as_ref()
-                    {
-                        stmts.push(ThreadedStmt::Return(
-                            ValueRef::Doc(docvec![
-                                "call 'maps':'get'(",
-                                leaf::atom(field.name.to_string()),
-                                ", ",
-                                leaf::var(state),
-                                ")",
-                            ]),
-                            VersionedVar::new(VersionPrefix::State, final_version, frame),
-                            span,
-                        ));
-                    }
-                }
-            } else if Self::is_local_var_assignment(expr) {
-                let _val_var = self.lower_local_var_assignment_bind(expr, frame, span, stmts)?;
-                if let Expression::Assignment { target, .. } = expr
-                    && let Expression::Identifier(id) = target.as_ref()
-                {
-                    let key = Self::local_state_key(&id.name);
-                    if is_last {
-                        // Last expression is an assignment — result is the assigned value.
-                        // Read it from the updated state map (the _Val was put there).
-                        let final_version = self.state_version();
-                        let state = self.current_state_var();
-                        stmts.push(ThreadedStmt::Return(
-                            ValueRef::Doc(docvec![
-                                "call 'maps':'get'(",
-                                leaf::atom(key),
-                                ", ",
-                                leaf::var(state),
-                                ")",
-                            ]),
-                            VersionedVar::new(VersionPrefix::State, final_version, frame),
-                            span,
-                        ));
-                    } else {
-                        // Non-last assignment: refresh scope binding so subsequent reads
-                        // of this variable see the updated value (not the initial unpack).
-                        let fresh =
-                            self.rebind_local_name(&id.name, RebindNaming::FreshTemp("Refreshed"));
-                        let state = self.current_state_var();
-                        stmts.push(ThreadedStmt::Statement(
-                            docvec![Self::state_get_let_doc(fresh, key, &state, None), " in "],
-                            span,
-                        ));
-                    }
-                }
-            } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-                // BT-3982: the right-hand side is sequenced (`thread_ahead`),
-                // so a producer there (an evaluated block that threads
-                // `State`) lands its carrier and `Bind` in this body instead
-                // of destructuring its raw `{Value, State}` tuple.
-                // BT-4439: each name is written to the block's slot, as the
-                // local-var assignment branch above writes `name := ...`.
-                let (rhs_var, _) =
-                    self.lower_destructure_bind(pattern, value, frame, span, stmts, &|_| {
-                        super::control_flow::LocalWrite::Slot
-                    })?;
-                if is_last {
-                    // BT-3889: the block answers the right-hand side.
-                    let final_version = self.state_version();
-                    stmts.push(ThreadedStmt::Return(
-                        ValueRef::Var(rhs_var),
-                        VersionedVar::new(VersionPrefix::State, final_version, frame),
-                        span,
-                    ));
-                }
-            } else {
-                // Non-assignment expression
-                // ADR 0118 phase 2a: thread every state-effecting
-                // sub-expression (`1 + (self bump)`) as real `Bind`s ahead
-                // of the compile, via `thread_ahead` — the Tier 2
-                // counterpart of `conditionals.rs`'s C12 catch-all.
-                let hoist_scope = self.thread_ahead(expr, stmts, frame)?;
-                // ADR 0118 phase 5b: `thread_ahead` already
-                // threads any prelude producer nested in `expr` (at any
-                // depth) as a real `Bind` in `stmts` above — the plain
-                // compile below reads the substituted value back via
-                // `precompiled_subexprs`, so no open scope reaches this
-                // point any more.
-                let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
-                self.finish_precompiled_scope(hoist_scope)?;
-                if is_last {
-                    // Wrap result in {Result, StateAcc} tuple
-                    let final_version = self.state_version();
-                    let result_var = self.fresh_temp_var("T2Res");
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec!["let ", leaf::var(result_var.clone()), " = ", doc, " in "],
-                        span,
-                    ));
-                    stmts.push(ThreadedStmt::Return(
-                        ValueRef::Var(result_var),
-                        VersionedVar::new(VersionPrefix::State, final_version, frame),
-                        span,
-                    ));
-                } else {
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![Document::Str("let _ = "), doc, Document::Str(" in ")],
-                        span,
-                    ));
-                }
-            }
-        }
-        let errors = threaded_ir::verify_producer_sites_threaded(stmts, &producer_sites);
-        self.report_threaded_ir_verify_errors(
-            &errors,
-            "a Tier 2 block body's local-threading producer must be lowered as a producer",
-            block.span,
-        );
-        Ok(())
     }
 
     /// Generates the body of a block with proper state threading.
@@ -1050,8 +525,8 @@ impl CoreErlangGenerator {
             return Ok(Document::Nil);
         };
 
-        // Stored blocks with mutations are supported via Tier 2.
-        // generate_block() handles stateful emission; no validation needed here.
+        // A stored block that writes a captured local is rejected by semantic
+        // analysis (ADR 0133 `Escape::Stored`); nothing to validate here.
 
         let var_name = &id.name;
         // Determine the Core Erlang variable name:

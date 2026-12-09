@@ -8,6 +8,12 @@
 //! input and assert the function ran, so the note cannot go stale unnoticed
 //! (a function no input reaches is dead and should be deleted). In a non-test
 //! build [`hit`] is an empty inline function.
+//!
+//! A hit proves a lowering is reached. A zero-hit run over a corpus does not
+//! prove it dead: it covers only the shapes that corpus holds (BT-5914's
+//! markers found a validated shape no repository corpus held). Only the
+//! validator's rejection of the shape, or a generated corpus over every host,
+//! position and holder (`tests/tier2_dead_corpus.rs`), shows one unreachable.
 
 /// Records that the lowering `name` ran on this thread (test builds only).
 #[cfg(test)]
