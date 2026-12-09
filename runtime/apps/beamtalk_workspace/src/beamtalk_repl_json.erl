@@ -443,9 +443,11 @@ which runs nothing. Output for a `printString` that returns in time is
 unchanged.
 
 The worker is a fresh process: a `printString` that reads the caller's process
-dictionary or `self()` sees the worker's. Values draw on the one result budget,
-so in a very large collection the values after the budget is spent render with
-the structural label (as actors do).
+dictionary or `self()` sees the worker's. Values draw on the one result budget.
+An answer that took only a few ms is credited back (`beamtalk_actor_print:credit/1`,
+capped per answer and per result), so a very large collection of fast value
+objects prints in full; ones that wedge or answer slowly spend the budget, and
+once it is spent the rest render with the structural label (as actors do).
 """.
 -spec value_object_label_with_fallback(map(), atom()) -> term().
 value_object_label_with_fallback(Value, ClassName) ->
@@ -526,20 +528,23 @@ contains_tagged_map(_) ->
     false.
 
 -doc """
-`print_string/1` of a composite term (a plain map, a tuple) run in a bounded
+`print_string/1` of a composite term (a plain map, a list, a tuple) in a bounded
 worker: its elements print through their own `printString` overrides, which may
-never return. `Arg` is the term, or a fun producing the text. On timeout, heap
-kill or error the answer is `Fallback`, a label that runs nothing.
+never return. The time allowed is the result's remaining budget (with the small
+floor) plus 1 ms per 4 KB of term, so a large but benign collection of value
+objects still prints in full while a looping element is cut off at about the
+budget. On timeout, heap kill or error the answer is `Fallback`, a label that
+runs nothing.
 """.
--spec bounded_print_string(term() | fun(() -> binary()), binary()) -> binary().
-bounded_print_string(Fun, Fallback) when is_function(Fun, 0) ->
-    Timeout = max(beamtalk_actor_print:timeout_ms(), ?VALUE_LABEL_FLOOR_MS),
-    case run_bounded(Fun, Timeout) of
+-spec bounded_print_string(term(), binary()) -> binary().
+bounded_print_string(Term, Fallback) ->
+    Timeout =
+        max(beamtalk_actor_print:timeout_ms(), ?VALUE_LABEL_FLOOR_MS) +
+            erlang:external_size(Term) div 4096,
+    case run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
         {ok, Text} when is_binary(Text) -> Text;
         _ -> Fallback
-    end;
-bounded_print_string(Term, Fallback) ->
-    bounded_print_string(fun() -> beamtalk_runtime_api:print_string(Term) end, Fallback).
+    end.
 
 -doc """
 The label a value object falls back to: its structural `ClassName(field: v)`

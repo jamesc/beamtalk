@@ -42,6 +42,10 @@ code running in the caller's own process, like any method it calls.
 -define(ACTOR_PRINT_TIMEOUT_MS, 250).
 -define(RENDER_BUDGET_MS, 250).
 -define(DEADLINE_KEY, '$beamtalk_actor_print_deadline').
+-define(CREDIT_KEY, '$beamtalk_actor_print_credit').
+%% BT-5906: credit() limits (see its doc).
+-define(CREDIT_MAX_CALL_MS, 25).
+-define(CREDIT_MAX_TOTAL_MS, 5000).
 
 -doc """
 Render a live actor per the module rule. Never raises.
@@ -69,7 +73,8 @@ with_budget(Fun) ->
             try
                 Fun()
             after
-                erlang:erase(?DEADLINE_KEY)
+                erlang:erase(?DEADLINE_KEY),
+                erlang:erase(?CREDIT_KEY)
             end;
         _ ->
             Fun()
@@ -96,18 +101,36 @@ reply_text(_) ->
 -doc """
 Give `Ms` milliseconds back to the render budget of the enclosing
 `with_budget/1` scope (no-op outside one). BT-5906: a value object whose
-`printString` answered is not a wedge, so the time it took must not eat the
-budget that bounds the ones that never answer; otherwise a large result of fast
-value objects would run out of budget part-way and show structural labels.
+`printString` answers quickly is not a wedge, so the time it took must not eat
+the budget that bounds the ones that never answer; otherwise a large result of
+fast value objects would run out of budget part-way and show structural labels.
+
+Bounded so it cannot lift the per-result bound: only an answer that took at
+most `?CREDIT_MAX_CALL_MS` is credited (a slow-but-finishing `printString`
+spends the budget like any other), and the credit in one scope is capped at
+`?CREDIT_MAX_TOTAL_MS`, a hard ceiling on how far the deadline can move.
 """.
 -spec credit(non_neg_integer()) -> ok.
-credit(Ms) when Ms > 0 ->
+credit(Ms) when Ms > 0, Ms =< ?CREDIT_MAX_CALL_MS ->
     case erlang:get(?DEADLINE_KEY) of
         undefined ->
             ok;
         Deadline ->
-            _ = erlang:put(?DEADLINE_KEY, Deadline + Ms),
-            ok
+            Used = erlang:get(?CREDIT_KEY),
+            Total =
+                case Used of
+                    undefined -> 0;
+                    _ -> Used
+                end,
+            Grant = min(Ms, ?CREDIT_MAX_TOTAL_MS - Total),
+            case Grant > 0 of
+                true ->
+                    _ = erlang:put(?DEADLINE_KEY, Deadline + Grant),
+                    _ = erlang:put(?CREDIT_KEY, Total + Grant),
+                    ok;
+                false ->
+                    ok
+            end
     end;
 credit(_) ->
     ok.
