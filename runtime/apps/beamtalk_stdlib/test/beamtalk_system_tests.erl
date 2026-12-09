@@ -157,6 +157,57 @@ hostname_non_empty_test() ->
     V = beamtalk_system:hostname(),
     ?assert(byte_size(element(2, V)) > 0).
 
+%% `inet:gethostname/0` is specced to always succeed, so the catch branch in
+%% `hostname/0` can only be reached by injecting a failure. Every other `inet`
+%% function passes through to the real module.
+hostname_failure_result_raises_runtime_error_test() ->
+    with_gethostname(fun() -> {error, einval} end, fun() ->
+        #{error := Error} = catch_bt_error(fun() -> beamtalk_system:hostname() end),
+        ?assertMatch(
+            #beamtalk_error{
+                kind = runtime_error,
+                class = 'System',
+                selector = hostname,
+                hint = {beamtalk_string, <<"Could not resolve hostname from OS">>}
+            },
+            Error
+        ),
+        %% `{ok, _} = {error, einval}` fails to match, so the reason is a badmatch.
+        ?assertMatch(
+            #{class := error, reason := {badmatch, {error, einval}}},
+            Error#beamtalk_error.details
+        )
+    end).
+
+hostname_failure_throw_raises_runtime_error_test() ->
+    with_gethostname(fun() -> throw(resolver_down) end, fun() ->
+        #{error := Error} = catch_bt_error(fun() -> beamtalk_system:hostname() end),
+        ?assertMatch(
+            #beamtalk_error{kind = runtime_error, class = 'System', selector = hostname},
+            Error
+        ),
+        ?assertMatch(
+            #{class := throw, reason := resolver_down},
+            Error#beamtalk_error.details
+        )
+    end).
+
+with_gethostname(Fun, Body) ->
+    ok = meck:new(inet, [unstick, passthrough, no_link]),
+    try
+        ok = meck:expect(inet, gethostname, Fun),
+        Body()
+    after
+        meck:unload(inet)
+    end.
+
+catch_bt_error(Fun) ->
+    try Fun() of
+        Other -> erlang:error({expected_bt_error, Other})
+    catch
+        error:#{error := #beamtalk_error{}} = Wrapped -> Wrapped
+    end.
+
 %%% ============================================================================
 %%% erlangVersion/0
 %%% ============================================================================
