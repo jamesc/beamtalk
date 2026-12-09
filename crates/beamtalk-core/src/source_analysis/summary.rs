@@ -317,6 +317,7 @@ mod tests {
             category,
             notes: Vec::new(),
             provision: None,
+            subject: None,
         }
     }
 

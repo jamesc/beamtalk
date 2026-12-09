@@ -27,291 +27,18 @@
 //! - DDD model: `docs/beamtalk-ddd-model.md` (Language Service Context)
 //! - LSP specification: Language Server Protocol publishDiagnostics notification
 
-use beamtalk_core::ast::Module;
+use beamtalk_core::compilation::diagnostics_policy::{
+    DiagnosticsTable, FinalizeOptions, PreChecks, finalize_diagnostics,
+};
 use beamtalk_core::semantic_analysis;
-use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory};
+use beamtalk_core::source_analysis::Diagnostic;
+#[cfg(test)]
+use beamtalk_core::source_analysis::DiagnosticCategory;
 
-/// Project-level context for the unified diagnostic pipeline.
-///
-/// Bundles all optional inputs that vary between the CLI compiler and the LSP.
-/// Both callers construct a `ProjectDiagnosticContext` and pass it to
-/// [`compute_project_diagnostics`], ensuring the same post-analysis passes
-/// run in both environments.
-///
-/// Fields that the LSP cannot supply (e.g. `dep_registry` in standalone mode)
-/// are `Option` / default and the pipeline skips the corresponding pass.
-#[derive(Debug, Default)]
-pub struct ProjectDiagnosticContext<'a> {
-    /// Compiler options (`stdlib_mode`, `warnings_as_errors`, etc.).
-    pub options: beamtalk_core::CompilerOptions,
-    /// Cross-file class metadata from other compilation units.
-    /// Injected into the class hierarchy before type checking so that
-    /// cross-file method resolution works.
-    pub cross_file_classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    /// Pre-loaded protocol definitions from other source files.
-    pub pre_loaded_protocols:
-        Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of provision-bearing protocols from other source files or
-    /// dependency packages (ADR 0127 §10a; BT-3591) — carries the actual
-    /// provided-method bodies `trait_expansion::expand_module` needs to
-    /// flatten a cross-file/cross-package `uses:`, unlike `pre_loaded_protocols`
-    /// above (name/signature metadata only). Empty for a caller with no
-    /// cross-file/cross-package carrying to offer.
-    pub pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
-    /// Source identity (file and declaring package) of the protocols in
-    /// `pre_loaded_protocol_defs` (ADR 0127 §3) — analysis resolves a
-    /// provision's free class names in the protocol's package. Empty keeps
-    /// resolution in the user's package.
-    pub pre_loaded_protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
-    /// Pre-loaded type alias definitions from other source files in the same
-    /// package (ADR 0108). Mirrors `pre_loaded_protocols` — seeded
-    /// into the `AliasRegistry` before the current module's own aliases are
-    /// registered, so a `type Name = ...` declared in a different file
-    /// resolves cross-file the same way a cross-file class reference already
-    /// does. Empty for callers that don't (yet) supply project-wide alias
-    /// metadata — the pipeline degrades to today's same-file-only resolution.
-    pub pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
-    /// Native type registry for FFI call inference (ADR 0075).
-    pub native_type_registry:
-        Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>>,
-    /// Optional dependency registry for cross-package collision detection.
-    pub dep_registry: Option<&'a beamtalk_core::semantic_analysis::DependencyRegistry>,
-    /// Whether to promote transitive dependency usage warnings to errors.
-    pub strict_deps: bool,
-    /// Per-category diagnostic severity overrides from `beamtalk.toml`'s
-    /// `[diagnostics]` section (ADR 0100 Rule 3). Empty when the
-    /// package has no manifest or no `[diagnostics]` section — absence
-    /// preserves today's Rule 1 completeness-ladder defaults. Applied here,
-    /// inside the shared pipeline, so the CLI (`beamtalk build`) and the LSP
-    /// can never disagree about the resulting severity — see
-    /// `beamtalk_core::compilation::diagnostics_policy::apply_diagnostics_table`.
-    pub diagnostics_overrides: beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
-    /// Whether the file being analysed lives under a project's `stubs/`
-    /// directory (ADR 0075) — `declare native:` is only
-    /// legal there. Callers derive this from the file path they're about to
-    /// analyse (e.g. `SimpleLanguageService::diagnostics`); defaulting to
-    /// `false` matches `AnalysisContext::is_stub_file`'s own default, so a
-    /// caller that never sets this still correctly rejects `declare native:`
-    /// outside `stubs/`.
-    pub is_stub_file: bool,
-    /// Basename (without extension) of the file being analysed, or `None`
-    /// when there is no real file backing the module (REPL sessions,
-    /// in-memory snippets). Used by
-    /// [`check_class_file_name_agreement`](beamtalk_core::semantic_analysis::module_validator::check_class_file_name_agreement)
-    /// to validate that the file name agrees with the class it
-    /// declares — a mismatch silently breaks self-dispatch codegen with no
-    /// other diagnostic. Callers derive this from the file path they're
-    /// about to analyse, mirroring `is_stub_file` above.
-    pub source_file_stem: Option<String>,
-}
-
-/// Unified post-analysis diagnostic pipeline.
-///
-/// Runs semantic analysis followed by all post-analysis passes (stdlib name
-/// shadowing, collision detection, transitive dep usage, unresolved-class
-/// hint enrichment) and finally applies `@expect` directives. Both the CLI
-/// compiler and the LSP diagnostic provider call this function so that
-/// diagnostics are consistent across environments.
-///
-/// # Arguments
-///
-/// * `module` - The parsed AST
-/// * `source` - The module's raw source text (needed to give the
-///   near-miss-divider check an accurate comment span — see
-///   `beamtalk_core::near_miss_divider::scan_source`'s doc)
-/// * `initial_diagnostics` - Pre-analysis diagnostics (parse + any earlier passes,
-///   e.g. `@primitive` validation from the CLI compiler); the function appends
-///   semantic and post-analysis diagnostics to this list.
-/// * `ctx` - Project-level context bundling all optional inputs
-///
-/// # Returns
-///
-/// A list of all diagnostics (errors and warnings) after `@expect` suppression.
-#[must_use]
-pub fn compute_project_diagnostics(
-    module: &Module,
-    source: &str,
-    initial_diagnostics: Vec<Diagnostic>,
-    ctx: &ProjectDiagnosticContext<'_>,
-) -> Vec<Diagnostic> {
-    compute_project_diagnostics_with_analysis(module, source, initial_diagnostics, ctx).0
-}
-
-/// [`compute_project_diagnostics`], additionally returning the
-/// [`AnalysisResult`](beamtalk_core::semantic_analysis::AnalysisResult) the pipeline's
-/// `analyse_full` call produced.
-///
-/// Callers that go on to run codegen for the same module (e.g. the CLI build
-/// pipeline) should use this variant and thread the returned `AnalysisResult`
-/// into `CodegenOptions::with_analysis`, instead of letting codegen re-derive
-/// the class hierarchy, semantic facts, and inferred method return types from
-/// scratch. Callers that only need diagnostics (e.g. the LSP) can keep using
-/// [`compute_project_diagnostics`].
-#[must_use]
-pub fn compute_project_diagnostics_with_analysis(
-    module: &Module,
-    source: &str,
-    initial_diagnostics: Vec<Diagnostic>,
-    ctx: &ProjectDiagnosticContext<'_>,
-) -> (Vec<Diagnostic>, semantic_analysis::AnalysisResult) {
-    let mut diagnostics = initial_diagnostics;
-
-    // Run semantic analysis with the richest available context.
-    // Thread `pre_loaded_aliases` through so a cross-file/package
-    // type alias resolves the same way a cross-file class reference already
-    // does — see `AnalysisContext::pre_loaded_aliases`'s doc.
-    let analysis_ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
-        .with_options(&ctx.options)
-        .with_pre_loaded_classes(ctx.cross_file_classes.clone())
-        .with_pre_loaded_protocols(ctx.pre_loaded_protocols.clone())
-        .with_pre_loaded_protocol_defs(ctx.pre_loaded_protocol_defs.clone())
-        .with_protocol_sources(ctx.pre_loaded_protocol_sources.clone())
-        .with_pre_loaded_aliases(ctx.pre_loaded_aliases.clone())
-        .with_native_type_registry(ctx.native_type_registry.clone())
-        .with_is_stub_file(ctx.is_stub_file);
-    let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, analysis_ctx);
-    // Diagnostics are consumed below (and by every downstream pass
-    // in this pipeline); take them out of `analysis_result` so the rest of
-    // `AnalysisResult` (hierarchy, semantic facts, inferred return types,
-    // alias registry) can be handed to codegen without cloning it.
-    diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
-
-    // Validate that the file name agrees with the class it
-    // declares — a mismatch silently breaks self-dispatch codegen (see
-    // `check_class_file_name_agreement`'s doc) with no other diagnostic.
-    diagnostics.extend(
-        beamtalk_core::semantic_analysis::module_validator::check_class_file_name_agreement(
-            module,
-            ctx.source_file_stem.as_deref(),
-        ),
-    );
-
-    // Enrich unresolved class warnings with dependency package hints.
-    if let Some(registry) = ctx.dep_registry {
-        for diag in &mut diagnostics {
-            if diag.category == Some(DiagnosticCategory::UnresolvedClass)
-                && let Some(class_name) = diag
-                    .message
-                    .strip_prefix("Unresolved class `")
-                    .and_then(|s| s.strip_suffix('`'))
-                && let Some(exports) = registry.lookup(class_name)
-                && let Some(export) = exports.first()
-            {
-                diag.hint = Some(
-                    format!(
-                        "Did you mean `{class_name}` from dependency '{}'? \
-                                     Ensure the dependency is declared in beamtalk.toml.",
-                        export.package
-                    )
-                    .into(),
-                );
-            }
-        }
-    }
-
-    // Warn when user code shadows a stdlib class name.
-    if !ctx.options.stdlib_mode {
-        let mut stdlib_shadow_diags = Vec::new();
-        beamtalk_core::semantic_analysis::check_stdlib_name_shadowing(
-            module,
-            &mut stdlib_shadow_diags,
-        );
-        diagnostics.extend(stdlib_shadow_diags);
-        // BT-5890: protocol names are reserved the same way.
-        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
-            module,
-            &mut diagnostics,
-        );
-    }
-
-    // ADR 0070 Phase 3: Cross-package class collision detection
-    // and transitive dependency usage warnings.
-    if let Some(registry) = ctx.dep_registry {
-        beamtalk_core::semantic_analysis::check_collision_at_use_sites(
-            module,
-            registry,
-            &mut diagnostics,
-        );
-        beamtalk_core::semantic_analysis::check_transitive_dep_usage(
-            module,
-            registry,
-            ctx.strict_deps,
-            &mut diagnostics,
-        );
-    }
-
-    // Apply @expect directives to suppress matching diagnostics.
-    // This pipeline never runs `beamtalk_lint::run_lint_passes`
-    // (that's `beamtalk lint`-only), so a lint-only `@expect` category (e.g.
-    // `dead_assignment`) must not be validated for staleness here — see
-    // `apply_expect_directives_excluding_lint_only`'s doc.
-    // Default-off lints (BT-4719) go before `@expect`, so an off lint can
-    // neither satisfy nor hide a stale `@expect` directive.
-    beamtalk_core::compilation::diagnostics_policy::drop_default_off_diagnostics(
-        &mut diagnostics,
-        &ctx.diagnostics_overrides,
-    );
-    beamtalk_core::compilation::diagnostics_policy::apply_expect_directives_with_ffi_check(
-        module,
-        &mut diagnostics,
-        true,
-        analysis_result.unresolved_ffi_checked,
-    );
-
-    // ADR 0100 Rule 3: apply the package's `[diagnostics]`
-    // table last, after `@expect` suppression and ahead of any
-    // `--warnings-as-errors`-style promotion pass a caller runs over this
-    // function's result. A no-op (empty table) when the package has no
-    // manifest or no `[diagnostics]` section. Living here — inside the one
-    // pipeline both the CLI compiler and the LSP call — is what makes
-    // `beamtalk build` and the LSP agree on severity for every diagnostic
-    // category by construction, closing the surface-parity gap.
-    diagnostics = beamtalk_core::compilation::diagnostics_policy::apply_diagnostics_table(
-        diagnostics,
-        &ctx.diagnostics_overrides,
-    );
-
-    // Near-miss `// === Name ===` section-divider comments (typoed
-    // `=` run lengths, too-short runs, or a `///` comment where the
-    // divider convention requires a plain `//` line) get no signal anywhere
-    // today — they silently fall back to an ordinary comment and the
-    // methods below are mis-categorized with no diagnostic. Unlike every
-    // lint pass in the standalone `beamtalk-lint` crate (`beamtalk
-    // lint`-only), this one check also runs here so it reaches the LSP's
-    // live diagnostics too — see `beamtalk_core::near_miss_divider::check_near_miss_dividers`'s
-    // doc (this check stays a `beamtalk-core` leaf module rather
-    // than moving to `beamtalk-lint` with the rest, precisely so this call
-    // doesn't need a new crate dependency) for why. Scans
-    // `source` directly (not `module`) so the diagnostic's span is the
-    // comment's own line, not the AST's (inaccurate, see that doc) token span.
-    //
-    // Deliberately appended *after* both `apply_expect_directives` and
-    // `apply_diagnostics_table` rather than
-    // mixed into `diagnostics` beforehand:
-    // - `apply_expect_directives` matches an `@expect` directive to a
-    //   diagnostic by `target_span.contains(diag.span)`, where `target_span`
-    //   is the annotated *declaration's* span — which never includes that
-    //   declaration's own *leading comments*. A near-miss-divider comment's
-    //   span (the comment's own line) can therefore never be contained in
-    //   any declaration's span, so no `@expect` (not even `@expect all`)
-    //   could ever have matched one — running it through that pass first
-    //   would be a no-op at best, so skipping it changes nothing observable.
-    // - `apply_diagnostics_table` promotes/demotes purely by
-    //   `DiagnosticCategory`, not by which pass produced a diagnostic. Two
-    //   pre-existing `semantic_analysis` checks (`check_effect_free_statements`,
-    //   the redundant-type-annotation check) also emit
-    //   `Severity::Lint` diagnostics tagged `DiagnosticCategory::Lint` and
-    //   *do* need the table applied to them (a project's `[diagnostics] lint
-    //   = "..."` must still control those) — so this can't be solved by
-    //   filtering on severity or category before the table runs; appending
-    //   after it is what keeps every other check's table behavior
-    //   unaffected while still guaranteeing *this* check's diagnostics can
-    //   never be promoted to a build-breaking severity by any project
-    //   config, by construction rather than by coincidence.
-    beamtalk_core::near_miss_divider::check_near_miss_dividers(source, &mut diagnostics);
-
-    (diagnostics, analysis_result)
-}
+pub use beamtalk_core::compilation::project_diagnostics::{
+    ProjectDiagnosticContext, compute_project_diagnostics,
+    compute_project_diagnostics_with_analysis,
+};
 
 // ADR 0117 Decision step 5: `compute_diagnostics`,
 // `compute_diagnostics_with_known_vars`, `apply_expect_directives`, and
@@ -333,113 +60,6 @@ pub use beamtalk_core::compilation::diagnostics_policy::{
     apply_expect_directives, apply_expect_directives_excluding_lint_only, compute_diagnostics,
     compute_diagnostics_with_known_vars,
 };
-
-/// Shared post-analysis pipeline for lint surfaces (`beamtalk lint` and the MCP lint tool).
-///
-/// Given an already-constructed `AnalysisContext` (callers build this differently — the CLI
-/// and MCP each pass a different set of pre-loaded protocols, aliases, and extensions), this
-/// function runs the shared steps that both surfaces need:
-///
-/// 1. `analyse_full` → keep categorised diagnostics plus every `Error` (an
-///    uncategorised structural error fails `build` and a REPL load, so a lint
-///    gate that dropped it would pass a file neither accepts — BT-4377) →
-///    extend `diags`, after `lint_passes(&class_hierarchy)`'s diagnostics
-/// 2. `check_class_file_name_agreement` → extend `diags`
-/// 3. `apply_expect_directives` → suppress matching `@expect` annotations
-/// 4. `check_near_miss_dividers` → append near-miss section-divider diagnostics
-/// 5. `apply_diagnostics_table` → apply the package's `[diagnostics]` severity
-///    overrides (ADR 0100 Rule 3) after `@expect` — the same helper, in the
-///    same order, as `build`, the LSP and the REPL (BT-4377). An empty table
-///    (no manifest) is a no-op.
-///
-/// Returns the `ClassHierarchy` from step 1 for callers that need it (e.g. MCP's type-coverage
-/// computation). Callers that don't need it can discard it.
-///
-/// `lint_passes` is the hook through which the caller runs the dedicated lint
-/// passes (`beamtalk_lint::run_lint_passes_with_hierarchy`) against step 1's
-/// cross-file hierarchy (BT-4183): the out-of-file classes `analyse_full`
-/// injected are visible to the lints at no extra hierarchy build, and the
-/// lint diagnostics still pass through `@expect` (step 3) and the
-/// `[diagnostics]` table (step 5). It is a hook rather than a direct call
-/// because `beamtalk-lint` is not a dependency of `beamtalk-language-service`
-/// (ADR 0117). The LSP and the REPL do not use this pipeline and never run
-/// the lint passes.
-pub fn run_post_analysis_lint_pipeline(
-    module: &beamtalk_core::ast::Module,
-    source: &str,
-    analysis_ctx: beamtalk_core::semantic_analysis::AnalysisContext,
-    file_stem: Option<&str>,
-    diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
-    diags: &mut Vec<beamtalk_core::source_analysis::Diagnostic>,
-    lint_passes: impl FnOnce(
-        &beamtalk_core::semantic_analysis::ClassHierarchy,
-    ) -> Vec<beamtalk_core::source_analysis::Diagnostic>,
-) -> beamtalk_core::semantic_analysis::ClassHierarchy {
-    run_post_analysis_lint_pipeline_with_types(
-        module,
-        source,
-        analysis_ctx,
-        file_stem,
-        diagnostics_overrides,
-        diags,
-        lint_passes,
-    )
-    .0
-}
-
-/// [`run_post_analysis_lint_pipeline`], also returning step 1's `TypeMap`.
-///
-/// Type coverage (CLI `type-coverage`, MCP `diagnostic_summary`) reads this
-/// map rather than re-running `infer_types`, so it sees exactly the context
-/// the diagnostics were computed against — aliases, dependency classes,
-/// protocols and extensions (BT-4718).
-pub fn run_post_analysis_lint_pipeline_with_types(
-    module: &beamtalk_core::ast::Module,
-    source: &str,
-    analysis_ctx: beamtalk_core::semantic_analysis::AnalysisContext,
-    file_stem: Option<&str>,
-    diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
-    diags: &mut Vec<beamtalk_core::source_analysis::Diagnostic>,
-    lint_passes: impl FnOnce(
-        &beamtalk_core::semantic_analysis::ClassHierarchy,
-    ) -> Vec<beamtalk_core::source_analysis::Diagnostic>,
-) -> (
-    beamtalk_core::semantic_analysis::ClassHierarchy,
-    beamtalk_core::semantic_analysis::TypeMap,
-) {
-    let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, analysis_ctx);
-    let unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
-    let class_hierarchy = analysis_result.class_hierarchy;
-    let type_map = analysis_result.type_map;
-    // Lint-pass diagnostics go ahead of the analysis ones, the order the
-    // surfaces reported them in before the hook existed (they ran the passes
-    // before analysis): the output is not re-sorted.
-    diags.extend(lint_passes(&class_hierarchy));
-    diags.extend(analysis_result.diagnostics.into_iter().filter(|d| {
-        d.category.is_some() || d.severity == beamtalk_core::source_analysis::Severity::Error
-    }));
-    diags.extend(
-        beamtalk_core::semantic_analysis::module_validator::check_class_file_name_agreement(
-            module, file_stem,
-        ),
-    );
-    beamtalk_core::compilation::diagnostics_policy::drop_default_off_diagnostics(
-        diags,
-        diagnostics_overrides,
-    );
-    beamtalk_core::compilation::diagnostics_policy::apply_expect_directives_with_ffi_check(
-        module,
-        diags,
-        false,
-        unresolved_ffi_checked,
-    );
-    beamtalk_core::near_miss_divider::check_near_miss_dividers(source, diags);
-    *diags = beamtalk_core::compilation::diagnostics_policy::apply_diagnostics_table(
-        std::mem::take(diags),
-        diagnostics_overrides,
-    );
-    (class_hierarchy, type_map)
-}
 
 /// Computes diagnostics with native type registry for FFI type warnings (ADR 0075).
 ///
@@ -471,50 +91,34 @@ pub fn compute_diagnostics_with_native_types(
     }
 
     // No `[diagnostics]` table here: opt-in lints stay off.
-    beamtalk_core::compilation::diagnostics_policy::drop_default_off_diagnostics(
-        &mut all_diagnostics,
-        &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable::new(),
-    );
-    beamtalk_core::compilation::diagnostics_policy::apply_expect_directives_with_ffi_check(
+    finalize_repl_diagnostics(
         module,
-        &mut all_diagnostics,
-        false,
+        all_diagnostics,
         unresolved_ffi_checked,
-    );
-    all_diagnostics
+        &DiagnosticsTable::new(),
+        PreChecks::default(),
+    )
 }
 
-/// Shared finalization pipeline for the REPL / compiler-port diagnostics
-/// entry points.
-///
-/// Combines `parse_diagnostics` with the diagnostics produced by whichever
-/// `analyse_*` variant was called, applies `@expect` suppressions, then
-/// applies the per-package severity-override table — in that fixed order,
-/// matching [`compute_project_diagnostics`].
-fn run_diagnostic_pipeline(
+/// The finalizer call shared by the REPL / compiler-port entry points: no
+/// source text (no near-miss dividers) and no lint passes.
+fn finalize_repl_diagnostics(
     module: &beamtalk_core::ast::Module,
-    parse_diagnostics: Vec<Diagnostic>,
-    analysis_diagnostics: Vec<Diagnostic>,
+    diagnostics: Vec<Diagnostic>,
     unresolved_ffi_checked: bool,
-    diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
+    diagnostics_overrides: &DiagnosticsTable,
+    pre_checks: PreChecks<'_>,
 ) -> Vec<Diagnostic> {
-    let mut all_diagnostics = parse_diagnostics;
-    all_diagnostics.extend(analysis_diagnostics);
-    // The REPL never runs `beamtalk_lint::run_lint_passes` either —
-    // see `apply_expect_directives_excluding_lint_only`'s doc.
-    beamtalk_core::compilation::diagnostics_policy::drop_default_off_diagnostics(
-        &mut all_diagnostics,
-        diagnostics_overrides,
-    );
-    beamtalk_core::compilation::diagnostics_policy::apply_expect_directives_with_ffi_check(
+    finalize_diagnostics(
         module,
-        &mut all_diagnostics,
-        true,
-        unresolved_ffi_checked,
-    );
-    beamtalk_core::compilation::diagnostics_policy::apply_diagnostics_table(
-        all_diagnostics,
-        diagnostics_overrides,
+        diagnostics,
+        FinalizeOptions {
+            overrides: diagnostics_overrides,
+            validate_lint_pass_expects: false,
+            unresolved_ffi_checked,
+            source: None,
+            pre_checks,
+        },
     )
 }
 
@@ -546,12 +150,14 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
         .with_known_vars(known_vars)
         .with_pre_loaded_classes(pre_loaded_classes);
     let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
-    run_diagnostic_pipeline(
+    let mut diagnostics = parse_diagnostics;
+    diagnostics.extend(analysis_result.diagnostics);
+    finalize_repl_diagnostics(
         module,
-        parse_diagnostics,
-        analysis_result.diagnostics,
+        diagnostics,
         analysis_result.unresolved_ffi_checked,
         diagnostics_overrides,
+        PreChecks::default(),
     )
 }
 
@@ -577,12 +183,14 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
         .with_pre_loaded_classes(pre_loaded_classes)
         .with_pre_loaded_aliases(pre_loaded_aliases);
     let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
-    run_diagnostic_pipeline(
+    let mut diagnostics = parse_diagnostics;
+    diagnostics.extend(analysis_result.diagnostics);
+    finalize_repl_diagnostics(
         module,
-        parse_diagnostics,
-        analysis_result.diagnostics,
+        diagnostics,
         analysis_result.unresolved_ffi_checked,
         diagnostics_overrides,
+        PreChecks::default(),
     )
 }
 
@@ -623,8 +231,11 @@ pub fn compute_diagnostics_and_analysis(
     pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
     diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
     project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
+    options: &beamtalk_core::CompilerOptions,
+    pre_checks: PreChecks<'_>,
 ) -> (Vec<Diagnostic>, semantic_analysis::AnalysisResult) {
     let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
+        .with_options(options)
         .with_known_vars(known_vars)
         .with_pre_loaded_classes(pre_loaded_classes)
         .with_pre_loaded_protocols(pre_loaded_protocols)
@@ -639,17 +250,19 @@ pub fn compute_diagnostics_and_analysis(
         ctx = ctx.with_known_packages(known_packages.clone());
     }
     let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
-    // Diagnostics are consumed by `run_diagnostic_pipeline` below;
+    // Diagnostics are consumed by the finalizer below;
     // take them out so the rest of `analysis_result` can be returned for
     // codegen without cloning it.
     let analysis_diagnostics = std::mem::take(&mut analysis_result.diagnostics);
     let unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
-    let diagnostics = run_diagnostic_pipeline(
+    let mut diagnostics = parse_diagnostics;
+    diagnostics.extend(analysis_diagnostics);
+    let diagnostics = finalize_repl_diagnostics(
         module,
-        parse_diagnostics,
-        analysis_diagnostics,
+        diagnostics,
         unresolved_ffi_checked,
         diagnostics_overrides,
+        pre_checks,
     );
     (diagnostics, analysis_result)
 }

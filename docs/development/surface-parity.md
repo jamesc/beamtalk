@@ -1577,3 +1577,36 @@ under `<root>/test/`** (`is_project_test_file`), on `beamtalk test`, `lint` and
 the LSP alike. A `src/` file calling one is still reported, in `build`, `lint`
 and the LSP. The LSP loads the helper set once per session, so helpers added
 later need a restart.
+
+### One finalizer for post-analysis diagnostics (BT-5911)
+
+`beamtalk build`, the LSP, `beamtalk lint`, MCP `lint`/`diagnostic_summary`, the
+REPL and the compiler port all finish a file's diagnostics through one function,
+`diagnostics_policy::finalize_diagnostics` (`beamtalk-core`). It owns the stage
+order: **pre-checks** (file-name/class-name agreement, dependency hints,
+stdlib shadowing, cross-package collisions, caller-supplied extras) → **default-off
+drop** → **`@expect`** → **`[diagnostics]` table** → **near-miss dividers**
+(appended last, so no project config can promote them). The per-file context
+every surface fills in is one struct, `project_diagnostics::ProjectDiagnosticContext`;
+`beamtalk lint` runs `analyse_with_context`, its lint passes, then
+`finalize_with_context` instead of passing a hook across a crate boundary.
+Diagnostics that need acting on carry a typed `Diagnostic::subject`
+(`UnresolvedClass`, `PreLoadedAliasCollision`) instead of being found by message text.
+
+User-visible changes, each resolving a drift to the behaviour `build` and the LSP
+already had:
+
+| Surface | Before | Now |
+|---|---|---|
+| `beamtalk lint`, MCP `lint` | near-miss dividers were appended **before** the `[diagnostics]` table, so `lint = "error"` could promote one | appended after the table, never promoted |
+| `beamtalk lint`, MCP `lint` | stdlib class/protocol name shadowing not reported | reported (warning), as in `build` and the LSP; not for stdlib sources |
+| REPL `load`/`load_project` (compiler port) | `@primitive` validation appended after `@expect` and the table | runs as a pre-check, so `@expect` and the table apply |
+| REPL `load`/`load_project` | stdlib-shadowing warnings and package class-name errors appended after `@expect` and the table | pre-checks, so `@expect` and the table apply |
+| REPL `load`/`load_project` | analysis ignored the request's `stdlib_mode` | the compile handlers pass it (`CompilerOptions`), as `build` does |
+
+Diagnostic order is otherwise unchanged. In the compiler port the shadowing
+warnings now precede `@primitive` errors when a file has both.
+`knowledge_scope` stays at its default on the port path: the REPL has no
+project-complete walk to claim. The port's `diagnostics` op runs no
+`@primitive`/shadowing/package checks (it never did, and those are
+`compile`-only).
