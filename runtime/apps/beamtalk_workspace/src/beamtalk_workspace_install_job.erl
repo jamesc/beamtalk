@@ -41,8 +41,13 @@ acquisition included, run in a job started by
   alongside the compiler server's own 30 s call budget. Either one ends the
   job and releases the class lock; the caller gets a structured
   `#beamtalk_error{}` (kind `load_error`) saying so. Both fire after the load
-  may have returned, so such a job can leave code and source apart; repairing
-  that is the journal and recovery rule of ADR 0157 stage A1b.
+  may have returned, so such a job can leave code and source apart. A
+  watcher process (`wrapper_main/1`, started by the caller but linked to
+  nothing) starts the job, monitors it and, when it is gone, applies the
+  recovery rule of `beamtalk_workspace_install_journal` (ADR 0157 stage A1b,
+  BT-5927): a job that died after `code:load_binary/3` is rolled forward
+  (activation, source store, ChangeLog), one that died before it is
+  discarded. The journal format and the rule live in that module.
 
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
 claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
@@ -76,7 +81,7 @@ not running but the lock server is, the job is started unsupervised.
     claim_commit/0,
     interrupt/1
 ]).
--export([start_link/1, job_main/1]).
+-export([start_link/1, wrapper_main/1, job_main/1]).
 
 -export_type([job/0]).
 
@@ -88,6 +93,9 @@ not running but the lock server is, the job is started unsupervised.
 -define(WARNINGS_KEY, '$beamtalk_changelog_warnings').
 -define(DEFAULT_MAX_HEAP_MB, 512).
 -define(DEFAULT_DEADLINE_MS, 300000).
+-define(ROLLED_FORWARD_HINT,
+    <<"The class had already loaded, so the edit was completed by recovery: it is live, its source is stored and it is in the ChangeLog.">>
+).
 
 %% The caller state the install reads (ADR 0157, "Caller context, passed
 %% explicitly"): author stamp and kind, session metadata and id, the author an
@@ -105,6 +113,7 @@ not running but the lock server is, the job is started unsupervised.
 
 -type job() :: #{
     caller := pid(),
+    wrapper => pid(),
     ref := reference(),
     fun_ := fun(() -> term()),
     context := [{term(), term()}],
@@ -209,11 +218,10 @@ interrupt(Caller) ->
                     cancelled;
                 0 ->
                     case ets:lookup(?COMMITS, Caller) of
-                        [{Caller, Job, committed}] ->
-                            case is_process_alive(Job) of
-                                true -> committed;
-                                false -> none
-                            end;
+                        [{Caller, _Job, committed}] ->
+                            %% The wrapper drops the row once it has replied, so a
+                            %% row that is still here is an edit that has landed.
+                            committed;
                         _ ->
                             none
                     end
@@ -228,10 +236,70 @@ start_link(Job) ->
     {ok, proc_lib:spawn_link(?MODULE, job_main, [Job])}.
 
 -doc false.
+%% The process that watches a job (ADR 0157, A1b). Started by the caller but
+%% linked to nothing, so killing the caller does not stop it; it starts the job
+%% under the supervisor, outlives it, forwards its reply, and when the job is
+%% gone applies the journal's recovery rule to what the job left. A job that
+%% dies after the load is therefore rolled forward whether or not its caller is
+%% alive.
+-spec wrapper_main(job()) -> ok.
+wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
+    %% The journal table belongs to the job supervisor (heir: the workspace
+    %% supervisor). Without one there is no journal: a table owned by this
+    %% short-lived process would vanish under later jobs.
+    JobPid = start_job(Job#{wrapper => self()}),
+    Mon = erlang:monitor(process, JobPid),
+    Reply =
+        receive
+            {job_result, Ref, Result, Warnings} ->
+                erlang:demonitor(Mon, [flush]),
+                {result, Result, Warnings};
+            {'DOWN', Mon, process, JobPid, Reason} ->
+                %% The job's reply is sent before it exits (same sender: ordered).
+                {died, Reason}
+        end,
+    Outcomes = recover_job(JobPid, Job),
+    Caller ! forward(Ref, Reply, Outcomes),
+    %% After the reply: an interrupt in between still finds the committed row.
+    untrack_job(Caller, JobPid),
+    ok.
+
+-spec forward(reference(), {result, term(), [binary()]} | {died, term()}, [term()]) ->
+    {reference(), term(), [binary()]}.
+forward(Ref, {result, {raised, Class, Reason, _Stack} = Raised, Warnings}, Outcomes) ->
+    %% A job that raised after the load and was rolled forward: say so, rather
+    %% than hand the caller a failure for an edit that is live.
+    case lists:member(rolled_forward, Outcomes) of
+        true -> {Ref, {died, {raised, Class, Reason}, Outcomes}, []};
+        false -> {Ref, Raised, Warnings}
+    end;
+forward(Ref, {result, Result, Warnings}, _Outcomes) ->
+    {Ref, Result, Warnings};
+forward(Ref, {died, Reason}, Outcomes) ->
+    {Ref, {died, Reason, Outcomes}, []}.
+
+%% Run the journal's rule for what `JobPid` left, as the caller of the job did:
+%% same group leader and context, so an author-stamped ChangeLog entry is
+%% written under the same author. The job may also have finished by raising
+%% half-way through an install; the rule finishes that the same way.
+-spec recover_job(pid(), job()) -> [term()].
+recover_job(JobPid, #{context := Context, group_leader := GroupLeader}) ->
+    case beamtalk_workspace_install_journal:has_entries(JobPid) of
+        false ->
+            [];
+        true ->
+            logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
+            erlang:group_leader(GroupLeader, self()),
+            lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
+            beamtalk_workspace_install_journal:recover(JobPid)
+    end.
+
+-doc false.
 -spec job_main(job()) -> ok.
 job_main(
     #{
         caller := Caller,
+        wrapper := Wrapper,
         ref := Ref,
         fun_ := Fun,
         context := Context,
@@ -254,10 +322,7 @@ job_main(
         catch
             Class:Reason:Stack -> {raised, Class, Reason, Stack}
         end,
-    Warnings = take_warnings(),
-    Caller ! {Ref, Result, Warnings},
-    %% After the reply: an interrupt in between still finds the committed row.
-    untrack(Caller),
+    Wrapper ! {job_result, Ref, Result, take_warnings()},
     ok.
 
 %%% Internal
@@ -286,13 +351,13 @@ track(Caller) ->
     end.
 
 %% Only this job's row: a newer job of the same caller owns its own.
--spec untrack(pid()) -> ok.
-untrack(Caller) ->
+-spec untrack_job(pid(), pid()) -> ok.
+untrack_job(Caller, JobPid) ->
     case ets:whereis(?COMMITS) of
         undefined ->
             ok;
         _ ->
-            ets:match_delete(?COMMITS, {Caller, self(), '_'}),
+            ets:match_delete(?COMMITS, {Caller, JobPid, '_'}),
             ok
     end.
 
@@ -325,16 +390,12 @@ run_in_job(Fun) ->
         deadline => env_deadline()
     },
     track_caller(self()),
-    Pid =
-        try
-            start_job(Job)
-        catch
-            StartClass:StartReason:StartStack ->
-                untrack_caller(self()),
-                erlang:raise(StartClass, StartReason, StartStack)
-        end,
+    Pid = proc_lib:spawn(?MODULE, wrapper_main, [Job]),
     Mon = erlang:monitor(process, Pid),
     receive
+        {Ref, {died, Reason, Outcomes}, _} ->
+            erlang:demonitor(Mon, [flush]),
+            erlang:error(job_died_error(Reason, Outcomes));
         {Ref, Result, Warnings} ->
             erlang:demonitor(Mon, [flush]),
             requeue_warnings(Warnings),
@@ -344,7 +405,7 @@ run_in_job(Fun) ->
             end;
         {'DOWN', Mon, process, Pid, Reason} ->
             untrack_caller(self()),
-            erlang:error(job_died_error(Reason))
+            erlang:error(job_died_error(Reason, []))
     end.
 
 -spec start_job(job()) -> pid().
@@ -433,6 +494,16 @@ env_deadline() ->
         {ok, infinity} -> infinity;
         {ok, N} when is_integer(N), N > 0 -> N;
         _ -> ?DEFAULT_DEADLINE_MS
+    end.
+
+-spec job_died_error(term(), [term()]) -> #beamtalk_error{}.
+job_died_error(Reason, Outcomes) ->
+    Error = job_died_error(Reason),
+    case lists:member(rolled_forward, Outcomes) of
+        true ->
+            beamtalk_error:with_hint(Error, ?ROLLED_FORWARD_HINT);
+        false ->
+            Error
     end.
 
 -spec job_died_error(term()) -> #beamtalk_error{}.

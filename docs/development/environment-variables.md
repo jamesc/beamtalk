@@ -36,6 +36,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary. |
 | `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary; checked before the build directories and `PATH` (`beamtalk_exec_port.erl`). |
 | `BEAMTALK_RUNTIME_DIR` | Explicit runtime directory; an invalid directory is a hard error (`crates/beamtalk-core/src/ffi_type_specs.rs`). |
+| `BENCH_TMP` | Benchmarks only (`benchmarks/edit-critical-section/`). Directory for the throwaway `HOME` the benchmark workspace uses; default `/tmp`. `run.sh` sets it to its output directory. |
 | `BEAMTALK_STUBS_DIR` | Overrides the sysroot-derived directory of distribution stubs; an invalid value only logs a warning. |
 | `BEAMTALK_CACHE_DIR` | Base directory of the shared OTP type-spec cache; default is the platform cache directory. |
 | `BEAMTALK_ALLOW_INSECURE_GIT` | `1` lets a plaintext (`http://`, `git://`) git URL be used for a dependency, a native dependency (manifest or `beamtalk.lock`) or the registry index; otherwise it is refused on first resolve and on locked builds alike (`ALLOW_INSECURE_GIT_ENV`, `crates/beamtalk-package/src/manifest/git_url.rs`). |

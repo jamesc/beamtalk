@@ -7,8 +7,10 @@
 -moduledoc """
 Pins what `beamtalk_object_class` publishes about a class: the
 `beamtalk_class_metadata` writes (`put_reflection`, `put_flags`,
-`put_method_records`, `put_class_doc`) and the hot-patch notification to the
-compiler server, in call order.
+`put_method_records`, `put_class_doc`, and since BT-5938 the single whole-row
+`publish_update`, which the hot patch now uses instead of the four per-field
+writers, so the traces assert those four are no longer called) and the
+hot-patch notification to the compiler server, in call order.
 
 Captured for a value class, an actor class, and a class with class methods and
 return types, at registration, after a hot reload (`update_class/2`) and after a
@@ -18,7 +20,9 @@ before `publish_reflection/1` and `notify_hot_patch/1` moved into
 """.
 -include_lib("eunit/include/eunit.hrl").
 
--define(WATCHED, [put_reflection, put_flags, put_method_records, put_class_doc]).
+-define(WATCHED, [
+    put_reflection, put_flags, put_method_records, put_class_doc, publish_update
+]).
 
 setup() ->
     beamtalk_test_boot:registry(),
@@ -59,6 +63,8 @@ trace(Name) ->
 %% order; the selector list is a set, so compare it sorted.
 canon(put_reflection, [Name, #{instance_methods := Sels} = Refl]) ->
     [Name, Refl#{instance_methods := lists:sort(Sels)}];
+canon(publish_update, [Name, #{instance_methods := Sels, selectors := Cls} = Facts]) ->
+    [Name, Facts#{instance_methods := lists:sort(Sels), selectors := lists:sort(Cls)}];
 canon(_, Args) ->
     Args.
 

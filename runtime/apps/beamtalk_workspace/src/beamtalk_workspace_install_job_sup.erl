@@ -34,6 +34,9 @@ start_job(Job) ->
 init([]) ->
     %% The commit rows of running jobs (`beamtalk_workspace_install_job`).
     _ = ets:new(beamtalk_install_job_commits, [named_table, public, set]),
+    %% The journal outlives this supervisor: its heir is the workspace
+    %% supervisor (ADR 0157, A1b).
+    ok = beamtalk_workspace_install_journal:ensure_table(parent_pid()),
     SupFlags = #{strategy => simple_one_for_one, intensity => 0, period => 1},
     Child = #{
         id => beamtalk_workspace_install_job,
@@ -44,3 +47,11 @@ init([]) ->
         modules => [beamtalk_workspace_install_job]
     },
     {ok, {SupFlags, [Child]}}.
+
+-spec parent_pid() -> pid() | undefined.
+parent_pid() ->
+    case erlang:get('$ancestors') of
+        [Pid | _] when is_pid(Pid) -> Pid;
+        [Name | _] when is_atom(Name) -> whereis(Name);
+        _ -> undefined
+    end.

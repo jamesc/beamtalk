@@ -726,18 +726,86 @@ load_recompiled_method(
     %% project class, not "stdlib"/"dynamic".
     %% BT-5015: activation (`register_class/0`) is part of the install — a
     %% failure there is reported like a failed load, not as a live patch.
+    %% ADR 0157 A1b: journal the install before the load. If the job dies from
+    %% here on, `beamtalk_workspace_install_journal` finishes it from what is
+    %% live (the markers it sets below follow the steps of this function).
+    Step = #{
+        module => ModName,
+        classes => Classes,
+        binary => Binary,
+        sources => [
+            {beamtalk_repl_loader_support:normalize_class_source_key(Name), CombinedSource}
+         || #{name := Name} <- Classes
+        ],
+        method_info => MethodInfo,
+        capture => CaptureOutcome,
+        side => Side
+    },
+    Journal = beamtalk_workspace_install_journal:open(Step),
     InstallResult =
         case
             beamtalk_repl_loader_support:load_binary_scoped(ModName, SourcePath, Binary, Classes)
         of
             {module, ModName} ->
+                beamtalk_workspace_install_journal:mark(Journal, loaded),
+                beamtalk_workspace_install_journal:mark(Journal, activating),
                 case beamtalk_repl_loader_activate:activate_module(ModName, Classes) of
-                    ok -> {module, ModName};
-                    {error, _} = ActivateError -> {activation_failed, ActivateError}
+                    ok ->
+                        beamtalk_workspace_install_journal:mark(Journal, activated),
+                        {module, ModName};
+                    {error, _} = ActivateError ->
+                        {activation_failed, ActivateError}
                 end;
             LoadError ->
                 LoadError
         end,
+    Reply = finish_recompiled_method(
+        InstallResult,
+        Journal,
+        Step,
+        ModName,
+        Classes,
+        MethodInfo,
+        AllWarnings,
+        CaptureOutcome,
+        ClassNameBin,
+        SelectorBin,
+        Side,
+        State
+    ),
+    beamtalk_workspace_install_journal:close(Journal),
+    Reply.
+
+-spec finish_recompiled_method(
+    term(),
+    beamtalk_workspace_install_journal:id(),
+    beamtalk_workspace_install_journal:step(),
+    atom(),
+    [map()],
+    map(),
+    [beamtalk_repl_protocol:warning()],
+    term(),
+    binary(),
+    binary(),
+    instance | class,
+    beamtalk_repl_state:state()
+) ->
+    {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
+    | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
+finish_recompiled_method(
+    InstallResult,
+    Journal,
+    Step,
+    ModName,
+    Classes,
+    MethodInfo,
+    AllWarnings,
+    CaptureOutcome,
+    ClassNameBin,
+    SelectorBin,
+    Side,
+    State
+) ->
     case InstallResult of
         {module, ModName} ->
             %% (2) Install in memory. The memory install is the visible effect;
@@ -745,18 +813,14 @@ load_recompiled_method(
             %% succeeds (all-or-nothing between install and log, ADR 0082).
             %% Update all classes compiled in this module so sibling class entries
             %% reflect the latest combined source and stay consistent for future >> calls.
-            lists:foreach(
-                fun(#{name := Name}) ->
-                    NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-                    beamtalk_repl_loader_support:store_class_source(NameBin, CombinedSource)
-                end,
-                Classes
-            ),
+            ok = beamtalk_workspace_install_journal:store_sources(Step),
+            beamtalk_workspace_install_journal:mark(Journal, stored),
             %% (3) Emit a ChangeEntry for the live patch (ADR 0082 Phase 1).
             %% Best-effort: a ChangeLog failure must never fail the install — the
             %% method is already live in memory. emit_change_entry/1 logs and
             %% swallows its own errors.
-            ChangeLogWarnings = changelog_warnings(?ENTRIES:emit_change_entry(MethodInfo)),
+            ChangeLogWarnings = beamtalk_workspace_install_journal:log_change(Step),
+            beamtalk_workspace_install_journal:mark(Journal, logged),
             %% (4) ADR 0082 Phase 4: when the workspace is in `autoflush: true'
             %% mode, every successful durable in-memory patch is immediately
             %% flushed to disk. Best-effort and synchronous; a flush failure does

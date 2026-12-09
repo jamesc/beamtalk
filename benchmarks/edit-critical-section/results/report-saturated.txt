@@ -1,0 +1,56 @@
+runs: 2   #{otp => "28",schedulers => 4,
+            compiler_port =>
+                "/home/user/beamtalk/target/release/beamtalk-compiler-port",
+            cfg => #{gen_sleep => "0"}}
+
+== world +0 synthetic classes (135 loaded) ==
+edit end-to-end (save-method)                        n=  600 p50     77.5 p95     92.9 p99     98.3 max    104.2 ms | per-run p99 min/med/max 80.1/80.1/102.9
+index build: class->module                           n=  200 p50      0.1 p95      0.1 p99      0.1 max      0.2 ms | per-run p99 min/med/max 0.1/0.1/0.1
+index build: class->superclass                       n=  200 p50      0.1 p95      0.1 p99      0.1 max      0.2 ms | per-run p99 min/med/max 0.1/0.1/0.1
+4 editors, per-class locks, no think                 n=  600 p50    108.8 p95    130.4 p99    137.0 max    154.8 ms | per-run p99 min/med/max 136.0/136.0/137.0
+4 editors, ONE writer (emulated), no think           n=  600 p50    304.9 p95    349.7 p99    368.3 max    374.1 ms | per-run p99 min/med/max 308.0/308.0/370.7
+4 editors, per-class locks, 200ms think              n=  600 p50     95.0 p95    106.0 p99    111.4 max    116.2 ms | per-run p99 min/med/max 108.3/108.3/111.9
+4 editors, ONE writer (emulated), 200ms think        n=  600 p50    106.1 p95    177.1 p99    197.2 max    325.3 ms | per-run p99 min/med/max 126.9/126.9/197.9
+throughput per-class                                 36.0 edits/s (per-run min 35.8 max 36.1)
+throughput one-writer                                13.1 edits/s (per-run min 12.0 max 14.2)
+GATE world +0: T1 p99 98.3 ms (<= 250) PASS; T2 p99 197.2 ms (<= 1000) PASS
+
+== world +400 synthetic classes (535 loaded) ==
+edit end-to-end (save-method)                        n=  600 p50     89.7 p95    104.7 p99    111.1 max    116.9 ms | per-run p99 min/med/max 97.9/97.9/112.2
+index build: class->module                           n=  200 p50      0.2 p95      0.3 p99      0.5 max      0.7 ms | per-run p99 min/med/max 0.5/0.5/0.6
+index build: class->superclass                       n=  200 p50      0.2 p95      0.3 p99      0.4 max      0.4 ms | per-run p99 min/med/max 0.3/0.3/0.4
+4 editors, per-class locks, no think                 n=  600 p50    131.1 p95    156.0 p99    165.9 max    175.6 ms | per-run p99 min/med/max 157.7/157.7/171.2
+4 editors, ONE writer (emulated), no think           n=  600 p50    366.0 p95    391.8 p99    395.5 max    399.0 ms | per-run p99 min/med/max 375.8/375.8/396.1
+4 editors, per-class locks, 200ms think              n=  600 p50    121.4 p95    136.1 p99    143.8 max    155.1 ms | per-run p99 min/med/max 134.5/134.5/147.9
+4 editors, ONE writer (emulated), 200ms think        n=  600 p50    134.2 p95    154.8 p99    166.3 max    347.6 ms | per-run p99 min/med/max 155.3/155.3/166.3
+throughput per-class                                 30.6 edits/s (per-run min 28.6 max 32.6)
+throughput one-writer                                11.0 edits/s (per-run min 10.5 max 11.6)
+GATE world +400: T1 p99 111.1 ms (<= 250) PASS; T2 p99 166.3 ms (<= 1000) PASS
+
+== world +800 synthetic classes (935 loaded) ==
+edit end-to-end (save-method)                        n=  600 p50    108.7 p95    131.4 p99    135.1 max    146.4 ms | per-run p99 min/med/max 109.3/109.3/136.3
+index build: class->module                           n=  200 p50      0.5 p95      0.7 p99      0.9 max      1.1 ms | per-run p99 min/med/max 0.8/0.8/0.9
+index build: class->superclass                       n=  200 p50      0.4 p95      0.7 p99      0.8 max      0.9 ms | per-run p99 min/med/max 0.6/0.6/0.9
+4 editors, per-class locks, no think                 n=  600 p50    156.3 p95    182.6 p99    195.5 max    213.9 ms | per-run p99 min/med/max 190.2/190.2/201.1
+4 editors, ONE writer (emulated), no think           n=  600 p50    408.6 p95    455.9 p99    471.0 max    494.5 ms | per-run p99 min/med/max 441.8/441.8/484.7
+4 editors, per-class locks, 200ms think              n=  600 p50    152.0 p95    169.4 p99    177.6 max    181.8 ms | per-run p99 min/med/max 169.7/169.7/179.8
+4 editors, ONE writer (emulated), 200ms think        n=  600 p50    234.4 p95    271.9 p99    290.9 max    438.0 ms | per-run p99 min/med/max 265.9/265.9/293.2
+throughput per-class                                 25.3 edits/s (per-run min 25.1 max 25.5)
+throughput one-writer                                9.6 edits/s (per-run min 9.3 max 9.9)
+GATE world +800: T1 p99 135.1 ms (<= 250) PASS; T2 p99 290.9 ms (<= 1000) PASS
+
+== phase breakdown under trace (overhead-inflated; shape only) ==
+job            p50    105.7  p99    120.6  max    124.0 ms
+compile_front  p50     13.7  p99     21.7  max     22.4 ms
+compile_beam   p50     54.0  p99     59.8  max     61.4 ms
+load           p50      9.7  p99     13.3  max     13.8 ms
+activate       p50     21.6  p99     25.3  max     25.5 ms
+store          p50      0.0  p99      0.1  max      0.1 ms
+changelog      p50      3.6  p99      5.9  max      6.2 ms
+index_mod      p50      0.7  p99      1.2  max      1.3 ms
+index_super    p50      0.7  p99      1.0  max      1.1 ms
+
+live actors: [#{actors => 90,alive_bench_actors => 50,
+                messages_ok => 106659974,messages_failed => 0},
+              #{actors => 90,alive_bench_actors => 50,
+                messages_ok => 101741071,messages_failed => 0}]
