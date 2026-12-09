@@ -1308,7 +1308,7 @@ impl CoreErlangGenerator {
     ///                     <'undefined'> when 'true' ->
     ///                         call 'beamtalk_primitive':'class_of_object'(R)
     ///                     <Pid> when 'true' ->
-    ///                         {'beamtalk_object', 'Pt class', 'bt@pt', Pid}
+    ///                         {'$beamtalk_class', 'Pt', Pid}
     ///                 end
     ///             <NoMatch> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
     ///         end
@@ -1318,20 +1318,11 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// On a tag match this is the tuple `class_of_object_by_name/1` derives
-    /// (`resolve_class_object/1`): the tag is `metaclass_tag` of the class
-    /// name (pinned to `class_object_tag/1` by the shared conformance
-    /// fixture), the pid is looked up live on every evaluation (a restarted
-    /// class process is found), and the module is the compile-time pin of
-    /// BT-4069's direct `dispatch/3` with the same trust model (see
-    /// [`Self::typed_tagged_target`]): a same-module redefinition or reload
-    /// keeps it current. A removed class (`whereis` answers `'undefined'`)
-    /// and every guard miss take the dynamic call, so a lying annotation, a
-    /// subclass instance or a future changes nothing.
-    ///
-    /// Known limitation (BT-4200, shared with the direct `dispatch/3`): a class
-    /// redefined into a *different* module after this unit compiled leaves
-    /// the pin stale, and the answer then differs from the class reference
-    /// in its module field until the caller is recompiled.
+    /// (`resolve_class_object/1`): `{'$beamtalk_class', Name, Pid}` (ADR 0158
+    /// D2, no module slot), the pid looked up live on every evaluation (a
+    /// restarted class process is found). A removed class (`whereis` answers
+    /// `'undefined'`) and every guard miss take the dynamic call, so a lying
+    /// annotation, a subclass instance or a future changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
         &mut self,
         receiver: &Expression,
@@ -1350,11 +1341,7 @@ impl CoreErlangGenerator {
             " <",
             leaf::var(pid_var.clone()),
             "> when 'true' -> ",
-            Self::class_object_tuple_doc(
-                &target.class_name,
-                leaf::atom(target.module_name.clone()),
-                leaf::var(pid_var),
-            ),
+            Self::class_object_tuple_doc(&target.class_name, leaf::var(pid_var)),
             " end",
         ];
         let case_doc = self.class_tag_guarded_doc(

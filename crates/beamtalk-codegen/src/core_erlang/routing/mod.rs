@@ -43,7 +43,8 @@ pub(in crate::core_erlang) enum Representation {
     RawTerm,
     /// A map with no class tag: `Dictionary` by convention.
     UntaggedMap,
-    /// A `#beamtalk_object{}` class object.
+    /// A class or metaclass object, `{'$beamtalk_class' | '$beamtalk_metaclass', Name, Pid}`
+    /// (ADR 0158 D2).
     Record,
     /// A tagged map routed to a fixed native module
     /// (`beamtalk_primitive:proxy_routes/0`).

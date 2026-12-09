@@ -20,14 +20,11 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 - Class enumeration via pg (process groups)
 - Class hierarchy ETS table management
 - Inheritance queries (inherits_from/2)
-- Class object identity checks (is_class_object/1, is_class_name/1)
 - Class-redefinition collision-warning tracking (record/drain)
 """.
 
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
-
--compile({inline, [has_class_suffix/1]}).
 
 -export([
     whereis_class/1,
@@ -53,9 +50,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     direct_subclasses/1,
     all_subclasses/1,
     class_object_tag/1,
-    is_class_object/1,
-    is_class_name/1,
-    class_display_name/1,
+    class_side_key_parse/1,
     get_method_return_type/2,
     get_class_method_return_type/2,
     restart_class/1,
@@ -202,11 +197,11 @@ class_identity(_RemotePid) ->
 Return all loaded user classes (those with a source file recorded).
 
 Excludes stdlib and ClassBuilder-created classes (they have no source file).
-Returns a list of {beamtalk_object, ClassTag, ModuleName, Pid} tuples for
+Returns a list of class objects (`beamtalk_class_object:new/2`) for
 all user-defined classes that are still alive. Dead processes are silently
 filtered out. Returns [] if the class `pg` scope is not running (`beamtalk_local_pg:local_members/1` returns [] for an unstarted scope, it does not exit).
 """.
--type user_class_entry() :: {beamtalk_object, atom(), module(), pid()}.
+-type user_class_entry() :: beamtalk_class_object:class_object().
 -spec user_classes() -> [user_class_entry()].
 user_classes() ->
     ClassPids = all_classes(),
@@ -220,8 +215,7 @@ user_classes() ->
                         nil ->
                             false;
                         _SourceFile ->
-                            ClassTag = class_object_tag(ClassName),
-                            {true, {beamtalk_object, ClassTag, ModuleName, Pid}}
+                            {true, beamtalk_class_object:new(ClassName, Pid)}
                     end
             end
         end,
@@ -231,21 +225,17 @@ user_classes() ->
 -doc """
 Build a canonical class object record from a class gen_server pid.
 
-Mirrors the inline `{beamtalk_object, ClassTag, ModuleName, Pid}` construction
-in user_classes/0. Used by the programmatic ClassBuilder `register` intrinsic
+Mirrors the construction in user_classes/0. Used by the programmatic ClassBuilder `register` intrinsic
 so its return value matches the shape produced by codegen class references and
-beamtalk_interface:handle_class_named/1 (i.e. is_class_object/1 is true and it
-is `==` to the registry reference).
+beamtalk_interface:handle_class_named/1 (i.e. `beamtalk_class_object:is_class/1`
+is true and it is `==` to the registry reference).
 """.
--spec class_object_from_pid(pid()) -> #beamtalk_object{}.
+-spec class_object_from_pid(pid()) -> beamtalk_class_object:class_object().
 class_object_from_pid(Pid) when is_pid(Pid) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(Pid),
-    ModuleName = beamtalk_object_class:module_name_safe(Pid),
-    ClassTag = class_object_tag(ClassName),
-    #beamtalk_object{class = ClassTag, class_mod = ModuleName, pid = Pid}.
+    beamtalk_class_object:new(beamtalk_object_class_read:class_name_safe(Pid), Pid).
 
 -doc """
-Resolve a class name atom to a class object (`#beamtalk_object{}`), or
+Resolve a class name atom to a class object, or
 `undefined` if the class is not registered.
 
 Promoted from `beamtalk_behaviour_intrinsics:atom_to_class_object/1`'s body
@@ -261,16 +251,13 @@ ClassName}` (ADR 0126 §5.1/§5.5): a class object rewritten to a by-name
 reference on encode is resolved back to **this** (the receiving) node's class
 of the same name here, never a reference into the sending node.
 """.
--spec resolve_class_object(class_name()) -> #beamtalk_object{} | undefined.
+-spec resolve_class_object(class_name()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object(ClassName) when is_atom(ClassName) ->
     case whereis_class(ClassName) of
         undefined ->
             undefined;
         ClassPid ->
-            %% BT-3820: ETS-backed lookup, not a 5s-timeout call into a possibly busy class.
-            Module = beamtalk_object_class:module_name_safe(ClassPid),
-            Tag = class_object_tag(ClassName),
-            #beamtalk_object{class = Tag, class_mod = Module, pid = ClassPid}
+            beamtalk_class_object:new(ClassName, ClassPid)
     end.
 
 -doc """
@@ -710,11 +697,13 @@ all_subclasses_acc([Current | Rest], Seen, Acc) ->
 %%====================================================================
 
 -doc """
-Convert a class name atom to a class object tag.
+The class-side *key* of a class name: `'Point'` -> `'Point class'`.
 
-Appends " class" to the atom, e.g. 'Point' -> 'Point class'.
-Used by codegen to create class object records with the right tag
-for is_class_object/1 detection.
+An opaque atom for naming the class side of a class in a key (a static-call key,
+the xref index, a shadow-flag key, a log-config entry). It is **not** how a class
+object is built or recognised: a class object is a tagged tuple
+(`beamtalk_class_object`, ADR 0158 D2) and nothing tests its name for a suffix.
+`class_side_key_parse/1` is the one inverse, for the stores that persist the key.
 """.
 -spec class_object_tag(atom()) -> atom().
 class_object_tag(ClassName) when is_atom(ClassName) ->
@@ -735,53 +724,35 @@ class_object_tag(ClassName) when is_atom(ClassName) ->
     end.
 
 -doc """
-Check if a value is a class object.
-
-Class objects are beamtalk_object records whose class name ends with " class".
-This distinguishes class objects from actor instances at runtime.
+Split a key built by `class_object_tag/1` into its class name and whether it
+names the class side: `'Point class'` -> `{'Point', true}`, `'Point'` ->
+`{'Point', false}`. The inverse of `class_object_tag/1` for stores that persist
+the key (xref, log config, the REPL's class-side doc lookups); never a test on a
+runtime value (a class object is recognised by its tag, `beamtalk_class_object`).
+A binary is parsed without minting atoms (`error` when its base is unknown).
 """.
--spec is_class_object(term()) -> boolean().
-is_class_object(#beamtalk_object{class = Class}) when is_atom(Class) ->
-    is_class_name(Class);
-is_class_object(_) ->
-    false.
-
--doc "Check if a class name (atom or binary) represents a class object (ends with \" class\").".
--spec is_class_name(atom() | binary()) -> boolean().
-is_class_name(ClassName) when is_atom(ClassName) ->
-    %% On every actor send (beamtalk_message_dispatch:classify_receiver/1),
-    %% so one BIF and a guard test, no recursion or `binary:part/3` call (BT-4265).
-    has_class_suffix(atom_to_binary(ClassName, utf8));
-is_class_name(ClassName) when is_binary(ClassName) ->
-    has_class_suffix(ClassName);
-is_class_name(_) ->
-    false.
-
-%% A guard `binary_part/3` rather than a binary match: the match would
-%% allocate a match context on every send.
-has_class_suffix(Name) ->
-    Size = byte_size(Name) - 6,
-    if
-        Size >= 0, binary_part(Name, Size, 6) =:= <<" class">> -> true;
-        true -> false
+-spec class_side_key_parse(atom() | binary()) -> {atom(), boolean()} | error.
+class_side_key_parse(Key) when is_atom(Key) ->
+    %% The base atom is derived from one already in the table, so this mints at
+    %% most one atom per key.
+    {Base, IsClassSide} = split_class_side_key(atom_to_binary(Key, utf8)),
+    % elp:fixme W0023 intentional atom creation, one per class key
+    {binary_to_atom(Base, utf8), IsClassSide};
+class_side_key_parse(Key) when is_binary(Key) ->
+    %% Caller input: never mints an atom, so an unknown name is `error`.
+    {Base, IsClassSide} = split_class_side_key(Key),
+    try binary_to_existing_atom(Base, utf8) of
+        BaseAtom -> {BaseAtom, IsClassSide}
+    catch
+        error:badarg -> error
     end.
 
--doc """
-Strip " class" suffix from a class object name to get the display name.
-
-Returns the base class name (e.g., `'Integer class'` → `<<"Integer">>`).
-Returns the full name as binary if not a class name. Accepts an atom or a
-binary tag — the binary form lets callers decode a tag without first interning
-the full `'Foo class'` atom (only the base class atom needs to exist).
-""".
--spec class_display_name(atom() | binary()) -> binary().
-class_display_name(ClassName) when is_atom(ClassName) ->
-    class_display_name(atom_to_binary(ClassName, utf8));
-class_display_name(ClassName) when is_binary(ClassName) ->
-    Size = byte_size(ClassName) - 6,
-    case Size >= 0 andalso binary:part(ClassName, Size, 6) =:= <<" class">> of
-        true -> binary:part(ClassName, 0, Size);
-        false -> ClassName
+-spec split_class_side_key(binary()) -> {binary(), boolean()}.
+split_class_side_key(Key) ->
+    Size = byte_size(Key) - 6,
+    case Size > 0 andalso binary:part(Key, Size, 6) =:= <<" class">> of
+        true -> {binary:part(Key, 0, Size), true};
+        false -> {Key, false}
     end.
 
 %%====================================================================

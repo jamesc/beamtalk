@@ -1162,6 +1162,12 @@ coerce_arg(Arg) when is_binary(Arg) ->
         Charlist when is_list(Charlist) -> Charlist;
         _ -> Arg
     end;
+coerce_arg({Tag, _Name, Pid}) when
+    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG), is_pid(Pid)
+->
+    %% A class or metaclass object is handed to Erlang as its class process,
+    %% as it was when it was an actor-shaped record.
+    Pid;
 coerce_arg(#beamtalk_object{pid = Pid}) when is_pid(Pid) ->
     %% Auto-coerce Actor proxy objects to raw PIDs for Erlang FFI.
     %% This enables `Erlang erlang monitor: #process arg: actor` without badarg.
@@ -1313,6 +1319,14 @@ coerce_ffi_result(_Module, [], _Mode) ->
     [];
 coerce_ffi_result(_Module, Result, _Mode) when is_atom(Result), Result =/= ok, Result =/= error ->
     Result;
+coerce_ffi_result(_Module, {Tag, _Name, Pid} = Obj, _Mode) when
+    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
+    is_pid(Pid),
+    node(Pid) =/= node()
+->
+    %% BT-5939: a class or metaclass object answered by a peer is this node's
+    %% (by name), as for the wire. See the actor-shaped clause below.
+    beamtalk_wire:ensure_local_class_object(Obj);
 coerce_ffi_result(_Module, #beamtalk_object{pid = Pid} = Obj, _Mode) when
     is_pid(Pid), node(Pid) =/= node()
 ->

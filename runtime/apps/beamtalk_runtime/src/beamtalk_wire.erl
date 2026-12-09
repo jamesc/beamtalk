@@ -29,7 +29,8 @@ type, because message arguments are arbitrary runtime terms: `c addAll:
 | `Object`-kind instance without `handleScope:` (`Unknown`) | passed as a raw term, unwalked |
 | `#beamtalk_error{}` / Exception | passed as a raw term (runtime-owned shape, BT-3528) |
 | actor `#beamtalk_object{}` | kept; a local `{registered, Name}` ref is node-qualified to `{registered, Name, node()}` |
-| **class object** `#beamtalk_object{}` | rewritten to `{'\$beamtalk_class_ref', ClassName}`, resolved on the *receiving* node's class registry on decode |
+| **class object** `{'\$beamtalk_class', Name, Pid}` | rewritten to `{'\$beamtalk_class_ref', Name}`, resolved on the *receiving* node's class registry on decode |
+| **metaclass object** `{'\$beamtalk_metaclass', Name, Pid}` | rewritten to `{'\$beamtalk_metaclass_ref', Name}`, resolved to the *receiving* node's metaclass of that name on decode (ADR 0158 D2; a peer on a release without BT-5939 decodes it as a plain tuple, the accepted mixed-version cost) |
 | NLR tuple (`?IS_NLR`) | `Value` slot walked; `Token`/`State` passed raw |
 | fun (block), pid, port, ref, other | raw term |
 
@@ -118,9 +119,8 @@ which can carry a peer's class pid. A class object whose pid is on another
 node is resolved by name on **this** node, exactly as `decode/1` resolves a
 `{'\$beamtalk_class_ref', ClassName}` (ADR 0126 §5.1/§5.5: a class object that
 crosses a node is the receiving node's class of the same name, never a
-reference into a peer's class process). The name comes from the object's own
-tag (`beamtalk_class_registry:class_display_name/1`), so nothing asks the
-peer.
+reference into a peer's class process). The name is in the object's own tuple
+(`beamtalk_class_object:name/1`), so nothing asks the peer.
 
 Answers `{ok, Term}` unchanged for anything else: a local class object, an
 actor reference (an actor on another node is a legitimate remote ref), or any
@@ -130,12 +130,29 @@ looks at `Term` itself, not inside it (see `beamtalk_message_dispatch` for the
 send-time normalisation that covers a nested ref).
 """.
 -spec localise_class_object(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
-localise_class_object(#beamtalk_object{class = Tag, pid = Pid} = Obj) when
-    is_pid(Pid), node(Pid) =/= node(), is_atom(Tag)
+localise_class_object({Tag, Name, Pid}) when
+    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
+    is_pid(Pid),
+    node(Pid) =/= node()
 ->
-    case beamtalk_class_registry:is_class_name(Tag) of
-        true -> decode_class_ref(tag_class_name(Tag));
-        false -> {ok, Obj}
+    case Tag of
+        ?BT_CLASS_OBJECT_TAG -> decode_class_ref(Name);
+        ?BT_METACLASS_OBJECT_TAG -> decode_metaclass_ref(Name)
+    end;
+localise_class_object(#beamtalk_object{class = Class, pid = Pid} = Obj) when
+    is_pid(Pid), node(Pid) =/= node()
+->
+    %% An older peer's class or metaclass object (ADR 0158 D2: legacy shapes are
+    %% accepted, never sent).
+    case beamtalk_class_object:from_legacy(Obj) of
+        Obj when Class =:= 'Metaclass' ->
+            %% A legacy metaclass object names its class only through the peer's
+            %% pid, and asking the peer is exactly what must not happen.
+            {error, unnamed_metaclass_error(Pid)};
+        Obj ->
+            {ok, Obj};
+        Current ->
+            localise_class_object(Current)
     end;
 localise_class_object(Term) ->
     {ok, Term}.
@@ -161,14 +178,6 @@ ensure_local_class_object(Term, Selector) ->
         {ok, Local} -> Local;
         {error, Error} -> beamtalk_error:raise(beamtalk_error:with_selector(Error, Selector))
     end.
-
-%% The class name a class object's tag names (`'Point class'` -> `'Point'`).
-%% The tag atom is already in this node's atom table (it arrived in the
-%% object), so this adds at most one atom per such tag.
--spec tag_class_name(atom()) -> atom().
-tag_class_name(Tag) ->
-    % elp:fixme W0023 class name derived from a class tag already on this node
-    binary_to_atom(beamtalk_class_registry:class_display_name(Tag), utf8).
 
 -doc """
 Construct `#beamtalk_error{kind = wire_version_unsupported}` for a
@@ -214,6 +223,8 @@ encode_term(Term, Path, Depth) when is_list(Term) ->
     encode_list(Term, Path, Depth);
 encode_term(Term, Path, Depth) when ?IS_NLR(Term) ->
     encode_nlr(Term, Path, Depth);
+encode_term(Obj, _Path, _Depth) when ?IS_CLASS_OBJECT(Obj); ?IS_METACLASS_OBJECT(Obj) ->
+    encode_class_object(Obj);
 encode_term(#beamtalk_object{} = Obj, Path, _Depth) ->
     encode_beamtalk_object(Obj, Path);
 encode_term(#beamtalk_error{} = Err, _Path, _Depth) ->
@@ -358,30 +369,30 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
 %% encode/1 — actor refs and class objects
 %%====================================================================
 
--spec encode_beamtalk_object(#beamtalk_object{}, [term()]) ->
-    {ok, #beamtalk_object{} | {'$beamtalk_class_ref', atom()}}.
-encode_beamtalk_object(#beamtalk_object{pid = Pid} = Obj, _Path) ->
-    case beamtalk_class_registry:is_class_object(Obj) of
-        true ->
-            %% Class object — rewritten to a by-name reference, resolved on
-            %% the receiving node's own class registry on decode (ADR 0126
-            %% §5.1/§5.5): a class object that crosses a node is that node's
-            %% class of the same name, never a remote class process.
-            {ok, {'$beamtalk_class_ref', encode_class_name(Obj)}};
-        false ->
-            {ok, Obj#beamtalk_object{pid = encode_actor_pid(Pid)}}
-    end.
+-spec encode_class_object(beamtalk_class_object:class_object() | beamtalk_class_object:metaclass_object()) ->
+    {ok, {?BT_CLASS_REF_TAG | ?BT_METACLASS_REF_TAG, atom()}}.
+encode_class_object({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+    %% Class object: rewritten to a by-name reference, resolved on the receiving
+    %% node's own class registry on decode (ADR 0126 §5.1/§5.5): a class object
+    %% that crosses a node is that node's class of the same name, never a remote
+    %% class process. The name is in the tuple, so nothing asks the pid.
+    {ok, {?BT_CLASS_REF_TAG, Name}};
+encode_class_object({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
+    %% Metaclass object: the same, as a metaclass reference (ADR 0158 D2).
+    {ok, {?BT_METACLASS_REF_TAG, Name}}.
 
-%% The name a class object is encoded under. A class object that still carries
-%% a peer's pid (one that skipped the wire, BT-5274) is named by its tag: asking
-%% for the name by pid would call into the peer's class process.
--spec encode_class_name(#beamtalk_object{}) -> atom().
-encode_class_name(#beamtalk_object{class = Tag, pid = Pid}) when
-    is_pid(Pid), node(Pid) =/= node()
-->
-    tag_class_name(Tag);
-encode_class_name(#beamtalk_object{pid = Pid}) ->
-    beamtalk_object_class_read:class_name_safe(Pid).
+-spec encode_beamtalk_object(#beamtalk_object{}, [term()]) ->
+    {ok, term()}.
+encode_beamtalk_object(#beamtalk_object{pid = Pid} = Obj, Path) ->
+    case beamtalk_class_object:from_legacy(Obj) of
+        Obj ->
+            {ok, Obj#beamtalk_object{pid = encode_actor_pid(Pid)}};
+        ClassObj ->
+            %% A pre-BT-5939 class or metaclass object (ADR 0158 D2): sent as the
+            %% current by-name reference, never as the actor-shaped legacy tuple.
+            _ = Path,
+            encode_class_object(ClassObj)
+    end.
 
 -spec encode_actor_pid(
     pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()}
@@ -430,11 +441,16 @@ decode_term({beamtalk_shape, Class, ShapeVersion, Fields}, _Path, _Depth) when
     is_atom(Class), is_integer(ShapeVersion), is_map(Fields)
 ->
     beamtalk_shape_migration:unpack_strict({beamtalk_shape, Class, ShapeVersion, Fields});
-decode_term({'$beamtalk_class_ref', ClassName}, _Path, _Depth) when is_atom(ClassName) ->
+decode_term({?BT_CLASS_REF_TAG, ClassName}, _Path, _Depth) when is_atom(ClassName) ->
     decode_class_ref(ClassName);
+decode_term({?BT_METACLASS_REF_TAG, ClassName}, _Path, _Depth) when is_atom(ClassName) ->
+    decode_metaclass_ref(ClassName);
 decode_term(Term, Path, Depth) when ?IS_NLR(Term) ->
     decode_nlr(Term, Path, Depth);
 decode_term(#beamtalk_object{} = Obj, _Path, _Depth) ->
+    %% An older peer's raw class or metaclass object is accepted as it arrived
+    %% (ADR 0158 D2); a send to it is resolved at send time
+    %% (`beamtalk_message_dispatch:localise_receiver/2`).
     {ok, Obj};
 decode_term(#beamtalk_error{} = Err, _Path, _Depth) ->
     {ok, Err};
@@ -540,12 +556,36 @@ decode_field_values([{Field, Value} | Rest], Path, Depth, Acc) ->
 %% decode/1 — class ref resolution and NLR relay
 %%====================================================================
 
--spec decode_class_ref(atom()) -> {ok, #beamtalk_object{}} | {error, #beamtalk_error{}}.
+-spec decode_class_ref(atom()) ->
+    {ok, beamtalk_class_object:class_object()} | {error, #beamtalk_error{}}.
 decode_class_ref(ClassName) ->
     case beamtalk_class_registry:resolve_class_object(ClassName) of
         undefined -> {error, class_ref_not_found_error(ClassName)};
         ClassObj -> {ok, ClassObj}
     end.
+
+%% A `{'$beamtalk_metaclass_ref', Name}` is this node's metaclass of that name,
+%% `class_not_found` when this node lacks the class, as for a class ref.
+-spec decode_metaclass_ref(atom()) ->
+    {ok, beamtalk_class_object:metaclass_object()} | {error, #beamtalk_error{}}.
+decode_metaclass_ref(ClassName) ->
+    case decode_class_ref(ClassName) of
+        {ok, ClassObj} -> {ok, beamtalk_class_object:to_meta(ClassObj)};
+        {error, _} = Err -> Err
+    end.
+
+-spec unnamed_metaclass_error(pid()) -> #beamtalk_error{}.
+unnamed_metaclass_error(Pid) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:new(class_not_found, 'Metaclass'),
+        unicode:characters_to_binary(
+            io_lib:format(
+                "a metaclass object from ~p (a node on a release that sends metaclass "
+                "objects by pid) cannot be resolved by name on this node",
+                [node(Pid)]
+            )
+        )
+    ).
 
 -spec decode_nlr(tuple(), [term()], non_neg_integer()) ->
     {ok, tuple()} | {error, #beamtalk_error{}}.

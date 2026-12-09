@@ -27,6 +27,18 @@
 %% Class tag key of every value-type map and actor state map.
 -define(BT_CLASS_TAG_KEY, '$beamtalk_class').
 
+%% First element of a class object, `{BT_CLASS_OBJECT_TAG, Name, Pid}`.
+-define(BT_CLASS_OBJECT_TAG, '$beamtalk_class').
+
+%% First element of a metaclass object.
+-define(BT_METACLASS_OBJECT_TAG, '$beamtalk_metaclass').
+
+%% Wire term a class object is rewritten to (ADR 0126 5.1).
+-define(BT_CLASS_REF_TAG, '$beamtalk_class_ref').
+
+%% Wire term a metaclass object is rewritten to (ADR 0158 D2).
+-define(BT_METACLASS_REF_TAG, '$beamtalk_metaclass_ref').
+
 %% Actor state-map key carrying the instance's compiled class module.
 -define(BT_CLASS_MOD_KEY, '__class_mod__').
 

@@ -120,7 +120,7 @@ Raises a `selector_not_found` `#beamtalk_error{}` — deliberately not
 `does_not_understand` (see the ADR's *Error behaviour on absent selector*) —
 when the selector resolves nowhere.
 """.
--spec classRemoveSelector(#beamtalk_object{}, atom()) -> #beamtalk_object{}.
+-spec classRemoveSelector(beamtalk_class_object:t(), atom()) -> beamtalk_class_object:t().
 classRemoveSelector(Self, Selector) ->
     case remove_selector(Self, Selector, 'removeSelector:') of
         removed -> Self;
@@ -151,8 +151,8 @@ to this call shape.
 
 Returns the receiver on success, or `AbsentBlock`'s value on absence.
 """.
--spec classRemoveSelectorIfAbsent(#beamtalk_object{}, atom(), fun(() -> term())) ->
-    #beamtalk_object{} | term().
+-spec classRemoveSelectorIfAbsent(beamtalk_class_object:t(), atom(), fun(() -> term())) ->
+    beamtalk_class_object:t() | term().
 classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
     case remove_selector(Self, Selector, 'removeSelector:ifAbsent:') of
         removed -> Self;
@@ -168,7 +168,7 @@ classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
 %% directly rather than returning through this function, so its return type
 %% only distinguishes "removed" from "nothing to remove here".
 %% `Sent` is the selector that reached here, for a refusal's error.
--spec remove_selector(#beamtalk_object{}, atom(), atom()) -> removed | absent.
+-spec remove_selector(beamtalk_class_object:t(), atom(), atom()) -> removed | absent.
 remove_selector(Self, Selector, Sent) ->
     {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
@@ -195,7 +195,7 @@ remove_protocol_selector(ClassName, Selector) ->
             removed
     end.
 
--spec remove_class_selector(#beamtalk_object{}, atom(), instance | class, atom()) ->
+-spec remove_class_selector(beamtalk_class_object:t(), atom(), instance | class, atom()) ->
     removed | absent.
 remove_class_selector(Self, ClassName, Side, Selector) ->
     %% ADR 0142 §2 (BT-4299): a class-side removal is a class-metadata write;
@@ -213,12 +213,12 @@ remove_class_selector(Self, ClassName, Side, Selector) ->
 %% if the fun went in the meantime, in which case the compiled method (if
 %% any) is the next thing to remove.
 -spec remove_runtime_or_local_selector(
-    #beamtalk_object{}, atom(), instance | class, atom()
+    beamtalk_class_object:t(), atom(), instance | class, atom()
 ) -> removed | absent.
 remove_runtime_or_local_selector(Self, ClassName, class, Selector) ->
     case beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector) of
         true ->
-            case beamtalk_object_class:remove_class_method(erlang:element(4, Self), Selector) of
+            case beamtalk_object_class:remove_class_method(beamtalk_class_object:pid(Self), Selector) of
                 removed -> removed;
                 absent -> remove_local_selector(Self, ClassName, class, Selector)
             end;
@@ -228,7 +228,7 @@ remove_runtime_or_local_selector(Self, ClassName, class, Selector) ->
 remove_runtime_or_local_selector(Self, ClassName, instance, Selector) ->
     remove_local_selector(Self, ClassName, instance, Selector).
 
--spec remove_local_selector(#beamtalk_object{}, atom(), instance | class, atom()) ->
+-spec remove_local_selector(beamtalk_class_object:t(), atom(), instance | class, atom()) ->
     removed | absent.
 remove_local_selector(Self, ClassName, Side, Selector) ->
     case beamtalk_behaviour_intrinsics:compiled_includes_selector(Self, Selector) of
@@ -314,11 +314,11 @@ protocol_provided_selector_hint(SelectorBin, ProtocolBin, rename) ->
 %% (`Counter class removeSelector: #foo`) is class-side; any other class
 %% object (`Counter removeSelector: #foo`) is instance-side — the same
 %% branch `classIncludesSelector/2` already makes.
--spec removal_target(#beamtalk_object{}) -> {instance | class, pid()}.
+-spec removal_target(beamtalk_class_object:t()) -> {instance | class, pid()}.
 removal_target(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
     {class, ClassPid};
 removal_target(Self) ->
-    {instance, erlang:element(4, Self)}.
+    {instance, beamtalk_class_object:pid(Self)}.
 
 %% Remove `Selector` from `ClassName`'s own method table via
 %% the existing revert-of-add removal mechanism (ADR 0082, generalized
@@ -425,9 +425,9 @@ refusals, for a busy site class (the workspace's busy error), and for a
 `rewrite_sites/2` failure (validation or partial install); returns the receiver, re-pointed at the newly-installed class
 object, on success.
 """.
--spec classRenameTo(#beamtalk_object{}, atom()) -> #beamtalk_object{}.
+-spec classRenameTo(beamtalk_class_object:t(), atom()) -> beamtalk_class_object:t().
 classRenameTo(Self, NewName) when is_atom(NewName) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'renameTo:'),
     OldName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_refactor_support:require_class_capability(
@@ -489,7 +489,7 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
 %% reference sites) is what installs the new pid — there is no separate
 %% identity-move step to reorder, so the original
 %% site-rewrite-then-retire-old-identity order stands.
--spec do_rename_and_rewrite(atom(), binary(), atom(), binary(), map()) -> #beamtalk_object{}.
+-spec do_rename_and_rewrite(atom(), binary(), atom(), binary(), map()) -> beamtalk_class_object:t().
 do_rename_and_rewrite(
     OldName,
     OldNameBin,
@@ -1161,9 +1161,9 @@ log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult) ->
 %% `Selector` may be a binary with no atom (BT-5728: the `remove-method` /
 %% `rename-method` ops refuse a selector no method could be named by without
 %% creating an atom for it); the error then carries no selector field.
--spec selector_not_found_error(#beamtalk_object{}, atom() | binary()) -> #beamtalk_error{}.
+-spec selector_not_found_error(beamtalk_class_object:t(), atom() | binary()) -> #beamtalk_error{}.
 selector_not_found_error(Self, Selector) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     {Error0, SelectorBin} =
         case is_atom(Selector) of
@@ -1203,7 +1203,7 @@ ChangeLog entry there. `Selector' is a Symbol (atom), `Source' the method body
 String (binary) passed as a value. Installs in memory and attempts (best-effort)
 to record a durable ChangeLog entry; returns the receiver class.
 """.
--spec classCompileSource(#beamtalk_object{}, atom(), binary()) -> #beamtalk_object{}.
+-spec classCompileSource(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classCompileSource(Self, Selector, Source) ->
     do_compile_source(Self, Selector, Source, durable).
 
@@ -1216,7 +1216,7 @@ the MCP `try_method' tool. Identical install to `classCompileSource/3' but the
 ChangeLog entry is tagged `intent: ephemeral' so it auto-prunes on flush and on
 workspace restart unless promoted via `compile:source:'. Returns the receiver.
 """.
--spec classTryCompileSource(#beamtalk_object{}, atom(), binary()) -> #beamtalk_object{}.
+-spec classTryCompileSource(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classTryCompileSource(Self, Selector, Source) ->
     do_compile_source(Self, Selector, Source, ephemeral).
 
@@ -1227,10 +1227,10 @@ compile_source_op(ephemeral) -> 'tryCompile:source:'.
 %% Shared compile-and-install path for compile:source: / tryCompile:source:.
 %% Routes to the workspace's compile_method/6 via beamtalk_workspace_callback
 %% (beamtalk_runtime has no compile-time dependency on beamtalk_workspace).
--spec do_compile_source(#beamtalk_object{}, atom(), binary(), durable | ephemeral) ->
-    #beamtalk_object{}.
+-spec do_compile_source(beamtalk_class_object:t(), atom(), binary(), durable | ephemeral) ->
+    beamtalk_class_object:t().
 do_compile_source(Self, Selector, Source, Intent) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, compile_source_op(Intent)),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
@@ -1282,9 +1282,9 @@ Dictionary with keys `#findings` (List of finding Dictionaries: `#owner`,
 to `beamtalk_ws_handler:encode_reload_check_event/1`'s wire encoder for the
 same underlying shape).
 """.
--spec classPrecheckCompileSource(#beamtalk_object{}, atom(), binary()) -> map().
+-spec classPrecheckCompileSource(beamtalk_class_object:t(), atom(), binary()) -> map().
 classPrecheckCompileSource(Self, Selector, Source) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_capability:require_workspace('precheckCompile:source:', ClassName),
     ok = beamtalk_refactor_support:require_method_capability(

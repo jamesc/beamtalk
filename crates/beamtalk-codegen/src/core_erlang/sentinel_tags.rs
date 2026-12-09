@@ -30,6 +30,19 @@ pub const WIRE: &str = "$beamtalk_wire";
 /// Key of the class tag in every value-type map and actor state map
 /// (`'$beamtalk_class' => 'Counter'`).
 pub const CLASS_TAG: &str = "$beamtalk_class";
+/// First element of a class object, `{'$beamtalk_class', Name, Pid}`
+/// (ADR 0158 D2). The same atom as [`CLASS_TAG`]: it is a tuple tag here and a
+/// map key there, and the two never share a position.
+pub const CLASS_OBJECT: &str = "$beamtalk_class";
+/// First element of a metaclass object, `{'$beamtalk_metaclass', Name, Pid}`
+/// (ADR 0158 D2).
+pub const METACLASS_OBJECT: &str = "$beamtalk_metaclass";
+/// Wire term a class object is rewritten to, `{'$beamtalk_class_ref', Name}`
+/// (ADR 0126 §5.1).
+pub const CLASS_REF: &str = "$beamtalk_class_ref";
+/// Wire term a metaclass object is rewritten to,
+/// `{'$beamtalk_metaclass_ref', Name}` (ADR 0158 D2).
+pub const METACLASS_REF: &str = "$beamtalk_metaclass_ref";
 /// Actor state-map key carrying the instance's compiled class module.
 pub const CLASS_MOD: &str = "__class_mod__";
 /// `init/1` argument key a child sets when it calls its parent's `init/1` as a
@@ -75,6 +88,18 @@ pub fn erlang_header() -> String {
          %% Class tag key of every value-type map and actor state map.\n\
          -define(BT_CLASS_TAG_KEY, '{CLASS_TAG}').\n\
          \n\
+         %% First element of a class object, `{{BT_CLASS_OBJECT_TAG, Name, Pid}}`.\n\
+         -define(BT_CLASS_OBJECT_TAG, '{CLASS_OBJECT}').\n\
+         \n\
+         %% First element of a metaclass object.\n\
+         -define(BT_METACLASS_OBJECT_TAG, '{METACLASS_OBJECT}').\n\
+         \n\
+         %% Wire term a class object is rewritten to (ADR 0126 5.1).\n\
+         -define(BT_CLASS_REF_TAG, '{CLASS_REF}').\n\
+         \n\
+         %% Wire term a metaclass object is rewritten to (ADR 0158 D2).\n\
+         -define(BT_METACLASS_REF_TAG, '{METACLASS_REF}').\n\
+         \n\
          %% Actor state-map key carrying the instance's compiled class module.\n\
          -define(BT_CLASS_MOD_KEY, '{CLASS_MOD}').\n\
          \n\
@@ -104,6 +129,10 @@ mod tests {
             ("BT_CALL_STACK_KEY", CALL_STACK),
             ("BT_WIRE_TAG", WIRE),
             ("BT_CLASS_TAG_KEY", CLASS_TAG),
+            ("BT_CLASS_OBJECT_TAG", CLASS_OBJECT),
+            ("BT_METACLASS_OBJECT_TAG", METACLASS_OBJECT),
+            ("BT_CLASS_REF_TAG", CLASS_REF),
+            ("BT_METACLASS_REF_TAG", METACLASS_REF),
             ("BT_CLASS_MOD_KEY", CLASS_MOD),
             ("BT_SKIP_INITIALIZE_KEY", SKIP_INITIALIZE),
             ("BT_REPL_RETURN_TAKEN_KEY", REPL_RETURN_TAKEN),

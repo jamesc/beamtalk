@@ -210,8 +210,11 @@ matches_class(nil, _Error) ->
     true;
 matches_class(Filter, #{?BT_CLASS_TAG_KEY := _, error := Error}) ->
     matches_class(Filter, Error);
-matches_class(#beamtalk_object{class = ClassName}, Error) ->
+matches_class({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Error) ->
     matches_class_name(ClassName, Error);
+matches_class({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Error) ->
+    %% `on: Foo class do:` filters on the metaclass, which no error is an instance of.
+    matches_class_name('Metaclass', Error);
 matches_class(ClassName, Error) when is_atom(ClassName) ->
     matches_class_name(ClassName, Error);
 matches_class(_Other, _Error) ->
@@ -225,13 +228,11 @@ Derives the error's class from kind_to_class/1, then uses the class
 system's superclass chain to check if it matches the requested filter.
 If the error's class field is itself an exception class (a
 user-defined error subclass), uses it directly instead of kind_to_class.
-Handles both "ClassName" and "ClassName class" variants (metaclass refs).
 Raw Erlang errors (not #beamtalk_error{}) are wrapped first.
 """.
 -spec matches_class_name(atom(), term()) -> boolean().
 matches_class_name(ClassName, #beamtalk_error{kind = Kind, class = ErrorClass}) ->
-    %% Strip " class" suffix if present (metaclass reference from class objects)
-    BaseName = strip_class_suffix(ClassName),
+    BaseName = ClassName,
     %% If error.class is an exception class, use it directly.
     %% Otherwise fall back to kind_to_class (built-in error kinds).
     ActualClass =
@@ -246,18 +247,6 @@ matches_class_name(ClassName, RawError) when not is_map(RawError) ->
     matches_class_name(ClassName, Inner);
 matches_class_name(_ClassName, _Other) ->
     false.
-
--doc """
-Strip " class" suffix from metaclass names.
-e.g., 'RuntimeError class' → 'RuntimeError', 'TypeError' → 'TypeError'
-""".
--spec strip_class_suffix(atom()) -> atom().
-strip_class_suffix(ClassName) ->
-    %% The one " class" rule (`beamtalk_class_registry:class_display_name/1`),
-    %% BIFs only: this runs on every `on:do:` match and every raise through a
-    %% class object (BT-4270).
-    % elp:fixme W0023 class name derived from known class tag in exception path
-    binary_to_atom(beamtalk_class_registry:class_display_name(ClassName), utf8).
 
 -doc """
 Wrap a `#beamtalk_error{}` record as an Exception tagged map.
@@ -1344,9 +1333,8 @@ Class-side signal: raise an exception with message from a class object.
 Called by `Exception signal: "msg"` or `MyCustomError signal: "msg"`.
 Extracts the class name from the ClassSelf record and delegates to signal_message/2.
 """.
--spec class_signal_message(term(), #beamtalk_object{} | atom() | term()) -> no_return().
-class_signal_message(Message, #beamtalk_object{class = ClassTag}) ->
-    ClassName = strip_class_suffix(ClassTag),
+-spec class_signal_message(term(), beamtalk_class_object:t() | atom() | term()) -> no_return().
+class_signal_message(Message, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
     signal_message(Message, ClassName);
 class_signal_message(Message, ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: a class-literal send (`Error signal: m`) raises in the caller
@@ -1363,9 +1351,9 @@ answers (checked before the FFI-wrapper keys) and `beamtalk_error:format/1`
 shows in uncaught reports. Being plain data in the record, it survives
 cross-process propagation.
 """.
--spec class_signal_message_reason(term(), term(), #beamtalk_object{} | term()) -> no_return().
-class_signal_message_reason(Message, Reason, #beamtalk_object{class = ClassTag}) ->
-    signal_message(Message, strip_class_suffix(ClassTag), #{signal_reason => Reason});
+-spec class_signal_message_reason(term(), term(), beamtalk_class_object:t() | term()) -> no_return().
+class_signal_message_reason(Message, Reason, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+    signal_message(Message, ClassName, #{signal_reason => Reason});
 class_signal_message_reason(Message, Reason, ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: class-literal send raised in the caller (see class_signal_message/2).
     signal_message(Message, ClassName, #{signal_reason => Reason});
@@ -1378,9 +1366,8 @@ Class-side signal: raise an exception from a class object (no message).
 Called by `Exception signal` or `MyCustomError signal`.
 Extracts the class name from the ClassSelf record and delegates to signal_from_class/1.
 """.
--spec class_signal(#beamtalk_object{} | atom() | term()) -> no_return().
-class_signal(#beamtalk_object{class = ClassTag}) ->
-    ClassName = strip_class_suffix(ClassTag),
+-spec class_signal(beamtalk_class_object:t() | atom() | term()) -> no_return().
+class_signal({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
     signal_from_class(ClassName);
 class_signal(ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: class-literal send raised in the caller (see class_signal_message/2).

@@ -330,14 +330,15 @@ Looks up the superclass class process and checks `is_sealed`. Only called
 when StdlibMode = false (user-invoked classBuilder). Stdlib on_load hooks
 pass StdlibMode = true and skip this check entirely.
 """.
--spec validate_superclass_not_sealed(atom() | pid() | #beamtalk_object{}) ->
+-spec validate_superclass_not_sealed(atom() | pid() | beamtalk_class_object:t()) ->
     ok | {error, #beamtalk_error{}}.
 validate_superclass_not_sealed(SuperclassRef) ->
     SuperclassPid =
         case SuperclassRef of
             Name when is_atom(Name) -> beamtalk_class_registry:whereis_class(Name);
             Pid when is_pid(Pid) -> Pid;
-            #beamtalk_object{pid = Pid} -> Pid
+            {?BT_CLASS_OBJECT_TAG, _Name, Pid} -> Pid;
+            {?BT_METACLASS_OBJECT_TAG, _Name, Pid} -> Pid
         end,
     case SuperclassPid of
         undefined ->
@@ -369,14 +370,18 @@ Resolve a superclass reference to a class name atom.
 Accepts:
   - atom: returned as-is
   - pid: class gen_server pid → resolved via class_name/1
-  - #beamtalk_object{}: extracts class name from the object record
+  - class object: its class name
 """.
--spec resolve_superclass_name(atom() | pid() | #beamtalk_object{}) -> atom().
+-spec resolve_superclass_name(atom() | pid() | beamtalk_class_object:t()) -> atom().
 resolve_superclass_name(Name) when is_atom(Name) ->
     Name;
 resolve_superclass_name(Pid) when is_pid(Pid) ->
     beamtalk_object_class_read:class_name_safe(Pid);
-resolve_superclass_name(#beamtalk_object{pid = Pid}) when is_pid(Pid) ->
+resolve_superclass_name({?BT_CLASS_OBJECT_TAG, Name, Pid}) when is_pid(Pid) ->
+    _ = Name,
+    beamtalk_object_class_read:class_name_safe(Pid);
+resolve_superclass_name({?BT_METACLASS_OBJECT_TAG, Name, Pid}) when is_pid(Pid) ->
+    _ = Name,
     beamtalk_object_class_read:class_name_safe(Pid).
 
 -doc """

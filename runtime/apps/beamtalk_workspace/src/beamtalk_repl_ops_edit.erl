@@ -389,7 +389,7 @@ class_object(Class) ->
             error -> undefined
         end,
     case Resolved of
-        #beamtalk_object{} = ClassObject -> {ok, ClassObject};
+        {?BT_CLASS_OBJECT_TAG, _, _} = ClassObject -> {ok, ClassObject};
         undefined -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
     end.
 

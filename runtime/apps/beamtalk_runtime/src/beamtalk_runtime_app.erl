@@ -116,7 +116,7 @@ Verify the ADR 0036 metaclass self-grounding invariant after bootstrap.
 
 The invariant: `Metaclass class class == Metaclass class`
 In Erlang terms: class_of_object(class_of_object(MetaclassRef)) =:= class_of_object(MetaclassRef)
-This holds because class_of_object/1 is idempotent for 'Metaclass'-tagged objects.
+This holds because class_of_object/1 is idempotent for metaclass objects.
 """.
 -spec verify_metaclass_self_grounding() -> ok.
 verify_metaclass_self_grounding() ->
@@ -134,10 +134,7 @@ verify_metaclass_self_grounding() ->
             %% miss here in a way it never would once the system is live —
             %% the plain gen_server call is the safe choice specifically at
             %% this one-time, pre-user-code call site.
-            Module = beamtalk_object_class:module_name(MetaclassPid),
-            Tag = beamtalk_class_registry:class_object_tag('Metaclass'),
-            %% MetaclassRef is the Metaclass class reference (tag='Metaclass class')
-            MetaclassRef = #beamtalk_object{class = Tag, class_mod = Module, pid = MetaclassPid},
+            MetaclassRef = beamtalk_class_object:new('Metaclass', MetaclassPid),
             %% MetaclassClass is "Metaclass class" (tag='Metaclass')
             MetaclassClass = beamtalk_primitive:class_of_object(MetaclassRef),
             %% MetaclassClassClass is "Metaclass class class" (must equal MetaclassClass)

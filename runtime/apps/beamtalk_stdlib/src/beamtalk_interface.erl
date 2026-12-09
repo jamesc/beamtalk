@@ -111,14 +111,11 @@ dispatch(Selector, _Args, _Self) ->
 Return list of all registered classes as class objects.
 Called via `(Erlang beamtalk_interface) allClasses`.
 """.
--spec allClasses() -> [beamtalk_object()].
+-spec allClasses() -> [beamtalk_class_object:class_object()].
 allClasses() ->
     [
-        begin
-            ClassTag = beamtalk_class_registry:class_object_tag(Name),
-            {beamtalk_object, ClassTag, Mod, Pid}
-        end
-     || {Name, Mod, Pid} <- beamtalk_class_registry:live_class_entries()
+        beamtalk_class_object:new(Name, Pid)
+     || {Name, _Mod, Pid} <- beamtalk_class_registry:live_class_entries()
     ].
 
 -doc """
@@ -796,12 +793,11 @@ class process killed via an untrappable `kill` signal before `terminate/2`
 ran — see `beamtalk_object_class:module_name_safe/1`'s doc for the full
 explanation.
 """.
--spec class_object_for_pid(atom(), pid()) -> beamtalk_object() | 'nil'.
+-spec class_object_for_pid(atom(), pid()) -> beamtalk_class_object:class_object() | 'nil'.
 class_object_for_pid(ClassName, Pid) ->
     try beamtalk_object_class:module_name_safe(Pid) of
-        ModuleName ->
-            ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-            {beamtalk_object, ClassTag, ModuleName, Pid}
+        _ModuleName ->
+            beamtalk_class_object:new(ClassName, Pid)
     catch
         exit:{noproc, _} -> nil;
         exit:{timeout, _} -> nil;
@@ -813,47 +809,31 @@ class_object_for_pid(ClassName, Pid) ->
     end.
 
 -doc """
-Resolve a metaclass display tag (`'Foo class'`) to the `Foo class` metaclass
-object, or nil when the tag is not a metaclass tag or names no live class.
+Resolve a metaclass display name (`'Foo class'`, as a user writes it to
+`findClass:`/`classNamed:`) to the `Foo class` metaclass object, or nil when the
+name is not a metaclass name or names no live class.
 
-A class's metaclass has the display tag (`className ++ " class"`), produced by
-`beamtalk_class_registry:class_object_tag/1`. `whereis_class/1` has no entry
-for that tag, so `findClass:`/`classNamed:` would otherwise return nil for a
-metaclass tag. We decode the tag with the same runtime authority that encodes
-it (`beamtalk_class_registry:is_class_name/1` + `class_display_name/1`),
-resolve the base class, and return its metaclass object — structurally
-identical to `beamtalk_behaviour_intrinsics:classClass/1` (ADR 0036) so that
-`==` against `Foo class` holds. This keeps the encode/decode of the metaclass
-tag convention in one place rather than reverse-engineered with string surgery
-in the stdlib.
+`whereis_class/1` has no entry for that name, so `findClass:`/`classNamed:` would
+otherwise return nil for it. The name is decoded by
+`beamtalk_class_registry:class_side_key_parse/1`, the one reader of the display
+convention, the base class is resolved, and its metaclass object is returned
+(`beamtalk_class_object:new_meta/2`, structurally identical to
+`beamtalk_behaviour_intrinsics:classClass/1`, ADR 0036, so `==` against
+`Foo class` holds).
 
-Accepts an atom or binary tag. Decoding the suffix off the binary means only
-the base class atom must be interned (always true for a live class), so binary
-metaclass tags resolve regardless of whether the full `'Foo class'` atom was
-ever created — and without minting new atoms from caller input.
+Accepts an atom or binary. A binary is parsed without interning the full
+`'Foo class'` atom.
 """.
 -spec resolve_metaclass_tag(atom() | binary()) -> beamtalk_object() | 'nil'.
 resolve_metaclass_tag(Tag) ->
-    case beamtalk_class_registry:is_class_name(Tag) of
-        false ->
-            nil;
-        true ->
-            BaseName = beamtalk_class_registry:class_display_name(Tag),
-            case beamtalk_text:to_existing_atom(BaseName) of
-                {ok, BaseClass} ->
-                    case beamtalk_class_registry:whereis_class(BaseClass) of
-                        undefined ->
-                            nil;
-                        Pid when is_pid(Pid) ->
-                            #beamtalk_object{
-                                class = 'Metaclass',
-                                class_mod = beamtalk_metaclass_bt,
-                                pid = Pid
-                            }
-                    end;
-                error ->
-                    nil
-            end
+    case beamtalk_class_registry:class_side_key_parse(Tag) of
+        {BaseClass, true} ->
+            case beamtalk_class_registry:whereis_class(BaseClass) of
+                undefined -> nil;
+                Pid when is_pid(Pid) -> beamtalk_class_object:new_meta(BaseClass, Pid)
+            end;
+        _ ->
+            nil
     end.
 
 -doc "Format class documentation for help:.".
