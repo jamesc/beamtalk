@@ -120,6 +120,13 @@ pub struct ReplResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<String>,
 
+    /// `true` on the `interrupted` reply to a request whose install had
+    /// already committed when the `interrupt` arrived (BT-5928, ADR 0157): the
+    /// edit landed despite the interrupt. Absent otherwise, and from servers
+    /// that predate it. Read it through [`Self::edit_landed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_landed: Option<bool>,
+
     /// The raised exception's complete stack, innermost first (error
     /// responses, ADR 0139 decision 4). Every frame carries both forms and a
     /// `hidden` flag; hidden frames are present, not removed.
@@ -289,6 +296,14 @@ impl ReplResponse {
         } else {
             None
         }
+    }
+
+    /// Whether this error reply says the edit landed despite the interrupt
+    /// (BT-5928). The `error` text says so too; this is the machine-readable
+    /// form for a client that renders the notice itself.
+    #[must_use]
+    pub fn edit_landed(&self) -> bool {
+        self.is_error() && self.edit_landed == Some(true)
     }
 
     /// Whether this is a `selector_not_found` refusal (BT-5802): the
@@ -728,6 +743,7 @@ mod tests {
             message: Some(String::new()),
             error: Some(String::new()),
             error_kind: Some(String::new()),
+            edit_landed: Some(true),
             frames: Some(vec![]),
             classes: Some(vec![]),
             class_list: Some(vec![]),
