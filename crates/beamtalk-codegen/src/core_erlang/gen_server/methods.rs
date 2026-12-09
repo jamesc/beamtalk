@@ -267,58 +267,68 @@ impl CoreErlangGenerator {
             }
         }
         if body.is_empty() {
-            stmts.push(ThreadedStmt::Statement(Self::cell_reply_doc(leaf::var("Self")), span));
+            stmts.push(ThreadedStmt::Statement(
+                Self::cell_reply_doc(leaf::var("Self")),
+                span,
+            ));
             return Ok(stmts);
         }
         let last = body.len() - 1;
-        let lowered = self.with_local_producer_sites(&body, |outer| outer.with_closure_body_frame(&body, |this| {
-            let mut stmts: Vec<ThreadedStmt> = Vec::new();
-            for (i, expr) in body.iter().enumerate() {
-                let is_last = i == last;
-                let expr = if is_last { *expr } else { expr.unwrap_parens() };
-                // A local-threading producer at a root site (the method-root
-                // rule, shared with class and value-type methods) rebinds its
-                // locals into the statements after it, in the closure body
-                // frame the rest of the body lowers in.
-                let mut producer: Vec<ThreadedStmt> = Vec::new();
-                let frame = this.current_frame();
-                if let Some(result_var) =
-                    this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
-                {
-                    let mut doc = this.closure_prelude_doc(&producer, expr.span());
-                    if is_last {
-                        doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+        let lowered = self.with_local_producer_sites(&body, |outer| {
+            outer.with_closure_body_frame(&body, |this| {
+                let mut stmts: Vec<ThreadedStmt> = Vec::new();
+                for (i, expr) in body.iter().enumerate() {
+                    let is_last = i == last;
+                    let expr = if is_last { *expr } else { expr.unwrap_parens() };
+                    // A local-threading producer at a root site (the method-root
+                    // rule, shared with class and value-type methods) rebinds its
+                    // locals into the statements after it, in the closure body
+                    // frame the rest of the body lowers in.
+                    let mut producer: Vec<ThreadedStmt> = Vec::new();
+                    let frame = this.current_frame();
+                    if let Some(result_var) =
+                        this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
+                    {
+                        let mut doc = this.closure_prelude_doc(&producer, expr.span());
+                        if is_last {
+                            doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+                        }
+                        stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+                        continue;
                     }
-                    stmts.push(ThreadedStmt::Statement(doc, expr.span()));
-                    continue;
-                }
-                // Anything else lowers as a statement of a plain closure
-                // body does: the cell is the home of every field.
-                let kind = this.classify_block_expr(expr, is_last);
-                // A loop or fold that writes an outer local but is not a
-                // producer at its site (`flatMap:`, `takeWhile:`, ...): the
-                // validator warns `discarded_update` and the write is dropped,
-                // as in a threaded actor method. A closure body rejects it.
-                let doc = if matches!(
-                    kind,
-                    super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
-                ) {
-                    let value = this.lower_expression(expr).map(Lowered::into_doc)?;
-                    if is_last {
-                        value
+                    // Anything else lowers as a statement of a plain closure
+                    // body does: the cell is the home of every field.
+                    let kind = this.classify_block_expr(expr, is_last);
+                    // A loop or fold that writes an outer local but is not a
+                    // producer at its site (`flatMap:`, `takeWhile:`, ...): the
+                    // validator warns `discarded_update` and the write is dropped,
+                    // as in a threaded actor method. A closure body rejects it.
+                    let doc = if matches!(
+                        kind,
+                        super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
+                    ) {
+                        let value = this.lower_expression(expr).map(Lowered::into_doc)?;
+                        if is_last {
+                            value
+                        } else {
+                            docvec![form::let_prefix(
+                                leaf::var(this.fresh_temp_var("seq")),
+                                value
+                            )]
+                        }
                     } else {
-                        docvec![
-                            form::let_prefix(leaf::var(this.fresh_temp_var("seq")), value)
-                        ]
-                    }
-                } else {
-                    this.generate_block_expr(expr, &kind)?
-                };
-                let doc = if is_last { Self::cell_reply_doc(doc) } else { doc };
-                stmts.push(ThreadedStmt::Statement(doc, expr.span()));
-            }
-            Ok(stmts)
-        }))?;
+                        this.generate_block_expr(expr, &kind)?
+                    };
+                    let doc = if is_last {
+                        Self::cell_reply_doc(doc)
+                    } else {
+                        doc
+                    };
+                    stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+                }
+                Ok(stmts)
+            })
+        })?;
         stmts.extend(lowered);
         Ok(stmts)
     }

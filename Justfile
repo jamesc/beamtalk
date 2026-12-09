@@ -2218,6 +2218,29 @@ verify-threaded-ir: test-stdlib test-bunit
         cargo run --bin beamtalk --quiet -- test --quiet)
     python3 scripts/ci/threading-mode-histogram.py "$CENSUS"
 
+# BT-5948 (ADR 0156 Phase 1): the agreement oracle. Compiles everything with the
+# temporary cell-mode flag (`BEAMTALK_ACTOR_CELL_MODE=1`: actor instance method
+# bodies lower in cell mode) and runs it, so every answer is compared with the
+# flag-off run the ordinary recipes make: bootstrap tests, BUnit (the one
+# deliberate difference, `viaSelfSend` 0 -> 9, is asserted per mode in
+# bt5946actor_state_rules_test.bt), the REPL protocol, and the Rust corpus tier
+# (the generated actor-closure corpus and the state-threading proofs). Methods
+# the cell lowering does not yet cover keep the threaded one and are listed by
+# `BEAMTALK_CODEGEN_DIAGNOSTICS=1` as `cell mode: ... keeps the threaded lowering`.
+# Removed with the flag in Phase 2 (BT-5949).
+test-cell-mode-oracle: build-erlang
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export BEAMTALK_ACTOR_CELL_MODE=1
+    cargo run --bin beamtalk --quiet -- build-stdlib --quiet --warnings-as-errors
+    (cd stdlib && cargo run --bin beamtalk --quiet -- test-stdlib --warnings-as-errors --quiet)
+    (cd stdlib && cargo run --bin beamtalk --quiet -- test --warnings-as-errors --quiet)
+    cargo test --test repl_protocol -- --ignored
+    just test-corpus
+    # Leave the default-mode stdlib build in place for the next recipe.
+    unset BEAMTALK_ACTOR_CELL_MODE
+    cargo run --bin beamtalk --quiet -- build-stdlib --quiet
+
 # BT-3509 (ADR 0122 Phase 0): corpus `.core` diff harness. Compiles
 # stdlib/src/*.bt, stdlib/test/*.bt + stdlib/test/fixtures/*.bt (via the
 # `test` command's own fixture pre-pass), and stdlib/bootstrap-test/*.btscript

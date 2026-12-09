@@ -862,7 +862,9 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
         self ->
             State = beamtalk_actor_state:take(),
             ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
-            unwrap_dispatch_result({keep_cell, Selector}, ClassMod:safe_dispatch(Selector, Args, State));
+            unwrap_dispatch_result(
+                {keep_cell, Selector}, ClassMod:safe_dispatch(Selector, Args, State)
+            );
         _AwayOrForeign ->
             %% A closure run away from home: `self` is an ordinary message.
             beamtalk_message_dispatch:send(Self, Selector, Args)
@@ -894,7 +896,9 @@ unwrap_dispatch_result(DispatchResult) ->
 ) -> term().
 unwrap_dispatch_result(_Mode, {error, Nlr, _EntryState}) when ?IS_NLR(Nlr) ->
     throw(Nlr);
-unwrap_dispatch_result({keep_cell, Selector}, {error, {ErlType, ErrorValue, Stacktrace}, _EntryState}) ->
+unwrap_dispatch_result(
+    {keep_cell, Selector}, {error, {ErlType, ErrorValue, Stacktrace}, _EntryState}
+) ->
     %% The send's selector is the breadcrumb, as in the threaded self-send's error clause.
     Class = beamtalk_actor:lookup_class(self()),
     beamtalk_exception_handler:reraise(

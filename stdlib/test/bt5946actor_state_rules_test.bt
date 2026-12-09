@@ -52,7 +52,9 @@ TestCase subclass: Bt5946ActorStateRulesTest
   testEnsureViaSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaSelfSend: sink
-    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [9] ifFalse: [0]
+    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
+      9
+    ] ifFalse: [0]
     self assert: sink last equals: expected
 
   testEnsureViaDoBlockCleanupSeesCalleeWrite =>

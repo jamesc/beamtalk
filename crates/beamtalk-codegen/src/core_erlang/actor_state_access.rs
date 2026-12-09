@@ -280,7 +280,8 @@ impl CoreErlangGenerator {
                 if matches!(
                     name.as_str(),
                     "whileTrue:" | "whileFalse:" | "timesRepeat:" | "to:do:" | "do:" | "repeat"
-                ) && (returns_in_block(arguments) || returns_in_block(std::slice::from_ref(receiver)))
+                ) && (returns_in_block(arguments)
+                    || returns_in_block(std::slice::from_ref(receiver)))
                 {
                     reason = reason.or(Some(
                         "a `^` in a loop body (a non-boolean conditional there raises \
@@ -292,7 +293,9 @@ impl CoreErlangGenerator {
                         "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
                     )
                 {
-                    reason = reason.or(Some("self slot reflection (fieldAt:put:, hasField:, clearField:)"));
+                    reason = reason.or(Some(
+                        "self slot reflection (fieldAt:put:, hasField:, clearField:)",
+                    ));
                 } else if matches!(
                     name.as_str(),
                     "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
