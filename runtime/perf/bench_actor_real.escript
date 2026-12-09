@@ -22,6 +22,7 @@
 %%       <rounds> <latency calls> <saturation ms> <callers> <workload>...
 %%   <variant dir> holds <module>.beam (sq), <module>_o1.beam, <module>_o2.beam
 %%   workload: gate1 | selfsend | orch | eventstore
+-include("../apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 -define(VARIANTS, [sq, ctl, o1, o2]).
 
 main([Lib, Dir, RoundsS, CallsS, SatMsS, CallersS | Workloads]) ->
@@ -117,7 +118,7 @@ agree(W, Actors, Msgs) ->
 
 state_of({beamtalk_object, _, _, Pid}) ->
     St = sys:get_state(Pid),
-    maps:filter(fun(K, _) -> is_atom(K) andalso not lists:member(K, ['__class_mod__', '__shape_version__']) end, St).
+    maps:filter(fun(K, _) -> is_atom(K) andalso not lists:member(K, [?BT_CLASS_MOD_KEY, '__shape_version__']) end, St).
 
 %% Minor + major GCs of the actor process per 1,000 calls, counted by a tracer in a separate
 %% pass (tracing perturbs timing, so it is never on during the timed runs).
