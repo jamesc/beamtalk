@@ -9,6 +9,30 @@
 //! - Tier 1 (plain fun) and Tier 2 (stateful `StateAcc`-threading) block
 //!   compilation, and the Erlang-interop wrapper that strips the Tier 2
 //!   protocol for a block crossing into plain Erlang code
+//!
+//! # Where Tier 2 is still reached (BT-5914)
+//!
+//! A Tier 2 `fun` is emitted only for a block that writes a captured local and
+//! reaches [`CoreErlangGenerator::generate_block`] instead of being lowered in
+//! place by the construct that holds it. ADR 0133 makes that a compile error
+//! for every stored or escaping block, so what is left is the blocks a
+//! construct lowers as a `fun` itself. Probed with `reach::hit` markers on the
+//! two Tier 2 builders and on prescan promotion, over the stdlib build,
+//! `BUnit`, examples and REPL protocol corpora:
+//!
+//! - **Reached, validated source:** the arms of a `match:` that assign a
+//!   captured local, inside a loop of an actor method
+//!   (`tests/open_reach.rs`, `the_tier2_stateful_fun_is_reached_by_a_writing_match_arm_in_a_loop`):
+//!   the legacy `generate_block_stateful_fun`.
+//! - **Not reached by any corpus, and rejected by the validator:** the prescan
+//!   promotion of `v := [writing block]` (`prescan_tier2_local_vars`), whose
+//!   shape is `Escape::Stored`
+//!   (`stdlib/test/fixtures/adr0132stored_value_*.bt.rejected`), and the
+//!   merged `fun` (`generate_block_merged_fun`).
+//! - **Reached only by codegen unit tests** that call `generate_module`
+//!   without semantic analysis.
+//!
+//! Do not delete Tier 2 before the first shape lowers in place.
 //! - Block-body statement sequencing (classification and per-statement
 //!   dispatch: destructure, field/local assignment, threaded control flow)
 //! - The captured-mutation / unsafe-self-send analysis shared by both
@@ -359,6 +383,7 @@ impl CoreErlangGenerator {
         block: &Block,
         captured_vars: &[String],
     ) -> Result<Document<'static>> {
+        crate::core_erlang::reach::hit("tier2_stateful_fun");
         // BT-4122: mark the body so field access lowerings can report the
         // `FieldReadFromStateAcc` fun-body arm. Save/restore: Tier 2 nests.
         let saved = std::mem::replace(&mut self.in_tier2_stateful_body, true);
@@ -479,6 +504,7 @@ impl CoreErlangGenerator {
         block: &Block,
         captured_vars: &[String],
     ) -> Result<Document<'static>> {
+        crate::core_erlang::reach::hit("tier2_merged_fun");
         self.with_closed_fun_scope(|this| {
             // Track block nesting so self-cast sends route through the mailbox
             this.block_depth += 1;

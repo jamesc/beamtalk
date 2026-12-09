@@ -398,6 +398,7 @@ impl CoreErlangGenerator {
             // value implicitly escapes as the return value) would vacuously
             // pass "no unsafe use found" and be wrongly promoted.
             if has_safe && !has_unsafe {
+                crate::core_erlang::reach::hit("prescan_tier2_promotion");
                 self.tier2_local_vars.insert(var_name.to_string());
                 // Record which outer locals this var's block captures
                 // and mutates, so a later `value(:...)` call site — which only
