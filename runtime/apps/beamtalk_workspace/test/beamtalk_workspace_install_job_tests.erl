@@ -13,6 +13,7 @@ at its own memory bound and deadline.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 job_test_() ->
@@ -24,6 +25,7 @@ job_test_() ->
         fun changelog_warnings_come_back/1,
         fun a_nested_edit_runs_inline/1,
         fun a_caller_holding_a_lock_runs_inline/1,
+        fun a_class_process_runs_inline_and_refuses_its_own_class/1,
         fun the_memory_bound_ends_the_job/1,
         fun the_deadline_ends_the_job/1,
         fun no_lock_server_runs_inline/1,
@@ -177,6 +179,53 @@ a_caller_holding_a_lock_runs_inline(_) ->
                 beamtalk_workspace_install_job:with_available([<<"Foo">>], fun() -> self() end)
             )
         end)
+    end.
+
+%% BT-5942: a class process waiting for a job that calls back into it would
+%% deadlock, so its region runs in the class process; editing its own class
+%% is refused at once.
+a_class_process_runs_inline_and_refuses_its_own_class(_) ->
+    fun() ->
+        Self = self(),
+        Name = 'Bt5942JobClass',
+        Pid = spawn_link(fun() ->
+            beamtalk_class_registry:record_class_pid(self(), Name),
+            receive
+                go ->
+                    Result =
+                        try
+                            {RanIn, Held} = beamtalk_workspace_install_job:with_classes(
+                                [<<"Other">>], fun() ->
+                                    {self(), beamtalk_workspace_class_lock:held()}
+                                end
+                            ),
+                            ?assertEqual(self(), RanIn),
+                            ?assertEqual([<<"Other">>], Held),
+                            ?assertBtError(
+                                load_error,
+                                Name,
+                                beamtalk_workspace_install_job:with_classes([Name], fun() -> ran end)
+                            ),
+                            ?assertBtError(
+                                load_error,
+                                Name,
+                                beamtalk_workspace_install_job:with_discovered(
+                                    fun() -> [Name] end, fun(_) -> ran end
+                                )
+                            ),
+                            ?assertEqual([], beamtalk_workspace_class_lock:held()),
+                            ok
+                        catch
+                            Class:Reason -> {Class, Reason}
+                        end,
+                    Self ! {done, self(), Result}
+            end
+        end),
+        Pid ! go,
+        receive
+            {done, Pid, Result} -> ?assertEqual(ok, Result)
+        after 5000 -> ?assert(false)
+        end
     end.
 
 the_memory_bound_ends_the_job(_) ->
