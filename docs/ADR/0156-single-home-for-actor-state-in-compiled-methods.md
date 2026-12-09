@@ -797,12 +797,12 @@ or several hundred rounds) to be shown rather than bounded.
 What the data does support: Option 1's `o1` latency is at or under 1.05x
 of `sq` in all 20 workload-runs (worst 1.027x, gate1; selfsend worst 1.009x).
 Its throughput is the weaker evidence: selfsend run 1 was 0.916x (8% fewer
-calls per second), inside the control's own 6.8% range plus a run-to-run
-swing, and the other four runs were 0.99x to 1.10x. The isolated self-send
+calls per second), just outside the control's 6.8% throughput range, and the other four runs were 0.99x to 1.10x. The isolated self-send
 primitive is still 1.75x (section "Headline results"), but through the real
 `handle_call` it is diluted to under 2% of a ~1.9 µs call. Option 2
-strict regions are the ones that show a cost: 1.11x to 1.15x on the
-self-send-bearing workloads in every run, beyond the control's spread.
+strict regions are the ones that show a cost: 1.05x to 1.18x on the
+self-send-bearing workloads (median 1.11x to 1.15x), beyond the control's
+latency spread in most runs.
 
 **Inline cell form: tagged `{Owner, Map}`.** `bench_actor_state_home.escript`
 (`+S 1:1`, pinned, 31 batches of 100,000, 16,000,000-word heap, 0 GCs):
