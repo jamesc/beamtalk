@@ -15,7 +15,7 @@ use super::{
     STATEFUL_BLOCK_DISPATCH_HINT, WellKnownSelector, docvec, join, leaf,
     validate_block_arity_exact,
 };
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 
 use crate::core_erlang::dispatch_codegen::runtime_send_doc;
 use beamtalk_cerl_doc::form::{self, Layout, let_in};
@@ -57,7 +57,7 @@ impl CoreErlangGenerator {
     /// These are structural intrinsics that the compiler generates inline code for.
     /// This function:
     ///
-    /// - Returns `Ok(Some(doc))` if the message was an intrinsic and code was generated
+    /// - Returns `Ok(Some(doc.into()))` if the message was an intrinsic and code was generated
     /// - Returns `Ok(None)` if the message is NOT an intrinsic (caller should continue)
     /// - Returns `Err(...)` on error
     ///
@@ -82,7 +82,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Block unary `value` is a well-known selector — dispatch via the enum.
         if matches!(selector.well_known(), Some(WellKnownSelector::Value)) {
             return self.try_generate_block_value_unary(receiver, selector, arguments);
@@ -91,7 +91,7 @@ impl CoreErlangGenerator {
         // `repeat` is well-known; dispatch via the enum.
         if matches!(selector.well_known(), Some(WellKnownSelector::Repeat)) {
             let doc = self.generate_repeat(receiver)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
 
         match selector {
@@ -163,7 +163,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // A bare class name as receiver (e.g. `Foo value`) is a
         // class-method send, not block application. Fall through so the
         // class-reference handler routes to `class_send` instead of generating
@@ -180,9 +180,10 @@ impl CoreErlangGenerator {
             && self.tier2_local_vars.contains(id.name.as_str())
         {
             let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(self.close_tier2_value_subexpr_doc(
-                receiver, selector, arguments, tuple_doc,
-            )));
+            return Ok(Some(
+                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
+                    .into(),
+            ));
         }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
@@ -194,7 +195,9 @@ impl CoreErlangGenerator {
                 receiver, selector, 0,
             )
         {
-            return Ok(Some(self.generate_block_arity_mismatch(block, arguments)?));
+            return Ok(Some(
+                self.generate_block_arity_mismatch(block, arguments)?.into(),
+            ));
         }
         // Inline Tier 2 block literal with mutations: one that writes a
         // captured local, writes a field or sends to `self` (actor state
@@ -205,7 +208,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, &[])?;
-            return Ok(Some(doc.into_doc()));
+            return Ok(Some(doc.into()));
         }
         let doc = if matches!(receiver, Expression::Block { .. }) {
             self.generate_block_value_call(receiver, &[])?
@@ -270,7 +273,7 @@ impl CoreErlangGenerator {
             );
             seq.close(self, call_doc, "ValRes")
         };
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for keyword block messages (`value:`, `whileTrue:`, `timesRepeat:`, etc.).
@@ -287,7 +290,7 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
         selector_name: &str,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Well-known block-application / loop / exception selectors.
         // The classifier handles arity matching — intercept before the FFI path.
         match selector.well_known() {
@@ -370,7 +373,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         args_expr: &Expression,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // A bare class name as receiver is a class-method send, not
         // block application — fall through (mirrors `value:`'s bypass).
         if matches!(receiver, Expression::ClassReference { .. }) {
@@ -394,12 +397,12 @@ impl CoreErlangGenerator {
                 form::call("erlang", "apply", [leaf::var(fun_var), args_code]),
                 Layout::Flat,
             );
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // The non-fun fallback is a dynamic site (BT-4596).
         self.report_block_value_fallback(receiver, selector);
         let doc = self.generate_block_value_with_arguments_call(receiver, args_expr)?;
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for keyword `value:` variants on a block receiver.
@@ -409,16 +412,17 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
         selector_name: &str,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Check if receiver is a local var this method assigned a Tier 2
         // block literal to.
         if let Expression::Identifier(id) = receiver
             && self.tier2_local_vars.contains(id.name.as_str())
         {
             let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(self.close_tier2_value_subexpr_doc(
-                receiver, selector, arguments, tuple_doc,
-            )));
+            return Ok(Some(
+                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
+                    .into(),
+            ));
         }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
@@ -432,7 +436,9 @@ impl CoreErlangGenerator {
                 arguments.len(),
             )
         {
-            return Ok(Some(self.generate_block_arity_mismatch(block, arguments)?));
+            return Ok(Some(
+                self.generate_block_arity_mismatch(block, arguments)?.into(),
+            ));
         }
         // Inline Tier 2 block literal with mutations (keyword variant, the
         // same predicate as the unary one).
@@ -440,12 +446,12 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, arguments)?;
-            return Ok(Some(doc.into_doc()));
+            return Ok(Some(doc.into()));
         }
         // Fast path: block literal receiver -> fast inline apply
         if matches!(receiver, Expression::Block(_)) {
             let doc = self.generate_block_value_call(receiver, arguments)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // Compile-time Erlang FFI receiver → fall through
         if Self::is_erlang_ffi_receiver(receiver) {
@@ -464,7 +470,7 @@ impl CoreErlangGenerator {
         // dynamic site (BT-4596).
         self.report_block_value_fallback(receiver, selector);
         let doc = self.generate_value_keyword_guard(receiver, arguments, selector_name)?;
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for `timesRepeat:` with mutation threading.
@@ -475,7 +481,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[0],
             0,
@@ -491,7 +497,7 @@ impl CoreErlangGenerator {
             // something to carry.
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc = self.generate_times_repeat_with_mutations(receiver, body_block)?;
-                return Ok(Some(doc.into_doc()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -505,7 +511,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[1],
             1,
@@ -518,7 +524,7 @@ impl CoreErlangGenerator {
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc =
                     self.generate_to_do_with_mutations(receiver, &arguments[0], body_block)?;
-                return Ok(Some(doc.into_doc()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -532,7 +538,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[2],
             1,
@@ -549,7 +555,7 @@ impl CoreErlangGenerator {
                     &arguments[1],
                     body_block,
                 )?;
-                return Ok(Some(doc.into_doc()));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -564,7 +570,7 @@ impl CoreErlangGenerator {
     /// String primitive methods. String literals use `@primitive` codegen that delegates
     /// to `beamtalk_string`, not `lists:map/filter`.
     ///
-    /// - Returns `Ok(Some(doc))` if the message was a List method and code was generated
+    /// - Returns `Ok(Some(doc.into()))` if the message was a List method and code was generated
     /// - Returns `Ok(None)` if the message is NOT a List method (caller should continue)
     /// - Returns `Err(...)` on error
     ///
@@ -586,7 +592,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // String receivers are no longer skipped here. The
         // non-mutating simple-list-op path already falls back to
         // `beamtalk_primitive:send(recv, selector, [Body])` for non-list
@@ -702,14 +708,14 @@ impl CoreErlangGenerator {
     /// For `doWithKey:` and `keysAndValuesDo:`, these are dictionary-specific selectors
     /// that always require dictionary-specific codegen.
     ///
-    /// - Returns `Ok(Some(doc))` if dictionary-specific code was generated
+    /// - Returns `Ok(Some(doc.into()))` if dictionary-specific code was generated
     /// - Returns `Ok(None)` if the message should be handled by another handler
     pub(in crate::core_erlang) fn try_generate_dict_message(
         &mut self,
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         match selector {
             MessageSelector::Keyword(parts) => {
                 let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
@@ -724,7 +730,7 @@ impl CoreErlangGenerator {
                         let doc = self.generate_dict_do(receiver, &arguments[0])?;
                         // If generate_dict_do returned Nil, no mutations were found;
                         // fall through to runtime dispatch.
-                        if matches!(doc, Document::Nil) {
+                        if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
                             Ok(Some(doc))
@@ -738,7 +744,7 @@ impl CoreErlangGenerator {
                             &arguments[0],
                             &selector_name,
                         )?;
-                        if matches!(doc, Document::Nil) {
+                        if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
                             Ok(Some(doc))

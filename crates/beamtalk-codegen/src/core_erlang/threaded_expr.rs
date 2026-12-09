@@ -357,7 +357,7 @@ impl CoreErlangGenerator {
         let tuple_var = self.fresh_temp_var("Tuple");
         let result_var = self.fresh_temp_var("Result");
         let source_version = self.state_version();
-        let expr_doc = self.expression_doc(expr)?;
+        let expr_doc = self.lower_expression(expr)?.into_doc();
         let new_state = self.next_state_var();
         let target_version = self.state_version();
         stmts.push(ThreadedStmt::Statement(

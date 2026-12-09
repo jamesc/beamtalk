@@ -43,9 +43,9 @@
 //! to the `collection.bt` method, preserving existing behaviour.
 
 use super::super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, leaf};
+use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     Block, BlockParameter, Expression, ExpressionStatement, Identifier, KeywordPart, Literal,
     MessageSelector,
@@ -204,7 +204,7 @@ impl CoreErlangGenerator {
         original_send: &Expression,
         inject_send: &Expression,
         user_selector: &'static str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Both callers (`try_generate_each_with_index` / `try_generate_do_separated_by`)
         // build `inject_send` via `inject_into`, which always returns an
         // `Expression::MessageSend`, so this destructure cannot fail.
@@ -227,33 +227,38 @@ impl CoreErlangGenerator {
         };
         if self.enumeration_threads_actor_state() {
             // The annotated fold (its parentheses make a safe `let`-value).
-            let fold_doc = self.generate_list_inject_for(receiver, initial, body, user_selector)?;
-            let inject_doc = self.annotate_send_with_line(fold_doc, *span);
-            return Ok(self.reproject_enumeration_fold(inject_doc));
+            let fold = self
+                .generate_list_inject_for(receiver, initial, body, user_selector)?
+                .into_carrier("a threaded enumeration fold")?;
+            let inject_doc = self.annotate_send_with_line(fold.into_doc(), *span);
+            return Ok(self
+                .reproject_enumeration_fold(ThreadedCarrier::new(inject_doc))
+                .into());
         }
         // The synthetic send is generated as a message send, not as an
         // expression: its span is not one of the statement's producer sites, so
         // it must not be taken for a producer itself.
         let reproject = self.enumeration_yields_construct_tuple(original_send);
-        let fold_doc = self.generate_list_inject_for(receiver, initial, body, user_selector)?;
+        let fold = self.generate_list_inject_for(receiver, initial, body, user_selector)?;
         if reproject {
-            return Ok(self.reproject_enumeration_fold(fold_doc));
+            let fold = fold.into_carrier("a threaded enumeration fold")?;
+            return Ok(self.reproject_enumeration_fold(fold).into());
         }
-        Ok(fold_doc)
+        Ok(fold)
     }
 
     /// Binds the fold's `{Acc, NewState}` tuple and answers `{'nil', NewState}`.
-    fn reproject_enumeration_fold(&mut self, fold_doc: Document<'static>) -> Document<'static> {
+    fn reproject_enumeration_fold(&mut self, fold: ThreadedCarrier) -> ThreadedCarrier {
         let tuple_var = self.fresh_temp_var("EnumFold");
-        docvec![
+        ThreadedCarrier::new(docvec![
             "let ",
             leaf::var(tuple_var.clone()),
             " = ",
-            fold_doc,
+            fold.into_doc(),
             " in {'nil', ",
             CarrierRef::new(tuple_var).state(),
             "}",
-        ]
+        ])
     }
 
     /// Desugars `receiver eachWithIndex: [:elem :idx | body]` into a
@@ -265,7 +270,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         let [Expression::Block(user_block)] = arguments else {
             return Ok(None);
         };
@@ -319,7 +324,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         let [
             Expression::Block(element_block),
             Expression::Block(separator_block),

@@ -6,6 +6,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::control_flow::family_slots::{self};
 use crate::core_erlang::control_flow::{BodyKind, ListOpKind, ThreadingPlan};
@@ -198,7 +199,7 @@ impl CoreErlangGenerator {
         // order.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the while loop expression (returns {'nil', StateAcc} tuple)
-        let loop_doc = self.expression_doc(expr)?;
+        let loop_doc = self.generate_carrier_expression(expr)?.into_doc();
         let threaded_locals = self.get_while_threaded_locals(expr);
         Ok(self.emit_vt_loop_open_extraction(
             loop_doc,
@@ -309,7 +310,7 @@ impl CoreErlangGenerator {
         // see the analogous comment in `generate_vt_while_open`.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the counted loop expression (returns {'nil', StateAcc} tuple).
-        let loop_doc = self.expression_doc(expr)?;
+        let loop_doc = self.lower_expression(expr)?.into_doc();
         let threaded_locals = Self::counted_loop_body_block(expr)
             .map(|body| self.loop_threaded_locals(body, None))
             .unwrap_or_default();
@@ -343,7 +344,10 @@ impl CoreErlangGenerator {
         // BT-3827: the `Self` family a field-writing fold carries at element 3.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the list-op expression (returns a {value, StateAcc} tuple).
-        let loop_doc = self.with_fold_self_slot_consumer(expr, |this| this.expression_doc(expr))?;
+        let loop_doc = self.with_fold_self_slot_consumer(expr, |this| {
+            this.generate_carrier_expression(expr)
+                .map(ThreadedCarrier::into_doc)
+        })?;
         let threaded_locals = Self::foldl_list_op_body_block(expr)
             .map(|_| self.producer_threaded_locals(expr))
             .unwrap_or_default();

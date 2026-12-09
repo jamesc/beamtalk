@@ -10,6 +10,7 @@
 //! - Name conversions (class names, module names)
 //! - Class identity (DDD Value Object bundling module + class names)
 
+use crate::core_erlang::carrier::Lowered;
 use std::fmt::Write as _;
 
 use super::{CoreErlangGenerator, Result};
@@ -284,7 +285,7 @@ impl CoreErlangGenerator {
     ) -> Result<(beamtalk_cerl_doc::Document<'static>, bool)> {
         self.set_repl_loop_mutated(false);
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(expr)));
-        let doc = self.generate_expression(expr);
+        let doc = self.lower_expression(expr).map(Lowered::into_doc);
         self.set_repl_unpack_site(previous);
         let doc = doc?;
         let mutated = self.repl_loop_mutated();

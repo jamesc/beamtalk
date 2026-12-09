@@ -11,6 +11,7 @@
 //! sequential Tier 2 cascade).
 
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -283,7 +284,7 @@ impl CoreErlangGenerator {
             // path and must not report it.
             if let Expression::Block(block) = receiver.as_ref() {
                 self.tier2_evaluated_block_sites.insert(block.span);
-                let doc = self.expression_doc(expr);
+                let doc = self.lower_expression(expr).map(Lowered::into_doc);
                 self.tier2_evaluated_block_sites.remove(&block.span);
                 return doc;
             }
