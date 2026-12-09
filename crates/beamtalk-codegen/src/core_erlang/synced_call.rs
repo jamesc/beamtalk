@@ -56,7 +56,6 @@ use super::{CodeGenContext, CoreErlangGenerator};
 use crate::core_erlang::docvec;
 use crate::core_erlang::leaf;
 use beamtalk_cerl_doc::Document;
-use beamtalk_cerl_doc::form;
 use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
@@ -120,10 +119,6 @@ pub(in crate::core_erlang) struct SyncedCallState {
     /// [`VerifyError::UnbracketedGuardedOperator`], separately from
     /// [`Self::gaps`] so the two rules stay cleanly separable.
     pub(in crate::core_erlang) guarded_op_gaps: Vec<UnbracketedSend>,
-    /// Tier 2 `StateAcc` field reads (BT-4122): reported as
-    /// [`VerifyError::FieldReadFromStateAcc`], separately from both lists
-    /// above so the three rules stay cleanly separable.
-    pub(in crate::core_erlang) tier2_stateacc_gaps: Vec<UnbracketedSend>,
     /// Uses of a bracketing loop's entry `State` inside the loop (BT-4179),
     /// reported as [`VerifyError::CatchWithoutStateRestore`]
     /// ([`StateRestoreDefect::PreStateOverLiveCell`]) for an `on:do:`
@@ -227,7 +222,6 @@ impl SyncedCallState {
             window_depth: 0,
             gaps: Vec::new(),
             guarded_op_gaps: Vec::new(),
-            tier2_stateacc_gaps: Vec::new(),
             stale_state_gaps: Vec::new(),
             guarded_op_loops: std::cell::RefCell::default(),
             inlined_classes: std::cell::RefCell::default(),
@@ -1163,7 +1157,6 @@ impl CoreErlangGenerator {
             result: None,
             load: None,
             span: prestore.at,
-            tier2_local_rebinds: Vec::new(),
             // The store is the read choke point's answer for a `^`
             // (`StateReadSite::NlrThrowState`), never a frame's scratch
             // `StateAcc`: in a direct-params or tuple-accumulator loop it is
@@ -1219,7 +1212,6 @@ impl CoreErlangGenerator {
             result: None,
             load: None,
             span,
-            tier2_local_rebinds: Vec::new(),
             on_private_scratch: false,
             fast_path: None,
             reads: None,
@@ -1279,7 +1271,6 @@ impl CoreErlangGenerator {
             result: None,
             load: None,
             span,
-            tier2_local_rebinds: Vec::new(),
             on_private_scratch: false,
             fast_path: None,
             reads: None,
@@ -1318,7 +1309,6 @@ impl CoreErlangGenerator {
                 frame,
             )),
             span,
-            tier2_local_rebinds: Vec::new(),
             on_private_scratch: self.in_private_scratch,
             fast_path: None,
             reads: None,
@@ -1373,17 +1363,8 @@ impl CoreErlangGenerator {
         self.synced.guarded_op_gaps.push(gap);
     }
 
-    /// BT-4122: records one Tier 2 `StateAcc` field access, reported as
-    /// [`VerifyError::FieldReadFromStateAcc`] separately from both lists
-    /// above. `selector` names the send or access, suffixed by the caller
-    /// with which fun-body arm fired (read or write).
-    pub(in crate::core_erlang) fn record_tier2_stateacc_gap(&mut self, selector: String, at: Span) {
-        let gap = self.make_unbracketed_send(selector, at);
-        self.synced.tier2_stateacc_gaps.push(gap);
-    }
-
-    /// One gap record for `selector` at `at`, shared by [`Self::record_gap`],
-    /// [`Self::record_guarded_op_gap`] and [`Self::record_tier2_stateacc_gap`].
+    /// One gap record for `selector` at `at`, shared by [`Self::record_gap`] and
+    /// [`Self::record_guarded_op_gap`].
     fn make_unbracketed_send(&self, selector: String, at: Span) -> UnbracketedSend {
         let region = self.user_code_region();
         UnbracketedSend {
@@ -1441,7 +1422,6 @@ impl CoreErlangGenerator {
         // `VerifyError` variant (own arms, no shared shaping with the gaps
         // above).
         let guarded_op_gaps = std::mem::take(&mut self.synced.guarded_op_gaps);
-        let tier2_stateacc_gaps = std::mem::take(&mut self.synced.tier2_stateacc_gaps);
         let stale_state_gaps = std::mem::take(&mut self.synced.stale_state_gaps);
         self.finish_nlr_closure_gaps(module_span);
         #[cfg(any(test, feature = "test"))]
@@ -1458,13 +1438,6 @@ impl CoreErlangGenerator {
                         site: g.site.site.clone(),
                         chain: g.site.chain.clone(),
                         selector: format!("guarded-op {}", g.selector),
-                        region: g.region,
-                    }));
-                log.borrow_mut()
-                    .extend(tier2_stateacc_gaps.iter().map(|g| SiteRecord {
-                        site: g.site.site.clone(),
-                        chain: g.site.chain.clone(),
-                        selector: format!("tier2 {}", g.selector),
                         region: g.region,
                     }));
                 log.borrow_mut()
@@ -1501,19 +1474,6 @@ impl CoreErlangGenerator {
         self.report_threaded_ir_verify_errors(
             &guarded_op_errors,
             "guarded operator in a stateless loop outside a loop-level bracket",
-            module_span,
-        );
-        let tier2_errors: Vec<VerifyError> = tier2_stateacc_gaps
-            .iter()
-            .map(|g| VerifyError::FieldReadFromStateAcc {
-                selector: g.selector.clone(),
-                region: g.region,
-                at: g.at,
-            })
-            .collect();
-        self.report_threaded_ir_verify_errors(
-            &tier2_errors,
-            "field read from a Tier 2 block's StateAcc",
             module_span,
         );
         let stale_state_errors: Vec<VerifyError> = stale_state_gaps
@@ -1781,32 +1741,6 @@ impl CoreErlangGenerator {
         self.synced.nlr_cover.truncate(nlr_cover_depth);
     }
 
-    /// Core-var rebinds for a merged Tier 2 call's captured locals
-    /// (BT-4122): `(core var, state key)` pairs, resolved against the
-    /// current bindings like the statement unpacker's rebinds (a shadowed
-    /// local rebinds its live Core name, not the deterministic one). The
-    /// bracket renders them after its reload, reading each fresh value
-    /// out of the reloaded state. Empty when the prescan recorded no
-    /// mutations (defensive: the merge predicate already proved this is
-    /// a may-write Tier 2 call, so the merge still threads its state).
-    pub(in crate::core_erlang) fn tier2_merge_rebinds(
-        &mut self,
-        expr: &Expression,
-    ) -> Vec<(String, String)> {
-        // Unwrap: the operand may be paren-wrapped (`(b value) + ...`),
-        // and the prescan lookup matches sends, not parens.
-        let Some(mutations) = self.get_inline_block_captured_mutations(expr.unwrap_parens()) else {
-            return Vec::new();
-        };
-        mutations
-            .iter()
-            .map(|var| {
-                let core_var = self.resolve_local_core_var(var);
-                (core_var, Self::local_state_key(var))
-            })
-            .collect()
-    }
-
     /// Builds the [`ThreadedStmt::SyncedCall`] around the call `tv` ends in
     /// (`expr` compiled in a window): store the current `State`, make the
     /// call, reload the next version. A value that is not a call document
@@ -1855,29 +1789,6 @@ impl CoreErlangGenerator {
                 value: ValueRef::Doc(call),
             };
         }
-        // BT-4122: a may-write Tier 2 call merges here — the same
-        // predicate its `close_tier2_value_subexpr_doc` read, so the wrap
-        // unpacks exactly the calls the close handed a raw tuple.
-        let tier2_merged =
-            Self::tier2_merge_call_name(expr).is_some_and(|name| self.tier2_operand_merges(name));
-        let mut call = call;
-        let tier2_local_rebinds = if tier2_merged {
-            // The apply answered `{Result, NewState}`: the bracket's value
-            // is element 1 (element 2 went to the cell at the fun's exit,
-            // and the reload below reads it back).
-            let tuple_var = self.fresh_temp_var("T2Merge");
-            call = docvec![
-                "let ",
-                leaf::var(tuple_var.clone()),
-                " = ",
-                call,
-                " in ",
-                form::element(1, leaf::var(tuple_var)),
-            ];
-            self.tier2_merge_rebinds(expr)
-        } else {
-            Vec::new()
-        };
         let mut prelude = tv.prelude;
         // The `State` the call runs against is the one the prelude left, not the
         // counter: the call's own operands may have minted versions inside a
@@ -1904,11 +1815,11 @@ impl CoreErlangGenerator {
         self.next_state_var();
         let load = VersionedVar::new(VersionPrefix::State, self.state_version(), frame);
         let result = self.fresh_temp_var("Synced");
-        // BT-4279: a value bracket with no Tier 2 rebinds takes the offered
-        // fast path; its call is then the guarded send without the operand
-        // bindings, which render ahead of the guard.
+        // BT-4279: a value bracket takes the offered fast path; its call is
+        // then the guarded send without the operand bindings, which render
+        // ahead of the guard.
         let (call, fast_path) = match offered {
-            Some(pending) if !tier2_merged => (pending.slow_call, Some(pending.fast_path)),
+            Some(pending) => (pending.slow_call, Some(pending.fast_path)),
             _ => (call, None),
         };
         prelude.push(ThreadedStmt::SyncedCall {
@@ -1917,7 +1828,6 @@ impl CoreErlangGenerator {
             result: Some(result.clone()),
             load: Some(load),
             span,
-            tier2_local_rebinds,
             on_private_scratch: self.in_private_scratch,
             fast_path,
             reads: None,

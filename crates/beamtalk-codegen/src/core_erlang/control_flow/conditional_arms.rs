@@ -699,7 +699,7 @@ impl CoreErlangGenerator {
             // rebind captured local-var mutations from
             // NewState so a later read in this branch sees the
             // mutated value.
-            if let Some(mutations) = self.get_inline_block_captured_mutations(expr) {
+            if let Some(mutations) = Self::get_inline_block_captured_mutations(expr) {
                 let new_state_name = self.current_state_var();
                 let re_reads: Vec<Document<'static>> = self.rebind_threaded_locals(
                     &mutations,

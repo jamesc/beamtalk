@@ -260,9 +260,6 @@ impl NlrCatchVars {
 /// [`NlrSlot::carry`]) both read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::core_erlang) enum NlrSlot {
-    /// BT-4122: a merged Tier 2 fun: the cell merged with the fun's current
-    /// locals (the throw bypasses the fun's exit flush).
-    Tier2Merged,
     /// A class method: `nil`. A class has no state of its own (ADR 0153), so
     /// a `^` unwinding out of one has nothing to hand back.
     ClassMethod,
@@ -286,7 +283,7 @@ impl NlrSlot {
     /// method, whose throw carries no state.
     pub(in crate::core_erlang) fn carry(self) -> Option<NlrCarry> {
         match self {
-            Self::Tier2Merged | Self::CellClosure => Some(NlrCarry::Live),
+            Self::CellClosure => Some(NlrCarry::Live),
             Self::ClassMethod => None,
             Self::Repl => Some(NlrCarry::Bindings),
             Self::Actor => Some(NlrCarry::ActorState),
@@ -298,9 +295,7 @@ impl NlrSlot {
 impl CoreErlangGenerator {
     /// The [`NlrSlot`] of the code being lowered.
     pub(in crate::core_erlang) fn nlr_slot(&self) -> NlrSlot {
-        if self.tier2_merged_fun.is_some() {
-            NlrSlot::Tier2Merged
-        } else if self.in_class_method() {
+        if self.in_class_method() {
             NlrSlot::ClassMethod
         } else if self.is_repl_mode() {
             NlrSlot::Repl
@@ -318,24 +313,6 @@ impl CoreErlangGenerator {
     /// ([`NlrSlot`]).
     pub(in crate::core_erlang) fn nlr_throw_state_doc(&mut self, span: Span) -> Document<'static> {
         match self.nlr_slot() {
-            NlrSlot::Tier2Merged => {
-                let captured = self
-                    .tier2_merged_fun
-                    .as_ref()
-                    .map(|merged| merged.captured.clone())
-                    .unwrap_or_default();
-                let take_var = self.fresh_temp_var("T2Nlr");
-                let (flush_doc, final_acc) = self.tier2_flush_locals_doc(&take_var, &captured);
-                docvec![
-                    "let ",
-                    leaf::var(take_var),
-                    " = ",
-                    threaded_ir::cell_take_call(),
-                    " in ",
-                    flush_doc,
-                    leaf::var(final_acc),
-                ]
-            }
             NlrSlot::ClassMethod => leaf::atom("nil"),
             NlrSlot::Repl => self.repl_nlr_state_doc(span),
             // ADR 0146 (BT-4536): the state its reads see. At home it is the
@@ -364,14 +341,13 @@ impl CoreErlangGenerator {
     /// ADR 0137 §5 / ADR 0146: whether a `^` thrown here stores its state to
     /// the actor-state cell before the throw: an actor instance method's
     /// threaded body (the cell protocol's scope outside a closure, whose
-    /// state already is the cell), and a merged Tier 2 fun (BT-4122, which
-    /// stores its merged map). The cell is then current whenever a `^`
+    /// state already is the cell). The cell is then current whenever a `^`
     /// starts: a cleanup the throw runs reads it, and the method's NLR
     /// boundary commits it (`beamtalk_actor_state:commit/2`). The one
     /// decision behind every actor `^` throw: the generic `Return` lowering
     /// and [`Self::nlr_throw_stmt`].
     pub(in crate::core_erlang) fn nlr_throw_stores_cell(&self) -> bool {
-        self.synced_calls_active() || self.tier2_merged_fun.is_some()
+        self.synced_calls_active()
     }
 
     /// A `^` a conditional arm lowers to `ThreadedIr`
@@ -380,13 +356,6 @@ impl CoreErlangGenerator {
     /// arm's threaded scope) to the method's boundary, storing it to the cell
     /// first where the cell is live ([`Self::nlr_throw_stores_cell`]).
     /// Answers the node and the variable its (never-produced) result binds.
-    ///
-    /// Only an arm of a threaded actor body reaches it: a merged Tier 2 fun's
-    /// body is cell-mode, so its arm `^`s take the generic `Return` lowering,
-    /// whose throw carries the merged map ([`NlrSlot::Tier2Merged`]); merged
-    /// funs are also reachable only in unvalidated compiles (ADR 0133).
-    /// Pinned by `tests/tier2_merge.rs`'s
-    /// `merged_fun_arm_returns_carry_the_merged_map`.
     pub(in crate::core_erlang) fn nlr_throw_stmt(
         &mut self,
         token: String,

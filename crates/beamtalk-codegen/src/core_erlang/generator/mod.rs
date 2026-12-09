@@ -348,50 +348,6 @@ pub struct CoreErlangGenerator {
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
-    /// Local variables in the current method/block body known to hold
-    /// a Tier 2 block value — i.e. a `var := [block]` assignment where the
-    /// block literal has captured-local or field mutations, *and* every later
-    /// reference to `var` in the same body is a safe `value`/`value:`/etc.
-    /// call (proven by `prescan_tier2_local_vars`, which runs once at the top
-    /// of `lower_body_exprs_with_reply` before classification starts).
-    /// `value:` / `value:value:` calls on a variable in this set use the
-    /// stateful Tier 2 protocol: `apply _Fun(Args..., State) → {Result, NewState}`.
-    /// A block whose safety can't be proven (returned, passed elsewhere,
-    /// reassigned, ...) is deliberately left out — it keeps hitting the
-    /// `generate_block`/`validate_stored_closure` compile-time diagnostic
-    /// instead, since no known call site would thread state through it.
-    pub(in crate::core_erlang) tier2_local_vars: std::collections::HashSet<String>,
-    /// For each name in `tier2_local_vars` whose assigned block's
-    /// only mutation is a captured outer local (not a field write), the
-    /// names of those captured locals — mirrors what `captured_mutations_for_block`
-    /// computes for an inline block literal, but keyed by variable name so a
-    /// later `value(:...)` call site (which only has an identifier, not the
-    /// block AST) can still find them. Populated alongside `tier2_local_vars`
-    /// in `prescan_tier2_local_vars`; consulted by
-    /// `get_inline_block_captured_mutations` to rebind the caller's own
-    /// variable after the call, the same way it already does for an inline
-    /// block literal receiver.
-    pub(in crate::core_erlang) tier2_local_var_captured_mutations:
-        std::collections::HashMap<String, Vec<String>>,
-    /// The names in `tier2_local_vars` whose assigned block may write the
-    /// actor's fields when run (`may_write_actor_state` on the block's
-    /// mutation analysis).
-    /// A later `value(:...)` call site only has the identifier, so the Tier 2
-    /// merge (BT-4122) reads this to decide whether an operand call merges
-    /// into its bracket (element-1 value, reloaded state, rebound locals)
-    /// or keeps the legacy drop. Populated alongside `tier2_local_vars` in
-    /// `prescan_tier2_local_vars`.
-    pub(in crate::core_erlang) tier2_local_var_may_write_state: std::collections::HashSet<String>,
-    /// Whether the body being compiled is a Tier 2 stateful `fun` (BT-4122):
-    /// set while `generate_block_stateful_fun` lowers its body (legacy or
-    /// merged). Field access lowerings read it for the `FieldReadFromStateAcc`
-    /// rule's fun-body arm.
-    pub(in crate::core_erlang) in_tier2_stateful_body: bool,
-    /// The merged Tier 2 `fun` being lowered, if any (BT-4122): marks
-    /// the body so `^` flushes locals into the `take()` it carries (a
-    /// Tier 2 call inside cannot happen — no Tier 2 local is promotable
-    /// in a nested block).
-    pub(in crate::core_erlang) tier2_merged_fun: Option<super::blocks::Tier2MergedFun>,
     /// Diagnostic warnings emitted during code generation.
     ///
     /// Collected during generation and returned to callers via
@@ -716,11 +672,6 @@ impl CoreErlangGenerator {
             in_private_scratch: false,
             in_super_send_producer: false,
             source_path: None,
-            tier2_local_vars: std::collections::HashSet::new(),
-            tier2_local_var_captured_mutations: std::collections::HashMap::new(),
-            tier2_local_var_may_write_state: std::collections::HashSet::new(),
-            in_tier2_stateful_body: false,
-            tier2_merged_fun: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
             codegen_diagnostics_enabled: std::env::var("BEAMTALK_CODEGEN_DIAGNOSTICS")

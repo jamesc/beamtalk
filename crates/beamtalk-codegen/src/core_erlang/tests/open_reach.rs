@@ -113,19 +113,16 @@ fn the_exception_construct_open_is_reached_by_user_source_on_its_way_to_a_reject
     );
 }
 
-/// BT-5914: the legacy Tier 2 `fun` builder (`generate_block_stateful_fun`) is
-/// reached by validated source. A `match:` whose arms assign a captured local,
-/// inside a loop of an actor method, lowers each arm as a stateful `fun`
-/// (`StateAcc` in, `{Result, StateAcc}` out). The validator accepts it (an arm is
-/// not a stored block), and no `stdlib`, `BUnit`, example or REPL corpus case
-/// holds it, so a corpus-wide zero-hit run does not prove the builder dead.
-/// Delete Tier 2 only after this shape lowers in place; until then this row
-/// fails the day the builder stops being reached, so the note below cannot go
-/// stale. The shapes that are NOT reached (the prescan promotion of
-/// `v := [writing block]` and the merged builder) are rejected by ADR 0133
-/// (`Escape::Stored`, the `adr0132stored_value_*.bt.rejected` fixtures).
+/// BT-5914, BT-5919: a `match:` arm that answers a block literal writing a captured
+/// local is lowered in place, not as a Tier 2 `fun`. The arm answers the block
+/// without running it, and the validator accepts the shape where the answered
+/// value is dropped (a statement, a loop body). It is lowered as a closed `fun`
+/// that raises `stateful_block_dispatch` when applied (`generate_unrun_writing_block`),
+/// and the stateful builder it once reached is deleted. Every other position of
+/// such a block is a compile error (ADR 0133, the `adr0132stored_value_*.bt.rejected`
+/// fixtures); `tier2_dead_corpus.rs` covers the whole grid.
 #[test]
-fn the_tier2_stateful_fun_is_reached_by_a_writing_match_arm_in_a_loop() {
+fn a_writing_match_arm_in_a_loop_is_lowered_in_place() {
     let src = "Actor subclass: Tier2ReachProbe\n  state: x = 0\n\n  run: _items =>\n    count := 0\n    1 to: 3 do: [:i |\n      count := count + 1\n      i match: [1 -> [count := count + 1]; _ -> [count := count + 2]]\n    ]\n    count\n";
     let (module, parse_diagnostics) = parse(lex_with_eof(src));
     assert!(parse_diagnostics.is_empty(), "{parse_diagnostics:?}");
@@ -141,13 +138,8 @@ fn the_tier2_stateful_fun_is_reached_by_a_writing_match_arm_in_a_loop() {
     let (hits, result) = compile(src);
     assert!(result.is_ok(), "{result:?}");
     assert!(
-        hits.contains("tier2_stateful_fun"),
-        "the legacy Tier 2 builder is no longer reached by this shape ({hits:?}): \
-         if match arms lower in place now, Tier 2 can be deleted (BT-5914)"
-    );
-    assert!(
-        !hits.contains("tier2_merged_fun") && !hits.contains("prescan_tier2_promotion"),
-        "these were proven unreachable by the validator: {hits:?}"
+        hits.contains("unrun_writing_block"),
+        "the arm's block is no longer lowered in place as an unrun closure ({hits:?})"
     );
 }
 
