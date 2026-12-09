@@ -223,8 +223,133 @@ impl CoreErlangGenerator {
         // from an earlier (possibly failed) lowering must not leak into this
         // body, and `with_exit_store` takes it when this body is done.
         threaded_ir::take_cell_store_emitted();
+        // ADR 0156 Phase 1 (BT-5948): under the compile-wide flag the body
+        // lowers in cell mode, with no `State` threaded.
+        if self.actor_cell_mode_applies() {
+            match Self::cell_mode_opt_out(method) {
+                None => {
+                    return self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method));
+                }
+                Some(reason) => self.emit_codegen_diagnostic(
+                    format!(
+                        "cell mode: `{}` keeps the threaded lowering ({reason})",
+                        method.selector.name()
+                    ),
+                    method.span,
+                ),
+            }
+        }
         let body = super::super::util::collect_body_exprs(&method.body);
         self.lower_body_exprs_with_reply(&body, true)
+    }
+
+    /// ADR 0156 Phase 1 (BT-5948): the body of an actor instance method in cell
+    /// mode. It threads no `State`: the cell is the one home of the actor's
+    /// fields, so the body lowers exactly as a closure's does in cell mode (the
+    /// shared block-body lowering, which every loop, conditional and
+    /// exception shape already supports there), and the method answers
+    /// `{reply, Value, take()}`, the cell as it stands at the exit.
+    ///
+    /// The method opens by storing its entry `State` (a caller that is not in
+    /// cell mode may hold a newer state than the cell). A root `^` ends the
+    /// body: its value is the method's value.
+    fn lower_cell_actor_method_body(
+        &mut self,
+        method: &MethodDefinition,
+    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
+        use threaded_ir::ThreadedStmt;
+        let span = method.span;
+        let mut stmts = vec![ThreadedStmt::Statement(
+            form::let_prefix(
+                leaf::var("_EntryStore"),
+                threaded_ir::cell_put_call(leaf::var("State")),
+            ),
+            span,
+        )];
+        // The entry store is the only cell store of the straight-line part and
+        // every exit answers the cell: the exit store (`with_exit_store`) would
+        // put back what `take()` just read. A body that stores again marks it.
+        threaded_ir::take_cell_store_emitted();
+
+        let mut body = super::super::util::collect_body_exprs(&method.body);
+        // A root `^` is the method's last statement, whatever follows it.
+        if let Some(at) = body
+            .iter()
+            .position(|e| matches!(e, Expression::Return { .. }))
+        {
+            body.truncate(at + 1);
+            if let Some(Expression::Return { value, .. }) = body.pop() {
+                body.push(value);
+            }
+        }
+        if body.is_empty() {
+            stmts.push(ThreadedStmt::Statement(Self::cell_reply_doc(leaf::var("Self")), span));
+            return Ok(stmts);
+        }
+        let last = body.len() - 1;
+        let lowered = self.with_local_producer_sites(&body, |outer| outer.with_closure_body_frame(&body, |this| {
+            let mut stmts: Vec<ThreadedStmt> = Vec::new();
+            for (i, expr) in body.iter().enumerate() {
+                let is_last = i == last;
+                let expr = if is_last { *expr } else { expr.unwrap_parens() };
+                // A local-threading producer at a root site (the method-root
+                // rule, shared with class and value-type methods) rebinds its
+                // locals into the statements after it, in the closure body
+                // frame the rest of the body lowers in.
+                let mut producer: Vec<ThreadedStmt> = Vec::new();
+                let frame = this.current_frame();
+                if let Some(result_var) =
+                    this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
+                {
+                    let mut doc = this.closure_prelude_doc(&producer, expr.span());
+                    if is_last {
+                        doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+                    }
+                    stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+                    continue;
+                }
+                // Anything else lowers as a statement of a plain closure
+                // body does: the cell is the home of every field.
+                let kind = this.classify_block_expr(expr, is_last);
+                // A loop or fold that writes an outer local but is not a
+                // producer at its site (`flatMap:`, `takeWhile:`, ...): the
+                // validator warns `discarded_update` and the write is dropped,
+                // as in a threaded actor method. A closure body rejects it.
+                let doc = if matches!(
+                    kind,
+                    super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
+                ) {
+                    let value = this.lower_expression(expr).map(Lowered::into_doc)?;
+                    if is_last {
+                        value
+                    } else {
+                        docvec![
+                            form::let_prefix(leaf::var(this.fresh_temp_var("seq")), value)
+                        ]
+                    }
+                } else {
+                    this.generate_block_expr(expr, &kind)?
+                };
+                let doc = if is_last { Self::cell_reply_doc(doc) } else { doc };
+                stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+            }
+            Ok(stmts)
+        }))?;
+        stmts.extend(lowered);
+        Ok(stmts)
+    }
+
+    /// `{'reply', Value, take()}`: a cell-mode method's answer, the value
+    /// computed first and the cell taken after it.
+    fn cell_reply_doc(value: Document<'static>) -> Document<'static> {
+        docvec![
+            form::let_prefix(leaf::var("_CellReply"), value),
+            form::tuple([
+                leaf::atom("reply"),
+                leaf::var("_CellReply"),
+                threaded_ir::cell_take_call(),
+            ]),
+        ]
     }
 
     /// (ADR 0111 Addendum 4 task 2): mints the NLR token (if

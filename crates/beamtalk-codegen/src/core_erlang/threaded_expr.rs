@@ -850,9 +850,12 @@ impl CoreErlangGenerator {
         use beamtalk_core::semantic_analysis::block_facts::RootMethodKind;
         // ADR 0137 §3: an actor closure threads no `State`, like a class method
         // (locals through a fresh scratch map, fields in place).
-        if self.in_class_method() || self.in_cell_closure() {
+        // A cell-mode actor method body (ADR 0156 Phase 1) is an actor method:
+        // the validator's actor rules decide what it may write, whatever home
+        // its fields have.
+        if self.in_class_method() || (self.in_cell_closure() && !self.in_method_cell_mode()) {
             Some(RootMethodKind::Class)
-        } else if self.in_actor_instance_context() {
+        } else if self.in_actor_instance_context() || self.in_method_cell_mode() {
             Some(RootMethodKind::Actor)
         } else if self.context == super::CodeGenContext::ValueType {
             Some(RootMethodKind::ValueType)

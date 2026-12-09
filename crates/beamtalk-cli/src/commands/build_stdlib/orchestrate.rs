@@ -83,6 +83,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // incremental skip would leave its snapshot stale or empty.
     let want_core_snapshot = std::env::var_os("BEAMTALK_CORE_SNAPSHOT_DIR").is_some();
     if !want_core_snapshot
+        && crate::commands::cell_mode_stamp::matches(&ebin_dir)
         && is_stdlib_up_to_date(
             &ebin_dir,
             &source_files,
@@ -197,6 +198,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     compiler
         .compile_batch(&core_files)
         .wrap_err("Failed to compile stdlib Core Erlang to BEAM")?;
+    crate::commands::cell_mode_stamp::write(&ebin_dir)?;
 
     write_stdlib_generated_outputs(
         &ebin_dir,

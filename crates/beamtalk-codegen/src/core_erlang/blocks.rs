@@ -1064,7 +1064,9 @@ impl CoreErlangGenerator {
         //
         // A class method threads nothing (ADR 0130 §3): `value` is compiled as
         // an ordinary expression and bound, with no prelude of its own.
-        if self.threads_no_actor_state() {
+        // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
+        // root sites sequence their producers ahead, like an actor method's.)
+        if self.threads_no_actor_state() && !self.in_method_cell_mode() {
             let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
             self.bind_var(var_name, &core_var);
             return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);

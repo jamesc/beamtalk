@@ -7,10 +7,13 @@
 // docs/development/actor-state-cell.md § 10.
 //
 // Tests marked KEPT pass today and must pass unchanged under cell-only mode.
-// The BUnit runner has no known-red or expected-failure mechanism (only the
-// unconditional `skip:`, which would stop the test running), so the one
-// assertion whose answer changes (`viaSelfSend`) pins today's value (0) and
-// names BT-5948, which flips it to 9.
+// The one assertion whose answer changes is `viaSelfSend` (0 threaded, 9 in
+// cell mode, ADR 0156 owner decision 3). BT-5948 (Phase 1) added the temporary
+// compile-wide flag `BEAMTALK_ACTOR_CELL_MODE=1`, so that test asserts the value
+// of the mode the fixtures were compiled in. The mode is read from the same
+// variable the compiler was run with, which the agreement oracle
+// (`just test-cell-mode-oracle`) sets for the build and the run alike. Phase 2
+// (BT-5949) makes cell mode the default and drops the 0.
 
 TestCase subclass: Bt5946ActorStateRulesTest
 
@@ -42,13 +45,15 @@ TestCase subclass: Bt5946ActorStateRulesTest
     Bt5946Pin spawn lexical: sink
     self assert: sink last equals: 7
 
-  // CHANGES in BT-5948 (Phase 1, cell mode): intended result is 9. Today the
-  // callee held its write in its locals when it raised, so the cleanup sees
-  // the entry state, 0. BT-5948 flips this assertion to 9.
+  // The one answer that changes with the mode. Threaded (default): the callee
+  // held its write in its locals when it raised, so the cleanup sees the entry
+  // state, 0. Cell mode: the write went to the cell when it was made, so the
+  // cleanup sees 9, the intended result.
   testEnsureViaSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaSelfSend: sink
-    self assert: sink last equals: 0
+    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [9] ifFalse: [0]
+    self assert: sink last equals: expected
 
   testEnsureViaDoBlockCleanupSeesCalleeWrite =>
     sink := Bt5946Sink spawn

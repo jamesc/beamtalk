@@ -99,6 +99,7 @@ pub mod beam_environment;
 pub mod build;
 pub(crate) mod build_cache;
 pub(crate) mod build_stamp;
+pub(crate) mod cell_mode_stamp;
 pub mod build_stdlib;
 pub mod check;
 pub mod clean;
