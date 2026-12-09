@@ -2566,7 +2566,7 @@ t_reload_method_definition_success(Proj) ->
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
     ?assertEqual(<<>>, EmptyBin).
 
-%% BT-5917 (ADR 0156): a REPL `Class >> sel => ...` runs in the eval worker
+%% BT-5917 (ADR 0157): a REPL `Class >> sel => ...` runs in the eval worker
 %% (`beamtalk_repl_shell:spawn_eval_worker/1`), and `interrupt` and the heap
 %% limit stop that worker with `exit(Pid, kill)`, which cannot be trapped. The
 %% install is load -> activate -> store source -> ChangeLog, with no

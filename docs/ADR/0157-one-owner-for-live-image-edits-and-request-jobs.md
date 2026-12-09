@@ -1,4 +1,4 @@
-# ADR 0156: One Owner for Live-Image Edits and Per-Request Jobs in the Workspace
+# ADR 0157: One Owner for Live-Image Edits and Per-Request Jobs in the Workspace
 
 ## Status
 Proposed (2026-12-09)

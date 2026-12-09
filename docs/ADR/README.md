@@ -182,7 +182,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0153](0153-remove-class-variables.md) | Remove Class Variables (`classState:`) | Accepted | 2026-11-24 |
 | [0154](0154-uat-external-acceptance-gate-for-full-environments.md) | beamtalk-uat as the External Acceptance Gate for Full Environments | Accepted (2026-11-26) | 2026-11-26 |
 | [0155](0155-optional-keys-in-map-patterns.md) | Optional Keys in Map Patterns | Accepted | 2026-11-27 |
-| [0156](0156-one-owner-for-live-image-edits-and-request-jobs.md) | One Owner for Live-Image Edits and Per-Request Jobs in the Workspace | Proposed | 2026-12-09 |
+| [0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) | One Owner for Live-Image Edits and Per-Request Jobs in the Workspace | Proposed | 2026-12-09 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 
