@@ -36,62 +36,10 @@
 //! `ifTrue:`/`ifFalse:`).
 
 use crate::ast::{Expression, MessageSelector, WellKnownSelector};
-
-/// The conditional selectors the type-checker intrinsifies: the one list
-/// [`is_state_threading_keyword_selector`], [`is_conditional_selector`] and
-/// [`assignment_threading_constructs`] read.
-const CONDITIONAL_WELL_KNOWN: &[WellKnownSelector] = &[
-    WellKnownSelector::IfTrue,
-    WellKnownSelector::IfFalse,
-    WellKnownSelector::IfTrueIfFalse,
-    // ADR 0118 phase 4: `ifNil:`/`ifNil:ifNotNil:`/`ifNotNil:ifNil:` get the
-    // same `_with_mutations` inline-case treatment as `ifNotNil:`: their block
-    // argument(s) are analysed for field mutations the same way.
-    WellKnownSelector::IfNil,
-    WellKnownSelector::IfNotNil,
-    WellKnownSelector::IfNilIfNotNil,
-    WellKnownSelector::IfNotNilIfNil,
-];
-
-/// The state-threading keyword selectors that are control constructs but not
-/// [`WellKnownSelector`]s: loops, `ensure:`, and `and:`/`or:` (see the module
-/// doc comment). With [`CONDITIONAL_WELL_KNOWN`], `on:do:` and
-/// [`COLLECTION_KEYWORD_SELECTORS`], the one list behind
-/// [`is_state_threading_keyword_selector`].
-const CONTROL_KEYWORD_SELECTORS: &[&str] = &[
-    "and:",
-    "or:",
-    "whileTrue:",
-    "whileFalse:",
-    "timesRepeat:",
-    "to:do:",
-    "to:by:do:",
-    "ensure:",
-];
-
-/// The state-threading keyword selectors that are collection messages.
-const COLLECTION_KEYWORD_SELECTORS: &[&str] = &[
-    "do:",
-    "collect:",
-    "select:",
-    "reject:",
-    "detect:",
-    "detect:ifNone:",
-    "inject:into:",
-    "count:",
-    "anySatisfy:",
-    "allSatisfy:",
-    "flatMap:",
-    "takeWhile:",
-    "dropWhile:",
-    "groupBy:",
-    "partition:",
-    "sort:",
-    "eachWithIndex:",
-    "do:separatedBy:",
-    "doWithKey:",
-    "keysAndValuesDo:",
-];
+use crate::construct_descriptors::{
+    CONSTRUCTS, Construct, ConstructDescriptor, ConstructKind, ThreadingFamily, descriptor_of,
+    descriptor_with_arity,
+};
 
 /// The collection messages a class can override and the stdlib's own
 /// collection methods can reach through a self-send (BT-3916): every
@@ -104,20 +52,11 @@ const COLLECTION_KEYWORD_SELECTORS: &[&str] = &[
 /// (`overrides_collection_selector` in `__beamtalk_meta/0`) from this list, so
 /// the runtime holds no copy.
 pub fn overridable_collection_selectors() -> impl Iterator<Item = &'static str> {
-    COLLECTION_KEYWORD_SELECTORS
+    CONSTRUCTS
         .iter()
-        .copied()
-        .filter(|sel| *sel != "do:")
+        .filter(|row| row.overridable_collection)
+        .map(|row| row.selector)
 }
-
-/// The collection messages whose stdlib provision in `Collection` ends in
-/// `self species withAll: result` (BT-3951): `collect:` and `select:`, and
-/// `reject:` through `self select:`. `Enumerable`'s provisions of the same names
-/// forward to `self elements` and never reach `species`, and the other
-/// collection messages (`inject:into:`, `detect:`, `anySatisfy:`, ...) build no
-/// collection of the receiver's species. Every one is also in
-/// [`overridable_collection_selectors`].
-const SPECIES_DEPENDENT_SELECTORS: &[&str] = &["collect:", "select:", "reject:"];
 
 /// Instance-side messages a class can define that change what
 /// [`species_dependent_collection_selectors`] answer (BT-3951): `species`.
@@ -133,8 +72,18 @@ const SPECIES_CONSTRUCTION_CLASS_SELECTORS: &[&str] = &["withAll:"];
 /// message outside the stdlib poisons exactly these, not the rest of the
 /// collection messages, and only when the receiver gets them from the
 /// `Collection` provision rather than a trait such as `Enumerable`.
+///
+/// These are `collect:` and `select:`, and `reject:` through `self select:`
+/// (BT-3951). `Enumerable`'s provisions of the same names forward to
+/// `self elements` and never reach `species`; the other collection messages
+/// build no collection of the receiver's species. Every one is also in
+/// [`overridable_collection_selectors`]
+/// (`a_species_dependent_construct_is_an_overridable_collection_message`).
 pub fn species_dependent_collection_selectors() -> impl Iterator<Item = &'static str> {
-    SPECIES_DEPENDENT_SELECTORS.iter().copied()
+    CONSTRUCTS
+        .iter()
+        .filter(|row| row.species_dependent)
+        .map(|row| row.selector)
 }
 
 /// The instance-side species-construction trigger selectors (`species`).
@@ -156,10 +105,7 @@ pub fn species_construction_class_selectors() -> impl Iterator<Item = &'static s
 /// as part of state-threading control flow.
 #[must_use]
 pub fn is_state_threading_keyword_selector(sel: &str) -> bool {
-    WellKnownSelector::from_name(sel)
-        .is_some_and(|w| w == WellKnownSelector::OnDo || CONDITIONAL_WELL_KNOWN.contains(&w))
-        || CONTROL_KEYWORD_SELECTORS.contains(&sel)
-        || COLLECTION_KEYWORD_SELECTORS.contains(&sel)
+    descriptor_of(sel).is_some()
 }
 
 /// ADR 0133: the messages whose block literal argument (or, for `value` and
@@ -181,13 +127,34 @@ pub struct AssignmentThreadingConstructs {
 /// See [`AssignmentThreadingConstructs`].
 #[must_use]
 pub fn assignment_threading_constructs() -> AssignmentThreadingConstructs {
-    let mut control: Vec<&'static str> =
-        CONDITIONAL_WELL_KNOWN.iter().map(|w| w.as_str()).collect();
-    control.extend(CONTROL_KEYWORD_SELECTORS);
-    // The unary loops as written: analysis sees them as the keyword loops
-    // they are canonicalised to (BT-4313, BT-4589), but users write them.
+    // Table order is the order the diagnostic note lists them in: the
+    // conditionals, then `and:`/`or:`, the loops and `ensure:`; `on:do:`
+    // follows the unary loops below.
+    let is_conditional = |row: &&ConstructDescriptor| {
+        matches!(
+            row.kind,
+            ConstructKind::BooleanConditional | ConstructKind::NilConditional
+        )
+    };
+    let is_other_control = |row: &&ConstructDescriptor| {
+        matches!(
+            row.kind,
+            ConstructKind::ShortCircuit | ConstructKind::WhileLoop | ConstructKind::CountedLoop
+        ) || row.construct == Construct::Ensure
+    };
+    let mut control: Vec<&'static str> = CONSTRUCTS
+        .iter()
+        .filter(is_conditional)
+        .map(|row| row.selector)
+        .collect();
+    control.extend(
+        CONSTRUCTS
+            .iter()
+            .filter(is_other_control)
+            .map(|row| row.selector),
+    );
     control.extend(crate::ast::normalize::written_unary_loop_selectors());
-    control.push(WellKnownSelector::OnDo.as_str());
+    control.push(Construct::OnDo.selector());
     // `tryDo:` threads only when sent to the `Result` class (ADR 0131 §5).
     control.push("Result tryDo:");
     control.extend(
@@ -201,7 +168,11 @@ pub fn assignment_threading_constructs() -> AssignmentThreadingConstructs {
         .map(WellKnownSelector::as_str)
         .filter(|sel| is_state_threaded_block_receiver(sel)),
     );
-    let mut collection: Vec<&'static str> = COLLECTION_KEYWORD_SELECTORS.to_vec();
+    let mut collection: Vec<&'static str> = CONSTRUCTS
+        .iter()
+        .filter(|row| row.family == ThreadingFamily::Collection)
+        .map(|row| row.selector)
+        .collect();
     collection.extend(
         LOOKUP_SHAPES
             .iter()
@@ -220,12 +191,7 @@ pub fn assignment_threading_constructs() -> AssignmentThreadingConstructs {
 /// analysed for field mutations, in addition to the argument blocks.
 #[must_use]
 pub fn is_exception_selector(sel: &str) -> bool {
-    // `on:do:` is a well-known selector; `ensure:` is not (it's not
-    // intrinsified by the type-checker, only by codegen's state-threading).
-    matches!(
-        WellKnownSelector::from_name(sel),
-        Some(WellKnownSelector::OnDo)
-    ) || sel == "ensure:"
+    descriptor_of(sel).is_some_and(|row| row.family == ThreadingFamily::Exception)
 }
 
 /// Returns `true` if `sel` is a Boolean/optional conditional selector.
@@ -244,8 +210,7 @@ pub fn is_exception_selector(sel: &str) -> bool {
 /// same way `ifTrue:`/`ifFalse:` does.
 #[must_use]
 pub fn is_conditional_selector(sel: &str) -> bool {
-    WellKnownSelector::from_name(sel).is_some_and(|w| CONDITIONAL_WELL_KNOWN.contains(&w))
-        || matches!(sel, "and:" | "or:")
+    descriptor_of(sel).is_some_and(|row| row.family == ThreadingFamily::Conditional)
 }
 
 /// BT-4451: whether a send of `sel` with `arguments` is a conditional the
@@ -300,22 +265,7 @@ pub fn is_inlined_conditional_send(sel: &str, arguments: &[Expression]) -> bool 
 /// selector-specific (arities and block-argument positions vary).
 #[must_use]
 pub fn state_threaded_block_arg_indices(sel: &str) -> &'static [usize] {
-    if !is_state_threading_keyword_selector(sel) {
-        return &[];
-    }
-    match sel {
-        // Context-dependent — see this function's doc comment.
-        "eachWithIndex:" | "do:separatedBy:" => &[],
-        "to:do:" | "inject:into:" | "on:do:" => &[1],
-        "to:by:do:" => &[2],
-        // Two-block conditionals: `generate_*_with_mutations` threads both
-        // branches (for `ifTrue:ifFalse:`; `generate_nil_conditional_with_mutations`
-        // for the `ifNil:` two-block forms).
-        "ifTrue:ifFalse:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:" => &[0, 1],
-        // `and:`/`or:` join `ifTrue:`/`ifFalse:` here —
-        // same single-block-argument shape.
-        _ => &[0],
-    }
+    descriptor_of(sel).map_or(&[], |row| row.threaded_args)
 }
 
 /// Returns `true` if a block-literal argument at `arg_index` for `selector`
@@ -359,7 +309,7 @@ pub fn is_state_threaded_block_arg(selector: &str, arg_index: usize) -> bool {
 #[must_use]
 pub fn is_state_threaded_block_receiver(selector: &str) -> bool {
     WellKnownSelector::from_name(selector).is_some_and(WellKnownSelector::is_block_value)
-        || matches!(selector, "on:do:" | "ensure:")
+        || descriptor_of(selector).is_some_and(|row| row.receiver_threaded)
 }
 
 /// The single "which collection HOM, which argument position" table —
@@ -375,15 +325,8 @@ pub fn opaque_fold_callable_arg<'a>(
     selector: &str,
     arguments: &'a [Expression],
 ) -> Option<&'a Expression> {
-    match (selector, arguments) {
-        (
-            "do:" | "collect:" | "select:" | "detect:" | "count:" | "anySatisfy:" | "allSatisfy:",
-            [callable],
-        )
-        | ("detect:ifNone:", [callable, _])
-        | ("inject:into:", [_, callable]) => Some(callable),
-        _ => None,
-    }
+    let row = descriptor_with_arity(selector, arguments.len())?;
+    arguments.get(row.fold_callable?)
 }
 
 /// ADR 0131 Phase 2 (BT-3749): the loops and folds whose `{Value, StateAcc}`
@@ -413,18 +356,7 @@ pub fn opaque_fold_callable_arg<'a>(
 /// both read it, so the producer and the diagnostic accept the same sends.
 #[must_use]
 pub fn producer_body_arg_index(sel: &str, arity: usize) -> Option<usize> {
-    match (sel, arity) {
-        (
-            "whileTrue:" | "whileFalse:" | "timesRepeat:" | "do:" | "collect:" | "select:"
-            | "reject:" | "count:" | "detect:" | "keysAndValuesDo:" | "doWithKey:" | "anySatisfy:"
-            | "allSatisfy:" | "eachWithIndex:" | "groupBy:",
-            1,
-        )
-        | ("detect:ifNone:" | "do:separatedBy:", 2) => Some(0),
-        ("to:do:" | "inject:into:", 2) => Some(1),
-        ("to:by:do:", 3) => Some(2),
-        _ => None,
-    }
+    descriptor_with_arity(sel, arity)?.producer_body
 }
 
 /// ADR 0131 Phase 2c (BT-3794): the handler block a producer fold packs
@@ -441,10 +373,7 @@ pub fn producer_body_arg_index(sel: &str, arity: usize) -> Option<usize> {
 /// read that, so the diagnostic and the lowering accept the same sends.
 #[must_use]
 pub fn producer_handler_arg_index(sel: &str, arity: usize) -> Option<usize> {
-    match (sel, arity) {
-        ("detect:ifNone:" | "do:separatedBy:", 2) => Some(1),
-        _ => None,
-    }
+    descriptor_with_arity(sel, arity)?.producer_handler
 }
 
 /// BT-3855: whether the handler of a send of `sel` with `arity` arguments
@@ -455,14 +384,14 @@ pub fn producer_handler_arg_index(sel: &str, arity: usize) -> Option<usize> {
 /// `detect:ifNone:`'s `ifNone:` handler is not.
 #[must_use]
 pub fn producer_handler_is_body_arm(sel: &str, arity: usize) -> bool {
-    matches!((sel, arity), ("do:separatedBy:", 2))
+    descriptor_with_arity(sel, arity).is_some_and(|row| row.handler_is_body_arm)
 }
 
 /// Whether `sel` is a counted loop in [`producer_body_arg_index`]'s table
 /// (`timesRepeat:`, `to:do:`, `to:by:do:`).
 #[must_use]
 pub fn is_counted_loop_selector(sel: &str) -> bool {
-    matches!(sel, "timesRepeat:" | "to:do:" | "to:by:do:")
+    descriptor_of(sel).is_some_and(|row| row.kind == ConstructKind::CountedLoop)
 }
 
 /// One row of [`LOOKUP_SHAPES`]: a block-taking lookup selector.
@@ -760,7 +689,7 @@ pub fn send_user_code(
         return SendUserCode::Never;
     }
     // Collection messages: inlined as a fold when the callable is a literal block.
-    if COLLECTION_KEYWORD_SELECTORS.contains(&name) {
+    if descriptor_of(name).is_some_and(|row| row.family == ThreadingFamily::Collection) {
         return match opaque_fold_callable_arg(name, arguments) {
             Some(callable) if is_block(callable) => SendUserCode::InlinedOrClosureCall,
             Some(_) => SendUserCode::ClosureOperand,
@@ -784,9 +713,8 @@ pub fn send_user_code(
     }
     if is_state_threading_keyword_selector(name) {
         // Loops and `ensure:`/`on:do:` run their receiver block in place.
-        let receiver_inlined = !(is_state_threaded_block_receiver(name)
-            || matches!(name, "whileTrue:" | "whileFalse:"))
-            || is_block(receiver);
+        let receiver_inlined =
+            !descriptor_of(name).is_some_and(|row| row.receiver_is_block) || is_block(receiver);
         let args_inlined = state_threaded_block_arg_indices(name)
             .iter()
             .all(|&i| arguments.get(i).is_some_and(is_block));
@@ -804,10 +732,7 @@ pub fn send_user_code(
 /// Whether `name` is a loop message whose literal blocks codegen lowers in
 /// place only when the loop carries something ([`SendUserCode::LoopOrClosureCall`]).
 fn is_loop_selector(name: &str) -> bool {
-    matches!(
-        name,
-        "whileTrue:" | "whileFalse:" | "timesRepeat:" | "to:do:" | "to:by:do:"
-    )
+    descriptor_of(name).is_some_and(|row| row.family == ThreadingFamily::Loop)
 }
 
 // ─── Structurally lowered binary selectors (shared leaf, BT-4020) ───────────

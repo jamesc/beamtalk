@@ -50,6 +50,7 @@ use beamtalk_core::ast::{
     Block, BlockParameter, Expression, ExpressionStatement, Identifier, KeywordPart, Literal,
     MessageSelector,
 };
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::block_facts::producer_body_arm_handler;
 use beamtalk_core::source_analysis::Span;
 
@@ -78,7 +79,10 @@ fn binary(receiver: Expression, op: &str, arg: Expression, span: Span) -> Expres
 fn if_false(receiver: Expression, false_block: Expression, span: Span) -> Expression {
     Expression::MessageSend {
         receiver: Box::new(receiver),
-        selector: MessageSelector::Keyword(vec![KeywordPart::new("ifFalse:", span)]),
+        selector: MessageSelector::Keyword(vec![KeywordPart::new(
+            Construct::IfFalse.selector(),
+            span,
+        )]),
         arguments: vec![false_block],
         is_cast: false,
         span,
@@ -301,7 +305,7 @@ impl CoreErlangGenerator {
         Ok(Some(self.finalize_enumeration_fold(
             &original_send,
             &inject_send,
-            "eachWithIndex:",
+            Construct::EachWithIndex.selector(),
         )?))
     }
 
@@ -392,7 +396,7 @@ impl CoreErlangGenerator {
         Ok(Some(self.finalize_enumeration_fold(
             &original_send,
             &inject_send,
-            "do:separatedBy:",
+            Construct::DoSeparatedBy.selector(),
         )?))
     }
 }

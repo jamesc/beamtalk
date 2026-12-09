@@ -202,12 +202,12 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
                 blocks.extend(literal_args());
                 LocalThreadingFamily::Conditional
             } else if is_state_threading_keyword_selector(&sel) {
-                let is_while = matches!(sel.as_str(), "whileTrue:" | "whileFalse:");
+                let is_while = crate::construct_descriptors::is_while_loop_selector(&sel);
                 if is_while {
                     blocks.extend(receiver_block);
                 }
                 blocks.extend(literal_args());
-                if is_while || matches!(sel.as_str(), "timesRepeat:" | "to:do:" | "to:by:do:") {
+                if is_while || crate::state_threading_selectors::is_counted_loop_selector(&sel) {
                     LocalThreadingFamily::Loop
                 } else {
                     LocalThreadingFamily::Fold
@@ -548,7 +548,7 @@ pub fn producer_packed_blocks(expr: &Expression) -> Vec<&Block> {
         return Vec::new();
     };
     let mut packed: Vec<&Block> = Vec::with_capacity(3);
-    if matches!(sel.as_str(), "whileTrue:" | "whileFalse:")
+    if crate::construct_descriptors::is_while_loop_selector(sel.as_str())
         && let Expression::Block(cond) = receiver.as_ref()
     {
         packed.push(cond);

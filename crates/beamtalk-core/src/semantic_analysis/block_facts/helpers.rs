@@ -9,6 +9,8 @@
 use super::BlockMutationAnalysis;
 use crate::ast::{Expression, MessageSelector};
 use crate::ast_walker::for_each_child;
+#[cfg(test)]
+use crate::construct_descriptors::{Construct, ConstructKind};
 
 // ---------------------------------------------------------------------------
 // Tier 2 stored-block promotion facts (ADR 0041). Moved from beamtalk-codegen's
@@ -206,28 +208,31 @@ pub fn is_control_flow_construct(
         MessageSelector::Keyword(parts) => {
             let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
 
-            match selector_name.as_str() {
-                // whileTrue: / whileFalse: - block receiver + literal block arg
-                "whileTrue:" | "whileFalse:" => {
-                    is_literal_block(receiver) && arguments.first().is_some_and(is_literal_block)
-                }
-
-                // timesRepeat: - integer receiver + literal block
-                "timesRepeat:" => arguments.first().is_some_and(is_literal_block),
-
-                // to:do: and inject:into: - literal block as second arg
-                "to:do:" | "inject:into:" => arguments.get(1).is_some_and(is_literal_block),
-
-                // to:by:do: - literal block as third arg
-                "to:by:do:" => arguments.get(2).is_some_and(is_literal_block),
-
-                // Collection iteration: do:, collect:, select:, reject: - literal block as first arg
-                "do:" | "collect:" | "select:" | "reject:" => {
-                    arguments.first().is_some_and(is_literal_block)
-                }
-
-                _ => false,
-            }
+            // The loops and the four basic iterations: the body is the
+            // construct's first block argument (`block_args[0]`: `to:do:` and
+            // `inject:into:` take it second, `to:by:do:` third); a `whileTrue:`
+            // family loop's receiver is its condition block, also a literal.
+            let Some(construct) = Construct::from_selector(&selector_name).filter(|c| {
+                matches!(
+                    c.descriptor().kind,
+                    ConstructKind::WhileLoop | ConstructKind::CountedLoop
+                ) || matches!(
+                    c,
+                    Construct::InjectInto
+                        | Construct::Do
+                        | Construct::Collect
+                        | Construct::Select
+                        | Construct::Reject
+                )
+            }) else {
+                return false;
+            };
+            let row = construct.descriptor();
+            (!row.receiver_is_block || is_literal_block(receiver))
+                && row
+                    .block_args
+                    .first()
+                    .is_some_and(|&i| arguments.get(i).is_some_and(is_literal_block))
         }
         _ => false,
     }

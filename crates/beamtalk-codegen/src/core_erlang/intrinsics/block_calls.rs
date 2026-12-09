@@ -18,6 +18,7 @@ use super::{
 
 use crate::core_erlang::dispatch_codegen::runtime_send_doc;
 use beamtalk_cerl_doc::form::{self, Layout, let_in};
+use beamtalk_core::construct_descriptors::Construct;
 
 /// Which clause spelling a call site historically emitted: `<'true'> when 'true' -> …`
 /// or `'true' when 'true' -> …`. The two are the same Core Erlang but not the same
@@ -324,18 +325,27 @@ impl CoreErlangGenerator {
             _ => {}
         }
 
-        match selector_name {
-            "timesRepeat:" => self.try_generate_times_repeat(receiver, arguments),
+        // valueWithArguments: (call-site-intercepted @intrinsic,
+        // was previously a bare @primitive with no access to the calling
+        // method's state — see stdlib/src/block.bt).
+        if selector_name == "valueWithArguments:" && arguments.len() == 1 {
+            return self.try_generate_block_value_with_arguments_keyword(
+                receiver,
+                selector,
+                &arguments[0],
+            );
+        }
 
-            "to:do:" if arguments.len() == 2 => self.try_generate_to_do(receiver, arguments),
+        match Construct::from_selector(selector_name) {
+            Some(Construct::TimesRepeat) => self.try_generate_times_repeat(receiver, arguments),
 
-            "to:by:do:" if arguments.len() == 3 => self.try_generate_to_by_do(receiver, arguments),
+            Some(Construct::ToDo) if arguments.len() == 2 => {
+                self.try_generate_to_do(receiver, arguments)
+            }
 
-            // valueWithArguments: (call-site-intercepted @intrinsic,
-            // was previously a bare @primitive with no access to the calling
-            // method's state — see stdlib/src/block.bt).
-            "valueWithArguments:" if arguments.len() == 1 => self
-                .try_generate_block_value_with_arguments_keyword(receiver, selector, &arguments[0]),
+            Some(Construct::ToByDo) if arguments.len() == 3 => {
+                self.try_generate_to_by_do(receiver, arguments)
+            }
 
             _ => Ok(None),
         }
@@ -468,7 +478,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             &arguments[0],
             0,
-            "timesRepeat:",
+            Construct::TimesRepeat.selector(),
             "Fix: Use a zero-arg block. If you need the iteration index, use to:do: instead:\n\
              \x20 3 timesRepeat: [self doSomething]\n\
              \x20 1 to: 3 do: [:i | self doSomethingWith: i]",
@@ -498,7 +508,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             &arguments[1],
             1,
-            "to:do:",
+            Construct::ToDo.selector(),
             "Fix: The body block must take one argument (the iteration index):\n\
              \x20 1 to: 10 do: [:i | i printString]",
         )?;
@@ -525,7 +535,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             &arguments[2],
             1,
-            "to:by:do:",
+            Construct::ToByDo.selector(),
             "Fix: The body block must take one argument (the iteration index):\n\
              \x20 1 to: 10 by: 2 do: [:i | i printString]",
         )?;
@@ -588,41 +598,41 @@ impl CoreErlangGenerator {
             MessageSelector::Keyword(parts) => {
                 let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
 
-                match selector_name.as_str() {
-                    "do:" if arguments.len() == 1 => {
+                match Construct::from_selector(&selector_name) {
+                    Some(Construct::Do) if arguments.len() == 1 => {
                         let doc = self.generate_list_do(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "collect:" if arguments.len() == 1 => {
+                    Some(Construct::Collect) if arguments.len() == 1 => {
                         let doc = self.generate_list_collect(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "select:" if arguments.len() == 1 => {
+                    Some(Construct::Select) if arguments.len() == 1 => {
                         let doc = self.generate_list_select(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "reject:" if arguments.len() == 1 => {
+                    Some(Construct::Reject) if arguments.len() == 1 => {
                         let doc = self.generate_list_reject(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "anySatisfy:" if arguments.len() == 1 => {
+                    Some(Construct::AnySatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_any_satisfy(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "allSatisfy:" if arguments.len() == 1 => {
+                    Some(Construct::AllSatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_all_satisfy(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "inject:into:" if arguments.len() == 2 => {
+                    Some(Construct::InjectInto) if arguments.len() == 2 => {
                         let doc =
                             self.generate_list_inject(receiver, &arguments[0], &arguments[1])?;
                         Ok(Some(doc))
                     }
-                    "detect:" if arguments.len() == 1 => {
+                    Some(Construct::Detect) if arguments.len() == 1 => {
                         let doc = self.generate_list_detect(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "detect:ifNone:" if arguments.len() == 2 => {
+                    Some(Construct::DetectIfNone) if arguments.len() == 2 => {
                         let doc = self.generate_list_detect_if_none(
                             receiver,
                             &arguments[0],
@@ -630,32 +640,32 @@ impl CoreErlangGenerator {
                         )?;
                         Ok(Some(doc))
                     }
-                    "count:" if arguments.len() == 1 => {
+                    Some(Construct::Count) if arguments.len() == 1 => {
                         let doc = self.generate_list_count(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "flatMap:" if arguments.len() == 1 => {
+                    Some(Construct::FlatMap) if arguments.len() == 1 => {
                         let doc = self.generate_list_flat_map(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
                     // Medium-risk list selectors
-                    "takeWhile:" if arguments.len() == 1 => {
+                    Some(Construct::TakeWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_take_while(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "dropWhile:" if arguments.len() == 1 => {
+                    Some(Construct::DropWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_drop_while(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "groupBy:" if arguments.len() == 1 => {
+                    Some(Construct::GroupBy) if arguments.len() == 1 => {
                         let doc = self.generate_list_group_by(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "partition:" if arguments.len() == 1 => {
+                    Some(Construct::Partition) if arguments.len() == 1 => {
                         let doc = self.generate_list_partition(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "sort:" if arguments.len() == 1 => {
+                    Some(Construct::Sort) if arguments.len() == 1 => {
                         let doc = self.generate_list_sort(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
@@ -664,10 +674,10 @@ impl CoreErlangGenerator {
                     // stateful `inject:into:` fold so the mutation threads; otherwise
                     // return `None` and let the ordinary dispatch reach the collection.bt
                     // method.
-                    "eachWithIndex:" if arguments.len() == 1 => {
+                    Some(Construct::EachWithIndex) if arguments.len() == 1 => {
                         self.try_generate_each_with_index(receiver, selector, arguments)
                     }
-                    "do:separatedBy:" if arguments.len() == 2 => {
+                    Some(Construct::DoSeparatedBy) if arguments.len() == 2 => {
                         self.try_generate_do_separated_by(receiver, selector, arguments)
                     }
                     _ => Ok(None),
@@ -703,10 +713,10 @@ impl CoreErlangGenerator {
             MessageSelector::Keyword(parts) => {
                 let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
 
-                match selector_name.as_str() {
+                match Construct::from_selector(&selector_name) {
                     // For `do:`, only intercept when receiver is a dictionary literal.
                     // Non-literal receivers are handled by the list `do:` handler.
-                    "do:"
+                    Some(Construct::Do)
                         if arguments.len() == 1
                             && matches!(receiver, Expression::MapLiteral { .. }) =>
                     {
@@ -719,7 +729,9 @@ impl CoreErlangGenerator {
                             Ok(Some(doc))
                         }
                     }
-                    "doWithKey:" | "keysAndValuesDo:" if arguments.len() == 1 => {
+                    Some(Construct::DoWithKey | Construct::KeysAndValuesDo)
+                        if arguments.len() == 1 =>
+                    {
                         let doc = self.generate_dict_do_with_key(
                             receiver,
                             &arguments[0],

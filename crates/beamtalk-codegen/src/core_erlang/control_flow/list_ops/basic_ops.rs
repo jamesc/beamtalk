@@ -12,6 +12,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `list do:` iteration.
@@ -27,7 +28,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "do:",
+            Construct::Do.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list do: [:item | item printString]",
         )?;
@@ -56,7 +57,14 @@ impl CoreErlangGenerator {
             safe_list_var,
             lambda_var,
             item_var,
-        } = self.begin_list_fold(receiver, body, ListOpKind::Do, "do:", None, true)?;
+        } = self.begin_list_fold(
+            receiver,
+            body,
+            ListOpKind::Do,
+            Construct::Do.selector(),
+            None,
+            true,
+        )?;
 
         if plan.use_tuple_acc {
             // Tuple-accumulator path — no StateAcc map allocation per iteration.
@@ -223,7 +231,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "collect:",
+            Construct::Collect.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list collect: [:item | item * 2]",
         )?;

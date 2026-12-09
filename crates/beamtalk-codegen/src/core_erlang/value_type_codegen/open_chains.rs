@@ -15,6 +15,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, concat, leaf};
 use beamtalk_core::ast::Expression;
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates an open Self-threading let chain for a non-last field assignment.
@@ -396,7 +397,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             block_expr,
             1,
-            "do:",
+            Construct::Do.selector(),
             "The do: block must take exactly one argument: [:each | ...]",
         )?;
 

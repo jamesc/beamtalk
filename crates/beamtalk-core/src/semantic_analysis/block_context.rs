@@ -45,23 +45,11 @@
 /// is_control_flow_selector("myHOM:", 0)      // false → Tier 2 universal protocol
 /// ```
 pub(crate) fn is_control_flow_selector(selector: &str, arg_index: usize) -> bool {
-    match selector {
-        // Loop constructs - block at index 0
-        "whileTrue:" | "whileFalse:" | "timesRepeat:" | "do:" | "collect:" | "select:"
-        | "reject:" | "ensure:" => arg_index == 0,
-
-        // Range iteration, fold/reduce, or exception handling - block at index 1 or 2
-        "to:do:" | "inject:into:" | "on:do:" => arg_index == 1,
-        "to:by:do:" => arg_index == 2,
-
-        // Conditionals - all arguments are control flow blocks
-        "ifTrue:" | "ifFalse:" | "ifNil:" | "ifNotNil:" | "ifTrue:ifFalse:" | "ifNil:ifNotNil:" => {
-            true
-        }
-
-        // Not a control flow selector
-        _ => false,
-    }
+    // The Tier 1 positions are `ConstructDescriptor::tier1_args`: a narrower
+    // membership than the state-threading table (no `ifNotNil:ifNil:`, no
+    // `and:`/`or:`), kept as its own field so it can only change on purpose.
+    crate::construct_descriptors::descriptor_of(selector)
+        .is_some_and(|row| row.tier1_args.contains(&arg_index))
 }
 
 #[cfg(test)]

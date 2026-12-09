@@ -1145,7 +1145,7 @@ impl TypeChecker {
             .get(1)
             .and_then(InferredType::as_known)
             .is_some_and(|c| c.as_str() == integer);
-        if selector_name == "to:by:do:"
+        if selector_name == crate::construct_descriptors::Construct::ToByDo.selector()
             && !is_class_side_send
             && receiver_class == integer
             && step_is_integer

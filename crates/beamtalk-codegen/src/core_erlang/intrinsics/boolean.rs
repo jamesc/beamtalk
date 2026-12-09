@@ -13,6 +13,7 @@ use super::{
     Block, CodeGenContext, CoreErlangGenerator, Document, Expression, MessageSelector, PureArm,
     PureBooleanShape, Result, SoloAnswer, SoloBoolean, WellKnownSelector,
 };
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Tries to generate inline code for Boolean conditionals with field mutation
@@ -84,7 +85,7 @@ impl CoreErlangGenerator {
             && arguments.len() == 1
         {
             let kw = parts[0].keyword.as_str();
-            if (kw == "and:" || kw == "or:")
+            if (kw == Construct::And.selector() || kw == Construct::Or.selector())
                 && let Expression::Block(block) = &arguments[0]
             {
                 // Same threading gate as IfTrue/IfFalse below, shared
@@ -97,7 +98,7 @@ impl CoreErlangGenerator {
                     if self.is_repl_mode() {
                         self.set_repl_loop_mutated(true);
                     }
-                    let sel = if kw == "and:" {
+                    let sel = if kw == Construct::And.selector() {
                         SoloBoolean::And
                     } else {
                         SoloBoolean::Or
@@ -297,13 +298,13 @@ impl CoreErlangGenerator {
             && arguments.len() == 1
         {
             let kw = parts[0].keyword.as_str();
-            if (kw == "and:" || kw == "or:")
+            if (kw == Construct::And.selector() || kw == Construct::Or.selector())
                 && let Expression::Block(block) = &arguments[0]
                 && block.parameters.is_empty()
                 && !self.and_or_needs_mutation_threading(receiver, block)
                 && !self.pure_blocks_hold_bracketed_call(&[block])
             {
-                let sel = if kw == "and:" {
+                let sel = if kw == Construct::And.selector() {
                     SoloBoolean::And
                 } else {
                     SoloBoolean::Or

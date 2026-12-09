@@ -13,6 +13,7 @@
 //! per-member resolution.
 
 use crate::ast::{ConstructorSelectors, Expression, MessageSelector, WellKnownSelector};
+use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
@@ -494,9 +495,9 @@ impl TypeChecker {
         // The lazy block of `<cond> and: [...]` runs only when `<cond>`
         // answered true; of `<cond> or: [...]`, only when it answered false.
         let connective_facts = match selector_name.as_str() {
-            "and:" | "or:" => {
+            s if s == Construct::And.selector() || s == Construct::Or.selector() => {
                 let facts = self.condition_facts(receiver, env, hierarchy, FactsCtx::arm(span));
-                let assumed = if selector_name == "and:" {
+                let assumed = if selector_name == Construct::And.selector() {
                     facts.when_true
                 } else {
                     facts.when_false

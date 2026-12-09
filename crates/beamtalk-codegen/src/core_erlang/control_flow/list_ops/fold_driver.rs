@@ -29,6 +29,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 /// The step 1–2 results every fold generator needs.
 pub(super) struct FoldHead {
@@ -203,20 +204,20 @@ impl FoldOp<'_> {
     /// The selector: the key [`SELF_THREADING_FOLDS`] is consulted with.
     pub(super) fn label(&self) -> &'static str {
         match self {
-            Self::Collect => "collect:",
-            Self::Select => "select:",
-            Self::Reject => "reject:",
-            Self::Count => "count:",
-            Self::FlatMap => "flatMap:",
-            Self::TakeWhile => "takeWhile:",
-            Self::DropWhile => "dropWhile:",
-            Self::Partition => "partition:",
-            Self::GroupBy => "groupBy:",
-            Self::AnySatisfy => "anySatisfy:",
-            Self::AllSatisfy => "allSatisfy:",
-            Self::Detect => "detect:",
-            Self::DetectIfNone { .. } => "detect:ifNone:",
-            Self::Inject { .. } => "inject:into:",
+            Self::Collect => Construct::Collect.selector(),
+            Self::Select => Construct::Select.selector(),
+            Self::Reject => Construct::Reject.selector(),
+            Self::Count => Construct::Count.selector(),
+            Self::FlatMap => Construct::FlatMap.selector(),
+            Self::TakeWhile => Construct::TakeWhile.selector(),
+            Self::DropWhile => Construct::DropWhile.selector(),
+            Self::Partition => Construct::Partition.selector(),
+            Self::GroupBy => Construct::GroupBy.selector(),
+            Self::AnySatisfy => Construct::AnySatisfy.selector(),
+            Self::AllSatisfy => Construct::AllSatisfy.selector(),
+            Self::Detect => Construct::Detect.selector(),
+            Self::DetectIfNone { .. } => Construct::DetectIfNone.selector(),
+            Self::Inject { .. } => Construct::InjectInto.selector(),
         }
     }
 

@@ -9,6 +9,7 @@
 
 use super::{VtBranchPieces, VtCondBaseline, VtConditionalLowered};
 use crate::core_erlang::threading_analysis::ThreadedLocals;
+use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::SoloBoolean;
 use super::super::control_flow::analysis::ThreadedFamilies;
@@ -86,7 +87,7 @@ impl CoreErlangGenerator {
                 [Expression::Block(block)],
             ) => VtCondArms::Solo(sel, self.build_vt_conditional_branch_value(block)?),
             (None, [Expression::Block(tb), Expression::Block(fb)])
-                if selector_name == "ifTrue:ifFalse:" =>
+                if selector_name == Construct::IfTrueIfFalse.selector() =>
             {
                 VtCondArms::Both(
                     self.build_vt_conditional_branch_value(tb)?,
@@ -306,12 +307,14 @@ impl CoreErlangGenerator {
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         matches!(
-            (sel.as_str(), arguments.as_slice()),
-            ("ifTrue:" | "ifFalse:", [Expression::Block(_)])
-                | (
-                    "ifTrue:ifFalse:",
-                    [Expression::Block(_), Expression::Block(_)]
-                )
+            (Construct::from_selector(&sel), arguments.as_slice()),
+            (
+                Some(Construct::IfTrue | Construct::IfFalse),
+                [Expression::Block(_)]
+            ) | (
+                Some(Construct::IfTrueIfFalse),
+                [Expression::Block(_), Expression::Block(_)]
+            )
         )
     }
 
@@ -789,7 +792,7 @@ impl CoreErlangGenerator {
                     Expression::Block(false_block),
                     ..,
                 ],
-            ) if selector_name == "ifTrue:ifFalse:" => {
+            ) if selector_name == Construct::IfTrueIfFalse.selector() => {
                 let tb = self.build_vt_conditional_branch_pieces(
                     true_block,
                     all_mutations,

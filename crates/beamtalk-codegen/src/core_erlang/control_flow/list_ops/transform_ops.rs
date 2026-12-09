@@ -12,6 +12,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// The unthreaded form of a list selector: bind the receiver and the
@@ -64,7 +65,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "count:",
+            Construct::Count.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list count: [:item | item > 0]",
         )?;
@@ -76,7 +77,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "count:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Count.selector(), 1)?;
         let filtered_var = self.fresh_temp_var("temp");
 
         let list_branch = docvec![
@@ -95,7 +96,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "count:",
+            Construct::Count.selector(),
             list_branch,
         ))
     }
@@ -125,7 +126,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "flatMap:",
+            Construct::FlatMap.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list flatMap: [:item | #(item, item * 2)]",
         )?;
@@ -138,7 +139,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "flatMap:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::FlatMap.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
@@ -150,7 +151,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "flatMap:",
+            Construct::FlatMap.selector(),
             list_branch,
         ))
     }
@@ -175,7 +176,7 @@ impl CoreErlangGenerator {
         initial: &Expression,
         body: &Expression,
     ) -> Result<Document<'static>> {
-        self.generate_list_inject_for(receiver, initial, body, "inject:into:")
+        self.generate_list_inject_for(receiver, initial, body, Construct::InjectInto.selector())
     }
 
     /// [`Self::generate_list_inject`] for a fold that stands in for
@@ -194,7 +195,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             2,
-            "inject:into:",
+            Construct::InjectInto.selector(),
             "Fix: The body block must take two arguments (accumulator and element):\n\
              \x20 list inject: 0 into: [:sum :each | sum + each]",
         )?;
@@ -267,7 +268,8 @@ impl CoreErlangGenerator {
         } else {
             // Non-literal callable: wrap to swap args at runtime.
             let body_var = self.fresh_temp_var("temp");
-            let body_code = self.non_literal_callable_doc(body, "inject:into:", 2)?;
+            let body_code =
+                self.non_literal_callable_doc(body, Construct::InjectInto.selector(), 2)?;
             docvec![
                 form::let_prefix(leaf::var(body_var.clone()), body_code),
                 form::fun_of(
@@ -322,7 +324,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "takeWhile:",
+            Construct::TakeWhile.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list takeWhile: [:item | item < 10]",
         )?;
@@ -335,7 +337,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "takeWhile:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::TakeWhile.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
@@ -347,7 +349,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "takeWhile:",
+            Construct::TakeWhile.selector(),
             list_branch,
         ))
     }
@@ -378,7 +380,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "dropWhile:",
+            Construct::DropWhile.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list dropWhile: [:item | item < 10]",
         )?;
@@ -391,7 +393,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "dropWhile:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::DropWhile.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
@@ -403,7 +405,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "dropWhile:",
+            Construct::DropWhile.selector(),
             list_branch,
         ))
     }
@@ -431,7 +433,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "partition:",
+            Construct::Partition.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list partition: [:item | item > 0]",
         )?;
@@ -444,7 +446,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "partition:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Partition.selector(), 1)?;
 
         let list_branch = form::call(
             "beamtalk_list",
@@ -456,7 +458,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "partition:",
+            Construct::Partition.selector(),
             list_branch,
         ))
     }
@@ -487,7 +489,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "groupBy:",
+            Construct::GroupBy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list groupBy: [:item | item isEven]",
         )?;
@@ -500,7 +502,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "groupBy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::GroupBy.selector(), 1)?;
 
         let list_branch = form::call(
             "beamtalk_list",
@@ -512,7 +514,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "groupBy:",
+            Construct::GroupBy.selector(),
             list_branch,
         ))
     }
@@ -543,7 +545,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             2,
-            "sort:",
+            Construct::Sort.selector(),
             "Fix: The body block must take two arguments (elements to compare):\n\
              \x20 list sort: [:a :b | a < b]",
         )?;
@@ -556,7 +558,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "sort:", 2)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Sort.selector(), 2)?;
 
         let list_branch = form::call(
             "beamtalk_list",
@@ -568,7 +570,7 @@ impl CoreErlangGenerator {
             recv_code,
             body_var,
             body_code,
-            "sort:",
+            Construct::Sort.selector(),
             list_branch,
         ))
     }
@@ -626,7 +628,7 @@ impl CoreErlangGenerator {
         docs.push(pack_doc);
         docs.push(super::list_recv_to_safe_list_doc(
             recv_code,
-            Some("sort:"),
+            Some(Construct::Sort.selector()),
             list_var,
             safe_list_var.clone(),
         ));

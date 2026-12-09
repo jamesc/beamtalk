@@ -14,6 +14,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Expression;
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 #[cfg(any(test, feature = "test"))]
@@ -53,7 +54,10 @@ impl CoreErlangGenerator {
         else {
             return None;
         };
-        if !matches!(selector.name().as_str(), "do:" | "doWithKey:") {
+        if !matches!(
+            Construct::from_selector(&selector.name()),
+            Some(Construct::Do | Construct::DoWithKey)
+        ) {
             return None;
         }
         match arguments.first() {

@@ -10,6 +10,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `list anySatisfy:` with mutation analysis.
@@ -21,7 +22,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "anySatisfy:",
+            Construct::AnySatisfy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list anySatisfy: [:item | item > 0]",
         )?;
@@ -33,7 +34,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "anySatisfy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::AnySatisfy.selector(), 1)?;
 
         Ok(docvec![
             "let ",
@@ -55,7 +56,7 @@ impl CoreErlangGenerator {
             // call node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "anySatisfy:",
+                Construct::AnySatisfy.selector(),
                 vec![leaf::var(body_var)]
             ),
             " end",
@@ -71,7 +72,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "allSatisfy:",
+            Construct::AllSatisfy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list allSatisfy: [:item | item > 0]",
         )?;
@@ -83,7 +84,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "allSatisfy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::AllSatisfy.selector(), 1)?;
 
         Ok(docvec![
             "let ",
@@ -105,7 +106,7 @@ impl CoreErlangGenerator {
             // call node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "allSatisfy:",
+                Construct::AllSatisfy.selector(),
                 vec![leaf::var(body_var)]
             ),
             " end",
@@ -151,7 +152,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "detect:",
+            Construct::Detect.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list detect: [:item | item > 0]",
         )?;
@@ -163,7 +164,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "detect:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Detect.selector(), 1)?;
 
         Ok(docvec![
             "let ",
@@ -183,7 +184,11 @@ impl CoreErlangGenerator {
             ") <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the
             // call node carries the send's line itself.
-            self.runtime_send_call(leaf::var(list_var), "detect:", vec![leaf::var(body_var)]),
+            self.runtime_send_call(
+                leaf::var(list_var),
+                Construct::Detect.selector(),
+                vec![leaf::var(body_var)]
+            ),
             " end",
         ])
     }
@@ -211,7 +216,8 @@ impl CoreErlangGenerator {
         state_var: &str,
     ) -> Result<Document<'static>> {
         let Expression::Block(block) = if_none else {
-            let none_code = self.non_literal_callable_doc(if_none, "detect:ifNone:", 0)?;
+            let none_code =
+                self.non_literal_callable_doc(if_none, Construct::DetectIfNone.selector(), 0)?;
             let none_result = self.fresh_temp_var("NoneResult");
             return Ok(docvec![
                 "let ",
@@ -249,14 +255,14 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             predicate,
             1,
-            "detect:ifNone:",
+            Construct::DetectIfNone.selector(),
             "Fix: The detect block must take one argument (each element):\n\
              \x20 list detect: [:item | item > 0] ifNone: ['not found']",
         )?;
         validate_block_arity_exact(
             if_none,
             0,
-            "detect:ifNone:",
+            Construct::DetectIfNone.selector(),
             "Fix: The ifNone block must take no arguments:\n\
              \x20 list detect: [:item | item > 0] ifNone: ['not found']",
         )?;
@@ -308,9 +314,11 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let pred_var = self.fresh_temp_var("temp");
-        let pred_code = self.list_op_callable_doc(predicate, "detect:ifNone:", 1)?;
+        let pred_code =
+            self.list_op_callable_doc(predicate, Construct::DetectIfNone.selector(), 1)?;
         let none_var = self.fresh_temp_var("temp");
-        let none_code = self.list_op_callable_doc(if_none, "detect:ifNone:", 0)?;
+        let none_code =
+            self.list_op_callable_doc(if_none, Construct::DetectIfNone.selector(), 0)?;
 
         Ok(docvec![
             "let ",
@@ -330,7 +338,7 @@ impl CoreErlangGenerator {
             // node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "detect:ifNone:",
+                Construct::DetectIfNone.selector(),
                 vec![leaf::var(pred_var), leaf::var(none_var)],
             ),
         ])
