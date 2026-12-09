@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5906 fixture for value_looping_print_string.btscript (needs
+// value_looping_print_fixture.bt loaded first): a value that holds a looping value in a collection field: both its own
+// printString (the default structural render) and the structural fallback
+// reach the looping override.
+Value subclass: LoopingPrintHolder
+  field: items = #(LoopingPrintValue new)

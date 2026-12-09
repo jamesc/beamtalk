@@ -17,6 +17,13 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% BT-5906: heap cap (words) for a value object's printString worker (~64 MB).
+-define(VALUE_PRINT_MAX_HEAP_WORDS, 8_000_000).
+%% Minimum time the structural fallback label gets once the budget is spent.
+-define(VALUE_LABEL_FLOOR_MS, 50).
+%% Backstop before the watchdog kills a worker whose caller never answered.
+-define(VALUE_PRINT_WATCHDOG_GRACE_MS, 1000).
+
 -export([
     format_error/1,
     term_to_json/1,
@@ -211,23 +218,12 @@ render_term(Value) when is_map(Value) ->
     %% to the Erlang formatter which produces proper #{...} syntax.
     case beamtalk_runtime_api:tagged_map_class_of(Value) of
         undefined ->
-            beamtalk_runtime_api:print_string(Value);
+            %% A plain map prints each value through its own printString, so a
+            %% looping value object inside it must not run unbounded here
+            %% (a map with no value object inside prints directly, as before).
+            print_composite(Value, <<"Dictionary">>);
         ClassName ->
-            try
-                beamtalk_runtime_api:dispatch_lookup(
-                    'printString', [], Value, Value, ClassName
-                )
-            of
-                {reply, Reply, _} ->
-                    case print_string_reply_text(Reply) of
-                        {ok, Text} -> Text;
-                        error -> beamtalk_runtime_api:print_string(Value)
-                    end;
-                _ ->
-                    beamtalk_runtime_api:print_string(Value)
-            catch
-                _:_ -> beamtalk_runtime_api:print_string(Value)
-            end
+            value_object_label_with_fallback(Value, ClassName)
     end;
 render_term(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
@@ -276,7 +272,9 @@ render_term(Value) when is_tuple(Value) ->
         {future_rejected, Reason} ->
             iolist_to_binary([<<"#Future<rejected: ">>, format_rejection_reason(Reason), <<">">>]);
         _ ->
-            ElementStrs = [beamtalk_runtime_api:print_string(E) || E <- tuple_to_list(Value)],
+            %% Each element prints through its own printString (BT-5906: bounded,
+            %% so a looping value object in a tuple cannot wedge the caller).
+            ElementStrs = [print_tuple_element(E) || E <- tuple_to_list(Value)],
             iolist_to_binary([<<"{">>, lists:join(<<", ">>, ElementStrs), <<"}">>])
     end;
 render_term(Value) ->
@@ -423,6 +421,240 @@ therefore never hangs on a wedged actor and never shows stale state.
 -spec actor_label_with_fallback(#beamtalk_object{}, atom()) -> binary().
 actor_label_with_fallback(Obj, _Class) ->
     beamtalk_actor_print:render(Obj).
+
+-doc """
+Render a tagged value object through its `printString` under the result's
+print budget (BT-5906).
+
+Every step that can run user code runs in a throwaway, heap-capped worker
+(`run_bounded/2`) that is killed on timeout, so a `printString` that loops,
+allocates without bound or crashes can neither wedge the caller (the WebSocket
+handler, or a dist client's `render/2`) nor outlive it. Two bounded steps:
+
+1. the `printString` dispatch, drawing its timeout from the result budget;
+2. on timeout, a spent budget, a heap kill, an error or a non-text reply, the
+   structural `ClassName(field: v)` label. That render can itself reach user
+   code (a field holding a collection of values prints each element through
+   its override), so it is bounded too, with a small floor so a spent budget
+   still gets one attempt.
+
+If the label step fails as well the value renders as its bare class name,
+which runs nothing. Output for a `printString` that returns in time is
+unchanged.
+
+The worker is a fresh process: a `printString` that reads the caller's process
+dictionary or `self()` sees the worker's. Values draw on the one result budget.
+An answer that took only a few ms is credited back (`beamtalk_actor_print:credit/1`,
+capped per answer and per result), so a very large collection of fast value
+objects prints in full (up to the credit cap); ones that wedge or answer slowly spend the budget, and
+once it is spent the rest render with the structural label (as actors do).
+""".
+-spec value_object_label_with_fallback(map(), atom()) -> term().
+value_object_label_with_fallback(Value, ClassName) ->
+    case beamtalk_actor_print:value_timeout_ms() of
+        0 ->
+            value_object_label(Value);
+        Timeout ->
+            Dispatch = fun() ->
+                case
+                    beamtalk_runtime_api:dispatch_lookup(
+                        'printString', [], Value, Value, ClassName
+                    )
+                of
+                    {reply, Reply, _} -> print_string_reply_text(Reply);
+                    _ -> error
+                end
+            end,
+            Start = erlang:monotonic_time(millisecond),
+            case run_bounded(Dispatch, Timeout) of
+                {ok, {ok, Text}} ->
+                    %% It answered: not a wedge, so it does not spend the
+                    %% budget that bounds the ones that never do.
+                    beamtalk_actor_print:credit(erlang:monotonic_time(millisecond) - Start),
+                    Text;
+                _ ->
+                    value_object_label(Value)
+            end
+    end.
+
+-doc """
+A tuple element for the generic tuple label. An element that holds a tagged
+value object, directly or nested in a list, tuple or map, can reach a user
+`printString`, so it is bounded: a tagged map takes the value-object path (own
+fallback), a list, plain map or tuple prints in a bounded worker with a label
+that runs nothing. Every other element prints directly, as before.
+""".
+-spec print_tuple_element(term()) -> binary().
+print_tuple_element(E) when is_map(E) ->
+    case beamtalk_runtime_api:tagged_map_class_of(E) of
+        undefined -> print_composite(E, <<"Dictionary">>);
+        ClassName -> value_object_label_with_fallback(E, ClassName)
+    end;
+print_tuple_element(E) when is_list(E) ->
+    print_composite(E, <<"List">>);
+print_tuple_element(E) when is_tuple(E) ->
+    print_composite(E, <<"Tuple">>);
+print_tuple_element(E) ->
+    beamtalk_runtime_api:print_string(E).
+
+-doc """
+`print_string/1` of a list, plain map or tuple. If a tagged value object is
+reachable inside it, the print runs in a bounded worker (see
+`bounded_print_string/2`); otherwise no user code can run and it prints
+directly, whatever its size, exactly as before BT-5906.
+""".
+-spec print_composite(term(), binary()) -> binary().
+print_composite(Term, Fallback) ->
+    case contains_tagged_map(Term) of
+        true -> bounded_print_string(Term, Fallback);
+        false -> beamtalk_runtime_api:print_string(Term)
+    end.
+
+%% True if a tagged map (a user value object, whose `printString` may be
+%% user code) is reachable inside `Term`. A plain walk: it runs no user code.
+-spec contains_tagged_map(term()) -> boolean().
+contains_tagged_map(Map) when is_map(Map) ->
+    beamtalk_runtime_api:tagged_map_class_of(Map) =/= undefined orelse
+        maps:fold(
+            fun(K, V, Acc) -> Acc orelse contains_tagged_map(K) orelse contains_tagged_map(V) end,
+            false,
+            Map
+        );
+contains_tagged_map([H | T]) ->
+    contains_tagged_map(H) orelse contains_tagged_map(T);
+contains_tagged_map(Tuple) when is_tuple(Tuple) ->
+    contains_tagged_map(tuple_to_list(Tuple));
+contains_tagged_map(_) ->
+    false.
+
+-doc """
+`print_string/1` of a composite term (a plain map, a list, a tuple) in a bounded
+worker: its elements print through their own `printString` overrides, which may
+never return. The time allowed is the result's remaining budget (with the small
+floor) plus 1 ms per 4 KB of term, so a large but benign collection of value
+objects still prints in full while a looping element is cut off at about the
+budget. On timeout, heap kill or error the answer is `Fallback`, a label that
+runs nothing.
+""".
+-spec bounded_print_string(term(), binary()) -> binary().
+bounded_print_string(Term, Fallback) ->
+    case beamtalk_actor_print:bound_ms(?VALUE_LABEL_FLOOR_MS) of
+        0 ->
+            Fallback;
+        Base ->
+            Timeout = Base + erlang:external_size(Term) div 4096,
+            case run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
+                {ok, Text} when is_binary(Text) -> Text;
+                _ -> Fallback
+            end
+    end.
+
+-doc """
+The label a value object falls back to: its structural `ClassName(field: v)`
+form, rendered in a bounded worker (see `value_object_label_with_fallback/2`),
+or the bare class name if that fails too. Never raises, never blocks past
+the bound.
+""".
+-spec value_object_label(map()) -> binary().
+value_object_label(Value) ->
+    case beamtalk_actor_print:bound_ms(?VALUE_LABEL_FLOOR_MS) of
+        0 ->
+            bare_class_label(Value);
+        Timeout ->
+            case
+                run_bounded(
+                    fun() -> beamtalk_object_printer:structural_from_state(Value) end, Timeout
+                )
+            of
+                {ok, Label} when is_binary(Label) -> Label;
+                _ -> bare_class_label(Value)
+            end
+    end.
+
+-spec bare_class_label(map()) -> binary().
+bare_class_label(Value) ->
+    case beamtalk_runtime_api:tagged_map_class_of(Value) of
+        ClassName when is_atom(ClassName), ClassName =/= undefined ->
+            atom_to_binary(ClassName, utf8);
+        _ ->
+            <<"Object">>
+    end.
+
+-doc """
+Run `Fun` in a heap-capped worker and wait at most `Timeout` ms for its
+answer: `{ok, Result}`, or `error` if it raised, was heap-killed or timed out.
+
+The worker never outlives the call or the caller: the caller kills it on
+timeout, and a watchdog process (which spawns the worker, and monitors the
+caller and the worker, with a backstop timer) kills it if the caller dies at any
+point, e.g. on a client disconnect. A plain link would not do: a heap-kill would propagate to the
+caller.
+""".
+-spec run_bounded(fun(() -> term()), pos_integer()) -> {ok, term()} | error.
+run_bounded(Fun, Timeout) ->
+    Caller = self(),
+    Tag = make_ref(),
+    %% The watchdog is spawned first and itself spawns the worker, so there is
+    %% no instant at which a live worker has no watchdog: if the caller dies at
+    %% any point, the watchdog (monitoring it from its first action; a monitor
+    %% on an already dead process fires at once) kills the worker.
+    _Watchdog = spawn(fun() ->
+        CallerRef = erlang:monitor(process, Caller),
+        {Worker, WorkerRef} = spawn_opt(
+            fun() ->
+                Result =
+                    try
+                        {ok, Fun()}
+                    catch
+                        _:_ -> error
+                    end,
+                Caller ! {Tag, Result}
+            end,
+            [
+                monitor,
+                {max_heap_size, #{
+                    size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false
+                }}
+            ]
+        ),
+        Caller ! {Tag, worker, Worker},
+        receive
+            {'DOWN', CallerRef, process, _, _} -> ok;
+            {'DOWN', WorkerRef, process, _, _} -> ok
+        after Timeout + ?VALUE_PRINT_WATCHDOG_GRACE_MS -> ok
+        end,
+        exit(Worker, kill)
+    end),
+    receive
+        {Tag, worker, Pid} ->
+            await_bounded(Pid, Tag, Timeout)
+    after ?VALUE_PRINT_WATCHDOG_GRACE_MS * 5 ->
+        error
+    end.
+
+-spec await_bounded(pid(), reference(), pos_integer()) -> {ok, term()} | error.
+await_bounded(Pid, Tag, Timeout) ->
+    Ref = erlang:monitor(process, Pid),
+    receive
+        {Tag, Result} ->
+            erlang:demonitor(Ref, [flush]),
+            Result;
+        {'DOWN', Ref, process, Pid, _Reason} ->
+            %% Heap-killed or crashed before replying.
+            error
+    after Timeout ->
+        exit(Pid, kill),
+        %% Once the worker's 'DOWN' arrives it can send nothing more, so the
+        %% flush below leaves no stray reply in the caller's mailbox.
+        receive
+            {'DOWN', Ref, process, Pid, _} -> ok
+        end,
+        receive
+            {Tag, _} -> ok
+        after 0 -> ok
+        end,
+        error
+    end.
 
 -doc """
 The display text of a `printString` reply, shared by the value-object and actor
