@@ -350,7 +350,9 @@ track(Caller) ->
             ok
     end.
 
-%% Only this job's row: a newer job of the same caller owns its own.
+%% Only this job's row: a newer job of the same caller owns its own. A row a job
+%% left in `starting` (it died before `track/1`) is not touched here, so it can
+%% never be a newer job's: the caller's next job overwrites it.
 -spec untrack_job(pid(), pid()) -> ok.
 untrack_job(Caller, JobPid) ->
     case ets:whereis(?COMMITS) of
@@ -358,8 +360,6 @@ untrack_job(Caller, JobPid) ->
             ok;
         _ ->
             ets:match_delete(?COMMITS, {Caller, JobPid, '_'}),
-            %% A job that died before it filled in its pid leaves its `starting` row.
-            ets:match_delete(?COMMITS, {Caller, starting, '_'}),
             ok
     end.
 
