@@ -99,6 +99,14 @@ beamtalk_result:from_tagged_tuple({error, enoent})
 ```
 """.
 -spec from_tagged_tuple({ok, term()} | {error, term()}) -> t().
+from_tagged_tuple({ok, {Tag, _Name, Pid} = Value}) when
+    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
+    is_pid(Pid),
+    node(Pid) =/= node()
+->
+    %% ADR 0158 D2: a class or metaclass object is a tagged 3-tuple. Same
+    %% by-name resolution as for the legacy actor-shaped class record below.
+    ok_result(beamtalk_wire:ensure_local_class_object(Value));
 from_tagged_tuple({ok, #beamtalk_object{pid = Pid} = Value}) when
     is_pid(Pid), node(Pid) =/= node()
 ->

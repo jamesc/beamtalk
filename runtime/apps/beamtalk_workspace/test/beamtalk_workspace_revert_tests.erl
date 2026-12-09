@@ -1301,7 +1301,7 @@ instance_self(ClassNameBin, Pid) ->
 %% `classRemoveSelector/2` expects for `Counter class removeSelector: #foo`.
 %% Mirrors `beamtalk_behaviour_intrinsics:classClass/1`'s construction.
 metaclass_self(Pid) ->
-    beamtalk_class_object:new_meta(beamtalk_class_registry:class_name_for_pid(Pid), Pid).
+    beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid).
 
 %% The absolute `.bt` path `define_project_class/3` wrote
 %% `ClassNameBin` to, as the binary a ChangeEntry's `entry_source_file/1`

@@ -449,8 +449,9 @@ nested_peer_metaclass_send_is_local(Name, LocalPid, PeerPid) ->
     [PeerRef] = ffi(lists, reverse, [[peer_metaclass_object(Name, PeerPid)]]),
     ?assertEqual(PeerPid, beamtalk_class_object:pid(PeerRef)),
     with_peer_suspended(PeerPid, fun() ->
+        %% `name` of a metaclass is the class-side name (`'Foo class'`).
         ?assertEqual(
-            Name,
+            beamtalk_class_registry:class_object_tag(Name),
             beamtalk_message_dispatch:send(PeerRef, name, [])
         ),
         ?assertEqual(
