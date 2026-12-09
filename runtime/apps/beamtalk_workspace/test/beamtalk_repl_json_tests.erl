@@ -1165,22 +1165,29 @@ looping_value_object_print_string_is_bounded_test_() ->
                     (fun Loop() -> Loop() end)();
                 (Sel, Args, Self, State, Class) ->
                     meck:passthrough([Sel, Args, Self, State, Class])
+            end),
+            %% The fallback must never re-dispatch a tagged value's
+            %% printString (that would re-run the override unbounded in the
+            %% caller): a tagged map reaching print_string/1 is a bug.
+            ok = meck:expect(beamtalk_runtime_api, print_string, fun
+                (#{'$beamtalk_class' := _} = V) -> exit({unbounded_redispatch, V});
+                (Other) -> meck:passthrough([Other])
             end)
         end,
         fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
             [
                 {timeout, 10, fun() ->
                     true = register(spinner_collector, self()),
-                    Spinner = #{'$beamtalk_class' => 'Spinner'},
+                    Spinner = #{'$beamtalk_class' => 'Spinner', n => 7},
                     Start = erlang:monotonic_time(millisecond),
                     Result = beamtalk_repl_json:term_to_json(Spinner),
                     Elapsed = erlang:monotonic_time(millisecond) - Start,
-                    ?assert(is_binary(Result)),
+                    ?assertEqual(<<"Spinner(n: 7)">>, Result),
                     ?assert(Elapsed < 1500),
                     %% Nested in a collection takes the same bounded path.
                     NestedStart = erlang:monotonic_time(millisecond),
                     [NestedResult] = beamtalk_repl_json:term_to_json([Spinner]),
-                    ?assert(is_binary(NestedResult)),
+                    ?assertEqual(<<"Spinner(n: 7)">>, NestedResult),
                     ?assert(erlang:monotonic_time(millisecond) - NestedStart < 1500),
                     %% The runaway workers are killed, not left spinning.
                     Workers = collect_spinner_workers([]),

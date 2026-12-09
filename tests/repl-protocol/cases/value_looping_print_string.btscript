@@ -1,0 +1,26 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5906: a value object whose printString never returns must not wedge the
+// REPL connection. Its result is rendered under the same bounded print budget
+// as an actor (BT-5763), on timeout it falls back to the structural
+// ClassName(field: value) label, and the session answers the next request.
+
+// @load tests/repl-protocol/fixtures/value_looping_print_fixture.bt
+
+1 + 1
+// => 2
+
+LoopingPrintValue new
+// => LoopingPrintValue(n: 7)
+
+// The connection is still alive.
+3 + 4
+// => 7
+
+// Nested in a collection takes the same bounded path.
+{LoopingPrintValue new}
+// => #(LoopingPrintValue(n: 7))
+
+3 + 4
+// => 7

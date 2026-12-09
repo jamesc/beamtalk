@@ -421,30 +421,47 @@ The dispatch runs in a throwaway process with a heap cap, so a `printString`
 that loops, allocates without bound or crashes can neither wedge the caller
 (the WebSocket handler, or a dist client's `render/2`) nor survive the
 timeout: the worker is killed. On timeout, a spent budget, a heap kill, an
-error or a non-text reply the value falls back to the default
-`print_string/1` label, as an actor falls back to its `Actor(...)` label.
+error or a non-text reply the value falls back to its structural
+`ClassName(field: v)` label (never a second `printString` dispatch), as an actor
+falls back to its `Actor(...)` label.
 Output for a `printString` that returns in time is unchanged.
 
 The worker is a fresh process: a `printString` that reads the caller's process
 dictionary or `self()` sees the worker's. Values draw on the one result budget,
 so in a very large collection the values after the budget is spent render with
-the default label (as actors do).
+the structural label (as actors do).
 """.
 -spec value_object_label_with_fallback(map(), atom()) -> term().
 value_object_label_with_fallback(Value, ClassName) ->
     case beamtalk_actor_print:timeout_ms() of
         0 ->
-            beamtalk_runtime_api:print_string(Value);
+            value_object_label(Value);
         Timeout ->
             case bounded_print_dispatch(Value, ClassName, Timeout) of
                 {ok, Reply} ->
                     case print_string_reply_text(Reply) of
                         {ok, Text} -> Text;
-                        error -> beamtalk_runtime_api:print_string(Value)
+                        error -> value_object_label(Value)
                     end;
                 error ->
-                    beamtalk_runtime_api:print_string(Value)
+                    value_object_label(Value)
             end
+    end.
+
+-doc """
+The label a value object falls back to: the structural `ClassName(field: v)`
+form, rendered from its state without dispatching any `printString` (neither
+its own override nor a nested value's), so the fallback cannot run user code
+the bounded worker just gave up on (BT-5906). Never raises.
+""".
+-spec value_object_label(map()) -> binary().
+value_object_label(Value) ->
+    try
+        beamtalk_object_printer:structural_from_state(Value)
+    catch
+        _:_ ->
+            ClassName = beamtalk_runtime_api:tagged_map_class_of(Value),
+            atom_to_binary(ClassName, utf8)
     end.
 
 -spec bounded_print_dispatch(map(), atom(), pos_integer()) -> {ok, term()} | error.
