@@ -1064,17 +1064,25 @@ send_dnu_unknown_method_on_float_test() ->
     ).
 
 %%% ============================================================================
-%%% Future selector recognition — tested via responds_to/2 on pids
+%%% A bare pid answers no Future protocol (BT-5909)
 %%% ============================================================================
 
-responds_to_pid_all_future_selectors_test() ->
-    %% All future selectors are recognised on bare pids
+responds_to_pid_no_future_selectors_test() ->
+    %% The Future protocol (`await`, `whenResolved:`, ...) is not answered on
+    %% bare pids; `beamtalk_future` is an FFI-only library.
     Pid = self(),
-    ?assertEqual(true, beamtalk_primitive:responds_to(Pid, await)),
-    ?assertEqual(true, beamtalk_primitive:responds_to(Pid, awaitForever)),
-    ?assertEqual(true, beamtalk_primitive:responds_to(Pid, 'await:')),
-    ?assertEqual(true, beamtalk_primitive:responds_to(Pid, 'whenResolved:')),
-    ?assertEqual(true, beamtalk_primitive:responds_to(Pid, 'whenRejected:')).
+    lists:foreach(
+        fun(Selector) -> ?assertEqual(false, beamtalk_primitive:responds_to(Pid, Selector)) end,
+        [await, awaitForever, 'await:', 'whenResolved:', 'whenRejected:']
+    ).
+
+send_pid_no_future_protocol_test() ->
+    F = beamtalk_future:new(),
+    {beamtalk_future, Pid} = F,
+    beamtalk_future:resolve(F, 99),
+    ?assertBtError(
+        does_not_understand, 'Pid', await, beamtalk_primitive:send(Pid, await, [])
+    ).
 
 responds_to_pid_non_future_selectors_test() ->
     %% Non-future selectors on pid go through module dispatch
@@ -1428,83 +1436,6 @@ send_list_class_test_() ->
 %%% ============================================================================
 %%% display_string/1 — Float edge cases
 %%% ============================================================================
-
-%%% ============================================================================
-%%% Future auto-await across dispatch/reflection API
-%%% ============================================================================
-
-class_of_future_autoawait_test() ->
-    %% {beamtalk_future, _} tagged future is auto-awaited before class lookup.
-    F = beamtalk_future:new(),
-    beamtalk_future:resolve(F, 42),
-    ?assertEqual('Integer', beamtalk_primitive:class_of(F)).
-
-class_of_object_future_autoawait_test_() ->
-    {foreach, fun bootstrap_setup/0, fun noop_cleanup/1, [
-        fun() ->
-            F = beamtalk_future:new(),
-            beamtalk_future:resolve(F, 42),
-            %% Integer is a registered class — returns a class object tuple.
-            Result = beamtalk_primitive:class_of_object(F),
-            ?assertMatch({beamtalk_object, _, _, _}, Result)
-        end
-    ]}.
-
-print_string_future_autoawait_test() ->
-    F = beamtalk_future:new(),
-    beamtalk_future:resolve(F, 42),
-    ?assertEqual(<<"42">>, beamtalk_primitive:print_string(F)).
-
-display_string_future_autoawait_test() ->
-    F = beamtalk_future:new(),
-    beamtalk_future:resolve(F, <<"hello">>),
-    ?assertEqual(<<"hello">>, beamtalk_primitive:display_string(F)).
-
-send_future_autoawait_test() ->
-    %% beamtalk_primitive:send/3 auto-awaits the future before redispatch.
-    F = beamtalk_future:new(),
-    beamtalk_future:resolve(F, 5),
-    ?assertEqual(8, beamtalk_primitive:send(F, '+', [3])).
-
-responds_to_future_autoawait_test_() ->
-    {foreach, fun runtime_ext_setup/0, fun noop_cleanup/1, [
-        fun() ->
-            F = beamtalk_future:new(),
-            beamtalk_future:resolve(F, 42),
-            ?assert(beamtalk_primitive:responds_to(F, '+'))
-        end
-    ]}.
-
-%%% ============================================================================
-%%% send_pid Future protocol selectors
-%%% ============================================================================
-
-send_pid_await_test() ->
-    %% 'await' on a pid routes through beamtalk_future:await.
-    F = beamtalk_future:new(),
-    {beamtalk_future, Pid} = F,
-    beamtalk_future:resolve(F, 99),
-    ?assertEqual(99, beamtalk_primitive:send(Pid, await, [])).
-
-send_pid_awaitForever_test() ->
-    F = beamtalk_future:new(),
-    {beamtalk_future, Pid} = F,
-    beamtalk_future:resolve(F, 99),
-    ?assertEqual(99, beamtalk_primitive:send(Pid, awaitForever, [])).
-
-send_pid_await_with_timeout_test() ->
-    F = beamtalk_future:new(),
-    {beamtalk_future, Pid} = F,
-    beamtalk_future:resolve(F, 123),
-    ?assertEqual(123, beamtalk_primitive:send(Pid, 'await:', [5000])).
-
-responds_to_pid_future_selector_test() ->
-    %% A bare pid responds to the Future protocol selectors.
-    ?assert(beamtalk_primitive:responds_to(self(), await)),
-    ?assert(beamtalk_primitive:responds_to(self(), awaitForever)),
-    ?assert(beamtalk_primitive:responds_to(self(), 'await:')),
-    ?assert(beamtalk_primitive:responds_to(self(), 'whenResolved:')),
-    ?assert(beamtalk_primitive:responds_to(self(), 'whenRejected:')).
 
 %%% ============================================================================
 %%% send/3 — tuple fallback path (4-tuple with beamtalk_object tag

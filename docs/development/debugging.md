@@ -866,7 +866,7 @@ Examples:
 
 ```text
 Send 'foo:' at line 23: dynamic dispatch (receiver: Dynamic (unannotated parameter) [dynamic]; reason: untyped)
-Send 'whenResolved:' at line 12: dynamic dispatch (receiver: Pid [Object, declared]; reason: builtin — Pid: the dynamic path answers 'whenResolved:' outside bt@stdlib@pid)
+Send 'asHex' at line 12: dynamic dispatch (receiver: String [Object, declared]; reason: builtin — String: the dynamic path answers 'asHex' outside bt@stdlib@string)
 Send 'start' at line 40: dynamic dispatch (receiver: AppSupervisor [Object, declared]; reason: supervisor — AppSupervisor instances are Supervisor handles (beamtalk_supervisor tuples))
 ```
 

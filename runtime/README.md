@@ -16,7 +16,7 @@ Each actor maintains state in a map with:
 Key features:
 - **Message dispatch**: Generated `handle_call/3` / `handle_cast/2` route messages to the class module's `safe_dispatch/3`
 - **doesNotUnderstand**: Fallback handler for unknown messages (metaprogramming)
-- **Sync and async**: Supports both `gen_server:call` (blocking) and `gen_server:cast` (with futures)
+- **Sync and cast**: `gen_server:call` (blocking, the default) and `gen_server:cast` (fire-and-forget `!`). Futures are FFI-only (BT-5909)
 - **Hot reload**: Implements `code_change/3` for state migration during code updates
 - **Helper functions**: `start_link/2` and `start_link/3` for creating supervised actors
 
@@ -59,7 +59,7 @@ See [beamtalk-object-model.md](../docs/beamtalk-object-model.md) Part 5 for the 
 
 ### beamtalk_future.erl
 
-The Future/Promise runtime implementation. Beamtalk is async-first: message sends return futures by default.
+The Future/Promise runtime implementation, an **FFI-only library** (BT-5909): message sends are synchronous and return values, so no send, compiler intrinsic or dispatcher produces or understands a future. Erlang code and FFI callers use it directly.
 
 Each future is implemented as a lightweight BEAM process (~2KB) that can be in one of three states:
 - **pending**: waiting for a value
