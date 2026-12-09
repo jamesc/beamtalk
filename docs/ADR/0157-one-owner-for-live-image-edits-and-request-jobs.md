@@ -14,14 +14,14 @@ BT-5917 came out of a structural review of the workspace runtime (`runtime/apps/
 An edit installs code and records it in several stores. For a single method (`beamtalk_repl_loader_methods:install_method_with_source/10` → `load_recompiled_method/8`) the sequence is:
 
 1. capture the signature generation (`beamtalk_repl_loader_recheck:capture_signature_generation/1`)
-2. `code:load_binary/3` (`beamtalk_repl_loader_support:load_binary_scoped/4`)
-3. activate the module (`beamtalk_repl_loader_activate:activate_module/2`: `register_class/0`, which also casts the new class metadata to the compiler server)
+2. `code:load_binary/3` (`beamtalk_repl_loader_support:load_binary_scoped/4`). **The class is live when this returns**: every generated class module has `register_class/0` as its `on_load`, which `code:load_binary/3` runs synchronously (`beamtalk_repl_loader_activate`, the `activate_module/4` doc)
+3. activate the module (`beamtalk_repl_loader_activate:activate_module/2`): call `register_class/0` again (idempotent), run `trigger_hot_reload` (suspend, `code_change` and resume every live instance), record the module in `beamtalk_workspace_meta`, spawn the rechecks
 4. store the class source for every class in the module (`store_class_source/2` → `beamtalk_workspace_meta:set_class_source/2`)
 5. emit the ChangeLog entry (`?ENTRIES:emit_change_entry/1`)
 6. autoflush if enabled (`maybe_autoflush/1`)
 7. re-check dependents (`beamtalk_repl_loader_recheck:maybe_trigger_recheck/4`)
 
-There is no transaction. Steps 2 to 4 are the ones whose partial completion is visible to users (see [Finding: kill-mid-install](#finding-kill-mid-install-divergence)).
+There is no transaction. The window opens as soon as step 2 returns and closes when step 4 finishes; a stop anywhere in it is visible to users (see [Finding: kill-mid-install](#finding-kill-mid-install-divergence)).
 
 The edit runs in the calling process. The callers are the WebSocket handler (`save-method`, `save-class`, `flush`), the shell gen_server (`load_file`, `load_source`), the eval worker (a REPL `Class >> sel => …`), a class or `ClassBuilder` process (`removeFromSystem`, `register`), a dist RPC process, and the recheck worker.
 
@@ -75,9 +75,9 @@ The worker returns a whole `#state{}` and the shell adopts it (`handle_info({eva
 
 - A REPL `Class >> sel => …` is evaluated by `beamtalk_repl_eval:do_eval/2` in the eval worker spawned by `beamtalk_repl_shell:spawn_eval_worker/1`, and reaches `beamtalk_repl_loader:reload_method_definition/4` in that process.
 - `interrupt` stops the worker with `erlang:demonitor(MonRef, [flush]), exit(WorkerPid, kill)` (`handle_call(interrupt, …)`), and the heap limit (`beamtalk_eval_limits:limit_heap/1`) also ends it as `killed`. `kill` cannot be trapped, so no `try … after` in the install can run.
-- `load_recompiled_method/8` loads and activates the module first and stores the class source afterwards (`store_class_source/2`, then ChangeLog). The class lock is only mutual exclusion: the lock server monitors its holder and simply releases on `DOWN`. Nothing checks, completes or undoes a half-finished install.
+- `load_recompiled_method/8` loads the module first (which already makes the class live, via `on_load`), activates it, and stores the class source afterwards (`store_class_source/2`, then ChangeLog). The class lock is only mutual exclusion: the lock server monitors its holder and simply releases on `DOWN`. Nothing checks, completes or undoes a half-finished install.
 
-**The test.** `t_kill_mid_install_diverges` in `runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl` passes on the current runtime. It runs `reload_method_definition/4` in a spawned process, parks that process at the start of `beamtalk_workspace_meta:set_class_source/2` (a `meck` gate, the same technique as the BT-5724 race tests in that module), kills it with `exit(Pid, kill)`, and asserts:
+**The test.** `t_kill_mid_install_diverges` in `runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl` passes on the current runtime. It runs `reload_method_definition/4` in a spawned process and parks that process at one of two points: on entry to `beamtalk_repl_loader_activate:activate_module/2` (after the load, before activation), and at the start of `beamtalk_workspace_meta:set_class_source/2` (after activation, before the store). Each case uses a `meck` gate (the same technique as the BT-5724 race tests in that module; the gate is deterministic, not a race), kills the process with `exit(Pid, kill)`, and asserts, for both cases:
 
 | Observation after the kill | Result |
 |---|---|
@@ -86,9 +86,9 @@ The worker returns a whole `#state{}` and the shell adopts it (`handle_info({eva
 | ChangeLog entries for the class | none |
 | after `install_method` of a second selector, `has_method_local(…, doubled)` | `false`: the next save recompiled from the stale stored source and dropped the live method |
 
-**Other callers that kill an install.** `interrupt` and the heap limit are not the only ways in. `cancel-tests` kills the run process with `exit(Pid, kill)`, and a run is also killed when its requester dies (`beamtalk_repl_test_runs`); `load-tests` runs install code. A dropped connection ends the request process that was running a save. All of these reach the same window.
+**Other callers that kill an install.** `interrupt` and the heap limit are not the only ways in. `cancel-tests` kills the run process with `exit(Pid, kill)`, and a run is also killed when its requester dies (`beamtalk_repl_test_runs`); `load-tests` runs install code. `beamtalk_repl_shell:terminate/2` kills the running eval worker when the session closes or its shell stops. All of these reach the same window. (I did not find a path by which a dropped socket interrupts a save: saves run synchronously in the WebSocket process and a socket close arrives there as a message, so it cannot interrupt a callback.)
 
-**What it does and does not show.** The kill point is injected, not timed: it shows that the window exists, that nothing repairs it, and what the user sees afterwards. It does not measure how often a real Ctrl-C or a heap-limit kill lands in the window. That window includes `activate_module/2`, which makes synchronous calls into the class and compiler processes, so it is not a few instructions wide. The same shape applies to any path that stores source after a load (file load, reload, protocol install, rename), because they share `load_binary_scoped/4` and `store_class_source/2`; the test covers only the method-save path, and BT-5923 asks for the other call sites to be covered by the fix.
+**What it does and does not show.** The kill point is injected, not timed: it shows that the window exists, that nothing repairs it, and what the user sees afterwards. It does not measure how often a real Ctrl-C or a heap-limit kill lands in the window. The window runs from the return of `code:load_binary/3` to the end of the source store and includes `activate_module/2`, whose hot reload waits up to 5 s per actor and which calls into the class and compiler processes, so it is not a few instructions wide. The same shape applies to any path that stores source after a load (file load, reload, protocol install, rename), because they share `load_binary_scoped/4` and `store_class_source/2`; the test covers only the method-save path, and BT-5923 asks for the other call sites to be covered by the fix.
 
 **Consequence for this ADR.** The recommended design stops a caller-side kill from reaching an install (the job is not a child of the caller) and repairs a crash inside one (journal and recovery rule). Stage A1 alone fixes BT-5923.
 
@@ -100,7 +100,7 @@ The worker returns a whole `#state{}` and the shell adopts it (`handle_info({eva
 
 | Stage | What | Why now / why gated |
 |---|---|---|
-| **A1** | An unkillable commit section: the load → activate → store → ChangeLog sequence runs in a supervised job process that is not linked to its caller, with the recovery rule below applied if it dies. | Fixes BT-5923 for every caller-side kill (interrupt, heap limit, dropped socket, `cancel-tests`, requester death). Small. Adopt. |
+| **A1** | An unkillable commit section. **A1a:** the class-locked critical section (stored-source read, compile, load, activate, store, ChangeLog) runs in a supervised job that is not linked to its caller, with the caller-context snapshot. **A1b:** a journal and the recovery rule for a job that dies. | A1a fixes BT-5923 for every caller-side kill (interrupt, heap limit, `cancel-tests`, requester death, shell stop). A1b repairs a job that dies anyway. Medium to large (see the phase table): a lock-holder move, nine `store_class_source` call sites, caller context and a journal. Adopt. |
 | **B** | Per-request jobs: every request is a job process keyed by its `id`, so `interrupt {target}` cancels any op and the WebSocket process never runs an op. | Fixes ops that block the socket and the three cancel mechanisms. Independent of A. Adopt. |
 | **A2** | One supervised single-writer executor with a journal, replacing the class lock's seven modes. | Removes the lock zoo, but moves long steps (hot reload, the whole-world index build) into one global critical section. **Gated** on two things done before acceptance of this stage: the measured p99 of the critical section with live actors, and the audit of edit entry points reachable from process-bound class selectors. Either result can change the design (see "Alternatives G and H"). |
 
@@ -112,9 +112,15 @@ The recommendation is mine, with evidence below. Where the issue reserves a deci
 
 #### A1: the unkillable commit section
 
-A job process is started by a small supervisor under `beamtalk_workspace_sup` (`simple_one_for_one`, `temporary`), not linked to the eval worker, a WebSocket handler or a class process. The caller waits with a monitor on the job; if the caller dies, the job carries on and its reply is dropped. The job runs the whole sequence, and a wrapper process monitors the job and applies the **recovery rule** (below) if the job dies without finishing. `load_file` and `load_source` install from inside the shell gen_server rather than an eval worker: an eval interrupt does not reach them, but `close` or a shell stop does, so they get the same wrapper.
+A1 has two parts that can ship separately: **A1a, an unlinked job**, and **A1b, the journal and recovery rule**. A1a alone removes the interrupt, heap-limit and `cancel-tests` kills; A1b repairs the rest.
 
-A1 is Option B ("guard only") plus the recovery rule. It changes who holds the class lock: the lock holder becomes the job process, not the caller, so the job is the process that takes `with_module_classes_locked` and re-entry (`held/0`) is by the job's identity. That part is not "the same code either way" as an executor, and the first implementation issue must cover it.
+**Job boundary.** The job is the whole class-locked critical section, not only load → activate → store → ChangeLog: the lock also spans the read of the stored source and the compile (`with_module_classes_locked`, BT-5415, called from `reload_method_definition/4`, `install_class_method/9` and the other entry points). The job therefore starts at the lock and includes the compile, which carries the compiler server's 30 s call budget. Consequences the owner should know: Ctrl-C no longer stops an in-progress `Class >> sel =>` compile; the job runs outside the eval heap limit, so what bounds it is the compiler budget and a job deadline, not the eval limit; the lock holder is the job, not the caller.
+
+**Caller context is an A1a dependency**, not a later phase. The job runs outside the caller's process, so it needs the caller-context snapshot (author, changelog-warning delivery, group leader; see "Caller context, passed explicitly") from the first step. The REPL path takes its author from the evaluating process (BT-5805, `beamtalk_repl_loader`).
+
+A job is started by a small supervisor under `beamtalk_workspace_sup` (`simple_one_for_one`, `temporary`), not linked to the eval worker, a WebSocket handler or a class process. The caller waits with a monitor on the job; if the caller dies, the job carries on and its reply is dropped. A wrapper process monitors the job and applies the **recovery rule** (below) if the job dies without finishing. `load_file` and `load_source` install from inside the shell gen_server rather than an eval worker: an eval interrupt does not reach them, but `close` or a shell stop does, so they get the same wrapper.
+
+A1 is Option B ("guard only") plus the recovery rule. It changes who holds the class lock, so it is not "the same code either way" as an executor, and the first implementation issue must cover it.
 
 #### A2: `beamtalk_workspace_edit_executor` (gated)
 
@@ -132,7 +138,7 @@ A gen_server under `beamtalk_workspace_sup`. It uses A1's job process; what it a
 - **The edit runs in a job the executor spawns and monitors**, not in the caller. Killing the caller cannot stop the job part-way; at most it drops the reply.
 - **The executor monitors each submitter** and drops that submitter's edits that have not started. Without this, an interrupted eval's queued edit would land later, which is worse than W6. A deadline expiry removes the edit from the queue in the same step.
 - **Author and warnings are arguments and results**, not process-dictionary reads (below).
-- **No workspace running.** With no executor running (a unit test, or a node without the workspace supervisor), `run/2` runs `Fun` inline, as `with_class/2` does today when its server is not running. Kill semantics must not differ between the REPL, `run`, `test` and releases (`docs/beamtalk-principles.md` §4), so A1's job wrapper is used in that mode too.
+- **No workspace running.** With no executor running (a unit test, or a node without the workspace supervisor), `run/2` runs `Fun` inline, as `with_class/2` does today when its server is not running. In the spirit of the repo rule against image mechanics (`AGENTS.md`, "No image mechanics"; `docs/beamtalk-principles.md` §4: behaviour should not differ between the REPL, `beamtalk run`, `beamtalk test` and releases), kill semantics should not differ either, so A1's job wrapper is used in that mode too.
 
 ```beamtalk
 // REPL: the author is the session's; it is passed to the executor, not read from the worker
@@ -165,7 +171,7 @@ Today re-entry is by process identity: a process that holds a key may take it ag
 
 Two cases are not covered by identity, and the second is **wider with a single writer than it is today**:
 
-1. **An edit issued from a class process.** Class methods run in the *caller*, not in a class gen_server (ADR 0153 and 0142), so `removeFromSystem` and `ClassBuilder` code reached from an eval or a request submit normally. Only process-bound selectors (`new`, `spawn`, `startLink`, …) run in the class gen_server. Moving `Fun` into a job also breaks the self-call short-circuits in the class process (`ClassPid =:= self()` in `beamtalk_object_class:class_name/1` and others): code in the job that asks the class process for something while that process is blocked inside `run/2` waits on a process that waits on the job. **The audit of which edit entry points are reachable from a process-bound selector is a gate for A2, done before acceptance, because its result can change the design.** A candidate rule if some are: a submitter that is a class process is granted the executor's exclusion and runs `Fun` in its own process, as it does today.
+1. **An edit issued from a class process.** Class methods run in the *caller*, not in a class gen_server (ADR 0109, block-scoped class methods run blocks in the caller; ADR 0142, the class process owns only class state), so `removeFromSystem` and `ClassBuilder` code reached from an eval or a request submit normally. Only process-bound selectors (`new`, `spawn`, `startLink`, …) run in the class gen_server. Moving `Fun` into a job also breaks the self-call short-circuits in the class process (`ClassPid =:= self()` in `beamtalk_object_class:class_name/1` and others): code in the job that asks the class process for something while that process is blocked inside `run/2` waits on a process that waits on the job. **The audit of which edit entry points are reachable from a process-bound selector is a gate for A2, done before acceptance, because its result can change the design.** A candidate rule if some are: a submitter that is a class process is granted the executor's exclusion and runs `Fun` in its own process, as it does today.
 2. **A job that synchronously calls a process that then submits an edit** (job → process → `run/2`). With key locks this deadlocks only when the key is the same; with one writer it deadlocks for any key. The backstop is a deadline: a `run/2` from a submitter that is not a request job (a `ClassBuilder` actor, a class process, a recheck worker) defaults to `{deadline, 30_000}`, aligned with the compiler server's call budget, and fails with `edit_queue_timeout`. A request job instead waits until cancelled, because Part B makes it cancellable. This is a safety net and not a design feature.
 
 #### Atomic or recoverable? Recoverable
@@ -175,23 +181,25 @@ An in-process install cannot be made atomic: `code:load_binary/3` has no undo (t
 1. **Prevent the common cause (A1).** The job is not killable by an eval interrupt, the eval heap limit, `cancel-tests` or a dying requester. The last two matter: `load-tests` installs code, `cancel-tests` kills the run (`beamtalk_repl_test_runs`), and the run is also killed when its requester dies.
 2. **Recover from the rest with a journal and a progress marker.** The job records its progress in a journal that **outlives the process that owns the queue**: an ETS table owned by a supervisor child with an heir (A1: the job supervisor; A2: owned by `beamtalk_workspace_sup`, not by the executor), so an executor crash does not erase it. `workspace_meta` is the alternative home if a disk-backed journal turns out to be needed; a node crash needs none (below).
 
-   An entry holds one or more steps, since protocol fan-out, rename and `load-project` span several modules. Each step: classes, module, `beam_lib:md5(Binary)` (the value `code:module_md5/1` compares against, not `erlang:md5/1`), the merged sources, `MethodInfo`, the signature-capture outcome, and a marker: `captured` → `loaded` → `activated` → `stored` → `logged`.
+   An entry holds one or more steps, since protocol fan-out, rename and `load-project` span several modules. Each step: classes, module, `beam_lib:md5(Binary)` (the value `code:module_md5/1` compares against, not `erlang:md5/1`), the merged sources, `MethodInfo`, the signature-capture outcome, and a marker.
+
+   **The markers follow what is live, not what the code calls a step.** The class is live as soon as `code:load_binary/3` returns (its `on_load` runs `register_class/0`), so the markers are: `journaled` (before the load) → `loaded` (`load_binary` returned; class live; hot reload not started) → `activating` (`activate_module` entered; hot reload may be part-way) → `activated` → `stored` → `logged`.
 
    **Recovery rule**, run in a fresh job when the job that owned an entry dies (and, after an executor restart, before any new edit is admitted: the executor waits for every orphan job's `DOWN` first, so a restarted executor never overlaps a survivor):
 
    | Marker when the job died | Action |
    |---|---|
-   | `captured` | nothing loaded: `rollback_signature_generation`, drop the entry |
-   | `loaded`, activation not confirmed | treat as a failed activation, which is what the code does today (BT-5015: no source store, no ChangeLog; the module is deliberately not purged); roll the signature generation back; log a warning. **Do not activate again**: `activate_module/2` runs `trigger_hot_reload`, which suspends and `code_change`s every live instance, so repeating it would migrate twice |
+   | `journaled` | the job may have died inside `code:load_binary/3`, so do not assume nothing loaded. Compare `code:module_md5(Module)` with the journaled md5: equal means it loaded, so continue as `loaded`; different means nothing took effect: `rollback_signature_generation`, drop the entry |
+   | `loaded` or `activating` | the class is live with the new method, so **roll forward**: run `activate_module/2` once, then store the journaled sources and emit the ChangeLog entry. If activation returns an error, treat it as today's failed activation (BT-5015): no source store, no ChangeLog, roll the signature generation back, log it |
    | `activated` | store the journaled sources, then emit the ChangeLog entry (best effort, as today) |
    | `stored` | emit the ChangeLog entry |
    | `logged` | nothing. Autoflush and recheck are best effort and are not repeated |
 
-   Because recovery never re-runs activation, the idempotency question the first draft left open does not arise.
+   **Idempotency, stated.** The rule relies on re-running `activate_module/2` after a job died inside it. `register_class/0` is documented as idempotent (`activate_module/4` doc). Hot reload is built for a reloader that died: the suspend/change/resume sequence runs in its own worker, a reload that finds a migration in flight waits behind it, and the next reload re-suspends and retries from the old shape version (`beamtalk_hot_reload`, BT-5084). That is evidence, not proof that a repeat cannot migrate an instance twice, so A1b has a gate: a test that kills a job during hot reload and recovers, with actors alive, and asserts each instance's state migrated exactly once.
 3. **A node crash needs no rule:** loaded code is gone with the node, and the stored source is rebuilt from the project files on the next load. (Verify in the first implementation issue that `metadata.json` is not trusted over disk after a crash.)
 4. **Shutdown.** The job supervisor's child spec gives a running job a shutdown period to finish before it is killed. A job killed anyway leaves a journal entry that the next supervisor start replays only if the ETS owner survived; otherwise point 3 applies.
 
-Roll forward from `activated` rather than rolling back, because the code is already live and running actors may hold references to its closures (the comment in `load_recompiled_method/8` makes the same argument for autoflush). Before activation completes the class is not yet registered to the new module, so the safe action is not to proceed.
+Roll forward rather than back, because the code is already live and running actors may hold references to its closures (the comment in `load_recompiled_method/8` makes the same argument for autoflush). Rolling back is not available: the class is live from the load, and `code:load_binary/3` has no undo.
 
 Alternative considered: a disk journal. Not recommended: the failure being fixed is an in-process kill, and a node crash needs no recovery by point 3.
 
@@ -219,9 +227,12 @@ Every request on a socket becomes a job process, supervised per connection, regi
 ```
 
 - `interrupt {target}` kills the **request job**. If that job is waiting on an edit job (A1/A2), the edit job continues and the edit lands; if it is executing its own work (a test run, `load-project` compile), the work stops.
-- The WebSocket process only decodes, routes and writes frames. It never runs an op, so it can push and cancel at any time. This also removes the BT-5906 shape (a slow op in the socket process) for every op.
-- **Default ordering is today's.** `eval` and `run-entry` stay asynchronous; every other op is answered in the order it arrived, even while an eval runs (today `handle_eval_async/3` returns at once and later frames go to `default_protocol_op/3`). For a client that has not opted in, the connection's non-eval jobs run one after another, so nothing is reordered; what changes is that `interrupt` and `cancel-tests` are handled immediately instead of waiting behind a running op.
+- The WebSocket process only decodes, routes and writes frames. It never runs an op, so it can push at any time and a cancel is never stuck behind a running op's code. This removes the slow-op-in-the-socket-process shape for every op. It does **not** by itself move the rendering of an eval result, which is the actual BT-5906 site: `beamtalk_repl_json` renders the value in the WebSocket process on `eval_done`, under `beamtalk_actor_print:with_budget` (a 250 ms budget, up to 5 s per result, #6167). Moving rendering into the job is the step #6167 deferred; this ADR leaves it as an option and does not claim it.
+- **Default ordering is today's.** `eval` and `run-entry` stay asynchronous; every other op is answered in the order it arrived, even while an eval runs (today `handle_eval_async/3` returns at once and later frames go to `default_protocol_op/3`). For a client that has not opted in, the connection's non-eval jobs run one after another, so nothing is reordered. **Whether `interrupt` and `cancel-tests` may then jump the queue on the same socket is a separate, protocol-visible ordering change for every client (W9), and it is the owner's call under reserved decision 2.** If the owner says no, they wait behind a running op exactly as today, and the second-connection interrupt stays the only way in until the client opts in under W1.
 - `cancel-tests` becomes an alias that resolves its `run` id to a job. `beamtalk_repl_test_runs` already registers each run's process under its id, which is exactly a job registry for one op family; the work is generalising it, not inventing it. `beamtalk_repl_test_stops` (stop-before-start across connections, BT-5826) stays until every client that sends `cancel-tests` from outside the run's connection has moved to `interrupt`.
+- **Connection close.** Today the CLI, REPL and MCP stop a test run by ending the client call, and a run dies with its requester (`beamtalk_repl_test_runs`, surface-parity line ~348). Rule: a job for a read-only or cancellable op dies when its connection closes, as test runs do now. An edit job never does (A1/A2): closing the socket cannot split an install.
+- **MCP.** The MCP client sends one request at a time behind a socket mutex and takes the first frame with a `status` field, so cancellable jobs change nothing for it until it correlates by `id`. Mapping MCP's `notifications/cancelled` (it carries the request id) to `interrupt {target}` is the natural follow-up, and belongs to the MCP client work, not the server's.
+- **Ids.** `docs/repl-protocol.md` requires unique ids only among the evals of shells joined to a session. A registry keyed by `(session, id)` widens that to every op that can be cancelled. Rule: a request whose `id` equals a live job's id is refused with `duplicate_request_id` (W10); clients that never reuse an id in flight, which is every client that correlates by id, are unaffected. Evals keep `interrupt_target_ambiguous` for two joined shells with one id.
 - Evals still serialise per session (the BT-5768 queue). Jobs do not change that; they change that *other* ops no longer block behind a socket.
 
 #### Wire-visible changes
@@ -238,13 +249,15 @@ This is the list the issue's acceptance criteria ask for. "Compat rule" is the c
 | W6 | An `interrupt` that lands while an edit is in the executor: the request answers `interrupted`, the edit **may still land**. New optional field `details.edit_in_flight: true` on that error. | VS Code, MCP (they show the error text) | Additive field. The owner must accept the semantics (reserved decision 2). |
 | W7 | A refused edit (`edit_queue_timeout`, `class_busy`) is the same structured error shape as today's `class_lock_busy` reply. Whether refusals become rarer or more frequent under A2 depends on the measurement that gates it. | all | Same `#beamtalk_error{kind = load_error}` shape. |
 | W8 | `describe` advertises the W1 opt-in. | all | Additive. |
+| W9 | **Owner's call.** `interrupt` and `cancel-tests` are handled immediately on the same socket instead of waiting behind a running op. | every client that sends them on the connection that is running an op (today none do: the CLI and MCP use a second connection, and the LiveView facade sends `cancel-tests` from a task) | Off by default: they wait as today unless the owner decides otherwise. |
+| W10 | A request whose `id` equals a live job's id is refused with a `duplicate_request_id` error. | a client that reuses an id in flight | Additive refusal; no correlating client reuses an id in flight. |
 
 #### Surface-parity impact (`docs/development/surface-parity.md`)
 
 Operations not marked `surface-specific` must produce equivalent output across surfaces. When implemented:
 
 - `interrupt` row (line ~267): target now applies to any op, still out-of-band by definition.
-- `cancel-tests` row (line ~348): becomes "alias of `interrupt` for a run id"; the sentence "the WebSocket transport serves a connection's requests one at a time, so a stop on the same connection waits behind the run" is deleted for opted-in clients.
+- `cancel-tests` row (line ~348): becomes "alias of `interrupt` for a run id"; the sentence "the WebSocket transport serves a connection's requests one at a time, so a stop on the same connection waits behind the run" is deleted for opted-in clients (and for every client if the owner accepts W9).
 - `repl-join` row (line ~346): `eval_busy` wording (W5).
 - A new row for the W1 capability.
 - `docs/repl-protocol.md` (`interrupt`, `cancel-tests`, framing) and `docs/internal/repl-internals.md` (session state, evaluation flow) are updated in the same PRs as the behaviour.
@@ -256,7 +269,7 @@ No surface gets a new op, so the CLI/REPL/MCP/LSP parity matrix has no new row e
 The issue asks whether per-session `module_tracker` and `loaded_modules` can come from `beamtalk_workspace_meta`.
 
 - `loaded_modules` (`beamtalk_repl_state:get_loaded_modules/1`) has **one reader**: `beamtalk_repl_loader_support:maybe_add_loaded_module/2`, which uses it to avoid adding a module twice. Nothing else reads it. `beamtalk_workspace_meta:loaded_modules/0` already holds the same fact for the whole workspace, written by `beamtalk_repl_loader_activate` (`register_module/2`, with the source path). It can be deleted from the session.
-- `module_tracker` (`beamtalk_repl_modules`: name, source file, load time, actor count) has **one reader**: the `list-classes` op (`beamtalk_repl_ops_dev:list_classes_session_tracker/1`, for `source_file` and `actor_count`), which already falls back to an empty tracker when there is no session. The source file is in `workspace_meta`'s `loaded_modules`; the actor count is a registry lookup. `load_time` would have to be recorded in `workspace_meta` or dropped from the display. The `unload_module` handler also edits the tracker.
+- `module_tracker` (`beamtalk_repl_modules`: name, source file, load time, actor count) has **one reader**: the `list-classes` op (`beamtalk_repl_ops_dev:list_classes_session_tracker/1`, for `source_file` and `actor_count`), which already falls back to an empty tracker when there is no session. The source file is in `workspace_meta`'s `loaded_modules`; the actor count is a registry lookup. `load_time` would have to be recorded in `workspace_meta` or dropped from the display. The shell touches the tracker in more places than that one reader: the `unload_module` handler edits it, `class_removed` and `pending_module_removals` (applied when a worker returns) remove from it, and `remove_from_tracker` is deferred while a worker runs. Those writers go too.
 
 So: yes. Session state becomes bindings, the alias table and the eval counter, and the shell no longer needs pending queues for modules (`pending_module_removals`). A `load_file` during an eval then cannot be lost, because it no longer writes session state. Bindings still need the existing `pending_mutations` path or a move into the worker's reply; that is a smaller follow-up and not required for A or B.
 
@@ -290,13 +303,15 @@ Today the last line can answer `false`: the first save's code was live, its sour
 | **Erlang/OTP code server** | `code:load_binary/3` is serialised through one process (`code_server`) | Single-writer for code load is already how BEAM works; per-class parallelism cannot exceed it |
 | **Jupyter** | A separate control channel carries `interrupt_request` and shutdown so they are never queued behind the shell channel's execute requests | Cancellation must not share the path of the thing it cancels. Here: the WebSocket process stays free (Part B) |
 | **LSP** | `$/cancelRequest` names a request by `id`; any in-flight request can be cancelled; the server may still finish and must reply | Exactly the semantics of `interrupt {target: id}` plus W6 |
-| **Livebook / Elixir** | One runtime process evaluates cells in order; interrupt is a signal to that evaluator | Evals serialise per session (as here); edits are separate from evals |
+| **Livebook / Elixir** | Cells of one runtime run in order in one evaluator; interrupt stops the cell being evaluated | Evals serialise per session (as here); edits are separate from evals |
+| **nREPL (Clojure)** | `interrupt` names the evaluation by `id` and session; the server interrupts that one | The model for `interrupt {target: id}` across all ops |
+| **MCP** | `notifications/cancelled` names an in-flight request by id; the receiver may already have finished | The same shape as W6: cancellation is a request, not a guarantee |
 | **Newspeak** | Classes live inside module objects rather than one global namespace, so there is no image-wide class table to lock | Little to adopt: Beamtalk keeps a global class registry, so edits still need one owner |
 
 ## User Impact
 
 - **Newcomer (from Python/JS):** fewer "Class X is being changed by another edit" errors that read as their fault, and Ctrl-C reaches ops it cannot reach today. Downside: Ctrl-C stops a request, but an edit that has started committing finishes first (W6), which is surprising if they expect Ctrl-C to undo, and a slow commit step such as a hot reload (up to 5 s per actor) cannot be cut short. Mitigation: the `Interrupted` message says when the edit was already committed.
-- **Smalltalk developer:** the image is edited by one thing at a time, as in Squeak, and stored source and live code stay together. Downside: they lose per-class concurrency, which in practice they never had (compiler port and code server serialise). Mitigation: none needed beyond the measurements in the Context.
+- **Smalltalk developer:** the image is edited by one thing at a time, as in Squeak, and stored source and live code stay together. Downside: they lose per-class concurrency. From a reading of the code it is hardly available today (the compiler port and the code server serialise), but that is unmeasured, and the owner may weigh it differently. Mitigation: the A2 gate measures it first.
 - **Erlang/Elixir developer:** one named, supervised process owns code installs and shows up in observer; `sys:get_state/1` on it shows the queue and journal. Jobs are plain supervised processes. Downside: a new singleton that every edit passes through; a bug or a stuck job there stalls all edits. Mitigation: per-job deadline and executor metrics (queue length, job age).
 - **Operator:** a lock-server restart no longer silently drops mutual exclusion; the executor's journal is replayed. A slow edit blocks later edits visibly instead of failing them at random. Downside: the same slow edit now delays unrelated classes.
 - **Tooling developer (VS Code, MCP, LSP):** W1 to W8 above. The one real risk is W1 for clients that assume one frame stream per socket (the MCP client does); the opt-in keeps them as they are.
@@ -329,11 +344,45 @@ This is a real alternative and the cheapest, and A1 is exactly it plus the recov
 
 | Cohort | Strongest argument |
 |---|---|
+| Newcomer | "Saving two different classes at once never makes me wait or see a busy error." |
+| Smalltalk purist | "Classes are the unit of modularity in the image; editing one should not wait on another." |
 | BEAM veteran | "Actor per resource is idiomatic; parallelism for free." |
-| Language designer | "Classes are already processes; make edits a message to the class's own writer." |
 | Operator | "Isolation: a stuck edit of one class does not stall the others." |
+| Language designer | "Classes are already processes; make edits a message to the class's own writer." |
 
-Rejected as a first step: multi-class edits (protocol fan-out, module with several classes, rename) still need cross-writer ordering, which is today's `class_lock_order` problem again. The compiler port and `code_server` serialise anyway, so the parallelism is not real.
+Rejected as a first step: multi-class edits (protocol fan-out, module with several classes, rename) still need cross-writer ordering, which is today's `class_lock_order` problem again. The compiler port and `code_server` serialise anyway, so the parallelism is not real. (Both of those are code readings, not measurements.)
+
+### Option G: Prepare in the caller, commit under a short single writer
+
+| Cohort | Strongest argument |
+|---|---|
+| Newcomer | "Ctrl-C still stops my compile, and my save never waits behind someone else's compile." |
+| Smalltalk purist | "An edit is a short, atomic commit to the image, as in Squeak's change application; the slow thinking happens outside it." |
+| BEAM veteran | "Optimistic concurrency with a generation check is the BEAM-idiomatic answer to a shared register: no lock, retry on conflict." |
+| Operator | "The global critical section is as short as it can be: load, store, log. p99 is bounded by those, not by compile or the index build." |
+| Language designer | "It separates what must be serial (the commit) from what need not be (the compile), so A2's cost goes away." |
+
+### Option H: Detect on read, with a source hash
+
+| Cohort | Strongest argument |
+|---|---|
+| Newcomer | "If something went wrong, the next save tells me instead of silently losing my method." |
+| Smalltalk purist | "The image is the truth; a check that live code and recorded source agree is how a Smalltalker verifies a change set." |
+| BEAM veteran | "Cheap, local and crash-agnostic: it covers executor crashes and kill sources nobody listed, with no journal to keep honest." |
+| Operator | "Turns silent divergence into a visible, countable event, even for failures I did not design for." |
+| Language designer | "A single invariant check at the one read of stored source (`get_class_source/1`) replaces a recovery protocol." |
+
+### Option S: Status quo
+
+| Cohort | Strongest argument |
+|---|---|
+| Newcomer | "I have never hit this." |
+| Smalltalk purist | "The image is the user's responsibility; a killed edit is the user's to inspect." |
+| BEAM veteran | "Let it crash: the locks are released on `DOWN`, and the next load rewrites the class." |
+| Operator | "Nothing to deploy; the bug needs a kill in a window that is rare to hit." |
+| Language designer | "Seven lock modes are ugly but each one has a test; do not touch what is tested." |
+
+The rejection of S rests on BT-5923: the divergence reproduced and the failure is silent (a later save drops a live method), which a user cannot easily attribute to an earlier Ctrl-C.
 
 ### Tension points
 
@@ -346,6 +395,9 @@ Rejected as a first step: multi-class edits (protocol fan-out, module with sever
 ### B: Guard only
 As above. Not recommended because it leaves the problems the issue lists under "No single owner" and "Ops block the socket".
 
+### Status quo
+Rejected on the evidence of BT-5923; see Option S above.
+
 ### C: Per-class writers
 As above.
 
@@ -356,10 +408,10 @@ Rejected. It needs an undo for `code:load_binary/3` that BEAM does not offer (ol
 Rejected. The new code is live and may be referenced by running actors; rolling back would reload the old binary under actors that may already hold new closures.
 
 ### G: Prepare in the caller, commit under a short single writer (optimistic concurrency)
-Compile in the caller, where it runs in parallel and can be cancelled, then have one short writer commit the load, the source store and the ChangeLog only if the stored-source generation is unchanged since the compile; otherwise retry. This keeps the BT-5415 guarantees (no `not_purged`, no lost method) with a much shorter critical section, and it avoids putting the compile and the whole-world index build inside the global queue. Strongest case: it is the answer if the A2 measurement shows the critical section is dominated by compile and index build. Not recommended as the first step: it needs a generation counter on stored source, a retry policy and a rule for multi-class edits, and the divergence is fixed without it by A1. It is the leading candidate to replace A2 if measurement says A2's critical section is too long.
+Compile in the caller, where it runs in parallel and can be cancelled, then have one short writer commit the load, the source store and the ChangeLog only if the stored-source generation is unchanged since the compile; otherwise retry. This keeps the BT-5415 guarantees (no `not_purged`, no lost method) with a much shorter critical section, and it avoids putting the compile and the whole-world index build inside the global queue. The steelman above gives its strongest case; it is the answer if the A2 measurement shows the critical section is dominated by compile and index build. Not recommended as the first step: it needs a generation counter on stored source, a retry policy and a rule for multi-class edits, and the divergence is fixed without it by A1. It is the leading candidate to replace A2 if measurement says A2's critical section is too long.
 
 ### H: Detect on read instead of preventing
-Record a hash of the stored source with each loaded module and have the next save compare it, refusing or repairing a mismatch. Strongest case: it covers every kill source, including an executor crash and kills nobody thought of, with no journal. Not recommended alone: it finds the divergence at the next save rather than preventing it, and "repair" means choosing which side wins, which is the recovery rule again. It is a good complement to A1 (cheap, and it makes the divergence visible to `Workspace` tooling).
+Record a hash of the stored source with each loaded module and have the next save compare it, refusing or repairing a mismatch. The steelman above gives its strongest case. Not recommended alone: it finds the divergence at the next save rather than preventing it, and "repair" means choosing which side wins, which is the recovery rule again. It is a good complement to A1 (cheap, and it makes the divergence visible to `Workspace` tooling).
 
 ### F: Move every op into the shell gen_server
 Rejected. The shell is the session's mailbox; running ops there reproduces the socket-blocking problem one level down and makes `interrupt` as hard as it is for the WebSocket process.
@@ -375,7 +427,7 @@ Rejected. The shell is the session's mailbox; running ops there reproduces the s
 ### Negative
 - A2 puts long steps in one global critical section: hot reload (waits up to 5 s per actor, `beamtalk_hot_reload`), the whole-world index build (`build_class_module_index/0` makes two `gen_server:call`s to every class process on every method save), the recheck and autoflush. One busy class process or actor can stall every edit in the workspace, and with the deadline backstop the queued edits of unrelated classes could fail with `edit_queue_timeout`. This is the main reason A2 is gated on a measurement, and a reason to move the index build and the post-commit steps out of the critical section.
 - An edit job cannot be cancelled once it has started committing (W6), so a stuck hot reload keeps the writer busy until it times out.
-- Edits of different classes no longer run side by side. Measured benefit today is small (compiler port and code server serialise), but it is not zero, and long recheck/autoflush work inside the critical section would stall everyone. The post-commit steps (autoflush, recheck) should leave the critical section; that needs care because the recheck depends on the compiler's ambient cache being current (see the ordering comment in `load_recompiled_method/8`).
+- Edits of different classes no longer run side by side. The benefit of per-class concurrency today looks small from a reading of the code (the compiler port and the code server serialise) but is unmeasured, so it may not be zero, and long recheck/autoflush work inside the critical section would stall everyone. The post-commit steps (autoflush, recheck) should leave the critical section; that needs care because the recheck depends on the compiler's ambient cache being current (see the ordering comment in `load_recompiled_method/8`).
 - A `ClassBuilder` registration can be refused when any edit is running (A2).
 - W6: an interrupted edit may still land.
 - New moving parts: the executor, its journal, and (Part B) a job registry. Each needs tests and a place in the supervision tree.
@@ -390,7 +442,8 @@ Phased, each phase shippable alone. `/plan-adr` cuts the issues after acceptance
 
 | # | Phase | Effort | Components | Tests that change |
 |---|---|---|---|---|
-| 1 | **A1: unkillable commit section with the journal and recovery rule.** Run load → activate → store → ChangeLog in a job not linked to the caller; supervise it; journal with progress markers. Fixes BT-5923 for caller-side kills. This is the napkin step: it proves the core assumption (a job outside the caller's reach) before any queue exists. | M | `beamtalk_repl_loader_methods`, `_loader_support`, `_loader`, `_loader_reload`, `_loader_newclass`, `_loader_rewrite` | `t_kill_mid_install_diverges` flips to asserting consistency; one kill-point test per `store_class_source` call site |
+| 1a | **A1a: unlinked job.** Run the class-locked critical section, compile included, in a supervised job not linked to the caller; move the lock holder to the job; snapshot caller context (author, warnings, group leader) explicitly. Fixes BT-5923 for caller-side kills. This is the napkin step: it proves the core assumption (a job outside the caller's reach) before any queue exists. | L | `beamtalk_repl_loader_methods`, `_loader_support`, `_loader`, `_loader_reload`, `_loader_newclass`, `_loader_rewrite` | `t_kill_mid_install_diverges` flips to asserting consistency; one kill-point test per `store_class_source` call site |
+| 1b | **A1b: journal and recovery rule.** Progress markers, the ETS journal with an heir, the recovery rule, and the hot-reload kill-and-recover gate test. | M | the same loader modules plus the job supervisor | recovery tests for each marker; kill-during-hot-reload with live actors; the `journaled`-marker md5 check |
 | 2 | **A2 (gated): executor.** Gate before this phase starts: measure the critical section's p99 with live actors, and audit the entry points reachable from process-bound class selectors; record both in this ADR. One `run/2`; migrate entry points one at a time (method save/remove, file load, reload, protocol install and fan-out, rename/rewrite, `removeFromSystem`, `ClassBuilder`), deleting lock modes as their last caller goes. If the measurement favours it, adopt alternative G instead. | XL | new `beamtalk_workspace_edit_executor`, `beamtalk_workspace_class_lock` (shrinks, then goes), `beamtalk_workspace_callback(_impl)`, `beamtalk_class_builder`, `beamtalk_behaviour_intrinsics` | the BT-5415/5724/5743/5844/5850/5858 race tests (`beamtalk_repl_loader_tests`, `beamtalk_class_builder_*`) are re-pointed at the executor; new journal-replay and crash-in-job tests; a generated interleaving corpus over the lock-mode scenarios they covered |
 | 3 | **Explicit author and warnings.** Remove the pdict reads; add the banned-pattern lint. | M | `beamtalk_refactor_support`, `beamtalk_repl_ops_edit`, `scripts/ci/lint-banned-patterns.sh` | author/ChangeLog tests in `beamtalk_repl_ops_edit_tests` |
 | 4 | **Derive session module state** from `beamtalk_workspace_meta`. | M | `beamtalk_repl_state`, `_repl_modules`, `_repl_shell`, `_repl_ops_dev`, `_workspace_meta` | `beamtalk_repl_state_tests`, `beamtalk_repl_modules_tests`, list-classes tests |
@@ -420,6 +473,6 @@ No Beamtalk source changes. Wire compatibility is by opt-in (W1) and additive fi
 
 ## References
 - Related issues: BT-5917, BT-5923 (the reproduced bug), BT-5906 (#6167), BT-5415, BT-5724, BT-5743, BT-5844, BT-5850, BT-5858, BT-5728, BT-5826, BT-5768
-- Related ADRs: 0081 (session object), 0082 (ChangeLog), 0105 (signature generations and recheck), 0129 (class-side facades), 0142 and 0153 (blocks into class methods)
+- Related ADRs: 0081 (session object), 0082 (ChangeLog), 0105 (signature generations and recheck), 0109 (blocks run in the caller), 0129 (class-side facades), 0142 (class process owns only class state), 0153 (remove class variables; Accepted, not yet Implemented)
 - Code: `runtime/apps/beamtalk_workspace/src/beamtalk_workspace_class_lock.erl`, `beamtalk_repl_loader_methods.erl`, `beamtalk_repl_loader_support.erl`, `beamtalk_repl_shell.erl`, `beamtalk_ws_handler.erl`, `beamtalk_repl_test_runs.erl`, `beamtalk_repl_test_stops.erl`, `beamtalk_repl_modules.erl`; `runtime/apps/beamtalk_runtime/src/beamtalk_class_builder.erl`, `beamtalk_refactor_support.erl`; `runtime/apps/beamtalk_compiler/src/beamtalk_compiler_server.erl`
 - Documentation: `docs/repl-protocol.md` (`interrupt`, `cancel-tests`), `docs/internal/repl-internals.md`, `docs/development/surface-parity.md`
