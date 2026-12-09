@@ -826,7 +826,7 @@ rejected for compiled code.
 `scripts/ci/threading-mode-histogram.py` over a compile-only pass of
 `stdlib/src`, the BUnit corpus and bootstrap-test (a census hook in the
 generator, off unless `BEAMTALK_THREADING_MODE_CENSUS` is set; no change to
-generated code). It counts each `Threaded`/`ConditionalLoop` node once, so its
+generated code). It counts each `Threaded`/`ConditionalLoop` node that passes through the generator's `verify_threaded_ir` once (nodes verified only through `verify_threaded_ir_after` or the opaque-gap path are not seen), so its
 totals differ slightly from the section 1 probe (which counted loops and folds
 at plan time, and ran before BT-5946's fixtures): each node is keyed by file,
 line and byte offset. 6,184 nodes; actors `DirectParams` 287, `TupleAcc` 1,057,
