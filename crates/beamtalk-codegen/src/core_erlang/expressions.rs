@@ -971,59 +971,6 @@ impl CoreErlangGenerator {
         self.report_threaded_ir_verify_errors(&errors, invariant_label, span);
     }
 
-    /// Generates await expression.
-    ///
-    /// Delegates to `beamtalk_future:await/1` which blocks until the future
-    /// is resolved or rejected (with 30-second default timeout):
-    /// ```erlang
-    /// call 'beamtalk_future':'await'(Future)
-    /// ```
-    pub(super) fn generate_await(&mut self, future: &Expression) -> Result<Document<'static>> {
-        // Delegate to beamtalk_future:await/1, which uses 30s default timeout
-        let future_doc = self.expression_doc(future)?;
-        Ok(docvec!["call 'beamtalk_future':'await'(", future_doc, ")"])
-    }
-
-    /// Generates await with explicit timeout.
-    ///
-    /// Delegates to `beamtalk_future:await/2` with an explicit timeout value:
-    /// ```erlang
-    /// call 'beamtalk_future':'await'(Future, Timeout)
-    /// ```
-    pub(super) fn generate_await_with_timeout(
-        &mut self,
-        future: &Expression,
-        timeout: &Expression,
-    ) -> Result<Document<'static>> {
-        let future_doc = self.expression_doc(future)?;
-        let timeout_doc = self.expression_doc(timeout)?;
-        Ok(docvec![
-            "call 'beamtalk_future':'await'(",
-            future_doc,
-            ", ",
-            timeout_doc,
-            ")"
-        ])
-    }
-
-    /// Generates awaitForever expression.
-    ///
-    /// Delegates to `beamtalk_future:await_forever/1` which waits indefinitely:
-    /// ```erlang
-    /// call 'beamtalk_future':'await_forever'(Future)
-    /// ```
-    pub(super) fn generate_await_forever(
-        &mut self,
-        future: &Expression,
-    ) -> Result<Document<'static>> {
-        let future_doc = self.expression_doc(future)?;
-        Ok(docvec![
-            "call 'beamtalk_future':'await_forever'(",
-            future_doc,
-            ")"
-        ])
-    }
-
     /// Generates code for cascade expressions.
     ///
     /// Cascades send multiple messages to the same receiver using semicolon separators.

@@ -6,7 +6,7 @@
 /// Provides class-side constructors from milliseconds/seconds/minutes/hours/
 /// days, integer conversions, arithmetic, comparison, and formatting.
 /// Timeout-taking APIs (`Timer sleep:`, `Timer after:do:`, `Timer every:do:`,
-/// `Future await:`, `Actor withTimeout:`) accept a Duration anywhere they
+/// `Actor withTimeout:`) accept a Duration anywhere they
 /// accept Integer milliseconds.
 ///
 /// Constructors accept an Integer or a Float; Float inputs are scaled to

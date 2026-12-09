@@ -4190,7 +4190,16 @@ assignment, as an argument, via `yourself`, or out of a collection. It is an
 ordinary send, not a statically resolved self-send, so it pays the dispatch
 cost; prefer `self` directly where that matters.
 
-### How long an async send's future can stay pending
+### How long an async send's future can stay pending (FFI-only)
+
+Beamtalk code never holds a future: `.` sends are synchronous, and no message
+send, compiler intrinsic or dispatcher produces or understands one (BT-5909).
+A bare pid does not answer `await`, `await:`, `awaitForever`, `whenResolved:`
+or `whenRejected:`, and `x await` is an ordinary send that raises
+`does_not_understand`. `beamtalk_future` and `beamtalk_actor:async_send/4`
+remain an FFI-only library for Erlang code, and for Beamtalk code that reaches
+them with `(Erlang beamtalk_future) …`. The rule below applies to futures made
+that way.
 
 A future whose actor dies is rejected at once with `#future_expired` (BT-5020).
 While the actor stays alive the future has no deadline of its own, with one
@@ -5557,7 +5566,7 @@ ex match: [
 ]
 ```
 
-Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only: `_ when: [e isKindOf: HTTPError] -> …` is rejected ("complex guard expression"), so use the type pattern instead. A `Future` scrutinee never matches a user-class arm (it is not awaited). An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
+Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only: `_ when: [e isKindOf: HTTPError] -> …` is rejected ("complex guard expression"), so use the type pattern instead. A `{beamtalk_future, _}` handle from FFI never matches a user-class arm (it is not awaited). An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
 
 **`Binary` was the first subclass-aware pattern (BT-4228).** `Binary` is `sealed` and `String` is its only subclass, so `b :: Binary` is accepted and compiles to a closed, constant-time *subclass-aware* test: it matches a bare binary (valid UTF-8 or not) **or** a `String`, agreeing with `isKindOf: Binary`. To tell bytes from text, put the `String` arm first:
 
@@ -6057,10 +6066,10 @@ ordinary dynamic send. A built-in receiver with its own representation
 `Port`) compiles to a direct call guarded by the same representation test the
 dynamic send routes on (`is_integer`, `is_list`, a map with no class tag, …).
 `String` and `Pid` receivers do the same for every selector except the few the
-dynamic send answers outside their module, which stay dynamic: `Pid`'s future
-protocol (`await`, `whenResolved:`, …) and the byte-level selectors `String`
-shares with `Binary` (`byteAt:`, `asHex`, …). The exact lists are the
-`special_selectors` of the `String` and `Pid` rows in the routing fixture
+dynamic send answers outside their module, which stay dynamic: the byte-level
+selectors `String` shares with `Binary` (`byteAt:`, `asHex`, …); `Pid` has none
+since BT-5909, which removed its future protocol. The exact list is the
+`special_selectors` of the `String` row in the routing fixture
 (`tagged_map_routing_conformance.json`), which the runtime conformance tests
 check against `beamtalk_primitive`. A method added to
 `String` never moves any other selector: it is looked up inside `String`'s
@@ -8029,7 +8038,8 @@ Announcements (typed domain events you subscribe to in app logic):
 
 Beamtalk actors are **location-transparent**: the same `.` (sync) and `!`
 (cast) sends that work between local actors work identically against an actor
-running on another BEAM node in the cluster. (`Future`-returning async sends
+running on another BEAM node in the cluster. (Async sends through the
+FFI-only `beamtalk_actor:async_send/4` and `beamtalk_future` library
 do **not** cross nodes: they raise `unsupported_operation` at once, ADR 0126
 amendment BT-4989.) There is no special "remote actor" type — an `Actor`
 reference is an `Actor` reference, whether the process behind it lives here or
@@ -8255,7 +8265,7 @@ whose connection is gone is `node_down`, a node that does not answer in time
 (a partition the net tick has not noticed yet, or an overloaded node) is
 `timeout`, and a name not registered on a live node is `no_such_process`.
 That holds for a remote pid and for an actor found with `named:on:`, whose
-name is looked up on its node first. Sent async to an actor on another
+name is looked up on its node first. Sent through the FFI-only async entry point to an actor on another
 node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
 on that node from a separate process, so the send hands back its future at
 once. A remote pid's kill signal still leaves before the send returns, so

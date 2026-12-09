@@ -235,7 +235,7 @@ Target: **<50ms** for single-file change to loaded code.
 │                 │         │  ┌─────────────────────┐    │
 │  > counter := Counter spawn     │ REPL Server Process │    │
 │  > counter increment      │  │ (Erlang)            │    │
-│  > counter getValue await │  │                     │    │
+│  > counter getValue       │  │                     │    │
 │  => 1                     │  │ 1. Receive input    │    │
 │                 │         │  │ 2. Call compiler    │    │
 │                 │         │  │ 3. Load bytecode    │    │

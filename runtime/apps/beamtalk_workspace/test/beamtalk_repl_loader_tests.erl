@@ -2320,6 +2320,8 @@ loader_integration_test_() ->
             {"install_method accumulation preserves sibling methods + state", fun() ->
                 t_install_method_accumulation_preserves_siblings(Proj)
             end},
+            {"a worker killed after the load (before activation, or before the source store) leaves code and source diverged (BT-5923)",
+                {timeout, 120, fun() -> t_kill_mid_install_diverges(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
                 {timeout, 120, fun() -> t_install_method_concurrent_writers(Proj) end}},
             %% BT-5724: every other install path takes the class lock too. Each
@@ -2563,6 +2565,123 @@ t_reload_method_definition_success(Proj) ->
     {ok, Display, EmptyBin, _Warnings, _NewState} = Result,
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
     ?assertEqual(<<>>, EmptyBin).
+
+%% BT-5923 (found for BT-5917, ADR 0157): a REPL `Class >> sel => ...` runs in
+%% the eval worker (`beamtalk_repl_shell:spawn_eval_worker/1`), and `interrupt`
+%% and the heap limit stop that worker with `exit(Pid, kill)`, which cannot be
+%% trapped. The install is load -> activate -> store source -> ChangeLog, with
+%% no transaction. Each case below parks the worker at one point of that
+%% sequence, kills it as an interrupt would, and reads back what is left.
+%%
+%% THIS TEST PINS THE BUG. It asserts the divergence BT-5923 describes; when
+%% BT-5923 is fixed, flip the assertions to consistency (and keep the cases).
+%%
+%% The class is live as soon as `code:load_binary/3` returns: every generated
+%% class module runs `register_class/0` as its `on_load`, so a kill any time
+%% after that, including before `activate_module/2` is entered, leaves the
+%% method live. `meck` is the fault-injection seam, as in the BT-5724 gates
+%% above: the kill is untrappable, so it lands the same wherever the process
+%% happens to be.
+t_kill_mid_install_diverges(Proj) ->
+    %% Parked at the start of the source store (after load and activation).
+    kill_mid_install(Proj, store),
+    %% Parked on entry to activation (after load, before activation runs).
+    kill_mid_install(Proj, activate).
+
+%% Park the install of `NameBin` at `Point`, kill it, and check what is left.
+kill_mid_install(Proj, Point) ->
+    Name = "KillMid" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
+    EntriesBefore = class_changelog_entries(NameBin),
+    Test = self(),
+    Park = fun() ->
+        Test ! {parked, self()},
+        receive
+            never_sent -> ok
+        end
+    end,
+    GateModule =
+        case Point of
+            store -> beamtalk_workspace_meta;
+            activate -> beamtalk_repl_loader_activate
+        end,
+    ok = meck:new(GateModule, [passthrough]),
+    try
+        case Point of
+            store ->
+                ok = meck:expect(GateModule, set_class_source, fun
+                    (Key, _Src) when Key =:= NameBin -> Park();
+                    (Key, Src) -> meck:passthrough([Key, Src])
+                end);
+            activate ->
+                ok = meck:expect(GateModule, activate_module, fun(Mod, Classes) ->
+                    case
+                        lists:member(
+                            NameAtom, beamtalk_repl_loader_support:class_name_atoms(Classes)
+                        )
+                    of
+                        true -> Park();
+                        false -> meck:passthrough([Mod, Classes])
+                    end
+                end)
+        end,
+        MethodInfo = #{
+            class_name => NameBin,
+            selector => <<"doubled">>,
+            method_source => <<"doubled => self.v * 2">>
+        },
+        {Worker, Mon} = spawn_monitor(fun() ->
+            beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            )
+        end),
+        Parked =
+            receive
+                {parked, Worker} -> parked
+            after 60000 -> timeout
+            end,
+        ?assertEqual(parked, Parked),
+        %% What `handle_call(interrupt, ...)` does to the eval worker.
+        exit(Worker, kill),
+        receive
+            {'DOWN', Mon, process, Worker, killed} -> ok
+        after 5000 -> error(worker_not_killed)
+        end
+    after
+        meck:unload(GateModule)
+    end,
+    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
+    %% Loaded code has the method ...
+    ?assert(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    %% ... the stored source and the ChangeLog do not.
+    SourceAfter = beamtalk_workspace_meta:get_class_source(NameBin),
+    ?assertEqual(SourceBefore, SourceAfter),
+    ?assertEqual(nomatch, string:find(SourceAfter, "doubled")),
+    ?assertEqual(EntriesBefore, class_changelog_entries(NameBin)),
+    %% The next save of another method merges into the stale stored source and
+    %% silently drops the live `doubled`.
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+    ),
+    ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
+    ?assertNot(beamtalk_object_class:has_method_local(ClassPid2, doubled)).
+
+%% The ChangeLog entries recorded for one class, so the test does not clear the
+%% shared log other cases in this fixture read.
+class_changelog_entries(NameBin) ->
+    [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= NameBin
+    ].
 
 t_reload_method_definition_no_source() ->
     %% No class source recorded for this name → compile_error, empty binary.

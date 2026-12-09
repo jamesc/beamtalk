@@ -682,10 +682,7 @@ pub fn send_user_code(
     }
     let name = selector.name();
     let name = name.as_str();
-    if matches!(
-        name,
-        "asType:" | "yourself" | "spawn" | "spawnWith:" | "await" | "awaitForever" | "await:"
-    ) {
+    if matches!(name, "asType:" | "yourself" | "spawn" | "spawnWith:") {
         return SendUserCode::Never;
     }
     // Collection messages: inlined as a fold when the callable is a literal block.
@@ -1282,7 +1279,6 @@ mod tests {
             "x yourself",
             "x asType: Integer",
             "Foo spawn",
-            "x await",
         ] {
             assert_eq!(classify(src), SendUserCode::Never, "{src}");
         }

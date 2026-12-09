@@ -74,7 +74,8 @@ Each actor maintains state in a map:
 
 Generated actors send messages in one of three forms:
 
-**Async (cast)** - Returns a future:
+**Async (cast)** - Returns a future. FFI-only since BT-5909: generated code
+never emits it, and `async_send/4` has no in-tree caller:
 ```erlang
 FuturePid = beamtalk_future:new(),
 gen_server:cast(ActorPid, {Selector, Args, FuturePid}),
@@ -663,6 +664,9 @@ safe_spawn_linked(Module, InitArgs) ->
 %%% For robust lifecycle management, use monitors instead of isAlive polling.
 
 -doc """
+FFI-only (BT-5909): no generated code, dispatcher or in-tree caller uses this entry point; it survives for
+Beamtalk code that creates a future through FFI (`beamtalk_future:new/0`).
+
 Send an asynchronous message to an actor, with lifecycle handling.
 
 Handles lifecycle methods locally without involving the actor process:

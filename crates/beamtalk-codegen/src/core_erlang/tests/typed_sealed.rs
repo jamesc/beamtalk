@@ -639,8 +639,8 @@ fn builtin_typed_keyword_send_binds_args_once() {
 #[test]
 fn builtin_special_selectors_stay_dynamic() {
     // BT-4390: every selector the fixture lists as special for a row (the
-    // `Pid` future protocol through `beamtalk_future`, the `String`
-    // byte-level selectors `module_for_value/2` sends to `bt@stdlib@binary`)
+    // `String` byte-level selectors `module_for_value/2` sends to
+    // `bt@stdlib@binary`)
     // stays a dynamic send, read from the routing table rather than a copy.
     let routed = crate::core_erlang::routing::rows()
         .iter()
@@ -667,11 +667,8 @@ fn builtin_special_selectors_stay_dynamic() {
                 &code,
                 &[format!("call '{module}':'dispatch'('{special}'").as_str()],
             );
-            // Unary `await`/`awaitForever` are claimed earlier, by the await
-            // intrinsics, which call `beamtalk_future` directly.
             assert!(
-                code.contains("beamtalk_message_dispatch':'send'(")
-                    || code.contains("call 'beamtalk_future':"),
+                code.contains("beamtalk_message_dispatch':'send'("),
                 "{}>>{special} should be a dynamic send. Got:\n{code}",
                 row.class
             );

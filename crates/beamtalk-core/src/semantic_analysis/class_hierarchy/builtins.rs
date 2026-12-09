@@ -19,12 +19,12 @@
 //! message send, and `Parallel` (`stdlib/src/parallel.bt`) — not `Future` —
 //! is the fan-out/join combinator surface (`all:`/`any:`), chosen specifically
 //! to avoid reintroducing async/await "function coloring". `Future` survives
-//! only as a runtime-internal primitive (`beamtalk_future.erl`) reachable via
-//! BEAM interop, with a fixed, non-extensible protocol (`await`,
-//! `awaitForever`, `await:`, `whenResolved:`, `whenRejected:`) dispatched
-//! directly off the raw pid in `beamtalk_primitive:send_pid/3` — it is not
-//! looked up through the class hierarchy, so a real `Future.bt` would add
-//! metadata without changing dispatch behavior. No combinator ADR is planned.
+//! only as an FFI-only library (`beamtalk_future.erl`, BT-5909): no message
+//! send, compiler intrinsic or dispatcher produces or understands a future,
+//! and a raw pid answers no `await`/`whenResolved:` protocol. BEAM interop
+//! code can still create one and call `beamtalk_future` directly. A real
+//! `Future.bt` would add metadata without changing dispatch behavior. No
+//! combinator ADR is planned.
 
 use super::ClassInfo;
 #[cfg(test)]

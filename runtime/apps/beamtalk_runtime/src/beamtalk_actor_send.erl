@@ -15,6 +15,11 @@ self-send dispatch, name-resolving proxy refs (ADR 0079), remote-node errors
 (ADR 0126) and the future watcher. The entry points themselves stay in
 `beamtalk_actor`, where generated code and `beamtalk_message_dispatch` call
 them, so the send path costs the same number of calls as before the split.
+
+`async_send_impl/5` and the future watcher are FFI-only (BT-5909): nothing in
+the compiler, the dispatchers or this repo's Erlang calls `async_send/4`, so
+only Beamtalk or Erlang code that creates a `beamtalk_future` through FFI
+reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
 """.
 
 -include("beamtalk.hrl").

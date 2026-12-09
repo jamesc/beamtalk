@@ -47,7 +47,6 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 -export([
     tagged_map_dispatch/1,
     proxy_routes/0,
-    future_selectors/0,
     is_string_binary_shared_selector/1
 ]).
 -endif.
@@ -146,9 +145,6 @@ class_of(X) when is_atom(X) -> 'Symbol';
 class_of(X) when is_list(X) -> 'List';
 class_of(X) when is_map(X) ->
     beamtalk_tagged_map:class_of(X, 'Dictionary');
-class_of({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before type inspection.
-    class_of(beamtalk_future:await(Future));
 class_of(X) when is_tuple(X), tuple_size(X) >= 2, element(1, X) =:= beamtalk_object ->
     % Extract class field from #beamtalk_object{}
     element(2, X);
@@ -273,9 +269,6 @@ objects (tagged with 'Metaclass'), returns the same struct (idempotent) to
 enable the self-grounding invariant: `Metaclass class class == Metaclass class`.
 """.
 -spec class_of_object(term()) -> #beamtalk_object{} | atom().
-class_of_object({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before class object inspection.
-    class_of_object(beamtalk_future:await(Future));
 class_of_object(#beamtalk_object{class = 'Metaclass', class_mod = ClassMod, pid = Pid}) ->
     %% ADR 0036 self-grounding: class of a metaclass object is itself (idempotent).
     %% This ensures `Metaclass class class == Metaclass class` holds via structural
@@ -415,9 +408,6 @@ print_string(X) when is_atom(X) ->
     iolist_to_binary([<<"#">>, erlang:atom_to_binary(X, utf8)]);
 print_string(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [print_string(E) || E <- X]), <<")">>]);
-print_string({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before string conversion.
-    print_string(beamtalk_future:await(Future));
 print_string(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
     ClassName = beamtalk_object_class_read:class_name_safe(Pid),
@@ -550,8 +540,6 @@ display_string_1(nil) ->
 display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [display_string(E) || E <- X]), <<")">>]);
-display_string_1({beamtalk_future, _} = Future) ->
-    display_string(beamtalk_future:await(Future));
 display_string_1(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
     ClassName = beamtalk_object_class_read:class_name_safe(Pid),
     iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
@@ -711,9 +699,6 @@ is_pid_alive_safe(Pid) ->
 
 -doc "Send a message to any value (actor or primitive).".
 -spec send(term(), atom(), list()) -> term().
-send({beamtalk_future, _} = Future, Selector, Args) ->
-    %% Auto-await tagged futures before dispatching.
-    send(beamtalk_future:await(Future), Selector, Args);
 send(#beamtalk_object{class = 'Metaclass', pid = Pid} = Self, Selector, Args) ->
     %% ADR 0036: Route metaclass objects through the Metaclass dispatch chain.
     %% Must be matched before the generic #beamtalk_object{} clause below.
@@ -736,7 +721,7 @@ send(#{?BT_CLASS_TAG_KEY := Class} = X, Selector, Args) when
 send(X, Selector, Args) when is_map(X) ->
     send_map(X, Selector, Args);
 send(X, Selector, Args) when is_pid(X) ->
-    send_pid(X, Selector, Args);
+    dispatch_via_module(X, Selector, Args);
 send(X, Selector, Args) when is_bitstring(X), not is_binary(X) ->
     send_bitstring(X, Selector, Args);
 send(X, Selector, Args) ->
@@ -828,51 +813,6 @@ send_map(X, Selector, Args) ->
     end.
 
 -doc """
-Dispatch messages to a pid value.
-
-Routes Future-specific selectors directly to beamtalk_future.
-All other selectors fall through to the Pid stdlib module.
-""".
--spec send_pid(pid(), atom(), list()) -> term().
-send_pid(X, await, _Args) ->
-    beamtalk_future:await(X);
-send_pid(X, awaitForever, _Args) ->
-    beamtalk_future:await_forever(X);
-send_pid(X, 'await:', [#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}]) ->
-    %% `Future await:` accepts a Duration as well as Integer ms.
-    %% Matched structurally — beamtalk_runtime cannot call into
-    %% beamtalk_stdlib (beamtalk_duration), dependencies flow down only.
-    beamtalk_future:await(X, Ms);
-send_pid(X, 'await:', [Timeout]) ->
-    beamtalk_future:await(X, Timeout);
-send_pid(X, 'whenResolved:', [Block]) ->
-    beamtalk_future:when_resolved(X, Block);
-send_pid(X, 'whenRejected:', [Block]) ->
-    beamtalk_future:when_rejected(X, Block);
-send_pid(X, Selector, Args) ->
-    dispatch_via_module(X, Selector, Args).
-
--doc """
-True if the selector belongs to the Future protocol.
-
-Used by both send_pid/3 and responds_to/2 to recognise Future-specific
-messages on bare pids.
-""".
--spec is_future_selector(atom()) -> boolean().
-is_future_selector(Selector) ->
-    lists:member(Selector, future_selectors()).
-
--doc """
-The Future protocol `send_pid/3` answers on a bare pid instead of the `Pid`
-module. The routing conformance test pins this list against the `Pid` row's
-`special_selectors` in `test/fixtures/tagged_map_routing_conformance.json`
-(BT-4292); `send_pid/3` has one clause per selector.
-""".
--spec future_selectors() -> [atom()].
-future_selectors() ->
-    [await, awaitForever, 'await:', 'whenResolved:', 'whenRejected:'].
-
--doc """
 Check if a value responds to a given selector.
 
 ADR 0032 Phase 3: For actor instances (#beamtalk_object{}), delegate to
@@ -881,9 +821,6 @@ The previous approach (Mod:has_method/1) only checked locally-defined methods,
 causing inherited methods (e.g. 'class' from ProtoObject) to return false.
 """.
 -spec responds_to(term(), atom()) -> boolean().
-responds_to({beamtalk_future, _} = Future, Selector) ->
-    %% Auto-await tagged futures before protocol checking.
-    responds_to(beamtalk_future:await(Future), Selector);
 responds_to(#beamtalk_object{class = Tag} = Obj, Selector) ->
     %% Class objects (e.g., Counter as a value) are instances
     %% of 'Class', so fall back to the Class -> Behaviour -> Object hierarchy
@@ -917,9 +854,6 @@ responds_to(X, Selector) when is_tuple(X) ->
     end;
 responds_to(X, Selector) when is_map(X) ->
     responds_to_map(X, Selector);
-responds_to(X, Selector) when is_pid(X) ->
-    %% Future-specific selectors are handled by send_pid/3.
-    is_future_selector(Selector) orelse responds_via_module(X, Selector);
 responds_to(X, Selector) ->
     %% All other primitives: route through module_for_value/1
     responds_via_module(X, Selector).

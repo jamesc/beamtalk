@@ -150,7 +150,7 @@ Send messages to actors:
 2
 ```
 
-**Auto-await:** Message sends return Futures, but the REPL automatically awaits them for a synchronous experience.
+**Synchronous sends:** Message sends to an actor return the reply value directly (ADR 0043), so there is nothing to await.
 
 ## Blocks (Closures)
 
@@ -382,7 +382,7 @@ Or use `:q` as a shortcut.
 2. **History** - Use ↑/↓ arrow keys to navigate command history
 3. **Multi-line input** - Use Shift+Enter for multi-line expressions (coming soon)
 4. **Error messages** - Errors show source location and suggestions
-5. **Auto-await** - Message sends are automatically awaited for convenience
+5. **Synchronous sends** - Message sends return the reply value directly, with no future to await
 
 ## Example Session
 
