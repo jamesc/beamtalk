@@ -41,6 +41,7 @@
 //! [`super::patterns`]; other expression code generation stays in
 //! [`super::expressions`].
 
+use crate::core_erlang::carrier::Lowered;
 use super::control_flow::ArmFrame;
 use super::threaded_ir::{self, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar};
 use super::threaded_rebind::RebindNaming;
@@ -818,7 +819,7 @@ impl CoreErlangGenerator {
                 // compile below reads the substituted value back via
                 // `precompiled_subexprs`, so no open scope reaches this
                 // point any more.
-                let doc = self.expression_doc(expr)?;
+                let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                 self.finish_precompiled_scope(hoist_scope)?;
                 if is_last {
                     // Wrap result in {Result, StateAcc} tuple
@@ -1064,7 +1065,7 @@ impl CoreErlangGenerator {
         // A class method threads nothing (ADR 0130 §3): `value` is compiled as
         // an ordinary expression and bound, with no prelude of its own.
         if self.threads_no_actor_state() {
-            let val_doc = self.expression_doc(value)?;
+            let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
             self.bind_var(var_name, &core_var);
             return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);
         }

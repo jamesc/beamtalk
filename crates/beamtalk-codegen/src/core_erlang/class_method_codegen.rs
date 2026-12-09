@@ -11,6 +11,7 @@
 //! and threaded last expressions). Shared by actor and value-type classes, so
 //! it lives outside `gen_server/`.
 
+use crate::core_erlang::carrier::Lowered;
 use super::method_frame::{CLASS_SELF_VAR, MethodBoundary, MethodFrame};
 use super::selector_mangler::safe_class_method_fn_name;
 use super::value_type_codegen::VtBodyExprKind;
@@ -757,7 +758,7 @@ impl CoreErlangGenerator {
             | VtBodyExprKind::BlockWithCapturedMutations(_)
             | VtBodyExprKind::Pure => {
                 let tmp_var = self.fresh_temp_var("seq");
-                let expr_doc = self.expression_doc(expr)?;
+                let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                 Ok(docvec!["let ", leaf::var(tmp_var), " = ", expr_doc, " in ",])
             }
         }

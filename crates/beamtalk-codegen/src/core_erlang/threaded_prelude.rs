@@ -5,6 +5,7 @@
 //! (`threaded_expression`, `sequence_children`, `subexpr_needs_prelude`, ...),
 //! split from `util.rs`.
 
+use crate::core_erlang::carrier::Lowered;
 use super::sequencing::PrecompiledScope;
 use super::threaded_expr::ProducerTail;
 use super::threaded_ir::{
@@ -509,7 +510,7 @@ impl CoreErlangGenerator {
         prelude: &mut Vec<ThreadedStmt>,
     ) -> Result<ValueRef> {
         self.loop_mode.direct_params_do_open_chain = false;
-        let doc = self.generate_expression(expr)?;
+        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
         if self.loop_mode.direct_params_do_open_chain {
             self.loop_mode.direct_params_do_open_chain = false;
             prelude.push(ThreadedStmt::Statement(doc, span));

@@ -8,6 +8,7 @@
 //! Generates method dispatch case clauses, method body with state threading
 //! and reply tuples for actor (`gen_server`) methods.
 
+use crate::core_erlang::carrier::Lowered;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::sequencing::PrecompiledScope;
 use super::super::statement_kinds::{StmtCx, StmtTail};
@@ -928,7 +929,7 @@ impl CoreErlangGenerator {
                 stmts.push(ThreadedStmt::Statement(reply, span));
             }
             BodyExprKind::ControlFlowWithMutations => {
-                let expr_str = self.expression_doc(value)?;
+                let expr_str = self.lower_expression(value).map(Lowered::into_doc)?;
                 let reply = self.emit_tuple_unpack_reply("Tuple", expr_str);
                 stmts.push(ThreadedStmt::Statement(reply, span));
             }
@@ -1317,7 +1318,7 @@ impl CoreErlangGenerator {
             // Evaluate RHS (returns {Value, State} tuple)
             let tuple_var = self.fresh_temp_var("CfTuple");
             let actual_val = self.fresh_temp_var("CfVal");
-            let value_str = self.expression_doc(value)?;
+            let value_str = self.lower_expression(value).map(Lowered::into_doc)?;
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(
                 docvec![

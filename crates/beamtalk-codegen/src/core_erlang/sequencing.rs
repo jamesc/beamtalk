@@ -23,6 +23,7 @@
 //! parent's ordinary AST-directed compile substitutes that value instead of
 //! compiling (and, for a self-send, dispatching) the child a second time.
 
+use crate::core_erlang::carrier::Lowered;
 use super::threaded_ir::{CallSiteLine, ThreadedStmt, VerifyError};
 use super::{CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
@@ -459,7 +460,7 @@ impl CoreErlangGenerator {
         let Some(k) = needs_prelude.max(self.last_racing_operand(exprs)) else {
             let mut docs = Vec::with_capacity(exprs.len());
             for e in exprs {
-                docs.push(self.expression_doc(e)?);
+                docs.push(self.lower_expression(e).map(Lowered::into_doc)?);
             }
             return Ok((prelude, docs));
         };

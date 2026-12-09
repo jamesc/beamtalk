@@ -4,6 +4,7 @@
 //! `on:do:` tier-1 try, the structural fallbacks and the threaded exception
 //! body lowering (split from `exception_handling.rs`).
 
+use crate::core_erlang::carrier::Lowered;
 use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
@@ -658,7 +659,7 @@ impl CoreErlangGenerator {
                         // is unchanged below).
                         let tuple_var = self.fresh_temp_var("Tuple");
                         let rv = self.fresh_temp_var("ExResult");
-                        let expr_doc = self.expression_doc(expr)?;
+                        let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                         let source_version = self.state_version();
                         stmts.push(ThreadedStmt::Statement(
                             docvec![

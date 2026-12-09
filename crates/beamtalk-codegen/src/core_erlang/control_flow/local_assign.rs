@@ -7,6 +7,7 @@
 //!
 //! split out of `control_flow/mod.rs`, no logic changes.
 
+use crate::core_erlang::carrier::Lowered;
 use super::super::threaded_ir::{
     BindOp, FrameId, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar,
 };
@@ -189,7 +190,7 @@ impl CoreErlangGenerator {
             return Ok(());
         }
 
-        let value_code = self.expression_doc(value)?;
+        let value_code = self.lower_expression(value).map(Lowered::into_doc)?;
         if let Some(scope) = thread_scope {
             self.finish_precompiled_scope(scope)?;
         }

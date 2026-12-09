@@ -19,6 +19,7 @@
 //! [`CoreErlangGenerator::generate_foldl_loop_body`] — no legacy dual
 //! path remains for either family.
 
+use crate::core_erlang::carrier::Lowered;
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
     VersionPrefix, VersionedVar,
@@ -735,7 +736,7 @@ impl CoreErlangGenerator {
                 ));
             }
         } else {
-            let expr_code = self.expression_doc(expr)?;
+            let expr_code = self.lower_expression(expr).map(Lowered::into_doc)?;
             stmts.push(ThreadedStmt::Statement(
                 form::let_header(leaf::var("_"), expr_code),
                 span,
@@ -1855,7 +1856,7 @@ impl CoreErlangGenerator {
                         // may end here; one that threads a local is
                         // `FoldLocalsNotCarried` (BT-3839: a nested loop the
                         // statement classifier missed answered its raw value).
-                        let doc = self.expression_doc(expr)?;
+                        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::Value,
                             FoldAccValue::opaque(doc),
@@ -1927,7 +1928,7 @@ impl CoreErlangGenerator {
                     // close a non-last statement so the surrounding sequencing
                     // does not dangle a second `in`.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.expression_doc(expr)?),
+                        form::let_discard(self.lower_expression(expr).map(Lowered::into_doc)?),
                         span,
                     ));
                 }
