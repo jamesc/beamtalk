@@ -2320,6 +2320,8 @@ loader_integration_test_() ->
             {"install_method accumulation preserves sibling methods + state", fun() ->
                 t_install_method_accumulation_preserves_siblings(Proj)
             end},
+            {"a worker killed after the load, before the source store, leaves code and source diverged (BT-5917)",
+                {timeout, 120, fun() -> t_kill_mid_install_diverges(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
                 {timeout, 120, fun() -> t_install_method_concurrent_writers(Proj) end}},
             %% BT-5724: every other install path takes the class lock too. Each
@@ -2563,6 +2565,91 @@ t_reload_method_definition_success(Proj) ->
     {ok, Display, EmptyBin, _Warnings, _NewState} = Result,
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
     ?assertEqual(<<>>, EmptyBin).
+
+%% BT-5917 (ADR 0156): a REPL `Class >> sel => ...` runs in the eval worker
+%% (`beamtalk_repl_shell:spawn_eval_worker/1`), and `interrupt` and the heap
+%% limit stop that worker with `exit(Pid, kill)`, which cannot be trapped. The
+%% install is load -> activate -> store source -> ChangeLog, with no
+%% transaction. This parks the worker at the start of the source store (after
+%% the module is loaded and activated), kills it as an interrupt would, and
+%% reads back what is left: the live class has the method, the stored source
+%% and the ChangeLog do not, and the next save of another method (which
+%% merges into the stored source) drops the live method.
+%% `meck` is the fault-injection seam, as in the BT-5724 gates above: the kill
+%% is untrappable, so it lands the same wherever the process happens to be.
+t_kill_mid_install_diverges(Proj) ->
+    Name = "KillMid" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
+    ok = beamtalk_workspace_changelog:clear(),
+    Test = self(),
+    ok = meck:new(beamtalk_workspace_meta, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_workspace_meta, set_class_source, fun(Key, Src) ->
+            case Key =:= NameBin of
+                true ->
+                    Test ! {parked, self()},
+                    receive
+                        never_sent -> ok
+                    end;
+                false ->
+                    meck:passthrough([Key, Src])
+            end
+        end),
+        MethodInfo = #{
+            class_name => NameBin,
+            selector => <<"doubled">>,
+            method_source => <<"doubled => self.v * 2">>
+        },
+        {Worker, Mon} = spawn_monitor(fun() ->
+            beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            )
+        end),
+        Parked =
+            receive
+                {parked, Worker} -> parked
+            after 60000 -> timeout
+            end,
+        ?assertEqual(parked, Parked),
+        %% What `handle_call(interrupt, ...)` does to the eval worker.
+        exit(Worker, kill),
+        receive
+            {'DOWN', Mon, process, Worker, killed} -> ok
+        after 5000 -> error(worker_not_killed)
+        end
+    after
+        meck:unload(beamtalk_workspace_meta)
+    end,
+    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
+    %% Loaded code has the method ...
+    ?assert(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    %% ... the stored source and the ChangeLog do not.
+    SourceAfter = beamtalk_workspace_meta:get_class_source(NameBin),
+    ?assertEqual(SourceBefore, SourceAfter),
+    ?assertEqual(nomatch, string:find(SourceAfter, "doubled")),
+    ?assertEqual(
+        [],
+        [
+            E
+         || E <- beamtalk_workspace_changelog:active_entries(),
+            beamtalk_workspace_changelog:entry_class(E) =:= NameBin
+        ]
+    ),
+    %% The next save of another method merges into the stale stored source and
+    %% silently drops the live `doubled`.
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+    ),
+    ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
+    ?assertNot(beamtalk_object_class:has_method_local(ClassPid2, doubled)).
 
 t_reload_method_definition_no_source() ->
     %% No class source recorded for this name → compile_error, empty binary.
