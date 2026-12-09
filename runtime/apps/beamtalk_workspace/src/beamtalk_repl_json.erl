@@ -463,9 +463,15 @@ value_object_label_with_fallback(Value, ClassName) ->
                     _ -> error
                 end
             end,
+            Start = erlang:monotonic_time(millisecond),
             case run_bounded(Dispatch, Timeout) of
-                {ok, {ok, Text}} -> Text;
-                _ -> value_object_label(Value)
+                {ok, {ok, Text}} ->
+                    %% It answered: not a wedge, so it does not spend the
+                    %% budget that bounds the ones that never do.
+                    beamtalk_actor_print:credit(erlang:monotonic_time(millisecond) - Start),
+                    Text;
+                _ ->
+                    value_object_label(Value)
             end
     end.
 

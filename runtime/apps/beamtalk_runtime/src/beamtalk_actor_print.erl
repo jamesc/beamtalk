@@ -37,7 +37,7 @@ code running in the caller's own process, like any method it calls.
 
 -include("beamtalk.hrl").
 
--export([render/1, with_budget/1, reply_text/1, timeout_ms/0]).
+-export([render/1, with_budget/1, reply_text/1, timeout_ms/0, credit/1]).
 
 -define(ACTOR_PRINT_TIMEOUT_MS, 250).
 -define(RENDER_BUDGET_MS, 250).
@@ -92,6 +92,25 @@ reply_text(_) ->
     error.
 
 %%% Internal
+
+-doc """
+Give `Ms` milliseconds back to the render budget of the enclosing
+`with_budget/1` scope (no-op outside one). BT-5906: a value object whose
+`printString` answered is not a wedge, so the time it took must not eat the
+budget that bounds the ones that never answer; otherwise a large result of fast
+value objects would run out of budget part-way and show structural labels.
+""".
+-spec credit(non_neg_integer()) -> ok.
+credit(Ms) when Ms > 0 ->
+    case erlang:get(?DEADLINE_KEY) of
+        undefined ->
+            ok;
+        Deadline ->
+            _ = erlang:put(?DEADLINE_KEY, Deadline + Ms),
+            ok
+    end;
+credit(_) ->
+    ok.
 
 -doc """
 Milliseconds left of the render budget, capped per actor (BT-5906: also the
