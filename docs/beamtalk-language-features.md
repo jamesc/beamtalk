@@ -6068,7 +6068,7 @@ dynamic send routes on (`is_integer`, `is_list`, a map with no class tag, …).
 `String` and `Pid` receivers do the same for every selector except the few the
 dynamic send answers outside their module, which stay dynamic: the byte-level
 selectors `String` shares with `Binary` (`byteAt:`, `asHex`, …); `Pid` has none
-since BT-5909, which removed its future protocol. The exact lists are the
+since BT-5909, which removed its future protocol. The exact list is the
 `special_selectors` of the `String` row in the routing fixture
 (`tagged_map_routing_conformance.json`), which the runtime conformance tests
 check against `beamtalk_primitive`. A method added to

@@ -993,8 +993,11 @@ class table (`beamtalk_class_derived_cache:inherits_from/2`), without sending a
 message: a match arm must not run user code or call into a class process. An
 unregistered class name answers `false`.
 
-A future answers `false` without being awaited, so a pending or rejected future
-never blocks or raises inside an arm test (the same as an exact-class arm).
+A future handle (FFI-only, BT-5909) answers `false`: it has no class and is
+never awaited, so a pending or rejected future never blocks or raises inside an
+arm test (the same as an exact-class arm). `isKindOfNamed/3` answers
+`undecided` for it instead, so `isKindOf:` may differ from a match arm for this
+FFI-only value.
 """.
 -spec valueIsKindOfClass(term(), atom()) -> boolean().
 valueIsKindOfClass({beamtalk_future, _}, Class) when is_atom(Class) ->
@@ -1080,6 +1083,10 @@ takes no `receiver_class_side/1` hop, and the liveness checks are inline.
 """.
 -spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
 isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
+    %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
+    %% falls back to a real send, which sees a plain 2-tuple. A match arm
+    %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
+    %% only for this FFI-only value.
     undecided;
 isKindOfNamed(#beamtalk_object{pid = Pid} = Receiver, Name, NamePid) ->
     case receiver_class_side(Receiver) of
