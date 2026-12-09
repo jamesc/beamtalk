@@ -107,27 +107,13 @@ async fn parity_suite() {
     // Stop the parity workspace so its loaded classes don't linger in BEAM
     // node memory and bleed into other test runs (the workspace would
     // otherwise stay alive for the 5-minute idle timeout).
-    stop_parity_workspace(&repl);
+    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),
         "parity assertions failed:\n  - {}",
         failures.join("\n  - ")
     );
-}
-
-fn stop_parity_workspace(repl: &SharedRepl) {
-    use beamtalk_parity_tests::pool::beamtalk_binary;
-    use std::process::{Command, Stdio};
-    let Ok(bin) = beamtalk_binary("beamtalk") else {
-        return;
-    };
-    let _ = Command::new(bin)
-        .args(["workspace", "stop", &repl.workspace_id])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 /// Run a single step against every declared surface and assert agreement.
