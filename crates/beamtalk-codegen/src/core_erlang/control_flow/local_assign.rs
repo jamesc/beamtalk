@@ -7,11 +7,11 @@
 //!
 //! split out of `control_flow/mod.rs`, no logic changes.
 
-use crate::core_erlang::carrier::Lowered;
 use super::super::threaded_ir::{
     BindOp, FrameId, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::super::{CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, Pattern};

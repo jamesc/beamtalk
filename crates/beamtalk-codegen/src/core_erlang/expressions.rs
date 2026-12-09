@@ -18,12 +18,12 @@
 //! [`super::patterns`]. Message sending is handled by
 //! [`super::dispatch_codegen`].
 
-use crate::core_erlang::carrier::Lowered;
 use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
 use super::synced_call::ActorStateSource;
 use super::threaded_ir::{self, StateReadSite, ThreadedStmt, ValueRef};
 use super::{CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;

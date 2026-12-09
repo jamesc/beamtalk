@@ -10,8 +10,8 @@
 //! `{Result, NewState}` tuple-unpacking that such calls need (including the
 //! sequential Tier 2 cascade).
 
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};

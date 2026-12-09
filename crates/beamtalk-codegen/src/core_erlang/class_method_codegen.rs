@@ -11,11 +11,11 @@
 //! and threaded last expressions). Shared by actor and value-type classes, so
 //! it lives outside `gen_server/`.
 
-use crate::core_erlang::carrier::Lowered;
 use super::method_frame::{CLASS_SELF_VAR, MethodBoundary, MethodFrame};
 use super::selector_mangler::safe_class_method_fn_name;
 use super::value_type_codegen::VtBodyExprKind;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, threaded_ir};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};

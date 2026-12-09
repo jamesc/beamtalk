@@ -11,7 +11,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
-use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier, Lowered};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};

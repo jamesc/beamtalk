@@ -132,7 +132,7 @@ impl Lowered {
         match self {
             Self::Value(doc) => Ok(doc),
             Self::Carrier(_) => Err(super::error::CodeGenError::Internal(format!(
-                "{what}: a state-threading construct answered a carrier where a value is read {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(5).collect::<Vec<_>>().join(" | ")
+                "{what}: a state-threading construct answered a carrier where a value is read"
             ))),
         }
     }
@@ -145,7 +145,7 @@ impl Lowered {
         match self {
             Self::Carrier(carrier) => Ok(carrier),
             Self::Value(_) => Err(super::error::CodeGenError::Internal(format!(
-                "{what}: expected a state-threading carrier, got a plain value {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(5).collect::<Vec<_>>().join(" | ")
+                "{what}: expected a state-threading carrier, got a plain value"
             ))),
         }
     }

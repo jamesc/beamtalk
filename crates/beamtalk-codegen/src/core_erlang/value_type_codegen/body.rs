@@ -6,9 +6,9 @@
 //!
 //! **DDD Context:** Code Generation
 
-use crate::core_erlang::carrier::Lowered;
 use super::VtBodyExprKind;
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;

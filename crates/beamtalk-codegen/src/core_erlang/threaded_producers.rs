@@ -9,7 +9,7 @@ use super::threaded_ir::{
     ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CoreErlangGenerator, Result, sentinel_tags};
-use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier, Lowered};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -202,7 +202,9 @@ impl CoreErlangGenerator {
         self.set_repl_loop_mutated(false);
         let source_version = self.state_version();
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(expr)));
-        let doc = self.with_cleared_direct_params_loop(|this| this.lower_expression(expr).map(Lowered::into_doc));
+        let doc = self.with_cleared_direct_params_loop(|this| {
+            this.lower_expression(expr).map(Lowered::into_doc)
+        });
         self.set_repl_unpack_site(previous);
         let doc = doc?;
         let yields_tuple = self.repl_loop_mutated();

@@ -47,6 +47,14 @@ fn clause<'a>(code: &'a str, selector: &str) -> &'a str {
     &rest[..end]
 }
 
+/// BT-5913: a carrier compiled in place at a value position is a codegen error
+/// now (`Lowered::into_value`) at the sites that read a value, and a
+/// `ConstructCarrierInPlace` verifier finding at the sites that still accept
+/// either shape; both are the fault being caught.
+fn reported_in_place(report: &str) -> bool {
+    report.contains("ConstructCarrierInPlace") || report.contains("carrier where a value is read")
+}
+
 #[test]
 fn the_repro_unpacks_the_fold_carrier_before_the_map_literal() {
     let code = codegen(repro());
@@ -75,7 +83,7 @@ fn withholding_the_arm_producer_sites_is_construct_carrier_in_place() {
     let report = verifier_report(repro(), Some(Fault::PlainArmOpaqueProducers))
         .expect("the in-place lowering is a verifier finding");
     assert!(
-        report.contains("ConstructCarrierInPlace"),
+        reported_in_place(&report),
         "expected ConstructCarrierInPlace, got: {report}"
     );
 }
@@ -233,7 +241,7 @@ fn the_fault_is_reported_over_the_generated_corpus() {
         match outcome(&src, Some(Fault::PlainArmOpaqueProducers)) {
             Outcome::Finding(report) => {
                 assert!(
-                    report.contains("ConstructCarrierInPlace"),
+                    reported_in_place(&report),
                     "unexpected finding {report}\n{src}"
                 );
                 reported += 1;
@@ -609,7 +617,7 @@ fn withholding_the_fold_body_family_only_sites_is_reported_over_the_corpus() {
         match outcome(&src, Some(Fault::FoldOperandFamilyOnlyInPlace)) {
             Outcome::Finding(report) => {
                 assert!(
-                    report.contains("ConstructCarrierInPlace"),
+                    reported_in_place(&report),
                     "unexpected finding {report}\n{src}"
                 );
                 reported += 1;
@@ -1018,7 +1026,7 @@ fn check_withholding_unsequenced_sites(parts: &[usize]) -> usize {
         match outcome(&cell.src, Some(Fault::UnsequencedOperandInPlace)) {
             Outcome::Finding(report) => {
                 assert!(
-                    report.contains("ConstructCarrierInPlace"),
+                    reported_in_place(&report),
                     "unexpected finding {report}\n{}",
                     cell.src
                 );
@@ -1096,7 +1104,7 @@ fn the_bt4310_repros_are_producers_and_withholding_their_sites_is_reported() {
             let report = verifier_report(&src, Some(Fault::UnsequencedOperandInPlace))
                 .unwrap_or_else(|| panic!("the in-place lowering should be reported:\n{src}"));
             assert!(
-                report.contains("ConstructCarrierInPlace"),
+                reported_in_place(&report),
                 "expected ConstructCarrierInPlace, got {report}\n{src}"
             );
         }

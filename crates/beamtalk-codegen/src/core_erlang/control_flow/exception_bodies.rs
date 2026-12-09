@@ -4,7 +4,6 @@
 //! `on:do:` tier-1 try, the structural fallbacks and the threaded exception
 //! body lowering (split from `exception_handling.rs`).
 
-use crate::core_erlang::carrier::Lowered;
 use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
@@ -18,6 +17,7 @@ use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm};
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};

@@ -5,13 +5,13 @@
 //! producer lowering and the verified root preludes (ADR 0131), split from
 //! `threaded_expr.rs`.
 
-use crate::core_erlang::carrier::ThreadedCarrier;
 use super::threaded_ir::{
     self, BindOp, CarrierSlot, FrameId, RebindFrame, RebindFrameKind, RebindLowering, RebindShape,
     ThreadedLocalSlot, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_core::ast::Expression;

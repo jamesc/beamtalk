@@ -41,11 +41,11 @@
 //! [`super::patterns`]; other expression code generation stays in
 //! [`super::expressions`].
 
-use crate::core_erlang::carrier::Lowered;
 use super::control_flow::ArmFrame;
 use super::threaded_ir::{self, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar};
 use super::threaded_rebind::RebindNaming;
 use super::{CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;

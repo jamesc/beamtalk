@@ -5,8 +5,8 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use crate::core_erlang::carrier::ThreadedCarrier;
 use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::control_flow::family_slots::{self};
 use crate::core_erlang::control_flow::{BodyKind, ListOpKind, ThreadingPlan};

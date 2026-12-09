@@ -23,9 +23,9 @@
 //! parent's ordinary AST-directed compile substitutes that value instead of
 //! compiling (and, for a self-send, dispatching) the child a second time.
 
-use crate::core_erlang::carrier::Lowered;
 use super::threaded_ir::{CallSiteLine, ThreadedStmt, VerifyError};
 use super::{CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;

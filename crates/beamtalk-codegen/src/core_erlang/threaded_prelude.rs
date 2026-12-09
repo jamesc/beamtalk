@@ -5,7 +5,6 @@
 //! (`threaded_expression`, `sequence_children`, `subexpr_needs_prelude`, ...),
 //! split from `util.rs`.
 
-use crate::core_erlang::carrier::Lowered;
 use super::sequencing::PrecompiledScope;
 use super::threaded_expr::ProducerTail;
 use super::threaded_ir::{
@@ -13,6 +12,7 @@ use super::threaded_ir::{
     render, render_value,
 };
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
