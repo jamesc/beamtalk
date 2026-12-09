@@ -359,6 +359,7 @@ impl CoreErlangGenerator {
         block: &Block,
         captured_vars: &[String],
     ) -> Result<Document<'static>> {
+        crate::core_erlang::reach::hit("tier2_stateful_fun");
         // BT-4122: mark the body so field access lowerings can report the
         // `FieldReadFromStateAcc` fun-body arm. Save/restore: Tier 2 nests.
         let saved = std::mem::replace(&mut self.in_tier2_stateful_body, true);
@@ -479,6 +480,7 @@ impl CoreErlangGenerator {
         block: &Block,
         captured_vars: &[String],
     ) -> Result<Document<'static>> {
+        crate::core_erlang::reach::hit("tier2_merged_fun");
         self.with_closed_fun_scope(|this| {
             // Track block nesting so self-cast sends route through the mailbox
             this.block_depth += 1;
