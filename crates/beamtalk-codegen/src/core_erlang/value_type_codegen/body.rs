@@ -386,7 +386,7 @@ impl CoreErlangGenerator {
         // ADR 0089: splice the expression Document directly. The typed
         // leaves the expression is built from carry the Core Erlang structure, so
         // there is no raw rendered fragment to re-wrap in `leaf::var`.
-        let expr_doc = self.expression_doc(expr)?;
+        let expr_doc = self.lower_expression(expr)?.into_doc();
         if index > 0 {
             body_parts.push(Document::Str("    "));
         }
