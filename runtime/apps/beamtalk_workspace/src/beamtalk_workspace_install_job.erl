@@ -85,6 +85,18 @@ not running but the lock server is, the job is started unsupervised.
     claim_commit/0,
     interrupt/1
 ]).
+%% The pieces `beamtalk_workspace_edit_executor` queues an edit with (ADR 0157
+%% A2): it builds the job in the submitter, starts the wrapper itself when the
+%% edit's turn comes, and the submitter awaits the reply as `run/1` does.
+-export([
+    inline/0,
+    refuse_own_class/1,
+    new_job/1,
+    track_caller/1,
+    untrack_caller/1,
+    start_wrapper/1,
+    await/3
+]).
 -export([start_link/1, wrapper_main/1, job_main/1]).
 
 -export_type([job/0]).
@@ -140,13 +152,13 @@ in_job() ->
 -doc "`beamtalk_workspace_class_lock:with_classes/2`, run in a job.".
 -spec with_classes([binary() | atom() | string()], fun(() -> T)) -> T.
 with_classes(ClassNames, Fun) ->
-    ok = refuse_own_class([beamtalk_workspace_class_lock:key(N) || N <- ClassNames]),
+    ok = refuse_own_class([beamtalk_workspace_edit_executor:key(N) || N <- ClassNames]),
     run(fun() -> beamtalk_workspace_class_lock:with_classes(ClassNames, Fun) end).
 
 -doc "`beamtalk_workspace_class_lock:with_available/2`, run in a job.".
 -spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
 with_available(ClassNames, Fun) ->
-    ok = refuse_own_class([beamtalk_workspace_class_lock:key(N) || N <- ClassNames]),
+    ok = refuse_own_class([beamtalk_workspace_edit_executor:key(N) || N <- ClassNames]),
     run(fun() -> beamtalk_workspace_class_lock:with_available(ClassNames, Fun) end).
 
 -doc "`beamtalk_workspace_class_lock:with_discovered/2`, run in a job.".
@@ -343,8 +355,11 @@ job_main(
 
 %%% Internal
 
-%% The caller inserts the row before the job starts, so an `interrupt` that
-%% arrives while the job is still starting already finds it and cancels it.
+-doc """
+Record `Caller`'s job as pending, before it starts (or is even admitted to the
+edit queue), so an `interrupt` that arrives meanwhile already finds it and
+cancels it.
+""".
 -spec track_caller(pid()) -> ok.
 track_caller(Caller) ->
     case ets:whereis(?COMMITS) of
@@ -379,6 +394,7 @@ untrack_job(Caller, JobPid) ->
             ok
     end.
 
+-doc "Drop `Caller`'s pending row (an edit that will never start).".
 -spec untrack_caller(pid()) -> ok.
 untrack_caller(Caller) ->
     case ets:whereis(?COMMITS) of
@@ -389,6 +405,11 @@ untrack_caller(Caller) ->
             ok
     end.
 
+-doc """
+Whether the calling process must run an edit's region itself, in its own
+process, instead of handing it to a job (or to the edit executor's queue): it is
+a job already, a class process, holds class locks, or no class lock server runs.
+""".
 -spec inline() -> boolean().
 inline() ->
     in_job() orelse
@@ -417,13 +438,17 @@ own_class_name() ->
 %% module) cannot run: the install stops, reloads or asks the very process that
 %% is running it. Refuse it at once, before anything changes, so it is a
 %% structured error and not a wait for a timeout (BT-5942).
+-doc """
+Raise a structured `load_error` when `Keys` name the class whose process the
+caller is (BT-5942); `ok` for every other caller.
+""".
 -spec refuse_own_class([binary()]) -> ok.
 refuse_own_class(Keys) ->
     case own_class_name() of
         undefined ->
             ok;
         Name ->
-            case lists:member(beamtalk_workspace_class_lock:key(Name), Keys) of
+            case lists:member(beamtalk_workspace_edit_executor:key(Name), Keys) of
                 false -> ok;
                 true -> beamtalk_error:raise(own_class_edit_error(Name))
             end
@@ -447,20 +472,53 @@ own_class_edit_error(Name) ->
 
 -spec run_in_job(fun(() -> T)) -> T.
 run_in_job(Fun) ->
-    Ref = make_ref(),
-    Job = #{
+    Job = new_job(Fun),
+    track_caller(self()),
+    Pid = start_wrapper(Job),
+    {done, Value} = await(Job, erlang:monitor(process, Pid), Pid),
+    Value.
+
+-doc """
+The job record for running `Fun` on behalf of the calling process: its context
+and group leader snapshotted, its bounds read. Nothing is started.
+""".
+-spec new_job(fun(() -> term())) -> job().
+new_job(Fun) ->
+    #{
         caller => self(),
-        ref => Ref,
+        ref => make_ref(),
         fun_ => Fun,
         context => snapshot_context(),
         group_leader => erlang:group_leader(),
         max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
         deadline => env_deadline()
-    },
-    track_caller(self()),
-    Pid = proc_lib:spawn(?MODULE, wrapper_main, [Job]),
-    Mon = erlang:monitor(process, Pid),
+    }.
+
+-doc """
+Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit
+means the edit is over, recovery included. The caller of `new_job/1` (or the
+process queueing it) starts it; the reply goes to the job's caller.
+""".
+-spec start_wrapper(job()) -> pid().
+start_wrapper(Job) ->
+    proc_lib:spawn(?MODULE, wrapper_main, [Job]).
+
+-doc """
+Wait, in the job's caller, for the reply of `Job`. `Mon` monitors `Pid`, whatever
+the caller waits on: the wrapper, or the edit executor that has queued the job.
+Answers `{done, Value}` (the ChangeLog warnings the job queued are queued here
+first) and re-raises what the job raised. `{refused, Error}` is the executor
+refusing an edit it never started. `Pid` going down before any reply raises a
+structured error: for a wrapper, that the edit stopped; for the executor, that
+the queue stopped.
+""".
+-spec await(job(), reference(), pid()) -> {done, term()} | {refused, #beamtalk_error{}}.
+await(#{ref := Ref}, Mon, Pid) ->
     receive
+        {Ref, {refused, Error}, _} ->
+            erlang:demonitor(Mon, [flush]),
+            untrack_caller(self()),
+            {refused, Error};
         {Ref, {died, Reason, Outcomes}, _} ->
             erlang:demonitor(Mon, [flush]),
             erlang:error(job_died_error(Reason, Outcomes));
@@ -468,7 +526,7 @@ run_in_job(Fun) ->
             erlang:demonitor(Mon, [flush]),
             requeue_warnings(Warnings),
             case Result of
-                {ok, Value} -> Value;
+                {ok, Value} -> {done, Value};
                 {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
             end;
         {'DOWN', Mon, process, Pid, Reason} ->

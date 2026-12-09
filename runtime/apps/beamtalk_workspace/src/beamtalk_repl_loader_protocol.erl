@@ -510,7 +510,7 @@ with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
 held_fanout_targets(ProtocolAtoms, Held) ->
     {TargetAtoms, Skipped} = discover_fanout_targets(ProtocolAtoms),
     {
-        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_class_lock:key(T), Held)],
+        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_edit_executor:key(T), Held)],
         Skipped
     }.
 

@@ -419,7 +419,7 @@ track_module_source(ModuleName, SourcePath, State) ->
 
 -spec normalize_class_source_key(atom() | binary() | list()) -> binary().
 normalize_class_source_key(Name) ->
-    beamtalk_workspace_class_lock:key(Name).
+    beamtalk_workspace_edit_executor:key(Name).
 
 %% Resolve a class's package-qualified module name + on-disk source path for a
 %% patch, by reusing the class's CURRENT loaded module (which already carries the

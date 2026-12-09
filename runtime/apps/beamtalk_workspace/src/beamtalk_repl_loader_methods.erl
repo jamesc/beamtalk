@@ -151,33 +151,46 @@ install_class_method(
 ) ->
     %% BT-5415: the read of the stored source, the compile and the load are
     %% one critical section per class, so concurrent saves neither race the
-    %% module load (`not_purged`) nor drop each other's method.
-    beamtalk_repl_loader_support:with_module_classes_locked(
-        [ClassNameBin],
-        fun() ->
-            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
-                undefined ->
-                    ErrorMsg =
-                        <<"Class source not available for ", ClassNameBin/binary,
-                            " (source not recorded or workspace metadata unavailable)">>,
-                    {error, {compile_error, ErrorMsg}, <<>>, Warnings, State};
-                ClassSource ->
-                    install_method_with_source(
-                        ClassNameBin,
-                        SelectorBin,
-                        MethodSource,
-                        ClassSource,
-                        Intent,
-                        Author,
-                        AuthorKind,
-                        Warnings,
-                        State,
-                        IsClassMethod
-                    )
-            end
-        end,
-        fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
-    ).
+    %% module load (`not_purged`) nor drop each other's method. BT-5952: it runs
+    %% as one edit of the single writer (ADR 0157 A2), which queues saves one at
+    %% a time; the body still takes the class locks, the exclusion against the
+    %% entry points that have not moved to the executor yet.
+    Edit = #{
+        keys => beamtalk_repl_loader_support:module_class_keys(ClassNameBin),
+        author => {Author, AuthorKind}
+    },
+    Run = fun(_Ctx) ->
+        beamtalk_repl_loader_support:with_module_classes_locked(
+            [ClassNameBin],
+            fun() ->
+                case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+                    undefined ->
+                        ErrorMsg =
+                            <<"Class source not available for ", ClassNameBin/binary,
+                                " (source not recorded or workspace metadata unavailable)">>,
+                        {error, {compile_error, ErrorMsg}, <<>>, Warnings, State};
+                    ClassSource ->
+                        install_method_with_source(
+                            ClassNameBin,
+                            SelectorBin,
+                            MethodSource,
+                            ClassSource,
+                            Intent,
+                            Author,
+                            AuthorKind,
+                            Warnings,
+                            State,
+                            IsClassMethod
+                        )
+                end
+            end,
+            fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
+        )
+    end,
+    case beamtalk_workspace_edit_executor:run(Edit, Run) of
+        {ok, Result} -> Result;
+        {error, Busy} -> {error, Busy, <<>>, Warnings, State}
+    end.
 
 -spec install_method_with_source(
     binary(),
@@ -565,11 +578,18 @@ remove_method(ClassNameBin, Selector, Side) ->
             );
         false ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
-            beamtalk_repl_loader_support:with_module_classes_locked(
-                [ClassNameBin],
-                fun() -> remove_class_method(ClassNameBin, SelectorBin, Side) end,
-                fun(Busy) -> {error, Busy} end
-            )
+            Edit = #{keys => beamtalk_repl_loader_support:module_class_keys(ClassNameBin)},
+            Run = fun(_Ctx) ->
+                beamtalk_repl_loader_support:with_module_classes_locked(
+                    [ClassNameBin],
+                    fun() -> remove_class_method(ClassNameBin, SelectorBin, Side) end,
+                    fun(Busy) -> {error, Busy} end
+                )
+            end,
+            case beamtalk_workspace_edit_executor:run(Edit, Run) of
+                {ok, Result} -> Result;
+                {error, Busy} -> {error, Busy}
+            end
     end.
 
 -spec remove_class_method(binary(), binary(), instance | class) ->
