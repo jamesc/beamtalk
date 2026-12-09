@@ -1,0 +1,26 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Shaped on exdura's EventStore.appendEvents:events: / readEvents:fromSeq: (the real class
+// keeps its tables in ETS and persists to a file, so its time is not state access): a
+// Dictionary of per-workflow event lists in a field, a sequence counter, a loop over the
+// incoming events that writes a field and a local.
+Actor subclass: RbEventStoreShaped
+  state: histories :: Dictionary = #{}
+  state: nextSeq :: Integer = 1
+  state: appended :: Integer = 0
+
+  countFor: id =>
+    self.histories at: id ifAbsent: [0]
+
+  appendTo: id events: batch =>
+    count := self countFor: id
+    batch do: [:e |
+      self.nextSeq := self.nextSeq + 1
+      count := count + 1]
+    self.histories := self.histories at: id put: count
+    self.appended := self.appended + 1
+    count
+
+  readCount: id =>
+    self countFor: id
