@@ -449,6 +449,9 @@ pub struct AuthHandshake {
     /// Send `resume` as a strict `join` (BT-5768): attach to that live session
     /// or fail, never fall back to a fresh one.
     join: bool,
+    /// Opt in to per-request jobs (ADR 0157 Part B, W1): the server may run
+    /// this connection's requests at once and answer them out of order.
+    request_jobs: bool,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -464,6 +467,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("client", &self.client)
             .field("resume", &self.resume.as_ref().map(|_| "<redacted>"))
             .field("join", &self.join)
+            .field("request_jobs", &self.request_jobs)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -481,6 +485,7 @@ impl AuthHandshake {
             client: client.to_string(),
             resume: resume.map(String::from),
             join: false,
+            request_jobs: false,
             identity: None,
         }
     }
@@ -491,6 +496,16 @@ impl AuthHandshake {
     #[must_use]
     pub fn with_join(mut self) -> Self {
         self.join = true;
+        self
+    }
+
+    /// Opt in to per-request jobs (ADR 0157 Part B, W1): sends
+    /// `"request_jobs": true` in the `auth` frame. The client must then match
+    /// every reply to its request by `id`, because replies may arrive in any
+    /// order. Left off, the server answers one request at a time as before.
+    #[must_use]
+    pub fn with_request_jobs(mut self) -> Self {
+        self.request_jobs = true;
         self
     }
 
@@ -521,6 +536,9 @@ impl AuthHandshake {
             && let Some(session) = &self.resume
         {
             auth["join"] = Value::String(session.clone());
+        }
+        if self.request_jobs {
+            auth["request_jobs"] = Value::Bool(true);
         }
         let text =
             serde_json::to_string(&auth).map_err(|e| format!("failed to serialise auth: {e}"))?;
@@ -1182,6 +1200,21 @@ mod tests {
         let auth: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(auth["join"], "sess-9");
         assert!(auth.get("resume").is_none(), "{auth}");
+    }
+
+    #[test]
+    fn auth_handshake_request_jobs_is_opt_in() {
+        let (sent, _) = drive(&[serde_json::json!({"op": OP_AUTH_REQUIRED})]);
+        assert!(sent[0].get("request_jobs").is_none(), "{}", sent[0]);
+
+        let mut handshake = AuthHandshake::new("cookie-1", "repl", None).with_request_jobs();
+        let Ok(AuthStep::Send(text)) = handshake.on_value(&serde_json::json!({
+            "op": OP_AUTH_REQUIRED
+        })) else {
+            panic!("expected the auth frame");
+        };
+        let auth: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(auth["request_jobs"], true);
     }
 
     #[test]

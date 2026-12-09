@@ -193,6 +193,19 @@ fn eval_payloads() {
 }
 
 #[test]
+fn request_job_errors_decode() {
+    // BT-5933 (W3): an interrupted non-eval op answers the eval `interrupted`
+    // error, with no `edit_landed` unless an edit landed.
+    let interrupted = reply("describe/job_interrupted_error");
+    assert_eq!(interrupted.error_kind(), Some("interrupted"));
+    assert!(!interrupted.edit_landed());
+    // W10: a reused in-flight id is refused.
+    let dup = reply("describe/duplicate_request_id_error");
+    assert_eq!(dup.error_kind(), Some("duplicate_request_id"));
+    assert_eq!(dup.id.as_deref(), Some("msg-1"));
+}
+
+#[test]
 fn get_traces_error_names_the_missing_class() {
     let err = reply("get-traces/error");
     assert!(err.is_error());

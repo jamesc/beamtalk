@@ -252,6 +252,12 @@ websocket_info(auth_deadline, State = #ws_state{authenticated = false}) ->
     {[{close, 1008, <<"Authentication timeout">>}], State};
 websocket_info(auth_deadline, State) ->
     {ok, State};
+websocket_info({request_job_done, Pid, Response}, State) when is_pid(Pid) ->
+    request_job_done(Pid, Response, State);
+websocket_info({'DOWN', _MonRef, process, Pid, Reason}, State = #ws_state{jobs = Jobs}) when
+    is_map_key(Pid, Jobs)
+->
+    request_job_down(Pid, Reason, State);
 websocket_info(
     {eval_out, Chunk},
     State = #ws_state{
@@ -531,7 +537,14 @@ session_close_code(_Unexpected) -> 1011.
 -doc "Connection terminated — clean up or keep session for resume.".
 terminate(_Reason, _Req, #ws_state{session_id = undefined}) ->
     beamtalk_ws_conn_cap:release();
-terminate(_Reason, _Req, #ws_state{session_id = SessionId, session_pid = SessionPid, peer = Peer}) ->
+terminate(
+    _Reason, _Req, #ws_state{
+        session_id = SessionId, session_pid = SessionPid, peer = Peer, jobs = Jobs
+    }
+) ->
+    %% BT-5933: a request job dies with its connection. An edit it waits on is
+    %% a separate job (A1/A2) and carries on.
+    [exit(Pid, kill) || Pid <- maps:keys(Jobs)],
     %% BT-5127: give the connection-cap slot back.
     beamtalk_ws_conn_cap:release(),
     ?LOG_INFO("WebSocket client disconnected", #{
@@ -735,7 +748,11 @@ handle_auth_message(Decoded, State) ->
                             },
                             admit_and_start(
                                 admit_target(JoinId, ResumeId), Meta, State#ws_state{
-                                    shutdown_only = ShutdownOnly, grant = Classes
+                                    shutdown_only = ShutdownOnly,
+                                    grant = Classes,
+                                    request_jobs =
+                                        maps:get(<<"request_jobs">>, AuthMsg, false) =:=
+                                            true
                                 }
                             );
                         {{error, VersionMessage}, _} ->
@@ -1011,9 +1028,78 @@ dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
     default_protocol_op(Msg, SessionPid, State).
 
+default_protocol_op(Msg, SessionPid, State = #ws_state{request_jobs = true}) ->
+    case job_op(beamtalk_repl_protocol:get_op(Msg)) of
+        true -> start_request_job(Msg, SessionPid, State);
+        false -> serve_protocol_op(Msg, SessionPid, State)
+    end;
 default_protocol_op(Msg, SessionPid, State) ->
+    serve_protocol_op(Msg, SessionPid, State).
+
+serve_protocol_op(Msg, SessionPid, State) ->
     Response = beamtalk_repl_server:handle_protocol_request(Msg, SessionPid),
     {[{text, Response}], State}.
+
+-doc """
+The `auth_ok` frame. A connection that opted in to per-request jobs gets
+`request_jobs: true` back; any other connection's frame is unchanged.
+""".
+auth_ok_frame(#ws_state{request_jobs = true}) ->
+    iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>, <<"request_jobs">> => true}));
+auth_ok_frame(_State) ->
+    iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>})).
+
+%% Ops an opted-in connection answers in the socket process, not in a job
+%% (BT-5933, ADR 0157 W9): `interrupt` and `cancel-tests` are quick and must
+%% never queue behind another request.
+job_op(<<"interrupt">>) -> false;
+job_op(<<"cancel-tests">>) -> false;
+job_op(_Op) -> true.
+
+-doc """
+Run a request of an opted-in connection as a job (ADR 0157 Part B, W1). The
+socket process only decodes, routes and writes frames: the reply is written
+when the job reports back, so a slow op no longer holds up later requests.
+A request whose `id` is a live job's is refused (`duplicate_request_id`, W10).
+""".
+start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
+    Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
+    case beamtalk_repl_jobs:start(SessionPid, beamtalk_repl_protocol:get_id(Msg), Work) of
+        {ok, Pid, MonRef} ->
+            {ok, State#ws_state{jobs = Jobs#{Pid => {MonRef, Msg}}}};
+        {error, duplicate} ->
+            Err = beamtalk_repl_errors:duplicate_request_id(beamtalk_repl_protocol:get_id(Msg)),
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
+    end.
+
+%% A request job reported back (or died): answer its request.
+request_job_done(Pid, Response, State = #ws_state{jobs = Jobs}) ->
+    case Jobs of
+        #{Pid := {MonRef, _Msg}} ->
+            erlang:demonitor(MonRef, [flush]),
+            {[{text, Response}], State#ws_state{jobs = maps:remove(Pid, Jobs)}};
+        _ ->
+            {ok, State}
+    end.
+
+%% A request job died without a reply. An interrupt (`beamtalk_repl_jobs:interrupt/2`)
+%% queued its verdict first; anything else is a crash.
+request_job_down(Pid, Reason, State = #ws_state{jobs = Jobs}) ->
+    case Jobs of
+        #{Pid := {_MonRef, Msg}} ->
+            Err =
+                receive
+                    {request_job_interrupted, Pid, Landed} ->
+                        beamtalk_repl_shell:interrupted_error(Landed)
+                after 0 ->
+                    beamtalk_repl_errors:ensure_structured_error(Reason, exit)
+                end,
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State#ws_state{
+                jobs = maps:remove(Pid, Jobs)
+            }};
+        _ ->
+            {ok, State}
+    end.
 
 -doc """
 `close` of this connection's own session. When it succeeds this socket is done with
@@ -1112,7 +1198,7 @@ joined_session(SessionId, Pid, Connections, State) ->
     %% Transcript and the other push streams go to every shell on the session.
     maybe_subscribe_all(State),
     {InitialActors, ActorFeed} = actor_snapshot_frames(),
-    AuthOk = iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>})),
+    AuthOk = auth_ok_frame(State),
     SessionMsg = iolist_to_binary(
         json:encode(#{
             <<"op">> => <<"session-started">>,
@@ -1174,7 +1260,7 @@ start_or_resume_session(ResumeId, Meta, State) when is_binary(ResumeId) ->
                     %% clients emit `workspace/applyEdit` per touched file.
                     maybe_subscribe_all(State),
                     {InitialActors, ActorFeed} = actor_snapshot_frames(),
-                    AuthOk = iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>})),
+                    AuthOk = auth_ok_frame(State),
                     SessionMsg = iolist_to_binary(
                         json:encode(#{
                             <<"op">> => <<"session-started">>,
@@ -1239,7 +1325,7 @@ create_session(SessionId, Meta, State) ->
             %% `workspace/applyEdit` on flush.
             maybe_subscribe_all(State),
             {InitialActors, ActorFeed} = actor_snapshot_frames(),
-            AuthOk = iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>})),
+            AuthOk = auth_ok_frame(State),
             SessionMsg = iolist_to_binary(
                 json:encode(#{
                     <<"op">> => <<"session-started">>,

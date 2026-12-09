@@ -33,6 +33,7 @@ The auth message accepts these fields:
 | `join` | string | no | Session id to **join** (BT-5768, ADR 0081 amendment): attach this connection to that live session as an additional shell, sharing its locals (`:=` bindings) and its eval queue. Unlike `resume` it never falls back: a malformed, unknown or ended id is refused with an `auth_error` carrying `message` (naming the id and pointing at `beamtalk workspace status`), `kind` (`invalid_session_id`, `session_not_found` or `session_unavailable`) and `session` (the id as sent), then the socket closes (code 1008). A `join` wins over `resume`. On success the `session-started` frame also carries `"joined": true` and `"connections"` (this connection included). An older node ignores the field and starts a fresh session; the CLI notices that the answered id differs and reports it. |
 | `beamtalk_version` | string | yes (gated nodes) | Client toolchain version (`BEAMTALK_VERSION`, verbatim). Missing or mismatched values are rejected with `auth_error` — the field is required in practice; only pre-lock nodes accept auth without it. |
 | `protocol_version` | string | yes (gated nodes) | Client wire protocol version (`2.0`). Same required-in-practice status as `beamtalk_version`. |
+| `request_jobs` | boolean | no | Opt in to **per-request jobs** (BT-5933, ADR 0157 Part B, W1). Default `false`: the connection is served exactly as before, one request at a time, and every reply keeps its order. With `true`, the server runs each request other than `eval`, `run-entry`, `stdin`, `subscribe-logs`, `unsubscribe-logs`, `shutdown`, `interrupt` and `cancel-tests` as a job, so a slow op no longer holds up the requests behind it, and the replies may arrive **in any order**. The client must match every reply to its request by `id`. `interrupt` and `cancel-tests` are answered at once on the same socket (W9). The `auth_ok` frame echoes `"request_jobs": true`; any other `auth_ok` is unchanged. An older node ignores the field and serves one request at a time, so a client reads `capabilities.request_jobs` from `describe` or the echo before relying on it. See [Per-request jobs](#per-request-jobs-bt-5933). |
 | `access` | array of strings | no | The access classes this connection may use: a non-empty list of `"read"`, `"execute"` and `"admin"` (see *Access* in the [Op Reference](#op-reference)). Absent, the connection gets all three. Anything else (an empty list, an unknown name, a non-list) is rejected with `auth_error` and the connection closed, never widened. See [Access classes](#access-classes-bt-5727). |
 
 ### Version lock (BT-4327)
@@ -396,6 +397,19 @@ Senders: the CLI REPL on `:exit` / Ctrl-D, VS Code when its workspace client is 
 ```json
 {"id": "msg-014", "value": "ok", "status": ["done"]}
 ```
+
+#### Per-request jobs (BT-5933)
+
+Opt-in (`request_jobs` in `auth`, see above); ADR 0157 Part B. A connection that has not opted in sees none of this.
+
+- **Registry.** Each job is registered under its request `id` and the session, so it can be named from any connection that reaches the session. A request with no `id` runs as a job but cannot be targeted.
+- **`interrupt {target}` cancels any op (W3).** `target` names a live job by its request `id` (same string-or-number matching as for an eval). The job is killed and its request answers the same `interrupted` error an eval answers. A `target` that names no live job falls through to the eval rule above. It works from a connection that did not opt in, since the registry is per session.
+- **An edit is not cut short (W6).** If the job waits on an install job (a method save, a load, a reload, a rewrite) the install job is a separate process: before its commit it is cancelled, after its commit it lands, and the `interrupted` reply then carries `edit_landed: true` (BT-5928). `edit_landed` is the wire field for what ADR 0157 W6 calls `edit_in_flight`.
+- **Duplicate ids (W10).** A request whose `id` equals a live job's is refused with a `duplicate_request_id` error (`details.id`); the running job is untouched.
+- **Immediate `interrupt` and `cancel-tests` (W9).** On an opted-in connection they are answered in the socket process, never behind a running job.
+- **Connection close.** A job dies with its connection. An install job it was waiting on does not.
+- **Streaming.** `eval` and `run-entry` keep their streaming and `pending_eval` rule (one at a time per connection, `eval_busy` otherwise, W5 unchanged); their `out` frames already carry the request `id`. No other op streams, so W2 needs no new frame today.
+- **Discovery.** `describe` carries `capabilities: {"request_jobs": true}` (W8).
 
 #### `interrupt` — Cancel Running Evaluation (BT-2090)
 
@@ -862,9 +876,12 @@ Returns the list of supported operations with their parameters, protocol version
     "health": {"params": []}
   },
   "versions": {"protocol": "2.0", "beamtalk": "0.7.0"},
+  "capabilities": {"request_jobs": true},
   "status": ["done"]
 }
 ```
+
+`capabilities` (BT-5933, additive) lists what the server offers an `auth` message to opt in to: `request_jobs` means [per-request jobs](#per-request-jobs-bt-5933) are available. A node that predates it omits the key.
 
 The actual response includes all supported operations (every op in the [Op Reference](#op-reference)). Each entry lists required `params` and any `optional` parameters. The `versions` map includes the protocol version and the Beamtalk runtime version. (The `clear` and `bindings` ops were removed in BT-2369 / ADR 0081 Phase 6 — read and reset session state via `eval` of the `Session` API.)
 

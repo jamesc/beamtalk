@@ -389,6 +389,8 @@ encode_describe(Ops, Versions, Msg) ->
         json:encode(Base#{
             <<"ops">> => Ops,
             <<"versions">> => Versions,
+            %% BT-5933 (W8): what this server offers an `auth` message to opt in to.
+            <<"capabilities">> => #{<<"request_jobs">> => true},
             <<"status">> => [<<"done">>]
         })
     ).

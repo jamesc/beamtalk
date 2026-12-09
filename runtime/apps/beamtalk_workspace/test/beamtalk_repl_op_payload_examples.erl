@@ -93,6 +93,12 @@ examples() ->
         %% BT-5928: an interrupt that arrives after the install committed.
         {<<"eval/interrupted_edit_landed_error">>, <<"eval">>,
             {error, beamtalk_repl_shell:interrupted_error(true)}},
+        %% BT-5933 (W3, W10): a request job of an opted-in connection that was
+        %% interrupted answers `interrupted`; a reused in-flight id is refused.
+        {<<"describe/job_interrupted_error">>, <<"describe">>,
+            {error, beamtalk_repl_shell:interrupted_error(false)}},
+        {<<"describe/duplicate_request_id_error">>, <<"describe">>,
+            {error, beamtalk_repl_errors:duplicate_request_id(<<"msg-1">>)}},
         {<<"get-traces/error">>, <<"get-traces">>, {error, ClassNotFound}},
         %% BT-5802: an error reply names its kind, which is how MCP and the LSP
         %% tell an absent selector (their `ifAbsent` fallback) from a refusal.
