@@ -3,7 +3,7 @@
 ## Status
 Accepted (2026-12-09)
 
-The owner decided on 2026-12-09. The decisions are in [Owner decisions](#owner-decisions-2026-12-09). The options, evidence and steelmans below are kept as the record of why. A1 is implemented. **A2 is approved (decision 5) and in progress:** the executor and the method save and remove entry points landed with BT-5952; the other entry points follow in BT-5953 to BT-5957. Part B and the later phases are planned in Linear under the Epic cut from this ADR.
+The owner decided on 2026-12-09. The decisions are in [Owner decisions](#owner-decisions-2026-12-09). The options, evidence and steelmans below are kept as the record of why. A1 is implemented. **A2 is approved (decision 5) and in progress:** the executor and the method save and remove entry points landed with BT-5952, rename/rewrite and `removeFromSystem` with BT-5955; the other entry points follow in BT-5953, BT-5954, BT-5956 and BT-5957. Part B and the later phases are planned in Linear under the Epic cut from this ADR.
 
 ## Context
 
@@ -520,7 +520,7 @@ Both reserved decisions are resolved; see [Owner decisions](#owner-decisions-202
 
 **Epic:** BT-5926
 **Issues:** BT-5923 (A1a), BT-5927 (A1b), BT-5928 (post-commit interrupt notice), BT-5929 (A2 gate), BT-5930 (A2 executor, approved 2026-12-09; parent of BT-5952 to BT-5957), BT-5952 (A2.1: executor core, class-process submitter rule, method save and remove), BT-5953 (A2.2: file load and reload), BT-5954 (A2.3: protocol install and fan-out), BT-5955 (A2.4: rename/rewrite and `removeFromSystem`), BT-5956 (A2.5: `ClassBuilder` registration, keeping its 5 s deadline), BT-5957 (A2.6: delete the class lock, re-point the race tests, interleaving corpus), BT-5931 (explicit author/warnings), BT-5932 (derive session state), BT-5933 (Part B1), BT-5934 (Part B2), BT-5935 (MCP id correlation)
-**Status:** A1 done; A2 in progress (BT-5952 landed the executor; no lock mode is deleted yet, each goes with its last caller in BT-5953 to BT-5957)
+**Status:** A1 done; A2 in progress (BT-5952 landed the executor, BT-5955 moved rename/rewrite and `removeFromSystem`; no lock mode is deleted yet, each goes with its last caller in BT-5953 to BT-5957)
 
 ## Migration Path
 

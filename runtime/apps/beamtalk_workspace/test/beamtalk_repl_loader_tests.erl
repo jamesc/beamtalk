@@ -2104,8 +2104,12 @@ race_result(Pid) ->
 wait_done_or_waiting(Pid, Key, Deadline) when Deadline > 0 ->
     %% The edit waits in its install job (BT-5923), not in `Pid`, and the only
     %% process that can be queued for `Key` here is that job: the other edit
-    %% holds the lock.
-    Waiting = beamtalk_workspace_class_lock:queued(Key) =/= [],
+    %% holds the lock. Or, since the entry points run through the single-writer
+    %% edit executor (BT-5955), it waits in the executor's queue as `Pid`
+    %% itself, behind the edit that is parked.
+    Waiting =
+        beamtalk_workspace_class_lock:queued(Key) =/= [] orelse
+            lists:member(Pid, beamtalk_workspace_edit_executor:queued()),
     case Waiting orelse not is_process_alive(Pid) of
         true ->
             ok;

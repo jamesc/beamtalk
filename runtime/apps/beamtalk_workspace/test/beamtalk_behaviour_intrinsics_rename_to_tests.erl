@@ -729,9 +729,14 @@ setup_with_changelog_and_class_lock() ->
     Fixture = setup_with_changelog(),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    %% BT-5955: rename and `removeFromSystem` are edits of the single writer, so
+    %% the BT-5777/5798/5824/5829/5844 race tests run them through it.
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+    {ok, _} = beamtalk_workspace_edit_executor:start_link(),
     Fixture.
 
 teardown_with_changelog_and_class_lock(Fixture) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     stop_class('Bt5824Late'),
     teardown_with_changelog(Fixture).
