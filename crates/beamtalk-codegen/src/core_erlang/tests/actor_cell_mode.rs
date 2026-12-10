@@ -126,3 +126,24 @@ fn the_flag_off_ensure_output_is_unchanged() {
     let code = ensure_core(false);
     assert!(!code.contains("'note_unwound'"), "{code}");
 }
+
+/// BT-5980: a nil conditional whose arm assigns a local lowers in cell mode
+/// (no opt-out). The arm is a closure; a producer right-hand side in it
+/// (`s := xs inject: 0 into: [...]` writing the arm's own `m`) unpacks the
+/// locals its carrier packs, so `m` and `s` read the fold's results rather
+/// than the raw `{Value, Map}` tuple.
+#[test]
+fn a_nil_arm_that_assigns_a_local_lowers_in_cell_mode_and_unpacks_a_fold_producer() {
+    let src = "Actor subclass: Nm\n  state: n = 0\n  arm: c =>\n    c ifNotNil: [:_x |\n      m := 0\n      s := #(1, 2) inject: 0 into: [:acc :e | m := m + e. acc + e]\n      m + s]\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("nm")).expect("codegen");
+    assert!(
+        code.contains("{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}"),
+        "the method lowers in cell mode: {code}"
+    );
+    assert!(
+        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        "the arm unpacks the fold's local: {code}"
+    );
+}
