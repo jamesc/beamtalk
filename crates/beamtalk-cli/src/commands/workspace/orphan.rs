@@ -93,9 +93,7 @@ fn log_tail(path: &Path) -> String {
 #[cfg(windows)]
 fn launcher_command(cmd: &Command, startup_log: Option<&Path>) -> Option<Command> {
     // EXPERIMENT (not for merge): pre-#6204 behaviour, node is a direct child.
-    if std::env::var_os("BEAMTALK_NO_ORPHAN_EXPERIMENT").is_none() {
-        return None;
-    }
+    std::env::var_os("BEAMTALK_NO_ORPHAN_EXPERIMENT")?;
     let exe = std::env::current_exe().ok()?;
     let is_cli = exe
         .file_stem()
