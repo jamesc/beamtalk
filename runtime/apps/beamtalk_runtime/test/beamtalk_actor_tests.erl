@@ -3149,16 +3149,15 @@ bt5994_sealed_self_reply_stores_state_and_answers_value_test() ->
 bt5994_sealed_self_reply_error_carries_selector_breadcrumb_test() ->
     beamtalk_actor_state:install(#{x => 5}),
     try
-        Caught =
-            try
-                beamtalk_actor_send:sealed_self_reply(
-                    helper, {error, {error, boom, []}, #{x => 0}}
-                )
-            catch
-                error:#{error := #beamtalk_error{selector = Selector}} -> {selector, Selector};
-                Class:Reason -> {Class, Reason}
-            end,
-        ?assertMatch({selector, helper}, Caught)
+        ?assertBtError(
+            _,
+            _,
+            helper,
+            beamtalk_actor_send:sealed_self_reply(
+                helper, {error, {error, boom, []}, #{x => 0}}
+            )
+        ),
+        ?assertEqual(#{x => 5}, beamtalk_actor_state:take())
     after
         beamtalk_actor_state:uninstall(undefined)
     end.

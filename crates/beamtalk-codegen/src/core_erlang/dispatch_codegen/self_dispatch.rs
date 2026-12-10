@@ -158,6 +158,7 @@ impl CoreErlangGenerator {
     /// ```
     pub(in crate::core_erlang) fn cell_sealed_self_send_doc(
         &mut self,
+        receiver: Document<'static>,
         selector_name: &str,
         args: Vec<Document<'static>>,
     ) -> Document<'static> {
@@ -172,7 +173,7 @@ impl CoreErlangGenerator {
             self.fresh_var("CellSealedNlrSt"),
         ];
         let module = self.module_name.clone();
-        let self_arg = leaf::var("Self");
+        let self_arg = receiver;
         let direct = if self.sealed_method_selectors().contains(selector_name) {
             let mut call_args = args;
             call_args.push(self_arg);

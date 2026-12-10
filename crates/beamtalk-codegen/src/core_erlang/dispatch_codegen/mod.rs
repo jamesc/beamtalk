@@ -611,7 +611,7 @@ impl CoreErlangGenerator {
         {
             // BT-5994: a sealed actor's self-send in a method body (not a
             // closure, which may run away from home) is bound statically.
-            self.cell_sealed_self_send_doc(selector_atom.as_str(), seq.rest())
+            self.cell_sealed_self_send_doc(actual_receiver, selector_atom.as_str(), seq.rest())
         } else if self.actor_cell_mode && self.in_cell_mode_method() && receiver.is_self() {
             self.cell_self_send_doc(
                 actual_receiver,
