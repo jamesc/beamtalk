@@ -55,6 +55,8 @@ mod erl_spawn_lint;
 pub(crate) mod lifecycle;
 /// Node liveness queries: OS process checks, port-file nonce validation, health probes.
 mod node_state;
+/// Start the workspace node as a process that is not a descendant of the CLI.
+mod orphan;
 /// Workspace node startup sequence.
 mod process;
 /// Workspace shutdown orchestration: graceful TCP shutdown, force-kill, exit polling.
@@ -68,6 +70,7 @@ pub use lifecycle::{
     create_workspace, get_or_start_workspace, list_workspaces, prune_workspaces, workspace_status,
 };
 pub use node_state::is_node_running;
+pub use orphan::run_spawn_orphan;
 pub use shutdown::stop_workspace;
 pub use storage::{
     cleanup_stale_node_info, get_node_info, get_workspace_metadata, read_workspace_cookie,
