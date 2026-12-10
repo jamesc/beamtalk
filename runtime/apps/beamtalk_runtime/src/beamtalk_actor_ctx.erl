@@ -6,7 +6,9 @@
 %%% **DDD Context:** Actor System Context
 
 -moduledoc """
-Application-level trace context and causal trace IDs, split out of `beamtalk_actor` (BT-5047).
+Application-level trace context and causal trace IDs, split out of `beamtalk_actor` (BT-5047),
+and the per-call frame (BT-5983): the `From` and sync call chain of the call an
+actor is dispatching, in one process-dictionary entry (`?BT_CALL_CTX_KEY`).
 
 The set/get/clear API for the `'$beamtalk_trace_ctx'` process-dictionary
 entry and the causal-ID reader used by `beamtalk_trace_store`. Building the
@@ -19,7 +21,6 @@ calls it on the hot path. `clear_stale_otel_ctx/0` reads the OTel context via
 
 -include("beamtalk.hrl").
 -export([
-    call_from/0,
     call_stack/0,
     clear_call/0,
     clear_stale_otel_ctx/0,
@@ -49,17 +50,6 @@ calls it on the hot path. `clear_stale_otel_ctx/0` reads the OTel context via
 call_stack() ->
     case erlang:get(?BT_CALL_CTX_KEY) of
         {_From, CallStack} -> CallStack;
-        undefined -> undefined
-    end.
-
--doc """
-The reply token of the call being dispatched (`{deferred, From}` once taken),
-or `undefined` when no sync call is in flight.
-""".
--spec call_from() -> term().
-call_from() ->
-    case erlang:get(?BT_CALL_CTX_KEY) of
-        {From, _CallStack} -> From;
         undefined -> undefined
     end.
 

@@ -388,11 +388,12 @@ take_excused(Carried) ->
 %% throw outlives the callback it unwound in.
 -spec forget_excused(cell()) -> ok.
 forget_excused(undefined) ->
-    %% BT-5983: a note is only ever put while the test-build check is on, so
-    %% with it off (every release build) there is nothing to erase.
-    case persistent_term:get(?CHECK_COMMIT, false) of
-        true -> _ = erlang:erase(?EXCUSED);
-        false -> ok
+    %% BT-5983: read before erasing, so the common case (no note) erases
+    %% nothing. Not gated on the check switch: it can be toggled mid-callback,
+    %% and a note must never outlive its callback.
+    case erlang:get(?EXCUSED) of
+        undefined -> ok;
+        _ -> _ = erlang:erase(?EXCUSED)
     end,
     ok;
 forget_excused(_Enclosing) ->

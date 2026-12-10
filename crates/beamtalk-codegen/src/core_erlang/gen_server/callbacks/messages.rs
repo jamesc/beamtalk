@@ -469,7 +469,7 @@ impl CoreErlangGenerator {
                             bind(
                                 leaf::var("CallStack"),
                                 leaf::atom("undefined"),
-                                dispatch_case
+                                dispatch_case,
                             ),
                         ),
                     ],

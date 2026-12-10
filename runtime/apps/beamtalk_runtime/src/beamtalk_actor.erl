@@ -854,7 +854,7 @@ sync_send(ActorPid, Selector, Args, Timeout) ->
 -doc """
 Restore pdict entries after a dispatch completes.
 Called in the `after` block of handle_call/handle_cast to clean up
-both the stashed actor state and the call stack.
+both the stashed actor state and the call frame (`From` and call stack).
 """.
 -spec restore_dispatch_pdict(term()) -> ok.
 restore_dispatch_pdict(OldState) ->
