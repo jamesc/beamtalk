@@ -8,7 +8,6 @@
 
 use super::VtBodyExprKind;
 use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::Lowered;
 use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
@@ -689,7 +688,7 @@ impl CoreErlangGenerator {
                     {
                         let var_name = &id.name;
                         let core_var = self.resolve_local_core_var(var_name);
-                        let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
+                        let val_doc = self.lower_expression(value)?.into_unwrapped_value();
                         self.bind_var(var_name, &core_var);
                         body_parts.push(docvec![
                             "    let ",
@@ -827,7 +826,7 @@ impl CoreErlangGenerator {
                 } else {
                     // Non-last expressions: wrap in let to sequence side effects
                     let tmp_var = self.fresh_temp_var("seq");
-                    let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                    let expr_doc = self.lower_expression(expr)?.into_discarded();
                     body_parts.push(docvec![
                         "    let ",
                         leaf::var(tmp_var),

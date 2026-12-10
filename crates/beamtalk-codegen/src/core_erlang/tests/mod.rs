@@ -368,6 +368,15 @@ pub(crate) fn verifier_report(
     })
 }
 
+/// BT-5974: whether `report` is a typed statement-walker rejection: a
+/// construct the walker unpacks as a carrier lowered to a plain value
+/// (`Lowered::into_carrier`). A fault that restores a pre-fix shape there is
+/// caught at the site, before the `ThreadedIr` verifier would see the gap it
+/// leaves, so a fault-injection corpus counts it as a detection.
+pub(crate) fn typed_site_rejection(report: &str) -> bool {
+    report.contains("expected a state-threading carrier, got a plain value")
+}
+
 /// Builds a Module with a `Value subclass: Point` with x and y slots.
 pub(crate) fn make_value_subclass_point() -> Module {
     let class = ClassDefinition {

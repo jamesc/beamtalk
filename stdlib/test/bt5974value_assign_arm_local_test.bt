@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5974: a value-type method assigns a local from a conditional whose arm
+// writes a local of its own, and discards one. Fixture: fixtures/Bt5974LoopAssignArmLocal.bt.
+
+TestCase subclass: Bt5974ValueAssignArmLocalTest
+
+  test_value_method_assign_true =>
+    self assert: (Bt5974ValueAssignArmLocal new assignThenRead: true) equals: 1
+
+  test_value_method_assign_false =>
+    self assert: (Bt5974ValueAssignArmLocal new assignThenRead: false) equals: 0
+
+  test_value_method_discard =>
+    self assert: (Bt5974ValueAssignArmLocal new discardThenRead: true) equals: 0

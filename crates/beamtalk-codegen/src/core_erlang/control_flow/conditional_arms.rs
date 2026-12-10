@@ -733,7 +733,10 @@ impl CoreErlangGenerator {
         if is_last {
             let tuple_var = self.fresh_temp_var("Tuple");
             let result_var = self.fresh_temp_var("BranchResult");
-            let expr_doc = self.lower_expression(expr)?.into_doc();
+            let expr_doc = self
+                .lower_expression(expr)?
+                .into_carrier("conditional arm statement with mutations")?
+                .into_doc();
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(
                 docvec![
@@ -753,7 +756,10 @@ impl CoreErlangGenerator {
             *last_result = Some(ValueRef::Var(result_var));
         } else {
             let tuple_var = self.fresh_temp_var("Tuple");
-            let expr_doc = self.lower_expression(expr)?.into_doc();
+            let expr_doc = self
+                .lower_expression(expr)?
+                .into_carrier("conditional arm statement with mutations")?
+                .into_doc();
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(
                 docvec![

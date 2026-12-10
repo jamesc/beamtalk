@@ -390,10 +390,15 @@ fn unstored_nlr_closure_calls_report_with_the_fix_off() {
         let finding = with_fix_off(|| report(&src));
         let in_arm = name.contains("/ if_true_arm /");
         let ok = match (&finding, needs_fix) {
-            (Some(f), true) => f.contains("UnbracketedNlrClosure"),
+            (Some(f), true) => {
+                f.contains("UnbracketedNlrClosure")
+                    || crate::core_erlang::tests::typed_site_rejection(f)
+            }
             (None, false) => true,
             (Some(f), false) => {
-                in_arm && f.contains("UnbracketedNlrClosure { selector: \"ifTrue:\"")
+                in_arm
+                    && (f.contains("UnbracketedNlrClosure { selector: \"ifTrue:\"")
+                        || crate::core_erlang::tests::typed_site_rejection(f))
             }
             (None, true) => false,
         };

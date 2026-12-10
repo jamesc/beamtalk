@@ -611,6 +611,12 @@ fn fold_body_block_arg_corpus_reports_the_pre_fix_routing() {
     let total = rows.len();
     for (name, src) in rows {
         if let Some(report) = super::verifier_report(&src, Some(Fault::FoldRawTupleUnpack)) {
+            // BT-5974: the fold body's typed unpack rejects the plain value
+            // the pre-fix routing hands it, as the shape check does below.
+            if super::typed_site_rejection(&report) {
+                detected += 1;
+                continue;
+            }
             verifier_saw.push(format!("{name}: the verifier saw it ({report})\n{src}"));
             continue;
         }

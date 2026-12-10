@@ -50,6 +50,11 @@ impl ThreadedCarrier {
     pub(in crate::core_erlang) fn into_doc(self) -> Document<'static> {
         self.doc
     }
+
+    /// `element(1, <carrier>)`: the construct's value, its state dropped.
+    pub(in crate::core_erlang) fn into_value_doc(self) -> Document<'static> {
+        form::element(VALUE_SLOT, self.doc)
+    }
 }
 
 /// A carrier tuple bound to the variable `var`.
@@ -137,6 +142,27 @@ impl Lowered {
         match self {
             Self::Value(doc) => doc,
             Self::Carrier(carrier) => carrier.into_doc(),
+        }
+    }
+
+    /// The document of a statement whose result is thrown away. A carrier's
+    /// state is dropped too: the caller's own predicate has decided that
+    /// nothing the construct threads is read afterwards (a construct that
+    /// threads a local of the body is a producer and never reaches here).
+    pub(in crate::core_erlang) fn into_discarded(self) -> Document<'static> {
+        match self {
+            Self::Value(doc) => doc,
+            Self::Carrier(carrier) => carrier.into_doc(),
+        }
+    }
+
+    /// The value, unwrapping a carrier's value slot (BT-5974): a local bound
+    /// to a construct that threads only scratch state of its own arms (an
+    /// arm-local write) takes the construct's value, never the tuple.
+    pub(in crate::core_erlang) fn into_unwrapped_value(self) -> Document<'static> {
+        match self {
+            Self::Value(doc) => doc,
+            Self::Carrier(carrier) => carrier.into_value_doc(),
         }
     }
 
