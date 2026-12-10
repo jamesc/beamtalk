@@ -21,8 +21,7 @@ new_default_test() ->
     ?assertEqual(undefined, beamtalk_repl_state:get_listen_socket(State)),
     ?assertEqual(1234, beamtalk_repl_state:get_port(State)),
     ?assertEqual(#{}, beamtalk_repl_state:get_bindings(State)),
-    ?assertEqual(0, beamtalk_repl_state:get_eval_counter(State)),
-    ?assertEqual([], beamtalk_repl_state:get_loaded_modules(State)).
+    ?assertEqual(0, beamtalk_repl_state:get_eval_counter(State)).
 
 new_with_socket_test() ->
     %% Create a dummy socket (self() will work for testing)
@@ -119,45 +118,6 @@ eval_counter_many_increments_test() ->
     ),
     ?assertEqual(100, beamtalk_repl_state:get_eval_counter(State)).
 
-%%% Loaded modules tests
-
-loaded_modules_starts_empty_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
-    ?assertEqual([], beamtalk_repl_state:get_loaded_modules(State)).
-
-add_loaded_module_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
-    State2 = beamtalk_repl_state:add_loaded_module(counter, State),
-    ?assertEqual([counter], beamtalk_repl_state:get_loaded_modules(State2)).
-
-add_multiple_loaded_modules_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
-    State2 = beamtalk_repl_state:add_loaded_module(counter, State),
-    State3 = beamtalk_repl_state:add_loaded_module(point, State2),
-    State4 = beamtalk_repl_state:add_loaded_module(actor, State3),
-
-    Modules = beamtalk_repl_state:get_loaded_modules(State4),
-    ?assertEqual(3, length(Modules)),
-    ?assert(lists:member(counter, Modules)),
-    ?assert(lists:member(point, Modules)),
-    ?assert(lists:member(actor, Modules)).
-
-loaded_modules_immutability_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
-    _State2 = beamtalk_repl_state:add_loaded_module(counter, State),
-
-    %% Original state should be unchanged
-    ?assertEqual([], beamtalk_repl_state:get_loaded_modules(State)).
-
-loaded_modules_order_test() ->
-    %% Modules are added to the front of the list
-    State = beamtalk_repl_state:new(undefined, 0),
-    State2 = beamtalk_repl_state:add_loaded_module(mod1, State),
-    State3 = beamtalk_repl_state:add_loaded_module(mod2, State2),
-    State4 = beamtalk_repl_state:add_loaded_module(mod3, State3),
-
-    ?assertEqual([mod3, mod2, mod1], beamtalk_repl_state:get_loaded_modules(State4)).
-
 %%% Configuration tests
 
 listen_socket_test() ->
@@ -177,15 +137,12 @@ complex_state_test() ->
     State2 = beamtalk_repl_state:set_bindings(#{x => 1, y => 2}, State),
     State3 = beamtalk_repl_state:increment_eval_counter(State2),
     State4 = beamtalk_repl_state:increment_eval_counter(State3),
-    State5 = beamtalk_repl_state:add_loaded_module(counter, State4),
-    State6 = beamtalk_repl_state:add_loaded_module(point, State5),
 
     %% Verify all fields
-    ?assertEqual(self(), beamtalk_repl_state:get_listen_socket(State6)),
-    ?assertEqual(1234, beamtalk_repl_state:get_port(State6)),
-    ?assertEqual(#{x => 1, y => 2}, beamtalk_repl_state:get_bindings(State6)),
-    ?assertEqual(2, beamtalk_repl_state:get_eval_counter(State6)),
-    ?assertEqual([point, counter], beamtalk_repl_state:get_loaded_modules(State6)).
+    ?assertEqual(self(), beamtalk_repl_state:get_listen_socket(State4)),
+    ?assertEqual(1234, beamtalk_repl_state:get_port(State4)),
+    ?assertEqual(#{x => 1, y => 2}, beamtalk_repl_state:get_bindings(State4)),
+    ?assertEqual(2, beamtalk_repl_state:get_eval_counter(State4)).
 
 %%% Pending session-local mutations (ADR 0081 Phase 2)
 

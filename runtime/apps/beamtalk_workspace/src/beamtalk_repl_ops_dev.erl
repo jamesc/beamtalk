@@ -85,8 +85,8 @@ handle_term(<<"inherited-methods">>, Params, _Msg, _SessionPid) ->
     ClassBin = maps:get(<<"class">>, Params, <<>>),
     Methods = list_inherited_methods_for_ws(ClassBin),
     {inherited_methods, Methods};
-handle_term(<<"list-classes">>, Params, _Msg, SessionPid) ->
-    handle_list_classes(Params, SessionPid);
+handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
+    handle_list_classes(Params);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
     beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_test(Params) end);
@@ -421,13 +421,14 @@ handle_show_codegen(Params, SessionPid) ->
             end
     end.
 
--spec handle_list_classes(map(), pid()) -> beamtalk_repl_ops:op_result().
-handle_list_classes(Params, SessionPid) ->
+-spec handle_list_classes(map()) -> beamtalk_repl_ops:op_result().
+handle_list_classes(Params) ->
     %% List all available classes with one-line descriptions.
     %% Also returns `source_file` and `actor_count` so editors
     %% (VS Code, LSP) can drive class navigation without the deprecated
     %% `modules` op. `source_file` is resolved from workspace metadata;
-    %% `actor_count` is session-scoped and is 0 when no session is provided.
+    %% `actor_count` is a registry lookup for modules in workspace metadata's
+    %% loaded set (ADR 0157), so it does not depend on a session.
     RawFilter = maps:get(<<"filter">>, Params, undefined),
     %% Validate filter upfront: resolve superclass name to atom if needed
     Filter = validate_list_classes_filter(RawFilter),
@@ -477,7 +478,7 @@ handle_list_classes(Params, SessionPid) ->
                     %% Falls back to an empty tracker when SessionPid is undefined
                     %% or the session is gone, so list-classes still answers in
                     %% editor / non-session contexts (actor_count = 0).
-                    Tracker = list_classes_session_tracker(SessionPid),
+                    Loaded = beamtalk_repl_modules:loaded(),
                     ClassInfos = lists:filtermap(
                         fun(Pid) ->
                             try
@@ -503,7 +504,7 @@ handle_list_classes(Params, SessionPid) ->
                                     true ->
                                         SourceFile = list_classes_source_file(ModName),
                                         ActorCount = beamtalk_repl_modules:get_actor_count(
-                                            ModName, Tracker
+                                            ModName, Loaded
                                         ),
                                         {true, #{
                                             <<"name">> => atom_to_binary(Name, utf8),
@@ -1267,26 +1268,6 @@ list_classes_source_file(ModName) ->
         "unknown" -> null;
         Path -> list_to_binary(Path)
     end.
-
--doc """
-Fetch a session module-tracker for list-classes if a session is
-available, falling back to an empty tracker otherwise.
-
-Editor / non-session callers don't have a SessionPid; in that case we
-return an empty tracker so `get_actor_count/2` reports 0 without crashing.
-""".
--spec list_classes_session_tracker(pid() | undefined) ->
-    beamtalk_repl_modules:module_tracker().
-list_classes_session_tracker(SessionPid) when is_pid(SessionPid) ->
-    try beamtalk_repl_shell:get_module_tracker(SessionPid) of
-        {ok, Tracker} -> Tracker
-    catch
-        exit:{noproc, _} -> #{};
-        exit:{timeout, _} -> #{};
-        _:_ -> #{}
-    end;
-list_classes_session_tracker(_) ->
-    #{}.
 
 -doc """
 Validate and normalize the list-classes filter parameter.

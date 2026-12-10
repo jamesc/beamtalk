@@ -230,7 +230,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
             false ->
                 classify_files_by_change(AllBtFiles, PrevBtMtimes)
         end,
-    DeletedBtCount = handle_deleted_files(DeletedBt, SessionPid),
+    DeletedBtCount = handle_deleted_files(DeletedBt),
     lists:foreach(
         fun(P) ->
             ?LOG_INFO(
@@ -815,10 +815,10 @@ Handle files that were previously loaded but have been deleted.
 Unregisters their classes from the class registry and unloads their BEAM modules.
 Returns the count of deleted files processed.
 """.
--spec handle_deleted_files([string()], pid() | undefined) -> non_neg_integer().
-handle_deleted_files([], _SessionPid) ->
+-spec handle_deleted_files([string()]) -> non_neg_integer().
+handle_deleted_files([]) ->
     0;
-handle_deleted_files(DeletedFiles, SessionPid) ->
+handle_deleted_files(DeletedFiles) ->
     %% Build the module-to-class map once for all deleted files.
     ModToClass = module_to_class_name_map(),
     LoadedModules =
@@ -834,7 +834,7 @@ handle_deleted_files(DeletedFiles, SessionPid) ->
                 #{domain => [beamtalk, runtime]}
             ),
             %% Find modules loaded from this path and unregister them.
-            unload_modules_for_path(Path, SessionPid, ModToClass, LoadedModules),
+            unload_modules_for_path(Path, ModToClass, LoadedModules),
             beamtalk_workspace_meta:remove_file_mtime(Path)
         end,
         DeletedFiles
@@ -842,10 +842,10 @@ handle_deleted_files(DeletedFiles, SessionPid) ->
     length(DeletedFiles).
 
 -doc "Find and unload all modules that were loaded from a given source path.".
--spec unload_modules_for_path(string(), pid() | undefined, #{atom() => binary()}, [
+-spec unload_modules_for_path(string(), #{atom() => binary()}, [
     {atom(), string() | undefined}
 ]) -> ok.
-unload_modules_for_path(Path, SessionPid, ModToClass, LoadedModules) ->
+unload_modules_for_path(Path, ModToClass, LoadedModules) ->
     lists:foreach(
         fun({ModuleName, SourcePath}) ->
             case SourcePath =:= Path of
@@ -887,11 +887,7 @@ unload_modules_for_path(Path, SessionPid, ModToClass, LoadedModules) ->
                         end,
                     case Removed of
                         true ->
-                            beamtalk_workspace_meta:unregister_module(ModuleName),
-                            case SessionPid of
-                                undefined -> ok;
-                                _ -> beamtalk_repl_shell:remove_from_tracker(SessionPid, ModuleName)
-                            end;
+                            beamtalk_workspace_meta:unregister_module(ModuleName);
                         false ->
                             ok
                     end;
