@@ -224,12 +224,23 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% agree, and a concurrent save runs wholly before or after this.
             %% (`with_available`: `remove_method/3` reaches here holding its
             %% class's lock.)
-            InstallResult = beamtalk_workspace_install_job:with_available(
-                beamtalk_repl_loader_support:class_lock_keys(ClassNames),
-                fun() ->
-                    install_reload_result({with_source, Source, CompiledResult}, Path)
-                end
-            ),
+            %% BT-5953: the install is one edit of the single writer (ADR 0157
+            %% A2); inside it the class locks remain the exclusion against
+            %% entry points not yet migrated.
+            InstallKeys = beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+            InstallRun = fun(_Ctx) ->
+                beamtalk_workspace_install_job:with_available(
+                    InstallKeys,
+                    fun() ->
+                        install_reload_result({with_source, Source, CompiledResult}, Path)
+                    end
+                )
+            end,
+            InstallResult =
+                case beamtalk_workspace_edit_executor:run(#{keys => InstallKeys}, InstallRun) of
+                    {ok, Installed} -> Installed;
+                    {error, Refusal} -> {error, Refusal}
+                end,
             %% BT-5743: a protocol reload may have run since the compile read
             %% `Snapshot` (`Workspace load:` of a new user).
             beamtalk_repl_loader_protocol:recheck_users(
