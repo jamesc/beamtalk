@@ -843,7 +843,9 @@ carried such a write through the `State` map; there is no such map in cell mode.
 A block that writes only a field is a plain closure on the cell, so these ops
 answer as they do in non-actor code (owner decision, 2026-12-10):
 `takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
-answers a `Dictionary`. The threaded fold evaluated every element and
+answers a `Dictionary`. A block that writes an outer local still runs the
+stateful fold, which evaluates every element and answers the list pair from
+`partition:`, as in non-actor code; making the fold match is a follow-up. The threaded fold evaluated every element and
 `partition:` answered a list pair; `MutationMatrixTest` pins the new behaviour.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's

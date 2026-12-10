@@ -127,6 +127,44 @@ Actor subclass: ActorThreadingCorpus
       ]
     n
 
+  // BT-5980: a list-op statement nested in a loop body and in a nil arm hands its
+  // write to the enclosing construct.
+  takeWhileInDoBody =>
+    n := 0
+    #(1, 2)
+      do: [:x |
+        #(1, 2, 3)
+          takeWhile: [:i |
+            n := n + 1
+            true
+          ]
+      ]
+    n
+
+  partitionInNilArm: c =>
+    n := 0
+    c
+      ifNotNil: [:_x |
+        #(1, 2, 3)
+          partition: [:i |
+            n := n + 1
+            i > 1
+          ]
+      ]
+    n
+
+  sortInNilArm: c =>
+    n := 0
+    c
+      ifNotNil: [:_x |
+        #(3, 1, 2)
+          sort: [:a :b |
+            n := n + 1
+            a <= b
+          ]
+      ]
+    n > 0
+
   takeWhileNonLastReadWrite =>
     n := 0
     @expect discarded_update
