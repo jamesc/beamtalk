@@ -77,13 +77,12 @@ impl CoreErlangGenerator {
             lambda_var,
             item_var,
         } = self.begin_list_fold(
-            receiver,
+            (receiver, recv_value),
             body,
             ListOpKind::Do,
             Construct::Do.selector(),
             None,
             true,
-            recv_value,
         )?;
 
         if plan.use_tuple_acc {

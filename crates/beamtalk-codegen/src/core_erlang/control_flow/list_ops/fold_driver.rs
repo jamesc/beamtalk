@@ -613,13 +613,12 @@ impl CoreErlangGenerator {
     /// `guard_discard` takes the discarded-fold mark for `body` (`do:`).
     pub(super) fn begin_list_fold(
         &mut self,
-        receiver: &Expression,
+        (receiver, recv_value): (&Expression, Option<Document<'static>>),
         body: &Block,
         kind: ListOpKind,
         label: &str,
         handler: Option<&Block>,
         guard_discard: bool,
-        recv_value: Option<Document<'static>>,
     ) -> Result<FoldHead> {
         let (plan, discard) =
             self.begin_fold_plan(body, kind, handler, fold_threads_self(label), guard_discard)?;
