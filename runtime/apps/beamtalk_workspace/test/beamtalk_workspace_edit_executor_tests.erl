@@ -40,6 +40,7 @@ executor_test_() ->
         fun a_class_process_defaults_to_a_deadline/1,
         fun an_interrupt_cancels_a_queued_edit/1,
         fun a_restarted_executor_waits_for_a_surviving_job/1,
+        fun while_the_executor_restarts_an_edit_is_refused/1,
         fun with_no_executor_the_edit_runs_as_before/1
     ]}.
 
@@ -376,13 +377,30 @@ a_restarted_executor_waits_for_a_surviving_job(#{exec := Exec}) ->
         ?assertEqual([{finished, survivor}, {started, next}], collect_events())
     end.
 
+%% With the job supervisor up but the executor gone (it crashed, its supervisor
+%% has not restarted it), nothing runs unqueued: the edit is refused, and nothing
+%% ran.
+while_the_executor_restarts_an_edit_is_refused(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+        Test = self(),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = load_error}},
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) ->
+                Test ! ran,
+                ran
+            end)
+        ),
+        receive
+            ran -> error(ran_unqueued)
+        after 0 -> ok
+        end
+    end.
+
 with_no_executor_the_edit_runs_as_before(_) ->
     fun() ->
         beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
         Self = self(),
-        {ok, RanIn} = beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> self() end),
-        %% With the job supervisor up, the job wrapper runs it.
-        ?assertNotEqual(Self, RanIn),
         beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
         %% With nothing running at all, the caller runs it.
         ?assertEqual(

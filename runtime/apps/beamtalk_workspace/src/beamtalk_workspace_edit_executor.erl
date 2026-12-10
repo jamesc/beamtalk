@@ -43,18 +43,19 @@ own job holds. A class process (a process-bound selector body, BT-5942) cannot
 wait for a job that calls back into it, so it takes the executor's slot for the
 edit and runs the body itself, in its own process; the slot is released when the
 body returns, raises, or the process dies. It waits at most
-`class_process_edit_deadline_ms` (30 s) unless it sets `wait`, because the
+`class_process_edit_deadline_ms` (4500 ms) unless it sets `wait`, because the
 running edit may be calling it. An edit of its own class is refused at
 once with a structured `load_error` that raises. With no executor running (a unit
 test, or a node without the workspace supervisor) the edit runs through
 `beamtalk_workspace_install_job:run/1`, which runs it in the caller or in a job.
 
-**Restart gap.** Between the executor crashing and its supervisor restarting
-it, `run/2` finds no executor and runs the edit unqueued (`install_job:run/1`),
-so edits submitted in that gap are not kept apart, and a class process that held
-the slot when the executor died is not waited for by the new one (its edit is
-not a job). The window is the supervisor's restart time; the class locks that
-used to cover it are gone.
+**Restart gap.** While the executor is not registered but the job supervisor
+runs (the executor crashed and is being restarted), `run/2` waits up to two
+seconds for it and then refuses with the structured `load_error` ("nothing
+changed, try again"), so no edit runs unqueued. A class process that held the
+slot when the executor died is not waited for by the new one (its edit is not a
+job); the slot dies with the process, and until it finishes a new edit can
+overlap it.
 
 **Warnings.** The ChangeLog warnings an edit queues stay on the caller's
 process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
@@ -132,9 +133,11 @@ run(Edit, Fun) ->
         true ->
             {ok, Fun(Ctx)};
         false ->
-            case whereis(?MODULE) of
+            case executor() of
                 undefined ->
                     {ok, beamtalk_workspace_install_job:run(fun() -> Fun(Ctx) end)};
+                restarting ->
+                    {error, stopped_error(Ctx)};
                 Executor ->
                     case beamtalk_workspace_install_job:is_class_process() of
                         true -> run_in_slot(Executor, class_process_ctx(Edit, Ctx), Fun);
@@ -211,20 +214,47 @@ await(Job, Mon, Executor) ->
         {refused, Error} -> {error, Error}
     end.
 
+%% The executor, `undefined` when this node runs no workspace (no job supervisor
+%% either: a unit test), or `restarting` when the job supervisor runs but the
+%% executor is not registered for a bounded wait: it crashed and is being
+%% restarted, and an edit run unqueued meanwhile could overlap another.
+-spec executor() -> pid() | undefined | restarting.
+executor() ->
+    executor(20).
+
+-spec executor(non_neg_integer()) -> pid() | undefined | restarting.
+executor(Tries) ->
+    case whereis(?MODULE) of
+        Pid when is_pid(Pid) ->
+            Pid;
+        undefined ->
+            case whereis(beamtalk_workspace_install_job_sup) of
+                undefined ->
+                    undefined;
+                _ when Tries =:= 0 ->
+                    restarting;
+                _ ->
+                    %% sleep: waiting for the supervisor to register the restarted executor.
+                    timer:sleep(100),
+                    executor(Tries - 1)
+            end
+    end.
+
 %% A class process that set no `wait` gets a deadline (ADR 0157, "Re-entrant
 %% edits", case 2): the running edit may be calling this very process (a hot
 %% reload or `register_class/0` asks its class), and a process that waits for the
 %% slot cannot answer. Past the deadline the edit is refused with the structured
 %% busy error instead of both waiting for good. `class_process_edit_deadline_ms`
-%% of `beamtalk_workspace` sets it (30 s by default, the compiler server's call
-%% budget).
+%% of `beamtalk_workspace` sets it (4500 ms by default, below the 5 s class-process
+%% calls of the running edit and of the caller of a process-bound selector, so
+%% this process is the side that is refused, before either gives up).
 -spec class_process_ctx(edit(), edit_ctx()) -> edit_ctx().
 class_process_ctx(Edit, Ctx) ->
     case maps:is_key(wait, Edit) of
         true ->
             Ctx;
         false ->
-            Ms = application:get_env(beamtalk_workspace, class_process_edit_deadline_ms, 30000),
+            Ms = application:get_env(beamtalk_workspace, class_process_edit_deadline_ms, 4500),
             Ctx#{wait := {deadline, Ms}}
     end.
 
