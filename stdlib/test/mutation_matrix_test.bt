@@ -245,18 +245,20 @@ TestCase subclass: MutationMatrixTest
   // ── List (medium risk) ────────────────────────────────────────────────
 
   // P3-5: takeWhile: with field mutation in predicate block (BT-1487)
-  // With foldl-based approach, ALL elements are processed (counter = 4),
-  // but only elements before first predicate failure are included.
+  // Owner decision (2026-12-10, BT-5980): an actor's takeWhile: behaves as it
+  // does in non-actor code, so it stops evaluating at the first false (3
+  // evaluations of #(1, 2, 30, 4), not 4). It used to fold over every element.
   testTakeWhileMutation =>
     count := self.a takeWhileMutation: #(1, 2, 30, 4)
-    self assert: count equals: 4
+    self assert: count equals: 3
     self assert: self.a getLog equals: #(1, 2)
 
   // P3-6: dropWhile: with field mutation in predicate block (BT-1487)
-  // With foldl-based approach, ALL elements are processed (counter = 4).
+  // Owner decision (2026-12-10, BT-5980): as for takeWhile:, evaluation stops at
+  // the first false (3 evaluations, not 4), as in non-actor code.
   testDropWhileMutation =>
     count := self.a dropWhileMutation: #(1, 2, 30, 4)
-    self assert: count equals: 4
+    self assert: count equals: 3
     self assert: self.a getLog equals: #(30, 4)
 
   // P3-7: groupBy: with field mutation in key block (BT-1487)
@@ -265,10 +267,15 @@ TestCase subclass: MutationMatrixTest
     self assert: count equals: 4
 
   // P3-8: partition: with field mutation in predicate block (BT-1487)
+  // Owner decision (2026-12-10, BT-5980): an actor's partition: answers what it
+  // answers in non-actor code, a Dictionary, not the list pair the fold built.
   testPartitionMutation =>
     count := self.a partitionMutation: #(1, -2, 3)
     self assert: count equals: 3
-    self assert: self.a getLog equals: #(#(1, 3), #(-2))
+    log := self.a getLog
+    self assert: log size equals: 2
+    // values in key order: "matching", then "nonMatching"
+    self assert: log values equals: #(#(1, 3), #(-2))
 
   // P3-9: sort: with field mutation in comparator block (BT-1487)
   testSortMutation =>

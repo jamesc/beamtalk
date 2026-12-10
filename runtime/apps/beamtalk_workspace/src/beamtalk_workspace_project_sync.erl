@@ -246,7 +246,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
                     ok;
                 {file, _} ->
                     code:purge(ModName),
-                    code:delete(ModName),
+                    beamtalk_class_derived_cache:delete_module_code(ModName),
                     code:purge(ModName)
             end,
             %% Erase the compile-time mtime persistent_term entry along
