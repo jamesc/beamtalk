@@ -20,13 +20,77 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 use crate::cli_common;
 
+/// Strips ANSI escape sequences (CSI and OSC) and carriage returns from a
+/// stream, one chunk at a time: a sequence split across two reads is still
+/// removed, so the text already produced never changes (offsets into it stay
+/// valid).
+#[derive(Default)]
+struct Stripper {
+    state: StripState,
+    /// Bytes of a UTF-8 character cut by the end of a chunk.
+    partial: Vec<u8>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum StripState {
+    #[default]
+    Text,
+    Escape,
+    Csi,
+    Osc,
+    OscEscape,
+}
+
+impl Stripper {
+    fn feed(&mut self, chunk: &[u8]) -> String {
+        self.partial.extend_from_slice(chunk);
+        let bytes = std::mem::take(&mut self.partial);
+        let (text, rest) = match std::str::from_utf8(&bytes) {
+            Ok(t) => (t, &bytes[bytes.len()..]),
+            Err(e) if e.error_len().is_none() => {
+                let (ok, rest) = bytes.split_at(e.valid_up_to());
+                (std::str::from_utf8(ok).unwrap_or(""), rest)
+            }
+            Err(_) => return String::from_utf8_lossy(&bytes).into_owned(),
+        };
+        let mut out = String::new();
+        for c in text.chars() {
+            self.state = match (self.state, c) {
+                (StripState::Text, '\x1b') => StripState::Escape,
+                (StripState::Text, c) => {
+                    if c != '\r' {
+                        out.push(c);
+                    }
+                    StripState::Text
+                }
+                (StripState::Escape, '[') => StripState::Csi,
+                (StripState::Escape, ']') => StripState::Osc,
+                (StripState::Escape, _) => StripState::Text,
+                (StripState::Csi, c) if ('\x40'..='\x7e').contains(&c) => StripState::Text,
+                (StripState::Csi, _) => StripState::Csi,
+                (StripState::Osc, '\x07') => StripState::Text,
+                (StripState::Osc, '\x1b') => StripState::OscEscape,
+                (StripState::Osc, _) => StripState::Osc,
+                (StripState::OscEscape, _) => StripState::Text,
+            };
+        }
+        self.partial = rest.to_vec();
+        out
+    }
+}
+
 /// A `beamtalk repl` running on a pseudo console.
 struct ConsoleRepl {
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// What the console showed, without terminal escapes.
     output: Arc<Mutex<String>>,
+    /// Everything the console wrote, escapes included, for a failure report.
+    raw: Arc<Mutex<Vec<u8>>>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
-    // Held so the console lives as long as the REPL does.
-    _master: Box<dyn portable_pty::MasterPty + Send>,
+    // Held for the console's life, and never dropped: closing a Windows
+    // pseudo console waits for its output to drain and can block a test that
+    // has already failed.
+    _master: std::mem::ManuallyDrop<Box<dyn portable_pty::MasterPty + Send>>,
 }
 
 impl ConsoleRepl {
@@ -52,25 +116,37 @@ impl ConsoleRepl {
             .expect("spawn beamtalk repl on a console");
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().expect("console reader");
-        let writer = pair.master.take_writer().expect("console writer");
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
+            pair.master.take_writer().expect("console writer"),
+        ));
         let output = Arc::new(Mutex::new(String::new()));
-        let sink = Arc::clone(&output);
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let (sink, raw_sink, answer) = (Arc::clone(&output), Arc::clone(&raw), Arc::clone(&writer));
         std::thread::spawn(move || {
+            let mut stripper = Stripper::default();
             let mut buf = [0u8; 4096];
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     return;
                 }
-                sink.lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&buf[..n]));
+                let chunk = &buf[..n];
+                // A Windows pseudo console asks where the cursor is (`ESC [ 6 n`)
+                // when it starts, and shows nothing until the host answers.
+                if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                    let mut w = answer.lock().unwrap();
+                    let _ = w.write_all(b"\x1b[1;1R").and_then(|()| w.flush());
+                }
+                raw_sink.lock().unwrap().extend_from_slice(chunk);
+                let text = stripper.feed(chunk);
+                sink.lock().unwrap().push_str(&text);
             }
         });
         let mut repl = Self {
             writer,
             output,
+            raw,
             child,
-            _master: pair.master,
+            _master: std::mem::ManuallyDrop::new(pair.master),
         };
         repl.wait_for(0, "Connected to REPL backend", Duration::from_mins(3));
         repl.wait_for(0, "> ", Duration::from_mins(1));
@@ -79,13 +155,14 @@ impl ConsoleRepl {
 
     /// Everything shown so far, without terminal escapes.
     fn shown(&self) -> String {
-        strip_escapes(&self.output.lock().unwrap())
+        self.output.lock().unwrap().clone()
     }
 
     /// Type `text` as keystrokes.
     fn type_keys(&mut self, text: &str) {
-        self.writer.write_all(text.as_bytes()).expect("type");
-        self.writer.flush().expect("flush keystrokes");
+        let mut w = self.writer.lock().unwrap();
+        w.write_all(text.as_bytes()).expect("type");
+        w.flush().expect("flush keystrokes");
     }
 
     /// Wait until `needle` is shown after byte `from` of [`Self::shown`];
@@ -97,10 +174,12 @@ impl ConsoleRepl {
             if let Some(at) = shown.get(from..).and_then(|t| t.find(needle)) {
                 return from + at + needle.len();
             }
-            assert!(
-                Instant::now() < deadline,
-                "`{needle}` was not shown within {within:?}; the console showed:\n{shown}"
-            );
+            if Instant::now() >= deadline {
+                let raw = String::from_utf8_lossy(&self.raw.lock().unwrap()).into_owned();
+                panic!(
+                    "`{needle}` was not shown within {within:?}; the console showed:\n{shown}\n--- raw ---\n{raw:?}"
+                );
+            }
             if let Ok(Some(status)) = self.child.try_wait() {
                 panic!("the REPL exited ({status:?}) before it showed `{needle}`:\n{shown}");
             }
@@ -121,36 +200,6 @@ impl Drop for ConsoleRepl {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
-}
-
-/// `text` without ANSI escape sequences (CSI and OSC) and carriage returns.
-fn strip_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' => match chars.next() {
-                Some('[') => {
-                    for n in chars.by_ref() {
-                        if ('\x40'..='\x7e').contains(&n) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    while let Some(n) = chars.next() {
-                        if n == '\x07' || (n == '\x1b' && chars.next() == Some('\\')) {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\r' => {}
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// BT-5968: `:remove-class` asks, and `y` removes the class without the
