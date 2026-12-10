@@ -870,7 +870,7 @@ impl CoreErlangGenerator {
             // promises). No further wrapping needed, unless the condition
             // carries `Self` (BT-4002): then the pair gains the `Self` the
             // statements before the tail left current.
-            let pair = self.generate_carrier_expression(tail)?.into_doc();
+            let pair = self.lower_expression(tail)?.into_doc();
             if !carry_self {
                 stmts.push(ThreadedStmt::Statement(pair, span));
                 return Ok(());
