@@ -601,6 +601,9 @@ fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
 #[test]
 fn fold_body_block_arg_corpus_reports_the_pre_fix_routing() {
     use crate::core_erlang::fault;
+    // BT-5980: the fault injects the threaded fold's routing, so the rows are
+    // lowered threaded; a nil arm that assigns a local is cell mode now.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut verifier_saw = Vec::new();
     let mut detected = 0usize;
     let rows: Vec<_> = block_arg_sources("")
