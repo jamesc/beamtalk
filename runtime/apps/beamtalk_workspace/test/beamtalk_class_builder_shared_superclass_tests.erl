@@ -108,7 +108,7 @@ concurrent_siblings_all_register_test_() ->
 registration_refused_while_superclass_held_exclusively() ->
     ok = application:set_env(beamtalk_workspace, registration_deadline_ms, 50),
     Self = self(),
-    Holder = spawn(fun() ->
+    _ = spawn(fun() ->
         beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun(_) ->
             Self ! {holding, self()},
             receive
@@ -116,10 +116,12 @@ registration_refused_while_superclass_held_exclusively() ->
             end
         end)
     end),
-    receive
-        {holding, Holder} -> ok
-    after 5000 -> error(holder_timeout)
-    end,
+    %% The edit runs in a job: that is the pid to release.
+    Holder =
+        receive
+            {holding, Job} -> Job
+        after 5000 -> error(holder_timeout)
+        end,
     ?assertMatch({error, #beamtalk_error{kind = load_error}}, child('BT5858ChildA')),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5858ChildA')),
     Holder ! release.
@@ -138,12 +140,12 @@ superclass_edit_waits_for_registration() ->
     %% ordering below is exercised and the test cannot pass vacuously.
     ok = wait_executor_queued(Editor, 200),
     receive
-        {edited, Editor} -> error(edited_during_registration)
+        {edited, _} -> error(edited_during_registration)
     after 0 -> ok
     end,
     Registering ! release,
     receive
-        {edited, Editor} -> ok
+        {edited, _} -> ok
     after 5000 -> error(edit_never_ran)
     end.
 
