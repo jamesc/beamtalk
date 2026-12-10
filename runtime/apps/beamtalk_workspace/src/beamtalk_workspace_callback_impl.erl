@@ -142,7 +142,11 @@ with_class_edit_lock(ClassName, Fun) ->
     %% A class process runs it itself and an edit of its own class is refused at
     %% once (BT-5942); both are the executor's class-process rule.
     Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> locked(ClassName, Fun) end) of
+    case
+        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) ->
+            locked(ClassName, Fun)
+        end)
+    of
         {ok, Result} -> Result;
         {error, Busy} -> beamtalk_error:raise(Busy)
     end.
