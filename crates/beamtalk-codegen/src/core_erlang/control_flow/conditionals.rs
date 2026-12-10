@@ -1788,6 +1788,7 @@ mod tests {
 
     #[test]
     fn test_self_field_at_put_in_conditional_branch() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // SelfFieldAtPut inside conditional branch must not fall through to wildcard
         let src = "Actor subclass: A\n  state: x = 0\n\n  m: flag =>\n    flag ifTrue: [self fieldAt: #x put: 42]\n    self.x\n";
         let code = codegen(src);
@@ -1799,6 +1800,7 @@ mod tests {
 
     #[test]
     fn test_self_field_at_put_in_method_body() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // self fieldAt: name put: value in method body (non-conditional context)
         let src = "Actor subclass: A\n  state: x = 0\n\n  m =>\n    self fieldAt: #x put: 42\n    self.x\n";
         let code = codegen(src);

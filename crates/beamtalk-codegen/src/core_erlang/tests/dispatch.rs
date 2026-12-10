@@ -2474,6 +2474,7 @@ struct FieldCase {
 #[test]
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
 fn test_field_operation_codegen_table() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     use Expect::{Dispatches, Has, Lacks, NoSyncSend};
     let cases = [
         // fieldNames on a non-self receiver must go through
@@ -5024,5 +5025,36 @@ fn test_primitive_dispatch_3_targets_prefixed_module_for_plain_class() {
         "dispatch/3 must delegate to 'beamtalk_http_router'.",
         &code,
         &["call 'beamtalk_http_router':'dispatch'(Selector, Args, Self)"],
+    );
+}
+
+/// ADR 0156 Phase 2b (BT-5979): `self` slot reflection in a cell-mode method
+/// reads and writes the cell, not the `State` variable, and keeps no threaded
+/// opt-out.
+#[test]
+fn test_self_slot_reflection_lowers_in_cell_mode() {
+    let code = codegen(concat!(
+        "Actor subclass: Srv\n",
+        "  state: x = 0\n\n",
+        "  go: name =>\n",
+        "    self fieldAt: name put: 42.\n",
+        "    self clearField: name.\n",
+        "    (self hasField: name) ifTrue: [^self fieldAt: name].\n",
+        "    7\n",
+    ));
+    assert_has(
+        "slot reflection goes through the cell helpers",
+        &code,
+        &[
+            "call 'beamtalk_actor_state':'put'(Self,",
+            "call 'beamtalk_actor_state':'clear'(Self,",
+            "call 'beamtalk_actor_state':'has'(Self,",
+            "call 'beamtalk_reflection':'read_field'(",
+        ],
+    );
+    assert_lacks(
+        "no threaded State read for slot reflection",
+        &code,
+        &["'beamtalk_primitive':'send'(State"],
     );
 }

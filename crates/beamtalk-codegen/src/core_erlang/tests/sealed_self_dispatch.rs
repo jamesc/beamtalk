@@ -17,6 +17,7 @@ use super::{assert_compiles_through_erlc, assert_has, assert_lacks, codegen};
 /// direct `__sealed_` call, and the call is not routed through `safe_dispatch`.
 #[test]
 fn sealed_own_keyword_method_calls_standalone_fn_with_args_before_self() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(concat!(
         "sealed Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -48,6 +49,7 @@ fn sealed_own_keyword_method_calls_standalone_fn_with_args_before_self() {
 /// skips `safe_dispatch` and calls `dispatch/4` on the compiling module.
 #[test]
 fn sealed_inherited_selector_calls_dispatch_directly() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(concat!(
         "sealed Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -76,6 +78,7 @@ fn sealed_inherited_selector_calls_dispatch_directly() {
 /// reached (BT-3666). Guards the sealed fast path from leaking into open classes.
 #[test]
 fn open_actor_self_send_keeps_safe_dispatch_and_class_lookup() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
