@@ -148,6 +148,7 @@ impl CoreErlangGenerator {
     /// re-raised unchanged.
     ///
     /// ```text
+    /// let A1 = <arg1> in …            %% arguments first, outside the try
     /// let St = call 'beamtalk_actor_state':'take'() in
     /// case try call 'm':'__sealed_sel'(Args…, Self, St)       %% or 'dispatch'('sel', [Args], Self, St)
     ///      of <Reply> -> {'ok', call 'beamtalk_actor_send':'sealed_self_reply'('sel', Reply)}
@@ -172,6 +173,14 @@ impl CoreErlangGenerator {
             self.fresh_var("CellSealedNlrVal"),
             self.fresh_var("CellSealedNlrSt"),
         ];
+        let arg_binds: Vec<(String, Document<'static>)> = args
+            .into_iter()
+            .map(|doc| (self.fresh_var("CellSealedArg"), doc))
+            .collect();
+        let args: Vec<Document<'static>> = arg_binds
+            .iter()
+            .map(|(var, _)| leaf::var(var.clone()))
+            .collect();
         let module = self.module_name.clone();
         let self_arg = receiver;
         let direct = if self.sealed_method_selectors().contains(selector_name) {
@@ -254,12 +263,18 @@ impl CoreErlangGenerator {
             handler,
             layout,
         );
-        let call = form::let_in(
+        let mut call = form::let_in(
             leaf::var(state_var),
             form::call("beamtalk_actor_state", "take", []),
             answered,
             layout,
         );
+        // The arguments run before `take/0` and outside the `try`: an argument
+        // that writes the cell (`self push: self pop`) is seen by the callee,
+        // and a raise while evaluating one is not attributed to this send.
+        for (arg_var, arg_doc) in arg_binds.into_iter().rev() {
+            call = form::let_in(leaf::var(arg_var), arg_doc, call, layout);
+        }
         self.cell_self_send_case_doc(call, selector_name)
     }
 

@@ -39,3 +39,11 @@ sealed Actor subclass: SealedSelfSendErrorActor
     7
 
   run: aBlock => aBlock value
+
+  // An argument that writes a field: both writes must survive.
+  record: n => self.count := self.count + n
+
+  recordBump => self record: self bump
+
+  // A raise while evaluating an argument keeps its own selector.
+  badArgument => self record: #(1, "x") sum

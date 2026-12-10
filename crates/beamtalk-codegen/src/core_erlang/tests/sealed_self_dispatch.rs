@@ -131,11 +131,14 @@ fn cell_sealed_own_keyword_method_calls_standalone_fn_directly() {
         &["'beamtalk_cell_mode' = ['true']"],
     );
     assert_has(
-        "args first, then Self and the state taken from the cell",
+        "arguments bound first, then passed before Self and the state taken from the cell",
         &code,
         &[
             "call 'beamtalk_actor_state':'take'()",
-            "call 'test':'__sealed_add:to:'(1, 2, Self, _CellSealedState",
+            "= 1 in",
+            "= 2 in",
+            "call 'test':'__sealed_add:to:'(_CellSealedArg",
+            ", Self, _CellSealedState",
             "call 'beamtalk_actor_send':'sealed_self_reply'('add:to:', ",
         ],
     );
@@ -168,7 +171,12 @@ fn cell_sealed_inherited_selector_calls_dispatch_directly() {
     assert_has(
         "inherited selector is a direct dispatch/4 call with Self then the taken state",
         &code,
-        &["call 'test':'dispatch'('inherited:', [1], Self, _CellSealedState"],
+        &[
+            "_CellSealedArg",
+            "= 1 in",
+            "call 'test':'dispatch'('inherited:', [_CellSealedArg",
+            "], Self, _CellSealedState",
+        ],
     );
     assert_has(
         "the error branch carries the selector/class breadcrumb",
@@ -251,6 +259,37 @@ fn cell_sealed_self_send_in_closure_keeps_self_dispatch_cell() {
         "the closure's self-send checks it is at home",
         &code,
         &["call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'helper', [])"],
+    );
+    assert_compiles_through_erlc("test", &code);
+}
+
+/// An argument that itself writes the cell (`self record: self bump`) must run
+/// before the cell is taken for the callee, and outside the `try` that
+/// attributes a raise to the send: the arguments are bound first.
+#[test]
+fn cell_sealed_self_send_binds_arguments_before_taking_the_cell() {
+    let code = codegen(concat!(
+        "sealed Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  bump => self.value := self.value + 1\n\n",
+        "  record: n => self.value := self.value + n\n\n",
+        "  go => self record: self bump\n",
+    ));
+    let go = code
+        .split("'__sealed_go'/2")
+        .nth(2)
+        .and_then(|rest| rest.split("'class_supervisionSpec'").next())
+        .expect("the sealed go function");
+    let bind = go.find("_CellSealedArg").expect("the argument is bound");
+    let take = go
+        .find("call 'beamtalk_actor_state':'take'()")
+        .expect("the cell is taken");
+    let direct = go
+        .find("call 'test':'__sealed_record:'(_CellSealedArg")
+        .expect("the callee gets the bound argument");
+    assert!(
+        bind < take && take < direct,
+        "argument bound ({bind}) before take ({take}) before the call ({direct}):\n{go}"
     );
     assert_compiles_through_erlc("test", &code);
 }

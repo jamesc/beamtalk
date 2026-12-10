@@ -43,3 +43,13 @@ TestCase subclass: SealedSelfSendErrorTest
 
   testNonLocalReturnThroughSelfSendUnwindsTheMethod =>
     self assert: self.a earlyReturn equals: 42
+
+  testArgumentThatWritesTheCellIsSeenByTheCallee =>
+    // bump answers 1 (count 0 -> 1), then record: adds it: 1 + 1 = 2.
+    self assert: self.a recordBump equals: 2
+    self assert: self.a count equals: 2
+
+  testRaiseWhileEvaluatingAnArgumentIsNotAttributedToTheSend =>
+    result := [self.a badArgument] on: TypeError do: [:e | e selector]
+    // The outer cross-actor selector, not `record:` (the send that never ran).
+    self assert: result equals: #badArgument
