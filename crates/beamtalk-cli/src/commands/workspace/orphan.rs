@@ -57,8 +57,10 @@ pub(super) fn spawn_orphaned(cmd: Command, startup_log: Option<&Path>) -> io::Re
             return if status.success() {
                 Ok(())
             } else {
+                // The launcher's stderr is the startup log: say what it wrote.
+                let said = startup_log.map(log_tail).unwrap_or_default();
                 Err(io::Error::other(format!(
-                    "the detached-node launcher exited with {status}"
+                    "the detached-node launcher exited with {status}{said}"
                 )))
             };
         }
@@ -69,6 +71,19 @@ pub(super) fn spawn_orphaned(cmd: Command, startup_log: Option<&Path>) -> io::Re
     // that is not the `beamtalk` binary (a test harness).
     let mut cmd = cmd;
     cmd.spawn().map(drop)
+}
+
+/// The last lines of the startup log at `path`, as a block that follows an
+/// error message; empty when the log is missing or empty.
+#[cfg(windows)]
+fn log_tail(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().rev().take(20).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let tail: Vec<&str> = lines.into_iter().rev().collect();
+    format!("\nstartup log ({}):\n{}", path.display(), tail.join("\n"))
 }
 
 /// The command that runs `beamtalk spawn-orphan -- <cmd>`, with `cmd`'s
