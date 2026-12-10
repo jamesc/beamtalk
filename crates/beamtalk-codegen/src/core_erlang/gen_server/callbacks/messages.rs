@@ -466,7 +466,11 @@ impl CoreErlangGenerator {
                         // Backward compat: 2-tuple without context
                         arm(
                             [form::tuple([leaf::var("Selector"), leaf::var("Args")])],
-                            bind(leaf::var("CallStack"), leaf::atom("undefined"), dispatch_case),
+                            bind(
+                                leaf::var("CallStack"),
+                                leaf::atom("undefined"),
+                                dispatch_case
+                            ),
                         ),
                     ],
                 )),
