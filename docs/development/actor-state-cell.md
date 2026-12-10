@@ -796,17 +796,22 @@ method's. Every module a current compiler writes carries it, so the
 cell-mode/threaded hierarchy mix this limited exists only across a stale
 build, which the build stamps (compiler version and dirty tag) rebuild.
 
-**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5980).**
-Cell mode is the default, but a method with one of three constructs keeps the
+**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980).**
+Cell mode is the default, but a method with one of two constructs keeps the
 threaded lowering, because the cell lowering does not yet answer it as the
 threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists each as
-`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, self slot
-reflection (`fieldAt:`, `fieldAt:put:`, `hasField:`, `clearField:`), and a list
+`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, and a list
 operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:`, `sort:`, `sortBy:`). A nil conditional whose arm
 assigns a local no longer opts out (BT-5980): the arm is a closure, and a
 producer right-hand side in a cell closure's local assignment now lowers
 through `threaded_expression`, which unpacks the locals the producer packs.
+Self slot reflection (`fieldAt:`, `fieldAt:put:`, `hasField:`, `clearField:`)
+no longer opts out either (BT-5979): in a cell-mode method (or a closure in
+one) it reads and writes the cell through `beamtalk_reflection:read_field/2` on
+the state view and `beamtalk_actor_state:put/3`, `has/2` (`has/3` with the
+capture in a closure, so `hasField:` never raises away from home) and
+`clear/2`.
 Such a method still gets `keep_cell` on its aliased and
 `perform:` self-sends, because the rule follows the module's attribute, not the
 method's lowering, so it can answer 9 where its own threaded body answers 0 for
