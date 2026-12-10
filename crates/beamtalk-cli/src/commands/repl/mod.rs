@@ -261,6 +261,13 @@ pub fn run(
     // Discover project root for BEAM working directory
     let current_dir = std::env::current_dir().into_diagnostic()?;
     let project_root = beamtalk_project::discover_project_root(&current_dir);
+    // The workspace records its project path canonicalized, and every source
+    // file the REPL loads is compared with it (is this class's file inside the
+    // project, so that `:flush-destructive` may delete it?). A working
+    // directory spelled with a Windows 8.3 short name (`C:\Users\RUNNER~1\...`,
+    // what `%TEMP%` is on a GitHub runner) must be spelled the same way
+    // (BT-5968).
+    let project_root = beamtalk_core::paths::canonicalize(&project_root).unwrap_or(project_root);
 
     // Read [application] config from beamtalk.toml so the OTP application
     // supervisor is started after workspace bootstrap.
