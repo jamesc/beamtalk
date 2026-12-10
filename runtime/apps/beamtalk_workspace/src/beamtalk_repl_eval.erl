@@ -655,7 +655,7 @@ announcement on the `classes` stream, so subscribed surfaces (the cockpit) refre
 their open windows.
 
 The reload records the reverted file as each class's stored source, under the
-class's edit lock (BT-5724), so a subsequent `Class >> selector` method patch
+one edit of the single writer (BT-5724), so a subsequent `Class >> selector` method patch
 diffs against the reverted body rather than a stale pre-revert snapshot.
 
 Returns `{ok, [ClassName :: binary()]}` (the reloaded class names) or
@@ -676,7 +676,7 @@ do_reload_file(Path) ->
     case beamtalk_repl_loader_reload:reload_class_file(Path) of
         {ok, ClassNames} ->
             %% The reload recorded each class's stored source (the file it
-            %% compiled) under the class's edit lock (BT-5724).
+            %% compiled) in one edit of the single writer (BT-5724).
             {ok, class_name_binaries(ClassNames)};
         {error, Reason} ->
             {error, Reason}

@@ -219,22 +219,14 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             );
         {ok, _Tag, _, ClassNames, _} = CompiledResult ->
             %% BT-5724: install the module and record `Source` as each class's
-            %% stored source together, under the classes' edit locks, so the
-            %% image and the source a later method save merges into always
-            %% agree, and a concurrent save runs wholly before or after this.
-            %% (`with_available`: `remove_method/3` reaches here holding its
-            %% class's lock.)
-            %% BT-5953: the install is one edit of the single writer (ADR 0157
-            %% A2); inside it the class locks remain the exclusion against
-            %% entry points not yet migrated.
-            InstallKeys = beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+            %% stored source together, as one edit of the single writer (ADR
+            %% 0157 A2, BT-5953), so the image and the source a later method
+            %% save merges into always agree, and a concurrent save runs wholly
+            %% before or after this. (`remove_method/3` reaches here inside its
+            %% own edit, where this runs inline.)
+            InstallKeys = beamtalk_repl_loader_support:class_keys(ClassNames),
             InstallRun = fun(_Ctx) ->
-                beamtalk_workspace_install_job:with_available(
-                    InstallKeys,
-                    fun() ->
-                        install_reload_result({with_source, Source, CompiledResult}, Path)
-                    end
-                )
+                install_reload_result({with_source, Source, CompiledResult}, Path)
             end,
             InstallResult =
                 case beamtalk_workspace_edit_executor:run(#{keys => InstallKeys}, InstallRun) of

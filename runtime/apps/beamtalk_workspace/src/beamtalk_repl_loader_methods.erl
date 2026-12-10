@@ -153,14 +153,13 @@ install_class_method(
     %% one critical section per class, so concurrent saves neither race the
     %% module load (`not_purged`) nor drop each other's method. BT-5952: it runs
     %% as one edit of the single writer (ADR 0157 A2), which queues saves one at
-    %% a time; the body still takes the class locks, the exclusion against the
-    %% entry points that have not moved to the executor yet.
+    %% a time.
     Edit = #{
         keys => beamtalk_repl_loader_support:module_class_keys(ClassNameBin),
         author => {Author, AuthorKind}
     },
     Run = fun(_Ctx) ->
-        beamtalk_repl_loader_support:with_module_classes_locked(
+        beamtalk_repl_loader_support:edit_module_classes(
             [ClassNameBin],
             fun() ->
                 case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
@@ -580,7 +579,7 @@ remove_method(ClassNameBin, Selector, Side) ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
             Edit = #{keys => beamtalk_repl_loader_support:module_class_keys(ClassNameBin)},
             Run = fun(_Ctx) ->
-                beamtalk_repl_loader_support:with_module_classes_locked(
+                beamtalk_repl_loader_support:edit_module_classes(
                     [ClassNameBin],
                     fun() -> remove_class_method(ClassNameBin, SelectorBin, Side) end,
                     fun(Busy) -> {error, Busy} end

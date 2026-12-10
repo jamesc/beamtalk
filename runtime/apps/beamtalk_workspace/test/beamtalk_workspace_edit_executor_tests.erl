@@ -8,8 +8,11 @@
 -moduledoc """
 BT-5952 (ADR 0157, stage A2): the edit executor. One writer, first come first
 served, each edit in an install job; submitters are monitored; `no_wait` and
-`{deadline, Ms}` refuse instead of waiting; a nested edit, a lock holder and a
-class process never queue; with no executor the edit runs as before.
+`{deadline, Ms}` refuse instead of waiting; a nested edit runs inline; a class
+process takes the slot and runs its edit itself (BT-5942); with no executor the
+edit runs as before. BT-5957: the executor is the only exclusion (the class lock
+is gone), so installs and source writes go only through the chokepoints that
+run as an edit.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -28,25 +31,29 @@ executor_test_() ->
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
         fun a_deadline_removes_the_edit_from_the_queue/1,
         fun a_nested_edit_runs_inline/1,
-        fun a_caller_holding_a_lock_runs_inline/1,
-        fun a_class_process_never_queues_and_refuses_its_own_class/1,
+        fun a_class_process_takes_the_slot_and_refuses_its_own_class/1,
+        fun a_class_process_excludes_other_edits_while_it_runs/1,
+        fun a_class_process_releases_the_slot_when_its_edit_raises/1,
+        fun a_class_process_releases_the_slot_when_it_dies/1,
+        fun a_class_process_nested_edit_runs_inline/1,
+        fun a_class_process_deadline_is_refused_while_the_executor_is_busy/1,
+        fun a_class_process_defaults_to_a_deadline/1,
         fun an_interrupt_cancels_a_queued_edit/1,
         fun a_restarted_executor_waits_for_a_surviving_job/1,
+        fun while_the_executor_restarts_an_edit_is_refused/1,
         fun with_no_executor_the_edit_runs_as_before/1
     ]}.
 
 start() ->
     stop(ok),
-    {ok, Lock} = beamtalk_workspace_class_lock:start_link(),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
     {ok, Exec} = beamtalk_workspace_edit_executor:start_link(),
-    #{lock => Lock, sup => Sup, exec => Exec}.
+    #{sup => Sup, exec => Exec}.
 
 stop(_) ->
     application:unset_env(beamtalk_workspace, install_job_deadline_ms),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock).
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup).
 
 edit(Keys) ->
     #{keys => Keys}.
@@ -205,20 +212,10 @@ a_nested_edit_runs_inline(_) ->
         ?assertEqual(Outer, Inner)
     end.
 
-a_caller_holding_a_lock_runs_inline(_) ->
-    fun() ->
-        Self = self(),
-        beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() ->
-            ?assertEqual(
-                {ok, Self},
-                beamtalk_workspace_edit_executor:run(edit([<<"Bar">>]), fun(_) -> self() end)
-            )
-        end)
-    end.
-
-%% BT-5942: a class process cannot wait for a job that calls back into it, so it
-%% never queues, even while the executor is busy; its own class is refused.
-a_class_process_never_queues_and_refuses_its_own_class(_) ->
+%% BT-5942: a class process cannot wait for a job that calls back into it, so
+%% it takes the executor's slot (queuing behind a running edit) and runs the edit
+%% in its own process; an edit of its own class is refused at once.
+a_class_process_takes_the_slot_and_refuses_its_own_class(_) ->
     fun() ->
         Test = self(),
         Name = 'Bt5952ExecClass',
@@ -249,12 +246,100 @@ a_class_process_never_queues_and_refuses_its_own_class(_) ->
             end
         end),
         Pid ! go,
+        %% It waits its turn, as any edit does; the running edit is not overlapped.
+        ok = wait_queued(1),
+        ?assertEqual([Pid], beamtalk_workspace_edit_executor:queued()),
+        RunningJob ! release,
         receive
             {done, Pid, Result} -> ?assertEqual(ok, Result)
         after 5000 -> ?assert(false)
         end,
-        RunningJob ! release,
         ?assertEqual({ok, running}, await_result(Running))
+    end.
+
+%% While a class process runs its edit, no other edit runs: the next one starts
+%% only after the class process has finished.
+a_class_process_excludes_other_edits_while_it_runs(_) ->
+    fun() ->
+        Test = self(),
+        Class = spawn_class_process('Bt5957SlotClass', Test, fun() ->
+            Test ! {started, class_edit, self()},
+            receive
+                release -> ok
+            end,
+            Test ! {finished, class_edit},
+            class_edit
+        end),
+        ClassJob = await_started(class_edit),
+        ?assertEqual(Class, ClassJob),
+        Next = submit_async(Test, marker(Test, next)),
+        ok = wait_queued(1),
+        ok = refute_started(next),
+        ClassJob ! release,
+        ?assertEqual({ok, class_edit}, await_result(Class)),
+        ?assertEqual({ok, next}, await_result(Next)),
+        ?assertEqual([{finished, class_edit}, {started, next}], collect_events())
+    end.
+
+a_class_process_releases_the_slot_when_its_edit_raises(_) ->
+    fun() ->
+        Test = self(),
+        Class = spawn_class_process('Bt5957RaiseClass', Test, fun() -> erlang:error(boom) end),
+        ?assertEqual({raised, boom}, await_result(Class)),
+        ?assertEqual(
+            {ok, free}, beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> free end)
+        )
+    end.
+
+%% A class process killed inside its edit frees the slot, so a queued edit runs.
+a_class_process_releases_the_slot_when_it_dies(_) ->
+    fun() ->
+        Test = self(),
+        Class = spawn_class_process('Bt5957DieClass', Test, fun() ->
+            Test ! {started, class_edit, self()},
+            receive
+                never -> ok
+            end
+        end),
+        _ = await_started(class_edit),
+        Next = submit_async(Test, marker(Test, next)),
+        ok = wait_queued(1),
+        exit(Class, kill),
+        ?assertEqual({ok, next}, await_result(Next))
+    end.
+
+%% A nested edit of a class process, inside its slot, runs inline.
+a_class_process_nested_edit_runs_inline(_) ->
+    fun() ->
+        Test = self(),
+        Class = spawn_class_process('Bt5957NestedClass', Test, fun() ->
+            {ok, Inner} = beamtalk_workspace_edit_executor:run(
+                edit([<<"Bar">>]), fun(_) -> self() end
+            ),
+            {self(), Inner}
+        end),
+        {ok, {Outer, Inner}} = await_result(Class),
+        ?assertEqual(Outer, Inner)
+    end.
+
+%% A class process with a deadline is refused, nothing run, when the executor
+%% stays busy past it.
+a_class_process_deadline_is_refused_while_the_executor_is_busy(_) ->
+    fun() ->
+        Test = self(),
+        Running = submit_async(Test, blocker(Test, running)),
+        RunningJob = await_started(running),
+        Class = spawn_class_process(
+            'Bt5957DeadlineClass',
+            Test,
+            #{keys => [<<"Foo">>], wait => {deadline, 100}},
+            marker(Test, expired_class_edit)
+        ),
+        ?assertMatch({error, #beamtalk_error{kind = load_error}}, await_result(Class)),
+        ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
+        RunningJob ! release,
+        ?assertEqual({ok, running}, await_result(Running)),
+        ok = refute_started(expired_class_edit)
     end.
 
 an_interrupt_cancels_a_queued_edit(_) ->
@@ -292,15 +377,31 @@ a_restarted_executor_waits_for_a_surviving_job(#{exec := Exec}) ->
         ?assertEqual([{finished, survivor}, {started, next}], collect_events())
     end.
 
+%% With the job supervisor up but the executor gone (it crashed, its supervisor
+%% has not restarted it), nothing runs unqueued: the edit is refused, and nothing
+%% ran.
+while_the_executor_restarts_an_edit_is_refused(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+        Test = self(),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = load_error}},
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) ->
+                Test ! ran,
+                ran
+            end)
+        ),
+        receive
+            ran -> error(ran_unqueued)
+        after 0 -> ok
+        end
+    end.
+
 with_no_executor_the_edit_runs_as_before(_) ->
     fun() ->
         beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
         Self = self(),
-        {ok, RanIn} = beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> self() end),
-        %% With the lock server and job supervisor up, the job wrapper runs it.
-        ?assertNotEqual(Self, RanIn),
         beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
-        beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
         %% With nothing running at all, the caller runs it.
         ?assertEqual(
             {ok, Self},
@@ -308,7 +409,93 @@ with_no_executor_the_edit_runs_as_before(_) ->
         )
     end.
 
+%% BT-5724 (moved from the class lock's tests, BT-5957): a class's module is
+%% installed, and its stored source written, only through the two chokepoints
+%% that run as an edit of the executor
+%% (`beamtalk_repl_loader_support:load_binary_scoped/4` and
+%% `store_class_source/2`). A loader that called `code:load_binary/3` or
+%% `beamtalk_workspace_meta:set_class_source/2` itself would bypass the single
+%% writer.
+install_goes_through_the_edit_chokepoints_test() ->
+    Src = filename:join(code:lib_dir(beamtalk_workspace), "src"),
+    Files = filelib:wildcard(filename:join(Src, "*.erl")),
+    ?assert(length(Files) > 50),
+    SourceWriters = [
+        {filename:basename(F), N}
+     || F <- Files,
+        not lists:member(filename:basename(F), [
+            "beamtalk_repl_loader_support.erl", "beamtalk_workspace_meta.erl"
+        ]),
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"beamtalk_workspace_meta:set_class_source(">>) =/= nomatch
+    ],
+    ?assertEqual([], SourceWriters),
+    Loaders = [
+        {filename:basename(F), N}
+     || F <- filelib:wildcard(filename:join(Src, "beamtalk_repl_loader*.erl")),
+        filename:basename(F) =/= "beamtalk_repl_loader_support.erl",
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"code:load_binary(">>) =/= nomatch
+    ],
+    ?assertEqual([], Loaders).
+
+%% `{LineNumber, Line}` for every line of `File` that is not a comment.
+code_lines(File) ->
+    {ok, Bin} = file:read_file(File),
+    Lines = binary:split(Bin, <<"\n">>, [global]),
+    [
+        {N, L}
+     || {N, L} <- lists:zip(lists:seq(1, length(Lines)), Lines),
+        not is_comment(string:trim(L, leading))
+    ].
+
+is_comment(<<"%", _/binary>>) -> true;
+is_comment(_) -> false.
+
+%% ADR 0157 "Re-entrant edits", case 2: a running edit that calls the class
+%% process waiting for the slot cannot be answered, so a class process that sets
+%% no `wait` is refused at its default deadline instead of waiting for good.
+a_class_process_defaults_to_a_deadline(_) ->
+    fun() ->
+        application:set_env(beamtalk_workspace, class_process_edit_deadline_ms, 150),
+        try
+            Test = self(),
+            Running = submit_async(Test, blocker(Test, running)),
+            RunningJob = await_started(running),
+            Class = spawn_class_process(
+                'Bt5957DefaultDeadlineClass',
+                Test,
+                #{keys => [<<"Foo">>]},
+                marker(Test, expired_default)
+            ),
+            ?assertMatch({error, #beamtalk_error{kind = load_error}}, await_result(Class)),
+            ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
+            RunningJob ! release,
+            ?assertEqual({ok, running}, await_result(Running)),
+            ok = refute_started(expired_default)
+        after
+            application:unset_env(beamtalk_workspace, class_process_edit_deadline_ms)
+        end
+    end.
+
 %%% Helpers
+
+%% A process that is a class process (registered as `Name`'s) and runs `Fun` as
+%% an edit; `{result, Pid, Outcome}` goes to `Test` like `submit_async/2`.
+spawn_class_process(Name, Test, Fun) ->
+    spawn_class_process(Name, Test, #{keys => [<<"Foo">>]}, Fun).
+
+spawn_class_process(Name, Test, Edit, Fun) ->
+    spawn(fun() ->
+        beamtalk_class_registry:record_class_pid(self(), Name),
+        Outcome =
+            try
+                beamtalk_workspace_edit_executor:run(Edit, fun(_) -> Fun() end)
+            catch
+                _:Reason -> {raised, Reason}
+            end,
+        Test ! {result, self(), Outcome}
+    end).
 
 %% Submit an edit from a fresh process: `{result, Pid, Outcome}` goes to `Test`
 %% with the `run/2` answer, or `{raised, Reason}` for what it raised.

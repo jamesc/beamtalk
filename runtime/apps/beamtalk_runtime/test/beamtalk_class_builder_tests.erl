@@ -33,7 +33,7 @@ Tests:
 -include("beamtalk.hrl").
 
 %% Stub workspace callback (BT-5850).
--export([with_free_class_edit_lock/2, with_free_class_edit_lock/3]).
+-export([with_free_class_edit_lock/2]).
 
 %%====================================================================
 %% Setup / Teardown
@@ -953,17 +953,14 @@ classbuilder_methods_appear_in_xref_test_() ->
     ]}.
 
 %%====================================================================
-%% BT-5850: the superclass is resolved again under the class lock
+%% BT-5850: the superclass is resolved again inside the registration edit
 %%====================================================================
 
 %% `with_free_class_edit_lock/2` of the stub workspace callback below: the
 %% superclass is removed after `register/1` resolved it and before the
 %% registration runs, as a `removeFromSystem` of the superclass would.
 with_free_class_edit_lock(ClassNames, Fun) ->
-    with_free_class_edit_lock(ClassNames, [], Fun).
-
-with_free_class_edit_lock(ClassNames, SharedNames, Fun) ->
-    persistent_term:put({?MODULE, bt5850_locked}, {ClassNames, SharedNames}),
+    persistent_term:put({?MODULE, bt5850_locked}, ClassNames),
     case persistent_term:get({?MODULE, bt5956_refuse}, undefined) of
         undefined -> ok;
         Refusal -> beamtalk_error:raise(Refusal)
@@ -1028,11 +1025,12 @@ register_succeeds_when_superclass_unchanged_under_lock_test_() ->
                     builderPid => self()
                 })
             ),
-            %% The superclass's lock is taken with the class's (shared, BT-5858,
-            %% so sibling registrations do not refuse each other), so a rename
-            %% or removal of the superclass cannot land between check and install.
+            %% The registration is one edit of the single writer (BT-5957), so a
+            %% rename or removal of the superclass cannot land between check and
+            %% install, and sibling registrations queue rather than refuse each
+            %% other (BT-5858): only the class's own name is handed to the edit.
             ?assertEqual(
-                {['BT5850Child2'], ['BT5850Super2']},
+                ['BT5850Child2'],
                 persistent_term:get({?MODULE, bt5850_locked})
             ),
             persistent_term:erase({?MODULE, bt5850_locked})

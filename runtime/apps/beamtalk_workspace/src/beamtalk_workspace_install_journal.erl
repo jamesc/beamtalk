@@ -72,9 +72,10 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     binary => binary(),
     md5 => binary(),
     %% The module's md5 when the step was opened (`undefined`: not loaded).
-    %% Recovery runs after the job's lock is released, so a newer edit may have
-    %% replaced the module in between: only a live md5 equal to one of these
-    %% two is this step's to finish or undo.
+    %% Recovery runs after the job is gone. The executor holds its slot until
+    %% the recovery has finished, but with no executor (a unit test) or a class
+    %% process's edit a newer edit may have replaced the module in between: only
+    %% a live md5 equal to one of these two is this step's to finish or undo.
     md5_before => binary() | undefined,
     %% The merged class sources to store: `{ClassKey, Source}`.
     sources := [{binary(), string() | binary()}],
@@ -287,7 +288,7 @@ log_change(_Step) ->
 recover_entry({Id, _Owner, Marker, Step}) ->
     Outcome =
         try
-            under_class_lock(Step, fun() -> guarded_rule(Marker, Step) end)
+            guarded_rule(Marker, Step)
         catch
             Class:Reason:Stack ->
                 ?LOG_ERROR(
@@ -306,8 +307,9 @@ recover_entry({Id, _Owner, Marker, Step}) ->
     close(Id),
     Outcome.
 
-%% The job's death released its class lock before recovery took it again, so
-%% another edit of the class may have landed in between. What is live decides
+%% Under the edit executor no other edit runs between the job's death and the
+%% end of its recovery; without one, another edit of the class may have landed
+%% in between. What is live decides
 %% whether this entry is still ours: the journaled module (`md5`) means finish
 %% it; the module as it was before the step (`md5_before`) means it never
 %% loaded, so `rule/2` discards it; anything else is a newer edit's code, which
@@ -455,20 +457,6 @@ live_md5(Module) ->
         erlang:get_module_info(Module, md5)
     catch
         error:badarg -> undefined
-    end.
-
-%% Recovery holds the classes' edit locks, as the install it finishes did. The
-%% lock server is the one place that knows whether the job's death released
-%% them (it monitors its holder).
--spec under_class_lock(step(), fun(() -> T)) -> T.
-under_class_lock(#{classes := Classes}, Fun) ->
-    case whereis(beamtalk_workspace_class_lock) of
-        undefined ->
-            Fun();
-        _ ->
-            beamtalk_workspace_class_lock:with_classes(
-                beamtalk_repl_loader_support:class_lock_keys(Classes), Fun
-            )
     end.
 
 -spec heir_option(pid() | undefined) -> [{heir, pid(), term()}].
