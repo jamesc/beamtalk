@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Actors: `takeWhile:` and `dropWhile:` stop at the first false, and `partition:` answers a `Dictionary`, whatever the block writes (BT-5980, ADR 0156 Phase 2c).** In an actor method, a block that wrote a field made these three fold over every element, so `takeWhile:`/`dropWhile:` evaluated the block for all of them and `partition:` answered a list pair `#(matching, nonMatching)`. They now behave as they do in non-actor code (owner decision, 2026-12-10): evaluation stops at the first false (3 evaluations of `#(1, 2, 30, 4)` with `[:x | x < 10]`, not 4), and `partition:` answers a `Dictionary` with the `matching` and `nonMatching` keys. `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:` and `sort:` whose block writes a local the method holds no longer keep the threaded lowering; the write is kept as before. Only a method with a `^` in a loop body does now.
+
 - **Fix: a loop-body local assigned from a conditional whose arm writes a local of its own now holds the conditional's value (BT-5974).** In a class method, `1 to: 2 do: [:k | r := c ifTrue: [m := 0. m := m + 1. m] ifFalse: [0]]` left `r` as the arm's `{Value, StateAcc}` tuple (`{1, #{}}`) instead of `1`.
 
 - **Actor methods: `self fieldAt:`, `fieldAt:put:`, `hasField:` and `clearField:` lower in cell mode (BT-5979, ADR 0156 Phase 2b).** In a cell-mode method, or a closure inside one, each reads or writes the actor-state cell directly, so a method that uses them no longer keeps the threaded lowering. Away from home, `hasField:` in a closure answers from the closure's capture and never raises, while the writes raise `actor_state_unreachable`, as `self.x :=` does.

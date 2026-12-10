@@ -372,6 +372,9 @@ fn test_select_with_mutation_has_list_like_result() {
 /// `try` whose catch arm erases the key and re-raises unchanged.
 #[test]
 fn test_sort_with_mutation_erases_key_on_every_exit() {
+    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
+    // list-op block is in place in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items sort: [:a :b | a > 2 ifTrue: [^0]. self.n := self.n + 1. a < b]\n";
     let code = codegen(src);
     let sort_at = code
@@ -960,6 +963,9 @@ fn test_count_with_field_mutation_uses_foldl() {
 
 #[test]
 fn test_flat_map_with_field_mutation_uses_foldl() {
+    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
+    // list-op block is in place in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // flatMap: with a field mutation must process every element for state threading;
     // it uses lists:foldl with a result-list accumulator instead of lists:flatmap.
     let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items flatMap: [:item | self.n := self.n + 1. #(item, item)]\n";
@@ -2382,6 +2388,9 @@ fn test_sort_with_local_mutation_uses_process_dict() {
 
 #[test]
 fn test_nested_sort_with_mutations_uses_distinct_state_keys() {
+    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
+    // list-op block is in place in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // a mutating sort: comparator that itself performs a nested mutating
     // sort: must not have its process-dict state stomped by the inner call. Each
     // `generate_list_sort_with_mutations` invocation now binds its own fresh

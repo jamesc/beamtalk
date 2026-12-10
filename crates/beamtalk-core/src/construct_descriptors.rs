@@ -488,7 +488,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
     ConstructDescriptor {
         construct: Construct::FlatMap,
         selector: "flatMap:",
-        producer_body: Some(0),
         ..COLLECTION
     },
     ConstructDescriptor {
@@ -496,7 +495,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         block_arity: Some(1),
         selector: "takeWhile:",
         nested_loop_or_fold_args: A0,
-        producer_body: Some(0),
         ..COLLECTION
     },
     ConstructDescriptor {
@@ -504,7 +502,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         block_arity: Some(1),
         selector: "dropWhile:",
         nested_loop_or_fold_args: A0,
-        producer_body: Some(0),
         ..COLLECTION
     },
     ConstructDescriptor {
@@ -520,14 +517,12 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         block_arity: Some(1),
         selector: "partition:",
         nested_loop_or_fold_args: A0,
-        producer_body: Some(0),
         ..COLLECTION
     },
     ConstructDescriptor {
         construct: Construct::Sort,
         block_arity: Some(2),
         selector: "sort:",
-        producer_body: Some(0),
         ..COLLECTION
     },
     ConstructDescriptor {
