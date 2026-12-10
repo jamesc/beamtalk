@@ -329,8 +329,7 @@ impl CoreErlangGenerator {
         for stmt in &method.body {
             beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
                 // Every message the node sends: a cascade's messages are not
-                // `MessageSend` nodes, and a cascade to `self` sends through the
-                // generic runtime path, not `self_dispatch_cell`.
+                // `MessageSend` nodes.
                 let sends: Vec<(&Expression, String, &[Expression])> = match e {
                     Expression::MessageSend {
                         receiver,
@@ -345,9 +344,9 @@ impl CoreErlangGenerator {
                     Expression::Cascade {
                         receiver, messages, ..
                     } => {
-                        if receiver.is_self() {
-                            reason = reason.or(Some("a cascade to `self`"));
-                        }
+                        // A cascade to `self` sends through the generic runtime
+                        // path, which keeps the cell on error in a cell-mode
+                        // module (BT-5975), so it no longer opts out.
                         messages
                             .iter()
                             .map(|m| {

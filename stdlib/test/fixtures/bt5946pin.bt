@@ -60,8 +60,20 @@ Actor subclass: Bt5946Pin
       [self writeThenRaise] ensure: [sink record: self.x]
     ] on: Error do: [:e | nil]
 
-  // A cascade to `self` opts the method out of cell mode (it sends through the
-  // generic path, which rewinds), so it answers the threaded 0 in both modes.
+  // BT-5975: an aliased send and the inner send of `perform:` keep the cell on
+  // error exactly as the plain `self` send does (one runtime rule).
+  viaAliasedSelfSend: sink =>
+    other := self
+    [
+      [other writeThenRaise] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
+  viaPerformSelfSend: sink =>
+    [
+      [self perform: #writeThenRaise] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
+  // A cascade to `self` no longer opts the method out of cell mode (BT-5975).
   viaCascadeSelfSend: sink =>
     [
       [self writeThenRaise; yourself] ensure: [sink record: self.x]

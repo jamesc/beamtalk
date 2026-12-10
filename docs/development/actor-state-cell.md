@@ -782,6 +782,22 @@ compiler ran with; `just test-cell-mode-oracle`). Phase 2 (BT-5949) makes 9 the
 only value and lists the change in the CHANGELOG. `lexical` and `viaDoBlock`
 already answer 7 and 9.
 
+**One rule for every spelling (BT-5975).** In cell mode a self-send at home
+keeps the callee's partial writes in the cell when it raises, whatever the send
+is spelled: a plain `self foo`, an aliased `other := self. other foo`, the inner
+send of `self perform: #foo`, or a cascade to `self`. Codegen emits
+`beamtalk_cell_mode = [true]` on a module compiled under the flag, and
+`beamtalk_actor_send:self_dispatch/2` (the runtime path of every non-plain
+spelling) reads it to choose `keep_cell` over `rewind`. Threaded (default)
+modules carry no attribute and rewind as before. The pins are
+`testEnsureViaSelfSendCleanup`, `testEnsureViaAliasedSelfSendCleanup`,
+`testEnsureViaPerformSelfSendCleanup` and `testEnsureViaCascadeSelfSendCleanup`
+(0 threaded, 9 in cell mode). A cascade to `self` no longer opts its method out
+of cell mode. Phase 1 limitation: the attribute is the receiver's leaf class
+module's, not the sending method's, so a hierarchy mixing cell-mode and
+threaded modules applies the leaf's rule to an inherited method's aliased or
+`perform:` self-send; the flag, and with it the mix, goes in Phase 2 (BT-5949).
+
 ### Runtime catch sites that carry on after an error
 
 `protect/1` in `beamtalk_actor_state.erl` restores the cell to its value at

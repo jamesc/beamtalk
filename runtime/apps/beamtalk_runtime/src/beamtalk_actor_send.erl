@@ -841,7 +841,35 @@ self_dispatch(Selector, Args) ->
     %% `'__class_mod__'` names it.
     ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
     DispatchResult = ClassMod:safe_dispatch(Selector, Args, State),
-    unwrap_dispatch_result(DispatchResult).
+    %% The mode only matters for an error answer (`reply`/`noreply` unwrap the
+    %% same in both), so the module attributes are read on the error path only.
+    Mode =
+        case DispatchResult of
+            {error, _, _} -> self_send_mode(ClassMod, Selector);
+            _ -> rewind
+        end,
+    unwrap_dispatch_result(Mode, DispatchResult).
+
+-doc """
+ADR 0156 Phase 1 (BT-5975): the one rule for a self-send at home, whatever its
+spelling (aliased, `perform:`, cascade). When the actor's module was compiled in
+cell mode (the `beamtalk_cell_mode` attribute) the cell is the one home of the
+fields and an error keeps the callee's writes (`{keep_cell, Selector}`), as
+`self_dispatch_cell/3` does for a plain `self` send. Otherwise the threaded
+behaviour is unchanged: the error stores the callee's entry state (`rewind`).
+
+Phase 1 limitation: the mode is the receiver's leaf class module (the one that
+answered `safe_dispatch/3`), not the module of the sending method. A hierarchy
+mixing cell-mode and threaded modules gets the leaf's rule for an inherited
+method's aliased or `perform:` self-send (BT-5949 removes the flag).
+""".
+-spec self_send_mode(module(), atom()) -> rewind | {keep_cell, atom()}.
+self_send_mode(ClassMod, Selector) ->
+    Attrs = ClassMod:module_info(attributes),
+    case lists:keyfind(beamtalk_cell_mode, 1, Attrs) of
+        {beamtalk_cell_mode, [true]} -> {keep_cell, Selector};
+        _ -> rewind
+    end.
 
 -doc """
 ADR 0156 Phase 1: a `self` send from a cell-mode method body (`Self` is the
@@ -870,6 +898,7 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
             beamtalk_message_dispatch:send(Self, Selector, Args)
     end.
 
+-ifdef(TEST).
 -doc """
 Unwrap a dispatch result, update pdict state, and return the value.
 
@@ -887,6 +916,7 @@ boundary from catching it.
 ) -> term().
 unwrap_dispatch_result(DispatchResult) ->
     unwrap_dispatch_result(rewind, DispatchResult).
+-endif.
 
 %% `rewind`: an error answer stores its entry state back to the cell (a
 %% `safe_dispatch/3` answer). `keep_cell`: the cell keeps what the callee wrote
