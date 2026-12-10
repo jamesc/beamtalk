@@ -226,7 +226,6 @@ fn write_stdlib_generated_outputs(
     alias_sources: Vec<AliasSource>,
     protocol_file_names: &[String],
 ) -> Result<()> {
-    crate::commands::cell_mode_stamp::write(ebin_dir)?;
     // `{type_aliases, [...]}` `.app`/`.app.src` env metadata — the
     // same `build_alias_metadata` extraction the ordinary `beamtalk build`
     // pipeline already uses (`build.rs`'s `ClassIndexResult::all_alias_infos`
@@ -268,7 +267,9 @@ fn write_stdlib_generated_outputs(
     // replacing the hand-typed `beamtalk_class_metadata:all_builtins/0` table.
     generate_erlang_builtins_hrl(class_metadata)?;
     generate_sentinel_tags_hrl()?;
-    generate_supervisor_config_hrl()
+    generate_supervisor_config_hrl()?;
+    // Last: the stamp claims a finished build in this mode only once every output exists.
+    crate::commands::cell_mode_stamp::write(ebin_dir)
 }
 
 /// Compiles every stdlib source file to Core Erlang, collecting class
