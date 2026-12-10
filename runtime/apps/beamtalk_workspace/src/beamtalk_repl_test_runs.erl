@@ -50,7 +50,10 @@ long as the request that started it.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([run/2, cancel/1]).
+-export([run/2, cancel/1, cancel/2, job_alias/1]).
+-ifdef(TEST).
+-export([job_alias/2]).
+-endif.
 
 %% A run id is a client token, not data: bound it.
 -define(MAX_RUN_ID_BYTES, 256).
@@ -82,10 +85,28 @@ error: a run that has not registered yet would not see the stop.
 """.
 -spec cancel(term()) -> beamtalk_repl_ops:op_result().
 cancel(Run) ->
+    cancel(Run, undefined).
+
+-doc """
+`cancel/1` for a request of session `SessionPid` (BT-5934, ADR 0157 W4): an
+alias of `interrupt {target: Run}`. A test op of an opted-in connection runs as
+a request job registered under its `run` id (`job_alias/2`), so the job is
+interrupted as `interrupt` would, and answers `interrupted`. The stop is still
+recorded first (a cancel from another connection can beat the request, and a
+connection that did not opt in has no job to find), and the processes of the
+run are still killed. The reply is unchanged.
+
+The job is killed before the run's processes, so a job that was found cannot
+answer from the run's own `Stop`; the run's watcher kills the run with its
+requester, and the stop the run would have consumed is consumed here.
+""".
+-spec cancel(term(), pid() | undefined) -> beamtalk_repl_ops:op_result().
+cancel(Run, SessionPid) ->
     case run_id(Run) of
         {ok, RunId} ->
             Marked = beamtalk_repl_test_stops:mark(RunId),
             Running = beamtalk_local_pg:local_members(run_group(RunId)),
+            JobStopped = interrupt_job(SessionPid, RunId),
             Recorded =
                 case {Marked, Running} of
                     %% Too many stops held (BT-5830), but the run is here:
@@ -94,6 +115,9 @@ cancel(Run) ->
                     _ -> Marked
                 end,
             lists:foreach(fun(Pid) -> exit(Pid, kill) end, Running),
+            %% The run is accounted for, so the stop it would have consumed is not
+            %% left to block the id (`Marked` was `ok` or the run was registered).
+            _ = JobStopped andalso Recorded =:= ok andalso beamtalk_repl_test_stops:consume(RunId),
             case Recorded of
                 ok ->
                     {value, #{<<"stopped">> => length(Running)}};
@@ -110,7 +134,31 @@ cancel(Run) ->
             Invalid
     end.
 
+-doc """
+The id a request job of a test op is also registered under, so `cancel-tests`
+(and `interrupt {target}`) can find it: its `run` param. `undefined` for any
+other op, or a `run` that `run/2` would refuse.
+""".
+-spec job_alias(beamtalk_repl_protocol:protocol_msg()) -> binary() | undefined.
+job_alias(Msg) ->
+    job_alias(beamtalk_repl_protocol:get_op(Msg), beamtalk_repl_protocol:get_params(Msg)).
+
+-spec job_alias(binary(), map()) -> binary() | undefined.
+job_alias(Op, Params) when Op =:= <<"test">>; Op =:= <<"test-all">>; Op =:= <<"load-tests">> ->
+    case run_id(maps:get(<<"run">>, Params, undefined)) of
+        {ok, RunId} -> RunId;
+        _ -> undefined
+    end;
+job_alias(_Op, _Params) ->
+    undefined.
+
 %%% Internals
+
+%% Interrupt the request job registered under `RunId`, if the cancel came with
+%% a session. Whether a job was found.
+-spec interrupt_job(pid() | undefined, binary()) -> boolean().
+interrupt_job(undefined, _RunId) -> false;
+interrupt_job(SessionPid, RunId) -> beamtalk_repl_jobs:interrupt(SessionPid, RunId) =:= ok.
 
 -spec run_id(term()) -> {ok, binary()} | none | {error, #beamtalk_error{}}.
 run_id(undefined) ->
