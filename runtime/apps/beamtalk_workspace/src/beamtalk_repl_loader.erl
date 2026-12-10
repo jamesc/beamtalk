@@ -430,10 +430,15 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
 -spec install_protocol_source(map(), string(), string() | undefined, beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, State) ->
-    beamtalk_workspace_install_job:with_classes(Protocols, fun() ->
-        beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
-        load_protocol_module(ProtocolInfo, Path, State)
-    end).
+    %% BT-5954: the install is one edit of the single writer (ADR 0157 A2).
+    run_load_edit(
+        [beamtalk_workspace_edit_executor:key(P) || P <- Protocols],
+        fun() ->
+            beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
+            load_protocol_module(ProtocolInfo, Path, State)
+        end,
+        fun(Refusal) -> {error, Refusal, State} end
+    ).
 
 %% Load a protocol module into BEAM, register it, and update REPL state.
 %% Used by handle_load/2, handle_load/3, and handle_load_source.

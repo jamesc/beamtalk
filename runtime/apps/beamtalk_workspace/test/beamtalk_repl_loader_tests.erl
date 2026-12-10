@@ -1436,9 +1436,12 @@ t_first_load_recheck_clash_keeps_load(Proj) ->
             "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
         )
     ),
+    %% BT-5954: both are edits of the single writer, so the reload cannot run
+    %% inside U's install. U is parked after its compile, before it submits its
+    %% install edit; the reload then commits first and U's install re-checks.
     {Loaded, Reloaded} = race(
-        beamtalk_repl_loader_activate,
-        activate_module,
+        beamtalk_workspace_edit_executor,
+        run,
         list_to_binary(UName),
         fun() -> beamtalk_repl_loader:handle_load(UPath, State2) end,
         fun() ->
@@ -2067,6 +2070,11 @@ gate_fun(beamtalk_repl_loader_activate, activate_module) ->
     fun(M, C, P, N) ->
         gate(),
         meck:passthrough([M, C, P, N])
+    end;
+gate_fun(beamtalk_workspace_edit_executor, run) ->
+    fun(E, F) ->
+        gate(),
+        meck:passthrough([E, F])
     end;
 gate_fun(beamtalk_repl_loader_reload, install_reload_result) ->
     fun(R, P) ->
