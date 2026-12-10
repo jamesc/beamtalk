@@ -65,13 +65,13 @@ impl Stripper {
                 }
                 (StripState::Escape, '[') => StripState::Csi,
                 (StripState::Escape, ']') => StripState::Osc,
-                (StripState::Escape, _) => StripState::Text,
                 (StripState::Csi, c) if ('\x40'..='\x7e').contains(&c) => StripState::Text,
                 (StripState::Csi, _) => StripState::Csi,
-                (StripState::Osc, '\x07') => StripState::Text,
                 (StripState::Osc, '\x1b') => StripState::OscEscape,
                 (StripState::Osc, _) => StripState::Osc,
-                (StripState::OscEscape, _) => StripState::Text,
+                (StripState::Escape | StripState::OscEscape, _) | (StripState::Osc, '\x07') => {
+                    StripState::Text
+                }
             };
         }
         self.partial = rest.to_vec();
