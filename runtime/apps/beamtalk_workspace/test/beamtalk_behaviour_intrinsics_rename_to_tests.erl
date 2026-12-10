@@ -726,9 +726,7 @@ dynamic_class_rename_revert_checks_sites_under_lock(#{class_obj := ClassObj}) ->
 %%====================================================================
 
 setup_with_changelog_and_class_lock() ->
-    Fixture = setup_with_changelog(),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
-    {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    Fixture = setup_with_changelog_and_lock_only(),
     %% BT-5955: rename and `removeFromSystem` are edits of the single writer, so
     %% the BT-5777/5798/5824/5829/5844 race tests run them through it.
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
@@ -737,6 +735,21 @@ setup_with_changelog_and_class_lock() ->
 
 teardown_with_changelog_and_class_lock(Fixture) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+    teardown_with_changelog_and_lock_only(Fixture).
+
+%% The class lock without the edit executor. For the races whose interleaving
+%% needs a class load to land while a rename waits for a lock: a load is an
+%% edit of the single writer too (BT-5953), so with the executor running it
+%% queues behind the waiting rename and the lock is only released after the
+%% load returns. The lock body those races pin (sites found again under the
+%% locks) still runs for the entry points not yet on the executor.
+setup_with_changelog_and_lock_only() ->
+    Fixture = setup_with_changelog(),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    Fixture.
+
+teardown_with_changelog_and_lock_only(Fixture) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     stop_class('Bt5824Late'),
     teardown_with_changelog(Fixture).
@@ -820,7 +833,7 @@ rename_method_revert_checks_sites_under_lock(_Fixture) ->
 %% rename waits for a site's lock is found again under the locks, locked and
 %% rewritten.
 ordinary_class_rename_discovers_sites_under_lock_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_lock_only/0, fun teardown_with_changelog_and_lock_only/1,
         fun ordinary_class_rename_discovers_sites_under_lock/1}.
 
 ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
@@ -876,10 +889,10 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
 %%====================================================================
 
 rename_refuses_a_class_loaded_under_the_new_name_meanwhile_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0,
+    {setup, fun setup_with_changelog_and_lock_only/0,
         fun(Fixture) ->
             stop_class('Bt5829WidgetZed'),
-            teardown_with_changelog_and_class_lock(Fixture)
+            teardown_with_changelog_and_lock_only(Fixture)
         end,
         fun rename_refuses_a_class_loaded_under_the_new_name_meanwhile/1}.
 
