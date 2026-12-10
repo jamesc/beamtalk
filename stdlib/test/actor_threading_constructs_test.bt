@@ -110,10 +110,15 @@ TestCase subclass: ActorThreadingConstructsTest
 
   testSortInNilArmThreads => self assert: (self.a sortInNilArm: 1) equals: true
 
+  // 4 evaluations (the write) and a 3-element list: a leaked construct tuple
+  // has size 2.
   testTakeWhileArmValueIsTheListAndKeepsTheWrite =>
-    self assert: (self.a takeWhileArmValue: 1) equals: 302
+    self assert: (self.a takeWhileArmValue: 1) equals: 403
 
-  testPartitionArmValueAnswersAPairAndKeepsTheWrite =>
+  // 3 evaluations and the matching list #(2, 3); `first` on a leaked construct
+  // tuple raises. (A block that writes a local runs the fold, which answers the
+  // list pair.)
+  testPartitionArmValueAnswersTheMatchingListAndKeepsTheWrite =>
     self assert: (self.a partitionArmValue: 1) equals: 302
 
   testTakeWhileNonLastThreads =>

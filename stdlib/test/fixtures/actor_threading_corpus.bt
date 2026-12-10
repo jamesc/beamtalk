@@ -171,10 +171,10 @@ Actor subclass: ActorThreadingCorpus
     n := 0
     r := c
       ifNotNil: [:_x |
-        #(1, 2, 3)
+        #(1, 2, 3, 4)
           takeWhile: [:i |
             n := n + 1
-            i < 3
+            i < 4
           ]
       ]
     n * 100 + r size
@@ -189,7 +189,7 @@ Actor subclass: ActorThreadingCorpus
             i > 1
           ]
       ]
-    n * 100 + r size
+    n * 100 + r first size
 
   takeWhileNonLastReadWrite =>
     n := 0
