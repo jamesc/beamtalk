@@ -237,7 +237,10 @@ group_by(_List, Block) ->
 -spec partition(list(), function()) -> map().
 partition(List, Block) when is_list(List), is_function(Block, 1) ->
     {Matching, NonMatching} = lists:partition(Block, List),
-    #{<<"matching">> => Matching, <<"nonMatching">> => NonMatching};
+    #{
+        {beamtalk_string, <<"matching">>} => Matching,
+        {beamtalk_string, <<"nonMatching">>} => NonMatching
+    };
 partition(_List, Block) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("partition: expects a 1-argument block, got ~ts", [describe_value(Block)])
