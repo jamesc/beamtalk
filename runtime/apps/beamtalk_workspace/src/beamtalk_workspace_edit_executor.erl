@@ -117,7 +117,8 @@ job, answering `{ok, Result}`. What `Fun` raises is raised again in the caller,
 as is a job that died without answering (memory bound, deadline, killed).
 `{error, #beamtalk_error{}}` is a refusal where nothing ran: the `wait` was
 `no_wait` and the executor busy, the `{deadline, Ms}` passed in the queue, or
-the executor was gone when the edit was submitted. An executor that stops after
+the executor was gone when the edit was submitted (or not registered yet
+while its supervisor restarts it: `run/2` waits two seconds for it). An executor that stops after
 accepting the edit raises the structured `load_error` of a stopped job instead:
 whether the edit started is not known, and a started edit still finishes.
 
