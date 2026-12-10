@@ -547,3 +547,24 @@ fn a_repl_try_do_is_a_construct_tuple_only_where_the_root_unpacks_it() {
         }
     }
 }
+
+/// BT-5972: a loop or fold that is a whole statement (no assignment) reads its
+/// receiver as a value. A threading receiver is a producer sequenced ahead of
+/// the fold, whose value is `element(1, carrier)` and whose bindings the fold
+/// then starts from, not the `{List, Bindings}` carrier used as the list.
+#[test]
+fn a_bare_fold_statement_reads_its_threading_receiver_as_a_value() {
+    for fold in [
+        "(#(1, 2) collect: [:y | u := u + y]) inject: 0 into: [:a :x | t := t + 1. a + x]",
+        "(#(1, 2) collect: [:y | u := u + y]) detect: [:x | x > 5] ifNone: [t := t + 7. 0]",
+        "(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]",
+    ] {
+        let src = format!("t := 0\nu := 0\n{fold}\n#[t, u]");
+        for (entry, code) in both_outputs("bare_fold_receiver", &src, true) {
+            assert!(
+                code.contains("'erlang':'element'(1, _ThreadedResult"),
+                "{entry}: the fold does not read its receiver's value from the carrier\n{src}\n{code}"
+            );
+        }
+    }
+}
