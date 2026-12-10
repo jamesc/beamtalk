@@ -108,8 +108,7 @@ TestCase subclass: ActorThreadingConstructsTest
   testPartitionInNilArmNilUnchanged =>
     self assert: (self.a partitionInNilArm: nil) equals: 0
 
-  testSortInNilArmThreads =>
-    self assert: (self.a sortInNilArm: 1) equals: true
+  testSortInNilArmThreads => self assert: (self.a sortInNilArm: 1) equals: true
 
   testTakeWhileNonLastThreads =>
     self assert: self.a takeWhileNonLastReadWrite equals: 3
