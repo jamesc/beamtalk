@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3695: looped driver for examples/sicp (a Scheme reader + evaluator: Value objects, strings, Dictionary).
+
+Object subclass: PerfDriver
+
+  class run: n :: Integer -> Integer =>
+    reader := SchemeReader new
+    ev := SchemeEval new
+    env := ev defaultEnv
+    ev eval: (reader read: "(define fact (lambda (n) (if (= n 0) 1 (* n (fact (- n 1))))))") in: env
+    ev eval: (reader read: "(define fib (lambda (n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))))") in: env
+    acc := 0
+    1
+      to: n
+      do: [:i |
+        acc := acc + (ev eval: (reader read: "(fact 10)") in: env)
+        acc := acc + (ev eval: (reader read: "(fib 12)") in: env)
+      ]
+    acc
