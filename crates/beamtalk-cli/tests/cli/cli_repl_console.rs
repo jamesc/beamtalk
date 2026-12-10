@@ -286,6 +286,10 @@ fn remove_class_answers_on_a_console_bt_5968() {
     let spawned = repl.eval("Counter spawn increment", within);
     assert!(spawned.contains('1'), "{spawned:?}\n{}", repl.shown());
 
+    // Where the class says its source is, so a failure below shows the paths
+    // the workspace compared (BT-5968).
+    repl.eval("Counter sourceFile", within);
+
     let declined = repl.confirm(":remove-class Counter", "n", within);
     assert!(declined.contains("Aborted"), "{declined:?}");
     let still = repl.eval("Counter spawn increment", within);
@@ -302,6 +306,7 @@ fn remove_class_answers_on_a_console_bt_5968() {
         repl.shown()
     );
 
+    repl.eval(":changes", within);
     repl.confirm(":flush-destructive", "y", within);
     assert!(
         !counter_file.exists(),
