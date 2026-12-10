@@ -157,6 +157,7 @@ impl CoreErlangGenerator {
     ///          <_> -> {'error', T, E, Raw} end
     /// of <{'ok', V}> -> V  <{'error', …}> -> …reraise… end
     /// ```
+    #[allow(clippy::too_many_lines)] // one Core Erlang shape: bind, take, try/catch, answer
     pub(in crate::core_erlang) fn cell_sealed_self_send_doc(
         &mut self,
         receiver: Document<'static>,
