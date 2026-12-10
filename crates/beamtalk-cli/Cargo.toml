@@ -95,6 +95,9 @@ criterion.workspace = true
 # why: subprocess testing for the `beamtalk` CLI binary (BT-2084)
 assert_cmd = "2"
 predicates = "3"
+# why: BT-5968/BT-5971 — drive `beamtalk repl` on a real console (ConPTY on Windows, a pty
+# elsewhere); a piped stdin never takes the terminal paths those bugs are in.
+portable-pty = "0.9"
 # why: BT-3705 (ADR 0130 Phase 1) — the class-variable agreement property draws
 # programs from `beamtalk-core`'s shared `test_helpers` generator (the `test`
 # feature gates it) with a deterministic proptest runner, rather than a second
