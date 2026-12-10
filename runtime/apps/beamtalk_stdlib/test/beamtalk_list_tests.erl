@@ -377,16 +377,16 @@ partition_test() ->
         [1, 2, 3, 4, 5],
         fun(X) -> X > 3 end
     ),
-    ?assertEqual([4, 5], maps:get(<<"matching">>, Result)),
-    ?assertEqual([1, 2, 3], maps:get(<<"nonMatching">>, Result)).
+    ?assertEqual([4, 5], maps:get({beamtalk_string, <<"matching">>}, Result)),
+    ?assertEqual([1, 2, 3], maps:get({beamtalk_string, <<"nonMatching">>}, Result)).
 
 partition_none_match_test() ->
     Result = beamtalk_list:partition(
         [1, 2, 3],
         fun(X) -> X > 10 end
     ),
-    ?assertEqual([], maps:get(<<"matching">>, Result)),
-    ?assertEqual([1, 2, 3], maps:get(<<"nonMatching">>, Result)).
+    ?assertEqual([], maps:get({beamtalk_string, <<"matching">>}, Result)),
+    ?assertEqual([1, 2, 3], maps:get({beamtalk_string, <<"nonMatching">>}, Result)).
 
 partition_invalid_block_test() ->
     ?assertBtErrorTagged(
