@@ -158,17 +158,22 @@ impl ConsoleRepl {
         std::thread::spawn(move || {
             let mut stripper = Stripper::default();
             let mut buf = [0u8; 4096];
+            // The last bytes of the previous read, so a query split across two
+            // reads is still seen.
+            let mut tail: Vec<u8> = Vec::new();
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     return;
                 }
                 let chunk = &buf[..n];
+                tail.extend_from_slice(chunk);
                 // A Windows pseudo console asks where the cursor is (`ESC [ 6 n`)
                 // when it starts, and shows nothing until the host answers.
-                if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                if tail.windows(4).any(|w| w == b"\x1b[6n") {
                     let mut w = answer.lock().unwrap();
                     let _ = w.write_all(b"\x1b[1;1R").and_then(|()| w.flush());
                 }
+                tail.drain(..tail.len().saturating_sub(3));
                 raw_sink.lock().unwrap().extend_from_slice(chunk);
                 let text = stripper.feed(chunk);
                 sink.lock().unwrap().push_str(&text);
@@ -220,6 +225,17 @@ impl ConsoleRepl {
         }
     }
 
+    /// Send a line that asks `[y/N]`, answer it, and wait for the prompt
+    /// after the answer. Returns what the answer printed.
+    fn confirm(&mut self, line: &str, answer: &str, within: Duration) -> String {
+        let from = self.shown().len();
+        self.type_keys(&format!("{line}\r"));
+        let asked = self.wait_for(from, "[y/N]", within);
+        self.type_keys(&format!("{answer}\r"));
+        let end = self.wait_for(asked, "\n> ", within);
+        self.shown()[asked..end].to_string()
+    }
+
     /// Send a line and wait for the prompt after it. Returns what it printed.
     fn eval(&mut self, line: &str, within: Duration) -> String {
         let from = self.shown().len();
@@ -235,9 +251,21 @@ impl Drop for ConsoleRepl {
     }
 }
 
-/// BT-5968: `:remove-class` asks, and `y` removes the class without the
-/// REPL stopping to answer. The `[y/N]` answer is read from a console, not a
-/// pipe, so it takes the REPL's terminal path.
+/// The live counter the uat journey uses: one actor class in its own file.
+const COUNTER_SOURCE: &str = "// Copyright 2026 James Casey\n\
+// SPDX-License-Identifier: Apache-2.0\n\
+\n\
+/// A live counter.\n\
+Actor subclass: Counter\n\
+  state: count :: Integer = 0\n\
+\n\
+  /// Add one and answer the new count.\n\
+  increment -> Integer => self.count := self.count + 1\n";
+
+/// BT-5968: `:remove-class` asks, `y` removes the class (and stops its live
+/// actor) without the REPL stopping to answer, and `:flush-destructive` then
+/// deletes the file. The `[y/N]` answers are read from a console, not a pipe,
+/// so they take the REPL's terminal path.
 #[test]
 #[cfg_attr(
     not(windows),
@@ -245,6 +273,8 @@ impl Drop for ConsoleRepl {
 )]
 fn remove_class_answers_on_a_console_bt_5968() {
     let project = cli_common::fixture_project();
+    let counter_file = project.path().join("src").join("Counter.bt");
+    std::fs::write(&counter_file, COUNTER_SOURCE).expect("write src/Counter.bt");
     let _stop = cli_common::WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
         name: None,
@@ -252,27 +282,31 @@ fn remove_class_answers_on_a_console_bt_5968() {
     let mut repl = ConsoleRepl::start(project.path());
     let within = Duration::from_mins(1);
 
+    // A live actor of the class, as the journey has when it removes it.
+    let spawned = repl.eval("Counter spawn increment", within);
+    assert!(spawned.contains('1'), "{spawned:?}\n{}", repl.shown());
+
+    let declined = repl.confirm(":remove-class Counter", "n", within);
+    assert!(declined.contains("Aborted"), "{declined:?}");
+    let still = repl.eval("Counter spawn increment", within);
     assert!(
-        repl.eval("Greeter new hello", within).contains("\"hello\""),
-        "Greeter did not load:\n{}",
+        still.contains('1'),
+        "after n the class still spawns: {still:?}"
+    );
+
+    repl.confirm(":remove-class Counter", "y", within);
+    let gone = repl.eval("Counter spawn", within);
+    assert!(
+        gone.contains("not found") || gone.contains("Unresolved") || gone.contains("Error"),
+        "the class was not removed: {gone:?}\n{}",
         repl.shown()
     );
 
-    let from = repl.shown().len();
-    repl.type_keys(":remove-class Greeter\r");
-    let asked = repl.wait_for(from, "[y/N]", within);
-    repl.type_keys("n\r");
-    repl.wait_for(asked, "Aborted", within);
-    repl.wait_for(asked, "\n> ", within);
-
-    let from = repl.shown().len();
-    repl.type_keys(":remove-class Greeter\r");
-    let asked = repl.wait_for(from, "[y/N]", within);
-    repl.type_keys("y\r");
-    repl.wait_for(asked, "\n> ", within);
+    repl.confirm(":flush-destructive", "y", within);
     assert!(
-        repl.eval("Greeter new", within).contains("not found"),
-        "the class was not removed:\n{}",
+        !counter_file.exists(),
+        "`:flush-destructive` did not delete {}:\n{}",
+        counter_file.display(),
         repl.shown()
     );
 }
@@ -297,7 +331,9 @@ fn ctrl_c_interrupts_an_evaluation_on_a_console_bt_5971() {
     // sleep: let the evaluation start before the interrupt arrives.
     std::thread::sleep(Duration::from_secs(2));
     repl.type_keys("\x03");
-    repl.wait_for(from, "Interrupted", Duration::from_secs(30));
+    let interrupted = repl.wait_for(from, "Interrupted", Duration::from_secs(30));
+    // The prompt that follows the interrupt is not the answer to the next line.
+    repl.wait_for(interrupted, "\n> ", Duration::from_secs(30));
     assert!(
         repl.eval("1 + 1", Duration::from_secs(30)).contains('2'),
         "the REPL did not answer after the interrupt:\n{}",
