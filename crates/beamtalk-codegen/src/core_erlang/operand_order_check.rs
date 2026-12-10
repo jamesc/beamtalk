@@ -213,7 +213,10 @@ fn is_keyword(word: &str) -> bool {
 /// `READS`: a read of mutable process state a sibling that runs code can
 /// change — a process-dictionary lookup `erlang:get(Key)` and a block
 /// literal's creation-time `beamtalk_actor_state:capture/2` (BT-4722), which
-/// reads the live cell.
+/// reads the live cell, and `beamtalk_actor_state:take/0`, the cell-source
+/// capture of a closure created in a bracketed region or a cell-mode method
+/// body (ADR 0156 Phase 1): two captures commute, only a sibling that runs code
+/// can change what they read.
 fn call_effect(module: Option<&str>, function: Option<&str>, atomic: bool) -> Effect {
     if !atomic {
         return RUNS;
@@ -225,7 +228,8 @@ fn call_effect(module: Option<&str>, function: Option<&str>, atomic: bool) -> Ef
         // BT-4722: a block literal's creation-time capture reads the live cell,
         // so a sibling operand that runs code and writes that state must be
         // sequenced before it.
-        (Some("erlang"), Some("get")) | (Some("beamtalk_actor_state"), Some("capture")) => READS,
+        (Some("erlang"), Some("get"))
+        | (Some("beamtalk_actor_state"), Some("capture" | "take")) => READS,
         _ => RUNS,
     }
 }
@@ -747,6 +751,17 @@ mod tests {
         let lazy = "case call 'erlang':'get'(K) of <M> when 'true' -> fun () -> call 'erlang':'put'(K, M) end";
         let code = module(&format!("[{lazy}, {read}]"));
         assert!(found(&code).is_empty());
+    }
+
+    #[test]
+    fn two_cell_captures_do_not_race_but_one_beside_code_does() {
+        // ADR 0156 Phase 1: `c ifTrue: [^1] ifFalse: [^2]` in a cell-mode
+        // method builds two closures that each `take()` the cell.
+        let capture = "let C = call 'beamtalk_actor_state':'take'() in fun () -> C";
+        let code = module(&format!("[{capture}, {capture}]"));
+        assert!(found(&code).is_empty());
+        let code = module(&format!("[{capture}, call 'm':'a'(X)]"));
+        assert_eq!(found(&code), vec![(RacingConstruct::ListCell, 2)]);
     }
 
     #[test]

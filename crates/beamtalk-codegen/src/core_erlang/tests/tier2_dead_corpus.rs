@@ -197,6 +197,8 @@ const REJECTED_HOLDERS: &[&str] = &[
     "arm-block-value",
     "arm-block-returned",
     "arm-block-passed",
+    "arm-block-collected",
+    "arm-block-folded",
     "cond-block-value",
 ];
 
@@ -211,11 +213,6 @@ const ANSWERED_HOLDERS: &[&str] = &[
     "arm-block-one",
     "arm-block-param",
     "arm-block-paren",
-    // BT-5964: the validator accepts these although the answered block is the
-    // collected or folded value; it raises `stateful_block_dispatch` if applied.
-    // They move to `REJECTED_HOLDERS` when the validator follows arm values.
-    "arm-block-collected",
-    "arm-block-folded",
     "arm-block-three",
     "arm-mixed-write",
     "arm-mixed-write-first",

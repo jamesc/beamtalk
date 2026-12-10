@@ -78,6 +78,10 @@ pub struct CodegenOptions {
     /// `None` = read from `BEAMTALK_CODEGEN_DIAGNOSTICS` env var at generator creation.
     /// `Some(true/false)` = override the env var (used by tests).
     pub(in crate::core_erlang) codegen_diagnostics: Option<bool>,
+    /// ADR 0156 Phase 1 (BT-5948): override for the temporary compile-wide
+    /// cell-mode flag. `None` = read `BEAMTALK_ACTOR_CELL_MODE` at generator
+    /// creation; `Some(true/false)` overrides the env var (used by tests).
+    pub(in crate::core_erlang) actor_cell_mode: Option<bool>,
     /// Test hook: record a synthetic `ThreadedIr` verifier finding after
     /// generation (see [`Self::with_injected_verifier_violation`]).
     pub(in crate::core_erlang) inject_verifier_violation: bool,
@@ -113,6 +117,18 @@ pub struct CodegenOptions {
         beamtalk_core::semantic_analysis::ProtocolSourceMap,
 }
 
+/// ADR 0156 Phase 1 (BT-5948): whether the temporary compile-wide cell-mode
+/// flag (`BEAMTALK_ACTOR_CELL_MODE=1`) is set in this process's environment.
+///
+/// The one reader of the variable: the generator's default and the stdlib
+/// build's staleness stamp both go through it, so a build in one mode is never
+/// mistaken for up to date in the other. Removed with the flag in Phase 2.
+#[must_use]
+pub fn actor_cell_mode_from_env() -> bool {
+    std::env::var(crate::core_erlang::actor_state_access::ACTOR_CELL_MODE_ENV)
+        .is_ok_and(|v| v == "1")
+}
+
 impl CodegenOptions {
     /// Creates default options with the given module name.
     pub fn new(module_name: &str) -> Self {
@@ -126,6 +142,7 @@ impl CodegenOptions {
             stdlib_mode: false,
             pre_class_hierarchy: Vec::new(),
             codegen_diagnostics: None,
+            actor_cell_mode: None,
             inject_verifier_violation: false,
             beamtalk_version: None,
             otp_release: None,
@@ -172,6 +189,16 @@ impl CodegenOptions {
     #[must_use]
     pub fn with_codegen_diagnostics(mut self, enabled: bool) -> Self {
         self.codegen_diagnostics = Some(enabled);
+        self
+    }
+
+    /// ADR 0156 Phase 1 (BT-5948): lower actor instance method bodies in cell
+    /// mode (a field read is a cell get, a write a put), overriding the
+    /// `BEAMTALK_ACTOR_CELL_MODE` environment variable. Temporary: the flag
+    /// exists only until Phase 2 (BT-5949) makes cell mode the default.
+    #[must_use]
+    pub fn with_actor_cell_mode(mut self, enabled: bool) -> Self {
+        self.actor_cell_mode = Some(enabled);
         self
     }
 

@@ -60,6 +60,13 @@ Actor subclass: Bt5946Pin
       [self writeThenRaise] ensure: [sink record: self.x]
     ] on: Error do: [:e | nil]
 
+  // A cascade to `self` opts the method out of cell mode (it sends through the
+  // generic path, which rewinds), so it answers the threaded 0 in both modes.
+  viaCascadeSelfSend: sink =>
+    [
+      [self writeThenRaise; yourself] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
   viaDoBlock: sink =>
     [
       [self writeThenRaiseInSend] ensure: [sink record: self.x]
@@ -114,3 +121,17 @@ Actor subclass: Bt5946Pin
     self pair: (self bumpX) with: self.x
 
   pair: a with: b => (a * 1000) + b
+
+  // --- Result tryDo: carries on after the error, so it rolls back like on:do: ---
+  tryDoDiscardsFieldWrites =>
+    Result
+      tryDo: [
+        self.x := 5
+        1 / 0
+      ]
+    self.x
+
+  tryDoPassesCallerReturnThrough =>
+    Result tryDo: [^7]
+    self.x := 99
+    1

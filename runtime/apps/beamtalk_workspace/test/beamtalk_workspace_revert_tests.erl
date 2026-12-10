@@ -700,13 +700,18 @@ in_class_process(Pid, Fun) ->
     Result.
 
 with_edit_servers(Body) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     {ok, Lock} = beamtalk_workspace_class_lock:start_link(),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
+    %% BT-5955: the BT-5942 cases run the entry points through the single-writer
+    %% edit executor, with its class-process submitter rule.
+    {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
     try
         Body()
     after
+        beamtalk_test_proc:shutdown(Executor),
         beamtalk_test_proc:shutdown(Sup),
         beamtalk_test_proc:shutdown(Lock)
     end.
