@@ -520,6 +520,13 @@ The self-edit case hangs today, with the job (not the caller) holding the class 
 - **W2 needs nothing new today.** Only `eval` and `run-entry` stream, and they keep the one-pending-eval rule and tag their `out` frames with the request id. W5 (replacing `eval_busy`) is not changed.
 - **Not in B1:** `cancel-tests` as an alias of `interrupt` and retiring `beamtalk_repl_test_stops`, rendering an eval result in the job, and the client opt-in (CLI, REPL, MCP, VS Code, LiveView; B2, BT-5935 for MCP `id` correlation). Only the Rust `AuthHandshake::with_request_jobs` exists.
 
+### MCP client opt-in note (BT-5935, 2026-12-10)
+
+- **MCP correlates by `id` and opts in.** `beamtalk-mcp` now runs each socket through one task that routes every reply to the request carrying its `id`, so a reply, an `out` chunk or a push arriving out of turn is no longer taken for the one request in flight. It sends `request_jobs: true` in `auth` and reads the `auth_ok` echo (`AuthHandshake::request_jobs_granted`).
+- **Fallback kept.** Against a workspace that does not echo the opt-in (a node that predates B1), MCP serves one request at a time and interrupts over the second short-lived connection, exactly as before. The second-connection path stays as a fallback and is covered by its own test; it is not removed, because an MCP server and a workspace are upgraded separately (the version lock refuses a stale toolchain, but a workspace built before B1 and one after it share a protocol version).
+- **Evals are still sent one at a time** on an opted-in socket (the session has one eval slot, W5 unchanged); every other op may overlap.
+- **Cancelling.** The `interrupt` tool sends `interrupt {target}` on the same socket for every request in flight, which stops an eval and a test run alike. A request the caller gives up on (a client-side timeout, or a cancelled tool call dropping its future) is stopped the same way, and the socket stays open. MCP uses `interrupt {target}`, not `cancel-tests`; the alias is BT-5934.
+
 ## Decisions reserved to the owner
 
 Both reserved decisions are resolved; see [Owner decisions](#owner-decisions-2026-12-09).

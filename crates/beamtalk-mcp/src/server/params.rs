@@ -26,7 +26,7 @@ pub struct EvaluateParams {
     pub trace: Option<bool>,
     /// Per-call limit on how long to wait for the evaluation, in seconds.
     #[schemars(
-        description = "Maximum seconds to wait for this evaluation (default 30, or BEAMTALK_MCP_EVAL_TIMEOUT). On expiry the connection is closed; use the interrupt tool to cancel a running evaluation instead of waiting."
+        description = "Maximum seconds to wait for this evaluation (default 30, or BEAMTALK_MCP_EVAL_TIMEOUT). On expiry the evaluation is interrupted (against a workspace that predates request jobs the connection is closed instead); use the interrupt tool to cancel a running evaluation instead of waiting."
     )]
     pub timeout_secs: Option<u64>,
 }
