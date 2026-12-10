@@ -162,3 +162,17 @@ fn a_class_method_closure_unpacks_a_fold_producer_assigned_to_a_local() {
         "the closure unpacks the fold's local: {code}"
     );
 }
+
+/// BT-5980: a producer nested in an operand of the assigned value
+/// (`s := 1 + (xs inject: ...)`) in a nil arm also unpacks its local.
+#[test]
+fn a_nil_arm_unpacks_a_fold_producer_nested_in_an_assigned_operand() {
+    let src = "Actor subclass: Nn\n  state: n = 0\n  arm: c =>\n    c ifNotNil: [:_x |\n      m := 0\n      s := 1 + (#(1, 2) inject: 0 into: [:acc :e | m := m + e. acc + e])\n      m + s]\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("nn")).expect("codegen");
+    assert!(
+        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        "the arm unpacks the nested fold's local: {code}"
+    );
+}
