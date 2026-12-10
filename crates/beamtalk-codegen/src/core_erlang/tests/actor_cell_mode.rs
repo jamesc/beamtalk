@@ -100,7 +100,10 @@ fn the_flag_on_ensure_notes_the_unwound_throw_before_the_reraise() {
     let raise = code[note..]
         .find("primop 'raw_raise'")
         .unwrap_or_else(|| panic!("no raw_raise after the note: {code}"));
-    assert!(raise > 0, "{code}");
+    assert!(
+        !code[note..note + raise].contains("apply "),
+        "note_unwound must sit directly before the re-raise, after the cleanup: {code}"
+    );
 }
 
 #[test]
