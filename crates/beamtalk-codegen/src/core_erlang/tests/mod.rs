@@ -444,6 +444,7 @@ mod racing_operand_corpus;
 mod recv_type;
 mod repl_cached_binding_corpus;
 mod residual_dynamic_sends;
+mod return_threading_construct;
 mod shadowed_class_direct_calls;
 mod sibling_snapshot;
 mod stale_read_sites;

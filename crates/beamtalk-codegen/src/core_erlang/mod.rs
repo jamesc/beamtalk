@@ -489,8 +489,11 @@ impl CoreErlangGenerator {
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
                     // Return in Core Erlang is just the value: a construct that
-                    // threads here is lowered as a producer above, so a carrier
-                    // reaching this arm is a codegen error, not a tuple value.
+                    // threads under `^` is lowered as a producer by the body walker
+                    // (`classify_*_body_expr`'s early-return handling,
+                    // `generate_class_method_return`), so a carrier reaching this
+                    // arm is a codegen error, not a tuple value
+                    // (`return_threading_construct` pins it per frame).
                     self.generate_expression(value)
                 }
             }
