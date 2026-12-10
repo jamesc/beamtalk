@@ -891,6 +891,7 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
             beamtalk_message_dispatch:send(Self, Selector, Args)
     end.
 
+-ifdef(TEST).
 -doc """
 Unwrap a dispatch result, update pdict state, and return the value.
 
@@ -908,6 +909,7 @@ boundary from catching it.
 ) -> term().
 unwrap_dispatch_result(DispatchResult) ->
     unwrap_dispatch_result(rewind, DispatchResult).
+-endif.
 
 %% `rewind`: an error answer stores its entry state back to the cell (a
 %% `safe_dispatch/3` answer). `keep_cell`: the cell keeps what the callee wrote
