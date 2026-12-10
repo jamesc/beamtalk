@@ -488,8 +488,10 @@ impl CoreErlangGenerator {
                     };
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
-                    // Return in Core Erlang is just the value
-                    self.lower_expression(value).map(carrier::Lowered::into_doc)
+                    // Return in Core Erlang is just the value: a construct that
+                    // threads here is lowered as a producer above, so a carrier
+                    // reaching this arm is a codegen error, not a tuple value.
+                    self.generate_expression(value)
                 }
             }
             Expression::FieldAccess {
