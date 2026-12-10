@@ -34,6 +34,7 @@ workspace layer dynamically (see that module's moduledoc).
 
 -export([
     classRenameSelector/3,
+    classRenameSelector/4,
     classRenameSelectorIfAbsent/4,
     %% Shared with the workspace `rename-method` op (BT-5728).
     ensure_valid_new_selector/2,
