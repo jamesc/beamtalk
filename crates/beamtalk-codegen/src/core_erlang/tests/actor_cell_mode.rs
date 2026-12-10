@@ -147,3 +147,18 @@ fn a_nil_arm_that_assigns_a_local_lowers_in_cell_mode_and_unpacks_a_fold_produce
         "the arm unpacks the fold's local: {code}"
     );
 }
+
+/// BT-5980: the same producer right-hand side in a class-method closure
+/// (`threads_no_actor_state` covers class methods too) unpacks the local its
+/// fold writes, instead of binding the raw `{Value, Map}` carrier.
+#[test]
+fn a_class_method_closure_unpacks_a_fold_producer_assigned_to_a_local() {
+    let src = "Object subclass: Cm2\n  class run: xs =>\n    xs collect: [:x |\n      m := 0\n      s := #(1, 2) inject: 0 into: [:acc :e | m := m + e. acc + e]\n      m + s]\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("cm2")).expect("codegen");
+    assert!(
+        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        "the closure unpacks the fold's local: {code}"
+    );
+}

@@ -538,7 +538,8 @@ impl CoreErlangGenerator {
         // so that any uses of the variable in the RHS see the previous binding.
         //
         // A class method threads nothing (ADR 0130 §3): `value` is compiled as
-        // an ordinary expression and bound, with no prelude of its own.
+        // an ordinary expression and bound, with no prelude of its own,
+        // unless it is a producer (below).
         // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
         // root sites sequence their producers ahead, like an actor method's.)
         // BT-5980: a producer right-hand side (`s := xs inject: 0 into: [...]`
