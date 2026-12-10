@@ -53,22 +53,32 @@ stop(_) ->
 runs_in_a_supervised_job_that_holds_the_executor_slot(_) ->
     fun() ->
         Caller = self(),
-        {ok, {JobPid, Queued, Children}} =
+        {ok, {JobPid, Queued, Children, Other}} =
             beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) ->
                 %% The slot is this edit's: another one waits behind it.
                 Other = spawn(fun() ->
                     beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
                 end),
                 ok = wait_queued(Other),
-                {self(), beamtalk_workspace_edit_executor:queued() =:= [Other], [
-                    P
-                 || {_, P, _, _} <- supervisor:which_children(beamtalk_workspace_install_job_sup)
-                ]}
+                {
+                    self(),
+                    beamtalk_workspace_edit_executor:queued() =:= [Other],
+                    [
+                        P
+                     || {_, P, _, _} <- supervisor:which_children(
+                            beamtalk_workspace_install_job_sup
+                        )
+                    ],
+                    Other
+                }
             end),
         ?assertNotEqual(Caller, JobPid),
         ?assert(Queued),
         ?assert(lists:member(JobPid, Children)),
-        %% The job is gone and the slot with it.
+        %% The job is gone and the slot with it. The executor frees the slot when
+        %% the job's wrapper process ends, which is after the job's reply, so the
+        %% waiter leaves the queue asynchronously: wait for it, then assert.
+        ok = wait_dequeued(Other),
         ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
         ?assertEqual(
             {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
@@ -307,6 +317,22 @@ wait_queued(Waiter, N) ->
             %% sleep: polling for the other edit to queue behind the running one.
             timer:sleep(10),
             wait_queued(Waiter, N - 1)
+    end.
+
+%% Poll until `Waiter` has left the queue (the executor started its edit).
+wait_dequeued(Waiter) ->
+    wait_dequeued(Waiter, 500).
+
+wait_dequeued(Waiter, 0) ->
+    error({still_queued, Waiter});
+wait_dequeued(Waiter, N) ->
+    case lists:member(Waiter, beamtalk_workspace_edit_executor:queued()) of
+        false ->
+            ok;
+        true ->
+            %% sleep: polling for the executor to start the waiter once the job's wrapper ends.
+            timer:sleep(10),
+            wait_dequeued(Waiter, N - 1)
     end.
 
 %% BT-5928: the commit claim and the interrupt are one atomic step.
