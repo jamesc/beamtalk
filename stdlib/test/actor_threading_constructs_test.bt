@@ -110,6 +110,12 @@ TestCase subclass: ActorThreadingConstructsTest
 
   testSortInNilArmThreads => self assert: (self.a sortInNilArm: 1) equals: true
 
+  testTakeWhileArmValueIsTheListAndKeepsTheWrite =>
+    self assert: (self.a takeWhileArmValue: 1) equals: 302
+
+  testPartitionArmValueAnswersAPairAndKeepsTheWrite =>
+    self assert: (self.a partitionArmValue: 1) equals: 302
+
   testTakeWhileNonLastThreads =>
     self assert: self.a takeWhileNonLastReadWrite equals: 3
 

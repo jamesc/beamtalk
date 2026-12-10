@@ -165,6 +165,32 @@ Actor subclass: ActorThreadingCorpus
       ]
     n > 0
 
+  // BT-5980: the op is the last statement of a nil arm whose value is used. The
+  // arm answers the op's value, not its construct tuple, and the write survives.
+  takeWhileArmValue: c =>
+    n := 0
+    r := c
+      ifNotNil: [:_x |
+        #(1, 2, 3)
+          takeWhile: [:i |
+            n := n + 1
+            i < 3
+          ]
+      ]
+    n * 100 + r size
+
+  partitionArmValue: c =>
+    n := 0
+    r := c
+      ifNotNil: [:_x |
+        #(1, 2, 3)
+          partition: [:i |
+            n := n + 1
+            i > 1
+          ]
+      ]
+    n * 100 + r size
+
   takeWhileNonLastReadWrite =>
     n := 0
     @expect discarded_update
