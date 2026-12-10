@@ -2341,6 +2341,66 @@ terminate_kills_request_jobs_test() ->
     after 5000 -> error(job_not_killed)
     end.
 
+%% BT-6001: a `flush` job writes the workspace's files, so a socket close must
+%% not cut it short (BT-5648); a read-only job dies with its connection.
+terminate_spares_a_flush_job_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"flush">>, #{})),
+    {ok, Pid, MonRef} = beamtalk_repl_jobs:start(
+        self(),
+        <<"req-flush">>,
+        [],
+        fun() ->
+            receive
+                finish -> ok
+            end
+        end,
+        #{detached => true}
+    ),
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
+    ok = beamtalk_ws_handler:terminate(normal, #{}, State),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> error(flush_job_killed)
+    after 200 -> ok
+    end,
+    Pid ! finish,
+    receive
+        {'DOWN', MonRef, process, Pid, normal} -> ok
+    after 5000 -> error(flush_job_did_not_finish)
+    end.
+
+detached_job_outlives_its_owner_test() ->
+    Test = self(),
+    {Owner, OwnerRef} = spawn_monitor(fun() ->
+        {ok, Pid, _} = beamtalk_repl_jobs:start(
+            Test,
+            <<"req-detached">>,
+            [],
+            fun() ->
+                receive
+                    finish -> ok
+                end
+            end,
+            #{detached => true}
+        ),
+        Test ! {job, Pid}
+    end),
+    Job =
+        receive
+            {job, J} -> J
+        after 5000 -> error(no_job)
+        end,
+    receive
+        {'DOWN', OwnerRef, process, Owner, _} -> ok
+    after 5000 -> error(owner_did_not_exit)
+    end,
+    ?assert(is_process_alive(Job)),
+    exit(Job, kill).
+
+survives_owner_names_only_writing_ops_test() ->
+    ?assert(beamtalk_repl_jobs:survives_owner(<<"flush">>)),
+    ?assertNot(beamtalk_repl_jobs:survives_owner(<<"eval">>)),
+    ?assertNot(beamtalk_repl_jobs:survives_owner(<<"describe">>)).
+
 job_dies_with_its_owner_without_terminate_test() ->
     %% BT-5933 review: an owner that dies without `terminate/3` must not leave
     %% its job running or registered.
