@@ -140,6 +140,7 @@ pub(in crate::core_erlang) mod actor_state_helper {
     pub const GET: Helper<3> = Helper::new("get");
     pub const PUT: Helper<3> = Helper::new("put");
     pub const HAS: Helper<2> = Helper::new("has");
+    pub const HAS_CAPTURE: Helper<3> = Helper::new("has");
     pub const CLEAR: Helper<2> = Helper::new("clear");
     pub const SUPER_SEND: Helper<5> = Helper::new("super_send");
 
@@ -162,6 +163,7 @@ pub(in crate::core_erlang) mod actor_state_helper {
         GET.entry(),
         PUT.entry(),
         HAS.entry(),
+        HAS_CAPTURE.entry(),
         CLEAR.entry(),
         SUPER_SEND.entry(),
     ];
@@ -548,7 +550,15 @@ impl CoreErlangGenerator {
                 "read_field",
                 [name(), self.cell_view_doc()],
             ),
-            "hasField:" => actor_state_call(actor_state_helper::HAS, [leaf::var("Self"), name()]),
+            // Away from home a closure answers from its capture, as `self.x`
+            // (`get/3`) and `fieldAt:` (`view/2`) do: `hasField:` never raises.
+            "hasField:" if self.in_method_cell_mode() => {
+                actor_state_call(actor_state_helper::HAS, [leaf::var("Self"), name()])
+            }
+            "hasField:" => actor_state_call(
+                actor_state_helper::HAS_CAPTURE,
+                [leaf::var("Self"), name(), self.closure_capture_doc()],
+            ),
             "clearField:" => {
                 let ok_var = self.fresh_temp_var("ClrOk");
                 docvec![

@@ -32,6 +32,11 @@ Actor subclass: ClosureCellCounter
     self twice: [self.n printString]
     self.n
 
+  // BT-5979: `hasField:` never raises; away from home it answers from the capture.
+  hasFieldVia: other =>
+    b := [self hasField: #n]
+    other run: b
+
   peekVia: other =>
     b := [self.n]
     self.n := 99

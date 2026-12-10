@@ -5058,3 +5058,24 @@ fn test_self_slot_reflection_lowers_in_cell_mode() {
         &["'beamtalk_primitive':'send'(State"],
     );
 }
+
+/// BT-5979: `hasField:` in a closure answers from the capture away from home
+/// (`has/3`), where the method body reads the cell (`has/2`).
+#[test]
+fn test_self_has_field_in_closure_uses_capture() {
+    let code = codegen(concat!(
+        "Actor subclass: Srv\n",
+        "  state: x = 0\n\n",
+        "  go => [self hasField: #x]\n",
+    ));
+    assert_has(
+        "closure hasField: passes the capture",
+        &code,
+        &["call 'beamtalk_actor_state':'has'(Self, "],
+    );
+    assert_lacks(
+        "closure hasField: is not the 2-arity home-only read",
+        &code,
+        &["call 'beamtalk_actor_state':'has'(Self, 'x')"],
+    );
+}
