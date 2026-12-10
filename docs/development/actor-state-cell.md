@@ -796,15 +796,18 @@ method's. Every module a current compiler writes carries it, so the
 cell-mode/threaded hierarchy mix this limited exists only across a stale
 build, which the build stamps (compiler version and dirty tag) rebuild.
 
-**Methods that still keep the threaded lowering (BT-5977, BT-5949).** Cell
-mode is the default, but a method with one of four constructs keeps the
+**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979).** Cell
+mode is the default, but a method with one of the constructs below keeps the
 threaded lowering, because the cell lowering does not yet answer it as the
 threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists each as
-`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, self slot
-reflection (`fieldAt:`, `fieldAt:put:`, `hasField:`, `clearField:`), a list
+`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, a list
 operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:`, `sort:`, `sortBy:`), and a nil conditional whose
-arm assigns a local. Such a method still gets `keep_cell` on its aliased and
+arm assigns a local. Self slot reflection (`fieldAt:`, `fieldAt:put:`,
+`hasField:`, `clearField:`) no longer opts out (BT-5979): in a cell-mode method
+(or a closure in one) it reads and writes the cell through
+`beamtalk_reflection:read_field/2` on the state view and
+`beamtalk_actor_state:put/3`, `has/2` and `clear/2`. Such a method still gets `keep_cell` on its aliased and
 `perform:` self-sends, because the rule follows the module's attribute, not the
 method's lowering, so it can answer 9 where its own threaded body answers 0 for
 a direct callee. Each construct has to move to the cell lowering before the

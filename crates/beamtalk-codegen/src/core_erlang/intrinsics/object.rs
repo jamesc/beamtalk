@@ -1256,6 +1256,9 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
     ) -> Result<Option<Document<'static>>> {
         debug_assert_eq!(arguments.len(), 1);
+        if let Some(doc) = self.cell_self_slot_reflection_doc(receiver, "fieldAt:", arguments)? {
+            return Ok(Some(doc));
+        }
         // Fast-path for `self` receiver in actor context.
         // Avoids sync_send(self()) → gen_server:call(self(), ...) → deadlock.
         if receiver.is_self()
@@ -1368,6 +1371,11 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
     ) -> Result<Option<Document<'static>>> {
         debug_assert_eq!(arguments.len(), 2);
+        if let Some(doc) =
+            self.cell_self_slot_reflection_doc(receiver, "fieldAt:put:", arguments)?
+        {
+            return Ok(Some(doc));
+        }
         // Fast-path for `self` receiver in actor context.
         // Avoids sync_send(self()) → gen_server:call(self(), ...) → deadlock.
         //
@@ -1481,6 +1489,9 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
     ) -> Result<Option<Document<'static>>> {
         debug_assert_eq!(arguments.len(), 1);
+        if let Some(doc) = self.cell_self_slot_reflection_doc(receiver, "hasField:", arguments)? {
+            return Ok(Some(doc));
+        }
         // Fast-path for `self` receiver in actor instance
         // context. Avoids sync_send(self()) → deadlock.
         if receiver.is_self()
@@ -1536,6 +1547,9 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
     ) -> Result<Option<Document<'static>>> {
         debug_assert_eq!(arguments.len(), 1);
+        if let Some(doc) = self.cell_self_slot_reflection_doc(receiver, "clearField:", arguments)? {
+            return Ok(Some(doc));
+        }
         // Fast-path for `self` receiver in actor instance
         // context. Avoids sync_send(self()) → deadlock.
         // Method-body-level state threading is handled by
