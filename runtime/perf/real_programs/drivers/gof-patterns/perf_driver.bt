@@ -1,0 +1,33 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3695: looped driver for examples/gof-patterns (value-object patterns plus the observer actor).
+
+Object subclass: PerfDriver
+
+  class run: n :: Integer -> Integer =>
+    acc := 0
+    bus := EventBus spawn
+    col := EventCollector spawn
+    bus subscribe: col
+    1
+      to: n
+      do: [:i |
+        drink := Milk wrap: (Sugar wrap: Espresso new)
+        acc := acc + drink description size
+        buf := TextBuffer withText: "hello"
+        h := CommandHistory on: buf
+        h := h execute: (InsertCommand at: 6 insert: " world")
+        h := h undo
+        acc := acc + h buffer text size
+        d := (FsDir name: "src") add: (FsFile name: "a.bt" size: 10)
+        acc := acc + d size
+        acc := acc + ((Sorter ascending) sort: #(5, 3, 9, 1, 7)) first
+        el := ((HtmlBuilder buildTag: "a") withAttr: "href" value: "x") withText: "t"
+        acc := acc + el build render size
+        acc := acc + ((CsvExporter new) export: #(#("a", "1"), #("b", "2"))) size
+        (i % 50) =:= 0 ifTrue: [bus notify: "tick"]
+      ]
+    bus stop
+    col stop
+    acc

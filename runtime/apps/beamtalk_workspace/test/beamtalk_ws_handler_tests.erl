@@ -2242,6 +2242,92 @@ interrupting_a_job_answers_interrupted_test() ->
     end,
     ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(Session, <<"req-1">>)).
 
+%%% BT-5934: `cancel-tests` is an alias of `interrupt` for a run id (opted in)
+
+%% A test op's request job, registered under its request id and its `run` id,
+%% the way `start_request_job/3` does for `test`, `test-all` and `load-tests`.
+start_test_job(Session, ReqId, RunId) ->
+    Test = self(),
+    {ok, Pid, MonRef} = beamtalk_repl_jobs:start(Session, ReqId, [RunId], fun() ->
+        beamtalk_repl_test_runs:run(RunId, fun() ->
+            Test ! {run_started, self()},
+            receive
+                never -> {value, never}
+            end
+        end)
+    end),
+    receive
+        {run_started, _} -> ok
+    after 5000 -> error(run_not_started)
+    end,
+    {Pid, MonRef}.
+
+run_alias_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_test_proc:stop_registered(beamtalk_repl_test_stops),
+            case beamtalk_repl_test_stops:start_link() of
+                {ok, Pid} -> unlink(Pid);
+                {error, {already_started, _}} -> ok
+            end
+        end,
+        fun(_) -> beamtalk_test_proc:stop_registered(beamtalk_repl_test_stops) end, [
+            fun cancel_tests_interrupts_the_job_registered_under_the_run_id/0,
+            fun interrupt_target_names_a_run_id_too/0,
+            fun cancel_tests_without_a_job_is_unchanged/0
+        ]}.
+
+cancel_tests_interrupts_the_job_registered_under_the_run_id() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"test-all">>, #{})),
+    {Pid, MonRef} = start_test_job(self(), <<"req-1">>, <<"run-b2-1">>),
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
+    {[{text, CancelBin}], _} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"cancel-tests">>, #{<<"run">> => <<"run-b2-1">>})}, State
+    ),
+    %% The reply to `cancel-tests` is unchanged: how many run processes stopped.
+    ?assertMatch(#{<<"value">> := #{<<"stopped">> := 1}}, json:decode(CancelBin)),
+    receive
+        {'DOWN', MonRef, process, Pid, _} = Down ->
+            {[{text, Bin}], State2} = beamtalk_ws_handler:websocket_info(Down, State),
+            ?assertEqual(
+                <<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)
+            ),
+            ?assertEqual(#{}, State2#ws_state.jobs)
+    after 5000 -> error(no_down)
+    end,
+    %% The stop was consumed with the run, so the id is free again.
+    ?assertEqual(
+        {value, #{<<"ok">> => true}},
+        beamtalk_repl_test_runs:run(<<"run-b2-1">>, fun() -> {value, #{<<"ok">> => true}} end)
+    ).
+
+interrupt_target_names_a_run_id_too() ->
+    {Pid, MonRef} = start_test_job(self(), <<"req-2">>, <<"run-b2-2">>),
+    ?assertEqual(ok, beamtalk_repl_jobs:interrupt(self(), <<"run-b2-2">>)),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> ok
+    after 5000 -> error(job_not_killed)
+    end,
+    ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(self(), <<"req-2">>)).
+
+cancel_tests_without_a_job_is_unchanged() ->
+    %% A connection that did not opt in has no job: only the run is stopped.
+    ?assertEqual(
+        {value, #{<<"stopped">> => 0}},
+        beamtalk_repl_test_runs:cancel(<<"run-b2-3">>, self())
+    ),
+    ?assert(beamtalk_repl_test_stops:consume(<<"run-b2-3">>)).
+
+job_alias_is_the_run_id_of_a_test_op_test() ->
+    Params = #{<<"run">> => <<"r-9">>},
+    [
+        ?assertEqual(<<"r-9">>, beamtalk_repl_test_runs:job_alias(Op, Params))
+     || Op <- [<<"test">>, <<"test-all">>, <<"load-tests">>]
+    ],
+    ?assertEqual(undefined, beamtalk_repl_test_runs:job_alias(<<"describe">>, Params)),
+    ?assertEqual(undefined, beamtalk_repl_test_runs:job_alias(<<"test">>, #{})),
+    ?assertEqual(undefined, beamtalk_repl_test_runs:job_alias(<<"test">>, #{<<"run">> => 7})).
+
 terminate_kills_request_jobs_test() ->
     {ok, Pid, MonRef} = beamtalk_repl_jobs:start(self(), <<"req-9">>, fun() ->
         receive

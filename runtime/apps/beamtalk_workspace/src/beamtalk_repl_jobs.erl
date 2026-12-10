@@ -25,7 +25,7 @@ owner from the `'DOWN'`. A job that waits on an edit job (A1/A2) is only the
 waiter: killing it does not stop the edit (`beamtalk_workspace_install_job`).
 """.
 
--export([start/3, interrupt/2]).
+-export([start/3, start/4, interrupt/2]).
 
 -doc """
 Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
@@ -36,7 +36,19 @@ live.
 """.
 -spec start(pid(), term(), fun(() -> term())) ->
     {ok, pid(), reference()} | {error, duplicate}.
-start(SessionPid, Id, Work) when is_function(Work, 0) ->
+start(SessionPid, Id, Work) ->
+    start(SessionPid, Id, [], Work).
+
+-doc """
+`start/3` with `Aliases`: further ids the job is also registered under, so
+`interrupt/2` finds it by any of them (BT-5934: a test run's `run` id, which
+`cancel-tests` names). Only `Id` is checked for a duplicate: an alias names a
+job, it is not a request id of its own, and an interrupt of an alias kills
+every job holding it, as `cancel-tests` kills every process of a run.
+""".
+-spec start(pid(), term(), [term()], fun(() -> term())) ->
+    {ok, pid(), reference()} | {error, duplicate}.
+start(SessionPid, Id, Aliases, Work) when is_function(Work, 0), is_list(Aliases) ->
     case registered(SessionPid, Id) of
         [_ | _] ->
             {error, duplicate};
@@ -51,10 +63,13 @@ start(SessionPid, Id, Work) when is_function(Work, 0) ->
             end),
             %% Registered before it runs, so an interrupt that follows the
             %% request on another connection always finds it.
-            case Id of
-                undefined -> ok;
-                _ -> ok = beamtalk_local_pg:join(group(SessionPid, Id), Pid)
-            end,
+            lists:foreach(
+                fun
+                    (undefined) -> ok;
+                    (Key) -> ok = beamtalk_local_pg:join(group(SessionPid, Key), Pid)
+                end,
+                [Id | Aliases]
+            ),
             watch_owner(Owner, Pid),
             Pid ! {Ref, go},
             {ok, Pid, MonRef}

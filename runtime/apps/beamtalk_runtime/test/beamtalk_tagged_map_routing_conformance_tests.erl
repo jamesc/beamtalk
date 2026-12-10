@@ -49,13 +49,27 @@ fixture() ->
         "tagged_map_routing_conformance.json"
     ]).
 
+-define(SAMPLE_ACTORS, bt_routing_conformance_sample_actors).
+
 setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    %% BT-5963: every `Counter` actor a sample spawns is recorded here and
+    %% stopped in `cleanup/1`, so none outlives the module (a leaked actor shows
+    %% up in `beamtalk_actor_scan` and breaks later "empty" tests).
+    _ = ets:new(?SAMPLE_ACTORS, [named_table, public, set]),
+    ok.
+
+cleanup(_) ->
+    lists:foreach(
+        fun([Pid]) -> beamtalk_test_proc:shutdown(Pid) end,
+        ets:match(?SAMPLE_ACTORS, {'$1'})
+    ),
+    ets:delete(?SAMPLE_ACTORS),
     ok.
 
 routing_conformance_test_() ->
-    {setup, fun setup/0, fun(_) -> ok end, [
+    {setup, fun setup/0, fun cleanup/1, [
         {"raw-term classes are never tagged maps", fun raw_terms_are_not_maps/0},
         {"untagged maps dispatch to Dictionary", fun untagged_map_is_dictionary/0},
         {"a '__class_mod__' map is not a Dictionary", fun class_mod_map_is_not_dictionary/0},
@@ -432,6 +446,7 @@ reserved_sample(beamtalk_object) ->
     %% An actor instance: a live process, so the probe sends it answers.
     ok = beamtalk_test_class:ensure_counter_loaded(),
     {ok, Pid} = test_counter:start_link(0),
+    true = ets:insert(?SAMPLE_ACTORS, {Pid}),
     #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Pid};
 reserved_sample(?BT_CLASS_OBJECT_TAG) ->
     beamtalk_class_registry:resolve_class_object('Integer');
