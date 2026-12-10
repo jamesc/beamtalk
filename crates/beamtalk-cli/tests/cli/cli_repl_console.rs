@@ -29,6 +29,10 @@ struct Stripper {
     state: StripState,
     /// Bytes of a UTF-8 character cut by the end of a chunk.
     partial: Vec<u8>,
+    /// The parameters of the CSI sequence being read.
+    params: String,
+    /// Whether the text so far ends at the start of a line.
+    at_line_start: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -60,15 +64,40 @@ impl Stripper {
                 StripState::Text => {
                     if c != '\r' {
                         out.push(c);
+                        self.at_line_start = c == '\n';
                     }
                     StripState::Text
                 }
-                StripState::Escape if c == '[' => StripState::Csi,
+                StripState::Escape if c == '[' => {
+                    self.params.clear();
+                    StripState::Csi
+                }
                 StripState::Escape if c == ']' => StripState::Osc,
-                StripState::Csi if !('\x40'..='\x7e').contains(&c) => StripState::Csi,
+                StripState::Csi if !('\x40'..='\x7e').contains(&c) => {
+                    self.params.push(c);
+                    StripState::Csi
+                }
+                StripState::Csi => {
+                    // A pseudo console draws a screen: it moves the cursor
+                    // instead of printing a newline or a space. Read a move to
+                    // the first column as a line break and a move right as a
+                    // space.
+                    match c {
+                        'H' if self.params.ends_with(";1") && !self.at_line_start => {
+                            out.push('\n');
+                            self.at_line_start = true;
+                        }
+                        'C' => {
+                            out.push(' ');
+                            self.at_line_start = false;
+                        }
+                        _ => {}
+                    }
+                    StripState::Text
+                }
                 StripState::Osc if c == '\x1b' => StripState::OscEscape,
                 StripState::Osc if c != '\x07' => StripState::Osc,
-                // The end of a sequence: a final byte, BEL, or the `\` of ST.
+                // The end of a sequence: BEL, or the `\` of ST.
                 _ => StripState::Text,
             };
         }
@@ -274,4 +303,30 @@ fn ctrl_c_interrupts_an_evaluation_on_a_console_bt_5971() {
         "the REPL did not answer after the interrupt:\n{}",
         repl.shown()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stripper;
+
+    /// What a Windows pseudo console sent for the REPL's first prompt (taken
+    /// from a CI run): the screen is drawn with cursor moves, not newlines.
+    const CONPTY_START: &str = "\x1b[6n\x1b[m\x1b]0;beamtalk.exe\x07\x1b[?25h\x1b[?25lBeamtalk v0.8.0 (2026-12-10)\r\nType :help for available commands, :exit to quit.\x1b[4;1H\x1b[?25hCompiling 1 files\r\nConnected to REPL backend on port 65412.\r\n[beamtalk] session: session_1\x1b[12;1H>\x1b[K\x1b[1C\x1b[?25h";
+
+    #[test]
+    fn a_console_screen_reads_as_lines_with_a_prompt() {
+        let shown = Stripper::default().feed(CONPTY_START.as_bytes());
+        assert!(shown.contains("quit.\nCompiling 1 files"), "{shown:?}");
+        assert!(shown.ends_with("session: session_1\n> "), "{shown:?}");
+    }
+
+    #[test]
+    fn a_sequence_split_across_reads_is_still_removed() {
+        let mut stripper = Stripper::default();
+        let mut shown = String::new();
+        for chunk in CONPTY_START.as_bytes().chunks(3) {
+            shown.push_str(&stripper.feed(chunk));
+        }
+        assert_eq!(shown, Stripper::default().feed(CONPTY_START.as_bytes()));
+    }
 }
