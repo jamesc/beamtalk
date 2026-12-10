@@ -38,7 +38,8 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
     sync_send_pid/5,
     sync_send_proxy/5,
     cast_send_registered/3,
-    self_dispatch_cell/3
+    self_dispatch_cell/3,
+    sealed_self_reply/2
 ]).
 
 %% Driven directly on a `$bt_nlr` result by the unit tests.
@@ -910,6 +911,19 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
             %% A closure run away from home: `self` is an ordinary message.
             {ok, beamtalk_message_dispatch:send(Self, Selector, Args)}
     end.
+
+-doc """
+BT-5994: the answer of a sealed actor's statically bound self-send in cell mode
+(`__sealed_<selector>/N` or `dispatch/4` called directly, bypassing
+`self_dispatch_cell/3`). Stores the callee's answered state back into the cell
+and answers the value, with the same rules as `self_dispatch_cell/3`: an error
+answer re-raises with the `selector`/`class` breadcrumb and the cell keeps the
+callee's writes; a `^` unwinding the callee is re-thrown unchanged.
+""".
+-spec sealed_self_reply(atom(), {reply, term(), map()} | {noreply, map()} | {error, term(), map()}) ->
+    term().
+sealed_self_reply(Selector, Answered) ->
+    unwrap_dispatch_result({keep_cell, Selector}, Answered).
 
 -ifdef(TEST).
 -doc """

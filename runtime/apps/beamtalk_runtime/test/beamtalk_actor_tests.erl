@@ -3127,6 +3127,59 @@ bt4525_unwrap_dispatch_result_error_still_stores_test() ->
         beamtalk_actor_state:uninstall(undefined)
     end.
 
+%% BT-5994: `sealed_self_reply/2` answers a sealed actor's directly bound
+%% self-send: the callee's state goes back into the cell, the value is answered.
+bt5994_sealed_self_reply_stores_state_and_answers_value_test() ->
+    beamtalk_actor_state:install(#{x => 0}),
+    try
+        ?assertEqual(
+            7, beamtalk_actor_send:sealed_self_reply(helper, {reply, 7, #{x => 1}})
+        ),
+        ?assertEqual(#{x => 1}, beamtalk_actor_state:take()),
+        ?assertEqual(
+            nil, beamtalk_actor_send:sealed_self_reply(helper, {noreply, #{x => 2}})
+        ),
+        ?assertEqual(#{x => 2}, beamtalk_actor_state:take())
+    after
+        beamtalk_actor_state:uninstall(undefined)
+    end.
+
+%% A raise answered by the callee is re-raised with the selector/class
+%% breadcrumb, and the cell keeps the callee's writes (no rewind).
+bt5994_sealed_self_reply_error_carries_selector_breadcrumb_test() ->
+    beamtalk_actor_state:install(#{x => 5}),
+    try
+        ?assertBtError(
+            _,
+            _,
+            helper,
+            beamtalk_actor_send:sealed_self_reply(
+                helper, {error, {error, boom, []}, #{x => 0}}
+            )
+        ),
+        ?assertEqual(#{x => 5}, beamtalk_actor_state:take())
+    after
+        beamtalk_actor_state:uninstall(undefined)
+    end.
+
+%% A `^` unwinding the callee is re-thrown unchanged, with no store.
+bt5994_sealed_self_reply_rethrows_nlr_test() ->
+    Callee = #{x => 5},
+    Nlr = {'$bt_nlr', make_ref(), 3, Callee},
+    beamtalk_actor_state:install(Callee),
+    try
+        Caught =
+            try beamtalk_actor_send:sealed_self_reply(helper, {error, Nlr, #{x => 0}}) of
+                Other -> {returned, Other}
+            catch
+                Class:Reason -> {Class, Reason}
+            end,
+        ?assertEqual({throw, Nlr}, Caught),
+        ?assertEqual(Callee, beamtalk_actor_state:take())
+    after
+        beamtalk_actor_state:uninstall(undefined)
+    end.
+
 %%% safe_spawn error paths
 
 safe_spawn_with_ignore_returns_error_test() ->

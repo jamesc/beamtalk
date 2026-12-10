@@ -1,0 +1,49 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5994: a sealed actor's self-sends are bound statically in cell mode
+// (the callee's `__sealed_<selector>` function is called directly). Used by
+// sealed_self_send_error_test to check the fast path keeps what the
+// `self_dispatch_cell` path gave: the selector/class breadcrumb on a raise,
+// the discard of an escaping call's writes, and `^` unwinding through the send.
+
+sealed Actor subclass: SealedSelfSendErrorActor
+  state: count = 0
+
+  count -> Integer => self.count
+
+  // Raises a raw badarith.
+  triggerBadArithDirect => #(1, "x") sum
+
+  // A self-send to the method that raises: the breadcrumb names the send.
+  triggerBadArithForwarded => self triggerBadArithDirect
+
+  // The callee writes before it raises.
+  bumpThenFail =>
+    self.count := self.count + 1
+    #(1, "x") sum
+
+  bumpThenFailForwarded => self bumpThenFail
+
+  // Two nested sealed self-sends, each writing the field.
+  bumpTwice =>
+    self bump
+    self bump
+    self.count
+
+  bump => self.count := self.count + 1
+
+  // A `^` inside a block passed to a sealed self-send unwinds this method.
+  earlyReturn =>
+    self run: [^42]
+    7
+
+  run: aBlock => aBlock value
+
+  // An argument that writes a field: both writes must survive.
+  record: n => self.count := self.count + n
+
+  recordBump => self record: self bump
+
+  // A raise while evaluating an argument keeps its own selector.
+  badArgument => self record: #(1, "x") sum
