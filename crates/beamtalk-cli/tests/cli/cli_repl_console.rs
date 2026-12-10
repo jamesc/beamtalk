@@ -104,6 +104,12 @@ impl ConsoleRepl {
         let mut cmd = CommandBuilder::new(cli_common::beamtalk_binary());
         cmd.arg("repl");
         cmd.cwd(project);
+        // `CommandBuilder`'s own base environment is the registry's on Windows,
+        // which lacks the `PATH` a CI job's toolchain setup adds (`erl`), so pass
+        // this process's environment as `std::process::Command` would.
+        for (key, value) in std::env::vars_os() {
+            cmd.env(key, value);
+        }
         for (key, value) in cli_common::test_env() {
             cmd.env(key, value);
         }
