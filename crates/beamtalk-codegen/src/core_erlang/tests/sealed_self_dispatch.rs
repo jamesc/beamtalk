@@ -293,3 +293,62 @@ fn cell_sealed_self_send_binds_arguments_before_taking_the_cell() {
     );
     assert_compiles_through_erlc("test", &code);
 }
+
+/// Cell mode (the default lowering): an open actor's self-send is the one
+/// `self_dispatch_cell/3` call; a sealed actor's (BT-5994) is bound statically,
+/// to its `__sealed_` function (own method) or `dispatch/4` (inherited). Every
+/// row carries the selector and class breadcrumb on its error branch and never
+/// reads `'__class_mod__'` or calls `safe_dispatch` in the sending method.
+#[test]
+fn cell_mode_self_sends_use_the_call_for_their_class_kind() {
+    for (label, src, selector, call) in [
+        (
+            "sealed own keyword method",
+            concat!(
+                "sealed Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  add: a to: b => a + b\n\n",
+                "  go => (self add: 1 to: 2) + 1\n",
+            ),
+            "add:to:",
+            "call 'test':'__sealed_add:to:'(",
+        ),
+        (
+            "sealed inherited selector",
+            concat!(
+                "sealed Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  go => (self inherited: 1) + 1\n",
+            ),
+            "inherited:",
+            "call 'test':'dispatch'('inherited:', [",
+        ),
+        (
+            "open actor",
+            concat!(
+                "Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  helper => 1\n\n",
+                "  go => (self helper) + 1\n",
+            ),
+            "helper",
+            "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'helper', [])",
+        ),
+    ] {
+        let code = codegen(src);
+        assert_has(
+            label,
+            &code,
+            &[call, &format!("~{{'selector' => '{selector}', 'class' => ")],
+        );
+        assert_lacks(
+            label,
+            &code,
+            &[
+                "call 'maps':'get'('__class_mod__', ",
+                &format!("'safe_dispatch'('{selector}'"),
+            ],
+        );
+        assert_compiles_through_erlc("test", &code);
+    }
+}

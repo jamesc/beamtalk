@@ -33,6 +33,11 @@ TestCase subclass: ActorClosureCellTest
     c := ClosureCellCounter spawn
     self assert: (c snapshotAfterWriteVia: ClosureCellRunner spawn) equals: 1
 
+  // BT-5979: `hasField:` in a closure run away from home answers from the capture.
+  testHasFieldAwayFromHome =>
+    c := ClosureCellCounter spawn
+    self assert: (c hasFieldVia: ClosureCellRunner spawn) equals: true
+
   testPokeVia =>
     c := ClosureCellCounter spawn
     self should: [

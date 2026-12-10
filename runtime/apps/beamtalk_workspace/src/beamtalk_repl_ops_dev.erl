@@ -92,8 +92,10 @@ handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_test(Params) end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_test_op(undefined) end);
-handle_term(<<"cancel-tests">>, Params, _Msg, _SessionPid) ->
-    beamtalk_repl_test_runs:cancel(run_param(Params));
+handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
+    %% BT-5934: an alias of `interrupt {target}` for a run id; a connection that
+    %% did not opt in to request jobs has none registered, so only the run is stopped.
+    beamtalk_repl_test_runs:cancel(run_param(Params), SessionPid);
 handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
     %% Discover loaded TestCase subclasses + their selectors for the
     %% cockpit's test-runner pane. Pure reflection over the class registry — runs

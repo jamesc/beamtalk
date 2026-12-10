@@ -538,10 +538,18 @@ impl CoreErlangGenerator {
         // so that any uses of the variable in the RHS see the previous binding.
         //
         // A class method threads nothing (ADR 0130 §3): `value` is compiled as
-        // an ordinary expression and bound, with no prelude of its own.
+        // an ordinary expression and bound, with no prelude of its own,
+        // unless it is a producer (below).
         // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
         // root sites sequence their producers ahead, like an actor method's.)
-        if self.threads_no_actor_state() && !self.in_method_cell_mode() {
+        // BT-5980: a producer right-hand side (`s := xs inject: 0 into: [...]`
+        // whose fold block writes a local this closure binds) packs the locals
+        // it threads into its carrier, so it lowers through `threaded_expression`
+        // below, which unpacks them, in a cell closure as in any other frame.
+        if self.threads_no_actor_state()
+            && !self.in_method_cell_mode()
+            && self.local_producer_locals(value).is_none()
+        {
             let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
             self.bind_var(var_name, &core_var);
             return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);

@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3695: looped driver for examples/chat-room (broadcast to a Set of actor refs).
+
+Object subclass: PerfDriver
+
+  class run: n :: Integer -> Integer =>
+    room := ChatRoom spawn
+    members := (1 to: 5) collect: [:k | ChatMember spawn]
+    members do: [:m | room join: m]
+    1 to: n do: [:i | room say: "hello" from: "Alice"]
+    count := (members first getInbox) size
+    members do: [:m | m stop]
+    room stop
+    count

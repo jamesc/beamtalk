@@ -139,6 +139,9 @@ pub(in crate::core_erlang) mod actor_state_helper {
     pub const NOTE_UNWOUND: Helper<1> = Helper::new("note_unwound");
     pub const GET: Helper<3> = Helper::new("get");
     pub const PUT: Helper<3> = Helper::new("put");
+    pub const HAS: Helper<2> = Helper::new("has");
+    pub const HAS_CAPTURE: Helper<3> = Helper::new("has");
+    pub const CLEAR: Helper<2> = Helper::new("clear");
     pub const SUPER_SEND: Helper<5> = Helper::new("super_send");
 
     /// Every helper above, for the export conformance check.
@@ -159,6 +162,9 @@ pub(in crate::core_erlang) mod actor_state_helper {
         NOTE_UNWOUND.entry(),
         GET.entry(),
         PUT.entry(),
+        HAS.entry(),
+        HAS_CAPTURE.entry(),
+        CLEAR.entry(),
         SUPER_SEND.entry(),
     ];
 }
@@ -255,25 +261,12 @@ fn send_opt_out(
             "a `^` in a loop body (a non-boolean conditional there raises \
              stateful_block_dispatch threaded, and runs in cell mode)",
         )
-    } else if receiver.is_self()
-        && matches!(
-            name,
-            "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
-        )
-    {
-        Some("self slot reflection (fieldAt:put:, fieldAt:, hasField:, clearField:)")
     } else if matches!(
         name,
         "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
     ) && writes_local(arguments)
     {
         Some("a list operation whose block writes an outer local")
-    } else if matches!(
-        name,
-        "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:"
-    ) && writes_local(arguments)
-    {
-        Some("a nil conditional whose arm assigns a local")
     } else {
         None
     }
@@ -511,6 +504,81 @@ impl CoreErlangGenerator {
                 ])
             }
         }
+    }
+
+    /// ADR 0156 Phase 2b (BT-5979): `self fieldAt:`, `fieldAt:put:`, `hasField:`
+    /// and `clearField:` in a cell-mode method (or a closure in one). The cell
+    /// is the one home of the fields, so each reads or writes it directly: the
+    /// threaded form reads the `State` variable, which a cell-mode body does
+    /// not keep current. `None` outside that scope (the intrinsic's own paths
+    /// apply). `fieldAt:` is the runtime's `read_field/2` on the state view, so
+    /// a `late` slot raises exactly as the threaded read does; `clearField:`
+    /// answers `Self`, as the threaded `lower_stmt_self_clear_field` does.
+    pub(in crate::core_erlang) fn cell_self_slot_reflection_doc(
+        &mut self,
+        receiver: &beamtalk_core::ast::Expression,
+        selector: &str,
+        arguments: &[beamtalk_core::ast::Expression],
+    ) -> super::Result<Option<Document<'static>>> {
+        if !(receiver.is_self()
+            && self.in_cell_mode_method()
+            && self.context == super::CodeGenContext::Actor
+            && !self.in_class_method()
+            && self.lookup_var("self").is_none())
+        {
+            return Ok(None);
+        }
+        let name_var = self.fresh_var("Name");
+        let name_code = self.expression_doc(&arguments[0])?;
+        let mut head = form::let_prefix(leaf::var(name_var.clone()), name_code);
+        let name = || leaf::var(name_var.clone());
+        let body = match selector {
+            "fieldAt:" => form::call(
+                "beamtalk_reflection",
+                "read_field",
+                [name(), self.cell_view_doc()],
+            ),
+            // Away from home a closure answers from its capture, as `self.x`
+            // (`get/3`) and `fieldAt:` (`view/2`) do: `hasField:` never raises.
+            "hasField:" if self.in_method_cell_mode() => {
+                actor_state_call(actor_state_helper::HAS, [leaf::var("Self"), name()])
+            }
+            "hasField:" => actor_state_call(
+                actor_state_helper::HAS_CAPTURE,
+                [leaf::var("Self"), name(), self.closure_capture_doc()],
+            ),
+            "clearField:" => {
+                let ok_var = self.fresh_temp_var("ClrOk");
+                docvec![
+                    form::let_prefix(
+                        leaf::var(ok_var),
+                        actor_state_call(actor_state_helper::CLEAR, [leaf::var("Self"), name()]),
+                    ),
+                    leaf::var("Self")
+                ]
+            }
+            "fieldAt:put:" => {
+                let val_var = self.fresh_temp_var("Val");
+                let ok_var = self.fresh_temp_var("PutOk");
+                let value_code = self.expression_doc(&arguments[1])?;
+                head = docvec![
+                    head,
+                    form::let_prefix(leaf::var(val_var.clone()), value_code)
+                ];
+                docvec![
+                    form::let_prefix(
+                        leaf::var(ok_var),
+                        actor_state_call(
+                            actor_state_helper::PUT,
+                            [leaf::var("Self"), name(), leaf::var(val_var.clone())],
+                        ),
+                    ),
+                    leaf::var(val_var)
+                ]
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(docvec![head, body]))
     }
 
     /// `beamtalk_actor_state:view(Self, Capture)`: the state map a read sees,

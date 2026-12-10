@@ -21,6 +21,9 @@ and until its thresholds are calibrated; edge runs skip perf. A nightly breach
 files a `performance` Bug, and a release-candidate breach blocks promotion. See
 [testing-strategy.md § Acceptance gate (beamtalk-uat)](testing-strategy.md#acceptance-gate-beamtalk-uat).
 
+For where time goes in real programs (the examples, a BUnit slice, exdura and symphony) rather than in
+one code path, see [profiling-real-programs.md](profiling-real-programs.md) (BT-3695).
+
 The entries below are the in-repo measurements, recorded as features land.
 
 ## SystemNavigation `sendersOf:` — xref index migration (ADR 0087 Phase 3, BT-2299)
