@@ -262,7 +262,8 @@ impl CoreErlangGenerator {
                     return;
                 };
                 let name = selector.name();
-                let writes_local = |args: &[Expression]| {
+                // Whether some block literal among `args` holds an expression `pred` accepts.
+                let any_in_block = |args: &[Expression], pred: fn(&Expression) -> bool| {
                     args.iter().any(|a| {
                         let Expression::Block(block) = a else {
                             return false;
@@ -270,29 +271,33 @@ impl CoreErlangGenerator {
                         let mut found = false;
                         for s in &block.body {
                             beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
-                                found |= matches!(x, Expression::Assignment { .. });
+                                found |= pred(x);
                             });
                         }
                         found
                     })
                 };
+                let writes_local = |args: &[Expression]| {
+                    any_in_block(args, |x| matches!(x, Expression::Assignment { .. }))
+                };
                 let returns_in_block = |args: &[Expression]| {
-                    args.iter().any(|a| {
-                        let Expression::Block(block) = a else {
-                            return false;
-                        };
-                        let mut found = false;
-                        for s in &block.body {
-                            beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
-                                found |= matches!(x, Expression::Return { .. });
-                            });
-                        }
-                        found
-                    })
+                    any_in_block(args, |x| matches!(x, Expression::Return { .. }))
                 };
                 if matches!(
                     name.as_str(),
-                    "whileTrue:" | "whileFalse:" | "timesRepeat:" | "to:do:" | "do:" | "repeat"
+                    "whileTrue:"
+                        | "whileFalse:"
+                        | "whileTrue"
+                        | "whileFalse"
+                        | "timesRepeat:"
+                        | "to:do:"
+                        | "to:by:do:"
+                        | "do:"
+                        | "reverseDo:"
+                        | "doWithIndex:"
+                        | "keysAndValuesDo:"
+                        | "inject:into:"
+                        | "repeat"
                 ) && (returns_in_block(arguments)
                     || returns_in_block(std::slice::from_ref(receiver)))
                 {
@@ -307,7 +312,7 @@ impl CoreErlangGenerator {
                     )
                 {
                     reason = reason.or(Some(
-                        "self slot reflection (fieldAt:put:, hasField:, clearField:)",
+                        "self slot reflection (fieldAt:put:, fieldAt:, hasField:, clearField:)",
                     ));
                 } else if matches!(
                     name.as_str(),
