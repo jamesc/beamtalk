@@ -282,6 +282,7 @@ const REPRO: &str =
 /// (nothing threads).
 #[test]
 fn inline_block_local_in_loop_corpus_fails_arm_local_put_not_carried_under_the_bt3948_lowering() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut producers = 0;
     let mut puts = 0;
     for cell in grid()

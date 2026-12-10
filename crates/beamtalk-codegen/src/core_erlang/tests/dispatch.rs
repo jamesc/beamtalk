@@ -1642,6 +1642,7 @@ fn test_bt4924_parenthesized_self_error_in_class_method_is_still_class_self() {
 
 #[test]
 fn test_bt4075_actor_error_on_untyped_receiver_replies_with_its_answer() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A class object's class-side `error:` answers a value, so an actor
     // method ending in `obj error: msg` must reply with it (no bare
     // never-returns emission), and the send may run user code, so it is
@@ -1676,6 +1677,7 @@ fn test_bt4075_actor_error_on_untyped_receiver_replies_with_its_answer() {
 
 #[test]
 fn test_bt4075_actor_logger_error_last_statement_replies() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `Logger error:` answers nil: as the last statement it must reply, not
     // be emitted bare as a never-returning `error:`.
     let code = codegen("Actor subclass: Probe\n  state: n = 0\n  log: msg => Logger error: msg\n");
@@ -2200,6 +2202,7 @@ fn test_generate_cast_send_table() {
 
 #[test]
 fn test_cast_send_in_actor_method_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `counter increment!` as a statement in an actor method compiles
     // to Core Erlang that calls beamtalk_message_dispatch:cast/3.
     let src = "Actor subclass: Sender\n  state: target = nil\n\n  fire =>\n    target increment!\n    \"done\"\n";
@@ -2834,6 +2837,7 @@ fn test_value_keyword_guard_field_assignment_arg_hoisted() {
 
 #[test]
 fn test_self_call_non_last_threads_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `self setup` followed by `self.value` — the self-send must
     // thread NewState so the subsequent field read sees the mutation.
     let src = concat!(
@@ -2952,6 +2956,7 @@ fn test_self_call_error_branch_handles_both_error_shapes() {
 
 #[test]
 fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // (follow-up): the caught-exception clause of a
     // self-dispatch error branch must call reraise/4 with a
     // #{selector => ..., class => ...} breadcrumb — mirroring
@@ -3025,6 +3030,7 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
 
 #[test]
 fn test_self_call_error_branch_builds_the_caught_stack_bt_4850() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4850: the caught raw trace is built (`primop 'build_stacktrace'`)
     // before `reraise/4`, which keeps only a list: a raw trace reads as empty and
     // the raise-site frames of a self-send's error were lost. (The line
@@ -3084,6 +3090,7 @@ fn test_handle_call_error_arm_builds_the_caught_stack_bt_4850() {
 
 #[test]
 fn test_self_call_error_branch_sealed_direct_call_breadcrumb() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // generate_direct_sealed_call (a sealed class self-sending one
     // of its own sealed methods, in *closed* expression position — e.g. as
     // the receiver of another message) had no breadcrumb coverage at all.
@@ -3246,6 +3253,7 @@ fn test_logger_intrinsic_bodies_route_through_runtime_string_unwrap() {
 
 #[test]
 fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A self-send passing a stateful block argument — one that captures
     // and mutates an outer local, e.g. a user-defined HOM invocation like
     // `self eachItem: [:x | count := count + x]` — had no breadcrumb
@@ -4007,6 +4015,7 @@ fn test_self_send_in_class_method_has_no_receiver_tag_case() {
 /// inherited method's `self foo` reaches a subclass override.
 #[test]
 fn test_actor_self_send_in_open_class_uses_instance_class_module() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = "Actor subclass: OpenActor\n  foo => 1\n\n  bar => self foo\n";
     let code = codegen_source(src);
     assert_has(

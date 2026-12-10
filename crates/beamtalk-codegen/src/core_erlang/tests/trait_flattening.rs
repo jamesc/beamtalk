@@ -87,8 +87,11 @@ fn self_sufficient_codegen_threads_state_correctly_inside_a_flattened_provision_
         "  state: count = 0\n",
     );
     let module = parse_ok(src);
-    let code = generate_module(&module, CodegenOptions::new("widget"))
-        .expect("codegen should succeed for a flattened provision with a stateful loop");
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("widget").with_actor_cell_mode(false),
+    )
+    .expect("codegen should succeed for a flattened provision with a stateful loop");
     assert!(
         code.contains("bumpBy"),
         "expected the flattened `bumpBy:` provision in generated code, got:\n{code}"
@@ -524,8 +527,11 @@ fn subclass_override_of_a_flattened_provision_is_reached_from_inherited_self_sen
         "  describe -> String => \"overridden\"\n",
     );
     let module = parse_ok(src);
-    let code =
-        generate_module(&module, CodegenOptions::new("override")).expect("codegen should succeed");
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("override").with_actor_cell_mode(false),
+    )
+    .expect("codegen should succeed");
 
     // `Override` must define its own `describe/1` (the flattened
     // `announce` stays inherited from `Base` — Beamtalk classes don't

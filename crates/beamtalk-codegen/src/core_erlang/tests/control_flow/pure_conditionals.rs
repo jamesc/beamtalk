@@ -591,6 +591,7 @@ fn block_local_temp_does_not_leak_past_case() {
 
 #[test]
 fn guarded_operator_in_actor_arm_stays_dynamic() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // In an actor instance method (where calls are bracketed), a branch
     // holding a guarded operator keeps dynamic dispatch: the arm lowers
     // in a closure frame whose `Loop(DirectParams)` kind the ADR 0137
@@ -981,6 +982,7 @@ fn plain_while_with_failing_condition_branch_compiles() {
 
 #[test]
 fn list_op_predicate_with_failing_branch_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4202 review audit: the stateful fold predicate `case`s in `body.rs`
     // (`select:`, `detect:`, `anySatisfy:`, `allSatisfy:`, `count:`, ...) match
     // `true`/`false`. An actor block whose tail is a pure-inlined conditional

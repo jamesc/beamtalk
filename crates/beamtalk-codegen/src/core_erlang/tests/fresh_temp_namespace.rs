@@ -669,6 +669,7 @@ fn hand_written_names_match_the_audit() {
             .collect();
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
         let options = crate::core_erlang::CodegenOptions::new(&format!("bt@audit@{i}"))
+            .with_actor_cell_mode(false)
             .with_stdlib_mode(rel.starts_with("stdlib/src/"));
         // A rejection fixture that fails to compile emits nothing to scan.
         let Ok(core) = crate::core_erlang::generate_module(&module, options) else {

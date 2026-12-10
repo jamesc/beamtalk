@@ -4,7 +4,7 @@ expression: core_erlang
 ---
 module 'typed_methods' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_continue'/2, 'handle_cast'/2, 'handle_call'/3, 'handle_info'/2, 'code_change'/3, 'terminate'/2, 'format_status'/1, '__beamtalk_secrets'/0, 'dispatch'/4, 'safe_dispatch'/3, 'safe_dispatch'/4, 'method_table'/0, '__beamtalk_method_lines'/0, 'has_method'/1, 'class_name'/0, 'spawn'/0, 'spawn'/1, 'spawn_monitored'/0, 'spawn_monitored'/1, 'spawn_monitored_async'/0, 'spawn_monitored_async'/1, 'new'/0, 'new'/1, 'superclass'/0, '__beamtalk_meta'/0, 'has_method_local'/1, 'class_supervisionSpec'/1, 'register_class'/0, 'module_info'/0, 'module_info'/1]
   attributes ['behaviour' = ['gen_server'], 'on_load' = [{'register_class', 0}],
-     'beamtalk_class' = [{'TypedCounter', 'Actor'}]]
+     'beamtalk_class' = [{'TypedCounter', 'Actor'}], 'beamtalk_cell_mode' = ['true']]
 
 'start_link'/1 = fun (InitArgs) ->
     call 'gen_server':'start_link'('typed_methods', InitArgs, [])
@@ -453,17 +453,17 @@ module 'typed_methods' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_contin
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'getValue'> when 'true' ->
-            let _Result = call 'maps':'get'('value', State) in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = call 'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'deposit:'> when 'true' ->
             case Args of
                 <[_amount@4]> when 'true' ->
-                    let _Val@5 = call 'erlang':'+'(call 'maps':'get'('value', State), _amount@4) in let State1 = call 'maps':'put'('value', _Val@5, State) in {'reply', _Val@5, State1}
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _ASVal@5 = call 'erlang':'+'(call 'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), _amount@4) in let _ASCell@7 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@6 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@7), call 'maps':'put'('value', _ASVal@5, call 'erlang':'element'(2, _ASCell@7))}) in _ASVal@5 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
                 <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
             end
         <'tryGet'> when 'true' ->
-            let _ExitReply@19 = let _BinLeft@6 = call 'maps':'get'('value', State) in let _BinRight@7 = 0 in let <_Synced@10, State1> = case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> <call 'erlang':'>'(_BinLeft@6, _BinRight@7), State> <_> when 'true' -> let _ = call 'beamtalk_actor_state':'store'(State) in let _SyncedSlow@8 = case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@6, _BinRight@7) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '>', [_BinRight@7]) end in let _SyncedSlowState@9 = call 'beamtalk_actor_state':'take'() in <_SyncedSlow@8, _SyncedSlowState@9> end in let _CF@17 = let _Cond@11 = _Synced@10 in case _Cond@11 of <'true'> when 'true' -> let StateAcc = State1 in let _BranchResult@12 = call 'maps':'get'('value', StateAcc) in {_BranchResult@12, StateAcc} <'false'> when 'true' -> let StateAcc = State1 in let _BranchResult@13 = 'nil' in {_BranchResult@13, StateAcc} <_CondNoMatch@14> when 'true' -> let _ = call 'beamtalk_actor_state':'store'(State1) in let _Synced@15 = call 'beamtalk_message_dispatch':'send'(_Cond@11, 'ifTrue:ifFalse:', [fun () -> call 'beamtalk_actor_state':'get'(Self, 'value', State1), fun () -> 'nil']) in let _FallbackState@16 = call 'beamtalk_actor_state':'take'() in {_Synced@15, _FallbackState@16} end in let State2 = call 'erlang':'element'(2, _CF@17) in let _Result@18 = call 'erlang':'element'(1, _CF@17) in {'reply', _Result@18, State2} in case _ExitReply@19 of <{'reply', _, _ExitState@20}> when 'true' -> let _ = call 'beamtalk_actor_state':'store'(_ExitState@20) in _ExitReply@19 <_> when 'true' -> _ExitReply@19 end
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _Cond@10 = let _BinLeft@8 = call 'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _BinRight@9 = 0 in case call 'erlang':'is_number'(_BinLeft@8) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@8, _BinRight@9) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@8, '>', [_BinRight@9]) end in case _Cond@10 of <'true'> when 'true' -> call 'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) <'false'> when 'true' -> 'nil' <_CondNoMatch@13> when 'true' -> call 'beamtalk_message_dispatch':'send'(_Cond@10, 'ifTrue:ifFalse:', [let _ASCapture@11 = call 'beamtalk_actor_state':'take'() in fun () -> call 'beamtalk_actor_state':'get'(Self, 'value', _ASCapture@11), fun () -> 'nil']) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'increment'> when 'true' ->
-            let _Val@21 = call 'erlang':'+'(call 'maps':'get'('value', State), 1) in let State1 = call 'maps':'put'('value', _Val@21, State) in {'reply', _Val@21, State1}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _ASVal@14 = call 'erlang':'+'(call 'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 1) in let _ASCell@16 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@15 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@16), call 'maps':'put'('value', _ASVal@14, call 'erlang':'element'(2, _ASCell@16))}) in _ASVal@14 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =

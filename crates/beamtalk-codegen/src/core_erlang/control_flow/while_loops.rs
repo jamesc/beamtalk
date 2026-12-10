@@ -1815,6 +1815,7 @@ mod tests {
 
     #[test]
     fn test_while_true_with_field_mutation_threads_actor_state() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // whileTrue: with field mutation uses actor state threading (not simple letrec)
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    [self.n < 10] whileTrue: [self.n := self.n + 1]\n";
         let code = codegen(src);
@@ -1887,6 +1888,7 @@ mod tests {
 
     #[test]
     fn test_while_true_field_plus_local_mutation_uses_full_extract() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // whileTrue: with BOTH local var mutation AND field mutation uses
         // full-extract mode — mutated field 'n' is a direct param, no State param.
         // BT-4121: neither the condition nor the body holds a guarded
@@ -1930,6 +1932,7 @@ mod tests {
 
     #[test]
     fn test_while_true_readonly_field_pre_extracted_as_direct_param() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // whileTrue: body reads self.step (never written) and writes self.n:
         // self.step is pre-extracted as read-only param, self.n is pre-extracted as mutated param.
         // BT-4121: neither the condition nor the body holds a guarded
@@ -2012,6 +2015,7 @@ mod tests {
 
     #[test]
     fn test_bt1343_stateacc_fallback_diagnostic() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    [self.n < 10] whileTrue: [self.n := self.n + 1]\n";
         let (_, warnings) = codegen_with_diagnostics(src, true);
         let diag_msgs: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();

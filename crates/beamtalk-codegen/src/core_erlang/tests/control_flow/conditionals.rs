@@ -9,6 +9,7 @@ use super::*;
 
 #[test]
 fn test_if_true_with_field_mutation_generates_inline_case() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `flag ifTrue: [self.count := self.count + 1]` inside an actor method
     // should compile to an inline case expression that threads state through the
     // true branch, returning {Result, NewState} so the outer method body can
@@ -49,6 +50,7 @@ fn test_if_true_with_field_mutation_generates_inline_case() {
 
 #[test]
 fn test_if_false_with_field_mutation_generates_inline_case() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `flag ifFalse: [self.count := self.count - 1]` should compile to
     // an inline case expression with state threading in the false branch.
     let src = "Actor subclass: Ctr\n  state: count = 0\n\n  decrement: flag =>\n    flag ifFalse: [self.count := self.count - 1].\n    self.count\n";
@@ -70,6 +72,7 @@ fn test_if_false_with_field_mutation_generates_inline_case() {
 
 #[test]
 fn test_if_true_if_false_with_field_mutation_generates_inline_case() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `flag ifTrue: [...] ifFalse: [...]` with field mutations in both
     // branches should compile to an inline case with two state-threading branches.
     let src = "Actor subclass: Ctr\n  state: count = 0\n\n  toggle: flag =>\n    flag ifTrue: [self.count := self.count + 10]\n         ifFalse: [self.count := self.count - 1].\n    self.count\n";

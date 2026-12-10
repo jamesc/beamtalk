@@ -87,6 +87,7 @@ fn collect_twin_of_value_block_over_scratch_is_verifier_clean() {
 
 #[test]
 fn do_loop_with_guarded_op_brackets() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  sum: items =>\n    acc := 0.\n    items do: [:m | acc := acc + m].\n    acc\n"
     ));
@@ -106,6 +107,7 @@ fn do_loop_with_guarded_op_brackets() {
 
 #[test]
 fn loop_without_operators_emits_no_cell_traffic() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Gate pin: a loop with no guarded operator compiles exactly as before
     // (no marker action, no store, no reload).
     let out = codegen(&format!(
@@ -133,6 +135,7 @@ fn numeric_loop_keeps_direct_params() {
 
 #[test]
 fn while_loop_with_guarded_op_brackets() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  run: limit =>\n    acc := 0.\n    i := 0.\n    [i < limit] whileTrue: [acc := acc + i. i := i + 1].\n    acc\n"
     ));
@@ -147,6 +150,7 @@ fn while_loop_with_guarded_op_brackets() {
 
 #[test]
 fn counted_loop_with_guarded_op_brackets() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  run: n with: m =>\n    acc := 0.\n    1 to: n do: [:i | acc := acc + m].\n    acc\n"
     ));
@@ -156,6 +160,7 @@ fn counted_loop_with_guarded_op_brackets() {
 
 #[test]
 fn collect_with_carried_guarded_op_brackets() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  run: items =>\n    acc := 0.\n    items collect: [:m | acc := acc + m]\n"
     ));
@@ -165,6 +170,7 @@ fn collect_with_carried_guarded_op_brackets() {
 
 #[test]
 fn hybrid_loop_with_guarded_op_threads_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A hybrid loop cannot bracket (its field parameters advance past the
     // entry `State`), so the mode selection threads `StateAcc` instead and
     // the operators bracket normally inside it.
@@ -189,6 +195,7 @@ fn hybrid_loop_with_guarded_op_threads_state() {
 
 #[test]
 fn noncarried_times_repeat_with_guarded_op_wraps_send() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Not inlined (nothing carried): the `timesRepeat:` send itself is
     // bracketed around the closure call.
     let out = codegen(&format!(
@@ -199,6 +206,7 @@ fn noncarried_times_repeat_with_guarded_op_wraps_send() {
 
 #[test]
 fn evaluated_literal_block_with_guarded_op_wraps_send() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  run: x =>\n    [:m | m + m] value: x.\n    self.n\n"
     ));
@@ -207,6 +215,7 @@ fn evaluated_literal_block_with_guarded_op_wraps_send() {
 
 #[test]
 fn nested_stateless_loops_share_outer_bracket() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // The inner loop has no `State` to store, so it hands its need outward:
     // one pre-store before the outer loop, and both exit packs seed from
     // the cell (the inner pack carries the inner locals through the outer
@@ -226,6 +235,7 @@ fn nested_stateless_loops_share_outer_bracket() {
 
 #[test]
 fn inner_stateless_loop_in_stateful_body_brackets_itself() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // The outer `do:` threads `StateAcc` (a nested `whileTrue:` in its
     // body), so the inner direct-params loop has a `State` in scope and
     // brackets itself: one pre-store of the outer `StateAcc`, one reload
@@ -262,6 +272,7 @@ fn early_return_in_bracketed_loop_carries_live_cell() {
 
 #[test]
 fn guarded_op_gap_fires_loud_without_marker() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Under the no-brackets fault no marker is pushed, so the exemption
     // reports `UnbracketedGuardedOperator` instead of bracketing — the rule
     // is never silent.
@@ -522,6 +533,7 @@ fn on_do_in_bracketed_loop_snapshots_the_live_cell() {
 
 #[test]
 fn on_do_outside_bracketed_loop_keeps_the_pre_state_store() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Gate pin: at method level the threaded `State` is current, so the
     // boundary keeps storing the pre-region version.
     let out = codegen(&format!(
@@ -575,6 +587,7 @@ fn faulted_reports(srcs: Vec<String>) -> Vec<(String, Option<String>)> {
 
 #[test]
 fn checkout_reports_a_pre_state_boundary_in_a_bracketing_loop() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4179: under the pre-fix gate (`Snapshot` only in an actor closure)
     // every bracketing shape of the corpus stores the loop-entry `State`.
     // The loop checkout reports each one from its own bracket decision and
@@ -598,6 +611,7 @@ fn checkout_reports_a_pre_state_boundary_in_a_bracketing_loop() {
 
 #[test]
 fn on_do_in_hybrid_loops_corpus_keeps_the_pre_state_boundary() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4179 review: a hybrid loop holds the fields it writes in fun
     // parameters, not the cell. Every shape here reaches hybrid mode (a
     // `Field` parameter), compiles verifier-clean — under the pre-fix gate
@@ -650,6 +664,7 @@ fn stateacc_in_loop_src(shape: &str, inner: &str) -> String {
 
 #[test]
 fn stateacc_producer_in_bracketed_loop_seeds_from_the_cell() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4179: a `StateAcc` fold nested in a bracketing loop packs its
     // accumulator from the cell, which holds the slow paths' writes, never
     // from the loop-entry `State` (whose every store would drop them); an
@@ -710,6 +725,7 @@ fn arm_field_assignment_with_producer_rhs_threads_ahead() {
 /// loop-nest `dlocal` `dsb` cells).
 #[test]
 fn separated_by_in_actor_loop_nest_seeds_from_the_cell() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = format!(
         "{ACTOR_PREAMBLE}  run: c =>\n    t := 0\n    m := 0. [m < 2] whileTrue: [m := m + 1. #(1, 2) do: [:z | u := 0. #(1, 2) do: [:x | u := u + x] separatedBy: [u := u + 10]. t := t + u]]\n    t\n"
     );
@@ -886,6 +902,7 @@ fn reads_in_bracketed_loops_corpus_is_verifier_clean() {
 
 #[test]
 fn stale_read_fires_loud_when_reads_ignore_the_bracket() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180: with the choke point ignoring the take-reads decision while
     // the loop still brackets, the checkout reports the read from its own
     // decision — `StaleReadInBracketedLoop`, not a guarded-operator gap.
@@ -916,6 +933,7 @@ fn reads_from_the_cell(out: &str) -> bool {
 
 #[test]
 fn stale_read_fires_for_every_read_site_in_the_corpus() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180: under the fault every program of the corpus whose payload
     // reads the cell reports, so each read site (and each loop shape, nested
     // ones included) routes through the recording choke point. Every shape
@@ -975,6 +993,7 @@ fn closure_created_in_bracketed_loop_captures_the_cell() {
 
 #[test]
 fn closure_created_outside_a_bracket_captures_the_threaded_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Gate pin: with no bracket the capture stays the threaded `State`.
     let out = codegen(&format!(
         "{ACTOR_PREAMBLE}  run: xs =>\n    xs collect: [:m | [self.n]]\n"
@@ -1056,6 +1075,7 @@ fn stale_reads_finish_as_their_own_variant() {
 
 #[test]
 fn conditional_in_a_bracketed_loop_condition_seeds_from_the_cell() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180: a conditional in the condition closure of a loop that brackets
     // guarded operators seeds its scratch map from the cell (its arms
     // dispatch on it), never from the captured loop-entry `State`.
@@ -1074,6 +1094,7 @@ fn conditional_in_a_bracketed_loop_condition_seeds_from_the_cell() {
 
 #[test]
 fn stale_read_fires_whatever_variable_the_read_resolved_to() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180: the check does not compare the read's variable with the
     // loop-entry `State` — inside a bracket every source but the cell is
     // stale. With BT-4178's pre-fix fold body as well (no entry capture: the
@@ -1216,6 +1237,7 @@ fn inner_closure_reading_the_loops_own_names_keeps_direct_params() {
 
 #[test]
 fn inner_closure_reading_a_field_keeps_the_loops_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4269: a bare field name is a field read even when the body assigns
     // a name like it, so the outer loop still keeps its `State` to bracket
     // the inner call with.
@@ -1231,6 +1253,7 @@ fn inner_closure_reading_a_field_keeps_the_loops_state() {
 
 #[test]
 fn non_carried_loop_nested_in_a_bracketing_loop_brackets_its_send() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4255: the repro. The outer loop threads `State` (no direct
     // parameters any more) and the inner `to:do:` send is bracketed with it.
     let src = format!(
@@ -1245,6 +1268,7 @@ fn non_carried_loop_nested_in_a_bracketing_loop_brackets_its_send() {
 
 #[test]
 fn nested_loop_exit_in_a_bracketed_region_seeds_from_the_cell() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180 (found by the local-producer agreement corpus): a `detect:`
     // that does not bracket itself, in a conditional arm of a fold whose
     // walk brackets the `ifNone:` operator, rebuilt its exit state from its
@@ -1367,6 +1391,7 @@ fn field_write_corpus_is_verifier_clean() {
 /// clean because an independent guard keeps it on the `StateAcc` path.
 #[test]
 fn checkout_reports_a_field_write_in_a_bracketing_loop() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported = 0;
     for (name, src) in field_write_corpus() {
         let report = with_stateless_field_writes_fault(|| enforce_report(&src));
