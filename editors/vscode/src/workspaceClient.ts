@@ -243,6 +243,16 @@ export class WorkspaceClient {
   private connectedIdentity: string | undefined | null = null;
   private nodeChanged = false;
 
+  /**
+   * Opt in to per-request jobs (ADR 0157 Part B, BT-5934): the `auth` frame
+   * carries `request_jobs: true`, so the workspace runs each non-eval request as
+   * a job and may answer them out of order. Safe because every reply is
+   * matched to its request by `id` ({@link pending}). A node that predates the
+   * field ignores it and answers one request at a time. Off for a client built
+   * directly; {@link WorkspaceClient.fromFiles} (the extension's path) turns it on.
+   */
+  private readonly requestJobs: boolean;
+
   private connectionHandlers: Array<(state: ConnectionState) => void> = [];
   private authErrorHandlers: Array<(message: string) => void> = [];
   private pushHandlers: Array<(event: PushEvent) => void> = [];
@@ -253,8 +263,10 @@ export class WorkspaceClient {
     cookie: string,
     wsFactory: WebSocketFactory = defaultWsFactory,
     nodeIdentity: () => string | undefined = () => undefined,
-    expectedIdentity: () => IdentityExpectation = () => undefined
+    expectedIdentity: () => IdentityExpectation = () => undefined,
+    requestJobs = false
   ) {
+    this.requestJobs = requestJobs;
     this.workspaceId = workspaceId;
     this.port = port;
     this.cookie = cookie;
@@ -326,7 +338,8 @@ export class WorkspaceClient {
       cookie,
       options?.wsFactory,
       nodeIdentity,
-      expectedIdentity
+      expectedIdentity,
+      true
     );
   }
 
@@ -775,6 +788,7 @@ export class WorkspaceClient {
         cookie: this.cookie,
         client: WORKSPACE_CLIENT_SURFACE,
         protocol_version: WORKSPACE_PROTOCOL_VERSION,
+        ...(this.requestJobs ? { request_jobs: true } : {}),
       })
     );
   }

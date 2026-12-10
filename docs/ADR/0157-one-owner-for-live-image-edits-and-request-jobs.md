@@ -520,6 +520,12 @@ The self-edit case hangs today, with the job (not the caller) holding the class 
 - **W2 needs nothing new today.** Only `eval` and `run-entry` stream, and they keep the one-pending-eval rule and tag their `out` frames with the request id. W5 (replacing `eval_busy`) is not changed.
 - **Not in B1:** `cancel-tests` as an alias of `interrupt` and retiring `beamtalk_repl_test_stops`, rendering an eval result in the job, and the client opt-in (CLI, REPL, MCP, VS Code, LiveView; B2, BT-5935 for MCP `id` correlation). Only the Rust `AuthHandshake::with_request_jobs` exists.
 
+### B2 implementation note (BT-5934, 2026-12-10)
+
+- **`cancel-tests` is an alias of `interrupt` for a run id.** A test request job (`test`, `test-all`, `load-tests` with `run`) is also registered under its `run` id (`beamtalk_repl_jobs:start/4`, `beamtalk_repl_test_runs:job_alias/2`). `cancel-tests` records the stop, interrupts the job registered under the run id (a no-op on a connection that did not opt in, which has none), then kills the run's processes. Replies to `cancel-tests` are unchanged. The one visible difference, for opted-in connections only: the stopped test request answers `interrupted` with the job rule's message `Interrupted` and not `Test run stopped`.
+- **`beamtalk_repl_test_stops` and `beamtalk_repl_test_runs` stay.** The stop-before-start guard is still needed (a `cancel-tests` on another connection can reach the node before the request), connections that did not opt in (and MCP against a node that predates B1) and the LiveView op-layer path have no job. The retirement condition in the Part B text (every client that cancels from outside the run's connection has moved to `interrupt`) is not met.
+- **Client opt-in.** VS Code opts in (it correlates by `id`). The CLI and REPL do not (no `id` correlation; they interrupt on a second connection). LiveView has no WebSocket. MCP opts in under BT-5935 (see the next note); it stops a test run with `interrupt {target}` by request id, so it does not use the alias.
+
 ### MCP client opt-in note (BT-5935, 2026-12-10)
 
 - **MCP correlates by `id` and opts in.** `beamtalk-mcp` now runs each socket through one task that routes every reply to the request carrying its `id`, so a reply, an `out` chunk or a push arriving out of turn is no longer taken for the one request in flight. It sends `request_jobs: true` in `auth` and reads the `auth_ok` echo (`AuthHandshake::request_jobs_granted`).
