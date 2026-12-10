@@ -414,9 +414,14 @@ fn install_instructions(
                 window.min_major
             ));
             lines.push(
-                "  # Intel Macs (and anywhere brew has no bottle): use asdf instead; Homebrew has none for Intel:"
+                "  # Intel Macs: Homebrew has no bottle. Fastest: a prebuilt archive, OTP-<version>-macos-amd64.tar.gz,"
                     .to_string(),
             );
+            lines.push(
+                "  #   from https://github.com/erlef/otp_builds/releases (extract it, put its bin on PATH)."
+                    .to_string(),
+            );
+            lines.push("  # Or asdf, which compiles OTP from source (30+ minutes):".to_string());
             lines.extend(asdf_steps(recommended));
         }
         HintOs::Linux => {
@@ -506,10 +511,17 @@ mod tests {
         let text = install_instructions(HintOs::MacOs, w).join("\n");
         assert!(text.contains("Intel Macs"), "{text}");
         assert!(text.contains("asdf install erlang"), "{text}");
+        // BT-5965: asdf compiles OTP from source (slower than a 5-minute budget),
+        // so the primary Intel route is a prebuilt erlef/otp_builds archive.
+        assert!(text.contains("macos-amd64.tar.gz"), "{text}");
         for (name, doc) in [("README.md", README), ("beamtalk-installation.md", GUIDE)] {
             assert!(
                 doc.contains("macOS (Intel)"),
                 "{name}: no Intel macOS route"
+            );
+            assert!(
+                doc.contains("macos-amd64.tar.gz"),
+                "{name}: no prebuilt Intel macOS archive route"
             );
         }
     }
