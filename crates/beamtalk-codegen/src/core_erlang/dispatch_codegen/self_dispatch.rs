@@ -9,6 +9,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use super::send_arg_list_doc;
 use crate::core_erlang::sentinel_tags;
 use crate::core_erlang::threaded_ir::{
     BindOp, FrameId, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
@@ -46,6 +47,22 @@ impl CoreErlangGenerator {
         selector_atom: &str,
         args: Document<'static>,
     ) -> Document<'static> {
+        let call = self.annotate_current_send_call(form::call(
+            "beamtalk_actor_send",
+            "self_dispatch_cell",
+            [receiver, leaf::atom(selector_atom), args],
+        ));
+        self.cell_self_send_case_doc(call, selector_atom)
+    }
+
+    /// The `{ok, V}` / `{error, Type, Reason, Raw}` answer match shared by every
+    /// cell-mode self-send: `call` answers one of those two shapes, and an error
+    /// is re-raised with the `'selector'`/`'class'` breadcrumb at the send's line.
+    fn cell_self_send_case_doc(
+        &mut self,
+        call: Document<'static>,
+        selector_atom: &str,
+    ) -> Document<'static> {
         let value_var = self.fresh_var("CellValue");
         let type_var = self.fresh_var("CellType");
         let reason_var = self.fresh_var("CellReason");
@@ -53,11 +70,6 @@ impl CoreErlangGenerator {
         let built_var = self.fresh_var("CellBuilt");
         let class_var = self.fresh_var("CellClass");
         let no_match_var = self.fresh_var("CellNoMatch");
-        let call = self.annotate_current_send_call(form::call(
-            "beamtalk_actor_send",
-            "self_dispatch_cell",
-            [receiver, leaf::atom(selector_atom), args],
-        ));
         let reraise = self.annotate_current_send_call(form::call(
             "beamtalk_exception_handler",
             "reraise",
@@ -118,6 +130,136 @@ impl CoreErlangGenerator {
             ],
             layout,
         )
+    }
+
+    /// BT-5994: a `self` send from a cell-mode method body of a **sealed** actor,
+    /// bound statically, as the threaded lowering bound it (BT-3666 context).
+    ///
+    /// A sealed class cannot be subclassed, so `self` is the compiling class: a
+    /// selector the class defines calls its standalone `__sealed_<selector>/N`
+    /// directly; an inherited one calls `dispatch/4` on the compiling module.
+    /// Neither goes through `self_dispatch_cell/3`'s `safe_dispatch/3` or its
+    /// run-time `'__class_mod__'` lookup. The cell stays the one home of the
+    /// fields: the callee runs against the cell as it stands (`take/0`, which it
+    /// stores on entry), answers its state, and the answer is stored back
+    /// (`sealed_self_reply/2`); a raise keeps the callee's writes in the cell, as
+    /// `self_dispatch_cell/3` does, and is re-raised by the same shared case with
+    /// the `'selector'`/`'class'` breadcrumb. A `^` unwinding the callee is
+    /// re-raised unchanged.
+    ///
+    /// ```text
+    /// let St = call 'beamtalk_actor_state':'take'() in
+    /// case try call 'm':'__sealed_sel'(Args…, Self, St)       %% or 'dispatch'('sel', [Args], Self, St)
+    ///      of <Reply> -> {'ok', call 'beamtalk_actor_send':'sealed_self_reply'('sel', Reply)}
+    ///      catch <T, E, Raw> -> case {T, E} of
+    ///          <{'throw', {'$bt_nlr', _, _, _}}> -> primop 'raw_raise'(T, E, Raw)
+    ///          <_> -> {'error', T, E, Raw} end
+    /// of <{'ok', V}> -> V  <{'error', …}> -> …reraise… end
+    /// ```
+    pub(in crate::core_erlang) fn cell_sealed_self_send_doc(
+        &mut self,
+        selector_name: &str,
+        args: Vec<Document<'static>>,
+    ) -> Document<'static> {
+        let state_var = self.fresh_var("CellSealedState");
+        let reply_var = self.fresh_var("CellSealedReply");
+        let type_var = self.fresh_var("CellSealedType");
+        let reason_var = self.fresh_var("CellSealedReason");
+        let raw_var = self.fresh_var("CellSealedRaw");
+        let nlr_fields = [
+            self.fresh_var("CellSealedNlrTok"),
+            self.fresh_var("CellSealedNlrVal"),
+            self.fresh_var("CellSealedNlrSt"),
+        ];
+        let module = self.module_name.clone();
+        let self_arg = leaf::var("Self");
+        let direct = if self.sealed_method_selectors().contains(selector_name) {
+            let mut call_args = args;
+            call_args.push(self_arg);
+            call_args.push(leaf::var(state_var.clone()));
+            form::call(
+                module,
+                crate::core_erlang::selector_mangler::sealed_fn_name(selector_name),
+                call_args,
+            )
+        } else {
+            form::call(
+                module,
+                "dispatch",
+                [
+                    leaf::atom(selector_name),
+                    send_arg_list_doc(args),
+                    self_arg,
+                    leaf::var(state_var.clone()),
+                ],
+            )
+        };
+        let direct = self.annotate_current_send_call(direct);
+        let layout = form::Layout::Flat;
+        let nlr_clause = form::clause(
+            [form::tuple([
+                leaf::atom("throw"),
+                form::tuple([
+                    leaf::atom(sentinel_tags::NLR),
+                    leaf::var(nlr_fields[0].clone()),
+                    leaf::var(nlr_fields[1].clone()),
+                    leaf::var(nlr_fields[2].clone()),
+                ]),
+            ])],
+            None,
+            form::primop(
+                "raw_raise",
+                [
+                    leaf::var(type_var.clone()),
+                    leaf::var(reason_var.clone()),
+                    leaf::var(raw_var.clone()),
+                ],
+            ),
+            layout,
+        );
+        let other_var = self.fresh_var("CellSealedOther");
+        let error_clause = form::clause(
+            [leaf::var(other_var)],
+            None,
+            form::tuple([
+                leaf::atom("error"),
+                leaf::var(type_var.clone()),
+                leaf::var(reason_var.clone()),
+                leaf::var(raw_var.clone()),
+            ]),
+            layout,
+        );
+        let handler = form::case_of(
+            form::tuple([leaf::var(type_var.clone()), leaf::var(reason_var.clone())]),
+            [nlr_clause, error_clause],
+            layout,
+        );
+        let answered = form::try_of_catch(
+            direct,
+            [leaf::var(reply_var.clone())],
+            form::tuple([
+                leaf::atom("ok"),
+                form::call(
+                    "beamtalk_actor_send",
+                    "sealed_self_reply",
+                    [leaf::atom(selector_name), leaf::var(reply_var)],
+                ),
+            ]),
+            [
+                leaf::var(type_var),
+                leaf::var(reason_var),
+                leaf::var(raw_var),
+            ],
+            handler,
+            layout,
+        );
+        let call = form::let_in(
+            leaf::var(state_var),
+            form::call("beamtalk_actor_state", "take", []),
+            answered,
+            layout,
+        );
+        self.cell_self_send_case_doc(call, selector_name)
     }
 
     /// Generates the `<{'error',..., _}>` case clauses shared by all

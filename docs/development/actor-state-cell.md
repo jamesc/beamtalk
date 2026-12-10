@@ -573,6 +573,18 @@ OTP keeps process-scoped context in the dictionary (`'$ancestors'`,
 
 ## 7. Cost and gates
 
+**Sealed actors in cell mode (BT-5994).** A cell-mode self-send lowers to
+`beamtalk_actor_send:self_dispatch_cell/3`, which resolves the instance class at
+run time. A sealed class cannot be subclassed, so a self-send in one of its
+method bodies (not a closure, which may run away from home) is bound statically
+instead: a selector the class defines calls its standalone `__sealed_<selector>`
+function, an inherited one calls `dispatch/4`, both with the state taken from the
+cell (`take/0`) and answered back into it by `sealed_self_reply/2`. The cell
+stays the one home of the fields, a raise keeps the callee's writes and re-raises
+with the same `'selector'`/`'class'` breadcrumb, and open classes keep
+`self_dispatch_cell/3`. Pinned by `tests/sealed_self_dispatch.rs` and
+`stdlib/test/sealed_self_send_error_test.bt`.
+
 Phase 0 (BT-4007, #4478) measured a prototype behind a codegen flag, in the VM
 on the generated Core Erlang, with `runtime/perf/bench_adr0137_gates.escript`
 (added by #4478): medians over 101 interleaved batches on a quiet 18-core

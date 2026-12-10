@@ -107,3 +107,150 @@ fn open_actor_self_send_keeps_safe_dispatch_and_class_lookup() {
         &["call 'test':'__sealed_helper'("],
     );
 }
+
+// ---------------------------------------------------------------------------
+// Cell mode (ADR 0156, the default since BT-5949). BT-5994 restores the sealed
+// fast path there: the cell stays the one home of the fields, so the callee is
+// handed `take()`, and the answer is stored back by `sealed_self_reply/2`.
+// ---------------------------------------------------------------------------
+
+/// Cell-mode level 1: a keyword method the sealed class defines is called
+/// directly, arguments before `Self` and the taken cell state, with the selector
+/// breadcrumb on the error path, and never through `self_dispatch_cell`.
+#[test]
+fn cell_sealed_own_keyword_method_calls_standalone_fn_directly() {
+    let code = codegen(concat!(
+        "sealed Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  add: a to: b => a + b\n\n",
+        "  go => (self add: 1 to: 2) + 1\n",
+    ));
+    assert_has(
+        "the module is cell-mode shaped",
+        &code,
+        &["'beamtalk_cell_mode' = ['true']"],
+    );
+    assert_has(
+        "args first, then Self and the state taken from the cell",
+        &code,
+        &[
+            "call 'beamtalk_actor_state':'take'()",
+            "call 'test':'__sealed_add:to:'(1, 2, Self, _CellSealedState",
+            "call 'beamtalk_actor_send':'sealed_self_reply'('add:to:', ",
+        ],
+    );
+    assert_has(
+        "the error branch carries the selector/class breadcrumb",
+        &code,
+        &["~{'selector' => 'add:to:', 'class' => "],
+    );
+    assert_lacks(
+        "a sealed self-send must not use self_dispatch_cell, safe_dispatch or the instance-class lookup",
+        &code,
+        &[
+            "'self_dispatch_cell'(Self, 'add:to:'",
+            "'safe_dispatch'('add:to:'",
+            "call 'maps':'get'('__class_mod__', ",
+        ],
+    );
+    assert_compiles_through_erlc("test", &code);
+}
+
+/// Cell-mode level 2: an inherited selector calls `dispatch/4` on the compiling
+/// module directly.
+#[test]
+fn cell_sealed_inherited_selector_calls_dispatch_directly() {
+    let code = codegen(concat!(
+        "sealed Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  go => (self inherited: 1) + 1\n",
+    ));
+    assert_has(
+        "inherited selector is a direct dispatch/4 call with Self then the taken state",
+        &code,
+        &["call 'test':'dispatch'('inherited:', [1], Self, _CellSealedState"],
+    );
+    assert_has(
+        "the error branch carries the selector/class breadcrumb",
+        &code,
+        &["~{'selector' => 'inherited:', 'class' => "],
+    );
+    assert_lacks(
+        "no standalone function and no self_dispatch_cell for an inherited selector",
+        &code,
+        &[
+            "'__sealed_inherited:'(",
+            "'self_dispatch_cell'(Self, 'inherited:'",
+            "'safe_dispatch'('inherited:'",
+        ],
+    );
+    assert_compiles_through_erlc("test", &code);
+}
+
+/// A `^` unwinding the callee is re-raised unchanged; any other raise is
+/// answered to the shared error clause (which re-raises with the breadcrumb).
+#[test]
+fn cell_sealed_self_send_rethrows_nlr_and_answers_other_raises() {
+    let code = codegen(concat!(
+        "sealed Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  helper => 1\n\n",
+        "  go => self helper\n",
+    ));
+    assert_has(
+        "a $bt_nlr throw is re-raised as is; everything else becomes an error answer",
+        &code,
+        &[
+            "<{'throw', {'$bt_nlr', _CellSealedNlrTok",
+            "-> primop 'raw_raise'(_CellSealedType",
+            "{'error', _CellSealedType",
+        ],
+    );
+    assert_compiles_through_erlc("test", &code);
+}
+
+/// Cell-mode contrast: an open actor's self-send keeps `self_dispatch_cell`, whose
+/// runtime helper resolves the instance class (BT-3666), and never binds to the
+/// sealed standalone function.
+#[test]
+fn cell_open_actor_self_send_keeps_self_dispatch_cell() {
+    let code = codegen(concat!(
+        "Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  helper => 1\n\n",
+        "  go => (self helper) + 1\n",
+    ));
+    assert_has(
+        "open actor self-send goes through the run-time helper",
+        &code,
+        &["call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'helper', [])"],
+    );
+    assert_lacks(
+        "open actor self-send must not bind to the sealed standalone function, dispatch/4 or sealed_self_reply",
+        &code,
+        &[
+            "call 'test':'__sealed_helper'(",
+            "'sealed_self_reply'",
+            "call 'test':'dispatch'('helper'",
+        ],
+    );
+    assert_compiles_through_erlc("test", &code);
+}
+
+/// A closure inside a sealed method may run away from home, so its self-send
+/// stays on the home-checking `self_dispatch_cell` path.
+#[test]
+fn cell_sealed_self_send_in_closure_keeps_self_dispatch_cell() {
+    let code = codegen(concat!(
+        "sealed Actor subclass: Srv\n",
+        "  state: value = 0\n\n",
+        "  helper => 1\n\n",
+        "  go => #(1, 2) collect: [:x | self helper]\n",
+    ));
+    assert_has(
+        "the closure's self-send checks it is at home",
+        &code,
+        &["call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'helper', [])"],
+    );
+    assert_compiles_through_erlc("test", &code);
+}

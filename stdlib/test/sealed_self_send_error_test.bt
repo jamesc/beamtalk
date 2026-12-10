@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5994: a sealed actor's self-send takes the direct `__sealed_<selector>`
+// fast path in cell mode (ADR 0156). It must still raise with the
+// selector/class breadcrumb, thread the cell through nested sends, and let a
+// `^` unwind through the send.
+//
+// Fixtures: stdlib/test/fixtures/sealed_self_send_error_actor.bt
+
+TestCase subclass: SealedSelfSendErrorTest
+  field: a = nil
+
+  setUp => self withA: SealedSelfSendErrorActor spawn
+
+  tearDown => self.a isNil ifFalse: [self.a stop]
+
+  testRaiseCarriesSelectorOfTheSelfSend =>
+    result := [
+      self.a triggerBadArithForwarded
+    ] on: TypeError do: [:e | e selector]
+    self assert: result equals: #triggerBadArithDirect
+
+  testRaiseMessageNamesTheClassAndSelector =>
+    result := [
+      self.a triggerBadArithForwarded
+    ] on: TypeError do: [:e | e message]
+    self assert: (result includesSubstring: "SealedSelfSendErrorActor>>triggerBadArithDirect") equals: true
+
+  testRaiseIsStillClassified =>
+    result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e kind]
+    self assert: result equals: #type_error
+
+  testErrorEscapingTheCallDiscardsTheCalleesWrites =>
+    // A callback's wrapper discards every write of a call an error escapes
+    // (ADR 0156), through the direct sealed call as through self_dispatch_cell.
+    [self.a bumpThenFailForwarded] on: TypeError do: [:e | nil]
+    self assert: self.a count equals: 0
+
+  testNestedSelfSendsThreadTheCell =>
+    self assert: self.a bumpTwice equals: 2
+    self assert: self.a count equals: 2
+
+  testNonLocalReturnThroughSelfSendUnwindsTheMethod =>
+    self assert: self.a earlyReturn equals: 42
