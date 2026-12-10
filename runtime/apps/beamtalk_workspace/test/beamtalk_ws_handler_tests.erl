@@ -2254,3 +2254,53 @@ terminate_kills_request_jobs_test() ->
         {'DOWN', MonRef, process, Pid, killed} -> ok
     after 5000 -> error(job_not_killed)
     end.
+
+job_dies_with_its_owner_without_terminate_test() ->
+    %% BT-5933 review: an owner that dies without `terminate/3` must not leave
+    %% its job running or registered.
+    Test = self(),
+    Owner = spawn(fun() ->
+        {ok, Pid, _} = beamtalk_repl_jobs:start(Test, <<"req-owner">>, fun() ->
+            receive
+                never -> ok
+            end
+        end),
+        Test ! {job, Pid},
+        receive
+            never -> ok
+        end
+    end),
+    Job =
+        receive
+            {job, P} -> P
+        after 5000 -> error(no_job)
+        end,
+    MonRef = erlang:monitor(process, Job),
+    exit(Owner, kill),
+    receive
+        {'DOWN', MonRef, process, Job, killed} -> ok
+    after 5000 -> error(job_outlived_owner)
+    end,
+    ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(Test, <<"req-owner">>)).
+
+opted_in_close_by_session_id_stays_in_the_socket_process_test() ->
+    %% `close` names the connection by `self()`; in a job it would name the job.
+    {[{text, Bin}], State} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"close">>, #{<<"session">> => <<"no-such-session">>})}, jobs_state()
+    ),
+    ?assertEqual(<<"session_not_found">>, maps:get(<<"error_kind">>, json:decode(Bin))),
+    ?assertEqual(#{}, State#ws_state.jobs).
+
+job_done_drops_a_late_interrupt_verdict_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {Pid, MonRef} = spawn_monitor(fun() -> ok end),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> ok
+    end,
+    State = (jobs_state())#ws_state{jobs = #{Pid => {erlang:monitor(process, self()), Msg}}},
+    self() ! {request_job_interrupted, Pid, false},
+    {[{text, _}], _} = beamtalk_ws_handler:websocket_info({request_job_done, Pid, <<"{}">>}, State),
+    receive
+        {request_job_interrupted, Pid, _} -> error(verdict_left_in_mailbox)
+    after 0 -> ok
+    end.

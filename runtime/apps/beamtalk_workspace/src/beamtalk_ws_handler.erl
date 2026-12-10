@@ -1051,7 +1051,10 @@ auth_ok_frame(_State) ->
 
 %% Ops an opted-in connection answers in the socket process, not in a job
 %% (BT-5933, ADR 0157 W9): `interrupt` and `cancel-tests` are quick and must
-%% never queue behind another request.
+%% never queue behind another request. `close` names this connection by `self()`
+%% (`beamtalk_repl_shell:leave/2`), which in a job would be the job's pid and
+%% leave a joined session still attached.
+job_op(<<"close">>) -> false;
 job_op(<<"interrupt">>) -> false;
 job_op(<<"cancel-tests">>) -> false;
 job_op(_Op) -> true.
@@ -1077,6 +1080,11 @@ request_job_done(Pid, Response, State = #ws_state{jobs = Jobs}) ->
     case Jobs of
         #{Pid := {MonRef, _Msg}} ->
             erlang:demonitor(MonRef, [flush]),
+            %% An interrupt that lost the race to the reply left its verdict here.
+            receive
+                {request_job_interrupted, Pid, _} -> ok
+            after 0 -> ok
+            end,
             {[{text, Response}], State#ws_state{jobs = maps:remove(Pid, Jobs)}};
         _ ->
             {ok, State}

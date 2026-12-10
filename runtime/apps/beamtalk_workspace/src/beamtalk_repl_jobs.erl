@@ -55,6 +55,7 @@ start(SessionPid, Id, Work) when is_function(Work, 0) ->
                 undefined -> ok;
                 _ -> ok = beamtalk_local_pg:join(group(SessionPid, Id), Pid)
             end,
+            watch_owner(Owner, Pid),
             Pid ! {Ref, go},
             {ok, Pid, MonRef}
     end.
@@ -90,6 +91,21 @@ interrupt(SessionPid, Id) ->
             ),
             ok
     end.
+
+%% A job dies with its owner however the owner dies (a crash or a brutal kill
+%% runs no `terminate/3`), so it never lingers registered with no one to answer.
+%% A watcher rather than a link: an interrupt kills the job and must not take
+%% the owner with it.
+watch_owner(Owner, Job) ->
+    spawn(fun() ->
+        OwnerRef = erlang:monitor(process, Owner),
+        JobRef = erlang:monitor(process, Job),
+        receive
+            {'DOWN', OwnerRef, process, _, _} -> exit(Job, kill);
+            {'DOWN', JobRef, process, _, _} -> ok
+        end
+    end),
+    ok.
 
 registered(_SessionPid, undefined) ->
     [];
