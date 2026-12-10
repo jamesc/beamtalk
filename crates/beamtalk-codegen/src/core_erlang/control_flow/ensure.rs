@@ -96,7 +96,10 @@ impl CoreErlangGenerator {
         // leaves the cell ahead of the state it carries, and the method that
         // answers it commits the cell (ADR 0146). `note_unwound/1` tells the
         // test-build commit check, as the structural fallback's catch does
-        // (BT-4536); it does nothing for any other exception.
+        // (BT-4536); it does nothing for any other exception. Gated on cell mode
+        // so default-mode output stays unchanged (BT-5977); a threaded method
+        // whose `ensure:` does not inline (a non-literal receiver) shares this
+        // path and is not covered here.
         let reraise = if writes_cell && self.in_cell_mode_method() {
             form::seq(
                 actor_state_call(

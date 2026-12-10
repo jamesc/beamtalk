@@ -94,10 +94,13 @@ fn ensure_core(cell_mode: bool) -> String {
 #[test]
 fn the_flag_on_ensure_notes_the_unwound_throw_before_the_reraise() {
     let code = ensure_core(true);
-    assert!(
-        code.contains("call 'beamtalk_actor_state':'note_unwound'("),
-        "{code}"
-    );
+    let note = code
+        .find("call 'beamtalk_actor_state':'note_unwound'(")
+        .unwrap_or_else(|| panic!("no note_unwound: {code}"));
+    let raise = code[note..]
+        .find("primop 'raw_raise'")
+        .unwrap_or_else(|| panic!("no raw_raise after the note: {code}"));
+    assert!(raise > 0, "{code}");
 }
 
 #[test]
