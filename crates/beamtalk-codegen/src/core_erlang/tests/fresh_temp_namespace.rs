@@ -320,6 +320,7 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "ArityTuple",
     "BoolAcc",
     "BuiltError",
+    "CallStack",
     "CastArgs",
     "CastBuiltStack",
     "CastError",
