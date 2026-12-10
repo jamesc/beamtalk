@@ -265,6 +265,9 @@ TestCase subclass: NonBooleanConditionalReceiverTest
   testCallingReceiverRunsActorStateArmInLoop =>
     a := NonBooleanCondActor spawn
     self assert: (a loopReturnIfTrue: NonBooleanCondCalling new) equals: 5
+    // The arm's own write lands and its `^` leaves the method.
+    self assert: (a loopWriteReturnIfTrue: NonBooleanCondCalling new) equals: 9
+    self assert: a n equals: 9
 
   testCallingReceiverCannotRunCapturedLocalWrite =>
     r := NonBooleanCondCalling new

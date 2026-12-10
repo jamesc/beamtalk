@@ -274,19 +274,33 @@ fn early_return_in_bracketed_loop_carries_live_cell() {
 #[test]
 fn early_return_in_loop_lowers_in_cell_mode() {
     // BT-5981: a `^` in a loop body no longer opts out of cell mode, so the
-    // method threads no `State` through the loop and the `^` answers the cell
+    // method lowers in cell mode (the `_EntryStore` entry) and the `^` answers the cell
     // as it stands (a field write made before it survives).
     for body in [
         "run: xs =>\n    xs do: [:m | self.n := m. ^ m]\n    self.n\n",
         "run: xs =>\n    acc := 0.\n    xs do: [:m | acc := acc + m. ^ acc]\n    acc\n",
+        // A `^` in the loop's condition (receiver) block.
+        "run: n =>\n    i := 0.\n    [self.n := i. i == 3 ifTrue: [^ i]. i < n] whileTrue: [i := i + 1]\n    self.n\n",
     ] {
         let src = format!("{ACTOR_PREAMBLE}  {body}");
         let out = codegen(&src);
         assert!(
-            !out.contains("StateAcc"),
-            "cell mode threads no StateAcc:\n{out}"
+            out.contains("_EntryStore"),
+            "the method lowers in cell mode:\n{out}"
         );
         assert!(out.contains("'$bt_nlr'"), "nlr throw:\n{out}");
+        // The throw carries the live cell (a closure's `view(Self, Capture)`,
+        // or the cell read in place at the method root) and the catch commits
+        // it, so a write made before the `^` survives.
+        assert!(
+            out.contains("'beamtalk_actor_state':'view'(Self")
+                || out.contains("'element'(2, call 'erlang':'get'('$bt_actor_state'))})"),
+            "throw carries the live cell:\n{out}"
+        );
+        assert!(
+            out.contains("'beamtalk_actor_state':'commit'(Self"),
+            "catch commits the cell:\n{out}"
+        );
         assert_eq!(enforce_report(&src), None);
     }
 }

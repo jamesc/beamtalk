@@ -387,6 +387,9 @@ fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
 #[cfg(debug_assertions)]
 #[test]
 fn loop_body_conditional_receiver_nested_return_reports_the_pre_fix_lowering() {
+    // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
+    // `^` in a loop body now lowers in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for body in [
         "1 to: 5 do: [:i | (self done) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
         "1 to: 5 do: [:i | (self isAlive: n) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
