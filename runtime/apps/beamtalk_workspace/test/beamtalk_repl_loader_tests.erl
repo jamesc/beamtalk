@@ -2024,7 +2024,7 @@ assert_has_method(ClassAtom, ClassBin, Selector) ->
 
 %% Run `First` until it calls `GateMod:GateFun` (its first call of it), park it
 %% there, then run `Second` until it either finishes or waits for class `Key`'s
-%% edit lock, then let `First` go. Returns `{FirstResult, SecondResult}`.
+%% edit lock (or for the edit executor), then let `First` go. Returns `{FirstResult, SecondResult}`.
 %% Without the lock, `Second` runs entirely inside `First`'s window; with it,
 %% `Second` waits, so the two run one after the other.
 race(GateMod, GateFun, Key, First, Second) ->
@@ -2104,9 +2104,8 @@ race_result(Pid) ->
 wait_done_or_waiting(Pid, Key, Deadline) when Deadline > 0 ->
     %% The edit waits in its install job (BT-5923), not in `Pid`, and the only
     %% process that can be queued for `Key` here is that job: the other edit
-    %% holds the lock. Or, since the entry points run through the single-writer
-    %% edit executor (BT-5955), it waits in the executor's queue as `Pid`
-    %% itself, behind the edit that is parked.
+    %% holds the lock. An edit on the single writer (ADR 0157 A2, BT-5953) waits
+    %% in the executor's queue instead, under its submitter `Pid`.
     Waiting =
         beamtalk_workspace_class_lock:queued(Key) =/= [] orelse
             lists:member(Pid, beamtalk_workspace_edit_executor:queued()),

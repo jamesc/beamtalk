@@ -347,3 +347,92 @@ fn piped_trailing_space_character_literal_is_a_space_bt_5846() {
         );
     }
 }
+
+/// Ending a `beamtalk repl` by killing its process tree must leave the
+/// workspace running (BT-5966, BT-5967, BT-5969, BT-5970).
+///
+/// beamtalk-uat's J6 REPL tests end each session with `taskkill /PID <repl>
+/// /T /F` and then run `beamtalk workspace stop`. On Windows the node was a
+/// child of the REPL, so `/T` killed it too and `workspace stop` failed with
+/// `Workspace '<id>' is not running`. The workspace is persistent: closing
+/// the shell it was opened from does not end it.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn workspace_survives_killing_the_repls_process_tree_bt_5966() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let project = cli_common::fixture_project();
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut repl = cli_common::beamtalk_std()
+        .current_dir(project.path())
+        .arg("repl")
+        .stdin(Stdio::piped()) // held open: the REPL waits for a line
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn beamtalk repl");
+    let stdout = repl.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let mut seen = String::new();
+    loop {
+        let line = rx
+            .recv_timeout(Duration::from_mins(3))
+            .unwrap_or_else(|e| panic!("the REPL never connected ({e}); saw:\n{seen}"));
+        seen.push_str(&line);
+        seen.push('\n');
+        if line.contains("Connected to REPL backend") {
+            break;
+        }
+    }
+
+    // What a terminal closing or a test harness does to end a REPL: kill it
+    // and everything it started.
+    let pid = repl.id().to_string();
+    if cfg!(windows) {
+        let killed = std::process::Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .output()
+            .expect("run taskkill");
+        assert!(
+            killed.status.success(),
+            "taskkill: {}{}",
+            String::from_utf8_lossy(&killed.stdout),
+            String::from_utf8_lossy(&killed.stderr)
+        );
+    } else {
+        repl.kill().expect("kill the REPL");
+    }
+    let _ = repl.wait();
+
+    let stopped = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "stop"])
+        .timeout(Duration::from_mins(1))
+        .output()
+        .expect("run beamtalk workspace stop");
+    let both = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stopped.stdout),
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    assert!(
+        stopped.status.success() && !both.contains("is not running"),
+        "the workspace was killed with the REPL's process tree:\n{both}"
+    );
+}

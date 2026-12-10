@@ -320,25 +320,14 @@ pub fn start_detached_node(
     let (startup_log_path, startup_log_enabled) =
         configure_startup_logging(&mut cmd, workspace_id)?;
 
-    let child = cmd.spawn().map_err(|e| {
-        miette!("Failed to start detached BEAM node: {e}\nIs Erlang/OTP installed?")
-    })?;
-
-    // Windows-specific handling:
-    // On Windows, Erlang's -detached flag doesn't work when spawned from Rust Command::spawn().
-    // Instead, we omit -detached and use CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP flags
-    // to achieve similar behavior. Dropping the Child handle closes the OS handle via
-    // CloseHandle() without terminating the process — the BEAM node continues running.
-    // (Previously used mem::forget which leaked the handle.)
-    #[cfg(windows)]
-    {
-        drop(child);
-    }
-    #[cfg(not(windows))]
-    {
-        // On Unix, -detached makes the BEAM process fully independent
-        let _ = child;
-    }
+    // BT-5966: on Windows the node must not be a descendant of this CLI, or
+    // killing the REPL's process tree (`taskkill /T`) kills the workspace.
+    // On Unix `-detached` already makes it independent.
+    super::orphan::spawn_orphaned(
+        cmd,
+        startup_log_enabled.then_some(startup_log_path.as_path()),
+    )
+    .map_err(|e| miette!("Failed to start detached BEAM node: {e}\nIs Erlang/OTP installed?"))?;
 
     // With -detached (Unix) or CREATE_NEW_PROCESS_GROUP (Windows), the spawn() returns
     // immediately and the real BEAM node runs independently. We need to wait for it to start up.
