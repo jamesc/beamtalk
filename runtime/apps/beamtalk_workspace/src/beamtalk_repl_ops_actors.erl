@@ -142,7 +142,7 @@ handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
                 Id when is_binary(Id); is_number(Id) -> Id;
                 _ -> undefined
             end,
-        case beamtalk_repl_shell:interrupt(TargetPid, TargetId) of
+        case interrupt_target(TargetPid, TargetId) of
             ok ->
                 {status, ok};
             {error, target_required} ->
@@ -182,6 +182,15 @@ handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
                     <<"Session did not answer">>,
                     <<"The session is busy; try again.">>
                 )}
+    end.
+
+%% BT-5933 (ADR 0157 W3): `target` may name a request job, which any op can be.
+%% An eval's id is never registered as a job, so a miss falls through to the
+%% session's eval interrupt.
+interrupt_target(SessionPid, TargetId) ->
+    case beamtalk_repl_jobs:interrupt(SessionPid, TargetId) of
+        ok -> ok;
+        not_found -> beamtalk_repl_shell:interrupt(SessionPid, TargetId)
     end.
 
 %% BT-5205: `pid_text` is the pid as this node prints it (`<0.123.0>`, the form
