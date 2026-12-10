@@ -37,6 +37,7 @@ executor_test_() ->
         fun a_class_process_releases_the_slot_when_it_dies/1,
         fun a_class_process_nested_edit_runs_inline/1,
         fun a_class_process_deadline_is_refused_while_the_executor_is_busy/1,
+        fun a_class_process_defaults_to_a_deadline/1,
         fun an_interrupt_cancels_a_queued_edit/1,
         fun a_restarted_executor_waits_for_a_surviving_job/1,
         fun with_no_executor_the_edit_runs_as_before/1
@@ -432,6 +433,32 @@ code_lines(File) ->
 
 is_comment(<<"%", _/binary>>) -> true;
 is_comment(_) -> false.
+
+%% ADR 0157 "Re-entrant edits", case 2: a running edit that calls the class
+%% process waiting for the slot cannot be answered, so a class process that sets
+%% no `wait` is refused at its default deadline instead of waiting for good.
+a_class_process_defaults_to_a_deadline(_) ->
+    fun() ->
+        application:set_env(beamtalk_workspace, class_process_edit_deadline_ms, 150),
+        try
+            Test = self(),
+            Running = submit_async(Test, blocker(Test, running)),
+            RunningJob = await_started(running),
+            Class = spawn_class_process(
+                'Bt5957DefaultDeadlineClass',
+                Test,
+                #{keys => [<<"Foo">>]},
+                marker(Test, expired_default)
+            ),
+            ?assertMatch({error, #beamtalk_error{kind = load_error}}, await_result(Class)),
+            ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
+            RunningJob ! release,
+            ?assertEqual({ok, running}, await_result(Running)),
+            ok = refute_started(expired_default)
+        after
+            application:unset_env(beamtalk_workspace, class_process_edit_deadline_ms)
+        end
+    end.
 
 %%% Helpers
 
