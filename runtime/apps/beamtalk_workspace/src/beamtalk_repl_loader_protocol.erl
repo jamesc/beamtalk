@@ -112,10 +112,8 @@ already promises its callers (`:reload`, `Counter reload`, `Workspace
 flush`) — so this is a drop-in superset of the single-protocol reload it
 replaces, not a breaking return-shape change.
 
-When it cannot take the protocol's or a user's lock in order (a caller already
-holding a class lock gets `with_available/2` semantics, which raise rather than
-wait), it installs nothing and answers `{error, class_busy_error(Key)}`
-(BT-5789). A busy error raised once the locks are held propagates unchanged.
+When the edit queue refuses it (the executor stopped before it started), it
+installs nothing and answers `{error, #beamtalk_error{}}` (BT-5789).
 """.
 -spec reload_protocol_fanout({ok, protocol_definition, map()}, string(), string()) ->
     {ok, [map()]} | {error, #beamtalk_error{}}.
@@ -138,48 +136,26 @@ reload_protocol_fanout(
             ProtocolAtoms = protocol_atoms_from_info(ProtocolInfo),
             %% BT-5415, BT-5724: each user's stored source is read, recompiled
             %% and reloaded here, and the protocol's own module and source are
-            %% replaced. Hold the protocol's and every user's edit lock
-            %% throughout, with the users found under the lock, so a concurrent
-            %% method save of a user or another reload of this protocol neither
-            %% loses an update nor races a load. (A user's own first load,
-            %% compiled against the old protocol while this runs, re-checks
-            %% the protocol's source under its lock after it installs:
+            %% replaced. The whole reload is one edit of the single writer (ADR
+            %% 0157 A2, BT-5954), queued behind earlier edits and run in an
+            %% install job with its journal, with the users found inside the
+            %% edit, so a concurrent method save of a user or another reload of
+            %% this protocol neither loses an update nor races a load. (A
+            %% user's own first load, compiled against the old protocol while
+            %% this runs, re-checks the protocol's source after it installs:
             %% `recheck_users/3`, BT-5743.)
-            %%
-            %% BT-5789: a caller already holding a class lock gets
-            %% `with_available/2` semantics, which raise rather than wait for a
-            %% lock it cannot take in order. That refusal answers a structured
-            %% busy error, as the protocol edit entry points do (BT-5775); a
-            %% busy error raised once the locks are held propagates unchanged.
-            %%
-            %% BT-5954: the whole reload is one edit of the single writer
-            %% (ADR 0157 A2), queued behind earlier edits and run in an install
-            %% job with its journal; the locks above stay inside it as the
-            %% exclusion against the entry points not yet moved to the executor.
             run_protocol_edit(
                 maps:get(protocols, ProtocolInfo),
                 fun() ->
-                    beamtalk_repl_loader_support:answer_lock_refusal(
-                        fun(Locked) ->
-                            with_protocol_and_users(
-                                maps:get(protocols, ProtocolInfo), ProtocolAtoms, Locked
-                            )
-                        end,
-                        fun(Held) ->
-                            {TargetAtoms, SkippedNameBins} = held_fanout_targets(
-                                ProtocolAtoms, Held
-                            ),
-                            fanout_users(
-                                ProtocolResult,
-                                Path,
-                                Source,
-                                BatchOpts,
-                                ProtocolAtoms,
-                                TargetAtoms,
-                                SkippedNameBins
-                            )
-                        end,
-                        fun(Busy) -> {error, Busy} end
+                    {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
+                    fanout_users(
+                        ProtocolResult,
+                        Path,
+                        Source,
+                        BatchOpts,
+                        ProtocolAtoms,
+                        TargetAtoms,
+                        SkippedNameBins
                     )
                 end,
                 fun(Refusal) -> {error, Refusal} end
@@ -201,14 +177,14 @@ ran while it compiled (BT-5743). `Result` is the load's result, `Classes` its
 installed classes, and `Snapshot` the protocol sources it compiled against
 (`protocol_snapshot/0`).
 
-A load compiles first and takes its classes' locks only to install. A
+A load compiles first and joins the edit queue only to install. A
 protocol reload in between found no such user to recompile (a class becomes
 a user only when it registers, at install), so the class could keep the old
-provisions. So once the classes are registered, this takes their locks and
-the locks of every protocol they use (`with_discovered/2`). A protocol reload
-holds its protocol's lock from finding its users to recording its new source,
-so under these locks it has either finished, and the source differs from
-`Snapshot`, or not started, and will find and recompile these classes itself.
+provisions. So once the classes are registered, this runs as an edit of its own
+(inline when the caller is an edit already). A protocol reload is one edit from
+finding its users to recording its new source, so by the time this runs it has
+either finished, and the source differs from `Snapshot`, or not started, and
+will find and recompile these classes itself.
 If a used protocol's source changed, every class here that uses a protocol is
 recompiled from its stored source against the current protocol sources and
 installed, as the reload's fan-out would have done. That keeps any edit made
@@ -233,8 +209,8 @@ had no tracked source to roll back to; the warning names such classes apart,
 as ones that may run the reloaded provisions (BT-5840). Reloading the class,
 or the protocol, after resolving the clash brings them back in step.
 
-A recheck that cannot take its locks in order (the caller already holds class
-locks) is skipped. If a protocol the classes use changed since `Snapshot`, the
+A recheck the edit queue refuses (the executor stopped before it started) is
+skipped. If a protocol the classes use changed since `Snapshot`, the
 skip is logged and reported as a warning too (BT-5841); otherwise it is silent.
 """.
 -spec recheck_users(R, [map()], #{binary() => string()}) -> R.
@@ -244,60 +220,26 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
         [] ->
             Result;
         _ ->
-            %% A caller already holding class locks (a reload inside a method
-            %% removal) gets `with_available/2`, which will not wait for a
-            %% protocol lock it cannot take in order. Its classes were loaded,
-            %% and so registered as users, before that edit began, so a
-            %% protocol reload finds them anyway. That rests on the caller's
-            %% locks, which this cannot check, so when a protocol did change
-            %% it says so (BT-5841). Only a refusal to take the locks skips the
-            %% recheck (BT-5847). A busy error raised once they are held is not
-            %% a skip: an install that raises is rolled back like a failed one
-            %% (`install_fanout_users/2`), and any other is reported as an
-            %% interrupted recheck. The load has committed either way, so it
-            %% still answers `Result`.
             %% BT-5954: the recheck is an edit of the single writer (ADR 0157
             %% A2). Called from inside a migrated edit it runs inline in that
-            %% edit's job; a refusal where nothing ran is a skipped recheck.
+            %% edit's job, and then the protocol cannot have been reloaded
+            %% between the compile and here by an edit that ran, only by one
+            %% that finished before: the check below sees it. A refusal where
+            %% nothing ran is a skipped recheck (BT-5841, BT-5847).
             Skipped = fun() ->
                 warn_recheck_skipped(ClassAtoms, Snapshot),
                 Result
             end,
             run_protocol_edit(
-                beamtalk_repl_loader_support:class_lock_keys(Classes),
-                fun() ->
-                    beamtalk_repl_loader_support:answer_lock_refusal(
-                        fun(Locked) -> with_recheck_locks(Classes, ClassAtoms, Locked) end,
-                        fun(_Held) ->
-                            try
-                                recheck_users_locked(Result, ClassAtoms, Snapshot)
-                            catch
-                                error:{class_lock_busy, _} = Busy ->
-                                    warn_recheck_interrupted(ClassAtoms, Busy),
-                                    Result
-                            end
-                        end,
-                        fun(_Busy) -> Skipped() end
-                    )
-                end,
+                beamtalk_repl_loader_support:class_keys(Classes),
+                fun() -> recheck_users_locked(Result, ClassAtoms, Snapshot) end,
                 fun(_Refusal) -> Skipped() end
             )
     end;
 recheck_users(Result, _Classes, _Snapshot) ->
     Result.
 
-%% Run `Fun` holding the locks of `Classes` and of every protocol they use, the
-%% protocols found under the lock (`with_discovered/2`). `Fun` gets the keys held.
--spec with_recheck_locks([map()], [atom()], fun(([binary()]) -> T)) -> T.
-with_recheck_locks(Classes, ClassAtoms, Fun) ->
-    beamtalk_workspace_install_job:with_discovered(
-        fun() ->
-            beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
-        end,
-        Fun
-    ).
-
-%% The recheck itself, its locks held (`with_recheck_locks/3`).
+%% The recheck itself, inside its edit.
 -spec recheck_users_locked(R, [atom()], #{binary() => string()}) -> R.
 recheck_users_locked(Result, ClassAtoms, Snapshot) ->
     Changed = changed_protocols(ClassAtoms, Snapshot),
@@ -320,8 +262,8 @@ recheck_users_locked(Result, ClassAtoms, Snapshot) ->
             Result
     end.
 
-%% A recheck skipped for a busy lock (BT-5841): when a protocol the classes use
-%% changed since `Snapshot`, compared without the locks, the classes may not
+%% A recheck skipped because the edit queue refused it (BT-5841): when a protocol
+%% the classes use changed since `Snapshot`, the classes may not
 %% have its current provisions. Log it and put it on the load's reply, as a
 %% failed recheck is (BT-5776). Silent when nothing changed.
 -spec warn_recheck_skipped([atom()], #{binary() => string()}) -> ok.
@@ -337,30 +279,12 @@ warn_recheck_skipped(ClassAtoms, Snapshot) ->
                 <<" may not have the current provisions of ">>,
                 class_names(Changed),
                 <<
-                    ": the protocol was reloaded while the load compiled, and another edit held "
-                    "a lock the check needs.\nReload the classes (`ClassName reload`) to be sure."
+                    ": the protocol was reloaded while the load compiled, and the edit queue "
+                    "refused the check.\nReload the classes (`ClassName reload`) to be sure."
                 >>
             ]),
             report_recheck_warning(Warning, Users, Changed, #{})
     end.
-
-%% A recheck that held its locks but was stopped by a busy error raised past the
-%% install (BT-5847): it may have recompiled some of the classes, so say so.
--spec warn_recheck_interrupted([atom()], term()) -> ok.
-warn_recheck_interrupted(ClassAtoms, Busy) ->
-    Users = protocol_users(ClassAtoms),
-    Protocols = used_protocols(ClassAtoms),
-    Warning = iolist_to_binary([
-        <<"Loaded, but the check of ">>,
-        class_names(Users),
-        <<" against the reloaded protocol ">>,
-        class_names(Protocols),
-        <<
-            " was interrupted (another edit held a lock), so they may not all have the same "
-            "provisions.\nReload the classes (`ClassName reload`) to be sure."
-        >>
-    ]),
-    report_recheck_warning(Warning, Users, Protocols, #{error => Busy}).
 
 %% Log a recheck warning and put it on the load's reply too (BT-5776). The load
 %% answers its own result, so the warning rides the reply-warning queue of the
@@ -511,70 +435,15 @@ loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
     end,
     Sources.
 
-%% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
-%% user of `ProtocolAtoms`, the users found under the lock
-%% (`beamtalk_workspace_class_lock:with_discovered/2`).
-%% Each user is locked with the other classes of its module, which its reload
-%% replaces too. `Fun` gets the keys held.
--spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
-with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
-    beamtalk_workspace_install_job:with_discovered(
-        fun() ->
-            {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
-            ProtocolKeys ++
-                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, TargetAtoms)
-        end,
-        Fun
-    ).
-
-%% The fan-out targets among the users whose locks are held: a user that
-%% appeared after the keys were settled is not reloaded unlocked.
--spec held_fanout_targets([atom()], [binary()]) -> {[atom()], [binary()]}.
-held_fanout_targets(ProtocolAtoms, Held) ->
-    {TargetAtoms, Skipped} = discover_fanout_targets(ProtocolAtoms),
-    {
-        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_edit_executor:key(T), Held)],
-        Skipped
-    }.
-
-%% `with_protocol_and_users/3` for one protocol by name: an edit of its source
-%% (`P >> sel =>`, `P removeSelector:`) reads the source and fans out under
-%% the same locks. These are edit entry points: when the locks cannot be taken
-%% in order (a caller already holding a class lock gets `with_available/2`
-%% semantics, which raise rather than wait), the edit answers `{error,
-%% class_busy_error(Key)}` rather than letting a raw `{class_lock_busy, Key}`
-%% escape (BT-5775). A busy error raised inside `Fun` propagates unchanged
-%% (`beamtalk_repl_loader_support:answer_lock_refusal/3`); the fan-out reload
-%% `Fun` may run answers its own lock refusal as `{error, class_busy_error(Key)}`
-%% (BT-5789).
+%% One protocol edit by name (`P >> sel =>`, `P removeSelector:`): it reads the
+%% source and fans out inside one edit of the single writer (BT-5775, BT-5954).
+%% A refusal where nothing ran answers `{error, #beamtalk_error{}}`.
 -spec with_protocol_locked(binary(), fun(() -> T)) -> T | {error, #beamtalk_error{}}.
 with_protocol_locked(ProtocolBin, Fun) ->
-    ProtocolAtoms =
-        case beamtalk_repl_errors:safe_to_existing_atom(ProtocolBin) of
-            {ok, Atom} -> [Atom];
-            _ -> []
-        end,
-    %% BT-5954: one edit of the single writer (ADR 0157 A2), in an install job.
-    run_protocol_edit(
-        [ProtocolBin],
-        fun() ->
-            beamtalk_repl_loader_support:answer_lock_refusal(
-                fun(Locked) ->
-                    with_protocol_and_users(
-                        [ProtocolBin], ProtocolAtoms, fun(_Held) -> Locked() end
-                    )
-                end,
-                Fun,
-                fun(Busy) -> {error, Busy} end
-            )
-        end,
-        fun(Refusal) -> {error, Refusal} end
-    ).
+    run_protocol_edit([ProtocolBin], Fun, fun(Refusal) -> {error, Refusal} end).
 
 %% One protocol edit as one edit of the single writer (ADR 0157 A2, BT-5954):
 %% queued behind earlier edits and run in an install job (A1) with its journal.
-%% `Fun` takes the keyed class locks itself, the exclusion against the entry
-%% points not yet on the executor (rename, `removeFromSystem`, `ClassBuilder`).
 %% `OnRefused` answers a refusal where nothing ran.
 -spec run_protocol_edit([binary()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
 run_protocol_edit(Keys, Fun, OnRefused) ->
@@ -815,7 +684,7 @@ install_fanout_users(
     [{ClassAtom, Path, {ok, compiled, Binary, ClassNames, ModuleName}} | Rest], InstalledRev
 ) ->
     %% Remote call into the loader — see `install_protocol_fanout/4`'s own call for why.
-    %% An install that raises (a busy class lock, say) is a failed install too,
+    %% An install that raises (a refused edit, say) is a failed install too,
     %% so the users already installed are rolled back (BT-5749, BT-5847)
     %% rather than left split across the two protocol versions.
     case

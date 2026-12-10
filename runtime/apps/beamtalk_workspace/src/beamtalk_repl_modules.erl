@@ -6,139 +6,47 @@
 %%% **DDD Context:** REPL Session Context
 
 -moduledoc """
-Module management for Beamtalk REPL
+Read-time views of loaded-module state for the REPL ops (ADR 0157).
 
-Tracks loaded modules, their source files, load times, and actor usage.
-Provides utilities for listing, unloading, and reloading modules.
+The REPL session keeps no module state of its own. Which modules are loaded,
+and from which source file, is the workspace's fact and lives in
+`beamtalk_workspace_meta` (written by `beamtalk_repl_loader_activate`,
+removed by class removal). This module derives what the ops display from
+that one owner at read time, so there is no per-session copy to keep in sync
+or to lose to an eval worker's returned snapshot.
 """.
 
 -export([
-    new/0,
-    add_module/3,
-    remove_module/2,
+    loaded/0,
     get_actor_count/2,
     resolve_source_path/1
 ]).
--ifdef(TEST).
--export([
-    get_module_info/2,
-    list_modules/1,
-    module_exists/2,
-    get_source_file/1,
-    format_module_info/2,
-    format_time_ago/1
-]).
--endif.
 
--export_type([module_tracker/0, module_info/0]).
+-export_type([loaded/0]).
 
--record(module_info, {
-    name :: atom(),
-    source_file :: string() | undefined,
-    load_time :: integer(),
-    actor_count :: non_neg_integer()
-}).
-
--opaque module_info() :: #module_info{}.
--type module_tracker() :: #{atom() => module_info()}.
-
--doc "Create a new empty module tracker.".
--spec new() -> module_tracker().
-new() ->
-    #{}.
+-type loaded() :: #{atom() => string() | undefined}.
 
 -doc """
-Add a module to the tracker.
-Records the module name, source file path, and load timestamp.
+The workspace's loaded modules (module name to source path), read from
+`beamtalk_workspace_meta`. Empty when workspace metadata is not running.
 """.
--spec add_module(atom(), string() | undefined, module_tracker()) -> module_tracker().
-add_module(ModuleName, SourceFile, Tracker) ->
-    Info = #module_info{
-        name = ModuleName,
-        source_file = SourceFile,
-        load_time = erlang:system_time(second),
-        actor_count = 0
-    },
-    Tracker#{ModuleName => Info}.
-
--doc "Remove a module from the tracker.".
--spec remove_module(atom(), module_tracker()) -> module_tracker().
-remove_module(ModuleName, Tracker) ->
-    maps:remove(ModuleName, Tracker).
-
--ifdef(TEST).
--doc "Get information about a specific module.".
--spec get_module_info(atom(), module_tracker()) -> {ok, module_info()} | {error, not_found}.
-get_module_info(ModuleName, Tracker) ->
-    % elp:fixme W0032 maps:find with complex branch logic
-    case maps:find(ModuleName, Tracker) of
-        {ok, Info} -> {ok, Info};
-        error -> {error, not_found}
+-spec loaded() -> loaded().
+loaded() ->
+    case beamtalk_workspace_meta:loaded_modules() of
+        {ok, Modules} -> maps:from_list(Modules);
+        {error, not_started} -> #{}
     end.
--endif.
-
--ifdef(TEST).
--doc "Get the source file path from a module_info record.".
--spec get_source_file(module_info()) -> string() | undefined.
-get_source_file(#module_info{source_file = SourceFile}) ->
-    SourceFile.
--endif.
-
--ifdef(TEST).
--doc """
-List all tracked modules with their information.
-Optionally updates actor counts from the actor registry.
-""".
--spec list_modules(module_tracker()) -> [{atom(), module_info()}].
-list_modules(Tracker) ->
-    maps:to_list(Tracker).
--endif.
-
--ifdef(TEST).
--doc "Check if a module is being tracked.".
--spec module_exists(atom(), module_tracker()) -> boolean().
-module_exists(ModuleName, Tracker) ->
-    maps:is_key(ModuleName, Tracker).
--endif.
 
 -doc """
 Get the current actor count for a module: one actor scan, `0` for a module
-the session does not track.
+that is not in the loaded set.
 """.
--spec get_actor_count(atom(), module_tracker()) -> non_neg_integer().
-get_actor_count(ModuleName, Tracker) ->
-    case maps:is_key(ModuleName, Tracker) of
+-spec get_actor_count(atom(), loaded()) -> non_neg_integer().
+get_actor_count(ModuleName, Loaded) ->
+    case maps:is_key(ModuleName, Loaded) of
         true -> beamtalk_workspace_actors:count_for_module(ModuleName);
         false -> 0
     end.
-
--ifdef(TEST).
--doc """
-Format module information for display.
-Returns a map with displayable fields.
-""".
--spec format_module_info(module_info(), non_neg_integer()) -> map().
-format_module_info(
-    #module_info{name = Name, source_file = Source, load_time = LoadTime}, ActorCount
-) ->
-    Now = erlang:system_time(second),
-    ElapsedSecs = Now - LoadTime,
-    TimeAgo = format_time_ago(ElapsedSecs),
-
-    #{
-        name => atom_to_binary(Name, utf8),
-        source_file =>
-            case Source of
-                undefined ->
-                    resolve_source_path(Name);
-                Path ->
-                    Path
-            end,
-        actor_count => ActorCount,
-        load_time => LoadTime,
-        time_ago => TimeAgo
-    }.
--endif.
 
 -doc """
 Resolve source path for a loaded module when workspace_meta has none.
@@ -160,19 +68,3 @@ resolve_source_path(ModName) ->
     catch
         _:_ -> "unknown"
     end.
-
--ifdef(TEST).
--doc "Format elapsed time as a human-readable string (e.g., \"5m ago\").".
--spec format_time_ago(integer()) -> string().
-format_time_ago(Secs) when Secs < 60 ->
-    io_lib:format("~ps ago", [Secs]);
-format_time_ago(Secs) when Secs < 3600 ->
-    Mins = Secs div 60,
-    io_lib:format("~pm ago", [Mins]);
-format_time_ago(Secs) when Secs < 86400 ->
-    Hours = Secs div 3600,
-    io_lib:format("~ph ago", [Hours]);
-format_time_ago(Secs) ->
-    Days = Secs div 86400,
-    io_lib:format("~pd ago", [Days]).
--endif.

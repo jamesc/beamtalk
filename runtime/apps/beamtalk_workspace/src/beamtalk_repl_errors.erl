@@ -67,6 +67,7 @@ Used by protocol handlers and op modules.
     session_down/1,
     eval_busy/0,
     eval_busy/1,
+    duplicate_request_id/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
     is_known_error_reason/1,
@@ -139,6 +140,19 @@ eval is refused. The hint says to interrupt the running evaluation.
 -spec eval_busy() -> #beamtalk_error{}.
 eval_busy() ->
     eval_busy(<<"Use Ctrl-C to interrupt the current evaluation.">>).
+
+-doc """
+A request whose `id` is a live request job's (ADR 0157 W10, BT-5933).
+""".
+-spec duplicate_request_id(term()) -> #beamtalk_error{}.
+duplicate_request_id(Id) ->
+    Err = make(
+        duplicate_request_id,
+        'REPL',
+        <<"A request with this id is already running">>,
+        <<"Use an id that is unique among the requests in flight.">>
+    ),
+    beamtalk_error:with_details(Err, #{id => Id}).
 
 -doc "`eval_busy/0` with an op-specific `Hint`.".
 -spec eval_busy(binary()) -> #beamtalk_error{}.

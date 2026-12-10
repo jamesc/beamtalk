@@ -20,7 +20,7 @@ This supervisor manages all components of a persistent workspace:
 Architecture (from ADR 0004):
 ```
 beamtalk_workspace_sup
-  ├─ beamtalk_workspace_install_job_sup % Install jobs: class-locked edits (ADR 0157)
+  ├─ beamtalk_workspace_install_job_sup % Install jobs: the edits (ADR 0157)
   ├─ beamtalk_workspace_edit_executor % Single writer: queues edits, runs each in a job (ADR 0157 A2)
   ├─ beamtalk_workspace_meta      % Metadata (project path, created_at)
   ├─ beamtalk_workspace_changelog % Append-only ChangeLog (ADR 0082)
@@ -240,21 +240,9 @@ init(Config) ->
                 modules => [beamtalk_workspace_staging]
             },
 
-            %% Per-class edit lock (BT-5415): method saves, removals and
-            %% protocol fan-outs of one class run one at a time.
-            #{
-                id => beamtalk_workspace_class_lock,
-                start => {beamtalk_workspace_class_lock, start_link, []},
-                restart => permanent,
-                shutdown => 5000,
-                type => worker,
-                modules => [beamtalk_workspace_class_lock]
-            },
-
-            %% Install jobs (ADR 0157 A1a, BT-5923): the class-locked critical
-            %% section of an edit runs in a job under this supervisor, so a
-            %% kill of the caller cannot split the install. After the lock
-            %% server, whose locks a job holds.
+            %% Install jobs (ADR 0157 A1a, BT-5923): the critical section of an
+            %% edit runs in a job under this supervisor, so a kill of the
+            %% caller cannot split the install.
             #{
                 id => beamtalk_workspace_install_job_sup,
                 start => {beamtalk_workspace_install_job_sup, start_link, []},

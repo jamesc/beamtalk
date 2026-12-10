@@ -636,7 +636,10 @@ capture(Self, Outer) ->
 
 -doc """
 Run `Fun`; on any exception other than a `^` non-local-return throw
-(`?IS_NLR`) restore the cell to its value at entry and re-raise.
+(`?IS_NLR`) restore the cell to its value at entry and re-raise. Like `restore/2`
+it rolls back only a cell this process's own actor owns (BT-4122): with no cell
+installed, or another actor's state installed (a block run away from home), the
+cell is left alone.
 """.
 -spec protect(fun(() -> T)) -> T when T :: term().
 protect(Fun) ->
@@ -647,7 +650,10 @@ protect(Fun) ->
         throw:Nlr:Stack when ?IS_NLR(Nlr) ->
             erlang:raise(throw, Nlr, Stack);
         Class:Reason:Stack ->
-            uninstall(Snap),
+            case Snap of
+                {Owner, _} when Owner =:= self() -> uninstall(Snap);
+                _ -> ok
+            end,
             erlang:raise(Class, Reason, Stack)
     end.
 

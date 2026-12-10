@@ -36,7 +36,6 @@ removal) forward there.
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
-    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -138,15 +137,17 @@ report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
 
 -spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
 with_class_edit_lock(ClassName, Fun) ->
-    %% A caller already holding a class lock gets `with_available/2` semantics,
-    %% which raise rather than wait for a lock it cannot take in order: answer
-    %% that as the structured error the loader gives for it.
-    try
-        beamtalk_repl_loader_support:with_module_classes_locked([ClassName], fun() ->
+    %% BT-5955: `removeFromSystem` is one edit of the single writer (ADR 0157 A2).
+    %% A class process takes the executor's slot and runs it itself, and an edit
+    %% of its own class is refused at once (BT-5942); both are the executor's
+    %% class-process rule.
+    Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
+    case
+        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) ->
             Result = Fun(),
             %% The runtime drops a removed class's stored source with a cast to
             %% `beamtalk_workspace_meta`. A call from this same process is served
-            %% after that cast, so the drop has landed before the lock is released
+            %% after that cast, so the drop has landed before the edit ends
             %% and the next edit of the class reads the source as gone. It only
             %% orders the drop: a slow server must not fail the edit that ran.
             try
@@ -155,42 +156,44 @@ with_class_edit_lock(ClassName, Fun) ->
                 )
             catch
                 exit:Reason ->
-                    ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
+                    ?LOG_WARNING("Class edit: could not confirm the stored-source update", #{
                         domain => [beamtalk, runtime], class => ClassName, reason => Reason
                     })
             end,
             Result
         end)
-    catch
-        error:{class_lock_busy, Key} ->
-            beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+    of
+        {ok, Result} -> Result;
+        {error, Busy} -> beamtalk_error:raise(Busy)
     end.
 
-%% The classes' and their modules' locks, taken only if free now; a lock held
-%% by another edit is the loader's structured busy error (BT-5844, BT-5850).
+%% A `ClassBuilder` registration as an edit of the single writer (ADR 0157 A2,
+%% BT-5956, BT-5957). It runs inside the builder actor's 5 s call, so it must not
+%% wait behind a long edit: it queues with a deadline below that call's, and past
+%% it is refused with the workspace's structured busy error ("nothing changed,
+%% try again"), removed from the queue in the same step (BT-5844). It is excluded
+%% from a rename or removal of its class or superclass because both are edits of
+%% the same single writer (BT-5850); sibling registrations under one superclass
+%% simply queue behind each other (BT-5858).
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, Fun) ->
-    with_free_class_edit_lock(ClassNames, [], Fun).
-
-%% As above, with `SharedClassNames` (and their modules' classes) held shared:
-%% registrations of two subclasses share their superclass, while an edit, rename
-%% or removal of it still refuses them (BT-5858).
--spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
-with_free_class_edit_lock(ClassNames, SharedClassNames, Fun) ->
-    Expand = fun(Names) ->
-        lists:usort(lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, Names))
-    end,
-    try
-        beamtalk_workspace_class_lock:with_free(Expand(ClassNames), Expand(SharedClassNames), Fun)
-    catch
-        error:{class_lock_busy, Key} ->
-            beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+    Edit = #{keys => ClassNames, wait => {deadline, registration_deadline()}},
+    case beamtalk_workspace_edit_executor:run(Edit, fun(_Ctx) -> Fun() end) of
+        {ok, Result} -> Result;
+        {error, Refusal} -> beamtalk_error:raise(Refusal)
     end.
+
+%% How long a registration may queue. Below the builder actor's 5000 ms call, so
+%% the refusal is answered before that call times out; the application key lets
+%% a test shorten it.
+-spec registration_deadline() -> pos_integer().
+registration_deadline() ->
+    application:get_env(beamtalk_workspace, registration_deadline_ms, 4500).
 
 -spec with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
 ) -> T.
 with_discovered_classes_edit_lock(Discover, Fun) ->
-    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
+    beamtalk_repl_loader_support:edit_discovered_module_classes(
         Discover, Fun, fun beamtalk_error:raise/1
     ).

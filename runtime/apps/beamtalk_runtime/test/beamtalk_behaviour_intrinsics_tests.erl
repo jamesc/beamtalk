@@ -1626,18 +1626,21 @@ rewrite_after_identity_move_no_workspace_is_error_tuple_test() ->
         )
     ).
 
-%% BT-5777: a lock refused from inside the rewrite, once the identity has
-%% moved, comes back as an error tuple, so classRenameTo/2 reports a partial
-%% rename rather than letting a raw `{class_lock_busy, _}` escape.
+%% BT-5777, BT-5957: an edit the single writer refuses from inside the rewrite
+%% (its structured busy error), once the identity has moved, comes back as an
+%% error tuple, so classRenameTo/2 reports a partial rename rather than letting
+%% the raise escape. (The raw `{class_lock_busy, _}` this used to raise is gone
+%% with the class lock.)
 rewrite_after_identity_move_inner_busy_is_error_tuple_test() ->
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => false}),
     ok = meck:new(beamtalk_workspace_callback, [passthrough, no_link]),
+    Busy = beamtalk_error:new(load_error, 'Workspace'),
     try
         meck:expect(beamtalk_workspace_callback, rewrite_sites, fun(_, _) ->
-            error({class_lock_busy, <<"BTInnerBusy">>})
+            beamtalk_error:raise(Busy)
         end),
         ?assertEqual(
-            {error, {class_lock_busy, <<"BTInnerBusy">>}},
+            {error, Busy},
             beamtalk_class_refactor:rewrite_after_identity_move(
                 'BTRewriteAfterMove', #{path => <<"x.bt">>}, [], #{
                     not_flushable_reason => <<"dynamic">>

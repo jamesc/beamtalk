@@ -46,11 +46,14 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
 | `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. The Windows `test-runtime` recipe sets it (BT-5865). |
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
+| `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
+| `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BEAMTALK_CHECK_NLR_COMMIT` | Passed through to the workspace node when set; switches on a check in `beamtalk_actor_state:commit/2` used by the project's own test tooling. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
 | `BEAMTALK_CORE_SNAPSHOT_ONLY` | Opt-in for snapshot-only output (`crates/beamtalk-cli/src/commands/util.rs`). |
+| `BEAMTALK_ACTOR_CELL_MODE` | `1` lowers actor instance method bodies in cell mode (ADR 0156 Phase 1, BT-5948): fields read and written inline on the actor-state cell, `self` sends against the cell, `on:do:` snapshot/restore. Temporary compile-wide flag, off by default; removed when Phase 2 (BT-5949) makes cell mode the default. Read by `actor_cell_mode_from_env()` in `crates/beamtalk-codegen/src/core_erlang/options.rs` (the name is `ACTOR_CELL_MODE_ENV` in `actor_state_access.rs`); the stdlib and project builds stamp their beams with it. Set it for the build and the run alike: `just test-cell-mode-oracle`. |
 | `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
 | `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. |
 | `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it and runs the bundled launcher (BT-5194). |

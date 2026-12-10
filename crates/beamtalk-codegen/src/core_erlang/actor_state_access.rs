@@ -39,10 +39,32 @@ use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Block;
 use beamtalk_core::source_analysis::Span;
 
+/// The environment variable of the temporary compile-wide cell-mode flag
+/// (ADR 0156 Phase 1, BT-5948): `1` lowers actor instance method bodies in
+/// cell mode. Off by default; Phase 2 (BT-5949) removes it.
+pub(in crate::core_erlang) const ACTOR_CELL_MODE_ENV: &str = "BEAMTALK_ACTOR_CELL_MODE";
+
+/// The process-dictionary key of the actor-state cell. The one copy outside
+/// `beamtalk_actor_state.erl`'s `?CELL`, pinned to it by
+/// `cell_key_matches_the_runtime_define` below.
+pub(in crate::core_erlang) const CELL_KEY: &str = "$bt_actor_state";
+
 /// The actor closure being lowered: the Core Erlang variable holding the
 /// creation-time capture its field reads fall back to away from home.
+///
+/// A *method-level* closure ([`Self::method_level`]) is not a closure at all:
+/// it marks an actor instance method body lowered in cell mode (ADR 0156
+/// Phase 1). Its fields are read and written through the cell *inline*
+/// (`erlang:get`/`erlang:put` on the tagged `{Owner, Map}`), because the body
+/// always runs at home; a `fun` created inside it is an ordinary closure and
+/// keeps the `beamtalk_actor_state` API path (it can run away from home).
 #[derive(Debug, Clone)]
 pub(in crate::core_erlang) struct ActorClosure {
+    /// Whether this marks the method body itself (see the type doc).
+    method_level: bool,
+    /// Whether the method this closure is in lowers in cell mode (a closure in
+    /// a method that opted out keeps the threaded semantics).
+    in_cell_method: bool,
     /// The capture variable: the enclosing method's `State` version at the
     /// closure's creation, or the `capture/2` binding of a nested closure.
     capture: String,
@@ -54,7 +76,20 @@ pub(in crate::core_erlang) struct ActorClosure {
 impl ActorClosure {
     fn new(capture: String) -> Self {
         Self {
+            method_level: false,
+            in_cell_method: false,
             capture,
+            used: std::rc::Rc::default(),
+        }
+    }
+
+    /// The marker of an actor method body lowered in cell mode. Its capture is
+    /// the method's entry `State` (read only by an away `super` send).
+    fn method_level() -> Self {
+        Self {
+            method_level: true,
+            in_cell_method: true,
+            capture: "State".to_string(),
             used: std::rc::Rc::default(),
         }
     }
@@ -163,10 +198,186 @@ pub(in crate::core_erlang) fn actor_state_call<const N: usize>(
     Document::Vec(parts)
 }
 
+/// `erlang:get('$bt_actor_state')`: the tagged cell `{Owner, Map}`.
+fn inline_cell_get() -> Document<'static> {
+    form::call("erlang", "get", [leaf::atom(CELL_KEY)])
+}
+
+/// `erlang:element(2, erlang:get('$bt_actor_state'))`: the cell's state map.
+fn inline_cell_map() -> Document<'static> {
+    form::call("erlang", "element", [leaf::int_lit(2), inline_cell_get()])
+}
+
+/// Whether some block literal among `args` holds an expression `pred` accepts.
+fn any_in_block(
+    args: &[beamtalk_core::ast::Expression],
+    pred: fn(&beamtalk_core::ast::Expression) -> bool,
+) -> bool {
+    use beamtalk_core::ast::Expression;
+    args.iter().any(|a| {
+        let Expression::Block(block) = a else {
+            return false;
+        };
+        let mut found = false;
+        for s in &block.body {
+            beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
+                found |= pred(x);
+            });
+        }
+        found
+    })
+}
+
+/// [`CoreErlangGenerator::cell_mode_opt_out`]'s verdict on one message send.
+fn send_opt_out(
+    receiver: &beamtalk_core::ast::Expression,
+    name: &str,
+    arguments: &[beamtalk_core::ast::Expression],
+) -> Option<&'static str> {
+    use beamtalk_core::ast::Expression;
+    let writes_local =
+        |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Assignment { .. }));
+    let returns_in_block =
+        |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Return { .. }));
+    if matches!(
+        name,
+        "whileTrue:"
+            | "whileFalse:"
+            | "whileTrue"
+            | "whileFalse"
+            | "timesRepeat:"
+            | "to:do:"
+            | "to:by:do:"
+            | "do:"
+            | "reverseDo:"
+            | "doWithIndex:"
+            | "keysAndValuesDo:"
+            | "inject:into:"
+            | "repeat"
+    ) && (returns_in_block(arguments) || returns_in_block(std::slice::from_ref(receiver)))
+    {
+        Some(
+            "a `^` in a loop body (a non-boolean conditional there raises \
+             stateful_block_dispatch threaded, and runs in cell mode)",
+        )
+    } else if receiver.is_self()
+        && matches!(
+            name,
+            "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
+        )
+    {
+        Some("self slot reflection (fieldAt:put:, fieldAt:, hasField:, clearField:)")
+    } else if matches!(
+        name,
+        "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
+    ) && writes_local(arguments)
+    {
+        Some("a list operation whose block writes an outer local")
+    } else if matches!(
+        name,
+        "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:"
+    ) && writes_local(arguments)
+    {
+        Some("a nil conditional whose arm assigns a local")
+    } else {
+        None
+    }
+}
+
 impl CoreErlangGenerator {
     /// Whether the code being compiled is inside an actor closure in cell mode.
     pub(in crate::core_erlang) fn in_cell_closure(&self) -> bool {
         self.actor_closure.is_some()
+    }
+
+    /// Whether the code being compiled is an actor instance method body lowered
+    /// in cell mode (ADR 0156 Phase 1), not a closure inside one.
+    pub(in crate::core_erlang) fn in_method_cell_mode(&self) -> bool {
+        self.actor_closure
+            .as_ref()
+            .is_some_and(|closure| closure.method_level)
+    }
+
+    /// Whether the code being compiled is in a method that lowers in cell mode:
+    /// its body, or a closure inside it.
+    pub(in crate::core_erlang) fn in_cell_mode_method(&self) -> bool {
+        self.actor_closure
+            .as_ref()
+            .is_some_and(|closure| closure.in_cell_method)
+    }
+
+    /// Whether an actor instance method compiled now lowers in cell mode: the
+    /// flag is on, and the code is an actor instance method body (the scope
+    /// of the cell protocol, [`Self::synced_calls_scope`]) not already in cell
+    /// mode.
+    pub(in crate::core_erlang) fn actor_cell_mode_applies(&self) -> bool {
+        self.actor_cell_mode && self.synced_calls_scope() && self.actor_closure.is_none()
+    }
+
+    /// ADR 0156 Phase 1 (staging, ADR § Migration): why `method` keeps the
+    /// threaded lowering under the flag, or `None` when its body lowers in
+    /// cell mode. A method opts out only for a construct the cell lowering does
+    /// not yet answer as the threaded one does; the two lowerings share the
+    /// `dispatch/4` ABI, so a class may mix them. Phase 2 (BT-5949) flips the
+    /// default only once the oracle lists no opt-out; each reason names the
+    /// construct to move.
+    pub(in crate::core_erlang) fn cell_mode_opt_out(
+        method: &beamtalk_core::ast::MethodDefinition,
+    ) -> Option<&'static str> {
+        use beamtalk_core::ast::Expression;
+        let mut reason: Option<&'static str> = None;
+        for stmt in &method.body {
+            beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
+                // Every message the node sends: a cascade's messages are not
+                // `MessageSend` nodes.
+                let sends: Vec<(&Expression, String, &[Expression])> = match e {
+                    Expression::MessageSend {
+                        receiver,
+                        selector,
+                        arguments,
+                        ..
+                    } => vec![(
+                        &**receiver,
+                        selector.name().to_string(),
+                        arguments.as_slice(),
+                    )],
+                    Expression::Cascade {
+                        receiver, messages, ..
+                    } => {
+                        // A cascade to `self` sends through the generic runtime
+                        // path, which keeps the cell on error in a cell-mode
+                        // module (BT-5975), so it no longer opts out.
+                        messages
+                            .iter()
+                            .map(|m| {
+                                (
+                                    &**receiver,
+                                    m.selector.name().to_string(),
+                                    m.arguments.as_slice(),
+                                )
+                            })
+                            .collect()
+                    }
+                    _ => return,
+                };
+                for (receiver, name, arguments) in sends {
+                    reason = reason.or(send_opt_out(receiver, &name, arguments));
+                }
+            });
+        }
+        reason
+    }
+
+    /// Runs `lower` with the current method body marked as lowered in cell
+    /// mode ([`Self::in_method_cell_mode`]), then clears the mark.
+    pub(in crate::core_erlang) fn in_method_cell_scope<T>(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.actor_closure.replace(ActorClosure::method_level());
+        let out = lower(self);
+        self.actor_closure = saved;
+        out
     }
 
     /// Whether the body being compiled threads no actor `State`: a class method
@@ -233,14 +444,19 @@ impl CoreErlangGenerator {
         if !self.cell_closures_apply() {
             return build_fun(self);
         }
+        // A closure created directly in a cell-mode method body is a
+        // top-level closure: the method-level marker is not an enclosing
+        // closure, and the cell it captures is current (`take()`).
+        let in_method = self.in_method_cell_mode();
         if self.actor_closure.is_none() {
             // BT-4524: a method-level closure holding a `^` must be run by a
             // call that stored the method's state first.
             self.check_nlr_closure(at);
         }
-        if let Some(outer) = self.actor_closure.clone() {
+        if !in_method && let Some(outer) = self.actor_closure.clone() {
             let capture = self.fresh_temp_var("ASCapture");
-            let inner = ActorClosure::new(capture.clone());
+            let mut inner = ActorClosure::new(capture.clone());
+            inner.in_cell_method = outer.in_cell_method;
             let used = std::rc::Rc::clone(&inner.used);
             let saved = self.actor_closure.replace(inner);
             let built = build_fun(self);
@@ -262,21 +478,30 @@ impl CoreErlangGenerator {
             ]);
         }
         // The method's own current `State` version, where the `fun` is
-        // created — or, in a bracketed region, the cell at creation.
-        match self.actor_state_source(StateReadSite::ClosureCapture, at) {
+        // created — or, in a bracketed region or a cell-mode method, the cell
+        // at creation.
+        let source = if in_method {
+            ActorStateSource::Cell
+        } else {
+            self.actor_state_source(StateReadSite::ClosureCapture, at)
+        };
+        match source {
             ActorStateSource::Var(capture) => {
-                self.actor_closure = Some(ActorClosure::new(capture));
+                let mut inner = ActorClosure::new(capture);
+                inner.in_cell_method = in_method;
+                let saved = self.actor_closure.replace(inner);
                 let built = build_fun(self);
-                self.actor_closure = None;
+                self.actor_closure = saved;
                 built
             }
             ActorStateSource::Cell => {
                 let capture = self.fresh_temp_var("ASCapture");
-                let inner = ActorClosure::new(capture.clone());
+                let mut inner = ActorClosure::new(capture.clone());
+                inner.in_cell_method = in_method;
                 let used = std::rc::Rc::clone(&inner.used);
-                self.actor_closure = Some(inner);
+                let saved = self.actor_closure.replace(inner);
                 let built = build_fun(self);
-                self.actor_closure = None;
+                self.actor_closure = saved;
                 let fun = built?;
                 if !used.get() {
                     return Ok(fun);
@@ -296,6 +521,9 @@ impl CoreErlangGenerator {
     /// `beamtalk_actor_state:view(Self, Capture)`: the state map a read sees,
     /// the cell at home and the creation-time capture away.
     pub(in crate::core_erlang) fn cell_view_doc(&self) -> Document<'static> {
+        if self.in_method_cell_mode() {
+            return inline_cell_map();
+        }
         actor_state_call(
             actor_state_helper::VIEW,
             [leaf::var("Self"), self.closure_capture_doc()],
@@ -310,6 +538,15 @@ impl CoreErlangGenerator {
 
     /// A read of field `name` inside an actor closure.
     pub(in crate::core_erlang) fn cell_field_read_doc(&self, name: &str) -> Document<'static> {
+        if self.in_method_cell_mode() {
+            // ADR 0156 §C3 re-run: the inline form on the tagged cell, the
+            // same `maps:get/2` the threaded read makes on its `State`.
+            return form::call(
+                "maps",
+                "get",
+                [leaf::atom(name.to_string()), inline_cell_map()],
+            );
+        }
         let capture = self.closure_capture_doc();
         actor_state_call(
             actor_state_helper::GET,
@@ -433,6 +670,44 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let val_var = self.fresh_temp_var("ASVal");
         let ok_var = self.fresh_temp_var("ASOk");
+        if self.in_method_cell_mode() {
+            let cell_var = self.fresh_temp_var("ASCell");
+            return docvec![
+                form::let_prefix(leaf::var(val_var.clone()), value_doc),
+                form::let_prefix(leaf::var(cell_var.clone()), inline_cell_get()),
+                form::let_prefix(
+                    leaf::var(ok_var),
+                    form::call(
+                        "erlang",
+                        "put",
+                        [
+                            leaf::atom(CELL_KEY),
+                            form::tuple([
+                                form::call(
+                                    "erlang",
+                                    "element",
+                                    [leaf::int_lit(1), leaf::var(cell_var.clone())],
+                                ),
+                                form::call(
+                                    "maps",
+                                    "put",
+                                    [
+                                        leaf::atom(name.to_string()),
+                                        leaf::var(val_var.clone()),
+                                        form::call(
+                                            "erlang",
+                                            "element",
+                                            [leaf::int_lit(2), leaf::var(cell_var)],
+                                        ),
+                                    ],
+                                ),
+                            ]),
+                        ],
+                    ),
+                ),
+                leaf::var(val_var),
+            ];
+        }
         docvec![
             "let ",
             leaf::var(val_var.clone()),

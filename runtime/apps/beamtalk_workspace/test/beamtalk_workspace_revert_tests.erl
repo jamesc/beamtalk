@@ -633,9 +633,12 @@ class_process_saving_its_own_method_fails_at_once(#{tmp := Tmp, unique := U}) ->
         ]
     end).
 
-%% `with_free_class_edit_lock/3` (the `ClassBuilder` registration lock) does not
-%% run in a job, so it cannot call back into the class process; it still must not
-%% hang when taken from one.
+%% A `ClassBuilder` registration (`with_free_class_edit_lock/3`) is an edit of
+%% the executor (BT-5956), so the class-process rule applies: a class process
+%% registering over its own class is refused at once with the structured
+%% `load_error`, as its own method save is. Before BT-5956 it ran the fun and
+%% returned (registration was a bare lock take); the real registration would
+%% then have called back into the class process it runs in.
 class_process_registering_over_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         ClassName = list_to_binary("Bt5942Reg" ++ U),
@@ -645,7 +648,7 @@ class_process_registering_over_its_own_class_fails_at_once(#{tmp := Tmp, unique 
             beamtalk_workspace_callback:with_free_class_edit_lock([ClassAtom], fun() -> ok end)
         end),
         [
-            ?_assertMatch({returned, ok}, Result),
+            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
             ?_assert(is_process_alive(Pid))
         ]
     end).
@@ -697,15 +700,17 @@ in_class_process(Pid, Fun) ->
     Result.
 
 with_edit_servers(Body) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
-    {ok, Lock} = beamtalk_workspace_class_lock:start_link(),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
+    %% BT-5955: the BT-5942 cases run the entry points through the single-writer
+    %% edit executor, with its class-process submitter rule.
+    {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
     try
         Body()
     after
-        beamtalk_test_proc:shutdown(Sup),
-        beamtalk_test_proc:shutdown(Lock)
+        beamtalk_test_proc:shutdown(Executor),
+        beamtalk_test_proc:shutdown(Sup)
     end.
 
 %%====================================================================

@@ -63,8 +63,10 @@ which checks the new name before it turns it into an atom (BT-5728).
 
 -export([
     classRemoveSelector/2,
+    classRemoveSelector/3,
     classRemoveSelectorIfAbsent/3,
     classRenameTo/2,
+    classRenameTo/3,
     %% ADR 0114 Phase 4: `Workspace changes revert:`'s `'rename-class'` undo needs the
     %% SAME identity-move-then-retire sequence `classRenameTo/2`'s own forward path
     %% uses (`beamtalk_repl_loader:finish_rename_class_revert/1` calls this directly;
@@ -122,7 +124,18 @@ when the selector resolves nowhere.
 """.
 -spec classRemoveSelector(beamtalk_class_object:t(), atom()) -> beamtalk_class_object:t().
 classRemoveSelector(Self, Selector) ->
-    case remove_selector(Self, Selector, 'removeSelector:') of
+    classRemoveSelector(Self, Selector, beamtalk_refactor_support:current_author_context()).
+
+-doc """
+`classRemoveSelector/2` for an author the caller already holds (ADR 0157): the
+REPL `remove-method` op names its request's author and passes it, instead of
+stamping the process dictionary. `classRemoveSelector/2` resolves the calling
+process's author once and calls this.
+""".
+-spec classRemoveSelector(beamtalk_class_object:t(), atom(), beamtalk_refactor_support:author()) ->
+    beamtalk_class_object:t().
+classRemoveSelector(Self, Selector, Author) ->
+    case remove_selector(Self, Selector, 'removeSelector:', Author) of
         removed -> Self;
         absent -> beamtalk_error:raise(selector_not_found_error(Self, Selector))
     end.
@@ -154,7 +167,8 @@ Returns the receiver on success, or `AbsentBlock`'s value on absence.
 -spec classRemoveSelectorIfAbsent(beamtalk_class_object:t(), atom(), fun(() -> term())) ->
     beamtalk_class_object:t() | term().
 classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
-    case remove_selector(Self, Selector, 'removeSelector:ifAbsent:') of
+    Author = beamtalk_refactor_support:current_author_context(),
+    case remove_selector(Self, Selector, 'removeSelector:ifAbsent:', Author) of
         removed -> Self;
         absent -> AbsentBlock()
     end.
@@ -168,14 +182,16 @@ classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
 %% directly rather than returning through this function, so its return type
 %% only distinguishes "removed" from "nothing to remove here".
 %% `Sent` is the selector that reached here, for a refusal's error.
--spec remove_selector(beamtalk_class_object:t(), atom(), atom()) -> removed | absent.
-remove_selector(Self, Selector, Sent) ->
+-spec remove_selector(
+    beamtalk_class_object:t(), atom(), atom(), beamtalk_refactor_support:author()
+) -> removed | absent.
+remove_selector(Self, Selector, Sent, Author) ->
     {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     case Side =:= instance andalso beamtalk_protocol_registry:is_protocol(ClassName) of
-        true -> remove_protocol_selector(ClassName, Selector);
-        false -> remove_class_selector(Self, ClassName, Side, Selector)
+        true -> remove_protocol_selector(ClassName, Selector, Author);
+        false -> remove_class_selector(Self, ClassName, Side, Selector, Author)
     end.
 
 %% ADR 0127 §11: `Describable removeSelector: #sel` removes a protocol's
@@ -185,26 +201,28 @@ remove_selector(Self, Selector, Sent) ->
 %% workspace loader performs it (and raises its structured refusal for a
 %% stdlib protocol or a user that can no longer compile); this side only
 %% decides present-vs-absent.
--spec remove_protocol_selector(atom(), atom()) -> removed | absent.
-remove_protocol_selector(ClassName, Selector) ->
+-spec remove_protocol_selector(atom(), atom(), beamtalk_refactor_support:author()) ->
+    removed | absent.
+remove_protocol_selector(ClassName, Selector, Author) ->
     case lists:member(Selector, beamtalk_protocol_registry:provided_methods(ClassName)) of
         false ->
             absent;
         true ->
-            remove_local_method(ClassName, Selector, instance),
+            remove_local_method(ClassName, Selector, instance, Author),
             removed
     end.
 
--spec remove_class_selector(beamtalk_class_object:t(), atom(), instance | class, atom()) ->
-    removed | absent.
-remove_class_selector(Self, ClassName, Side, Selector) ->
+-spec remove_class_selector(
+    beamtalk_class_object:t(), atom(), instance | class, atom(), beamtalk_refactor_support:author()
+) -> removed | absent.
+remove_class_selector(Self, ClassName, Side, Selector, Author) ->
     %% ADR 0142 §2 (BT-4299): a class-side removal is a class-metadata write;
     %% erase the derived direct-call flag before it becomes visible.
     case Side of
         class -> beamtalk_class_shadow_flags:invalidate(ClassName);
         instance -> ok
     end,
-    remove_runtime_or_local_selector(Self, ClassName, Side, Selector).
+    remove_runtime_or_local_selector(Self, ClassName, Side, Selector, Author).
 
 %% BT-4438: a class-side removal checks the
 %% class's ADR 0084 runtime fun (`put_class_method`) before its compiled
@@ -213,30 +231,31 @@ remove_class_selector(Self, ClassName, Side, Selector) ->
 %% if the fun went in the meantime, in which case the compiled method (if
 %% any) is the next thing to remove.
 -spec remove_runtime_or_local_selector(
-    beamtalk_class_object:t(), atom(), instance | class, atom()
+    beamtalk_class_object:t(), atom(), instance | class, atom(), beamtalk_refactor_support:author()
 ) -> removed | absent.
-remove_runtime_or_local_selector(Self, ClassName, class, Selector) ->
+remove_runtime_or_local_selector(Self, ClassName, class, Selector, Author) ->
     case beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector) of
         true ->
             case
                 beamtalk_object_class:remove_class_method(beamtalk_class_object:pid(Self), Selector)
             of
                 removed -> removed;
-                absent -> remove_local_selector(Self, ClassName, class, Selector)
+                absent -> remove_local_selector(Self, ClassName, class, Selector, Author)
             end;
         false ->
-            remove_local_selector(Self, ClassName, class, Selector)
+            remove_local_selector(Self, ClassName, class, Selector, Author)
     end;
-remove_runtime_or_local_selector(Self, ClassName, instance, Selector) ->
-    remove_local_selector(Self, ClassName, instance, Selector).
+remove_runtime_or_local_selector(Self, ClassName, instance, Selector, Author) ->
+    remove_local_selector(Self, ClassName, instance, Selector, Author).
 
--spec remove_local_selector(beamtalk_class_object:t(), atom(), instance | class, atom()) ->
-    removed | absent.
-remove_local_selector(Self, ClassName, Side, Selector) ->
+-spec remove_local_selector(
+    beamtalk_class_object:t(), atom(), instance | class, atom(), beamtalk_refactor_support:author()
+) -> removed | absent.
+remove_local_selector(Self, ClassName, Side, Selector, Author) ->
     case beamtalk_behaviour_intrinsics:compiled_includes_selector(Self, Selector) of
         true ->
             ok = refuse_if_protocol_provided(ClassName, Side, Selector, remove),
-            remove_local_method(ClassName, Selector, Side),
+            remove_local_method(ClassName, Selector, Side, Author),
             removed;
         false ->
             absent
@@ -332,13 +351,14 @@ removal_target(Self) ->
 %% structured `runtime_error` if the removal itself fails (recompile error). Best-effort logs a
 %% `"remove-method"` ChangeLog entry after a successful removal (ADR 0112
 %% Phase 3) — see log_local_removal/3.
--spec remove_local_method(atom(), atom(), instance | class) -> ok.
-remove_local_method(ClassName, Selector, Side) ->
+-spec remove_local_method(atom(), atom(), instance | class, beamtalk_refactor_support:author()) ->
+    ok.
+remove_local_method(ClassName, Selector, Side, Author) ->
     ok = beamtalk_capability:require_workspace('removeSelector:', ClassName),
     ClassNameBin = atom_to_binary(ClassName, utf8),
     case beamtalk_workspace_callback:remove_method(ClassNameBin, Selector, Side, allow_stdlib) of
         {ok, _} ->
-            log_local_removal(ClassNameBin, Selector, Side),
+            log_local_removal(ClassNameBin, Selector, Side, Author),
             ok;
         {error, no_workspace} ->
             %% The workspace stopped after the require_workspace guard above.
@@ -362,9 +382,9 @@ remove_local_method(ClassName, Selector, Side) ->
 %% an eval warning (`beamtalk_refactor_support:note_changelog_result/1`). A
 %% `{error, no_workspace}` answer (the workspace stopped right after the removal
 %% above) is ignored.
--spec log_local_removal(binary(), atom(), instance | class) -> ok.
-log_local_removal(ClassNameBin, Selector, Side) ->
-    {Author, AuthorKind} = beamtalk_refactor_support:current_author_context(),
+-spec log_local_removal(binary(), atom(), instance | class, beamtalk_refactor_support:author()) ->
+    ok.
+log_local_removal(ClassNameBin, Selector, Side, {Author, AuthorKind}) ->
     beamtalk_refactor_support:note_changelog_result(
         beamtalk_workspace_callback:emit_remove_change_entry(
             ClassNameBin, Selector, Side, Author, AuthorKind
@@ -400,9 +420,9 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
 4. Site discovery (`discover_rename_sites/4`) — read-only: computes the
    union of `referencesTo:`/`direct_subclasses/1` translated into
    `beamtalk_repl_loader_rewrite:rewrite_site()` maps, plus the class's own
-   declaration-header span as the definition site. It runs again once the
-   sites' class locks are held, and the mutation works on what it found
-   there (BT-5798, BT-5824).
+   declaration-header span as the definition site. It runs again
+   inside the rename's edit, and the mutation works on what it found there
+   (BT-5798, BT-5824).
 5. Mutate: for an ordinary (project) class, `rewrite_sites/2` (the shared
    mechanism) installs every site transactionally and that same
    install is what publishes the new pid, so `install_class_rename/3` only
@@ -413,10 +433,10 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
    performs the real rewrite — see `do_rename_and_rewrite/5`'s own doc for
-   why. Either way the mutation runs holding the sites' class locks, so a
-   lock refused there (a busy class) moves nothing and raises the
-   workspace's busy error (BT-5777, BT-5824), and on the sites found again
-   under those locks (BT-5798, BT-5824). Once a dynamic class's identity has
+   why. Either way the mutation is one edit of the workspace's single writer, so a
+   refusal of the edit moves nothing and raises the workspace's busy error
+   (BT-5777, BT-5824), and it works on the sites found inside it (BT-5798,
+   BT-5824). Once a dynamic class's identity has
    moved, every failure of the rewrite is reported as a partial rename.
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
@@ -429,6 +449,17 @@ object, on success.
 """.
 -spec classRenameTo(beamtalk_class_object:t(), atom()) -> beamtalk_class_object:t().
 classRenameTo(Self, NewName) when is_atom(NewName) ->
+    classRenameTo(Self, NewName, beamtalk_refactor_support:current_author_context()).
+
+-doc """
+`classRenameTo/2` for an author the caller already holds (ADR 0157): the REPL
+`rename-class` op passes its request's author. The ChangeLog entry is written
+inside the rename's edit, which runs in an install job, so the author
+is a value closed over here and never read from a process dictionary there.
+""".
+-spec classRenameTo(beamtalk_class_object:t(), atom(), beamtalk_refactor_support:author()) ->
+    beamtalk_class_object:t().
+classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
     ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'renameTo:'),
     OldName = beamtalk_object_class_read:class_name_safe(ClassPid),
@@ -459,7 +490,7 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
     ok = ensure_class_renamable(OldName, Classification),
     ok = ensure_valid_class_name(OldName, NewName),
     NewNameBin = atom_to_binary(NewName, utf8),
-    do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification).
+    do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, Author).
 
 %% Ordering for a DYNAMIC class differs from an ordinary one (review
 %% feedback on PR #3523): a dynamic class's registry-identity move
@@ -491,24 +522,23 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
 %% reference sites) is what installs the new pid — there is no separate
 %% identity-move step to reorder, so the original
 %% site-rewrite-then-retire-old-identity order stands.
--spec do_rename_and_rewrite(atom(), binary(), atom(), binary(), map()) -> beamtalk_class_object:t().
+-spec do_rename_and_rewrite(
+    atom(), binary(), atom(), binary(), map(), beamtalk_refactor_support:author()
+) -> beamtalk_class_object:t().
 do_rename_and_rewrite(
     OldName,
     OldNameBin,
     NewName,
     NewNameBin,
-    #{not_flushable_reason := <<"dynamic">>} = Classification
+    #{not_flushable_reason := <<"dynamic">>} = Classification,
+    Author
 ) ->
-    %% The sites' classes are locked around all three steps (BT-5777): a lock
-    %% the rewrite could not take in order (this rename running inside another
-    %% edit) is then refused here, before the identity moves, as the
-    %% workspace's "nothing changed, try again" busy error. Taken only by the
-    %% rewrite, it was refused after the move and reported as a partial rename.
-    %% The sites are found again under those locks (BT-5798): a class that
-    %% gained a reference to `OldName` while the rename waited for them is
-    %% locked and rewritten too. (A reference added to a class outside the
-    %% held set after that last discovery is not seen: the same residual
-    %% window the protocol fan-out has, `held_fanout_targets/2`.)
+    %% All three steps are one edit of the workspace's single writer (BT-5777):
+    %% a refusal of that edit comes before the identity moves, as the
+    %% workspace's "nothing changed, try again" busy error, not after the move
+    %% as a partial rename. The sites are found inside the edit (BT-5798): a
+    %% class that gained a reference to `OldName` while the rename waited in the
+    %% queue is rewritten too.
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
@@ -523,7 +553,7 @@ do_rename_and_rewrite(
                     of
                         {ok, RewriteResult} ->
                             log_class_rename(
-                                OldNameBin, NewNameBin, Classification, RewriteResult
+                                OldNameBin, NewNameBin, Classification, RewriteResult, Author
                             ),
                             beamtalk_class_registry:class_object_from_pid(NewPid);
                         {error, Reason} ->
@@ -536,12 +566,12 @@ do_rename_and_rewrite(
             end
         end
     );
-do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) ->
-    %% The sites are found under their classes' locks, as for a dynamic class
+do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, Author) ->
+    %% The sites are found inside the rename's edit, as for a dynamic class
     %% (BT-5824): the spans then match the source `rewrite_sites/2` snapshots
-    %% under the same locks, so an edit that landed while the rename waited is
-    %% not spliced over at stale offsets, and a class that gained a reference
-    %% to `OldName` meanwhile is locked and rewritten too.
+    %% in the same edit, so an edit that landed while the rename waited is not
+    %% spliced over at stale offsets, and a class that gained a reference to
+    %% `OldName` meanwhile is rewritten too.
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
@@ -549,7 +579,9 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) 
             case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
                 {ok, RewriteResult} ->
                     NewPid = install_class_rename(OldName, NewName, Classification),
-                    log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
+                    log_class_rename(
+                        OldNameBin, NewNameBin, Classification, RewriteResult, Author
+                    ),
                     beamtalk_class_registry:class_object_from_pid(NewPid);
                 {error, Reason} ->
                     beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
@@ -557,12 +589,12 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) 
         end
     ).
 
-%% The discovery a rename runs before its sites' locks and again under them
+%% The discovery a rename runs inside its edit
 %% (`beamtalk_workspace_callback:with_discovered_classes_edit_lock/2`): the
-%% sites' classes, which it locks, and the sites themselves. The new name is
-%% locked too, and its collision check runs again under the locks (BT-5829):
-%% a class loaded under the new name while the rename waited for its locks is
-%% then refused, not overwritten by the renamed class.
+%% sites' classes and the sites themselves. The new name's collision check runs
+%% inside the edit too (BT-5829): a class loaded under the new name while the
+%% rename waited in the queue is then refused, not overwritten by the renamed
+%% class.
 -spec locked_rename_sites(atom(), binary(), binary(), map()) ->
     fun(() -> {[binary()], {map() | undefined, [map()]}}).
 locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
@@ -997,10 +1029,8 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% a bare raise: it is reported as `{error, workspace_unavailable}` so the
 %% caller raises `rename_partial_failure_error/3`, which tells the user the
 %% class HAS been renamed but its reference sites were not rewritten. So is
-%% every other exception the rewrite raises (BT-5798): a raw
-%% `{class_lock_busy, _}` (a lock refused once the sites' locks are held, a
-%% class the rewrite could not know in advance, BT-5777), a structured error,
-%% or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
+%% every other exception the rewrite raises (BT-5798): a structured
+%% error (the edit queue's busy refusal, say), or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
 %% The identity has moved, so none of them may escape as if nothing changed.
 %% A crash is logged with its stack for the investigation the partial-state
 %% error asks for.
@@ -1013,8 +1043,6 @@ rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classificat
     catch
         error:#{error := #beamtalk_error{kind = no_workspace}} ->
             {error, workspace_unavailable};
-        error:{class_lock_busy, _} = Busy ->
-            {error, Busy};
         error:#{error := #beamtalk_error{} = Error} ->
             {error, Error};
         Class:Reason:Stack when Class =:= error; Class =:= exit ->
@@ -1140,8 +1168,8 @@ rename_install_incomplete_error(OldName, NewName) ->
 %% live in memory by this point, so a logging failure must never surface to
 %% the caller. `side`/`selector`/`old_selector` are absent (`null`) — a
 %% class rename has no method-level target, matching the schema.
--spec log_class_rename(binary(), binary(), map(), map()) -> ok.
-log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult) ->
+-spec log_class_rename(binary(), binary(), map(), map(), beamtalk_refactor_support:author()) -> ok.
+log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult, Author) ->
     beamtalk_refactor_support:log_rename_change(
         #{
             kind => 'rename-class',
@@ -1150,7 +1178,8 @@ log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult) ->
             old_path => maps:get(source_file, Classification, undefined),
             new_path => undefined
         },
-        RewriteResult
+        RewriteResult,
+        Author
     ).
 
 %% Structured `selector_not_found` error for the bare `removeSelector:` form

@@ -1,0 +1,116 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_repl_jobs).
+
+%%% **DDD Context:** REPL Session Context
+
+-moduledoc """
+Per-request jobs (ADR 0157 Part B, BT-5933).
+
+A connection that opted in (`request_jobs` in its `auth` message) runs each
+non-eval request as a job process instead of in the WebSocket process. A job is
+registered under `{request_job, SessionPid, RequestId}` in the node-local `pg`
+scope (`beamtalk_local_pg`), the same mechanism `beamtalk_repl_test_runs` uses
+for one op family, so `interrupt {target}` finds it from any connection that
+reaches the session.
+
+The registry is the group: a job leaves it when it ends, and a request whose
+`id` is already registered is refused (`duplicate_request_id`, W10). A request
+with no `id` runs as a job but cannot be targeted.
+
+The job sends its owner `{request_job_done, JobPid, Response}`; the owner monitors
+the job, so a job that is killed (an interrupt) or crashes is answered by the
+owner from the `'DOWN'`. A job that waits on an edit job (A1/A2) is only the
+waiter: killing it does not stop the edit (`beamtalk_workspace_install_job`).
+""".
+
+-export([start/3, interrupt/2]).
+
+-doc """
+Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
+calling process. Answers `{ok, Pid, MonRef}`: the owner receives
+`{request_job_done, Ref, Result}` when `Work` returns, or `{'DOWN', MonRef,
+...}` if the job dies first. `{error, duplicate}` when a job with that `id` is
+live.
+""".
+-spec start(pid(), term(), fun(() -> term())) ->
+    {ok, pid(), reference()} | {error, duplicate}.
+start(SessionPid, Id, Work) when is_function(Work, 0) ->
+    case registered(SessionPid, Id) of
+        [_ | _] ->
+            {error, duplicate};
+        [] ->
+            Owner = self(),
+            Ref = make_ref(),
+            {Pid, MonRef} = spawn_monitor(fun() ->
+                receive
+                    {Ref, go} -> ok
+                end,
+                Owner ! {request_job_done, self(), Work()}
+            end),
+            %% Registered before it runs, so an interrupt that follows the
+            %% request on another connection always finds it.
+            case Id of
+                undefined -> ok;
+                _ -> ok = beamtalk_local_pg:join(group(SessionPid, Id), Pid)
+            end,
+            watch_owner(Owner, Pid),
+            Pid ! {Ref, go},
+            {ok, Pid, MonRef}
+    end.
+
+-doc """
+Interrupt the job registered for `Id` on session `SessionPid`. `ok` when one
+was killed; `not_found` when none is live. If the job waits on an install job
+that has not committed, that install is cancelled first (BT-5928); one that has
+committed lands anyway, and the job's owner says so in its `interrupted` reply
+(`{request_job_interrupted, Pid, Landed}`, sent to it before the kill).
+""".
+-spec interrupt(pid(), term()) -> ok | not_found.
+interrupt(_SessionPid, undefined) ->
+    not_found;
+interrupt(SessionPid, Id) ->
+    case registered(SessionPid, Id) of
+        [] ->
+            not_found;
+        Pids ->
+            lists:foreach(
+                fun(Pid) ->
+                    Landed = beamtalk_workspace_install_job:interrupt(Pid) =:= committed,
+                    %% The owner spawned the job, so it is the job's parent. The
+                    %% verdict is queued before the kill, so it is in the
+                    %% owner's mailbox before the job's `'DOWN'`.
+                    case erlang:process_info(Pid, parent) of
+                        {parent, Owner} -> Owner ! {request_job_interrupted, Pid, Landed};
+                        _ -> ok
+                    end,
+                    exit(Pid, kill)
+                end,
+                Pids
+            ),
+            ok
+    end.
+
+%% A job dies with its owner however the owner dies (a crash or a brutal kill
+%% runs no `terminate/3`), so it never lingers registered with no one to answer.
+%% A watcher rather than a link: an interrupt kills the job and must not take
+%% the owner with it.
+watch_owner(Owner, Job) ->
+    spawn(fun() ->
+        OwnerRef = erlang:monitor(process, Owner),
+        JobRef = erlang:monitor(process, Job),
+        receive
+            {'DOWN', OwnerRef, process, _, _} -> exit(Job, kill);
+            {'DOWN', JobRef, process, _, _} -> ok
+        end
+    end),
+    ok.
+
+registered(_SessionPid, undefined) ->
+    [];
+registered(SessionPid, Id) ->
+    %% `pg` drops a member that died only a moment later; a dead job is not live.
+    [P || P <- beamtalk_local_pg:local_members(group(SessionPid, Id)), is_process_alive(P)].
+
+group(SessionPid, Id) -> {request_job, SessionPid, Id}.

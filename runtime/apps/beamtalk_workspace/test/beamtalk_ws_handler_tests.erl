@@ -2163,3 +2163,144 @@ await_eval_terminal() ->
             Terminal
     after 10000 -> error(no_eval_terminal)
     end.
+
+%%% ===========================================================================
+%%% BT-5933: per-request jobs (ADR 0157 Part B), opt-in
+%%% ===========================================================================
+
+jobs_state() ->
+    (authed_state())#ws_state{request_jobs = true}.
+
+%% Receive the job's report and give it to the handler, as cowboy would.
+deliver_job_reply(State) ->
+    receive
+        {request_job_done, _, _} = Done -> beamtalk_ws_handler:websocket_info(Done, State)
+    after 5000 -> error(no_job_reply)
+    end.
+
+not_opted_in_answers_in_the_socket_process_test() ->
+    {[{text, Bin}], State} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"describe">>, #{})}, authed_state()
+    ),
+    ?assertEqual(<<"req-1">>, maps:get(<<"id">>, json:decode(Bin))),
+    ?assertEqual(#{}, State#ws_state.jobs).
+
+opted_in_runs_the_op_as_a_job_test() ->
+    {ok, State} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"describe">>, #{})}, jobs_state()
+    ),
+    ?assertEqual(1, map_size(State#ws_state.jobs)),
+    {[{text, Bin}], State2} = deliver_job_reply(State),
+    Reply = json:decode(Bin),
+    ?assertEqual(<<"req-1">>, maps:get(<<"id">>, Reply)),
+    ?assertEqual(#{<<"request_jobs">> => true}, maps:get(<<"capabilities">>, Reply)),
+    ?assertEqual(#{}, State2#ws_state.jobs).
+
+opted_in_interrupt_and_cancel_tests_are_not_jobs_test() ->
+    %% W9: they are answered in the socket process, never queued behind a job.
+    {[{text, _}], State} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"cancel-tests">>, #{<<"run">> => <<"r-1">>})}, jobs_state()
+    ),
+    ?assertEqual(#{}, State#ws_state.jobs).
+
+opted_in_duplicate_id_is_refused_test() ->
+    Session = self(),
+    {ok, Pid, _} = beamtalk_repl_jobs:start(Session, <<"req-1">>, fun() ->
+        receive
+            never -> ok
+        end
+    end),
+    try
+        {[{text, Bin}], _} = beamtalk_ws_handler:websocket_handle(
+            {text, op_json(<<"describe">>, #{})}, jobs_state()
+        ),
+        Reply = json:decode(Bin),
+        ?assertEqual(<<"duplicate_request_id">>, maps:get(<<"error_kind">>, Reply, undefined))
+    after
+        exit(Pid, kill)
+    end.
+
+interrupting_a_job_answers_interrupted_test() ->
+    Session = self(),
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {ok, Pid, MonRef} = beamtalk_repl_jobs:start(Session, <<"req-1">>, fun() ->
+        receive
+            never -> ok
+        end
+    end),
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
+    ?assertEqual(ok, beamtalk_repl_jobs:interrupt(Session, <<"req-1">>)),
+    receive
+        {'DOWN', MonRef, process, Pid, _} = Down ->
+            {[{text, Bin}], State2} = beamtalk_ws_handler:websocket_info(Down, State),
+            ?assertEqual(<<"req-1">>, maps:get(<<"id">>, json:decode(Bin))),
+            ?assertEqual(
+                <<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)
+            ),
+            ?assertEqual(#{}, State2#ws_state.jobs)
+    after 5000 -> error(no_down)
+    end,
+    ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(Session, <<"req-1">>)).
+
+terminate_kills_request_jobs_test() ->
+    {ok, Pid, MonRef} = beamtalk_repl_jobs:start(self(), <<"req-9">>, fun() ->
+        receive
+            never -> ok
+        end
+    end),
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, undefined}}},
+    ok = beamtalk_ws_handler:terminate(normal, #{}, State),
+    receive
+        {'DOWN', MonRef, process, Pid, killed} -> ok
+    after 5000 -> error(job_not_killed)
+    end.
+
+job_dies_with_its_owner_without_terminate_test() ->
+    %% BT-5933 review: an owner that dies without `terminate/3` must not leave
+    %% its job running or registered.
+    Test = self(),
+    Owner = spawn(fun() ->
+        {ok, Pid, _} = beamtalk_repl_jobs:start(Test, <<"req-owner">>, fun() ->
+            receive
+                never -> ok
+            end
+        end),
+        Test ! {job, Pid},
+        receive
+            never -> ok
+        end
+    end),
+    Job =
+        receive
+            {job, P} -> P
+        after 5000 -> error(no_job)
+        end,
+    MonRef = erlang:monitor(process, Job),
+    exit(Owner, kill),
+    receive
+        {'DOWN', MonRef, process, Job, killed} -> ok
+    after 5000 -> error(job_outlived_owner)
+    end,
+    ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(Test, <<"req-owner">>)).
+
+opted_in_close_by_session_id_stays_in_the_socket_process_test() ->
+    %% `close` names the connection by `self()`; in a job it would name the job.
+    {[{text, Bin}], State} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"close">>, #{<<"session">> => <<"no-such-session">>})}, jobs_state()
+    ),
+    ?assertEqual(<<"session_not_found">>, maps:get(<<"error_kind">>, json:decode(Bin))),
+    ?assertEqual(#{}, State#ws_state.jobs).
+
+job_done_drops_a_late_interrupt_verdict_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {Pid, MonRef} = spawn_monitor(fun() -> ok end),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> ok
+    end,
+    State = (jobs_state())#ws_state{jobs = #{Pid => {erlang:monitor(process, self()), Msg}}},
+    self() ! {request_job_interrupted, Pid, false},
+    {[{text, _}], _} = beamtalk_ws_handler:websocket_info({request_job_done, Pid, <<"{}">>}, State),
+    receive
+        {request_job_interrupted, Pid, _} -> error(verdict_left_in_mailbox)
+    after 0 -> ok
+    end.

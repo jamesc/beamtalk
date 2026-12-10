@@ -3,7 +3,7 @@
 ## Status
 Accepted (2026-12-09)
 
-The owner decided on 2026-12-09. The decisions are in [Owner decisions](#owner-decisions-2026-12-09). The options, evidence and steelmans below are kept as the record of why. A1 is implemented. **A2 is approved (decision 5) and in progress:** the executor and the method save and remove entry points landed with BT-5952; the other entry points follow in BT-5953 to BT-5957. Part B and the later phases are planned in Linear under the Epic cut from this ADR.
+The owner decided on 2026-12-09. The decisions are in [Owner decisions](#owner-decisions-2026-12-09). The options, evidence and steelmans below are kept as the record of why. A1 is implemented. **A2 is approved (decision 5) and in progress:** the executor and the method save and remove entry points landed with BT-5952, rename/rewrite and `removeFromSystem` with BT-5955; file load and reload with BT-5953, protocol install with BT-5954, `ClassBuilder` registration with BT-5956, and BT-5957 deleted the class lock. Part B and the later phases are planned in Linear under the Epic cut from this ADR.
 
 ## Context
 
@@ -506,8 +506,19 @@ The self-edit case hangs today, with the job (not the caller) holding the class 
 - What is the critical section's p99 with live actors (A2 gate)? Answered in "A2 gate results" (BT-5929): 124 to 184 ms.
 - Group leader and IO capture for an install job (caller-context table).
 - Does `clear_bindings` / `load_file` during an eval get overwritten when the worker returns? (Read from `handle_call(clear_bindings, …)` and `handle_info({eval_result, …})`; not reproduced. If it reproduces, it is a separate bug and A1, A2 and B do not fix `clear_bindings`.)
-- What `describe`/`auth` field carries the W1 opt-in?
+- What `describe`/`auth` field carries the W1 opt-in? Answered in "B1 implementation note" below (proposed, pending owner confirmation).
 - The issue cites "ADR 0152 and follow-ups". ADR 0152 (Remove Cross-File Extension Methods) bears on which `Class >> sel` forms the REPL accepts, not on the install sequence, so this ADR does not change it. The ADRs that bear on edits and sessions are 0081 (session object, amended by BT-5733 and BT-5768), 0129 (class-side facades), 0153 and 0142 (blocks into class methods), 0082 (ChangeLog), 0105 (signature capture and recheck).
+
+### B1 implementation note (BT-5933, 2026-12-09)
+
+**Proposed, pending owner confirmation. The opt-in field is wire-visible.**
+
+- **Opt-in carrier: a boolean `request_jobs` in the `auth` message** (default absent/false). The server echoes `"request_jobs": true` in `auth_ok` when it was accepted, and `describe` advertises `capabilities: {"request_jobs": true}` (W8) so a client can see support first.
+- **Why `auth`, not `describe`.** Ordering is a property of the connection, and the server must know it before the first request is routed. `describe` is an ordinary op served like any other: it could arrive after other requests, and a state change on a stateless discovery op would be the wrong shape. `auth` already carries the connection-scoped switches (`access`, `resume`, `join`, `client`), an unknown key is ignored by a node that predates it (the client then sees no echo and no capability and serves one request at a time), and it needs no new op or state machine. `describe` stays read-only discovery.
+- **Scope of B1.** Registry keyed by `(session, id)` in the node-local `pg` scope (`beamtalk_repl_jobs`); every op except `eval`, `run-entry`, `stdin`, `subscribe-logs`, `unsubscribe-logs`, `shutdown`, `interrupt`, `cancel-tests` and `close` (it names its connection by `self()`) runs as a job for an opted-in connection; `interrupt {target}` kills any registered job from any connection (W3); a reused in-flight id is refused (W10); `interrupt` and `cancel-tests` are answered at once for an opted-in connection (W9); a job dies with its connection.
+- **W6 field name.** The post-commit notice landed in A1 as the top-level `edit_landed: true` (owner decision 1(b)), not `details.edit_in_flight`. A job interrupted while its install has committed uses the same field.
+- **W2 needs nothing new today.** Only `eval` and `run-entry` stream, and they keep the one-pending-eval rule and tag their `out` frames with the request id. W5 (replacing `eval_busy`) is not changed.
+- **Not in B1:** `cancel-tests` as an alias of `interrupt` and retiring `beamtalk_repl_test_stops`, rendering an eval result in the job, and the client opt-in (CLI, REPL, MCP, VS Code, LiveView; B2, BT-5935 for MCP `id` correlation). Only the Rust `AuthHandshake::with_request_jobs` exists.
 
 ## Decisions reserved to the owner
 
@@ -520,11 +531,11 @@ Both reserved decisions are resolved; see [Owner decisions](#owner-decisions-202
 
 **Epic:** BT-5926
 **Issues:** BT-5923 (A1a), BT-5927 (A1b), BT-5928 (post-commit interrupt notice), BT-5929 (A2 gate), BT-5930 (A2 executor, approved 2026-12-09; parent of BT-5952 to BT-5957), BT-5952 (A2.1: executor core, class-process submitter rule, method save and remove), BT-5953 (A2.2: file load and reload), BT-5954 (A2.3: protocol install and fan-out), BT-5955 (A2.4: rename/rewrite and `removeFromSystem`), BT-5956 (A2.5: `ClassBuilder` registration, keeping its 5 s deadline), BT-5957 (A2.6: delete the class lock, re-point the race tests, interleaving corpus), BT-5931 (explicit author/warnings), BT-5932 (derive session state), BT-5933 (Part B1), BT-5934 (Part B2), BT-5935 (MCP id correlation)
-**Status:** A1 done; A2 in progress (BT-5952 landed the executor; no lock mode is deleted yet, each goes with its last caller in BT-5953 to BT-5957)
+**Status:** A1 done; A2 implemented (BT-5952 landed the executor; BT-5953, BT-5954, BT-5955 and BT-5956 moved file load and reload, protocol install and fan-out, rename/rewrite and `removeFromSystem`, and `ClassBuilder` registration (`{deadline, 4500}`, below the builder actor's 5 s call); BT-5957 deleted `beamtalk_workspace_class_lock`, its tests and its supervisor child, and added the interleaving corpus `beamtalk_workspace_edit_interleaving_tests`). A class process takes the executor's slot and runs its edit itself (the "Re-entrant edits" candidate rule); the wrapper that finishes a dead job's install runs its recovery as part of that job's edit. A part-way job (BT-5927) is still recovered by the journal. The class-process backstop is `{deadline, 4500}` (`class_process_edit_deadline_ms`, below the 5 s class calls on both sides) and fails with the same structured busy `load_error` as a `ClassBuilder` registration that waits too long, not a separate `edit_queue_timeout` kind; while the executor restarts with the job supervisor up, `run/2` waits two seconds for it and then refuses with that error rather than run the edit unqueued.
 
 ## Migration Path
 
-No Beamtalk source changes. Wire compatibility is by opt-in (W1) and additive fields (W3, W6, W8); a client that never has two requests in flight sees no difference. Internal callers of the lock API (`with_class`, `with_classes`, `with_available`, `with_free`, `with_discovered*`, `with_module_classes_locked`) migrate to `run/2` during phase 2; each mode is deleted when its last caller goes, so no step needs a flag day. The `beamtalk_workspace_callback` behaviour (`with_class_edit_lock`, `with_free_class_edit_lock`) is a runtime-to-workspace contract and keeps its callbacks until the runtime callers are moved.
+No Beamtalk source changes. Wire compatibility is by opt-in (W1) and additive fields (W3, W6, W8); a client that never has two requests in flight sees no difference. Internal callers of the lock API (`with_class`, `with_classes`, `with_available`, `with_free`, `with_discovered*`, `with_module_classes_locked`) migrate to `run/2` during phase 2; each mode is deleted when its last caller goes, so no step needs a flag day. The `beamtalk_workspace_callback` behaviour (`with_class_edit_lock`, `with_free_class_edit_lock`) is a runtime-to-workspace contract. BT-5957 removed its shared-mode callback (`with_free_class_edit_lock/3`); `with_class_edit_lock`, `with_free_class_edit_lock/2` and `with_discovered_classes_edit_lock` stay as the runtime's way into the executor, and are renamed with a later runtime clean-up, not here.
 
 ## References
 - Related issues: BT-5917, BT-5923 (the reproduced bug), BT-5906 (#6167), BT-5415, BT-5724, BT-5743, BT-5844, BT-5850, BT-5858, BT-5728, BT-5826, BT-5768

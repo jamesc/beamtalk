@@ -36,5 +36,11 @@
     %% BT-5185: monitor on the connection-cap table's owner; when it goes the
     %% table is recreated empty, so this connection closes rather than live on
     %% uncounted (`beamtalk_ws_conn_cap`).
-    cap_owner_mon :: reference() | undefined
+    cap_owner_mon :: reference() | undefined,
+    %% BT-5933 (ADR 0157 Part B, W1): the connection opted in to per-request
+    %% jobs with `request_jobs` in its `auth` message. Off by default, which
+    %% keeps today's one-request-at-a-time ordering.
+    request_jobs = false :: boolean(),
+    %% Live request jobs of an opted-in connection: job pid => {monitor ref, request}.
+    jobs = #{} :: #{pid() => {reference(), term()}}
 }).

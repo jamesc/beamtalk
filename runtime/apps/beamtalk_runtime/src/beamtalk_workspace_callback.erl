@@ -48,7 +48,6 @@ the workspace's compile-and-install pipeline. This module is that seam:
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
-    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -84,7 +83,6 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
 -callback with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
--callback with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
 -callback with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
 ) -> T.
@@ -212,10 +210,11 @@ report_late_hot_reload_failure(Module, Pid, Failure) ->
     invoke(report_late_hot_reload_failure, [Module, Pid, Failure]).
 
 -doc """
-Run `Fun` holding the workspace's edit lock for `ClassName` and the other
-classes of its module (BT-5743), so a runtime primitive that changes a class
-(`removeFromSystem`) runs wholly before or after a locked edit of it. With no
-workspace registered there is no lock to take, and `Fun` just runs.
+Run `Fun` as an edit of the workspace's single writer for `ClassName` and the
+other classes of its module (BT-5743), so a runtime primitive that changes a
+class (`removeFromSystem`) runs wholly before or after any other edit of it.
+With no workspace registered there is no writer to queue behind, and `Fun` just
+runs.
 """.
 -spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
 with_class_edit_lock(ClassName, Fun) ->
@@ -225,10 +224,10 @@ with_class_edit_lock(ClassName, Fun) ->
     end.
 
 -doc """
-`with_class_edit_lock/2` for several classes at once (each with the other
-classes of its module) that never waits: when another edit holds one of the
-locks, raise the workspace's structured busy error ("nothing changed, try
-again") before `Fun` runs (BT-5844). With no workspace registered `Fun` just
+A `ClassBuilder` registration as an edit of the workspace's single writer
+(ADR 0157 A2, BT-5956) that never waits long: it queues with a deadline below
+the builder actor's 5 s call and, past it, raises the workspace's structured busy
+error ("nothing changed, try again") before `Fun` runs (BT-5844). With no workspace registered `Fun` just
 runs.
 """.
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
@@ -239,37 +238,18 @@ with_free_class_edit_lock(ClassNames, Fun) when is_list(ClassNames) ->
     end.
 
 -doc """
-`with_free_class_edit_lock/2` that also holds `SharedClassNames` in shared mode
-(BT-5858): any number of such holders share a class, while an edit, rename or
-removal of it (which hold it exclusively) refuses them and is refused by them.
-A `ClassBuilder` registration holds its superclass this way, so two subclasses
-of one superclass register side by side. With no workspace registered `Fun`
-just runs.
-""".
--spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
-with_free_class_edit_lock(ClassNames, SharedClassNames, Fun) when
-    is_list(ClassNames), is_list(SharedClassNames)
-->
-    case registered_module() of
-        {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, SharedClassNames, Fun);
-        none -> Fun()
-    end.
+Run `Fun(Payload)` as one edit of the workspace's single writer, where
+`{ClassNames, Payload} = Discover()` is read inside the edit (BT-5777, BT-5798,
+BT-5957). A runtime refactor that makes a change outside the workspace (a
+dynamic class's identity move) and then rewrites those classes works on what it
+found inside the edit: a class that came to need rewriting while the edit
+waited in the queue is found too, and no other edit runs between the discovery
+and the last change.
 
--doc """
-Run `Fun(Payload)` holding the workspace's edit locks for every class in
-`ClassNames` and the other classes of their modules, where
-`{ClassNames, Payload} = Discover()` is read again under the locks (BT-5777,
-BT-5798). A runtime refactor that makes a change outside the workspace (a
-dynamic class's identity move) and then rewrites those classes is so refused
-before the first change, not between the two, and works on what it found
-under the locks: a class that came to need a lock between a first discovery
-and taking the locks is locked too.
-
-When the locks cannot be taken in order, or a class found under the locks is
-not held, raises the workspace's structured busy error before `Fun` runs; a
-busy error raised inside `Fun` propagates unchanged. With no workspace
-registered there is no lock to take, and `Fun` just runs on `Discover()`'s
-payload.
+When the edit queue refuses the edit (the writer stopped before it started),
+raises the workspace's structured busy error before `Fun` runs; an error raised
+inside `Fun` propagates unchanged. With no workspace registered there is no
+writer to queue behind, and `Fun` just runs on `Discover()`'s payload.
 """.
 -spec with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)

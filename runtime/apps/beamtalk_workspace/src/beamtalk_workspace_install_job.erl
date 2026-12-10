@@ -6,8 +6,8 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Run the class-locked critical section of an edit in a job its caller cannot
-kill (ADR 0157, stage A1a, BT-5923).
+Run the critical section of an edit in a job its caller cannot kill (ADR 0157,
+stage A1a, BT-5923).
 
 An install is a sequence with no transaction: read the stored source, compile,
 `code:load_binary/3`, activate, store the class source, write the ChangeLog
@@ -17,41 +17,37 @@ between the load and the store (`interrupt` and the eval heap limit use
 code and stored source disagreeing, and the next save of another method
 silently dropped the live one.
 
-`with_classes/2`, `with_available/2`, `with_discovered/2` and
-`with_discovered_payload/2` are the class-lock entry points of
-`beamtalk_workspace_class_lock` with the whole of the locked region, lock
-acquisition included, run in a job started by
-`beamtalk_workspace_install_job_sup`:
+`beamtalk_workspace_edit_executor` queues edits and starts each in a job built
+here (`new_job/1`, `start_wrapper/1`, `await/3`); `run/1` runs one directly when
+no executor runs:
 
 * The job is linked to its supervisor only, so it is not killed with the
-  eval worker, WebSocket handler or class process that asked for the edit. The
-  class lock holder is the job.
+  eval worker, WebSocket handler or class process that asked for the edit.
 * The caller waits on a monitor. If the caller dies, the job carries on and
   its reply is dropped.
 * The caller context the install reads (author stamp, session metadata,
   propagated author, ChangeLog-warning collection) and its group leader are
   snapshotted in the caller and handed to the job (`context_keys/0`); the
   warnings the job queued come back with the reply and are queued in the
-  caller. A raise in the job is raised again in the caller, so the
-  `{class_lock_busy, Key}` protocol of the lock module is unchanged.
+  caller. A raise in the job is raised again in the caller.
 * The job runs outside the eval heap limit, so it has its own bounds:
   `max_heap_size` on the job (application env `install_job_max_heap_mb` of
   `beamtalk_workspace`, 512 by default, `0` unlimited) and a deadline
   (`install_job_deadline_ms`, five minutes by default, `infinity` for none),
   alongside the compiler server's own 30 s call budget. Either one ends the
-  job and releases the class lock; the caller gets a structured
-  `#beamtalk_error{}` (kind `load_error`) saying so. Both fire after the load
-  may have returned, so such a job can leave code and source apart. A
-  watcher process (`wrapper_main/1`, started by the caller but linked to
-  nothing) starts the job, monitors it and, when it is gone, applies the
-  recovery rule of `beamtalk_workspace_install_journal` (ADR 0157 stage A1b,
-  BT-5927): a job that died after `code:load_binary/3` is rolled forward
-  (activation, source store, ChangeLog), one that died before it is
-  discarded. The journal format and the rule live in that module.
+  job; the caller gets a structured `#beamtalk_error{}` (kind `load_error`)
+  saying so. Both fire after the load may have returned, so such a job can
+  leave code and source apart. A watcher process (`wrapper_main/1`, started by
+  the caller but linked to nothing) starts the job, monitors it and, when it is
+  gone, applies the recovery rule of `beamtalk_workspace_install_journal` (ADR
+  0157 stage A1b, BT-5927): a job that died after `code:load_binary/3` is
+  rolled forward (activation, source store, ChangeLog), one that died before it
+  is discarded. The journal format and the rule live in that module.
 
 A caller that is a class process (a process-bound selector body, BT-5942) runs
-the region inline too, since a job would call back into it while it waits; an
-edit of its own class is refused at once with a structured `load_error`.
+the region inline, since a job would call back into it while it waits; an edit
+of its own class is refused at once with a structured `load_error`. A caller
+that is in an edit already (`in_edit/0`) runs it inline too.
 
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
 claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
@@ -62,25 +58,20 @@ the answer is `committed`, so the interrupt reply can say the edit landed
 anyway. The claim and the cancel are one atomic ETS replace, so exactly one wins.
 Only a job started under the supervisor is tracked.
 
-A caller that already holds class locks (a nested edit inside a job, or a
-test holding a lock), holds a shared lock (`with_free/3`), or runs in a job
-already, runs the region inline: the lock module keys re-entry and its
-ordering rules on the calling process. With no class lock server running (a
-unit test, or a node without the workspace supervisor) the region also runs
-inline, as `beamtalk_workspace_class_lock` does. When the job supervisor is
-not running but the lock server is, the job is started unsupervised.
+With no job supervisor running (a unit test) the region runs inline in the
+caller. A job started while the supervisor is restarting runs unsupervised.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 -export([
-    with_classes/2,
-    with_available/2,
-    with_discovered/2,
-    with_discovered_payload/2,
     run/1,
     in_job/0,
+    in_edit/0,
+    mark_edit/0,
+    unmark_edit/0,
+    is_class_process/0,
     context_keys/0,
     claim_commit/0,
     interrupt/1
@@ -89,7 +80,6 @@ not running but the lock server is, the job is started unsupervised.
 %% A2): it builds the job in the submitter, starts the wrapper itself when the
 %% edit's turn comes, and the submitter awaits the reply as `run/1` does.
 -export([
-    inline/0,
     refuse_own_class/1,
     new_job/1,
     track_caller/1,
@@ -103,6 +93,10 @@ not running but the lock server is, the job is started unsupervised.
 
 -define(IN_JOB_KEY, '$beamtalk_install_job').
 -define(CALLER_KEY, '$beamtalk_install_job_caller').
+%% Set in a process that runs an edit's body itself, outside a job: a class
+%% process the edit executor has granted its slot, or the wrapper finishing a
+%% dead job's install.
+-define(EDIT_KEY, '$beamtalk_edit_slot').
 %% One row per running job, keyed by its caller: `{Caller, Job, pending |
 %% committed | cancelled}`. Owned by `beamtalk_workspace_install_job_sup`.
 -define(COMMITS, beamtalk_install_job_commits).
@@ -149,44 +143,32 @@ context_keys() -> ?CONTEXT_KEYS.
 in_job() ->
     erlang:get(?IN_JOB_KEY) =:= true.
 
--doc "`beamtalk_workspace_class_lock:with_classes/2`, run in a job.".
--spec with_classes([binary() | atom() | string()], fun(() -> T)) -> T.
-with_classes(ClassNames, Fun) ->
-    ok = refuse_own_class([beamtalk_workspace_edit_executor:key(N) || N <- ClassNames]),
-    run(fun() -> beamtalk_workspace_class_lock:with_classes(ClassNames, Fun) end).
+-doc """
+Whether the calling process already runs inside an edit of the single writer
+(`beamtalk_workspace_edit_executor`): an install job, or a process that holds the
+executor's slot itself (`mark_edit/0`). An edit it submits runs inline, since
+queuing it would wait for the edit the process is part of.
+""".
+-spec in_edit() -> boolean().
+in_edit() ->
+    in_job() orelse erlang:get(?EDIT_KEY) =:= true.
 
--doc "`beamtalk_workspace_class_lock:with_available/2`, run in a job.".
--spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
-with_available(ClassNames, Fun) ->
-    ok = refuse_own_class([beamtalk_workspace_edit_executor:key(N) || N <- ClassNames]),
-    run(fun() -> beamtalk_workspace_class_lock:with_available(ClassNames, Fun) end).
+-doc "Mark the calling process as running an edit's body (see `in_edit/0`).".
+-spec mark_edit() -> ok.
+mark_edit() ->
+    _ = erlang:put(?EDIT_KEY, true),
+    ok.
 
--doc "`beamtalk_workspace_class_lock:with_discovered/2`, run in a job.".
--spec with_discovered(fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
-with_discovered(Discover, Fun) ->
-    run(fun() ->
-        beamtalk_workspace_class_lock:with_discovered(Discover, fun(Keys) ->
-            ok = refuse_own_class(Keys),
-            Fun(Keys)
-        end)
-    end).
-
--doc "`beamtalk_workspace_class_lock:with_discovered_payload/2`, run in a job.".
--spec with_discovered_payload(
-    fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
-) -> T.
-with_discovered_payload(Discover, Fun) ->
-    run(fun() ->
-        beamtalk_workspace_class_lock:with_discovered_payload(Discover, fun(Keys, Payload) ->
-            ok = refuse_own_class(Keys),
-            Fun(Keys, Payload)
-        end)
-    end).
+-doc "Undo `mark_edit/0`.".
+-spec unmark_edit() -> ok.
+unmark_edit() ->
+    _ = erlang:erase(?EDIT_KEY),
+    ok.
 
 -doc """
 Run `Fun` in an install job and answer its result, or re-raise what it raised.
-Runs `Fun` inline when the caller cannot hand its lock context to another
-process (see the module doc). Raises a structured `#beamtalk_error{}` when the
+Runs `Fun` inline when the caller cannot hand its work to another process (see
+the module doc). Raises a structured `#beamtalk_error{}` when the
 job dies without answering (memory bound, deadline, killed).
 """.
 -spec run(fun(() -> T)) -> T.
@@ -319,6 +301,9 @@ recover_job(JobPid, #{context := Context, group_leader := GroupLeader}) ->
             logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
             erlang:group_leader(GroupLeader, self()),
             lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
+            %% The wrapper still holds the edit's slot: what recovery installs
+            %% runs here, not in a queued edit.
+            ok = mark_edit(),
             beamtalk_workspace_install_journal:recover(JobPid)
     end.
 
@@ -407,22 +392,21 @@ untrack_caller(Caller) ->
 
 -doc """
 Whether the calling process must run an edit's region itself, in its own
-process, instead of handing it to a job (or to the edit executor's queue): it is
-a job already, a class process, holds class locks, or no class lock server runs.
+process, instead of handing it to a job: it is in an edit already, it is a
+class process (a job would call back into it while it waits), or no job
+supervisor runs (a unit test, or a node without the workspace supervisor).
 """.
 -spec inline() -> boolean().
 inline() ->
-    in_job() orelse
-        is_class_process() orelse
-        whereis(beamtalk_workspace_class_lock) =:= undefined orelse
-        beamtalk_workspace_class_lock:held() =/= [] orelse
-        beamtalk_workspace_class_lock:held_shared() =/= [].
+    in_edit() orelse is_class_process() orelse
+        whereis(beamtalk_workspace_install_job_sup) =:= undefined.
 
 %% The caller is a class gen_server: code a process-bound selector (`new`,
 %% `spawn`, ...) runs there. A job it waits for would call back into it (the
 %% class's own name, module and hot reload are answered by that process), so the
-%% region runs in the class process itself, which then holds the locks as the
-%% job would (ADR 0157, "Re-entrant edits", case 1; BT-5942).
+%% region runs in the class process itself (ADR 0157, "Re-entrant edits", case
+%% 1; BT-5942). With the executor running it first takes the executor's slot.
+-doc "Whether the calling process is a class gen_server.".
 -spec is_class_process() -> boolean().
 is_class_process() ->
     own_class_name() =/= undefined.
@@ -551,8 +535,7 @@ start_job(Job) ->
             Pid
     end.
 
-%% No job supervisor (the lock server runs without the workspace supervisor):
-%% an unlinked job, so the kill still cannot reach it.
+%% No job supervisor (a unit test): an unlinked job, so the kill still cannot reach it.
 -spec start_link_detached(job()) -> {ok, pid()}.
 start_link_detached(Job) ->
     {ok, proc_lib:spawn(?MODULE, job_main, [Job])}.

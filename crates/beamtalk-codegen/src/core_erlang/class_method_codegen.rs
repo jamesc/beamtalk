@@ -543,6 +543,18 @@ impl CoreErlangGenerator {
         expr: &Expression,
         stmts: &mut Vec<threaded_ir::ThreadedStmt>,
     ) -> Result<Option<String>> {
+        self.lower_root_statement_with_producer_in(expr, stmts, threaded_ir::FrameId::ROOT)
+    }
+
+    /// [`Self::lower_root_statement_with_producer`] in `frame`: the method root
+    /// for a class or value-type method, the closure body frame for a
+    /// cell-mode actor method (ADR 0156 Phase 1), whose rebinds belong to it.
+    pub(in crate::core_erlang) fn lower_root_statement_with_producer_in(
+        &mut self,
+        expr: &Expression,
+        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
+        frame: threaded_ir::FrameId,
+    ) -> Result<Option<String>> {
         // Read before the statement is lowered, by the one rule every frame
         // reads (`producer_site_locals`).
         let sites: Vec<(beamtalk_core::source_analysis::Span, Vec<String>)> = self
@@ -554,7 +566,7 @@ impl CoreErlangGenerator {
             })
             .collect();
         let start = stmts.len();
-        let result = self.lower_root_statement_with_producer_in_place(expr, stmts)?;
+        let result = self.lower_root_statement_with_producer_in_place(expr, stmts, frame)?;
         // Checked whether or not the statement took the producer path: a
         // statement whose sites hold a producer but which the gate above sends
         // to the opaque lowering (`None`, nothing pushed) is the same trapped
@@ -574,8 +586,9 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
         stmts: &mut Vec<threaded_ir::ThreadedStmt>,
+        frame: threaded_ir::FrameId,
     ) -> Result<Option<String>> {
-        use threaded_ir::{FrameId, ThreadedStmt};
+        use threaded_ir::ThreadedStmt;
         let span = expr.span();
         let assign = match expr {
             Expression::Assignment { target, value, .. } => match target.as_ref() {
@@ -606,7 +619,7 @@ impl CoreErlangGenerator {
         }
         let Some((var_name, value)) = assign else {
             let tmp_var = self.fresh_temp_var("seq");
-            let tv = self.threaded_expression(expr, FrameId::ROOT)?;
+            let tv = self.threaded_expression(expr, frame)?;
             stmts.extend(tv.prelude);
             let value_doc = self.threaded_value_doc(&tv.value);
             stmts.push(ThreadedStmt::Statement(
@@ -617,14 +630,14 @@ impl CoreErlangGenerator {
         };
         let core_var = self.resolve_local_core_var(var_name);
         let tv = if direct {
-            self.threaded_construct_value(value, FrameId::ROOT)?
+            self.threaded_construct_value(value, frame)?
                 .ok_or_else(|| {
                     CodeGenError::Internal(
                         "construct_tuple_locals accepted a non-construct".to_string(),
                     )
                 })?
         } else {
-            self.threaded_expression(value, FrameId::ROOT)?
+            self.threaded_expression(value, frame)?
         };
         stmts.extend(tv.prelude);
         let value_doc = self.threaded_value_doc(&tv.value);

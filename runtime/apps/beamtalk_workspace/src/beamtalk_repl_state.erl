@@ -21,14 +21,6 @@ for manipulating state during REPL sessions.
     get_eval_counter/1,
     increment_eval_counter/1,
     get_client_meta/1,
-    get_loaded_modules/1,
-    add_loaded_module/2,
-    get_module_tracker/1,
-    set_module_tracker/2,
-    %% pending module removals (deferred during active eval)
-    get_pending_module_removals/1,
-    add_pending_module_removal/2,
-    clear_pending_module_removals/1,
     %% pending session-local mutations (deferred
     %% during active eval).
     get_pending_mutations/1,
@@ -67,13 +59,6 @@ for manipulating state during REPL sessions.
     %% injected here, so there is no injected_ws_keys reconciliation field.
     bindings :: map(),
     eval_counter :: non_neg_integer(),
-    loaded_modules :: [atom()],
-    module_tracker :: beamtalk_repl_modules:module_tracker(),
-    %% Modules removed via class_removed event while an eval worker
-    %% is active.  Deferred here so they can be applied to the worker's returned
-    %% state when eval_result arrives (prevents the worker snapshot from
-    %% reinstating modules that were removed during the eval).
-    pending_module_removals :: [atom()],
     %% session-local mutations issued by primitives
     %% (Session bindings at:put:/removeKey:, Session clear) while an eval worker
     %% is active.  Primitives enqueue {op, Key, Value} tuples here via a
@@ -152,9 +137,6 @@ new(ListenSocket, Port, Options) ->
         client_meta = Meta,
         bindings = #{},
         eval_counter = 0,
-        loaded_modules = [],
-        module_tracker = beamtalk_repl_modules:new(),
-        pending_module_removals = [],
         pending_mutations = [],
         %% seed with stdlib's own compiled aliases so `:help
         %% <StdlibAlias>` and `::`-typed locals referencing one resolve in a
@@ -202,16 +184,6 @@ get_client_kind(#state{client_meta = Meta}) ->
     maps:get(kind, Meta, <<"unknown">>).
 -endif.
 
--doc "Get loaded modules list.".
--spec get_loaded_modules(state()) -> [atom()].
-get_loaded_modules(#state{loaded_modules = Modules}) ->
-    Modules.
-
--doc "Add a loaded module to the state.".
--spec add_loaded_module(atom(), state()) -> state().
-add_loaded_module(Module, State = #state{loaded_modules = Modules}) ->
-    State#state{loaded_modules = [Module | Modules]}.
-
 -ifdef(TEST).
 -doc "Get listen socket.".
 -spec get_listen_socket(state()) -> gen_tcp:socket() | undefined.
@@ -225,46 +197,6 @@ get_listen_socket(#state{listen_socket = Socket}) ->
 get_port(#state{port = Port}) ->
     Port.
 -endif.
-
--doc "Get module tracker.".
--spec get_module_tracker(state()) -> beamtalk_repl_modules:module_tracker().
-get_module_tracker(#state{module_tracker = Tracker}) ->
-    Tracker.
-
--doc "Set module tracker.".
--spec set_module_tracker(beamtalk_repl_modules:module_tracker(), state()) -> state().
-set_module_tracker(Tracker, State) ->
-    State#state{module_tracker = Tracker}.
-
--doc """
-Get pending module removals (deferred during active eval).
-
-Returns the list of module atoms queued for removal while an eval
-worker was running.  Applied to the worker result state in eval_result handler.
-""".
--spec get_pending_module_removals(state()) -> [atom()].
-get_pending_module_removals(#state{pending_module_removals = Removals}) ->
-    Removals.
-
--doc """
-Add a module to the pending-removals list.
-
-Called by handle_info({class_removed, ...}) when an eval worker is
-active.  Deduplicates via ordsets so repeated removals are idempotent.
-""".
--spec add_pending_module_removal(atom(), state()) -> state().
-add_pending_module_removal(Module, #state{pending_module_removals = Removals} = State) ->
-    State#state{pending_module_removals = ordsets:add_element(Module, Removals)}.
-
--doc """
-Clear the pending-removals list.
-
-Called after applying pending removals on interrupt or worker crash,
-so the shell returns to idle with a clean slate.
-""".
--spec clear_pending_module_removals(state()) -> state().
-clear_pending_module_removals(State) ->
-    State#state{pending_module_removals = []}.
 
 -doc """
 Get pending session-local mutations (deferred during active eval).

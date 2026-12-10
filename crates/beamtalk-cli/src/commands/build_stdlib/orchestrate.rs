@@ -83,6 +83,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // incremental skip would leave its snapshot stale or empty.
     let want_core_snapshot = std::env::var_os("BEAMTALK_CORE_SNAPSHOT_DIR").is_some();
     if !want_core_snapshot
+        && crate::commands::cell_mode_stamp::matches(&ebin_dir)
         && is_stdlib_up_to_date(
             &ebin_dir,
             &source_files,
@@ -266,7 +267,9 @@ fn write_stdlib_generated_outputs(
     // replacing the hand-typed `beamtalk_class_metadata:all_builtins/0` table.
     generate_erlang_builtins_hrl(class_metadata)?;
     generate_sentinel_tags_hrl()?;
-    generate_supervisor_config_hrl()
+    generate_supervisor_config_hrl()?;
+    // Last: the stamp claims a finished build in this mode only once every output exists.
+    crate::commands::cell_mode_stamp::write(ebin_dir)
 }
 
 /// Compiles every stdlib source file to Core Erlang, collecting class
@@ -365,6 +368,9 @@ pub(super) fn compile_all_stdlib_files(
 ///
 /// Ensures no stale artifacts remain from renamed or removed `.bt` sources.
 pub(super) fn clean_ebin_dir(ebin_dir: &Utf8Path) -> Result<()> {
+    // The beams are about to be replaced: a build that fails partway must not
+    // leave the old mode's stamp over a mix of both modes' beams.
+    crate::commands::cell_mode_stamp::invalidate(ebin_dir)?;
     for entry in fs::read_dir(ebin_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read ebin directory '{ebin_dir}'"))?

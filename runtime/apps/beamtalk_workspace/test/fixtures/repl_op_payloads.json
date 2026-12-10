@@ -186,6 +186,9 @@
         "versions": {
           "beamtalk": "0.0.0",
           "protocol": "2.0"
+        },
+        "capabilities": {
+          "request_jobs": true
         }
       }
     },
@@ -1015,6 +1018,32 @@
           "memory": 2688,
           "reductions": 4021
         }
+      }
+    },
+    "describe/duplicate_request_id_error": {
+      "op": "describe",
+      "response": {
+        "error": "A request with this id is already running\nHint: Use an id that is unique among the requests in flight.",
+        "error_kind": "duplicate_request_id",
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
+      }
+    },
+    "describe/job_interrupted_error": {
+      "op": "describe",
+      "response": {
+        "error": "Interrupted",
+        "error_kind": "interrupted",
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
       }
     }
   },

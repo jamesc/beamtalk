@@ -117,6 +117,7 @@ that the Behaviour/Class libraries can rely on.
     %% Class removal
     classRemoveFromSystem/1,
     remove_class_recorded/1,
+    remove_class_recorded/2,
     %% Programmatic class removal by name (for workspace/MCP unload)
     classRemoveFromSystemByName/1,
     %% ADR 0040 Phase 2 — class-based reload
@@ -1402,10 +1403,18 @@ seq, so it never reads another session's entry (BT-5819).
 """.
 -spec remove_class_recorded(beamtalk_class_object:t()) -> non_neg_integer() | undefined.
 remove_class_recorded(Self) ->
+    remove_class_recorded(Self, beamtalk_refactor_support:current_author_context()).
+
+-doc """
+`remove_class_recorded/1` for an author the caller already holds (ADR 0157).
+""".
+-spec remove_class_recorded(beamtalk_class_object:t(), beamtalk_refactor_support:author()) ->
+    non_neg_integer() | undefined.
+remove_class_recorded(Self, Author) ->
     ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    remove_class_by_name_recorded(ClassName).
+    remove_class_by_name_recorded(ClassName, Author).
 
 -doc """
 Remove a class from the system by name, performing full cleanup.
@@ -1429,24 +1438,28 @@ Cleanup sequence:
 """.
 -spec classRemoveFromSystemByName(atom()) -> 'nil'.
 classRemoveFromSystemByName(ClassName) ->
-    _ = remove_class_by_name_recorded(ClassName),
+    _ = remove_class_by_name_recorded(
+        ClassName, beamtalk_refactor_support:current_author_context()
+    ),
     nil.
 
--spec remove_class_by_name_recorded(atom()) -> non_neg_integer() | undefined.
-remove_class_by_name_recorded(ClassName) ->
+-spec remove_class_by_name_recorded(atom(), beamtalk_refactor_support:author()) ->
+    non_neg_integer() | undefined.
+remove_class_by_name_recorded(ClassName, Author) ->
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
-    %% BT-5743: the whole removal, through dropping the stored source, holds
-    %% the class's workspace edit lock, so a method save or load of it runs
+    %% BT-5743: the whole removal, through dropping the stored source, is one
+    %% edit of the workspace's single writer, so a method save or load of it runs
     %% wholly before (and is removed) or after (and finds no class), never
     %% re-installing the class after it was removed.
     beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
-        remove_from_system_locked(ClassName)
+        remove_from_system_locked(ClassName, Author)
     end).
 
--spec remove_from_system_locked(atom()) -> non_neg_integer() | undefined.
-remove_from_system_locked(ClassName) ->
+-spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
+    non_neg_integer() | undefined.
+remove_from_system_locked(ClassName, Author) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
@@ -1557,7 +1570,7 @@ remove_from_system_locked(ClassName) ->
                             ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
                             publish_class_removed(ClassName, Module),
                             beamtalk_refactor_support:log_class_removal(
-                                ClassNameBin, RemovalSnapshot
+                                ClassNameBin, RemovalSnapshot, Author
                             );
                         Subclasses ->
                             NameBins = [atom_to_binary(S, utf8) || S <- Subclasses],

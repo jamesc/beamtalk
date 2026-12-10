@@ -34,6 +34,7 @@ workspace layer dynamically (see that module's moduledoc).
 
 -export([
     classRenameSelector/3,
+    classRenameSelector/4,
     classRenameSelectorIfAbsent/4,
     %% Shared with the workspace `rename-method` op (BT-5728).
     ensure_valid_new_selector/2,
@@ -101,7 +102,7 @@ resolves nowhere locally is reported `absent`.
    never changes what a class is registered under — so there is no
    validate-then-install-identity-then-rewrite ordering concern here; a
    single `rewrite_class_sites/4` call is both validation and installation.
-6. Best-effort ChangeLog append (`log_selector_rename/6`), mirroring
+6. Best-effort ChangeLog append (`log_selector_rename/7`), mirroring
    `log_class_rename/4`'s placement — the rename is already live in memory
    by this point, so a logging failure must never surface to the caller.
 
@@ -114,7 +115,23 @@ a method rename never changes the class's own identity/pid).
 classRenameSelector(Self, OldSelector, NewSelector) when
     is_atom(OldSelector), is_atom(NewSelector)
 ->
-    case rename_selector(Self, OldSelector, NewSelector, 'renameSelector:to:') of
+    classRenameSelector(
+        Self, OldSelector, NewSelector, beamtalk_refactor_support:current_author_context()
+    ).
+
+-doc """
+`classRenameSelector/3` for an author the caller already holds (ADR 0157): the
+REPL `rename-method` op passes its request's author. The author is a value
+closed over by the rename's edit, which runs in an install job, and is
+never read from a process dictionary there.
+""".
+-spec classRenameSelector(
+    beamtalk_class_object:t(), atom(), atom(), beamtalk_refactor_support:author()
+) -> beamtalk_class_object:t().
+classRenameSelector(Self, OldSelector, NewSelector, Author) when
+    is_atom(OldSelector), is_atom(NewSelector)
+->
+    case rename_selector(Self, OldSelector, NewSelector, 'renameSelector:to:', Author) of
         renamed ->
             Self;
         absent ->
@@ -147,7 +164,8 @@ Returns the receiver on success, or `AbsentBlock`'s value on absence.
 classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
     is_atom(OldSelector), is_atom(NewSelector)
 ->
-    case rename_selector(Self, OldSelector, NewSelector, 'renameSelector:to:ifAbsent:') of
+    Author = beamtalk_refactor_support:current_author_context(),
+    case rename_selector(Self, OldSelector, NewSelector, 'renameSelector:to:ifAbsent:', Author) of
         renamed -> Self;
         absent -> AbsentBlock()
     end.
@@ -158,8 +176,10 @@ classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
 %% this shared helper — only "OldSelector not found" is reported as `absent`
 %% for the two public functions above to handle differently.
 %% `Sent` is the selector that reached here, for a refusal's error.
--spec rename_selector(beamtalk_class_object:t(), atom(), atom(), atom()) -> renamed | absent.
-rename_selector(Self, OldSelector, NewSelector, Sent) ->
+-spec rename_selector(
+    beamtalk_class_object:t(), atom(), atom(), atom(), beamtalk_refactor_support:author()
+) -> renamed | absent.
+rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
     ok = beamtalk_refactor_support:refuse_in_own_class_process(
         beamtalk_class_object:pid(Self), Sent
     ),
@@ -200,11 +220,11 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             %% refused earlier, by `discover_rename_selector_sites/7` itself
             %% — see `definition_selector_sites/4`'s own doc for why.
             Classification = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
-            %% The sites are found under their classes' locks (BT-5824): the
-            %% spans then match the source `rewrite_sites/2` snapshots under
-            %% the same locks, so an edit that landed while the rename waited
-            %% is not spliced over at stale offsets, and a method that came to
-            %% send `OldSelector` meanwhile is locked and rewritten too.
+            %% The sites are found inside the rename's edit (BT-5824): the
+            %% spans then match the source `rewrite_sites/2` snapshots in the
+            %% same edit, so an edit that landed while the rename waited is not
+            %% spliced over at stale offsets, and a method that came to send
+            %% `OldSelector` meanwhile is rewritten too.
             beamtalk_workspace_callback:with_discovered_classes_edit_lock(
                 fun() ->
                     Found = discover_rename_selector_sites(
@@ -262,7 +282,8 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
                                     OldSelectorBin,
                                     NewSelectorBin,
                                     CandidateSites,
-                                    RewriteResult
+                                    RewriteResult,
+                                    Author
                                 ),
                                 renamed;
                             {error, Reason} ->
@@ -276,8 +297,8 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             )
     end.
 
-%% The classes whose locks a selector rename holds: its sites' classes. A
-%% refused discovery rewrites nothing and locks nothing.
+%% The classes a selector rename touches: its sites' classes. A refused
+%% discovery rewrites nothing.
 -spec found_site_classes(term()) -> [binary()].
 found_site_classes({ok, DefinitionSite, ReferenceSites, _CandidateSites}) ->
     beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites);
@@ -713,8 +734,8 @@ family_definition_sites(Members, Side, OldSelectorBin, NewSelectorBin) ->
 %% An override that a `uses:` protocol provides has no definition in its own
 %% source, so the family cannot rename it: refuse with the trait error naming
 %% that class, as for the root, rather than the generic "could not be
-%% resolved". Checked before the lock for the message only; discovery inside
-%% the lock still refuses anything it cannot resolve (BT-5888).
+%% resolved". Checked before the edit for the message only; discovery inside
+%% the edit still refuses anything it cannot resolve (BT-5888).
 -spec refuse_protocol_provided_overrides(atom(), instance | class, atom()) -> ok.
 refuse_protocol_provided_overrides(ClassName, Side, OldSelector) ->
     IsClassSide = (Side =:= class),
@@ -1230,9 +1251,17 @@ class_side_atom(false) -> instance.
 %% must never surface to the caller. `candidate_sites` passes through
 %% verbatim, exactly like `log_class_rename/4`'s own `Spec` (there are none
 %% for `'rename-class'`, this is `'rename-method'`'s own tier).
--spec log_selector_rename(binary(), instance | class, binary(), binary(), [map()], map()) -> ok.
+-spec log_selector_rename(
+    binary(),
+    instance | class,
+    binary(),
+    binary(),
+    [map()],
+    map(),
+    beamtalk_refactor_support:author()
+) -> ok.
 log_selector_rename(
-    ClassNameBin, Side, OldSelectorBin, NewSelectorBin, CandidateSites, RewriteResult
+    ClassNameBin, Side, OldSelectorBin, NewSelectorBin, CandidateSites, RewriteResult, Author
 ) ->
     beamtalk_refactor_support:log_rename_change(
         #{
@@ -1243,5 +1272,6 @@ log_selector_rename(
             side => Side,
             candidate_sites => CandidateSites
         },
-        RewriteResult
+        RewriteResult,
+        Author
     ).

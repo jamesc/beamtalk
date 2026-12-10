@@ -226,6 +226,11 @@ pub struct ReplResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ops: Option<serde_json::Value>,
 
+    /// What the server offers an `auth` message to opt in to (describe op,
+    /// BT-5933): `{"request_jobs": true}` means per-request jobs are available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<serde_json::Value>,
+
     /// Protocol and language versions (describe op).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versions: Option<serde_json::Value>,
@@ -762,7 +767,8 @@ mod tests {
             results: Some(json.clone()),
             steps: Some(vec![]),
             ops: Some(json.clone()),
-            versions: Some(json),
+            versions: Some(json.clone()),
+            capabilities: Some(json),
         };
         let serialised = serde_json::to_value(&response).unwrap();
         let mut actual: Vec<String> = serialised.as_object().unwrap().keys().cloned().collect();

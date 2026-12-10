@@ -775,9 +775,48 @@ unchanged in cell mode.
 **Known change.** Today `viaSelfSend` prints **0**: the callee held its write
 in its locals when it raised (§5 limit). Cell-only mode makes it 9. The BUnit
 runner has no known-red or expected-failure mechanism (`skip:` stops the test
-from running at all), so `testEnsureViaSelfSendCleanup` pins today's value 0.
-BT-5948 (Phase 1, cell mode) flips that one assertion to 9 and lists the change
-in the CHANGELOG. `lexical` and `viaDoBlock` already answer 7 and 9.
+from running at all), so BT-5948 (Phase 1) made `testEnsureViaSelfSendCleanup`
+assert the value of the mode it was compiled in: 0 by default, 9 under the
+temporary flag `BEAMTALK_ACTOR_CELL_MODE=1` (read from the same variable the
+compiler ran with; `just test-cell-mode-oracle`). Phase 2 (BT-5949) makes 9 the
+only value and lists the change in the CHANGELOG. `lexical` and `viaDoBlock`
+already answer 7 and 9.
+
+**One rule for every spelling (BT-5975).** In cell mode a self-send at home
+keeps the callee's partial writes in the cell when it raises, whatever the send
+is spelled: a plain `self foo`, an aliased `other := self. other foo`, the inner
+send of `self perform: #foo`, or a cascade to `self`. Codegen emits
+`beamtalk_cell_mode = [true]` on a module compiled under the flag, and
+`beamtalk_actor_send:self_dispatch/2` (the runtime path of every non-plain
+spelling) reads it to choose `keep_cell` over `rewind`. Threaded (default)
+modules carry no attribute and rewind as before. The pins are
+`testEnsureViaSelfSendCleanup`, `testEnsureViaAliasedSelfSendCleanup`,
+`testEnsureViaPerformSelfSendCleanup` and `testEnsureViaCascadeSelfSendCleanup`
+(0 threaded, 9 in cell mode). A cascade to `self` no longer opts its method out
+of cell mode. Phase 1 limitation: the attribute is the receiver's leaf class
+module's, not the sending method's, so a hierarchy mixing cell-mode and
+threaded modules applies the leaf's rule to an inherited method's aliased or
+`perform:` self-send; the flag, and with it the mix, goes in Phase 2 (BT-5949).
+
+**Opted-out methods in a cell-mode module (BT-5977).** A method that keeps the
+threaded lowering inside a module compiled under the flag (listed by
+`BEAMTALK_CODEGEN_DIAGNOSTICS=1` as `cell mode: ... keeps the threaded
+lowering`) still gets `keep_cell` on its aliased and `perform:` self-sends: the
+rule follows the module's `beamtalk_cell_mode` attribute, not the method's
+lowering. Such a method can therefore answer 9 where a fully threaded module
+answers 0 for the `ensure:` cases above.
+
+**`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
+`[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup
+writes the cell in place. When a `^` of another method of this actor (from a
+block it passed in) unwinds through it, the cell is ahead of the state the
+throw carries, and the method that answers it commits the cell (ADR 0146). The
+catch calls `beamtalk_actor_state:note_unwound/1` before the re-raise, as the
+inlined threaded catch and `Block>>ensure:`'s fallback do, so the test-build
+commit check (`actor_nlr_stale_cell`) does not mistake it for a stale cell.
+Pinned by `testForeignReturnThroughAnInlinedEnsureCommitsTheCleanupsWrite` and
+`testOwnAndForeignReturnsThroughOneEnsureKeepTheCleanupsWrite`, unchanged: the
+answer (n is 40, then 20) is the same in both modes.
 
 ### Runtime catch sites that carry on after an error
 

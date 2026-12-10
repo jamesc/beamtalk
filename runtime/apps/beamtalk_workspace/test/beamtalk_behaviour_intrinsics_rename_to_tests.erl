@@ -483,101 +483,34 @@ bt3278_drain_call_order(Acc) ->
     end.
 
 %%====================================================================
-%% BT-5777: a busy lock refusal leaves a dynamic class under its old name
+%% BT-5777: fixtures for the dynamic-class edit races. Rename and revert are
+%% edits of the single writer (`beamtalk_workspace_edit_executor`, BT-5955), so
+%% the races below run them through it.
 %%====================================================================
 
-%% The rename runs inside another edit whose class lock sorts after the
-%% reference site's class (`Bt3278DynUser`), while a third process holds that
-%% class: waiting could deadlock, so the site's lock is refused. The refusal
-%% must come before the identity move, as the workspace's busy error ("nothing
-%% changed, try again"), with the class still under its old name. Before the
-%% fix the rewrite's lock was refused after the move, reported as a partial
-%% rename, and a retry of `renameTo:` found no `Bt3278DynSource`.
-dynamic_class_rename_busy_refusal_moves_nothing_test_() ->
-    {setup, fun setup_dynamic_with_reference_and_class_lock/0,
-        fun teardown_dynamic_with_reference_and_class_lock/1,
-        fun dynamic_class_rename_busy_refusal_moves_nothing/1}.
-
-setup_dynamic_with_reference_and_class_lock() ->
+setup_dynamic_with_reference_and_executor() ->
     Fixture = setup_dynamic_with_reference(),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
-    {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+    {ok, _} = beamtalk_workspace_edit_executor:start_link(),
     Fixture.
 
-teardown_dynamic_with_reference_and_class_lock(Fixture) ->
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+teardown_dynamic_with_reference_and_executor(Fixture) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     teardown_dynamic_with_reference(Fixture).
 
-dynamic_class_rename_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
-    Outcome = with_class_held(<<"Bt3278DynUser">>, fun() ->
-        try
-            beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, fun() ->
-                beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed')
-            end)
-        of
-            Renamed -> {returned, Renamed}
-        catch
-            error:Raised -> {raised, Raised}
-        end
-    end),
-    [
-        %% The workspace's busy error, unchanged: not the partial-rename one.
-        ?_assertMatch(
-            {raised, #{error := #beamtalk_error{kind = load_error, class = 'Workspace'}}},
-            Outcome
-        ),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed'))
-    ].
-
-%% As above for reverting the rename: the refusal comes before the identity
-%% moves back, so the class keeps its new name and the entry can be reverted
-%% again once the other edit has finished.
-dynamic_class_rename_revert_busy_refusal_moves_nothing_test_() ->
-    {setup,
-        fun() ->
-            Fixture = setup_dynamic_with_reference_and_class_lock(),
-            Fixture#{changelog_ws => beamtalk_test_fs:start_changelog_workspace()}
-        end,
-        fun(#{changelog_ws := Ws} = Fixture) ->
-            beamtalk_test_fs:stop_changelog_workspace(Ws),
-            teardown_dynamic_with_reference_and_class_lock(Fixture)
-        end,
-        fun dynamic_class_rename_revert_busy_refusal_moves_nothing/1}.
-
-dynamic_class_rename_revert_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
-    _ = beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed'),
-    Revert = fun() ->
-        beamtalk_workspace_interface_primitives:revert_method(
-            <<"Bt3278DynRenamed">>, <<"new-class">>
-        )
-    end,
-    Refused = with_class_held(<<"Bt3278DynUser">>, fun() ->
-        beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, Revert)
-    end),
-    Renamed = beamtalk_class_registry:whereis_class('Bt3278DynRenamed'),
-    Source = beamtalk_class_registry:whereis_class('Bt3278DynSource'),
-    [
-        ?_assertMatch({error, #beamtalk_error{kind = load_error, class = 'Workspace'}}, Refused),
-        ?_assertNotEqual(undefined, Renamed),
-        ?_assertEqual(undefined, Source),
-        %% Nothing moved, so a retry once the lock is free succeeds.
-        ?_assertMatch({ok, _}, Revert())
-    ].
-
 %% Once the revert has moved the identity back, a failure of the reference
-%% splice, here a busy lock raised from inside it, is the partial-state error
-%% the forward rename gives, not a raw `{class_lock_busy, _}` or the "nothing
-%% changed, try again" busy error (BT-5777).
+%% splice, here a busy refusal raised from inside it, is the partial-state error
+%% the forward rename gives, not the raw raise or the "nothing changed, try
+%% again" busy error (BT-5777).
 dynamic_class_rename_revert_inner_busy_is_partial_test_() ->
     {setup,
         fun() ->
-            Fixture = setup_dynamic_with_reference_and_class_lock(),
+            Fixture = setup_dynamic_with_reference_and_executor(),
             Fixture#{changelog_ws => beamtalk_test_fs:start_changelog_workspace()}
         end,
         fun(#{changelog_ws := Ws} = Fixture) ->
             beamtalk_test_fs:stop_changelog_workspace(Ws),
-            teardown_dynamic_with_reference_and_class_lock(Fixture)
+            teardown_dynamic_with_reference_and_executor(Fixture)
         end,
         fun dynamic_class_rename_revert_inner_busy_is_partial/1}.
 
@@ -587,7 +520,7 @@ dynamic_class_rename_revert_inner_busy_is_partial(#{class_obj := ClassObj}) ->
     Outcome =
         try
             meck:expect(beamtalk_repl_loader_support, store_class_source, fun(_, _) ->
-                error({class_lock_busy, <<"Bt5777Elsewhere">>})
+                beamtalk_error:raise(beamtalk_error:new(load_error, 'Workspace'))
             end),
             try
                 beamtalk_workspace_interface_primitives:revert_method(
@@ -617,46 +550,46 @@ dynamic_class_rename_revert_inner_busy_is_partial(#{class_obj := ClassObj}) ->
 %%====================================================================
 
 %% A class that gains a reference to the dynamic class while the rename waits
-%% for a site's lock is found again under the locks, locked and rewritten.
-%% Before the fix the sites were discovered once, before the locks, so the
+%% for the writer is found by the rename: its sites are discovered inside the
+%% edit. The class load is queued before the rename, so it lands first. Before
+%% the fix the sites were discovered once, before the rename's turn, so the
 %% rename finished with `Bt5798DynLate` still naming `Bt3278DynSource`, a class
 %% that no longer exists.
 dynamic_class_rename_discovers_sites_under_lock_test_() ->
-    {setup, fun setup_dynamic_with_reference_and_class_lock/0,
+    {setup, fun setup_dynamic_with_reference_and_executor/0,
         fun(Fixture) ->
             stop_class('Bt5798DynLate'),
-            teardown_dynamic_with_reference_and_class_lock(Fixture)
+            teardown_dynamic_with_reference_and_executor(Fixture)
         end,
         fun dynamic_class_rename_discovers_sites_under_lock/1}.
 
 dynamic_class_rename_discovers_sites_under_lock(#{class_obj := ClassObj, proj_dir := ProjDir}) ->
-    Holder = hold_class_lock(<<"Bt3278DynUser">>),
-    Parent = self(),
-    Renamer = spawn_link(fun() ->
-        Parent !
-            {bt5798_renamed,
-                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed') of
-                    Renamed -> {returned, Renamed}
-                catch
-                    error:Raised -> {raised, Raised}
-                end}
-    end),
+    Holder = hold_edit(<<"Bt3278DynUser">>),
+    LatePath = filename:join(ProjDir, "bt5798_dyn_late.bt"),
+    ok = file:write_file(
+        LatePath,
+        <<
+            "Value subclass: Bt5798DynLate\n"
+            "  makeLate -> Bt3278DynSource => Bt3278DynSource new"
+        >>
+    ),
     try
-        ok = await_waiting_for_lock(Renamer),
-        LatePath = filename:join(ProjDir, "bt5798_dyn_late.bt"),
-        ok = file:write_file(
-            LatePath,
-            <<
-                "Value subclass: Bt5798DynLate\n"
-                "  makeLate -> Bt3278DynSource => Bt3278DynSource new"
-            >>
-        ),
-        {ok, _, _} = beamtalk_repl_loader:handle_load(
-            LatePath, beamtalk_repl_state:new(undefined, 0)
-        )
+        Loader = spawn_tagged(bt5798_loaded, fun() ->
+            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new(undefined, 0))
+        end),
+        ok = await_queued(Loader),
+        Renamer = spawn_tagged(bt5798_renamed, fun() ->
+            try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed') of
+                Renamed -> {returned, Renamed}
+            catch
+                error:Raised -> {raised, Raised}
+            end
+        end),
+        ok = await_queued(Renamer)
     after
         Holder ! release
     end,
+    {ok, _, _} = receive_tagged(bt5798_loaded),
     Outcome = receive_tagged(bt5798_renamed),
     LateSource = beamtalk_workspace_meta:get_class_source(<<"Bt5798DynLate">>),
     [
@@ -665,20 +598,20 @@ dynamic_class_rename_discovers_sites_under_lock(#{class_obj := ClassObj, proj_di
         ?_assertEqual(nomatch, string:find(LateSource, "Bt3278DynSource"))
     ].
 
-%% An edit to a site's class that lands while the revert waits for that
-%% class's lock is seen by the revert's drift check, which runs under the lock:
+%% An edit to a site's class that lands while the revert waits for the writer
+%% is seen by the revert's drift check, which runs inside the edit:
 %% the revert is refused before the identity moves back, and the edit is kept.
 %% Before the fix the revert built and checked its sites before the locks and
 %% spliced over the edit.
 dynamic_class_rename_revert_checks_sites_under_lock_test_() ->
     {setup,
         fun() ->
-            Fixture = setup_dynamic_with_reference_and_class_lock(),
+            Fixture = setup_dynamic_with_reference_and_executor(),
             Fixture#{changelog_ws => beamtalk_test_fs:start_changelog_workspace()}
         end,
         fun(#{changelog_ws := Ws} = Fixture) ->
             beamtalk_test_fs:stop_changelog_workspace(Ws),
-            teardown_dynamic_with_reference_and_class_lock(Fixture)
+            teardown_dynamic_with_reference_and_executor(Fixture)
         end,
         fun dynamic_class_rename_revert_checks_sites_under_lock/1}.
 
@@ -725,22 +658,24 @@ dynamic_class_rename_revert_checks_sites_under_lock(#{class_obj := ClassObj}) ->
 %% reference while the rename waited was not rewritten.
 %%====================================================================
 
-setup_with_changelog_and_class_lock() ->
+setup_with_changelog_and_executor() ->
     Fixture = setup_with_changelog(),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
-    {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    %% BT-5955: rename and `removeFromSystem` are edits of the single writer, so
+    %% the BT-5777/5798/5824/5829/5844 race tests run them through it.
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+    {ok, _} = beamtalk_workspace_edit_executor:start_link(),
     Fixture.
 
-teardown_with_changelog_and_class_lock(Fixture) ->
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+teardown_with_changelog_and_executor(Fixture) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     stop_class('Bt5824Late'),
     teardown_with_changelog(Fixture).
 
 %% An edit to a site's class that lands while the revert of an ordinary
-%% class's rename waits for that class's lock is refused by the drift check,
+%% class's rename waits for the writer is refused by the drift check,
 %% and kept.
 ordinary_class_rename_revert_checks_sites_under_lock_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_executor/0, fun teardown_with_changelog_and_executor/1,
         fun ordinary_class_rename_revert_checks_sites_under_lock/1}.
 
 ordinary_class_rename_revert_checks_sites_under_lock(_Fixture) ->
@@ -779,7 +714,7 @@ ordinary_class_rename_revert_checks_sites_under_lock(_Fixture) ->
 
 %% The same for the revert of a `'rename-method'` entry.
 rename_method_revert_checks_sites_under_lock_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_executor/0, fun teardown_with_changelog_and_executor/1,
         fun rename_method_revert_checks_sites_under_lock/1}.
 
 rename_method_revert_checks_sites_under_lock(_Fixture) ->
@@ -812,41 +747,40 @@ rename_method_revert_checks_sites_under_lock(_Fixture) ->
     ].
 
 %% A class that gains a reference to an ordinary class while that class's
-%% rename waits for a site's lock is found again under the locks, locked and
-%% rewritten.
+%% rename waits for the writer is found by the rename (its sites are discovered
+%% inside the edit, the load having been queued first) and rewritten.
 ordinary_class_rename_discovers_sites_under_lock_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_executor/0, fun teardown_with_changelog_and_executor/1,
         fun ordinary_class_rename_discovers_sites_under_lock/1}.
 
 ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
-    Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
-    Parent = self(),
+    Holder = hold_edit(<<"Bt3278WidgetUser">>),
     ClassObj = widget_class_object(),
-    Renamer = spawn_link(fun() ->
-        Parent !
-            {bt5824_renamed,
-                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetRenamed') of
-                    Renamed -> {returned, Renamed}
-                catch
-                    error:Raised -> {raised, Raised}
-                end}
-    end),
+    LatePath = filename:join(ProjDir, "bt5824_late.bt"),
+    ok = file:write_file(
+        LatePath,
+        <<
+            "Value subclass: Bt5824Late\n"
+            "  makeLate -> Bt3278Widget => Bt3278Widget new"
+        >>
+    ),
     try
-        ok = await_waiting_for_lock(Renamer),
-        LatePath = filename:join(ProjDir, "bt5824_late.bt"),
-        ok = file:write_file(
-            LatePath,
-            <<
-                "Value subclass: Bt5824Late\n"
-                "  makeLate -> Bt3278Widget => Bt3278Widget new"
-            >>
-        ),
-        {ok, _, _} = beamtalk_repl_loader:handle_load(
-            LatePath, beamtalk_repl_state:new(undefined, 0)
-        )
+        Loader = spawn_tagged(bt5824_loaded, fun() ->
+            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new(undefined, 0))
+        end),
+        ok = await_queued(Loader),
+        Renamer = spawn_tagged(bt5824_renamed, fun() ->
+            try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetRenamed') of
+                Renamed -> {returned, Renamed}
+            catch
+                error:Raised -> {raised, Raised}
+            end
+        end),
+        ok = await_queued(Renamer)
     after
         Holder ! release
     end,
+    {ok, _, _} = receive_tagged(bt5824_loaded),
     Outcome = receive_tagged(bt5824_renamed),
     LateSource = unicode:characters_to_binary(
         beamtalk_workspace_meta:get_class_source(<<"Bt5824Late">>)
@@ -863,47 +797,43 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
     ].
 
 %%====================================================================
-%% BT-5829: the new name is locked with the sites, and the collision check
-%% runs again under the locks. A class loaded under the new name while the
-%% rename waited is refused, not overwritten. Before the fix the check ran
-%% once, before the locks, and the rename installed the renamed class over the
-%% one just loaded.
+%% BT-5829: the collision check runs inside the rename's edit. A class loaded
+%% under the new name before the rename's turn is refused, not overwritten.
+%% Before the fix the check ran once, before the rename's turn, and the rename
+%% installed the renamed class over the one just loaded.
 %%====================================================================
 
 rename_refuses_a_class_loaded_under_the_new_name_meanwhile_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0,
+    {setup, fun setup_with_changelog_and_executor/0,
         fun(Fixture) ->
             stop_class('Bt5829WidgetZed'),
-            teardown_with_changelog_and_class_lock(Fixture)
+            teardown_with_changelog_and_executor(Fixture)
         end,
         fun rename_refuses_a_class_loaded_under_the_new_name_meanwhile/1}.
 
 rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir}) ->
-    %% `Bt5829WidgetZed` sorts after `Bt3278WidgetUser`, so the rename waits
-    %% for the site's lock without holding the new name's, and the load of the
-    %% new name below does not wait for the rename.
-    Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
-    Parent = self(),
+    %% The load of the new name is queued before the rename, so it lands first.
+    Holder = hold_edit(<<"Bt3278WidgetUser">>),
     ClassObj = widget_class_object(),
-    Renamer = spawn_link(fun() ->
-        Parent !
-            {bt5829_renamed,
-                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt5829WidgetZed') of
-                    Renamed -> {returned, Renamed}
-                catch
-                    error:Raised -> {raised, Raised}
-                end}
-    end),
+    ZedPath = filename:join(ProjDir, "bt5829_widget_zed.bt"),
+    ok = file:write_file(ZedPath, <<"Value subclass: Bt5829WidgetZed\n  zed => 1">>),
     try
-        ok = await_waiting_for_lock(Renamer),
-        ZedPath = filename:join(ProjDir, "bt5829_widget_zed.bt"),
-        ok = file:write_file(ZedPath, <<"Value subclass: Bt5829WidgetZed\n  zed => 1">>),
-        {ok, _, _} = beamtalk_repl_loader:handle_load(
-            ZedPath, beamtalk_repl_state:new(undefined, 0)
-        )
+        Loader = spawn_tagged(bt5829_loaded, fun() ->
+            beamtalk_repl_loader:handle_load(ZedPath, beamtalk_repl_state:new(undefined, 0))
+        end),
+        ok = await_queued(Loader),
+        Renamer = spawn_tagged(bt5829_renamed, fun() ->
+            try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt5829WidgetZed') of
+                Renamed -> {returned, Renamed}
+            catch
+                error:Raised -> {raised, Raised}
+            end
+        end),
+        ok = await_queued(Renamer)
     after
         Holder ! release
     end,
+    {ok, _, _} = receive_tagged(bt5829_loaded),
     Outcome = receive_tagged(bt5829_renamed),
     [
         ?_assertMatch(
@@ -930,7 +860,7 @@ rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir
 %% when a class was loaded under the name it would restore. Before the fix it
 %% installed the class back over that one.
 rename_revert_refuses_a_class_loaded_under_the_old_name_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_executor/0, fun teardown_with_changelog_and_executor/1,
         fun rename_revert_refuses_a_class_loaded_under_the_old_name/1}.
 
 rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
@@ -955,12 +885,13 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
     ].
 
 %%====================================================================
-%% BT-5844: a Beamtalk `ClassBuilder` registration takes the class's edit
-%% lock if it is free, and is refused with the busy error if an edit holds
-%% it. A registration of a name a rename holds as its new name then cannot
-%% land between the rename's collision check and its install, nor overwrite
-%% the class the rename installs. Before the fix it took no lock: it registered
-%% at once, and the rename was refused as a collision.
+%% BT-5844: a Beamtalk `ClassBuilder` registration is an edit of the single
+%% writer that never waits long: queued behind a running rename it is refused
+%% with the busy error once its deadline passes. A registration of a name a
+%% rename holds as its new name then cannot land between the rename's collision
+%% check and its install, nor overwrite the class the rename installs. Before
+%% the fix it queued nowhere: it registered at once, and the rename was refused
+%% as a collision.
 %%====================================================================
 
 class_builder_registration_refused_while_a_rename_holds_the_name_test_() ->
@@ -968,35 +899,34 @@ class_builder_registration_refused_while_a_rename_holds_the_name_test_() ->
         fun() ->
             %% The refused `register` leaves its `ClassBuilder` actor running; it
             %% would show up in later modules' `bottlenecks` scans (BT-5864).
-            Fixture = setup_with_changelog_and_class_lock(),
+            Fixture = setup_with_changelog_and_executor(),
+            ok = application:set_env(beamtalk_workspace, registration_deadline_ms, 200),
             ok = beamtalk_test_class:snapshot_instances(?FUNCTION_NAME),
             Fixture
         end,
         fun(Fixture) ->
             stop_class('Bt3278WidgetAaa'),
+            application:unset_env(beamtalk_workspace, registration_deadline_ms),
             ok = beamtalk_test_class:stop_instances_since(?FUNCTION_NAME),
-            teardown_with_changelog_and_class_lock(Fixture)
+            teardown_with_changelog_and_executor(Fixture)
         end,
         fun class_builder_registration_refused_while_a_rename_holds_the_name/1}.
 
 class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
-    %% `Bt3278WidgetAaa` sorts before `Bt3278WidgetUser`, so the rename takes
-    %% the new name's lock and then waits for the held site's lock.
-    Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
-    Parent = self(),
+    %% A running edit holds the writer; the rename queues behind it, and the
+    %% registration queues behind the rename, past its deadline.
+    Holder = hold_edit(<<"Bt3278WidgetUser">>),
     ClassObj = widget_class_object(),
-    Renamer = spawn_link(fun() ->
-        Parent !
-            {bt5844_renamed,
-                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetAaa') of
-                    Renamed -> {returned, Renamed}
-                catch
-                    error:Raised -> {raised, Raised}
-                end}
+    Renamer = spawn_tagged(bt5844_renamed, fun() ->
+        try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetAaa') of
+            Renamed -> {returned, Renamed}
+        catch
+            error:Raised -> {raised, Raised}
+        end
     end),
     Built =
         try
-            ok = await_waiting_for_lock(Renamer),
+            ok = await_queued(Renamer),
             beamtalk_repl_eval:do_eval(
                 "Object classBuilder name: #Bt3278WidgetAaa; register",
                 beamtalk_repl_state:new(undefined, 0)
@@ -1006,7 +936,7 @@ class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
         end,
     Outcome = receive_tagged(bt5844_renamed),
     [
-        %% Refused at once, not registered: the eval is an error.
+        %% Refused at its deadline, not registered: the eval is an error.
         ?_assertNotMatch({ok, _, _, _, _}, Built),
         ?_assertNotEqual(
             nomatch, string:find(io_lib:format("~p", [Built]), "being changed by another edit")
@@ -1021,49 +951,13 @@ class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
         )
     ].
 
-%% A site's lock that the rename of an ordinary class cannot take in order
-%% (the rename runs inside another edit) is refused before anything changes,
-%% as the workspace's busy error.
-ordinary_class_rename_busy_refusal_moves_nothing_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
-        fun ordinary_class_rename_busy_refusal_moves_nothing/1}.
-
-ordinary_class_rename_busy_refusal_moves_nothing(_Fixture) ->
-    ClassObj = widget_class_object(),
-    Outcome = with_class_held(<<"Bt3278WidgetUser">>, fun() ->
-        try
-            beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, fun() ->
-                beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetRenamed')
-            end)
-        of
-            Renamed -> {returned, Renamed}
-        catch
-            error:Raised -> {raised, Raised}
-        end
-    end),
-    [
-        ?_assertMatch(
-            {raised, #{error := #beamtalk_error{kind = load_error, class = 'Workspace'}}},
-            Outcome
-        ),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed')),
-        ?_assertEqual(
-            widget_user_source(),
-            unicode:characters_to_binary(
-                beamtalk_workspace_meta:get_class_source(<<"Bt3278WidgetUser">>)
-            )
-        ),
-        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
-    ].
-
 %% An edit to the class whose selector is being renamed, landing while the
-%% rename waits for that class's lock, is seen by the rename: its sites are
-%% found under the lock, so the new selector goes where the old one now is.
-%% Before the fix the spans were found before the lock, and the splice landed
+%% rename waits for the writer, is seen by the rename: its sites are found
+%% inside the edit, so the new selector goes where the old one now is. Before
+%% the fix the spans were found before the rename's turn, and the splice landed
 %% at the old offsets in the edited source.
 rename_selector_discovers_sites_under_lock_test_() ->
-    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+    {setup, fun setup_with_changelog_and_executor/0, fun teardown_with_changelog_and_executor/1,
         fun rename_selector_discovers_sites_under_lock/1}.
 
 rename_selector_discovers_sites_under_lock(_Fixture) ->
@@ -1074,19 +968,16 @@ rename_selector_discovers_sites_under_lock(_Fixture) ->
         "  greet -> String => \"hi\""
     >>,
     ClassObj = widget_class_object(),
-    Holder = hold_class_lock(<<"Bt3278Widget">>),
-    Parent = self(),
-    Renamer = spawn_link(fun() ->
-        Parent !
-            {bt5824_selector_renamed,
-                try beamtalk_selector_refactor:classRenameSelector(ClassObj, greet, hello) of
-                    Renamed -> {returned, Renamed}
-                catch
-                    error:Raised -> {raised, Raised}
-                end}
-    end),
+    Holder = hold_edit(<<"Bt3278Widget">>),
     try
-        ok = await_waiting_for_lock(Renamer),
+        Renamer = spawn_tagged(bt5824_selector_renamed, fun() ->
+            try beamtalk_selector_refactor:classRenameSelector(ClassObj, greet, hello) of
+                Renamed -> {returned, Renamed}
+            catch
+                error:Raised -> {raised, Raised}
+            end
+        end),
+        ok = await_queued(Renamer),
         ok = run_in_holder(Holder, fun() ->
             beamtalk_repl_loader_support:store_class_source(
                 <<"Bt3278Widget">>, unicode:characters_to_list(Edited)
@@ -1110,15 +1001,14 @@ rename_selector_discovers_sites_under_lock(_Fixture) ->
         )
     ].
 
-%% Run `Revert` in another process while this one holds `ClassNameBin`'s
-%% lock; once `Revert` waits for it, store `Edited` as that class's source
-%% under the lock, then release it. Answers what `Revert` returned.
+%% Run `Revert` in another process while a running edit holds the writer; once
+%% `Revert` is queued behind it, store `Edited` as that class's source inside
+%% the running edit, then let it finish. Answers what `Revert` returned.
 revert_while_edited(ClassNameBin, Edited, Revert) ->
-    Holder = hold_class_lock(ClassNameBin),
-    Parent = self(),
-    Reverter = spawn_link(fun() -> Parent ! {reverted, Revert()} end),
+    Holder = hold_edit(ClassNameBin),
+    Reverter = spawn_tagged(reverted, Revert),
     try
-        ok = await_waiting_for_lock(Reverter),
+        ok = await_queued(Reverter),
         ok = run_in_holder(Holder, fun() ->
             beamtalk_repl_loader_support:store_class_source(
                 ClassNameBin, unicode:characters_to_list(Edited)
@@ -1129,18 +1019,19 @@ revert_while_edited(ClassNameBin, Edited, Revert) ->
     end,
     receive_tagged(reverted).
 
-%% A process holding `ClassNameBin`'s class lock until sent `release`;
-%% `run_in_holder/2` runs a function in it, under the lock.
-hold_class_lock(ClassNameBin) ->
+%% A running edit of the executor (touching `ClassNameBin`) until sent
+%% `release`. Answers the pid of the edit's job; `run_in_holder/2` runs a
+%% function in it, inside the edit.
+hold_edit(ClassNameBin) ->
     Parent = self(),
-    Holder = spawn_link(fun() ->
-        beamtalk_workspace_class_lock:with_class(ClassNameBin, fun() ->
+    _ = spawn_link(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [ClassNameBin]}, fun(_) ->
             Parent ! {holding, self()},
             holder_loop()
         end)
     end),
     receive
-        {holding, Holder} -> Holder
+        {holding, Job} -> Job
     after 10000 -> error(hold_timeout)
     end.
 
@@ -1161,26 +1052,16 @@ run_in_holder(Holder, Fun) ->
     after 10000 -> error(holder_timeout)
     end.
 
-%% Block until `Pid` is waiting to take a class lock.
-%% `Pid`'s edit waits for a class lock. Since BT-5923 the edit runs in an
-%% install job (started under the job supervisor, or unlinked without one), so
-%% the process blocked in `acquire_all` is that job, not `Pid`; the one edit
-%% each caller starts here is the only one waiting.
-await_waiting_for_lock(_Pid) ->
-    beamtalk_test_wait:until(fun() -> lists:any(fun waiting_for_lock/1, processes()) end).
+%% Run `Fun` in a linked process and send its result back as `{Tag, Result}`.
+spawn_tagged(Tag, Fun) ->
+    Parent = self(),
+    spawn_link(fun() -> Parent ! {Tag, Fun()} end).
 
-waiting_for_lock(Pid) ->
-    case erlang:process_info(Pid, current_stacktrace) of
-        {current_stacktrace, Stack} ->
-            lists:any(
-                fun({M, F, _, _}) ->
-                    M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
-                end,
-                Stack
-            );
-        undefined ->
-            false
-    end.
+%% Block until `Pid`'s edit is queued behind the running one.
+await_queued(Pid) ->
+    beamtalk_test_wait:until(fun() ->
+        lists:member(Pid, beamtalk_workspace_edit_executor:queued())
+    end).
 
 receive_tagged(Tag) ->
     receive
@@ -1192,16 +1073,6 @@ stop_class(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined -> ok;
         Pid -> beamtalk_test_proc:stop(Pid)
-    end.
-
-%% Run `Fun` while another process holds `ClassNameBin`'s class lock (a
-%% reference site's class, which sorts before the callers' `ZzzBt5777Caller`).
-with_class_held(ClassNameBin, Fun) ->
-    Holder = hold_class_lock(ClassNameBin),
-    try
-        Fun()
-    after
-        Holder ! release
     end.
 
 %%====================================================================

@@ -164,10 +164,9 @@ Returns:
     | {error, term(), beamtalk_repl_state:state()}.
 load_class_module(ClassInfo, Expression, State) ->
     %% BT-5724: snapshot, install and source write are one edit. BT-5953: it
-    %% runs on the edit executor (ADR 0157 A2); the body still takes the
-    %% classes' locks, the exclusion against entry points not yet migrated.
+    %% runs on the edit executor (ADR 0157 A2).
     run_load_edit(
-        beamtalk_repl_loader_support:class_lock_keys(maps:get(classes, ClassInfo)),
+        beamtalk_repl_loader_support:class_keys(maps:get(classes, ClassInfo)),
         fun() -> load_class_module_locked(ClassInfo, Expression, State) end,
         fun(Refusal) -> {error, Refusal, State} end
     ).
@@ -213,7 +212,6 @@ load_class_module_locked(ClassInfo, Expression, State) ->
         )
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ClassModName, State),
             %% Log a pending 'class-def' ChangeLog entry for each
             %% class in this eval that redefined an already-loaded class (the
             %% cockpit `:def` tab's "Compile" action against an *existing*
@@ -224,7 +222,7 @@ load_class_module_locked(ClassInfo, Expression, State) ->
                 _ -> beamtalk_repl_loader_methods:maybe_autoflush(durable)
             end,
             TrailingInfo = extract_trailing_info(ClassInfo),
-            {ok, ClassName, TrailingInfo, NewState1};
+            {ok, ClassName, TrailingInfo, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->
@@ -259,8 +257,8 @@ reload_method_definition(MethodInfo, Warnings, Expression, State) ->
             );
         false ->
             %% BT-5415: one edit of this class at a time, from the stored
-            %% source read to the load (see beamtalk_workspace_class_lock).
-            beamtalk_repl_loader_support:with_module_classes_locked(
+            %% source read to the load (see beamtalk_workspace_edit_executor).
+            beamtalk_repl_loader_support:edit_module_classes(
                 [ClassNameBin],
                 fun() ->
                     reload_class_method_definition(MethodInfo, Warnings, Expression, State)
@@ -348,12 +346,12 @@ reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) ->
     %% BT-5724: a file load installs the module and writes the stored source
-    %% under the classes' edit locks, so a concurrent method save either runs
+    %% as one edit of the single writer, so a concurrent method save either runs
     %% before it (and the file wins) or after it (and merges into the file's
     %% source); it never loads an older merged source over the file's.
     %% BT-5953: the edit runs on the edit executor (ADR 0157 A2).
     run_load_edit(
-        beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+        beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
             load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State)
         end,
@@ -361,14 +359,11 @@ load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) 
     ).
 
 %% One load as one edit of the single writer (ADR 0157 A2, BT-5953): queued
-%% behind earlier edits and run in an install job. `Fun` takes the classes'
-%% locks (`beamtalk_workspace_install_job:with_classes/2`), the exclusion against
-%% the entry points that have not moved to the executor yet. `OnRefused`
-%% answers a refusal where nothing ran.
+%% behind earlier edits and run in an install job. `OnRefused` answers a refusal
+%% where nothing ran.
 -spec run_load_edit([binary()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
 run_load_edit(Keys, Fun, OnRefused) ->
-    Run = fun(_Ctx) -> beamtalk_workspace_install_job:with_classes(Keys, Fun) end,
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, Run) of
+    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Fun() end) of
         {ok, Result} -> Result;
         {error, Refusal} -> OnRefused(Refusal)
     end.
@@ -407,11 +402,7 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
         end)
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
-            NewState2 = beamtalk_repl_loader_support:track_module_source(
-                ModuleName, SourcePath, NewState1
-            ),
-            {ok, ClassNames, NewState2};
+            {ok, ClassNames, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->
@@ -478,11 +469,7 @@ load_protocol_module(ProtocolInfo, Path, State) ->
         end)
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
-            NewState2 = beamtalk_repl_loader_support:track_module_source(
-                ModuleName, Path, NewState1
-            ),
-            {ok, ProtocolClassNames, NewState2};
+            {ok, ProtocolClassNames, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->

@@ -91,9 +91,9 @@ handle_term(<<"load-source">>, Params, _Msg, SessionPid) ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end
     end;
-handle_term(<<"unload">>, Params, _Msg, SessionPid) ->
+handle_term(<<"unload">>, Params, _Msg, _SessionPid) ->
     %% Restore unload op — fully removes class from system (actors, gen_server,
-    %% BEAM module, workspace_meta, session tracker).
+    %% BEAM module, workspace_meta).
     ClassNameBin = maps:get(<<"module">>, Params, <<>>),
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {error, badarg} ->
@@ -101,9 +101,8 @@ handle_term(<<"unload">>, Params, _Msg, SessionPid) ->
         {ok, ClassName} ->
             case beamtalk_runtime_api:remove_class_from_system(ClassName) of
                 {ok, ModuleName} ->
-                    %% Clean up workspace-level and session-level tracking.
+                    %% Clean up workspace-level tracking (ADR 0157: no session copy).
                     beamtalk_workspace_meta:unregister_module(ModuleName),
-                    beamtalk_repl_shell:remove_from_tracker(SessionPid, ModuleName),
                     {ok,
                         iolist_to_binary([
                             <<"Class '">>, ClassNameBin, <<"' removed from system">>

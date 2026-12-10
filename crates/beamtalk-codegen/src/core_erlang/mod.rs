@@ -197,7 +197,7 @@ pub(in crate::core_erlang) use generator::version::render_state_prefix;
 pub use generator::{CodeGenContext, CoreErlangGenerator};
 pub(in crate::core_erlang) use generator::{DirectCallClassInfo, DirectCallTable};
 pub(in crate::core_erlang) use nlr::NlrBoundary;
-pub use options::{CodegenOptions, GeneratedModule};
+pub use options::{CodegenOptions, GeneratedModule, actor_cell_mode_from_env};
 pub use threaded_expr::ReplProducerDoc;
 
 use beamtalk_cerl_doc::Document;
@@ -488,8 +488,13 @@ impl CoreErlangGenerator {
                     };
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
-                    // Return in Core Erlang is just the value
-                    self.lower_expression(value).map(carrier::Lowered::into_doc)
+                    // Return in Core Erlang is just the value: a construct that
+                    // threads under `^` is lowered as a producer by the body walker
+                    // (`classify_*_body_expr`'s early-return handling,
+                    // `generate_class_method_return`), so a carrier reaching this
+                    // arm is a codegen error, not a tuple value
+                    // (`return_threading_construct` pins it per frame).
+                    self.generate_expression(value)
                 }
             }
             Expression::FieldAccess {

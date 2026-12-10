@@ -184,10 +184,10 @@ handle_term(<<"remove-method">>, Params, _Msg, _SessionPid) ->
         ],
         fun([Class, Selector]) ->
             with_method_side(Op, Params, fun(Side) ->
-                refactor(Op, Params, Class, fun(ClassObject) ->
+                refactor(Op, Params, Class, fun(ClassObject, Author) ->
                     Receiver = side_receiver(ClassObject, Side),
                     _ = beamtalk_class_refactor:classRemoveSelector(
-                        Receiver, existing_selector(Receiver, Selector)
+                        Receiver, existing_selector(Receiver, Selector), Author
                     ),
                     #{
                         <<"class">> => Class,
@@ -204,8 +204,8 @@ handle_term(<<"remove-class">>, Params, _Msg, _SessionPid) ->
         Op,
         [{<<"class">>, beamtalk_repl_params:nonempty_binary(Params, <<"class">>)}],
         fun([Class]) ->
-            refactor(Op, Params, Class, fun(ClassObject) ->
-                Seq = beamtalk_behaviour_intrinsics:remove_class_recorded(ClassObject),
+            refactor(Op, Params, Class, fun(ClassObject, Author) ->
+                Seq = beamtalk_behaviour_intrinsics:remove_class_recorded(ClassObject, Author),
                 with_flushable(#{<<"class">> => Class}, Seq)
             end)
         end
@@ -219,7 +219,7 @@ handle_term(<<"rename-class">>, Params, _Msg, _SessionPid) ->
             {<<"new_name">>, beamtalk_repl_params:nonempty_binary(Params, <<"new_name">>)}
         ],
         fun([Class, NewName]) ->
-            refactor(Op, Params, Class, fun(ClassObject) ->
+            refactor(Op, Params, Class, fun(ClassObject, Author) ->
                 %% The new name is checked before it becomes an atom, so a
                 %% name that fails the check leaves none behind; the
                 %% primitive checks it again (that covers eval).
@@ -227,7 +227,7 @@ handle_term(<<"rename-class">>, Params, _Msg, _SessionPid) ->
                     class_atom(Class), NewName
                 ),
                 _ = beamtalk_class_refactor:classRenameTo(
-                    ClassObject, name_atom(Op, <<"new_name">>, NewName)
+                    ClassObject, name_atom(Op, <<"new_name">>, NewName), Author
                 ),
                 #{<<"class">> => NewName, <<"old_class">> => Class}
             end)
@@ -244,7 +244,7 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
         ],
         fun([Class, Selector, NewSelector]) ->
             with_method_side(Op, Params, fun(Side) ->
-                refactor(Op, Params, Class, fun(ClassObject) ->
+                refactor(Op, Params, Class, fun(ClassObject, Author) ->
                     Receiver = side_receiver(ClassObject, Side),
                     %% The existing selector first: an absent one creates no
                     %% atom for either name. Then the new selector is checked
@@ -257,7 +257,7 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
                     ),
                     NewAtom = name_atom(Op, <<"new_selector">>, NewSelector),
                     _ = beamtalk_selector_refactor:classRenameSelector(
-                        Receiver, OldAtom, NewAtom
+                        Receiver, OldAtom, NewAtom, Author
                     ),
                     #{
                         <<"class">> => Class,
@@ -340,17 +340,23 @@ name_atom(Op, Key, Value) ->
     end.
 
 %% Resolve `Class` (a loaded class, never a new atom), then run `Fun` on its
-%% class object as the request's author, collecting the ChangeLog warnings the
+%% class object and the request's author (passed to the primitive, never stamped
+%% on the process, ADR 0157), collecting the ChangeLog warnings the
 %% primitive queues. A raised `#beamtalk_error{}` is the reply; anything else
 %% raised is logged and answered as a structured error.
--spec refactor(binary(), map(), binary(), fun((beamtalk_class_object:class_object()) -> map())) ->
+-spec refactor(
+    binary(),
+    map(),
+    binary(),
+    fun((beamtalk_class_object:class_object(), beamtalk_refactor_support:author()) -> map())
+) ->
     beamtalk_repl_ops:op_result().
 refactor(Op, Params, Class, Fun) ->
     case author(Op, Params) of
         {ok, Author} ->
             case class_object(Class) of
                 {ok, ClassObject} ->
-                    with_author(Author, fun() -> run_refactor(Op, Class, ClassObject, Fun) end);
+                    run_refactor(Op, Class, ClassObject, Author, Fun);
                 {error, _} = Err ->
                     Err
             end;
@@ -358,14 +364,18 @@ refactor(Op, Params, Class, Fun) ->
             Err
     end.
 
--spec run_refactor(binary(), binary(), beamtalk_class_object:class_object(), fun(
-    (beamtalk_class_object:class_object()) -> map()
-)) ->
+-spec run_refactor(
+    binary(),
+    binary(),
+    beamtalk_class_object:class_object(),
+    beamtalk_refactor_support:author(),
+    fun((beamtalk_class_object:class_object(), beamtalk_refactor_support:author()) -> map())
+) ->
     beamtalk_repl_ops:op_result().
-run_refactor(Op, Class, ClassObject, Fun) ->
+run_refactor(Op, Class, ClassObject, Author, Fun) ->
     {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
         try
-            {ok, Fun(ClassObject)}
+            {ok, Fun(ClassObject, Author)}
         catch
             Kind:Reason:Stack ->
                 {error,
@@ -530,18 +540,15 @@ save_method(Class, Selector, Source, Side, Params) ->
             Err
     end.
 
-%% `save-class` records a `new-class` ChangeLog entry whose author is read from
-%% the process dictionary (`beamtalk_repl_loader_changelog_entries`), so stamp the
-%% request's author there for the duration of the call and put back what was
-%% there. A failed ChangeLog append for the new class is queued as a warning
-%% (BT-5084), not raised: collect it and return it, so the caller learns `flush`
-%% will not write the file.
--spec save_class(binary(), binary(), {binary(), human | agent}) -> beamtalk_repl_ops:op_result().
+%% `save-class` records a `new-class` ChangeLog entry for the request's author,
+%% which is passed to `new_class/3` (ADR 0157). A failed ChangeLog append for the
+%% new class is queued as a warning (BT-5084), not raised: collect it and return
+%% it, so the caller learns `flush` will not write the file.
+-spec save_class(binary(), binary(), beamtalk_refactor_support:author()) ->
+    beamtalk_repl_ops:op_result().
 save_class(Source, Path, Author) ->
-    Collected = with_author(Author, fun() ->
-        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_repl_loader_newclass:new_class(Source, Path)
-        end)
+    Collected = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        beamtalk_repl_loader_newclass:new_class(Source, Path, Author)
     end),
     case Collected of
         {{ok, _ClassObjects}, Warnings} ->
@@ -549,33 +556,6 @@ save_class(Source, Path, Author) ->
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.
-
-%% Run `Fun` with the request's author stamped in the process dictionary, where
-%% ChangeLog recording reads it (`current_author_context/0`), and put back what
-%% was there afterwards.
--spec with_author({binary(), human | agent}, fun(() -> Result)) -> Result when Result :: term().
-with_author({Author, AuthorKind}, Fun) ->
-    Prev = {erlang:get('$beamtalk_author'), erlang:get('$beamtalk_author_kind')},
-    erlang:put('$beamtalk_author', Author),
-    erlang:put('$beamtalk_author_kind', AuthorKind),
-    try
-        Fun()
-    after
-        restore_author(Prev)
-    end.
-
--spec restore_author({term(), term()}) -> ok.
-restore_author({Author, Kind}) ->
-    restore_key('$beamtalk_author', Author),
-    restore_key('$beamtalk_author_kind', Kind).
-
--spec restore_key(atom(), term()) -> ok.
-restore_key(Key, undefined) ->
-    _ = erlang:erase(Key),
-    ok;
-restore_key(Key, Value) ->
-    _ = erlang:put(Key, Value),
-    ok.
 
 %% The audit author: explicit `author` / `author_kind` params, else whatever
 %% the calling process is stamped with. Every op that records a ChangeLog entry

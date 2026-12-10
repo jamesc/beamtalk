@@ -100,6 +100,7 @@ pub mod build;
 pub(crate) mod build_cache;
 pub(crate) mod build_stamp;
 pub mod build_stdlib;
+pub(crate) mod cell_mode_stamp;
 pub mod check;
 pub mod clean;
 pub(crate) mod cookie_env;

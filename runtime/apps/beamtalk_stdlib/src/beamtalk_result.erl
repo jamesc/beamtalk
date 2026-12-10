@@ -248,7 +248,10 @@ Result tryDo: [1 / 0]                           // => Result error: <RuntimeErro
 """.
 -spec tryDo(function()) -> t() | no_return().
 tryDo(Block) when is_function(Block, 0) ->
-    try Block() of
+    %% ADR 0156 C1: `Result error:` carries on after the failure, so the block's
+    %% partial writes to the actor-state cell are discarded, as `on:do:` does
+    %% (`protect/1` restores the cell; `^` passes through).
+    try beamtalk_actor_state:protect(Block) of
         Value ->
             from_tagged_tuple({ok, Value})
     catch
