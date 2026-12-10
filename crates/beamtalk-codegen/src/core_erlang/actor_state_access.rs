@@ -230,10 +230,7 @@ fn any_in_block(
 }
 
 /// [`CoreErlangGenerator::cell_mode_opt_out`]'s verdict on one message send.
-fn send_opt_out(
-    name: &str,
-    arguments: &[beamtalk_core::ast::Expression],
-) -> Option<&'static str> {
+fn send_opt_out(name: &str, arguments: &[beamtalk_core::ast::Expression]) -> Option<&'static str> {
     use beamtalk_core::ast::Expression;
     let writes_local =
         |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Assignment { .. }));
