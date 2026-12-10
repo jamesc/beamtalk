@@ -46,6 +46,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
 | `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. The Windows `test-runtime` recipe sets it (BT-5865). |
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
+| `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
+| `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BEAMTALK_CHECK_NLR_COMMIT` | Passed through to the workspace node when set; switches on a check in `beamtalk_actor_state:commit/2` used by the project's own test tooling. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
