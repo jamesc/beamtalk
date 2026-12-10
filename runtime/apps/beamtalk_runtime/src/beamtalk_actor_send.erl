@@ -905,7 +905,7 @@ unwrap_dispatch_result(
         ErlType, ErrorValue, Stacktrace, #{selector => Selector, class => Class}
     );
 unwrap_dispatch_result({keep_cell, _}, {error, Reason, _EntryState}) ->
-    reply_value({error, Reason});
+    beamtalk_exception_handler:reraise(Reason);
 unwrap_dispatch_result({keep_cell, _}, {reply, _, _} = Reply) ->
     reply_value(beamtalk_actor_state:adapt(Reply));
 unwrap_dispatch_result({keep_cell, _}, {noreply, _} = Noreply) ->
