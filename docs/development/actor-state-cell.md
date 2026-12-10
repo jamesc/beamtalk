@@ -807,7 +807,8 @@ arm assigns a local. Self slot reflection (`fieldAt:`, `fieldAt:put:`,
 `hasField:`, `clearField:`) no longer opts out (BT-5979): in a cell-mode method
 (or a closure in one) it reads and writes the cell through
 `beamtalk_reflection:read_field/2` on the state view and
-`beamtalk_actor_state:put/3`, `has/2` and `clear/2`. Such a method still gets `keep_cell` on its aliased and
+`beamtalk_actor_state:put/3`, `has/2` (`has/3` with the capture in a closure,
+so `hasField:` never raises away from home) and `clear/2`. Such a method still gets `keep_cell` on its aliased and
 `perform:` self-sends, because the rule follows the module's attribute, not the
 method's lowering, so it can answer 9 where its own threaded body answers 0 for
 a direct callee. Each construct has to move to the cell lowering before the

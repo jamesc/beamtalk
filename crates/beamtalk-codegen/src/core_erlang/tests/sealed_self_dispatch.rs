@@ -151,6 +151,14 @@ fn cell_mode_self_sends_use_self_dispatch_cell() {
                 &format!("~{{'selector' => '{selector}', 'class' => "),
             ],
         );
+        assert_lacks(
+            label,
+            &code,
+            &[
+                "call 'maps':'get'('__class_mod__', ",
+                &format!("'safe_dispatch'('{selector}'"),
+            ],
+        );
         assert_compiles_through_erlc("test", &code);
     }
 }

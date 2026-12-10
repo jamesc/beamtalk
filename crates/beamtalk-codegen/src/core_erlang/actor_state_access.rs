@@ -536,13 +536,7 @@ impl CoreErlangGenerator {
         }
         let name_var = self.fresh_var("Name");
         let name_code = self.expression_doc(&arguments[0])?;
-        let mut head = docvec![
-            "let ",
-            leaf::var(name_var.clone()),
-            " = ",
-            name_code,
-            " in "
-        ];
+        let mut head = form::let_prefix(leaf::var(name_var.clone()), name_code);
         let name = || leaf::var(name_var.clone());
         let body = match selector {
             "fieldAt:" => form::call(
@@ -562,11 +556,10 @@ impl CoreErlangGenerator {
             "clearField:" => {
                 let ok_var = self.fresh_temp_var("ClrOk");
                 docvec![
-                    "let ",
-                    leaf::var(ok_var),
-                    " = ",
-                    actor_state_call(actor_state_helper::CLEAR, [leaf::var("Self"), name()]),
-                    " in ",
+                    form::let_prefix(
+                        leaf::var(ok_var),
+                        actor_state_call(actor_state_helper::CLEAR, [leaf::var("Self"), name()]),
+                    ),
                     leaf::var("Self")
                 ]
             }
@@ -576,21 +569,16 @@ impl CoreErlangGenerator {
                 let value_code = self.expression_doc(&arguments[1])?;
                 head = docvec![
                     head,
-                    "let ",
-                    leaf::var(val_var.clone()),
-                    " = ",
-                    value_code,
-                    " in "
+                    form::let_prefix(leaf::var(val_var.clone()), value_code)
                 ];
                 docvec![
-                    "let ",
-                    leaf::var(ok_var),
-                    " = ",
-                    actor_state_call(
-                        actor_state_helper::PUT,
-                        [leaf::var("Self"), name(), leaf::var(val_var.clone())]
+                    form::let_prefix(
+                        leaf::var(ok_var),
+                        actor_state_call(
+                            actor_state_helper::PUT,
+                            [leaf::var("Self"), name(), leaf::var(val_var.clone())],
+                        ),
                     ),
-                    " in ",
                     leaf::var(val_var)
                 ]
             }

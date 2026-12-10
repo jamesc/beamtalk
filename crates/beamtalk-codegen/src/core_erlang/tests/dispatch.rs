@@ -5106,9 +5106,19 @@ fn test_self_has_field_in_closure_uses_capture() {
         &code,
         &["call 'beamtalk_actor_state':'has'(Self, "],
     );
-    assert_lacks(
-        "closure hasField: is not the 2-arity home-only read",
-        &code,
-        &["call 'beamtalk_actor_state':'has'(Self, 'x')"],
+    // The call is `has(Self, Name, Capture)`: three arguments, so one comma
+    // after `Self, `. The name is a fresh variable, so the arity is what tells
+    // `has/3` from the home-only `has/2`.
+    let call = "call 'beamtalk_actor_state':'has'(Self, ";
+    let args = code
+        .split(call)
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .expect("a has call");
+    assert_eq!(
+        args.matches(',').count(),
+        1,
+        "closure hasField: must be has/3 (Self, Name, Capture), got args `Self, {args}`"
     );
+    super::assert_compiles_through_erlc("test", &code);
 }
