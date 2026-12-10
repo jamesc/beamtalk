@@ -809,12 +809,11 @@ cell-mode/threaded hierarchy mix this limited exists only across a stale
 build, which the build stamps (compiler version and dirty tag) rebuild.
 
 **Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980).**
-Cell mode is the default, but a method with one of two constructs keeps the
+Cell mode is the default, but a method with a `^` in a loop body keeps the
 threaded lowering, because the cell lowering does not yet answer it as the
-threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists each as
-`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, and a list
-operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
-`dropWhile:`, `partition:`, `sort:`, `sortBy:`). A nil conditional whose arm
+threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists it as
+`cell mode: ... keeps the threaded lowering`). A list operation whose block
+writes an outer local no longer opts out (BT-5980, below). A nil conditional whose arm
 assigns a local no longer opts out (BT-5980): the arm is a closure, and a
 producer right-hand side in a cell closure's local assignment now lowers
 through `threaded_expression`, which unpacks the locals the producer packs.
@@ -830,21 +829,24 @@ method's lowering, so it can answer 9 where its own threaded body answers 0 for
 a direct callee. Each construct has to move to the cell lowering before the
 bracket machinery (`SyncedCall` and its verifier rules) can be deleted.
 
-**What the list-op opt-out still needs (BT-5980).** Removing it fails two
-groups of tests. (1) `ActorThreadingConstructsTest` (5): a non-last
-`flatMap:`/`takeWhile:`/`dropWhile:`/`partition:`/`sort:` statement that writes
-an outer local is not a producer in core's table
-(`producer_body_arg_index`), so the cell method root lowers it as
-`ThreadedConstructNotAProducer` and drops the write, where the threaded lowering
-carried the local through the `State` map. They need a producer lowering at the
-cell method root, not a table change that would alter the validator's
-`discarded_update` for class and value-type methods. (2) `MutationMatrixTest`
-`testTakeWhileMutation`, `testDropWhileMutation`, `testPartitionMutation`: the
-block writes only a *field*, which the opt-out's `writes_local` also matches.
-In cell mode a field write is in place, so the op lowers to plain
-`lists:takewhile` and answers 3 evaluations and a `Dictionary`, where the
-threaded fold evaluates every element (4) and `partition:` answers a list pair.
-Those tests pin the fold's behaviour, so this needs an owner decision.
+**List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
+`dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of
+them whose block writes an outer local is a local-threading producer in a cell
+frame (a cell-mode method body, or a closure in one): its fold packs the locals
+it writes into the construct tuple and the statement rebinds them
+(`is_cell_list_op_statement`, which `construct_tuple_locals`,
+`producer_locals_at_site` and the site registration read). Core's producer
+table (`producer_body_arg_index`) is unchanged on purpose: the Phase 0 position
+check reads it, and it still rejects a write of these ops in an assignment, `^`
+or argument position, for every kind of method. The threaded actor lowering
+carried such a write through the `State` map; there is no such map in cell mode.
+A block that writes only a field is a plain closure on the cell, so these ops
+answer as they do in non-actor code (owner decision, 2026-12-10):
+`takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
+answers a `Dictionary`. A block that writes an outer local still runs the
+stateful fold, which evaluates every element and answers the list pair from
+`partition:`, as in non-actor code; making the fold match is a follow-up. The threaded fold evaluated every element and
+`partition:` answered a list pair; `MutationMatrixTest` pins the new behaviour.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
 `[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup

@@ -243,6 +243,7 @@ impl CoreErlangGenerator {
                     || (family.value_sites && self.is_family_only_fold_value_site(site))
             })
             .collect();
+        Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
         if family.unsequenced_operands {
             Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
         }

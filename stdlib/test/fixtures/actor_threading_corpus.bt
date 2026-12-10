@@ -127,6 +127,60 @@ Actor subclass: ActorThreadingCorpus
       ]
     n
 
+  // BT-5980: a list-op statement nested in a nil arm hands its write to the
+  // enclosing construct. (Nested in a loop body it is covered by a cell-mode
+  // codegen test: the threaded lowering fails its verifier on that shape, and
+  // the audit corpora compile every fixture threaded.)
+  partitionInNilArm: c =>
+    n := 0
+    c
+      ifNotNil: [:_x |
+        #(1, 2, 3)
+          partition: [:i |
+            n := n + 1
+            i > 1
+          ]
+      ]
+    n
+
+  sortInNilArm: c =>
+    n := 0
+    c
+      ifNotNil: [:_x |
+        #(3, 1, 2)
+          sort: [:a :b |
+            n := n + 1
+            a <= b
+          ]
+      ]
+    n > 0
+
+  // BT-5980: the op is the last statement of a nil arm whose value is used. The
+  // arm answers the op's value, not its construct tuple, and the write survives.
+  takeWhileArmValue: c =>
+    n := 0
+    r := c
+      ifNotNil: [:_x |
+        #(1, 2, 3, 4)
+          takeWhile: [:i |
+            n := n + 1
+            i < 4
+          ]
+      ]
+    n * 100 + r size
+
+  partitionArmValue: c =>
+    n := 0
+    r := c
+      ifNotNil: [:_x |
+        #(1, 2, 3)
+          partition: [:i |
+            n := n + 1
+            i > 1
+          ]
+      ]
+    n * 100 + r first size
+
   takeWhileNonLastReadWrite =>
     n := 0
     @expect discarded_update

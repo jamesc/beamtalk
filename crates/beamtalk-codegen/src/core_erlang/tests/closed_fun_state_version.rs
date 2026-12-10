@@ -62,6 +62,9 @@ fn sort_comparator_with_nested_loop_after_field_write() {
 /// state and all but the last comparison's writes were lost.
 #[test]
 fn sort_comparator_field_write_reads_its_own_stateacc() {
+    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
+    // list-op block is in place in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(
         "Actor subclass: SortCountProbe
   state: n = 0

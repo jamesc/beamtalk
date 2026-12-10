@@ -5219,3 +5219,41 @@ fn a_write_in_an_uninlined_exception_block_is_an_escape_in_every_context() {
     let errors = analysis_errors(&src, &[]);
     assert!(errors.is_empty(), "{src}: {errors:?}");
 }
+
+/// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
+/// `partition:` and `sort:` are not in the producer table, and cell mode lowers
+/// them as producers at statement position only (`is_cell_list_op_statement`).
+/// The position check must therefore keep rejecting a write of theirs in every
+/// other position, in a class, a value-type and an actor method, so no
+/// construct tuple reaches an operand.
+#[test]
+fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
+    ];
+    for op in ops {
+        for shape in [
+            format!("x := {op}"),
+            format!("^{op}"),
+            format!("self foo: ({op})"),
+            format!("({op}) size"),
+        ] {
+            for (kind, source) in [
+                ("class", in_class(&format!("t := 0\n{shape}\nt"))),
+                ("value", in_value(&format!("t := 0\n{shape}\nt"))),
+                ("actor", in_actor(&format!("t := 0\n{shape}\nt"))),
+            ] {
+                let errors = of_category(
+                    &adr0131_diagnostics(&source),
+                    DiagnosticCategory::UnthreadedLocalWrite,
+                )
+                .len();
+                assert_eq!(errors, 1, "{kind}: `{shape}` is rejected once");
+            }
+        }
+    }
+}

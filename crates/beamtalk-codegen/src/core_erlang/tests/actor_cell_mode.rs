@@ -176,3 +176,66 @@ fn a_nil_arm_unpacks_a_fold_producer_nested_in_an_assigned_operand() {
         "the arm unpacks the nested fold's local: {code}"
     );
 }
+
+/// BT-5980 (ADR 0156 Phase 2c): a `flatMap:`, `takeWhile:`, `dropWhile:`,
+/// `partition:` or `sort:` statement whose block writes an outer local lowers in
+/// cell mode (no opt-out) and rebinds that local from its construct tuple, so the
+/// write is not dropped.
+#[test]
+fn a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode() {
+    let blocks = [
+        ("flatMap:", "[:i | n := n + 1. #(i)]"),
+        ("takeWhile:", "[:i | n := n + 1. i < 9]"),
+        ("dropWhile:", "[:i | n := n + 1. i < 9]"),
+        ("partition:", "[:i | n := n + 1. i < 9]"),
+        ("sort:", "[:a :b | n := n + 1. a < b]"),
+    ];
+    for (selector, block) in blocks {
+        let src = format!(
+            "Actor subclass: Lo\n  state: k = 0\n  run =>\n    n := 0\n    #(3, 1, 2) {selector} {block}\n    n\n"
+        );
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(&module, CodegenOptions::new("lo")).expect("codegen");
+        assert!(
+            code.contains("{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}"),
+            "{selector}: lowers in cell mode: {code}"
+        );
+        assert!(
+            code.contains(
+                "call 'maps':'get'('__local__n', call 'erlang':'element'(2, _ThreadedResult"
+            ),
+            "{selector}: rebinds the written local: {code}"
+        );
+    }
+}
+
+/// BT-5980: a list-op statement nested in a loop body (`do:`) or a nil arm hands
+/// its write to the enclosing construct: the module is cell mode, compiles
+/// through `erlc`, and the list op rebinds `n` from its own construct tuple.
+/// (The threaded lowering fails its verifier on the loop-body shape, so no
+/// fixture the audit corpora compile threaded can hold it.)
+#[test]
+fn a_list_op_statement_nested_in_a_loop_body_or_a_nil_arm_rebinds_its_local() {
+    for body in [
+        "#(1, 2) do: [:x | #(1, 2, 3) takeWhile: [:i | n := n + 1. true]. x]",
+        "#(1, 2) do: [:x | #(1, 2, 3) takeWhile: [:i | n := n + 1. true]]",
+        "1 ifNotNil: [:_x | #(1, 2, 3) partition: [:i | n := n + 1. i > 1]. nil]",
+    ] {
+        let src = format!(
+            "Actor subclass: Nest\n  state: k = 0\n  run =>\n    n := 0\n    {body}\n    n\n"
+        );
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(&module, CodegenOptions::new("nest")).expect("codegen");
+        assert!(
+            code.contains("{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}"),
+            "`{body}` lowers in cell mode: {code}"
+        );
+        assert!(
+            code.contains("call 'maps':'get'('__local__n'"),
+            "`{body}` rebinds the written local: {code}"
+        );
+        crate::core_erlang::tests::assert_compiles_through_erlc("nest", &code);
+    }
+}
