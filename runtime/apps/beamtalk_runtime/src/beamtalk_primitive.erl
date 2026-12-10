@@ -57,6 +57,9 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 %% The per-process memo key of tagged_class_dispatch/1, also read by
 %% send_value_memoised/4 (BT-4984).
 -define(TAGGED_CLASS_MEMO_KEY(Class), {?MODULE, tagged_class_dispatch, Class}).
+%% BT-5988: `{Gen, Module}` once `Module` was seen to export `dispatch/3` under
+%% cache generation `Gen`; read by `send_value_memoised/4` with no probe.
+-define(VALUE_DISPATCH_MEMO_KEY(Class), {?MODULE, value_dispatch, Class}).
 
 %% The tagged-map classes `tagged_map_dispatch/1` routes to a fixed native
 %% module instead of their class's own module. Every such route lives here:
@@ -67,6 +70,10 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 
 %% BT-4984: the untyped-Value send short path is one call fewer inlined.
 -compile({inline, [send_value_memoised/4]}).
+%% BT-5988: a send to a primitive (Integer, String, ...) goes
+%% send/3 -> dispatch_via_module/3 -> module_for_value/2 -> binary_or_string_module/2
+%% -> module_for_value/1; the three small wrappers are inlined into it.
+-compile({inline, [dispatch_via_module/3, module_for_value/2, binary_or_string_module/2]}).
 
 %% Compiled stdlib modules are generated from Core Erlang, not .erl source.
 % elp:fixme W0048 intentional suppression for dynamic dispatch
@@ -775,7 +782,10 @@ call, without the intermediate calls (~18 -> 9 calls per send).
 It reads the same per-process memo, under the same generation, as
 `tagged_class_dispatch/1`, so a hot reload, redefinition, reparenting, removal
 (each bumps the generation) turns it into a miss exactly
-when it does there. Nothing here caches anything new.
+when it does there. The only thing it adds is the per-class
+`?VALUE_DISPATCH_MEMO_KEY` entry (BT-5988), which holds the answer of the
+`function_exported/3` probe for the generation it was taken under, so a hit
+does no probe (see `send_value_memo_miss/5`).
 
 `erlang:function_exported(Module, dispatch, 3)` is true only for a module with
 current code, so it also answers `resolved_module_loaded/2`, which the slow
@@ -787,11 +797,39 @@ guard has already sent `fieldAt:put:` and proxy-routed classes there too.
 -spec send_value_memoised(map(), atom(), atom(), list()) -> term().
 send_value_memoised(X, Class, Selector, Args) ->
     Gen = beamtalk_class_derived_cache:generation(),
+    case get(?VALUE_DISPATCH_MEMO_KEY(Class)) of
+        {Gen, Module} when Gen =/= undefined ->
+            Module:dispatch(Selector, Args, X);
+        _ ->
+            send_value_memo_miss(X, Class, Selector, Args, Gen)
+    end.
+
+-doc """
+The slow half of `send_value_memoised/4` (BT-5988): the one probe per class
+and generation.
+
+A `{value, Module}` class memo under the current generation is probed once with
+`erlang:function_exported(Module, dispatch, 3)`; when it holds, `{Gen, Module}`
+is memoised under `?VALUE_DISPATCH_MEMO_KEY` so the following sends skip the
+probe. `Gen` was read before the probe, so a write that lands meanwhile leaves
+the memo one generation behind (a miss), never a stale hit.
+
+What keeps the skipped probe safe: a hot reload loads new code under the same
+module name (the call lands on it), and every other change that could make
+`Module:dispatch/3` unavailable — redefinition, reparenting, class removal
+(which invalidates *after* deleting the module's code) — bumps the generation.
+Anything not that one case runs `send_map/3` unchanged.
+""".
+-spec send_value_memo_miss(map(), atom(), atom(), list(), integer() | undefined) -> term().
+send_value_memo_miss(X, Class, Selector, Args, Gen) ->
     case get(?TAGGED_CLASS_MEMO_KEY(Class)) of
         {Gen, {value, Module}} when Gen =/= undefined ->
             case erlang:function_exported(Module, dispatch, 3) of
-                true -> Module:dispatch(Selector, Args, X);
-                false -> send_map(X, Selector, Args)
+                true ->
+                    put(?VALUE_DISPATCH_MEMO_KEY(Class), {Gen, Module}),
+                    Module:dispatch(Selector, Args, X);
+                false ->
+                    send_map(X, Selector, Args)
             end;
         _ ->
             send_map(X, Selector, Args)

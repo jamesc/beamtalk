@@ -122,7 +122,11 @@ untyped_value_send_test_() ->
         {"BT-4984: does_not_understand and immutable_value errors are the same cold and warm",
             fun fast_errors_are_same_cold_and_warm/0},
         {"BT-4984: a warm untyped Value send makes at most 9 calls",
-            fun fast_warm_send_call_count/0}
+            fun fast_warm_send_call_count/0},
+        {"BT-5988: a warm untyped Value send probes function_exported/3 not at all",
+            fun fast_warm_send_makes_no_function_exported_probe/0},
+        {"BT-5988: unloading a warm class module and bumping the generation re-resolves",
+            fun fast_unload_then_invalidate_is_seen_by_next_send/0}
     ]}.
 
 package_value_send_makes_no_code_server_call() ->
@@ -712,6 +716,10 @@ fast_errors_are_same_cold_and_warm() ->
         ok = beamtalk_test_module:load(
             ?FMOD, "-module('" ++ atom_to_list(?FMOD) ++ "'). -export([]).\n"
         ),
+        %% BT-5988: a warm send no longer probes for dispatch/3. A real module
+        %% swap registers the class from `on_load`, which bumps the generation;
+        %% this bare load does not, so bump it as that registration would.
+        beamtalk_class_derived_cache:invalidate(),
         NoDispatch = fast_cold_outcome(Self, nope),
         ?assertEqual(
             {bt_error, does_not_understand, ?FCLASS, nope,
@@ -756,6 +764,53 @@ fast_warm_send_call_count() ->
         %% by locating the last entry into beamtalk_message_dispatch:send/3
         Warm = lists:last(split_at_each_send(Calls)),
         ?assert(length(Warm) =< 9, {warm_send_calls, Warm})
+    after
+        beamtalk_test_proc:stop(Pid)
+    end.
+
+fast_warm_send_makes_no_function_exported_probe() ->
+    %% `calls_during/2` runs the sends in a fresh process, whose memo starts
+    %% empty: the first send resolves the class (one probe in value_type_send/5),
+    %% the second memoises the dispatch module (one probe), the rest take none.
+    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
+    try
+        ok = fast_load(?FMOD, ?FCLASS, v1, [x, y], none),
+        {Result, Calls} = calls_during([{erlang, function_exported, 3}], fun() ->
+            [fast_send(Self, S) || S <- [x, y, x, y, x, x]]
+        end),
+        ?assertEqual([{v1, x}, {v1, y}, {v1, x}, {v1, y}, {v1, x}, {v1, x}], Result),
+        ?assertEqual(2, length(Calls), {probes, Calls}),
+        %% a hot reload is still seen (same module name, new code)
+        ok = fast_reload(?FMOD, ?FCLASS, v2, [x], none),
+        {Result2, Calls2} = calls_during([{erlang, function_exported, 3}], fun() ->
+            [fast_send(Self, x) || _ <- lists:seq(1, 5)]
+        end),
+        ?assertEqual(lists:duplicate(5, {v2, x}), Result2),
+        ?assertEqual(2, length(Calls2), {probes, Calls2})
+    after
+        beamtalk_test_proc:stop(Pid)
+    end.
+
+fast_unload_then_invalidate_is_seen_by_next_send() ->
+    %% Every deletion of a class module goes through
+    %% beamtalk_class_derived_cache:delete_module_code/1 (class removal, the
+    %% REPL `:unload`, project sync); the warm dispatch memo must not survive it.
+    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
+    try
+        ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
+        ?assertEqual({v1, x}, fast_send(Self, x)),
+        ?assertEqual({v1, x}, fast_send(Self, x)),
+        ?assertNotEqual(undefined, get({beamtalk_primitive, value_dispatch, ?FCLASS})),
+        _ = code:purge(?FMOD),
+        true = beamtalk_class_derived_cache:delete_module_code(?FMOD),
+        _ = code:purge(?FMOD),
+        ?assertMatch(
+            {bt_error, does_not_understand, ?FCLASS, x, _}, fast_outcome(Self, x)
+        ),
+        ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
+        ?assertEqual({v1, x}, fast_send(Self, x))
     after
         beamtalk_test_proc:stop(Pid)
     end.

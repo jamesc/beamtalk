@@ -140,6 +140,7 @@ so they share an owner and heir and are lost together.
 -export([
     new/0,
     invalidate/0,
+    delete_module_code/1,
     fetch/2,
     fetch/3,
     generation/0,
@@ -237,6 +238,25 @@ fetch_valid(Key, Compute, Valid) ->
                 error:badarg -> element(2, Compute())
             end
     end.
+
+-doc """
+`code:delete/1` for a module whose code a per-process memo may be calling
+(BT-5988): the value-dispatch memo in `beamtalk_primitive` skips the
+`function_exported/3` probe, so a deletion that does not bump the generation
+would leave a warm sender calling a deleted `dispatch/3` (a raw `undef`, or a
+silent autoload of a `.beam` on the code path).
+
+Bumps the generation before the delete (so a sender that re-resolves in the
+window sees a consistent answer) and after it (so a memo written in the
+window is dropped). Every deletion of a class module goes through here.
+Returns `code:delete/1`'s answer.
+""".
+-spec delete_module_code(module()) -> boolean().
+delete_module_code(Module) ->
+    ok = invalidate(),
+    Deleted = code:delete(Module),
+    ok = invalidate(),
+    Deleted.
 
 -doc """
 The current cache generation, or `undefined` before `new/0`.
