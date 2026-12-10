@@ -43,17 +43,17 @@ a node without the workspace supervisor) the edit runs through
 `beamtalk_workspace_install_job:run/1`, which runs it in the caller or in a job
 exactly as before the executor existed.
 
-**Transition (A2.1 to A2.3).** Method save and remove (BT-5952), file load,
-inline class definition and reload (BT-5953), then protocol install, the
-protocol reload fan-out, the protocol source edits and the recheck (BT-5954),
-are migrated. The class locks of
+**Transition (A2.1 to A2.4).** Method save and remove (BT-5952), file load,
+inline class definition and reload (BT-5953), protocol install, the protocol
+reload fan-out, the protocol source edits and the recheck (BT-5954), then class
+and selector rename, the rewrite ops (`rewrite_sites/2`, the revert of a
+rename) and `removeFromSystem` (BT-5955) are migrated. The class locks of
 `beamtalk_workspace_class_lock` stay, and the edit body still takes them:
-rename/rewrite, `removeFromSystem` and `ClassBuilder` have not
-moved yet (BT-5955, BT-5956) and rely on them for exclusion, against each
-other and against a migrated edit. A lock mode is deleted when its last caller
-goes; none has yet (BT-5953 left `with_classes`, `with_available` and
-`with_discovered` with callers in the unmigrated entry points, the install
-journal's recovery and the migrated bodies).
+`ClassBuilder` has not moved yet (BT-5956) and relies on them for exclusion,
+against the other entry points and against a migrated edit. A lock mode is
+deleted when its last caller goes; none has yet: `with_classes`,
+`with_available` and `with_discovered` still have callers in the migrated
+bodies and the install journal's recovery.
 
 **Warnings.** The ChangeLog warnings an edit queues stay on the caller's
 process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
