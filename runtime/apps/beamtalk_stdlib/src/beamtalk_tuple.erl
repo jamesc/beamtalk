@@ -54,6 +54,9 @@ at(Tuple, Idx) ->
 
 -doc "Convert tuple to string representation.".
 -spec as_string(tuple()) -> binary().
+as_string({beamtalk_future, _} = Future) ->
+    %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
+    beamtalk_primitive:print_string(Future);
 as_string(X) ->
     Elements = tuple_to_list(X),
     ElementStrs = [format_element(E) || E <- Elements],
