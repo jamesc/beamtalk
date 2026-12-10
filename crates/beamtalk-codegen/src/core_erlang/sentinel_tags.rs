@@ -21,8 +21,9 @@ pub const NLR: &str = "$bt_nlr";
 pub const CONTINUE: &str = "$bt_continue";
 /// State-map / process-dictionary key carrying an actor's init-ack target.
 pub const INIT_ACK: &str = "$bt_init_ack";
-/// Process-dictionary key holding the actor's current call stack.
-pub const CALL_STACK: &str = "$bt_call_stack";
+/// Process-dictionary key holding the per-call frame of the sync call an actor
+/// is dispatching: the caller's `From` and the sync call chain (call stack).
+pub const CALL_CTX: &str = "$bt_call_ctx";
 /// First element of the versioned distribution-wire request envelope
 /// (ADR 0126 §5.1).
 pub const WIRE: &str = "$beamtalk_wire";
@@ -79,8 +80,9 @@ pub fn erlang_header() -> String {
          %% Key carrying an actor's init-ack target during `init/1`.\n\
          -define(BT_INIT_ACK_KEY, '{INIT_ACK}').\n\
          \n\
-         %% Process-dictionary key holding the actor's current call stack.\n\
-         -define(BT_CALL_STACK_KEY, '{CALL_STACK}').\n\
+         %% Process-dictionary key holding the per-call frame of the sync call an\n\
+         %% actor is dispatching: the caller's `From` and the sync call chain.\n\
+         -define(BT_CALL_CTX_KEY, '{CALL_CTX}').\n\
          \n\
          %% First element of the versioned distribution-wire request envelope.\n\
          -define(BT_WIRE_TAG, '{WIRE}').\n\
@@ -126,7 +128,7 @@ mod tests {
             ("BT_NLR_TAG", NLR),
             ("BT_CONTINUE_TAG", CONTINUE),
             ("BT_INIT_ACK_KEY", INIT_ACK),
-            ("BT_CALL_STACK_KEY", CALL_STACK),
+            ("BT_CALL_CTX_KEY", CALL_CTX),
             ("BT_WIRE_TAG", WIRE),
             ("BT_CLASS_TAG_KEY", CLASS_TAG),
             ("BT_CLASS_OBJECT_TAG", CLASS_OBJECT),

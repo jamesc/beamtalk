@@ -11,7 +11,7 @@
 %%% but they do generate code that uses the record tuple representation directly.
 
 %% BT-4901: the reserved atoms generated Core Erlang and the runtime agree on
-%% (`?BT_NLR_TAG`, `?BT_CONTINUE_TAG`, `?BT_INIT_ACK_KEY`, `?BT_CALL_STACK_KEY`,
+%% (`?BT_NLR_TAG`, `?BT_CONTINUE_TAG`, `?BT_INIT_ACK_KEY`, `?BT_CALL_CTX_KEY`,
 %% `?BT_WIRE_TAG`), generated from `sentinel_tags.rs` by `beamtalk build-stdlib`.
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 

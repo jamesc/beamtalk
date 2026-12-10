@@ -998,7 +998,7 @@ Raises a structured deadlock_detected error with the cycle path.
 """.
 -spec check_call_stack(pid(), atom()) -> ok.
 check_call_stack(ActorPid, Selector) ->
-    case get(?BT_CALL_STACK_KEY) of
+    case beamtalk_actor_ctx:call_stack() of
         undefined ->
             ok;
         CallStack ->
@@ -1369,7 +1369,7 @@ call_timeout({timeout, _Invalid}) -> error.
 %% Whether this process's sync call chain holds a pid on `Node`.
 -spec call_stack_has_node(node()) -> boolean().
 call_stack_has_node(Node) ->
-    case get(?BT_CALL_STACK_KEY) of
+    case beamtalk_actor_ctx:call_stack() of
         undefined -> false;
         CallStack -> lists:any(fun(P) -> is_pid(P) andalso node(P) =:= Node end, CallStack)
     end.
@@ -1565,7 +1565,7 @@ because the sender is not blocked, so B calling A back is not a deadlock.
 -spec get_sync_propagated_ctx() -> map().
 get_sync_propagated_ctx() ->
     ExistingStack =
-        case get(?BT_CALL_STACK_KEY) of
+        case beamtalk_actor_ctx:call_stack() of
             undefined -> [];
             CS -> CS
         end,

@@ -19,12 +19,110 @@ calls it on the hot path. `clear_stale_otel_ctx/0` reads the OTel context via
 
 -include("beamtalk.hrl").
 -export([
+    call_from/0,
+    call_stack/0,
+    clear_call/0,
     clear_stale_otel_ctx/0,
     clear_trace_context/0,
+    defer_call/0,
+    install_call/2,
+    set_call_stack/1,
+    take_call_deferred/0,
     get_causal_ctx/0,
     get_trace_context/0,
     set_trace_context/1
 ]).
+
+%%====================================================================
+%% Per-call frame (BT-5983)
+%%====================================================================
+
+%% The sync call an actor is dispatching, in one process-dictionary entry
+%% (`?BT_CALL_CTX_KEY`): `{From, CallStack}`. `From` is the caller's reply token
+%% (`{deferred, From}` once `self deferReply` took it), `CallStack` the sync call
+%% chain (a list of pids) or `undefined`. One put when the call starts and one
+%% erase when it ends, instead of a put and an erase per field. Absent outside a
+%% sync call.
+
+-doc "The sync call chain of the call being dispatched, or `undefined`.".
+-spec call_stack() -> [pid()] | undefined.
+call_stack() ->
+    case erlang:get(?BT_CALL_CTX_KEY) of
+        {_From, CallStack} -> CallStack;
+        undefined -> undefined
+    end.
+
+-doc """
+The reply token of the call being dispatched (`{deferred, From}` once taken),
+or `undefined` when no sync call is in flight.
+""".
+-spec call_from() -> term().
+call_from() ->
+    case erlang:get(?BT_CALL_CTX_KEY) of
+        {From, _CallStack} -> From;
+        undefined -> undefined
+    end.
+
+-doc "Start a call frame: the one put of a sync call's context.".
+-spec install_call(term(), [pid()] | undefined) -> ok.
+install_call(From, CallStack) ->
+    erlang:put(?BT_CALL_CTX_KEY, {From, CallStack}),
+    ok.
+
+-doc """
+Set (or, with `undefined`, drop) the sync call chain without a `From`, for a
+callback that gets the chain from its message but is not dispatched through
+`install_call/2` (`beamtalk_actor:restore_propagated_ctx/1`). Keeps a `From`
+already in the frame.
+""".
+-spec set_call_stack([pid()] | undefined) -> ok.
+set_call_stack(CallStack) ->
+    case {erlang:get(?BT_CALL_CTX_KEY), CallStack} of
+        {undefined, undefined} -> ok;
+        {{undefined, _}, undefined} -> clear_call();
+        {{From, _}, _} -> install_call(From, CallStack);
+        {undefined, _} -> install_call(undefined, CallStack)
+    end.
+
+-doc """
+`self deferReply`: mark the call's `From` deferred. Answers the `From`, or
+`undefined` when no sync call is in flight (a second take answers the same token).
+""".
+-spec defer_call() -> term().
+defer_call() ->
+    case erlang:get(?BT_CALL_CTX_KEY) of
+        {{deferred, From}, _CallStack} ->
+            From;
+        {undefined, _CallStack} ->
+            undefined;
+        {From, CallStack} ->
+            install_call({deferred, From}, CallStack),
+            From;
+        undefined ->
+            undefined
+    end.
+
+-doc """
+End a call frame: the one erase of a sync call's context. `true` when the
+dispatched method deferred its reply.
+""".
+-spec take_call_deferred() -> boolean().
+take_call_deferred() ->
+    case erlang:erase(?BT_CALL_CTX_KEY) of
+        {{deferred, _From}, _CallStack} -> true;
+        _ -> false
+    end.
+
+-doc "Drop a frame a callback with no `take_call_deferred/0` left behind; no erase when there is none.".
+-spec clear_call() -> ok.
+clear_call() ->
+    case erlang:get(?BT_CALL_CTX_KEY) of
+        undefined ->
+            ok;
+        _ ->
+            _ = erlang:erase(?BT_CALL_CTX_KEY),
+            ok
+    end.
 
 -doc """
 Set application-level trace context key-value pairs.

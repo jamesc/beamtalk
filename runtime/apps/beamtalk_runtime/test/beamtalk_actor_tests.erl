@@ -2110,25 +2110,25 @@ restore_propagated_ctx_restores_call_stack_test() ->
         call_stack => [FakePid]
     },
     beamtalk_actor:restore_propagated_ctx(PropCtx),
-    ?assertEqual([FakePid], get('$bt_call_stack')),
-    erase('$bt_call_stack').
+    ?assertEqual([FakePid], beamtalk_actor_ctx:call_stack()),
+    ok = beamtalk_actor_ctx:clear_call().
 
 restore_propagated_ctx_erases_call_stack_when_absent_test() ->
-    put('$bt_call_stack', [list_to_pid("<0.111.0>")]),
+    ok = beamtalk_actor_ctx:set_call_stack([list_to_pid("<0.111.0>")]),
     PropCtx = #{otel => undefined, trace_ctx => #{}},
     beamtalk_actor:restore_propagated_ctx(PropCtx),
-    ?assertEqual(undefined, get('$bt_call_stack')).
+    ?assertEqual(undefined, beamtalk_actor_ctx:call_stack()).
 
 restore_propagated_ctx_non_map_is_noop_test() ->
     %% Non-map argument is silently ignored: returns ok and leaves the
     %% process's existing trace context untouched.
     Marker = [{'Marker', bt4900}],
-    put('$bt_call_stack', Marker),
+    ok = beamtalk_actor_ctx:set_call_stack(Marker),
     try
         ?assertEqual(ok, beamtalk_actor:restore_propagated_ctx(not_a_map)),
-        ?assertEqual(Marker, get('$bt_call_stack'))
+        ?assertEqual(Marker, beamtalk_actor_ctx:call_stack())
     after
-        erase('$bt_call_stack')
+        ok = beamtalk_actor_ctx:clear_call()
     end.
 
 %%% ============================================================================
@@ -3215,15 +3215,15 @@ code_change_with_hot_reload_extra_test() ->
 sync_send_with_existing_call_stack_runs_cleanly_test() ->
     FakePid1 = list_to_pid("<0.900.0>"),
     FakePid2 = list_to_pid("<0.901.0>"),
-    put('$bt_call_stack', [FakePid1, FakePid2]),
+    ok = beamtalk_actor_ctx:set_call_stack([FakePid1, FakePid2]),
     try
         {ok, Counter} = test_counter:start_link(0),
         %% sync_send invokes get_sync_propagated_ctx, which reads the
-        %% existing '$bt_call_stack' entry. The send should still succeed.
+        %% existing call-frame entry. The send should still succeed.
         ?assertEqual(0, beamtalk_actor:sync_send(Counter, getValue, [])),
         gen_server:stop(Counter)
     after
-        erase('$bt_call_stack')
+        ok = beamtalk_actor_ctx:clear_call()
     end.
 
 %%% restore_propagated_ctx: invalid call_stack value is ignored
@@ -3231,14 +3231,14 @@ sync_send_with_existing_call_stack_runs_cleanly_test() ->
 restore_propagated_ctx_invalid_call_stack_cleared_test() ->
     %% When the call_stack value is not a list, it should be erased rather
     %% than stored (covers the `_ -> erase(...)` branch at line 1249).
-    put('$bt_call_stack', [list_to_pid("<0.777.0>")]),
+    ok = beamtalk_actor_ctx:set_call_stack([list_to_pid("<0.777.0>")]),
     PropCtx = #{
         otel => undefined,
         trace_ctx => #{},
         call_stack => not_a_list
     },
     beamtalk_actor:restore_propagated_ctx(PropCtx),
-    ?assertEqual(undefined, get('$bt_call_stack')).
+    ?assertEqual(undefined, beamtalk_actor_ctx:call_stack()).
 
 %%% terminate: logs with unknown class when state lacks the class key
 
@@ -4470,8 +4470,7 @@ bt3968_mailbox_continuation_check_test() ->
 %%% ====================================================================
 
 bt4090_clean() ->
-    _ = erase('$bt_call_from'),
-    ok.
+    ok = beamtalk_actor_ctx:clear_call().
 
 bt4090_take_deferred_call_without_call_raises_invalid_defer_test() ->
     bt4090_clean(),

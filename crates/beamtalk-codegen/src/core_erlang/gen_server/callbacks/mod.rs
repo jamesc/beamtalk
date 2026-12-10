@@ -208,7 +208,7 @@ fn clean_state_let(
 
 /// The Core Erlang variable names of one pdict install / uninstall bracket
 /// around a `safe_dispatch` (BT-4888): the `State` the install replaced, the
-/// uninstall's result, and the call-stack erase's result. The re-entrant
+/// uninstall's result, and the call-frame drop's result. The re-entrant
 /// self-send brackets use one fixed set; each `handle_continue` chain entry
 /// needs its own, because its brackets nest in one function body.
 struct PdictVars {

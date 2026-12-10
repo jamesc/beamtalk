@@ -167,18 +167,26 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// Wraps `body` in the uninstall of the stashed state and the erase of the
-    /// call stack. `body` follows the dispatch result binding (for example
+    /// Wraps `body` in the uninstall of the stashed state and the drop of a
+    /// per-call frame (`'$bt_call_ctx'`) a cast or `handleInfo:` left behind.
+    /// `body` follows the dispatch result binding (for example
     /// `let _DispatchResult = ... in`).
     pub(super) fn pdict_restore(vars: &PdictVars, body: Document<'static>) -> Document<'static> {
         bind(
+            leaf::var(vars.clear.clone()),
+            form::call("beamtalk_actor_ctx", "clear_call", []),
+            Self::pdict_restore_state(vars, body),
+        )
+    }
+
+    /// [`Self::pdict_restore`] without the frame drop, for `handle_call`: its
+    /// `uninstall_call_from/0` has already erased the frame, so the drop would
+    /// only look up a key that is gone.
+    fn pdict_restore_state(vars: &PdictVars, body: Document<'static>) -> Document<'static> {
+        bind(
             leaf::var(vars.restore.clone()),
             actor_state_call(actor_state_helper::UNINSTALL, [leaf::var(vars.old.clone())]),
-            bind(
-                leaf::var(vars.clear.clone()),
-                form::call("erlang", "erase", [leaf::atom(sentinel_tags::CALL_STACK)]),
-                body,
-            ),
+            body,
         )
     }
 
@@ -446,10 +454,10 @@ impl CoreErlangGenerator {
                                 leaf::var("PropCtx"),
                             ])],
                             bind(
-                                leaf::var("_CtxOk"),
+                                leaf::var("CallStack"),
                                 form::call(
                                     "beamtalk_actor",
-                                    "restore_propagated_ctx",
+                                    "restore_call_ctx",
                                     [leaf::var("PropCtx")],
                                 ),
                                 dispatch_case.clone(),
@@ -458,7 +466,7 @@ impl CoreErlangGenerator {
                         // Backward compat: 2-tuple without context
                         arm(
                             [form::tuple([leaf::var("Selector"), leaf::var("Args")])],
-                            dispatch_case,
+                            bind(leaf::var("CallStack"), leaf::atom("undefined"), dispatch_case),
                         ),
                     ],
                 )),
@@ -565,10 +573,15 @@ impl CoreErlangGenerator {
         Self::pdict_stash(
             &vars,
             "State",
-            // BT-4090: expose the caller's `From` to `self deferReply`
+            // BT-4090: expose the caller's `From` to `self deferReply`, with the
+            // sync call chain, in one per-call frame (one put, one erase)
             bind(
                 leaf::var("_CallFromInstalled"),
-                form::call("beamtalk_actor", "install_call_from", [leaf::var("From")]),
+                form::call(
+                    "beamtalk_actor",
+                    "install_call_from",
+                    [leaf::var("From"), leaf::var("CallStack")],
+                ),
                 // Use safe_dispatch for error isolation
                 bind(
                     leaf::var("_DispatchResult"),
@@ -577,15 +590,15 @@ impl CoreErlangGenerator {
                         "safe_dispatch",
                         [leaf::var("Selector"), leaf::var("Args"), leaf::var("State")],
                     ),
-                    // Restore pdict
-                    Self::pdict_restore(
-                        &vars,
-                        // BT-4090: remove the `From` cell; `true` when the method deferred
-                        // its reply. Only the success arm acts on it — error arms reply
-                        // the error, so a raise after deferring never hangs the caller.
-                        bind(
-                            leaf::var("_CallDeferred"),
-                            form::call("beamtalk_actor", "uninstall_call_from", []),
+                    // BT-4090: remove the call frame; `true` when the method deferred
+                    // its reply. Only the success arm acts on it — error arms reply
+                    // the error, so a raise after deferring never hangs the caller.
+                    bind(
+                        leaf::var("_CallDeferred"),
+                        form::call("beamtalk_actor", "uninstall_call_from", []),
+                        // Restore pdict
+                        Self::pdict_restore_state(
+                            &vars,
                             case_block(
                                 leaf::var("_DispatchResult"),
                                 [Self::call_success_arm(state_keys), Self::call_error_arm()],

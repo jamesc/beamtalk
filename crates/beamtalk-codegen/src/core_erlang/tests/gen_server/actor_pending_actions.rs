@@ -259,7 +259,7 @@ fn test_self_perform_with_timeout_lowers_to_send4() {
     );
 }
 
-const INSTALL_CALL_FROM: &str = "call 'beamtalk_actor':'install_call_from'(From)";
+const INSTALL_CALL_FROM: &str = "call 'beamtalk_actor':'install_call_from'(From, CallStack)";
 const UNINSTALL_CALL_FROM: &str = "call 'beamtalk_actor':'uninstall_call_from'()";
 const ENCODE_TAGGED: &str =
     "call 'beamtalk_actor':'encode_reply_for_tagged'(From, Selector, Result)";

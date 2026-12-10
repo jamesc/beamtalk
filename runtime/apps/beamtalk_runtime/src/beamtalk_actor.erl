@@ -192,13 +192,13 @@ decode/encode helpers and the pending-action helpers.
 %% key, not two, in the common case where a method requested neither.
 -define(PENDING_MARKER_KEY, '$bt_pending').
 
-%% BT-4090: process-dictionary key holding the `From` of the sync call being
-%% dispatched (installed around dispatch by handle_call, see
-%% install_call_from/1). `self deferReply` (takeDeferredCall/1) rewrites it to
-%% `{deferred, From}`; uninstall_call_from/0 reports that to the success arm,
-%% which then answers `{noreply, State}` instead of replying. One put/erase
-%% per sync call, nothing otherwise.
--define(CALL_FROM_KEY, '$bt_call_from').
+%% BT-4090 / BT-5983: the `From` of the sync call being dispatched lives in the
+%% per-call frame (`?BT_CALL_CTX_KEY`, see beamtalk_actor_ctx) that
+%% install_call_from/2 puts around dispatch in handle_call, together with the
+%% sync call chain. `self deferReply` (takeDeferredCall/1) rewrites it to
+%% `{deferred, From}`; uninstall_call_from/0 erases the frame and reports that
+%% to the success arm, which then answers `{noreply, State}` instead of
+%% replying. One put/erase per sync call, nothing otherwise.
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
 %% start-args key carrying the starter's `{StarterPid, AckRef, Author}`
@@ -271,7 +271,7 @@ decode/encode helpers and the pending-action helpers.
 -export([sync_send_known/4, sync_send_known/5, cast_send_known/4, async_send_known/5]).
 
 %% Propagated context (ADR 0069 Phase 2b)
--export([restore_propagated_ctx/1]).
+-export([restore_propagated_ctx/1, restore_call_ctx/1]).
 
 %% The one gen_server callback generated actors delegate to.
 -export([handle_info/2]).
@@ -305,6 +305,7 @@ decode/encode helpers and the pending-action helpers.
 %% drops the continuations a failed dispatch requested.
 -export([
     install_call_from/1,
+    install_call_from/2,
     uninstall_call_from/0,
     clear_pending_actions/0,
     apply_pending_actions/1,
@@ -858,9 +859,7 @@ both the stashed actor state and the call stack.
 -spec restore_dispatch_pdict(term()) -> ok.
 restore_dispatch_pdict(OldState) ->
     ok = beamtalk_actor_state:uninstall(OldState),
-    _ = erase(?CALL_FROM_KEY),
-    erase(?BT_CALL_STACK_KEY),
-    ok.
+    beamtalk_actor_ctx:clear_call().
 
 -doc """
 BT-5842: drop the session author a previous message carried in. Generated
@@ -1001,29 +1000,40 @@ some unwrapped path earlier.
 """.
 -spec clear_pending_actions() -> ok.
 clear_pending_actions() ->
-    case erase(?PENDING_MARKER_KEY) of
+    %% BT-5983: in the common case nothing is pending and no frame is left, so
+    %% nothing is erased (an erase of an unset key costs as much as a read).
+    case get(?PENDING_MARKER_KEY) of
         undefined ->
             ok;
         true ->
+            _ = erase(?PENDING_MARKER_KEY),
             _ = erase(?PENDING_STOP_KEY),
             _ = erase(?PENDING_CONTINUE_KEY),
             ok
     end,
-    _ = erase(?CALL_FROM_KEY),
-    ok.
+    beamtalk_actor_ctx:clear_call().
 
 -doc """
 BT-4090: record the `From` of the sync call about to be dispatched, so
-`self deferReply` (takeDeferredCall/1) can take it. Paired with
-uninstall_call_from/0 around dispatch in every `handle_call` path.
+`self deferReply` (takeDeferredCall/1) can take it, with the sync call chain
+restore_call_ctx/1 answered (`undefined` for none): the call's one frame, one
+put. Paired with uninstall_call_from/0 around dispatch in every `handle_call`
+path.
+""".
+-spec install_call_from(term(), [pid()] | undefined) -> ok.
+install_call_from(From, CallStack) ->
+    beamtalk_actor_ctx:install_call(From, CallStack).
+
+-doc """
+install_call_from/2 keeping the sync call chain already in the frame (a native
+host that restored it with restore_propagated_ctx/1).
 """.
 -spec install_call_from(term()) -> ok.
 install_call_from(From) ->
-    put(?CALL_FROM_KEY, From),
-    ok.
+    beamtalk_actor_ctx:install_call(From, beamtalk_actor_ctx:call_stack()).
 
 -doc """
-BT-4090: remove the call-`From` cell after dispatch. Returns `true` when the
+BT-4090: erase the call frame after dispatch. Returns `true` when the
 dispatched method deferred its reply (`self deferReply`), in which case the
 `handle_call` success arm must answer `{noreply, State}` without encoding
 the (ignored) return value. Error arms ignore the result, so a method that
@@ -1031,10 +1041,7 @@ raises after deferring replies the error to its caller instead of hanging it.
 """.
 -spec uninstall_call_from() -> boolean().
 uninstall_call_from() ->
-    case erase(?CALL_FROM_KEY) of
-        {deferred, _From} -> true;
-        _ -> false
-    end.
+    beamtalk_actor_ctx:take_call_deferred().
 
 -doc """
 BT-3967 / BT-3968: apply the deferred pending actions to a gen_server
@@ -1063,11 +1070,13 @@ callback's return value. Both requests are consumed.
 when
     Result :: term().
 apply_pending_actions(Result) ->
-    case erase(?PENDING_MARKER_KEY) of
+    case get(?PENDING_MARKER_KEY) of
         undefined ->
-            %% Nothing requested (BT-4113: one read in the common case).
+            %% Nothing requested (BT-4113: one read in the common case, and
+            %% BT-5983: no erase of a key that is not set).
             Result;
         true ->
+            _ = erase(?PENDING_MARKER_KEY),
             Stop = erase(?PENDING_STOP_KEY),
             Continuations = erase(?PENDING_CONTINUE_KEY),
             case {Stop, Continuations} of
@@ -1599,6 +1608,18 @@ message with no context costs no logger calls.
 """.
 -spec restore_propagated_ctx(map()) -> ok.
 restore_propagated_ctx(PropCtx) when is_map(PropCtx) ->
+    beamtalk_actor_ctx:set_call_stack(restore_call_ctx(PropCtx));
+restore_propagated_ctx(_) ->
+    ok.
+
+-doc """
+restore_propagated_ctx/1 for a callback that puts the sync call chain in its
+call frame itself (generated `handle_call/3`, via install_call_from/2): restores
+everything but the chain and answers it (`undefined` when the message carries
+none, or an invalid one), so the frame costs one put, not one per field.
+""".
+-spec restore_call_ctx(map()) -> [pid()] | undefined.
+restore_call_ctx(PropCtx) when is_map(PropCtx) ->
     %% Restore OTel context if present; otherwise drop a context left by a
     %% previous message (the sender omits an empty one, BT-4113).
     case maps:get(otel, PropCtx, undefined) of
@@ -1650,21 +1671,16 @@ restore_propagated_ctx(PropCtx) when is_map(PropCtx) ->
     end,
     %% BT-5842: the session author the sender acted for; absent clears it.
     ok = beamtalk_refactor_support:set_propagated_author(maps:get(author, PropCtx, undefined)),
-    %% Layer 2: Restore call stack for transitive cycle detection.
-    %% The incoming call_stack lists all actors already in the sync call chain.
-    %% sync_send checks this before gen_server:call to detect A->B->C->A cycles.
+    %% Layer 2: the call stack for transitive cycle detection. The incoming
+    %% call_stack lists all actors already in the sync call chain; sync_send
+    %% checks it before gen_server:call to detect A->B->C->A cycles. An invalid
+    %% value from an untrusted/forward-compatible payload counts as none.
     case maps:get(call_stack, PropCtx, undefined) of
-        undefined ->
-            erase(?BT_CALL_STACK_KEY);
-        CallStack when is_list(CallStack) ->
-            put(?BT_CALL_STACK_KEY, CallStack);
-        _ ->
-            %% Ignore invalid values from untrusted/forward-compatible payloads
-            erase(?BT_CALL_STACK_KEY)
-    end,
-    ok;
-restore_propagated_ctx(_) ->
-    ok.
+        CallStack when is_list(CallStack) -> CallStack;
+        _ -> undefined
+    end;
+restore_call_ctx(_) ->
+    undefined.
 
 -doc "Clear the application-level trace context only when this process has one.".
 -spec clear_trace_context_if_set() -> ok.
@@ -2143,13 +2159,10 @@ or continuation step, or outside any dispatch) — nothing would consume it.
 """.
 -spec takeDeferredCall(term()) -> reply_to().
 takeDeferredCall(_Self) ->
-    case get(?CALL_FROM_KEY) of
+    case beamtalk_actor_ctx:defer_call() of
         undefined ->
             beamtalk_exception_handler:reraise(invalid_defer_error(no_call));
-        {deferred, From} ->
-            reply_to_handle(From);
         From ->
-            put(?CALL_FROM_KEY, {deferred, From}),
             reply_to_handle(From)
     end.
 

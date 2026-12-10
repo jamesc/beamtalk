@@ -349,7 +349,8 @@ call_chain_cycle_is_still_detected(PeerNode) ->
     %% As if this process were serving a sync call that `Pid` made: sending
     %% back to `Pid` by name would deadlock, and the Layer 2 call-stack check
     %% must still see it although the send names no pid.
-    Old = put(?BT_CALL_STACK_KEY, [Pid]),
+    Old = beamtalk_actor_ctx:call_stack(),
+    ok = beamtalk_actor_ctx:set_call_stack([Pid]),
     try
         ?assertBtError(deadlock_detected, beamtalk_actor:sync_send(Ref, getValue, []))
     after
@@ -357,5 +358,4 @@ call_chain_cycle_is_still_detected(PeerNode) ->
         stop_remote(PeerNode, Pid)
     end.
 
-restore_call_stack(undefined) -> erase(?BT_CALL_STACK_KEY);
-restore_call_stack(Old) -> put(?BT_CALL_STACK_KEY, Old).
+restore_call_stack(Old) -> ok = beamtalk_actor_ctx:set_call_stack(Old).

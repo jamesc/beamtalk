@@ -569,7 +569,7 @@ passed as arguments. Here a method body still passes `State` as a value; the
 cell carries it only across calls into code that cannot take it as an
 argument, and the `gen_server` contract of state in, state out holds exactly.
 OTP keeps process-scoped context in the dictionary (`'$ancestors'`,
-`'$initial_call'`, logger metadata), and so does Beamtalk (`'$bt_call_stack'`).
+`'$initial_call'`, logger metadata), and so does Beamtalk (`'$bt_call_ctx'`).
 
 ## 7. Cost and gates
 
