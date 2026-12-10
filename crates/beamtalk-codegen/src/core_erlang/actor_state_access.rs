@@ -267,12 +267,6 @@ fn send_opt_out(
     ) && writes_local(arguments)
     {
         Some("a list operation whose block writes an outer local")
-    } else if matches!(
-        name,
-        "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:"
-    ) && writes_local(arguments)
-    {
-        Some("a nil conditional whose arm assigns a local")
     } else {
         None
     }
