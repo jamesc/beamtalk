@@ -214,7 +214,6 @@ const HAND_WRITTEN: &[&str] = &[
     "_ContSeeded",
     "_Continue",
     "_ContinueResult",
-    "_CtxOk",
     "_D4Other",
     "_DispatchResult",
     "_Err",

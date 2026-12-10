@@ -18,8 +18,9 @@
 %% Key carrying an actor's init-ack target during `init/1`.
 -define(BT_INIT_ACK_KEY, '$bt_init_ack').
 
-%% Process-dictionary key holding the actor's current call stack.
--define(BT_CALL_STACK_KEY, '$bt_call_stack').
+%% Process-dictionary key holding the per-call frame of the sync call an
+%% actor is dispatching: the caller's `From` and the sync call chain.
+-define(BT_CALL_CTX_KEY, '$bt_call_ctx').
 
 %% First element of the versioned distribution-wire request envelope.
 -define(BT_WIRE_TAG, '$beamtalk_wire').
