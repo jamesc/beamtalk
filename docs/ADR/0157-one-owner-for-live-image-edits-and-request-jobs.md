@@ -506,8 +506,19 @@ The self-edit case hangs today, with the job (not the caller) holding the class 
 - What is the critical section's p99 with live actors (A2 gate)? Answered in "A2 gate results" (BT-5929): 124 to 184 ms.
 - Group leader and IO capture for an install job (caller-context table).
 - Does `clear_bindings` / `load_file` during an eval get overwritten when the worker returns? (Read from `handle_call(clear_bindings, …)` and `handle_info({eval_result, …})`; not reproduced. If it reproduces, it is a separate bug and A1, A2 and B do not fix `clear_bindings`.)
-- What `describe`/`auth` field carries the W1 opt-in?
+- What `describe`/`auth` field carries the W1 opt-in? Answered in "B1 implementation note" below (proposed, pending owner confirmation).
 - The issue cites "ADR 0152 and follow-ups". ADR 0152 (Remove Cross-File Extension Methods) bears on which `Class >> sel` forms the REPL accepts, not on the install sequence, so this ADR does not change it. The ADRs that bear on edits and sessions are 0081 (session object, amended by BT-5733 and BT-5768), 0129 (class-side facades), 0153 and 0142 (blocks into class methods), 0082 (ChangeLog), 0105 (signature capture and recheck).
+
+### B1 implementation note (BT-5933, 2026-12-09)
+
+**Proposed, pending owner confirmation. The opt-in field is wire-visible.**
+
+- **Opt-in carrier: a boolean `request_jobs` in the `auth` message** (default absent/false). The server echoes `"request_jobs": true` in `auth_ok` when it was accepted, and `describe` advertises `capabilities: {"request_jobs": true}` (W8) so a client can see support first.
+- **Why `auth`, not `describe`.** Ordering is a property of the connection, and the server must know it before the first request is routed. `describe` is an ordinary op served like any other: it could arrive after other requests, and a state change on a stateless discovery op would be the wrong shape. `auth` already carries the connection-scoped switches (`access`, `resume`, `join`, `client`), an unknown key is ignored by a node that predates it (the client then sees no echo and no capability and serves one request at a time), and it needs no new op or state machine. `describe` stays read-only discovery.
+- **Scope of B1.** Registry keyed by `(session, id)` in the node-local `pg` scope (`beamtalk_repl_jobs`); every op except `eval`, `run-entry`, `stdin`, `subscribe-logs`, `unsubscribe-logs`, `shutdown`, `interrupt`, `cancel-tests` and `close` (it names its connection by `self()`) runs as a job for an opted-in connection; `interrupt {target}` kills any registered job from any connection (W3); a reused in-flight id is refused (W10); `interrupt` and `cancel-tests` are answered at once for an opted-in connection (W9); a job dies with its connection.
+- **W6 field name.** The post-commit notice landed in A1 as the top-level `edit_landed: true` (owner decision 1(b)), not `details.edit_in_flight`. A job interrupted while its install has committed uses the same field.
+- **W2 needs nothing new today.** Only `eval` and `run-entry` stream, and they keep the one-pending-eval rule and tag their `out` frames with the request id. W5 (replacing `eval_busy`) is not changed.
+- **Not in B1:** `cancel-tests` as an alias of `interrupt` and retiring `beamtalk_repl_test_stops`, rendering an eval result in the job, and the client opt-in (CLI, REPL, MCP, VS Code, LiveView; B2, BT-5935 for MCP `id` correlation). Only the Rust `AuthHandshake::with_request_jobs` exists.
 
 ## Decisions reserved to the owner
 

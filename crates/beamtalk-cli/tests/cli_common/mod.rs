@@ -90,7 +90,8 @@ pub fn beamtalk_std() -> std::process::Command {
 
 /// The environment every `beamtalk` subprocess test runs with (`RUST_LOG`
 /// is removed as well: some tests assert on stderr content).
-fn test_env() -> Vec<(&'static str, std::ffi::OsString)> {
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn test_env() -> Vec<(&'static str, std::ffi::OsString)> {
     vec![
         // Pin the compiler port binary so the runtime can find it (tests run against
         // fixture projects in temp dirs that have no Cargo.toml or target/ directory).
