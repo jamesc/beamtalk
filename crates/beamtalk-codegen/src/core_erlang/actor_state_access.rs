@@ -236,8 +236,6 @@ fn send_opt_out(
     arguments: &[beamtalk_core::ast::Expression],
 ) -> Option<&'static str> {
     use beamtalk_core::ast::Expression;
-    let writes_local =
-        |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Assignment { .. }));
     let returns_in_block =
         |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Return { .. }));
     if matches!(
@@ -261,12 +259,6 @@ fn send_opt_out(
             "a `^` in a loop body (a non-boolean conditional there raises \
              stateful_block_dispatch threaded, and runs in cell mode)",
         )
-    } else if matches!(
-        name,
-        "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
-    ) && writes_local(arguments)
-    {
-        Some("a list operation whose block writes an outer local")
     } else {
         None
     }
