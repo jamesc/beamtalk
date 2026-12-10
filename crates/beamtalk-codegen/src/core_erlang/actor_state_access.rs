@@ -251,7 +251,7 @@ impl CoreErlangGenerator {
                 let name = selector.name();
                 let writes_local = |args: &[Expression]| {
                     args.iter().any(|a| {
-                        let Expression::Block(block) = a.unwrap_parens() else {
+                        let Expression::Block(block) = a else {
                             return false;
                         };
                         let mut found = false;
@@ -265,7 +265,7 @@ impl CoreErlangGenerator {
                 };
                 let returns_in_block = |args: &[Expression]| {
                     args.iter().any(|a| {
-                        let Expression::Block(block) = a.unwrap_parens() else {
+                        let Expression::Block(block) = a else {
                             return false;
                         };
                         let mut found = false;
