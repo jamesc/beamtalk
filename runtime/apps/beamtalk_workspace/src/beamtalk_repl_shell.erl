@@ -768,7 +768,7 @@ handle_call({unload_module, Module}, _From, {SessionId, State, Worker}) ->
         {file, _} ->
             case code:soft_purge(Module) of
                 true ->
-                    _ = code:delete(Module),
+                    _ = beamtalk_class_derived_cache:delete_module_code(Module),
                     {reply, ok, {SessionId, State, Worker}};
                 false ->
                     Err0 = beamtalk_error:new(module_in_use, 'Module'),

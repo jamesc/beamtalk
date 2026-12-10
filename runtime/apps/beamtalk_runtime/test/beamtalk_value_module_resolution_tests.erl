@@ -793,27 +793,26 @@ fast_warm_send_makes_no_function_exported_probe() ->
     end.
 
 fast_unload_then_invalidate_is_seen_by_next_send() ->
-    %% Class removal deletes the module's code and then bumps the generation
-    %% (beamtalk_behaviour_intrinsics); the warm dispatch memo must not survive.
+    %% Every deletion of a class module goes through
+    %% beamtalk_class_derived_cache:delete_module_code/1 (class removal, the
+    %% REPL `:unload`, project sync); the warm dispatch memo must not survive it.
     Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
         ?assertEqual({v1, x}, fast_send(Self, x)),
         ?assertEqual({v1, x}, fast_send(Self, x)),
-        beamtalk_test_module:unload(?FMOD),
-        beamtalk_class_derived_cache:invalidate(),
-        ?assertMatch({error, _}, fast_outcome_class(Self, x)),
+        ?assertNotEqual(undefined, get({beamtalk_primitive, value_dispatch, ?FCLASS})),
+        _ = code:purge(?FMOD),
+        true = beamtalk_class_derived_cache:delete_module_code(?FMOD),
+        _ = code:purge(?FMOD),
+        ?assertMatch(
+            {bt_error, does_not_understand, ?FCLASS, x, _}, fast_outcome(Self, x)
+        ),
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
         beamtalk_test_proc:stop(Pid)
-    end.
-
-fast_outcome_class(Self, Selector) ->
-    case fast_outcome(Self, Selector) of
-        {ok, _} = Ok -> Ok;
-        Other -> {error, Other}
     end.
 
 %% Split a call list into one list per top-level beamtalk_message_dispatch:send/3.
