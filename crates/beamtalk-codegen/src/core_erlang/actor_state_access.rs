@@ -231,37 +231,13 @@ fn any_in_block(
 
 /// [`CoreErlangGenerator::cell_mode_opt_out`]'s verdict on one message send.
 fn send_opt_out(
-    receiver: &beamtalk_core::ast::Expression,
     name: &str,
     arguments: &[beamtalk_core::ast::Expression],
 ) -> Option<&'static str> {
     use beamtalk_core::ast::Expression;
     let writes_local =
         |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Assignment { .. }));
-    let returns_in_block =
-        |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Return { .. }));
     if matches!(
-        name,
-        "whileTrue:"
-            | "whileFalse:"
-            | "whileTrue"
-            | "whileFalse"
-            | "timesRepeat:"
-            | "to:do:"
-            | "to:by:do:"
-            | "do:"
-            | "reverseDo:"
-            | "doWithIndex:"
-            | "keysAndValuesDo:"
-            | "inject:into:"
-            | "repeat"
-    ) && (returns_in_block(arguments) || returns_in_block(std::slice::from_ref(receiver)))
-    {
-        Some(
-            "a `^` in a loop body (a non-boolean conditional there raises \
-             stateful_block_dispatch threaded, and runs in cell mode)",
-        )
-    } else if matches!(
         name,
         "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
     ) && writes_local(arguments)
@@ -348,8 +324,8 @@ impl CoreErlangGenerator {
                     }
                     _ => return,
                 };
-                for (receiver, name, arguments) in sends {
-                    reason = reason.or(send_opt_out(receiver, &name, arguments));
+                for (_, name, arguments) in sends {
+                    reason = reason.or(send_opt_out(&name, arguments));
                 }
             });
         }

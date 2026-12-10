@@ -255,6 +255,7 @@ fn inner_stateless_loop_in_stateful_body_brackets_itself() {
 
 #[test]
 fn early_return_in_bracketed_loop_carries_live_cell() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A `^` out of a bracketed loop carries the live cell like the loop's
     // own exit pack (exit seed, the throw's state, and the pre-throw store
     // that keeps them), so the slow-path writes made before it survive

@@ -808,13 +808,16 @@ method's. Every module a current compiler writes carries it, so the
 cell-mode/threaded hierarchy mix this limited exists only across a stale
 build, which the build stamps (compiler version and dirty tag) rebuild.
 
-**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980).**
-Cell mode is the default, but a method with one of two constructs keeps the
+**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980, BT-5981).**
+Cell mode is the default, but a method with one construct keeps the
 threaded lowering, because the cell lowering does not yet answer it as the
-threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists each as
-`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, and a list
+threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists it as
+`cell mode: ... keeps the threaded lowering`): a list
 operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
-`dropWhile:`, `partition:`, `sort:`, `sortBy:`). A nil conditional whose arm
+`dropWhile:`, `partition:`, `sort:`, `sortBy:`). A `^` in a loop body no longer
+opts out (BT-5981, owner decision 2026-12-10: a non-boolean conditional receiver
+inside such a loop raises `does_not_understand`, as anywhere else, where the
+threaded lowering raised `stateful_block_dispatch`). A nil conditional whose arm
 assigns a local no longer opts out (BT-5980): the arm is a closure, and a
 producer right-hand side in a cell closure's local assignment now lowers
 through `threaded_expression`, which unpacks the locals the producer packs.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Actor methods: a `^` in a loop body lowers in cell mode; a non-boolean conditional receiver there now raises `does_not_understand` (BT-5981, ADR 0156 Phase 2d).** An actor method with a `^` in a `whileTrue:`, `timesRepeat:`, `to:do:`, `do:` or similar loop no longer keeps the threaded lowering. The one visible change is the owner's recorded decision of 2026-12-10: in such a loop, `x ifTrue: [^self.n]` with a receiver that is not a Boolean used to raise `stateful_block_dispatch` and now raises `does_not_understand`, as it does anywhere else in cell mode. `NonBooleanConditionalReceiverTest` is updated to match. A method with a list operation (`flatMap:`, `takeWhile:`, `dropWhile:`, `partition:`, `sort:`, `sortBy:`) whose block assigns a local still compiles in the threaded lowering for now.
+
 - **Fix: a loop-body local assigned from a conditional whose arm writes a local of its own now holds the conditional's value (BT-5974).** In a class method, `1 to: 2 do: [:k | r := c ifTrue: [m := 0. m := m + 1. m] ifFalse: [0]]` left `r` as the arm's `{Value, StateAcc}` tuple (`{1, #{}}`) instead of `1`.
 
 - **Actor methods: `self fieldAt:`, `fieldAt:put:`, `hasField:` and `clearField:` lower in cell mode (BT-5979, ADR 0156 Phase 2b).** In a cell-mode method, or a closure inside one, each reads or writes the actor-state cell directly, so a method that uses them no longer keeps the threaded lowering. Away from home, `hasField:` in a closure answers from the closure's capture and never raises, while the writes raise `actor_state_unreachable`, as `self.x :=` does.
