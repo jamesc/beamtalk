@@ -605,15 +605,11 @@ impl CoreErlangGenerator {
         // writes there when it raises. Away from home the runtime helper sends
         // the message as usual.
         let call_doc = if self.actor_cell_mode && self.in_cell_mode_method() && receiver.is_self() {
-            self.annotate_current_send_call(form::call(
-                "beamtalk_actor_send",
-                "self_dispatch_cell",
-                [
-                    actual_receiver,
-                    leaf::atom(selector_atom.as_str()),
-                    send_arg_list_doc(seq.rest()),
-                ],
-            ))
+            self.cell_self_send_doc(
+                actual_receiver,
+                selector_atom.as_str(),
+                send_arg_list_doc(seq.rest()),
+            )
         } else {
             self.runtime_send_call(actual_receiver, &selector_atom, seq.rest())
         };

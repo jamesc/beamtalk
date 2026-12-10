@@ -804,6 +804,7 @@ mod tests {
 
     #[test]
     fn test_times_repeat_with_field_mutation_threads_actor_state() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // timesRepeat: with field mutation generates state-threading loop with StateAcc
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    3 timesRepeat: [self.n := self.n + 1]\n";
         let code = codegen(src);
@@ -823,6 +824,7 @@ mod tests {
 
     #[test]
     fn test_to_do_with_field_mutation_generates_counted_loop_with_state() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // to:do: with field mutation generates a counted loop with state threading
         let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run =>\n    1 to: 5 do: [:i | self.sum := self.sum + i]\n";
         let code = codegen(src);
@@ -1006,6 +1008,7 @@ mod tests {
 
     #[test]
     fn test_to_do_field_plus_local_mutation_uses_full_extract() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // When both field AND local vars are mutated, full-extract mode
         // extracts mutated fields to direct params (no State param in loop).
         // BT-4121: the body holds no guarded operator; one would route the
@@ -1050,6 +1053,7 @@ mod tests {
 
     #[test]
     fn test_times_repeat_field_plus_local_mutation_uses_full_extract() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
         // timesRepeat: with both field + local mutations uses full-extract mode.
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    3 timesRepeat: [sum := 1. self.n := sum]\n    self.n := sum\n";
@@ -1082,6 +1086,7 @@ mod tests {
 
     #[test]
     fn test_to_by_do_field_plus_local_mutation_uses_full_extract() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // to:by:do: with both field + local mutations uses full-extract mode.
         // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    1 to: 10 by: 2 do: [:i | sum := i. self.n := sum]\n    self.n := sum\n";
@@ -1179,6 +1184,7 @@ mod tests {
 
     #[test]
     fn test_to_do_readonly_field_pre_extracted_as_direct_param() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // When the loop body reads a field that it never writes, that field is
         // pre-extracted before the letrec and passed as a direct fun parameter.
         // Body reads self.step (readonly) and writes self.n + local sum (hybrid mode).

@@ -251,6 +251,7 @@ fn check_seeds(src: &str, out: &str) -> usize {
 
 #[test]
 fn a_producer_match_seeds_its_arms_from_the_state_after_the_scrutinee() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut seeded = 0;
     for src in actor_programs() {
         let out = codegen(&src);
@@ -291,6 +292,7 @@ fn newest_state_before_is_scoped_to_the_enclosing_function_and_open_clauses() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_verifier_reports_a_seed_read_before_the_scrutinee() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let programs = actor_programs();
     for src in &programs {
         assert_eq!(verifier_report(src, None), None, "control:\n{src}");

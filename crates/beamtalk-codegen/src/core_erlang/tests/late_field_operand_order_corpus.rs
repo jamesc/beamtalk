@@ -136,6 +136,7 @@ fn late_operand_grid_compiles_clean() {
 
 #[test]
 fn late_operand_grid_fails_under_the_pre_fix_rule() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let racing: Vec<_> = cells().into_iter().filter(|c| c.2).collect();
     assert!(!racing.is_empty());
     let missed: Vec<&str> = racing

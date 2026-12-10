@@ -39,11 +39,6 @@ use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Block;
 use beamtalk_core::source_analysis::Span;
 
-/// The environment variable of the temporary compile-wide cell-mode flag
-/// (ADR 0156 Phase 1, BT-5948): `1` lowers actor instance method bodies in
-/// cell mode. Off by default; Phase 2 (BT-5949) removes it.
-pub(in crate::core_erlang) const ACTOR_CELL_MODE_ENV: &str = "BEAMTALK_ACTOR_CELL_MODE";
-
 /// The process-dictionary key of the actor-state cell. The one copy outside
 /// `beamtalk_actor_state.erl`'s `?CELL`, pinned to it by
 /// `cell_key_matches_the_runtime_define` below.

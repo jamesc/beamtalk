@@ -24,6 +24,7 @@ fn hint_binary(text: &str) -> String {
 /// result must be real erlc-valid Core Erlang.
 #[test]
 fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: proc :: Subprocess\n",
@@ -72,6 +73,7 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
 /// — the guard is opt-in per slot, not a blanket change to field access.
 #[test]
 fn eager_instance_field_read_stays_bare_maps_get_alongside_late_sibling() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: proc :: Subprocess\n",
@@ -128,7 +130,9 @@ fn cross_file_inherited_late_field_read_is_guarded() {
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
     let result = generate_module(
         &module,
-        CodegenOptions::new("bt@codex_client").with_class_hierarchy(vec![ancestor]),
+        CodegenOptions::new("bt@codex_client")
+            .with_actor_cell_mode(false)
+            .with_class_hierarchy(vec![ancestor]),
     );
     let code = result.unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
 
@@ -160,6 +164,7 @@ fn cross_file_inherited_late_field_read_is_guarded() {
 /// test below and tracked as a follow-up, not part of ADR 0124 B3).
 #[test]
 fn late_field_read_inside_hybrid_while_loop_is_not_pre_extracted_and_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4121: neither the condition (`=:=` is a structural BIF; an ordering
     // comparison on the local `i` would be guarded, ADR 0116 § Addendum)
     // nor the body (`self.n + 1` is bare on the `:: Integer` field) holds a

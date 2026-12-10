@@ -20,6 +20,7 @@ const ACTOR_WITH_SUPER: &str = "Actor subclass: SuperProbe
 
 #[test]
 fn super_send_state_threading_guard_fires_without_producer() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `Fault::SuperSendNotAProducer` makes `is_super_send_producer()` return
     // false, so the fallback path calls `generate_super_send` with
     // `in_super_send_producer = false`, which trips the `if !from_producer`
@@ -34,6 +35,7 @@ fn super_send_state_threading_guard_fires_without_producer() {
 
 #[test]
 fn super_send_state_threading_guard_silent_with_producer() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Normal path: compiled through `super_send_producer`. No panic expected.
     assert!(
         verifier_report(ACTOR_WITH_SUPER, None).is_none(),

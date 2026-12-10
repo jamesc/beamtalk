@@ -60,6 +60,7 @@ fn test_list_inject_into_non_literal_value_type_generates_wrapper() {
 
 #[test]
 fn test_list_do_with_field_mutation_threads_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // do: with field mutation generates a state-threading foldl (not foreach)
     let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run: items =>\n    items do: [:item | self.sum := self.sum + item]\n";
     let code = codegen(src);
@@ -78,6 +79,7 @@ fn test_list_do_with_field_mutation_threads_state() {
 
 #[test]
 fn test_bt1290_local_var_captured_by_nested_timer_block() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // local var `y` assigned in do: block must be capturable by a nested block.
     // Before the fix, `let Y = ... in <Timer_case_expr> in StateAcc` was generated,
     // which is invalid Core Erlang (orphaned `in StateAcc` after a closed expression).
@@ -114,6 +116,7 @@ fn test_bt1290_local_var_captured_by_nested_timer_block() {
 
 #[test]
 fn test_bt1291_destructure_then_on_do_last_expr() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // #[...] list destructuring (has_plain_lets=true) followed by
     // `on:Exception do:` as the last expression produces the same
     // `<bindings> in <on_do_expr> in StateAcc` pattern as the case above.
@@ -137,6 +140,7 @@ fn test_bt1291_destructure_then_on_do_last_expr() {
 
 #[test]
 fn test_bt1290_field_mutation_then_general_last_expr() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // same fix also applies when has_mutations=true (field write before general last expr).
     // Before the fix: `let StateAcc1 = maps:put(...) in <external_call> in StateAcc1` — invalid.
     // After the fix: `let StateAcc1 = maps:put(...) in let _ = <external_call> in StateAcc1`.
@@ -207,6 +211,7 @@ fn test_list_collect_multi_stmt_first_is_pure_generates_let_underscore() {
 
 #[test]
 fn test_do_with_local_mutation_uses_tuple_acc() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // do: with only local mutation should use tuple accumulator:
     // - element(N, ...) inside the lambda (not maps:get per iteration)
     // - exactly 1 maps:get outside the loop (outer method body extraction)
@@ -236,6 +241,7 @@ fn test_do_with_local_mutation_uses_tuple_acc() {
 
 #[test]
 fn test_do_with_field_mutation_uses_stateacc() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // do: with field mutation must still use maps:put (no tuple acc — state effects present).
     let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run: items =>\n    items do: [:item | self.sum := self.sum + item]\n";
     let code = codegen(src);
@@ -334,6 +340,7 @@ fn test_inject_nested_scope_no_maybe_await() {
 
 #[test]
 fn test_collect_with_mutation_has_list_like_result() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // collect: with mutations reconstructs the result to match the
     // receiver via beamtalk_collection:from_list_like/2 (String → binary, Array → Array,
     // list → list), mirroring the pure collect: path.
@@ -348,6 +355,7 @@ fn test_collect_with_mutation_has_list_like_result() {
 
 #[test]
 fn test_select_with_mutation_has_list_like_result() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // select: with mutations reconstructs the result to match the
     // receiver via beamtalk_collection:from_list_like/2.
     let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items select: [:x | self.n := self.n + 1. x > 0]\n";
@@ -427,6 +435,7 @@ fn test_detect_if_none_pure_dispatches_to_runtime() {
 /// accumulator that decides when the block is skipped (BT-3805).
 #[test]
 fn test_search_op_with_field_mutation_threads_state_table() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // (label, sent expression, must contain, must not contain)
     let cases: [(&str, &str, &[&str], &[&str]); 4] = [
         (
@@ -603,6 +612,7 @@ fn test_search_op_nested_in_direct_params_loop_table() {
 #[test]
 #[allow(clippy::too_many_lines, clippy::type_complexity)] // a data table: one entry per former test
 fn test_transform_op_with_local_mutation_uses_tuple_acc_table() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // (label, mutated local, sent expression, whether the method answers the local afterwards,
     //  must contain, must not contain)
     let cases: [(&str, &str, &str, bool, &[&str], &[&str]); 10] = [
@@ -883,6 +893,7 @@ fn test_transform_op_pure_generates_direct_call_table() {
 /// per-invocation process-dictionary key for `sort:`.
 #[test]
 fn test_transform_op_with_field_mutation_compiles_table() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // (label, sent expression, must contain)
     let cases: [(&str, &str, &[&str]); 5] = [
         (
@@ -923,6 +934,7 @@ fn test_transform_op_with_field_mutation_compiles_table() {
 
 #[test]
 fn test_count_with_field_mutation_uses_foldl() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // count: with a field mutation cannot short-circuit via filter/length; it must
     // process every element for state threading, using lists:foldl with a count accumulator.
     let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items count: [:item | self.n := self.n + 1. item > 0]\n";
@@ -1388,6 +1400,7 @@ fn test_non_literal_callable_in_expression_position_is_a_plain_value() {
 
 #[test]
 fn test_list_reject_with_field_mutation_uses_foldl() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // reject: with a field mutation cannot use the pure negating-filter path; it must
     // thread state via lists:foldl. The negate=true flag produces `call 'erlang':'not'`
     // around the predicate result in the filter condition (BodyKind::FoldlFilter{negate:true}).
@@ -1431,6 +1444,7 @@ fn test_list_reject_with_field_mutation_uses_foldl() {
 
 #[test]
 fn test_each_with_index_field_mutation_desugars_in_actor() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A 2-arg block that assigns a field must desugar to lists:foldl and be
     // re-projected to the nil-with-state tuple (the actor state-thread contract).
     let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: items =>\n    items eachWithIndex: [:item :i | self.total := self.total + (item * i)]\n";
@@ -1566,6 +1580,7 @@ fn test_each_with_index_value_type_reprojects_as_a_producer() {
 
 #[test]
 fn test_do_separated_by_element_block_mutation_desugars_in_actor() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // When the element block mutates a field the call desugars to a
     // lists:foldl with the "is-first" flag as accumulator, and the actor
     // nil-with-state re-projection is emitted.
@@ -1590,6 +1605,7 @@ fn test_do_separated_by_element_block_mutation_desugars_in_actor() {
 
 #[test]
 fn test_do_separated_by_separator_block_mutation_desugars_in_actor() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Even when only the *separator* block mutates state the call must desugar.
     let src = "Actor subclass: Ctr\n  state: count = 0\n\n  run: items =>\n    items do: [:x | x printString] separatedBy: [self.count := self.count + 1]\n";
     let code = codegen(src);

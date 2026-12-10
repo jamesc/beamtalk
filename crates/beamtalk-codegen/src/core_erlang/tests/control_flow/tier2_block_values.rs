@@ -9,6 +9,7 @@ use super::*;
 
 #[test]
 fn test_immediately_invoked_literal_block_with_field_mutation_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `[self.total := self.total + n] value` — a literal block that is
     // immediately invoked (the block is the *receiver* of `value`, not stored or
     // passed) — must NOT hit the FieldAssignmentInUnsupportedBlock rejection. The
@@ -24,6 +25,7 @@ fn test_immediately_invoked_literal_block_with_field_mutation_compiles() {
 
 #[test]
 fn test_immediately_invoked_literal_block_value_keyword_with_field_mutation_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // PR review follow-up: same as the unary `value` case above, but
     // for the keyword form `[...] value: arg`. This goes through a separate
     // code path (`try_generate_block_value_keyword`'s check in

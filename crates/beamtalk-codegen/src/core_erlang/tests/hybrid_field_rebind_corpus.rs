@@ -105,6 +105,7 @@ const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5]
 /// The hybrid field rebind proof over one family of [`LOOPS`] x every
 /// container x every write: the whole proof is the per-loop tests below.
 fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &str)]) {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut failures: Vec<String> = Vec::new();
     let mut not_reached: Vec<String> = Vec::new();
     for (loop_name, lp) in loops {

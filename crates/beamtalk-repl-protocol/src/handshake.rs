@@ -452,6 +452,9 @@ pub struct AuthHandshake {
     /// Opt in to per-request jobs (ADR 0157 Part B, W1): the server may run
     /// this connection's requests at once and answer them out of order.
     request_jobs: bool,
+    /// The server's `auth_ok` echoed `"request_jobs": true`: it will serve
+    /// this connection's requests as jobs. Only ever true after an opt-in.
+    request_jobs_granted: bool,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -468,6 +471,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("resume", &self.resume.as_ref().map(|_| "<redacted>"))
             .field("join", &self.join)
             .field("request_jobs", &self.request_jobs)
+            .field("request_jobs_granted", &self.request_jobs_granted)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -486,6 +490,7 @@ impl AuthHandshake {
             resume: resume.map(String::from),
             join: false,
             request_jobs: false,
+            request_jobs_granted: false,
             identity: None,
         }
     }
@@ -507,6 +512,15 @@ impl AuthHandshake {
     pub fn with_request_jobs(mut self) -> Self {
         self.request_jobs = true;
         self
+    }
+
+    /// True once the server's `auth_ok` echoed `"request_jobs": true`, i.e. it
+    /// accepted the opt-in of [`Self::with_request_jobs`]. A node that predates
+    /// the field, or one that refused it, leaves this false, and the client
+    /// must keep one request in flight at a time.
+    #[must_use]
+    pub fn request_jobs_granted(&self) -> bool {
+        self.request_jobs_granted
     }
 
     /// Require the workspace to prove it knows `nonce` (its port-file nonce)
@@ -605,6 +619,8 @@ impl AuthHandshake {
             }
             AuthPhase::AuthAck => match parse_auth_ack(frame) {
                 Some(AuthAck::Ok) => {
+                    self.request_jobs_granted = self.request_jobs
+                        && frame.get("request_jobs").and_then(Value::as_bool) == Some(true);
                     self.phase = AuthPhase::SessionStarted;
                     Ok(AuthStep::Continue)
                 }
@@ -670,6 +686,22 @@ pub async fn perform_verified_auth_sequence<T>(
 async fn drive_auth<T>(
     io: &mut T,
     mut handshake: AuthHandshake,
+    send: impl AsyncFnMut(&mut T, String) -> Result<(), String>,
+    recv: impl AsyncFnMut(&mut T) -> Result<String, String>,
+) -> Result<Option<String>, String> {
+    drive_handshake(io, &mut handshake, send, recv).await
+}
+
+/// Run `handshake` to completion over any transport, closure style, and leave
+/// it with the caller afterwards so it can read what the server granted
+/// ([`AuthHandshake::request_jobs_granted`]). [`perform_auth_sequence`] is this
+/// with a default handshake.
+///
+/// # Errors
+/// The first transport error from `send`/`recv`, or any [`AuthHandshake`] error.
+pub async fn drive_handshake<T>(
+    io: &mut T,
+    handshake: &mut AuthHandshake,
     mut send: impl AsyncFnMut(&mut T, String) -> Result<(), String>,
     mut recv: impl AsyncFnMut(&mut T) -> Result<String, String>,
 ) -> Result<Option<String>, String> {
@@ -1215,6 +1247,39 @@ mod tests {
         };
         let auth: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(auth["request_jobs"], true);
+    }
+
+    /// Feed `auth-required`, `auth_ok` (with `ack_extra` merged in) to a handshake.
+    fn granted_after_auth_ok(mut handshake: AuthHandshake, ack_extra: &Value) -> bool {
+        handshake
+            .on_value(&serde_json::json!({"op": OP_AUTH_REQUIRED}))
+            .expect("auth frame");
+        let mut ack = serde_json::json!({"type": TYPE_AUTH_OK});
+        if let (Some(ack), Some(extra)) = (ack.as_object_mut(), ack_extra.as_object()) {
+            ack.extend(extra.clone());
+        }
+        handshake.on_value(&ack).expect("auth_ok");
+        handshake.request_jobs_granted()
+    }
+
+    #[test]
+    fn request_jobs_granted_only_when_asked_and_echoed() {
+        let opted = || AuthHandshake::new("c", "mcp", None).with_request_jobs();
+        assert!(granted_after_auth_ok(
+            opted(),
+            &serde_json::json!({"request_jobs": true})
+        ));
+        // A node that predates the field sends no echo.
+        assert!(!granted_after_auth_ok(opted(), &serde_json::json!({})));
+        assert!(!granted_after_auth_ok(
+            opted(),
+            &serde_json::json!({"request_jobs": false})
+        ));
+        // Never granted to a client that did not ask.
+        assert!(!granted_after_auth_ok(
+            AuthHandshake::new("c", "mcp", None),
+            &serde_json::json!({"request_jobs": true})
+        ));
     }
 
     #[test]
