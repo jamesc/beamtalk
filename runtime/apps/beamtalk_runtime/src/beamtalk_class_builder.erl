@@ -199,11 +199,15 @@ register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
             end
         )
     catch
-        %% The busy refusal is answered, like every refusal here, as
-        %% `{error, _}`. `do_register` returns its own errors, so nothing else
-        %% is raised as this shape.
-        error:#{error := #beamtalk_error{kind = load_error, class = 'Workspace'} = Busy} ->
-            {error, Busy}
+        %% Every refusal of the registration edit is answered, like every other
+        %% refusal here, as `{error, _}`: the busy and deadline refusals (nothing
+        %% changed), the class-process rule's refusal of an own-class edit
+        %% (`load_error` naming the class), and the executor's stopped or
+        %% job-died errors, where the edit may or may not have run (their hint
+        %% says so). `do_register` returns its own errors, so nothing else is
+        %% raised as this shape.
+        error:#{error := #beamtalk_error{kind = load_error} = Refused} ->
+            {error, Refused}
     end.
 
 -spec superclass_lock_names(map(), pid() | undefined) -> [atom()].
