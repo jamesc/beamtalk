@@ -114,3 +114,17 @@ Actor subclass: Bt5946Pin
     self pair: (self bumpX) with: self.x
 
   pair: a with: b => (a * 1000) + b
+
+  // --- Result tryDo: carries on after the error, so it rolls back like on:do: ---
+  tryDoDiscardsFieldWrites =>
+    Result
+      tryDo: [
+        self.x := 5
+        1 / 0
+      ]
+    self.x
+
+  tryDoPassesCallerReturnThrough =>
+    Result tryDo: [^7]
+    self.x := 99
+    1

@@ -36,6 +36,14 @@ pub(crate) fn matches(dir: &Utf8Path) -> bool {
     recorded.trim() == current()
 }
 
+/// Marks the beams in `dir` as built in neither mode, until [`write`] records the
+/// mode of a build that finished.
+pub(crate) fn invalidate(dir: &Utf8Path) -> Result<()> {
+    fs::write(dir.join(STAMP_FILE).as_std_path(), "building")
+        .into_diagnostic()
+        .wrap_err("Failed to invalidate the actor cell-mode stamp")
+}
+
 /// Records the mode the beams in `dir` were just built in.
 pub(crate) fn write(dir: &Utf8Path) -> Result<()> {
     fs::write(dir.join(STAMP_FILE).as_std_path(), current())

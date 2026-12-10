@@ -108,3 +108,12 @@ TestCase subclass: Bt5946ActorStateRulesTest
   testFieldReadAfterSendInKeywordArgs =>
     // 11 * 1000 + 11
     self assert: Bt5946Pin spawn sendThenReadKeyword equals: 11011
+
+  // --- Result tryDo: (the catcher that needs protect/1) ---
+  testTryDoDiscardsTheBlocksFieldWrites =>
+    self assert: Bt5946Pin spawn tryDoDiscardsFieldWrites equals: 0
+
+  testTryDoLetsACallerReturnThrough =>
+    a := Bt5946Pin spawn
+    self assert: a tryDoPassesCallerReturnThrough equals: 7
+    self assert: a x equals: 0

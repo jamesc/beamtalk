@@ -367,6 +367,9 @@ pub(super) fn compile_all_stdlib_files(
 ///
 /// Ensures no stale artifacts remain from renamed or removed `.bt` sources.
 pub(super) fn clean_ebin_dir(ebin_dir: &Utf8Path) -> Result<()> {
+    // The beams are about to be replaced: a build that fails partway must not
+    // leave the old mode's stamp over a mix of both modes' beams.
+    crate::commands::cell_mode_stamp::invalidate(ebin_dir)?;
     for entry in fs::read_dir(ebin_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read ebin directory '{ebin_dir}'"))?

@@ -871,7 +871,7 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
     end.
 
 -doc """
-Unwrap a dispatch result, update pdict state, and return the value."""
+Unwrap a dispatch result, update pdict state, and return the value.
 
 Used by self_dispatch/2 to avoid repeating the put/error pattern.
 
@@ -904,6 +904,8 @@ unwrap_dispatch_result(
     beamtalk_exception_handler:reraise(
         ErlType, ErrorValue, Stacktrace, #{selector => Selector, class => Class}
     );
+unwrap_dispatch_result({keep_cell, _}, {error, {ErlType, ErrorValue}, _EntryState}) ->
+    beamtalk_exception_handler:reraise(ErlType, ErrorValue, []);
 unwrap_dispatch_result({keep_cell, _}, {error, Reason, _EntryState}) ->
     beamtalk_exception_handler:reraise(Reason);
 unwrap_dispatch_result({keep_cell, _}, {reply, _, _} = Reply) ->

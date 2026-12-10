@@ -62,6 +62,9 @@ pub(in crate::core_erlang) const CELL_KEY: &str = "$bt_actor_state";
 pub(in crate::core_erlang) struct ActorClosure {
     /// Whether this marks the method body itself (see the type doc).
     method_level: bool,
+    /// Whether the method this closure is in lowers in cell mode (a closure in
+    /// a method that opted out keeps the threaded semantics).
+    in_cell_method: bool,
     /// The capture variable: the enclosing method's `State` version at the
     /// closure's creation, or the `capture/2` binding of a nested closure.
     capture: String,
@@ -74,6 +77,7 @@ impl ActorClosure {
     fn new(capture: String) -> Self {
         Self {
             method_level: false,
+            in_cell_method: false,
             capture,
             used: std::rc::Rc::default(),
         }
@@ -84,6 +88,7 @@ impl ActorClosure {
     fn method_level() -> Self {
         Self {
             method_level: true,
+            in_cell_method: true,
             capture: "State".to_string(),
             used: std::rc::Rc::default(),
         }
@@ -215,6 +220,14 @@ impl CoreErlangGenerator {
         self.actor_closure
             .as_ref()
             .is_some_and(|closure| closure.method_level)
+    }
+
+    /// Whether the code being compiled is in a method that lowers in cell mode:
+    /// its body, or a closure inside it.
+    pub(in crate::core_erlang) fn in_cell_mode_method(&self) -> bool {
+        self.actor_closure
+            .as_ref()
+            .is_some_and(|closure| closure.in_cell_method)
     }
 
     /// Whether an actor instance method compiled now lowers in cell mode: the
@@ -401,7 +414,8 @@ impl CoreErlangGenerator {
         }
         if !in_method && let Some(outer) = self.actor_closure.clone() {
             let capture = self.fresh_temp_var("ASCapture");
-            let inner = ActorClosure::new(capture.clone());
+            let mut inner = ActorClosure::new(capture.clone());
+            inner.in_cell_method = outer.in_cell_method;
             let used = std::rc::Rc::clone(&inner.used);
             let saved = self.actor_closure.replace(inner);
             let built = build_fun(self);
@@ -432,14 +446,17 @@ impl CoreErlangGenerator {
         };
         match source {
             ActorStateSource::Var(capture) => {
-                let saved = self.actor_closure.replace(ActorClosure::new(capture));
+                let mut inner = ActorClosure::new(capture);
+                inner.in_cell_method = in_method;
+                let saved = self.actor_closure.replace(inner);
                 let built = build_fun(self);
                 self.actor_closure = saved;
                 built
             }
             ActorStateSource::Cell => {
                 let capture = self.fresh_temp_var("ASCapture");
-                let inner = ActorClosure::new(capture.clone());
+                let mut inner = ActorClosure::new(capture.clone());
+                inner.in_cell_method = in_method;
                 let used = std::rc::Rc::clone(&inner.used);
                 let saved = self.actor_closure.replace(inner);
                 let built = build_fun(self);

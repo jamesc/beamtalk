@@ -600,10 +600,10 @@ impl CoreErlangGenerator {
         // shared with the pure-conditional fallback arm — byte-identical
         // to the inline splice this replaces.
         // ADR 0156 Phase 1: under the flag, a `self` send from a cell-mode
-        // method body (or a closure in one) runs the callee against the cell
+        // method body (or a closure in one; a method that opted out keeps the threaded send) runs the callee against the cell
         // and leaves its writes there when it raises. Away from home the
         // runtime helper sends the message as usual.
-        let call_doc = if self.actor_cell_mode && self.in_cell_closure() && receiver.is_self() {
+        let call_doc = if self.actor_cell_mode && self.in_cell_mode_method() && receiver.is_self() {
             self.annotate_current_send_call(form::call(
                 "beamtalk_actor_send",
                 "self_dispatch_cell",
