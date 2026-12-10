@@ -20,6 +20,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [Stdlib API Consistency](stdlib-api-consistency.md) | Rules for selector spelling, `Array`/`List` parity, `Duration` parameters and `Enumerable` provisions, and the test that enforces them |
 | [Environment Variables](environment-variables.md) | Every environment variable the code reads, with a check that keeps the list complete |
 | [CLI: `beamtalk workspace`](../cli-workspace.md) | Subcommand and flag reference, generated from clap help |
+| [Profiling Real Programs](profiling-real-programs.md) | Where time goes in the examples, a BUnit slice and two real packages (eprof/cprof, call-traced callers), the toolchain profile, the BT-3690 verdict and the ranked follow-ups |
 | [Actor State Cell](actor-state-cell.md) | How ADR 0137 keeps actor closures on live state: the sync-around-calls mechanism, `call_foreign/3`, verifier rules, costs and phase detail |
 | [AGENTS.md](../../AGENTS.md) | Complete guide for AI agents contributing to the codebase |
 

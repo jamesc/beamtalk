@@ -173,3 +173,4 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `BENCHEE_OVERHEAD` | Benchmarks (Elixir): `1` prints the overhead report. |
 | `MEM_N` | Benchmarks (Elixir): actor count for the memory bench; default 20000. |
 | `RED_N` | Benchmarks (Elixir): reductions bench size; default 3000. |
+| `PROFILE_CALLERS_OF` | `runtime/perf/real_programs/profile.escript` `callers` mode: comma-separated `module:function` list whose callers are tallied (BT-3695). |

@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3695: looped driver for examples/otp-tree (actors that a supervision tree would own).
+// The supervisor start/stop itself is process management, not hot code, so it is not looped.
+
+Object subclass: PerfDriver
+
+  class run: n :: Integer -> Integer =>
+    logger := EventLogger spawn
+    worker := TaskWorker spawn
+    sum := 0
+    1
+      to: n
+      do: [:i |
+        sum := sum + (worker process: i)
+        logger log: "job"
+        (i % 500) =:= 0 ifTrue: [logger clear]
+      ]
+    logger stop
+    worker stop
+    sum
