@@ -582,7 +582,7 @@ function, an inherited one calls `dispatch/4`, both with the state taken from th
 cell (`take/0`) and answered back into it by `sealed_self_reply/2`. The cell
 stays the one home of the fields, a raise keeps the callee's writes and re-raises
 with the same `'selector'`/`'class'` breadcrumb, and open classes keep
-`self_dispatch_cell/3`. Pinned by `tests/sealed_self_dispatch.rs` and
+`self_dispatch_cell/3`. Pinned by `crates/beamtalk-codegen/src/core_erlang/tests/sealed_self_dispatch.rs` and
 `stdlib/test/sealed_self_send_error_test.bt`.
 
 Phase 0 (BT-4007, #4478) measured a prototype behind a codegen flag, in the VM
