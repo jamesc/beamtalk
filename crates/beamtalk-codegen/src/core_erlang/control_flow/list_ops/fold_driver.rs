@@ -19,18 +19,36 @@
 //! per-op [`FoldOp`] spec supplies the label, body kind, leading accumulator
 //! slots and post-fold epilogue.
 
-use super::super::super::threaded_ir::{self, KeyedFoldCall};
+use super::super::super::threaded_ir::{self, FrameId, KeyedFoldCall};
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
-use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
+
+/// A fold receiver sequenced as a producer: its prelude (spliced ahead of the
+/// fold) and the value the fold reads (BT-5972).
+pub(in crate::core_erlang::control_flow) struct SequencedReceiver {
+    prelude: Document<'static>,
+    value: Document<'static>,
+}
+
+impl SequencedReceiver {
+    pub(in crate::core_erlang::control_flow) fn split(
+        sequenced: Option<Self>,
+    ) -> (Option<Document<'static>>, Option<Document<'static>>) {
+        match sequenced {
+            Some(Self { prelude, value }) => (Some(prelude), Some(value)),
+            None => (None, None),
+        }
+    }
+}
 
 /// The step 1–2 results every fold generator needs.
 pub(super) struct FoldHead {
@@ -553,13 +571,49 @@ impl CoreErlangGenerator {
         Ok((plan, discard))
     }
 
+    /// BT-5972: a fold receiver that is a state-threading construct (a REPL
+    /// `collect:` that writes a binding) answers a `{Value, State}` carrier,
+    /// not a list. Sequence it ahead of the fold as a producer prelude plus
+    /// value, so the fold reads the construct's value and starts from the
+    /// state it threads. `None` for every other receiver, which the fold
+    /// lowers itself ([`Self::fold_receiver_value`]).
+    pub(in crate::core_erlang::control_flow) fn sequence_fold_receiver(
+        &mut self,
+        receiver: &Expression,
+    ) -> Result<Option<SequencedReceiver>> {
+        if !self.is_repl_mode() || self.current_frame() != FrameId::ROOT {
+            return Ok(None);
+        }
+        let Some(threaded) = self.threaded_construct_value(receiver, FrameId::ROOT)? else {
+            return Ok(None);
+        };
+        let prelude = self.verified_repl_root_prelude_doc(threaded.prelude, receiver.span());
+        let value = self.threaded_value_doc(&threaded.value);
+        Ok(Some(SequencedReceiver { prelude, value }))
+    }
+
+    /// The receiver's list value: the one [`Self::sequence_fold_receiver`]
+    /// already lowered, or `receiver` lowered as a value (a construct that
+    /// answered a carrier here is an internal error, never a tuple spliced
+    /// where the list is expected).
+    fn fold_receiver_value(
+        &mut self,
+        receiver: &Expression,
+        sequenced: Option<Document<'static>>,
+    ) -> Result<Document<'static>> {
+        match sequenced {
+            Some(value) => Ok(value),
+            None => self.lower_expression(receiver)?.into_value("fold receiver"),
+        }
+    }
+
     /// Steps 1–2: the plan, the receiver and the lambda / item variables.
     ///
     /// `handler` is a block packed with the body (`detect:ifNone:`'s `ifNone:`).
     /// `guard_discard` takes the discarded-fold mark for `body` (`do:`).
     pub(super) fn begin_list_fold(
         &mut self,
-        receiver: &Expression,
+        (receiver, recv_value): (&Expression, Option<Document<'static>>),
         body: &Block,
         kind: ListOpKind,
         label: &str,
@@ -570,7 +624,7 @@ impl CoreErlangGenerator {
             self.begin_fold_plan(body, kind, handler, fold_threads_self(label), guard_discard)?;
         // Add is_list guard for non-list collection types.
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.lower_expression(receiver)?.into_doc();
+        let recv_code = self.fold_receiver_value(receiver, recv_value)?;
         let safe_list_var = self.fresh_temp_var("temp");
         let lambda_var = self.fresh_temp_var("temp");
         let item_param = body.parameters.first().map_or("_", |p| p.name.as_str());
@@ -665,10 +719,26 @@ impl CoreErlangGenerator {
     /// `{Slot1, .., SlotK, StateAcc}`. Fresh variables are minted in one
     /// fixed order (the fold result, the epilogue's, then — map mode only —
     /// the state out) so the generated Core Erlang names stay stable.
-    #[allow(clippy::too_many_lines)]
     pub(in crate::core_erlang::control_flow) fn generate_fold_with_mutations(
         &mut self,
         receiver: &Expression,
+        body: &Block,
+        op: FoldOp<'_>,
+    ) -> Result<ThreadedCarrier> {
+        let sequenced = self.sequence_fold_receiver(receiver)?;
+        let (prelude, value) = SequencedReceiver::split(sequenced);
+        let carrier = self.generate_fold_over(receiver, value, body, op)?;
+        Ok(match prelude {
+            Some(prelude) => ThreadedCarrier::new(docvec![prelude, carrier.into_doc()]),
+            None => carrier,
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn generate_fold_over(
+        &mut self,
+        receiver: &Expression,
+        recv_value: Option<Document<'static>>,
         body: &Block,
         op: FoldOp<'_>,
     ) -> Result<ThreadedCarrier> {
@@ -681,7 +751,7 @@ impl CoreErlangGenerator {
             false,
         )?;
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.lower_expression(receiver).map(Lowered::into_doc)?;
+        let recv_code = self.fold_receiver_value(receiver, recv_value)?;
         let safe_list_var = self.fresh_temp_var("temp");
         // `inject:into:` binds its initial value ahead of the lambda.
         let init = match &op {

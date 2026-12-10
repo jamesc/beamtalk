@@ -7,7 +7,7 @@ use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
-use super::fold_driver::{FoldHead, FoldOp};
+use super::fold_driver::{FoldHead, FoldOp, SequencedReceiver};
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -46,10 +46,25 @@ impl CoreErlangGenerator {
             .map(Lowered::Value)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(in crate::core_erlang) fn generate_list_do_with_mutations(
         &mut self,
         receiver: &Expression,
+        body: &Block,
+    ) -> Result<ThreadedCarrier> {
+        let sequenced = self.sequence_fold_receiver(receiver)?;
+        let (prelude, value) = SequencedReceiver::split(sequenced);
+        let carrier = self.generate_list_do_over(receiver, value, body)?;
+        Ok(match prelude {
+            Some(prelude) => ThreadedCarrier::new(docvec![prelude, carrier.into_doc()]),
+            None => carrier,
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn generate_list_do_over(
+        &mut self,
+        receiver: &Expression,
+        recv_value: Option<Document<'static>>,
         body: &Block,
     ) -> Result<ThreadedCarrier> {
         // Use tuple accumulator when eligible (no field/self-send mutations).
@@ -62,7 +77,7 @@ impl CoreErlangGenerator {
             lambda_var,
             item_var,
         } = self.begin_list_fold(
-            receiver,
+            (receiver, recv_value),
             body,
             ListOpKind::Do,
             Construct::Do.selector(),
