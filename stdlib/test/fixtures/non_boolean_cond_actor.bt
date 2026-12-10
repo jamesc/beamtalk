@@ -79,6 +79,20 @@ Actor subclass: NonBooleanCondActor
       ]
     #none
 
+  loopWriteReturnIfTrue: x =>
+    self.n := 5
+    i := 0
+    [i < 1]
+      whileTrue: [
+        i := i + 1
+        x
+          ifTrue: [
+            self.n := 9
+            ^self.n
+          ]
+      ]
+    #none
+
   returnIfTrue: x =>
     self.n := 0
     x

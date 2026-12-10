@@ -486,6 +486,9 @@ fn a_prestore_read_before_its_operands_reports_stale() {
 /// (`p spawnWith: [^1]`, `3 noUserCodeProbe: [^1]`).
 #[test]
 fn only_sends_that_run_no_operand_reach_the_dispatch_with_a_nlr_literal() {
+    // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
+    // `^` in a loop body now lowers in cell mode.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     DISPATCH_NLR_LITERALS.with(|log| log.borrow_mut().clear());
     for (_, src, _) in corpus() {
         compile_with_probe_bindings(&src);

@@ -808,12 +808,15 @@ method's. Every module a current compiler writes carries it, so the
 cell-mode/threaded hierarchy mix this limited exists only across a stale
 build, which the build stamps (compiler version and dirty tag) rebuild.
 
-**Methods that still keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980).**
-Cell mode is the default, but a method with a `^` in a loop body keeps the
-threaded lowering, because the cell lowering does not yet answer it as the
-threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists it as
-`cell mode: ... keeps the threaded lowering`). A list operation whose block
-writes an outer local no longer opts out (BT-5980, below). A nil conditional whose arm
+**Methods that no longer keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980, BT-5981).**
+Cell mode is the default and no method opts out of it any more
+(`cell_mode_opt_out` and its `cell mode: ... keeps the threaded lowering`
+diagnostic are gone). A list operation whose block writes an outer local no
+longer opts out (BT-5980, below). A `^` in a loop body no longer opts out
+(BT-5981, owner decision 2026-12-10: a non-boolean conditional receiver inside
+such a loop that implements the selector and calls the block now runs the arm,
+where the threaded lowering raised `stateful_block_dispatch`; one that does not
+understand the selector raises `does_not_understand` in both). A nil conditional whose arm
 assigns a local no longer opts out (BT-5980): the arm is a closure, and a
 producer right-hand side in a cell closure's local assignment now lowers
 through `threaded_expression`, which unpacks the locals the producer packs.
@@ -823,11 +826,10 @@ one) it reads and writes the cell through `beamtalk_reflection:read_field/2` on
 the state view and `beamtalk_actor_state:put/3`, `has/2` (`has/3` with the
 capture in a closure, so `hasField:` never raises away from home) and
 `clear/2`.
-Such a method still gets `keep_cell` on its aliased and
-`perform:` self-sends, because the rule follows the module's attribute, not the
-method's lowering, so it can answer 9 where its own threaded body answers 0 for
-a direct callee. Each construct has to move to the cell lowering before the
-bracket machinery (`SyncedCall` and its verifier rules) can be deleted.
+With no method opting out, the `keep_cell` rule on aliased and `perform:`
+self-sends follows the module's attribute and every current module carries it.
+The bracket machinery (`SyncedCall` and its verifier rules) is now only reached
+by tests that pin the threaded lowering, and can be deleted.
 
 **List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of

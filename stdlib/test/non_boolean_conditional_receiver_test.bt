@@ -254,14 +254,20 @@ TestCase subclass: NonBooleanConditionalReceiverTest
       expect: #early
     self assert: a n equals: 7
 
-  // Where the frame holds no whole `State` (a `whileTrue:` loop with direct
-  // parameters), the fallback cannot bracket, so an arm that touches the
-  // actor's state is not run as a closure.
-  testCallingReceiverCannotRunActorStateArmInStatelessLoop =>
+  // BT-5981, owner decision 2026-12-10 (ADR 0156 decision 5; CHANGELOG): a
+  // `^` in a loop body now lowers in cell mode, so the conditional here no
+  // longer raises `stateful_block_dispatch`, which the threaded lowering did
+  // (a `whileTrue:` loop with direct parameters could not bracket the call).
+  // The arm that touches the actor's state runs as a closure; its `^` leaves
+  // the method with the field it wrote. (A receiver that does not understand
+  // the conditional raises `does_not_understand` in both lowerings:
+  // `testNilRaisesDoesNotUnderstand`.)
+  testCallingReceiverRunsActorStateArmInLoop =>
     a := NonBooleanCondActor spawn
-    self should: [
-      a loopReturnIfTrue: NonBooleanCondCalling new
-    ] raise: #stateful_block_dispatch
+    self assert: (a loopReturnIfTrue: NonBooleanCondCalling new) equals: 5
+    // The arm's own write lands and its `^` leaves the method.
+    self assert: (a loopWriteReturnIfTrue: NonBooleanCondCalling new) equals: 9
+    self assert: a n equals: 9
 
   testCallingReceiverCannotRunCapturedLocalWrite =>
     r := NonBooleanCondCalling new

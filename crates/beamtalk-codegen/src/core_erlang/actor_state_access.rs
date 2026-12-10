@@ -209,61 +209,6 @@ fn inline_cell_map() -> Document<'static> {
     form::call("erlang", "element", [leaf::int_lit(2), inline_cell_get()])
 }
 
-/// Whether some block literal among `args` holds an expression `pred` accepts.
-fn any_in_block(
-    args: &[beamtalk_core::ast::Expression],
-    pred: fn(&beamtalk_core::ast::Expression) -> bool,
-) -> bool {
-    use beamtalk_core::ast::Expression;
-    args.iter().any(|a| {
-        let Expression::Block(block) = a else {
-            return false;
-        };
-        let mut found = false;
-        for s in &block.body {
-            beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
-                found |= pred(x);
-            });
-        }
-        found
-    })
-}
-
-/// [`CoreErlangGenerator::cell_mode_opt_out`]'s verdict on one message send.
-fn send_opt_out(
-    receiver: &beamtalk_core::ast::Expression,
-    name: &str,
-    arguments: &[beamtalk_core::ast::Expression],
-) -> Option<&'static str> {
-    use beamtalk_core::ast::Expression;
-    let returns_in_block =
-        |args: &[Expression]| any_in_block(args, |x| matches!(x, Expression::Return { .. }));
-    if matches!(
-        name,
-        "whileTrue:"
-            | "whileFalse:"
-            | "whileTrue"
-            | "whileFalse"
-            | "timesRepeat:"
-            | "to:do:"
-            | "to:by:do:"
-            | "do:"
-            | "reverseDo:"
-            | "doWithIndex:"
-            | "keysAndValuesDo:"
-            | "inject:into:"
-            | "repeat"
-    ) && (returns_in_block(arguments) || returns_in_block(std::slice::from_ref(receiver)))
-    {
-        Some(
-            "a `^` in a loop body (a non-boolean conditional there raises \
-             stateful_block_dispatch threaded, and runs in cell mode)",
-        )
-    } else {
-        None
-    }
-}
-
 impl CoreErlangGenerator {
     /// Whether the code being compiled is inside an actor closure in cell mode.
     pub(in crate::core_erlang) fn in_cell_closure(&self) -> bool {
@@ -292,60 +237,6 @@ impl CoreErlangGenerator {
     /// mode.
     pub(in crate::core_erlang) fn actor_cell_mode_applies(&self) -> bool {
         self.actor_cell_mode && self.synced_calls_scope() && self.actor_closure.is_none()
-    }
-
-    /// ADR 0156 Phase 1 (staging, ADR § Migration): why `method` keeps the
-    /// threaded lowering under the flag, or `None` when its body lowers in
-    /// cell mode. A method opts out only for a construct the cell lowering does
-    /// not yet answer as the threaded one does; the two lowerings share the
-    /// `dispatch/4` ABI, so a class may mix them. Phase 2 (BT-5949) flips the
-    /// default only once the oracle lists no opt-out; each reason names the
-    /// construct to move.
-    pub(in crate::core_erlang) fn cell_mode_opt_out(
-        method: &beamtalk_core::ast::MethodDefinition,
-    ) -> Option<&'static str> {
-        use beamtalk_core::ast::Expression;
-        let mut reason: Option<&'static str> = None;
-        for stmt in &method.body {
-            beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
-                // Every message the node sends: a cascade's messages are not
-                // `MessageSend` nodes.
-                let sends: Vec<(&Expression, String, &[Expression])> = match e {
-                    Expression::MessageSend {
-                        receiver,
-                        selector,
-                        arguments,
-                        ..
-                    } => vec![(
-                        &**receiver,
-                        selector.name().to_string(),
-                        arguments.as_slice(),
-                    )],
-                    Expression::Cascade {
-                        receiver, messages, ..
-                    } => {
-                        // A cascade to `self` sends through the generic runtime
-                        // path, which keeps the cell on error in a cell-mode
-                        // module (BT-5975), so it no longer opts out.
-                        messages
-                            .iter()
-                            .map(|m| {
-                                (
-                                    &**receiver,
-                                    m.selector.name().to_string(),
-                                    m.arguments.as_slice(),
-                                )
-                            })
-                            .collect()
-                    }
-                    _ => return,
-                };
-                for (receiver, name, arguments) in sends {
-                    reason = reason.or(send_opt_out(receiver, &name, arguments));
-                }
-            });
-        }
-        reason
     }
 
     /// Runs `lower` with the current method body marked as lowered in cell

@@ -166,6 +166,10 @@ fn nlr_in_a_field_writing_loop_corpus_is_clean_in_every_mode() {
 /// reports anything else.
 #[test]
 fn hybrid_checkout_reports_nlr_in_a_hybrid_loop() {
+    // BT-5981: the corpus probes actor methods with a `^` in a loop, which now
+    // lower in cell mode, where no loop is hybrid; the fault applies to the
+    // threaded lowering.
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported: Vec<String> = Vec::new();
     for (name, src) in corpus() {
         let finding = with_hybrid_admits_nlr(|| report(&src));

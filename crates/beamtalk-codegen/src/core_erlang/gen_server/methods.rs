@@ -210,18 +210,7 @@ impl CoreErlangGenerator {
         // ADR 0156 Phase 1 (BT-5948): under the compile-wide flag the body
         // lowers in cell mode, with no `State` threaded.
         if self.actor_cell_mode_applies() {
-            match Self::cell_mode_opt_out(method) {
-                None => {
-                    return self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method));
-                }
-                Some(reason) => self.emit_codegen_diagnostic(
-                    format!(
-                        "cell mode: `{}` keeps the threaded lowering ({reason})",
-                        method.selector.name()
-                    ),
-                    method.span,
-                ),
-            }
+            return self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method));
         }
         let body = super::super::util::collect_body_exprs(&method.body);
         self.lower_body_exprs_with_reply(&body, true)
