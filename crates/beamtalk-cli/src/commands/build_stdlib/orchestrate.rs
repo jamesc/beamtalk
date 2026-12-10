@@ -198,7 +198,6 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     compiler
         .compile_batch(&core_files)
         .wrap_err("Failed to compile stdlib Core Erlang to BEAM")?;
-    crate::commands::cell_mode_stamp::write(&ebin_dir)?;
 
     write_stdlib_generated_outputs(
         &ebin_dir,
@@ -227,6 +226,7 @@ fn write_stdlib_generated_outputs(
     alias_sources: Vec<AliasSource>,
     protocol_file_names: &[String],
 ) -> Result<()> {
+    crate::commands::cell_mode_stamp::write(ebin_dir)?;
     // `{type_aliases, [...]}` `.app`/`.app.src` env metadata — the
     // same `build_alias_metadata` extraction the ordinary `beamtalk build`
     // pipeline already uses (`build.rs`'s `ClassIndexResult::all_alias_infos`
