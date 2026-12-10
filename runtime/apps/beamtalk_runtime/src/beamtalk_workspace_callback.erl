@@ -225,10 +225,11 @@ with_class_edit_lock(ClassName, Fun) ->
     end.
 
 -doc """
-`with_class_edit_lock/2` for several classes at once (each with the other
-classes of its module) that never waits: when another edit holds one of the
-locks, raise the workspace's structured busy error ("nothing changed, try
-again") before `Fun` runs (BT-5844). With no workspace registered `Fun` just
+A `ClassBuilder` registration as an edit of the workspace's single writer
+(ADR 0157 A2, BT-5956) that never waits long: it queues with a deadline below
+the builder actor's 5 s call and, past it, or when another edit holds one of the
+classes' locks, raises the workspace's structured busy error ("nothing changed,
+try again") before `Fun` runs (BT-5844). With no workspace registered `Fun` just
 runs.
 """.
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
@@ -240,10 +241,9 @@ with_free_class_edit_lock(ClassNames, Fun) when is_list(ClassNames) ->
 
 -doc """
 `with_free_class_edit_lock/2` that also holds `SharedClassNames` in shared mode
-(BT-5858): any number of such holders share a class, while an edit, rename or
-removal of it (which hold it exclusively) refuses them and is refused by them.
-A `ClassBuilder` registration holds its superclass this way, so two subclasses
-of one superclass register side by side. With no workspace registered `Fun`
+(BT-5858): an edit, rename or removal of a class (which hold it exclusively)
+refuses the registration and is refused by it. A `ClassBuilder` registration
+holds its superclass this way. With no workspace registered `Fun`
 just runs.
 """.
 -spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.

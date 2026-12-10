@@ -166,26 +166,52 @@ with_class_edit_lock(ClassName, Fun) ->
             beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
     end.
 
-%% The classes' and their modules' locks, taken only if free now; a lock held
-%% by another edit is the loader's structured busy error (BT-5844, BT-5850).
+%% A `ClassBuilder` registration as an edit of the single writer (ADR 0157 A2,
+%% BT-5956). It runs inside the builder actor's 5 s call, so it must not wait
+%% behind a long edit: it queues with a deadline below that call's, and past it
+%% is refused with the workspace's structured busy error ("nothing changed, try
+%% again"), removed from the queue in the same step (BT-5844). Sibling
+%% registrations, which shared their superclass's lock (BT-5858), now queue
+%% behind each other instead.
+%%
+%% The body still takes the classes' and their modules' locks, only if free now,
+%% as the other migrated edits do: rename/rewrite and `removeFromSystem` are not
+%% on the executor yet (BT-5955) and hold these locks as their exclusion, so a
+%% lock held by one of them is the same busy refusal (BT-5844, BT-5850). The
+%% superclass stays a shared hold, so the registration is excluded by an
+%% exclusive take of it (BT-5858) and the lock module keeps its mode until
+%% BT-5957 deletes the module.
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, Fun) ->
     with_free_class_edit_lock(ClassNames, [], Fun).
 
-%% As above, with `SharedClassNames` (and their modules' classes) held shared:
-%% registrations of two subclasses share their superclass, while an edit, rename
-%% or removal of it still refuses them (BT-5858).
 -spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, SharedClassNames, Fun) ->
     Expand = fun(Names) ->
         lists:usort(lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, Names))
     end,
-    try
-        beamtalk_workspace_class_lock:with_free(Expand(ClassNames), Expand(SharedClassNames), Fun)
-    catch
-        error:{class_lock_busy, Key} ->
-            beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+    Body = fun(_Ctx) ->
+        try
+            beamtalk_workspace_class_lock:with_free(
+                Expand(ClassNames), Expand(SharedClassNames), Fun
+            )
+        catch
+            error:{class_lock_busy, Key} ->
+                beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+        end
+    end,
+    Edit = #{keys => ClassNames, wait => {deadline, registration_deadline()}},
+    case beamtalk_workspace_edit_executor:run(Edit, Body) of
+        {ok, Result} -> Result;
+        {error, Refusal} -> beamtalk_error:raise(Refusal)
     end.
+
+%% How long a registration may queue. Below the builder actor's 5000 ms call, so
+%% the refusal is answered before that call times out; the application key lets
+%% a test shorten it.
+-spec registration_deadline() -> pos_integer().
+registration_deadline() ->
+    application:get_env(beamtalk_workspace, registration_deadline_ms, 4500).
 
 -spec with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)

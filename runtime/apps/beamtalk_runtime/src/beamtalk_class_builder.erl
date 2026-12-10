@@ -149,14 +149,16 @@ register(BuilderState) when is_map(BuilderState) ->
 %%% ============================================================================
 
 %% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
-%% own pid as `builderPid`) is registered holding the class's workspace edit
-%% lock: a `renameTo:` that holds the name as its new name, or an edit of the
-%% class, then runs wholly before or after the registration, never between its
-%% collision check and its install (BT-5844). The lock is taken only if it is
-%% free: the registration runs inside the builder actor's call, which times
-%% out, so it is refused with the workspace's busy error ("nothing changed, try
-%% again") rather than waiting behind an edit, and a registration queued behind
-%% a rename never lands on the class the rename just installed.
+%% own pid as `builderPid`) is registered as an edit of the workspace's single
+%% writer, holding the class's edit lock: a `renameTo:` that holds the name as
+%% its new name, or an edit of the class, then runs wholly before or after the
+%% registration, never between its collision check and its install (BT-5844).
+%% The registration runs inside the builder actor's 5 s call, which times out,
+%% so it waits in the executor's queue only up to a deadline below that, and the
+%% lock is taken only if it is free: either refusal is the workspace's busy
+%% error ("nothing changed, try again") rather than a wait behind an edit, and a
+%% registration queued behind a rename never lands on the class the rename just
+%% installed (ADR 0157 A2, BT-5956).
 %%
 %% A compiled module's `on_load` registration (no `builderPid`) takes no lock,
 %% by design (BT-5850), for two reasons. Loaded by the workspace loader, it runs
@@ -178,9 +180,10 @@ register(BuilderState) when is_map(BuilderState) ->
 %% same name is still registered, so it is accepted. Another registration or
 %% edit holding the superclass's lock is the same busy refusal as for the
 %% class's own lock ("nothing changed, try again"). The superclass's lock is
-%% held shared (BT-5858), so registrations of two subclasses of one superclass
-%% do not refuse each other; a rename, removal or edit of the superclass holds
-%% it exclusively and still excludes them.
+%% held shared (BT-5858); registrations of two subclasses of one superclass
+%% queue behind each other in the executor and do not refuse each other, and a
+%% rename, removal or edit of the superclass holds it exclusively and still
+%% excludes them.
 -spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
