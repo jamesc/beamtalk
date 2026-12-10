@@ -57,6 +57,12 @@ TestCase subclass: Bt5946ActorStateRulesTest
     ] ifFalse: [0]
     self assert: sink last equals: expected
 
+  // KEPT in both modes until cascades move to cell mode: the method opts out.
+  testEnsureViaCascadeSelfSendStaysThreaded =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn viaCascadeSelfSend: sink
+    self assert: sink last equals: 0
+
   testEnsureViaDoBlockCleanupSeesCalleeWrite =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaDoBlock: sink

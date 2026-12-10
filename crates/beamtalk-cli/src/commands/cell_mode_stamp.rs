@@ -4,6 +4,9 @@
 //! Which actor-state mode built the beams in a directory (ADR 0156 Phase 1,
 //! BT-5948).
 //!
+//! For the stdlib `ebin`, which has no provenance stamp; a project build carries the
+//! mode in `build_stamp::build_flags`.
+//!
 //! The build caches decide "up to date" from source content and mtimes, and the
 //! temporary compile-wide flag (`BEAMTALK_ACTOR_CELL_MODE=1`) changes the
 //! generated code without touching either. Without a stamp a build in one mode

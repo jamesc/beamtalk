@@ -252,80 +252,114 @@ impl CoreErlangGenerator {
         let mut reason: Option<&'static str> = None;
         for stmt in &method.body {
             beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
-                let Expression::MessageSend {
-                    receiver,
-                    selector,
-                    arguments,
-                    ..
-                } = e
-                else {
-                    return;
-                };
-                let name = selector.name();
-                // Whether some block literal among `args` holds an expression `pred` accepts.
-                let any_in_block = |args: &[Expression], pred: fn(&Expression) -> bool| {
-                    args.iter().any(|a| {
-                        let Expression::Block(block) = a else {
-                            return false;
-                        };
-                        let mut found = false;
-                        for s in &block.body {
-                            beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
-                                found |= pred(x);
-                            });
+                // Every message the node sends: a cascade's messages are not
+                // `MessageSend` nodes, and a cascade to `self` sends through the
+                // generic runtime path, not `self_dispatch_cell`.
+                let sends: Vec<(&Expression, String, &[Expression])> = match e {
+                    Expression::MessageSend {
+                        receiver,
+                        selector,
+                        arguments,
+                        ..
+                    } => vec![(
+                        &**receiver,
+                        selector.name().to_string(),
+                        arguments.as_slice(),
+                    )],
+                    Expression::Cascade {
+                        receiver, messages, ..
+                    } => {
+                        if receiver.is_self() {
+                            reason = reason.or(Some("a cascade to `self`"));
                         }
-                        found
-                    })
+                        messages
+                            .iter()
+                            .map(|m| {
+                                (
+                                    &**receiver,
+                                    m.selector.name().to_string(),
+                                    m.arguments.as_slice(),
+                                )
+                            })
+                            .collect()
+                    }
+                    _ => return,
                 };
-                let writes_local = |args: &[Expression]| {
-                    any_in_block(args, |x| matches!(x, Expression::Assignment { .. }))
-                };
-                let returns_in_block = |args: &[Expression]| {
-                    any_in_block(args, |x| matches!(x, Expression::Return { .. }))
-                };
-                if matches!(
-                    name.as_str(),
-                    "whileTrue:"
-                        | "whileFalse:"
-                        | "whileTrue"
-                        | "whileFalse"
-                        | "timesRepeat:"
-                        | "to:do:"
-                        | "to:by:do:"
-                        | "do:"
-                        | "reverseDo:"
-                        | "doWithIndex:"
-                        | "keysAndValuesDo:"
-                        | "inject:into:"
-                        | "repeat"
-                ) && (returns_in_block(arguments)
-                    || returns_in_block(std::slice::from_ref(receiver)))
-                {
-                    reason = reason.or(Some(
-                        "a `^` in a loop body (a non-boolean conditional there raises \
-                         stateful_block_dispatch threaded, and runs in cell mode)",
-                    ));
-                } else if receiver.is_self()
-                    && matches!(
+                for (receiver, name, arguments) in sends {
+                    // Whether some block literal among `args` holds an expression `pred` accepts.
+                    let any_in_block = |args: &[Expression], pred: fn(&Expression) -> bool| {
+                        args.iter().any(|a| {
+                            let Expression::Block(block) = a else {
+                                return false;
+                            };
+                            let mut found = false;
+                            for s in &block.body {
+                                beamtalk_core::ast_walker::walk_expression(
+                                    &s.expression,
+                                    &mut |x| {
+                                        found |= pred(x);
+                                    },
+                                );
+                            }
+                            found
+                        })
+                    };
+                    let writes_local = |args: &[Expression]| {
+                        any_in_block(args, |x| matches!(x, Expression::Assignment { .. }))
+                    };
+                    let returns_in_block = |args: &[Expression]| {
+                        any_in_block(args, |x| matches!(x, Expression::Return { .. }))
+                    };
+                    if matches!(
                         name.as_str(),
-                        "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
-                    )
-                {
-                    reason = reason.or(Some(
-                        "self slot reflection (fieldAt:put:, fieldAt:, hasField:, clearField:)",
-                    ));
-                } else if matches!(
-                    name.as_str(),
-                    "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:" | "sortBy:"
-                ) && writes_local(arguments)
-                {
-                    reason = reason.or(Some("a list operation whose block writes an outer local"));
-                } else if matches!(
-                    name.as_str(),
-                    "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:"
-                ) && writes_local(arguments)
-                {
-                    reason = reason.or(Some("a nil conditional whose arm assigns a local"));
+                        "whileTrue:"
+                            | "whileFalse:"
+                            | "whileTrue"
+                            | "whileFalse"
+                            | "timesRepeat:"
+                            | "to:do:"
+                            | "to:by:do:"
+                            | "do:"
+                            | "reverseDo:"
+                            | "doWithIndex:"
+                            | "keysAndValuesDo:"
+                            | "inject:into:"
+                            | "repeat"
+                    ) && (returns_in_block(arguments)
+                        || returns_in_block(std::slice::from_ref(receiver)))
+                    {
+                        reason = reason.or(Some(
+                            "a `^` in a loop body (a non-boolean conditional there raises \
+                         stateful_block_dispatch threaded, and runs in cell mode)",
+                        ));
+                    } else if receiver.is_self()
+                        && matches!(
+                            name.as_str(),
+                            "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
+                        )
+                    {
+                        reason = reason.or(Some(
+                            "self slot reflection (fieldAt:put:, fieldAt:, hasField:, clearField:)",
+                        ));
+                    } else if matches!(
+                        name.as_str(),
+                        "flatMap:"
+                            | "takeWhile:"
+                            | "dropWhile:"
+                            | "partition:"
+                            | "sort:"
+                            | "sortBy:"
+                    ) && writes_local(arguments)
+                    {
+                        reason =
+                            reason.or(Some("a list operation whose block writes an outer local"));
+                    } else if matches!(
+                        name.as_str(),
+                        "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:"
+                    ) && writes_local(arguments)
+                    {
+                        reason = reason.or(Some("a nil conditional whose arm assigns a local"));
+                    }
                 }
             });
         }

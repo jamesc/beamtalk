@@ -438,11 +438,6 @@ struct BeamHashCache {
 /// so a miss just costs one extra rebuild per affected file, never a stale
 /// skip.
 pub(crate) fn load_beam_hash_cache(build_dir: &Utf8Path) -> HashMap<String, String> {
-    // ADR 0156 Phase 1: beams built in the other actor-state mode are stale
-    // whatever their source hash says.
-    if !super::cell_mode_stamp::matches(build_dir) {
-        return HashMap::new();
-    }
     load_sidecar::<BeamHashCache>(build_dir).map_or_else(HashMap::new, |cache| cache.hashes)
 }
 
@@ -474,9 +469,6 @@ pub(crate) fn save_beam_hash_cache(build_dir: &Utf8Path, hashes: &HashMap<String
         version: BEAM_HASH_CACHE_VERSION,
         hashes: hashes.clone(),
     };
-    if let Err(e) = super::cell_mode_stamp::write(build_dir) {
-        warn!("{e}");
-    }
 
     save_sidecar(build_dir, cache);
 }

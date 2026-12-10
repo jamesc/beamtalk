@@ -60,6 +60,13 @@ Actor subclass: Bt5946Pin
       [self writeThenRaise] ensure: [sink record: self.x]
     ] on: Error do: [:e | nil]
 
+  // A cascade to `self` opts the method out of cell mode (it sends through the
+  // generic path, which rewinds), so it answers the threaded 0 in both modes.
+  viaCascadeSelfSend: sink =>
+    [
+      [self writeThenRaise; yourself] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
   viaDoBlock: sink =>
     [
       [self writeThenRaiseInSend] ensure: [sink record: self.x]
