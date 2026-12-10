@@ -6,14 +6,11 @@
 // change (BT-5948). Fixture: fixtures/bt5946pin.bt and bt5946sink.bt. Rules:
 // docs/development/actor-state-cell.md § 10.
 //
-// Tests marked KEPT pass today and must pass unchanged under cell-only mode.
-// The one assertion whose answer changes is `viaSelfSend` (0 threaded, 9 in
-// cell mode, ADR 0156 owner decision 3). BT-5948 (Phase 1) added the temporary
-// compile-wide flag `BEAMTALK_ACTOR_CELL_MODE=1`, so that test asserts the value
-// of the mode the fixtures were compiled in. The mode is read from the same
-// variable the compiler was run with, which the agreement oracle
-// (`just test-cell-mode-oracle`) sets for the build and the run alike. Phase 2
-// (BT-5949) makes cell mode the default and drops the 0.
+// Tests marked KEPT passed on the threaded lowering and pass unchanged in cell
+// mode. The answers that changed are the `ensure:` self-send cases (0 threaded,
+// 9 in cell mode, ADR 0156 owner decision 3). BT-5948 (Phase 1) gave them a
+// per-mode expectation behind a temporary compile flag; BT-5949 (Phase 2)
+// made cell mode the default and removed the flag, so 9 is the only answer.
 
 TestCase subclass: Bt5946ActorStateRulesTest
 
@@ -45,46 +42,33 @@ TestCase subclass: Bt5946ActorStateRulesTest
     Bt5946Pin spawn lexical: sink
     self assert: sink last equals: 7
 
-  // The one answer that changes with the mode. Threaded (default): the callee
-  // held its write in its locals when it raised, so the cleanup sees the entry
-  // state, 0. Cell mode: the write went to the cell when it was made, so the
-  // cleanup sees 9, the intended result.
+  // The callee's write went to the cell when it was made, so the cleanup sees
+  // 9 (before cell mode it saw the entry state, 0, because the callee held the
+  // write in its locals when it raised).
   testEnsureViaSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaSelfSend: sink
-    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
-      9
-    ] ifFalse: [0]
-    self assert: sink last equals: expected
+    self assert: sink last equals: 9
 
   // BT-5975: the aliased send and the inner send of `perform:` follow the same
-  // rule as the plain self send: 0 threaded, 9 in cell mode.
+  // rule as the plain self send: 9.
   testEnsureViaAliasedSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaAliasedSelfSend: sink
-    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
-      9
-    ] ifFalse: [0]
-    self assert: sink last equals: expected
+    self assert: sink last equals: 9
 
   testEnsureViaPerformSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaPerformSelfSend: sink
-    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
-      9
-    ] ifFalse: [0]
-    self assert: sink last equals: expected
+    self assert: sink last equals: 9
 
   // Was `...StaysThreaded` (BT-5948): the cascade to `self` opted the method
-  // out of cell mode, so it answered 0 in both modes. BT-5975 moved it to cell
-  // mode, so it follows the one rule: 0 threaded, 9 in cell mode.
+  // out of cell mode. BT-5975 moved it to cell mode, so it follows the one
+  // rule: 9.
   testEnsureViaCascadeSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaCascadeSelfSend: sink
-    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
-      9
-    ] ifFalse: [0]
-    self assert: sink last equals: expected
+    self assert: sink last equals: 9
 
   testEnsureViaDoBlockCleanupSeesCalleeWrite =>
     sink := Bt5946Sink spawn

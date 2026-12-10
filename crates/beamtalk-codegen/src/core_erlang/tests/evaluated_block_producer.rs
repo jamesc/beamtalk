@@ -117,6 +117,7 @@ fn every_repro_row_compiles_through_the_verifier_and_erlc() {
 
 #[test]
 fn the_unthreaded_evaluated_block_check_fails_every_repro_row_when_the_producer_is_off() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for (row, body) in ROWS {
         let src = source(body);
         match verifier_report(&src, Some(Fault::EvaluatedBlockNotAProducer)) {

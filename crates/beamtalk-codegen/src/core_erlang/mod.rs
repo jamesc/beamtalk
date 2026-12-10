@@ -197,7 +197,7 @@ pub(in crate::core_erlang) use generator::version::render_state_prefix;
 pub use generator::{CodeGenContext, CoreErlangGenerator};
 pub(in crate::core_erlang) use generator::{DirectCallClassInfo, DirectCallTable};
 pub(in crate::core_erlang) use nlr::NlrBoundary;
-pub use options::{CodegenOptions, GeneratedModule, actor_cell_mode_from_env};
+pub use options::{CodegenOptions, GeneratedModule};
 pub use threaded_expr::ReplProducerDoc;
 
 use beamtalk_cerl_doc::Document;

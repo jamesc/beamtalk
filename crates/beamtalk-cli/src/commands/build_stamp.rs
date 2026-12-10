@@ -70,10 +70,6 @@ pub(crate) fn build_flags(stdlib_mode: bool, allow_primitives: bool) -> String {
     if stdlib_mode {
         flags.push("stdlib-mode");
     }
-    // ADR 0156 Phase 1 (BT-5948): the temporary cell-mode flag changes what is emitted.
-    if beamtalk_codegen::core_erlang::actor_cell_mode_from_env() {
-        flags.push("actor-cell-mode");
-    }
     flags.join(",")
 }
 

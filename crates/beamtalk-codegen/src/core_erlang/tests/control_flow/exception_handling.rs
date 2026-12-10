@@ -558,6 +558,7 @@ fn compile_bt4312(src: &str, module: &str) -> String {
 
 #[test]
 fn test_bt4312_actor_ensure_cleanup_field_write_rides_the_return() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = compile_bt4312(
         concat!(
             "Actor subclass: Bt4312ActorEnsure\n",

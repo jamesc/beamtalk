@@ -1305,6 +1305,7 @@ Actor subclass: Foo
 
     #[test]
     fn test_on_do_with_state_mutation_in_handler_uses_threading() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Handler block mutates actor field — triggers generate_on_do_with_mutations,
         // which inlines block bodies with StateAcc threading instead of wrapping as
         // closures. Also exercises on_do_catch_boundary and
@@ -1337,6 +1338,7 @@ Actor subclass: Srv
 
     #[test]
     fn test_ensure_with_state_mutation_in_cleanup_uses_threading() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Cleanup block mutates actor field — triggers generate_ensure_with_mutations,
         // which inlines both try body and cleanup with StateAcc threading.
         let src = "\
@@ -1359,6 +1361,7 @@ Actor subclass: Srv
 
     #[test]
     fn test_ensure_with_state_mutation_in_try_body_uses_threading() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Try body (receiver block) mutates actor field — also triggers
         // generate_ensure_with_mutations. Exercises the try-body threading branch
         // (generate_exception_body_with_threading called for receiver_block).
@@ -1391,6 +1394,7 @@ Actor subclass: Srv
     #[test]
     fn test_bt3165_sibling_try_and_handler_arms_reaching_same_version_do_not_trip_nonlinear_version()
      {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // THE acceptance-criteria case `check_branch_frame_linearity` used
         // to guarantee only by never exercising real IR: on:do:'s try body
         // and handler body each perform exactly one field mutation, so BOTH
@@ -1419,6 +1423,7 @@ Actor subclass: Srv
 
     #[test]
     fn test_bt3165_sibling_ensure_arms_reaching_same_version_do_not_trip_nonlinear_version() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // `ensure:`'s three-sibling-arm shape: try body, success-path
         // cleanup, error-path cleanup (`cleanup_block` compiled twice) —
         // each performing exactly one field mutation, so all three

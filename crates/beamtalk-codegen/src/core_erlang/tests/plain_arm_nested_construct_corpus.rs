@@ -108,6 +108,7 @@ fn the_repro_passes_the_verifier() {
 
 #[test]
 fn the_pre_bt4460_arm_rule_compiles_the_repro_in_place() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let report = verifier_report(repro(), Some(Fault::ArmLoopOrFoldSitesOnly))
         .expect("the in-place construct is a verifier finding");
     assert!(
@@ -163,6 +164,7 @@ const IN_PLACE_BEFORE_BT4460: &[&str] = &[
 /// never reached it. Nothing else is reported.
 #[test]
 fn the_pre_bt4460_arm_rule_is_reported_over_the_corpus() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported = 0;
     let mut missed = Vec::new();
     for cell in cells(ACTOR).into_iter().filter(|c| c.name.ends_with("Arm")) {

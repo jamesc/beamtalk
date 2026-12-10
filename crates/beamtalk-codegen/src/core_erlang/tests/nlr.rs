@@ -233,6 +233,7 @@ fn every_throw_stores_its_state(code: &str) -> std::result::Result<usize, String
 
 #[test]
 fn every_actor_arm_return_stores_its_state_before_the_throw() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // The oracle itself: a bare throw fails it, a stored one passes.
     let bare = "let _NlrThrow@1 = call 'erlang':'throw'({'$bt_nlr', _NlrToken@1, V, State2}) in ";
     assert!(every_throw_stores_its_state(bare).is_err());
@@ -267,6 +268,7 @@ fn every_actor_arm_return_stores_its_state_before_the_throw() {
 #[test]
 fn an_arm_return_without_its_cell_store_is_rejected() {
     use crate::core_erlang::fault::Fault;
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut fired = 0;
     for (label, src) in arm_return_corpus() {
         let report = report_under(Fault::NlrThrowWithoutCellStore, &src);

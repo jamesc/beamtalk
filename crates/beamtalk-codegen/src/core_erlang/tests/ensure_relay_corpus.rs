@@ -478,6 +478,7 @@ fn compiled_cells() -> (Vec<(Cell, String)>, Vec<String>) {
 /// scope's cells, one method each, compile through `erlc` as one module.
 #[test]
 fn ensure_relay_corpus_compiles_and_relays() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let (compiled, mut failures) = compiled_cells();
     for (cell, code) in &compiled {
         let relays = code.contains("_EnsureNlrTok");
@@ -655,6 +656,7 @@ fn ensure_relay_corpus_fails_when_the_relay_rebuilds_at_the_site() {
 /// threaded body whose cleanup writes is one of them.
 #[test]
 fn ensure_relay_corpus_fails_when_a_foreign_return_takes_the_error_path() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let (compiled, mut failures) = compiled_cells();
     let mut fired_foreign = 0;
     for (cell, _) in &compiled {
@@ -694,6 +696,7 @@ fn ensure_relay_corpus_fails_when_a_foreign_return_takes_the_error_path() {
 /// does.
 #[test]
 fn a_class_method_running_in_its_caller_stores_no_foreign_cleanup() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let header = "Actor subclass: Bt4534CallerClassMethod\n  state: n = 0\n\n";
     let class_methods = "  class probe: blk =>\n    x := 0\n    [blk value] ensure: [x := 1]\n    x\n\n  class callProbe => self probe: [^1]\n";
     let instance_method = "  probe: blk =>\n    [blk value] ensure: [self.n := 40]\n    0\n";
@@ -869,6 +872,7 @@ fn nested_ensure_source(thrower: Thrower, depth: u32) -> String {
 /// compiles with the verifier on and, at depth 3, through `erlc`.
 #[test]
 fn ensure_relay_corpus_nested_cleanup_grows_as_three_to_the_depth() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut failures = Vec::new();
     let mut erlc_rows = Vec::new();
     for &thrower in THROWERS {

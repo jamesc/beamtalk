@@ -319,6 +319,7 @@ fn xref_pairs_receiver_types_with_the_sends_as_written() {
 /// arm writes a field is sequenced ahead of the `case` and runs once.
 #[test]
 fn ffi_receiver_of_state_threading_actor_conditional_compiles() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(
         "Actor subclass: P\n\
          \x20 state: n = 0\n\

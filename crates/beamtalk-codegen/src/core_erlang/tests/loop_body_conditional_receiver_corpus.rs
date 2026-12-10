@@ -270,6 +270,7 @@ fn loop_body_conditional_receiver_value_positions_compile() {
 #[cfg(debug_assertions)]
 #[test]
 fn loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut missed = Vec::new();
     for (name, body) in rows()
         .into_iter()

@@ -9,6 +9,7 @@ use super::*;
 
 #[test]
 fn test_generate_empty_module() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let module = Module::new(Vec::new(), Span::new(0, 0));
     let result = generate(&module);
     assert!(result.is_ok());

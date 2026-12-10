@@ -1260,6 +1260,7 @@ mod tests {
 
     #[test]
     fn test_if_true_mutation_bypasses_runtime_dispatch() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Actor ifTrue: with field mutation compiles to inline case (not runtime dispatch).
         // Also verifies the non-taken (false) branch answers the receiver,
         // `{_CondN, State}` (BT-4189: `False>>ifTrue: => self`, not `nil`).
@@ -1320,6 +1321,7 @@ mod tests {
 
     #[test]
     fn test_if_false_mutation_threads_state_in_false_arm() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Actor ifFalse: with field mutation compiles to inline case with false branch mutating
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  dec: flag =>\n    flag ifFalse: [self.n := self.n - 1].\n    self.n\n";
         let code = codegen(src);
@@ -1498,6 +1500,7 @@ mod tests {
     /// scratch map, send, answer the reloaded cell as the arm's state.
     #[test]
     fn actor_field_fallback_brackets_the_send() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         let code = codegen(
             "Actor subclass: C\n  state: n = 0\n\n  run: x =>\n    x ifTrue: [self.n := 1]\n    self.n\n",
         );
@@ -1707,6 +1710,7 @@ mod tests {
 
     #[test]
     fn test_collect_wrapping_if_true_with_field_mutation() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // collect: block containing ifTrue: with self.field := mutation.
         // The field mutation inside the conditional must be threaded through the
         // collect: loop accumulator, not silently lost.
@@ -1721,6 +1725,7 @@ mod tests {
 
     #[test]
     fn test_if_true_wrapping_do_with_field_mutation() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // ifTrue: wrapping do: block with self.field := mutation.
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | self.n := self.n + each]]\n    self.n\n";
         let code = codegen(src);
@@ -1736,6 +1741,7 @@ mod tests {
 
     #[test]
     fn test_do_wrapping_if_true_with_field_mutation() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // do: block containing ifTrue: with self.field := mutation.
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: list =>\n    list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]\n    self.n\n";
         let code = codegen(src);
@@ -1747,6 +1753,7 @@ mod tests {
 
     #[test]
     fn test_triple_nested_if_true_do_if_true_with_field_mutation() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // ifTrue: wrapping do: wrapping ifTrue: with self.field := mutation.
         let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]]\n    self.n\n";
         let code = codegen(src);

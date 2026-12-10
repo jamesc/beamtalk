@@ -143,6 +143,7 @@ fn super_send_value_position_corpus_threads_state() {
 
 #[test]
 fn the_super_send_corpus_fails_without_the_producer() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let escaped: Vec<String> = cases()
         .iter()
         .filter(|(_, _, root_form)| *root_form)

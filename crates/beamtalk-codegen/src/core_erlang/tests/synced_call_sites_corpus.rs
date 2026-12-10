@@ -395,6 +395,7 @@ fn the_construct_matrix_compiles_through_erlc() {
 
 #[test]
 fn the_probe_sees_a_missing_bracket() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Fault injection: with brackets suppressed every user-code call is a gap, and
     // the probe names the site that compiled it.
     let src = "Actor subclass: Probe\n  state: n = 0\n\n  poke: o =>\n    o foo.\n    self.n\n";
@@ -411,6 +412,7 @@ fn the_probe_sees_a_missing_bracket() {
 
 #[test]
 fn the_probe_sees_a_stale_read_in_a_bracketed_loop() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4180 fault injection: with the read choke point ignoring the bracket,
     // a field read in a bracketed loop is logged as a `stale-read` site.
     let src = "Actor subclass: Probe\n  state: n = 0\n\n  run: xs =>\n    x := 0.\n    t := 0.\n    xs do: [:e | x := x + e. t := self.n].\n    t\n";

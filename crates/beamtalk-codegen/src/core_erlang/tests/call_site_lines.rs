@@ -577,6 +577,7 @@ fn assert_loop_entry_lines(code: &str, lines: &[u32]) {
 /// (the other `ConditionalLoop` lowerings), in a multi-line method.
 #[test]
 fn threaded_ir_state_loops_annotate_their_entry_apply() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = concat!(
         "Actor subclass: Counter\n",
         "  state: n :: Integer = 0\n",
@@ -613,6 +614,7 @@ fn the_scanner_finds_static_named_loop_entries_not_back_edges() {
 /// `dispatch`. The raising frame of a does-not-understand is the `raise` call.
 #[test]
 fn a_self_send_annotates_its_dispatch_and_error_calls_bt_4850() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen_with_lines(concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",

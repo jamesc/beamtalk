@@ -105,6 +105,7 @@ mod tests {
 
     #[test]
     fn test_dict_do_with_field_mutation_uses_maps_values_foldl() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Map-literal do: with a field mutation generates maps:values + lists:foldl
         // for state threading (not a simple foreach, because the field must be updated).
         let src = concat!(
@@ -130,6 +131,7 @@ mod tests {
 
     #[test]
     fn test_dict_do_with_local_mutation_uses_tuple_acc() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // Map-literal do: with only a local variable mutation uses the tuple-accumulator
         // path: the threaded local is packed into a flat tuple {Total} as the
         // foldl accumulator instead of a StateAcc map, so element/2 reads it inside the
@@ -215,6 +217,7 @@ mod tests {
 
     #[test]
     fn test_dict_do_with_key_field_mutation_iterates_guarded_pairs_with_foldl() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // doWithKey: with a field mutation generates the guarded pairs + lists:foldl.
         // The foldl lambda receives {K, V} pairs extracted from the list.
         let src = concat!(
@@ -240,6 +243,7 @@ mod tests {
 
     #[test]
     fn test_dict_do_with_key_destructures_pair_into_key_and_value() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // The doWithKey: lambda receives {K, V} pairs from maps:to_list.
         // Each pair is destructured: key = element(1, Pair), value = element(2, Pair).
         let src = concat!(
@@ -289,6 +293,7 @@ mod tests {
 
     #[test]
     fn test_keys_and_values_do_is_alias_for_do_with_key_and_guards_the_receiver() {
+        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
         // keysAndValuesDo: is handled by the same code path as doWithKey:.
         // Both selectors must trigger the guarded pairs + lists:foldl for mutation blocks.
         let src_dwk = concat!(
