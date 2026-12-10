@@ -374,7 +374,7 @@ expire(Ref, #state{queue = Queue} = State) ->
             State
     end.
 
--spec start_timer(wait(), beamtalk_workspace_install_job:job()) -> reference() | undefined.
+-spec start_timer(wait(), #{ref := reference(), _ => _}) -> reference() | undefined.
 start_timer({deadline, Ms}, #{ref := Ref}) ->
     erlang:send_after(Ms, self(), {deadline, Ref});
 start_timer(_Wait, _Job) ->
