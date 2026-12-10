@@ -272,6 +272,26 @@ fn early_return_in_bracketed_loop_carries_live_cell() {
 }
 
 #[test]
+fn early_return_in_loop_lowers_in_cell_mode() {
+    // BT-5981: a `^` in a loop body no longer opts out of cell mode, so the
+    // method threads no `State` through the loop and the `^` answers the cell
+    // as it stands (a field write made before it survives).
+    for body in [
+        "run: xs =>\n    xs do: [:m | self.n := m. ^ m]\n    self.n\n",
+        "run: xs =>\n    acc := 0.\n    xs do: [:m | acc := acc + m. ^ acc]\n    acc\n",
+    ] {
+        let src = format!("{ACTOR_PREAMBLE}  {body}");
+        let out = codegen(&src);
+        assert!(
+            !out.contains("StateAcc"),
+            "cell mode threads no StateAcc:\n{out}"
+        );
+        assert!(out.contains("'$bt_nlr'"), "nlr throw:\n{out}");
+        assert_eq!(enforce_report(&src), None);
+    }
+}
+
+#[test]
 fn guarded_op_gap_fires_loud_without_marker() {
     let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Under the no-brackets fault no marker is pushed, so the exemption

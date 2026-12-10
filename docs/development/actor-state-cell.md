@@ -816,8 +816,9 @@ threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists it as
 operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:`, `sort:`, `sortBy:`). A `^` in a loop body no longer
 opts out (BT-5981, owner decision 2026-12-10: a non-boolean conditional receiver
-inside such a loop raises `does_not_understand`, as anywhere else, where the
-threaded lowering raised `stateful_block_dispatch`). A nil conditional whose arm
+inside such a loop that implements the selector and calls the block now runs the
+arm, where the threaded lowering raised `stateful_block_dispatch`; one that does
+not understand the selector raises `does_not_understand` in both). A nil conditional whose arm
 assigns a local no longer opts out (BT-5980): the arm is a closure, and a
 producer right-hand side in a cell closure's local assignment now lowers
 through `threaded_expression`, which unpacks the locals the producer packs.

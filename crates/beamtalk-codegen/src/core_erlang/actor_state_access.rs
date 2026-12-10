@@ -291,37 +291,24 @@ impl CoreErlangGenerator {
             beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
                 // Every message the node sends: a cascade's messages are not
                 // `MessageSend` nodes.
-                let sends: Vec<(&Expression, String, &[Expression])> = match e {
+                let sends: Vec<(String, &[Expression])> = match e {
                     Expression::MessageSend {
-                        receiver,
                         selector,
                         arguments,
                         ..
-                    } => vec![(
-                        &**receiver,
-                        selector.name().to_string(),
-                        arguments.as_slice(),
-                    )],
-                    Expression::Cascade {
-                        receiver, messages, ..
-                    } => {
+                    } => vec![(selector.name().to_string(), arguments.as_slice())],
+                    Expression::Cascade { messages, .. } => {
                         // A cascade to `self` sends through the generic runtime
                         // path, which keeps the cell on error in a cell-mode
                         // module (BT-5975), so it no longer opts out.
                         messages
                             .iter()
-                            .map(|m| {
-                                (
-                                    &**receiver,
-                                    m.selector.name().to_string(),
-                                    m.arguments.as_slice(),
-                                )
-                            })
+                            .map(|m| (m.selector.name().to_string(), m.arguments.as_slice()))
                             .collect()
                     }
                     _ => return,
                 };
-                for (_, name, arguments) in sends {
+                for (name, arguments) in sends {
                     reason = reason.or(send_opt_out(&name, arguments));
                 }
             });

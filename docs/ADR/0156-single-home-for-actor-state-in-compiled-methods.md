@@ -25,10 +25,12 @@ Decided 2026-12-09, answering [What the owner decides](#what-the-owner-decides):
    shape-dependent answer with a consistent one, and is listed in the CHANGELOG.
 4. **Threshold (Q5):** condition C3 below.
 5. **`^` in a loop body (BT-5981, decided 2026-12-10):** changed. A method with a
-   `^` in a loop body lowers in cell mode, with no threaded opt-out. A
-   non-boolean conditional receiver inside such a loop raises the usual
-   `does_not_understand`, where the threaded lowering raised
-   `stateful_block_dispatch`. `NonBooleanConditionalReceiverTest` pins the new
+   `^` in a loop body lowers in cell mode, with no threaded opt-out. Inside such
+   a loop, a non-boolean conditional receiver that implements the selector and
+   calls the block now runs the arm (its writes land, its `^` leaves the
+   method), where the threaded lowering raised `stateful_block_dispatch`. A
+   receiver that does not understand the selector raises `does_not_understand`
+   in both lowerings. `NonBooleanConditionalReceiverTest` pins the new
    behaviour; it is listed in the CHANGELOG.
 
 Conditions, each a gate in [Implementation](#implementation):
