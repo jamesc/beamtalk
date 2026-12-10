@@ -85,7 +85,11 @@ Actor subclass: NonBooleanCondActor
     [i < 1]
       whileTrue: [
         i := i + 1
-        x ifTrue: [self.n := 9. ^self.n]
+        x
+          ifTrue: [
+            self.n := 9
+            ^self.n
+          ]
       ]
     #none
 
