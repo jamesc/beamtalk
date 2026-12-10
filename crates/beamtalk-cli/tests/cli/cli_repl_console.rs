@@ -55,23 +55,21 @@ impl Stripper {
         };
         let mut out = String::new();
         for c in text.chars() {
-            self.state = match (self.state, c) {
-                (StripState::Text, '\x1b') => StripState::Escape,
-                (StripState::Text, c) => {
+            self.state = match self.state {
+                StripState::Text if c == '\x1b' => StripState::Escape,
+                StripState::Text => {
                     if c != '\r' {
                         out.push(c);
                     }
                     StripState::Text
                 }
-                (StripState::Escape, '[') => StripState::Csi,
-                (StripState::Escape, ']') => StripState::Osc,
-                (StripState::Csi, c) if ('\x40'..='\x7e').contains(&c) => StripState::Text,
-                (StripState::Csi, _) => StripState::Csi,
-                (StripState::Osc, '\x1b') => StripState::OscEscape,
-                (StripState::Osc, _) => StripState::Osc,
-                (StripState::Escape | StripState::OscEscape, _) | (StripState::Osc, '\x07') => {
-                    StripState::Text
-                }
+                StripState::Escape if c == '[' => StripState::Csi,
+                StripState::Escape if c == ']' => StripState::Osc,
+                StripState::Csi if !('\x40'..='\x7e').contains(&c) => StripState::Csi,
+                StripState::Osc if c == '\x1b' => StripState::OscEscape,
+                StripState::Osc if c != '\x07' => StripState::Osc,
+                // The end of a sequence: a final byte, BEL, or the `\` of ST.
+                _ => StripState::Text,
             };
         }
         self.partial = rest.to_vec();
