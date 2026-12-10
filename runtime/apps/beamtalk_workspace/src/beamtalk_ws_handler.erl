@@ -543,8 +543,13 @@ terminate(
     }
 ) ->
     %% BT-5933: a request job dies with its connection. An edit it waits on is
-    %% a separate job (A1/A2) and carries on.
-    [exit(Pid, kill) || Pid <- maps:keys(Jobs)],
+    %% a separate job (A1/A2) and carries on, and so does a job that writes
+    %% (`beamtalk_repl_jobs:survives_owner/1`, BT-6001).
+    [
+        exit(Pid, kill)
+     || {Pid, {_MonRef, Msg}} <- maps:to_list(Jobs),
+        not job_survives_connection(Msg)
+    ],
     %% BT-5127: give the connection-cap slot back.
     beamtalk_ws_conn_cap:release(),
     ?LOG_INFO("WebSocket client disconnected", #{
@@ -1069,13 +1074,23 @@ start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
     Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
     %% A test op is also registered under its `run` id, so `cancel-tests` finds it (BT-5934).
     Alias = beamtalk_repl_test_runs:job_alias(Msg),
-    case beamtalk_repl_jobs:start(SessionPid, beamtalk_repl_protocol:get_id(Msg), [Alias], Work) of
+    Detached = job_survives_connection(Msg),
+    case
+        beamtalk_repl_jobs:start(
+            SessionPid, beamtalk_repl_protocol:get_id(Msg), [Alias], Work, #{detached => Detached}
+        )
+    of
         {ok, Pid, MonRef} ->
             {ok, State#ws_state{jobs = Jobs#{Pid => {MonRef, Msg}}}};
         {error, duplicate} ->
             Err = beamtalk_repl_errors:duplicate_request_id(beamtalk_repl_protocol:get_id(Msg)),
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end.
+
+job_survives_connection(undefined) ->
+    false;
+job_survives_connection(Msg) ->
+    beamtalk_repl_jobs:survives_owner(beamtalk_repl_protocol:get_op(Msg)).
 
 %% A request job reported back (or died): answer its request.
 request_job_done(Pid, Response, State = #ws_state{jobs = Jobs}) ->

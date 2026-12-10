@@ -25,7 +25,7 @@ owner from the `'DOWN'`. A job that waits on an edit job (A1/A2) is only the
 waiter: killing it does not stop the edit (`beamtalk_workspace_install_job`).
 """.
 
--export([start/3, start/4, interrupt/2]).
+-export([start/3, start/4, start/5, interrupt/2, survives_owner/1]).
 
 -doc """
 Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
@@ -48,7 +48,29 @@ every job holding it, as `cancel-tests` kills every process of a run.
 """.
 -spec start(pid(), term(), [term()], fun(() -> term())) ->
     {ok, pid(), reference()} | {error, duplicate}.
-start(SessionPid, Id, Aliases, Work) when is_function(Work, 0), is_list(Aliases) ->
+start(SessionPid, Id, Aliases, Work) ->
+    start(SessionPid, Id, Aliases, Work, #{}).
+
+-doc """
+Ops whose job outlives its connection (ADR 0157 "Connection close": a job for a
+read-only or cancellable op dies with its connection, a job that writes never
+does). `flush` writes the workspace's source files; before request jobs it ran
+synchronously in the socket process, which a socket close could not cut short
+(BT-5648). Only an explicit `interrupt {target}` stops such a job.
+""".
+-spec survives_owner(term()) -> boolean().
+survives_owner(<<"flush">>) -> true;
+survives_owner(_Op) -> false.
+
+-doc """
+`start/4` with options. `#{detached => true}` leaves out the owner watcher, so
+the job carries on if its owner dies (see `survives_owner/1`).
+""".
+-spec start(pid(), term(), [term()], fun(() -> term()), #{detached => boolean()}) ->
+    {ok, pid(), reference()} | {error, duplicate}.
+start(SessionPid, Id, Aliases, Work, Opts) when
+    is_function(Work, 0), is_list(Aliases), is_map(Opts)
+->
     case registered(SessionPid, Id) of
         [_ | _] ->
             {error, duplicate};
@@ -70,7 +92,10 @@ start(SessionPid, Id, Aliases, Work) when is_function(Work, 0), is_list(Aliases)
                 end,
                 [Id | Aliases]
             ),
-            watch_owner(Owner, Pid),
+            case maps:get(detached, Opts, false) of
+                true -> ok;
+                false -> watch_owner(Owner, Pid)
+            end,
             Pid ! {Ref, go},
             {ok, Pid, MonRef}
     end.
