@@ -4,12 +4,12 @@
 //! `beamtalk repl` on a real console (BT-5968, BT-5971).
 //!
 //! beamtalk-uat drives the REPL through a pty on Linux and macOS, and through
-//! a ConPTY (a Windows pseudo console) on Windows. `cli_repl_piped` covers a
+//! a `ConPTY` (a Windows pseudo console) on Windows. `cli_repl_piped` covers a
 //! piped stdin; these tests give the REPL a console as its stdin and stdout, so
 //! the terminal paths run: rustyline for the prompt, a cooked `read_line` for
 //! the `[y/N]` confirmation, and the console's Ctrl-C for an interrupt.
 //!
-//! Runs on Windows (ConPTY), where the bugs were found; elsewhere it is
+//! Runs on Windows (`ConPTY`), where the bugs were found; elsewhere it is
 //! ignored with the other live-workspace tests.
 
 use std::io::{Read, Write};
@@ -168,7 +168,7 @@ fn remove_class_answers_on_a_console_bt_5968() {
         name: None,
     };
     let mut repl = ConsoleRepl::start(project.path());
-    let within = Duration::from_secs(60);
+    let within = Duration::from_mins(1);
 
     assert!(
         repl.eval("Greeter new hello", within).contains("\"hello\""),
