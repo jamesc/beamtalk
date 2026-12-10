@@ -70,7 +70,10 @@ impl CoreErlangGenerator {
             base_state: &seed.base_state,
             arm: arm_frame.as_ref(),
         };
-        let match_doc = self.generate_match_after_scrutinee(arms, &value_doc, Some(&threading))?;
+        let match_doc = self
+            .generate_match_after_scrutinee(arms, &value_doc, Some(&threading))?
+            .into_carrier("generate_match_producer")?
+            .into_doc();
         let tuple_doc = docvec![inline_prelude, seed.doc, match_doc];
         let tv = self.conditional_tuple_to_threaded_value(
             ThreadedCarrier::new(tuple_doc),

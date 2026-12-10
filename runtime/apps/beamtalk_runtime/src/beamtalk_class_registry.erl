@@ -607,6 +607,7 @@ They are intentionally replaced during stdlib initialization.
 is_bootstrap_stub_module(beamtalk_class_bt) -> true;
 is_bootstrap_stub_module(beamtalk_metaclass_bt) -> true;
 is_bootstrap_stub_module(beamtalk_class_builder_bt) -> true;
+is_bootstrap_stub_module(beamtalk_future_class_bt) -> true;
 is_bootstrap_stub_module(_) -> false.
 
 -doc """

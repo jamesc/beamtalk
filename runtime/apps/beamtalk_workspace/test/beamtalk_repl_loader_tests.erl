@@ -1436,9 +1436,12 @@ t_first_load_recheck_clash_keeps_load(Proj) ->
             "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
         )
     ),
+    %% BT-5954: both are edits of the single writer, so the reload cannot run
+    %% inside U's install. U is parked after its compile, before it submits its
+    %% install edit; the reload then commits first and U's install re-checks.
     {Loaded, Reloaded} = race(
-        beamtalk_repl_loader_activate,
-        activate_module,
+        beamtalk_workspace_edit_executor,
+        run,
         list_to_binary(UName),
         fun() -> beamtalk_repl_loader:handle_load(UPath, State2) end,
         fun() ->
@@ -2024,7 +2027,7 @@ assert_has_method(ClassAtom, ClassBin, Selector) ->
 
 %% Run `First` until it calls `GateMod:GateFun` (its first call of it), park it
 %% there, then run `Second` until it either finishes or waits for class `Key`'s
-%% edit lock, then let `First` go. Returns `{FirstResult, SecondResult}`.
+%% edit lock (or for the edit executor), then let `First` go. Returns `{FirstResult, SecondResult}`.
 %% Without the lock, `Second` runs entirely inside `First`'s window; with it,
 %% `Second` waits, so the two run one after the other.
 race(GateMod, GateFun, Key, First, Second) ->
@@ -2068,6 +2071,11 @@ gate_fun(beamtalk_repl_loader_activate, activate_module) ->
         gate(),
         meck:passthrough([M, C, P, N])
     end;
+gate_fun(beamtalk_workspace_edit_executor, run) ->
+    fun(E, F) ->
+        gate(),
+        meck:passthrough([E, F])
+    end;
 gate_fun(beamtalk_repl_loader_reload, install_reload_result) ->
     fun(R, P) ->
         gate(),
@@ -2104,8 +2112,11 @@ race_result(Pid) ->
 wait_done_or_waiting(Pid, Key, Deadline) when Deadline > 0 ->
     %% The edit waits in its install job (BT-5923), not in `Pid`, and the only
     %% process that can be queued for `Key` here is that job: the other edit
-    %% holds the lock.
-    Waiting = beamtalk_workspace_class_lock:queued(Key) =/= [],
+    %% holds the lock. An edit on the single writer (ADR 0157 A2, BT-5953) waits
+    %% in the executor's queue instead, under its submitter `Pid`.
+    Waiting =
+        beamtalk_workspace_class_lock:queued(Key) =/= [] orelse
+            lists:member(Pid, beamtalk_workspace_edit_executor:queued()),
     case Waiting orelse not is_process_alive(Pid) of
         true ->
             ok;

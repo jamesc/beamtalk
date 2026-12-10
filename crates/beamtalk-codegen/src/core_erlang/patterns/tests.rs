@@ -47,6 +47,8 @@ fn test_type_pattern_string_uses_tag_test() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         output.contains("'beamtalk_string'"),
@@ -64,6 +66,8 @@ fn test_type_pattern_integer_uses_is_integer() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(
@@ -83,6 +87,8 @@ fn test_type_pattern_float_uses_is_float() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         output.contains("'erlang':'is_float'"),
@@ -101,6 +107,8 @@ fn test_type_pattern_list_uses_is_list() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         output.contains("'erlang':'is_list'"),
@@ -118,6 +126,8 @@ fn test_type_pattern_dictionary_uses_nested_map_tag_check() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(
@@ -151,6 +161,8 @@ fn test_type_pattern_symbol_excludes_nil_true_false() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         output.contains("'erlang':'is_atom'"),
@@ -177,6 +189,8 @@ fn test_type_pattern_boolean_is_exact_literal_match_not_is_atom() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         !output.contains("is_atom"),
@@ -198,6 +212,8 @@ fn test_type_pattern_tagged_class_uses_beamtalk_class_map_check() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(
@@ -224,6 +240,8 @@ fn test_type_pattern_binds_value_to_binding_name() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(
@@ -260,6 +278,8 @@ fn test_type_pattern_guard_scopes_over_binding() {
     let output = generator
         .generate_match(&value, &arms)
         .unwrap()
+        .into_value("generate_match")
+        .unwrap()
         .to_pretty_string();
     assert!(
         output.contains("'beamtalk_string'"),
@@ -290,6 +310,8 @@ fn test_match_mixes_primitive_type_arm_and_native_arm_in_one_case() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(
@@ -590,6 +612,8 @@ fn test_nested_binary_in_tuple_unwraps_string_element() {
     ];
     let output = generator
         .generate_match(&value, &arms)
+        .unwrap()
+        .into_value("generate_match")
         .unwrap()
         .to_pretty_string();
     assert!(

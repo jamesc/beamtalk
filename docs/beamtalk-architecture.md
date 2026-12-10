@@ -643,7 +643,7 @@ handle_cast({hot_reload, Module, Binary}, State) ->
 
 ## Future/Promise Implementation
 
-Beamtalk is async-first: message sends return futures by default. This section describes the implementation.
+Message sends are synchronous (ADR 0043): an actor send returns the value directly, and `await`, `awaitForever` and `await:` are not messages (BT-5909). A future is an FFI-only library, `beamtalk_future`, for Erlang code and for Beamtalk that creates one through FFI, e.g. `(Erlang beamtalk_future) new`. A future handle is the tuple `{beamtalk_future, Pid}` and reports its class as `Future`. This section describes that library.
 
 ### Design Choice: Lightweight Processes
 
@@ -710,45 +710,17 @@ rejected(Reason) ->
     end.
 ```
 
-### Async Send Compilation
+### Waiting for a Future
 
-**Beamtalk:**
-```
-result := agent analyze: data
-```
+No message sent to a future waits for it, and `x await` on a non-future raises `does_not_understand`. Code that needs a future's value calls the library directly:
 
-**Compiles to:**
-```erlang
-%% Create future
-FuturePid = beamtalk_future:new(),
-
-%% Send async message with future reference
-gen_server:cast(AgentPid, {'analyze:', [Data], FuturePid}),
-
-%% Bind future to variable
-Result = FuturePid
+```beamtalk
+future := (Erlang beamtalk_future) new
+(Erlang beamtalk_future) resolve: future with: 7
+(Erlang beamtalk_future) await: future   // => 7
 ```
 
-### await Implementation
-
-**Beamtalk:**
-```
-value := result await
-```
-
-**Compiles to:**
-```erlang
-%% Register as waiter
-FuturePid ! {await, self()},
-
-%% Block until resolved
-Value = receive
-    {future_resolved, FuturePid, V} -> V;
-    {future_rejected, FuturePid, Reason} -> error(Reason)
-after 30000 ->
-    error(future_timeout)
-end
-```
+`beamtalk_future:await/1,2` blocks until the future resolves or rejects (a rejection raises), with a timeout. The REPL still auto-awaits a future handle it is given as a result.
 
 ### Future Cleanup
 

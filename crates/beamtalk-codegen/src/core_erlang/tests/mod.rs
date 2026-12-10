@@ -368,6 +368,7 @@ pub(crate) fn make_value_subclass_point() -> Module {
     }
 }
 
+mod actor_cell_mode;
 mod analysis_handoff;
 mod arm_local_slot_verifier_corpus;
 mod arm_operand_carrier_corpus;
@@ -444,6 +445,7 @@ mod racing_operand_corpus;
 mod recv_type;
 mod repl_cached_binding_corpus;
 mod residual_dynamic_sends;
+mod return_threading_construct;
 mod shadowed_class_direct_calls;
 mod sibling_snapshot;
 mod stale_read_sites;
@@ -455,9 +457,7 @@ mod synced_call_sites_corpus;
 mod synced_calls;
 mod threaded_locals;
 mod threaded_locals_agreement;
-mod tier2_block_local_corpus;
-mod tier2_block_local_inner_loop;
-mod tier2_merge;
+mod tier2_dead_corpus;
 mod trait_flattening;
 mod tuple_acc_state_read_corpus;
 mod typed_protocol;
@@ -470,6 +470,7 @@ mod value_type_fold_family_corpus;
 mod verifier_surfacing;
 mod while_condition_binding_corpus;
 mod while_condition_carrier_corpus;
+mod while_condition_match_tail;
 
 #[test]
 fn erlc_rejected_rows_names_exactly_the_bad_rows() {

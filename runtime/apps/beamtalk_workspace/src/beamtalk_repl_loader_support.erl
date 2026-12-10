@@ -34,6 +34,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     with_module_classes_locked/2,
     with_module_classes_locked/3,
     with_discovered_module_classes_locked/3,
+    run_edit/3,
     answer_lock_refusal/3,
     class_busy_error/1,
     maybe_add_loaded_module/2,
@@ -211,25 +212,49 @@ taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
     fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
 ) -> T.
 with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
-    answer_lock_refusal(
-        fun(Locked) ->
-            beamtalk_workspace_install_job:with_discovered_payload(
-                fun() ->
-                    {ClassNames, Payload} = Discover(),
-                    Keys = lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
-                    {Keys, {Keys, Payload}}
+    %% BT-5955: one edit of the single writer (ADR 0157 A2). The classes are
+    %% discovered inside the edit, so the queue is told none up front; the own-class
+    %% rule is applied to the discovered set by the lock entry point below.
+    run_edit(
+        [],
+        fun() ->
+            answer_lock_refusal(
+                fun(Locked) ->
+                    beamtalk_workspace_install_job:with_discovered_payload(
+                        fun() ->
+                            {ClassNames, Payload} = Discover(),
+                            Keys = lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
+                            {Keys, {Keys, Payload}}
+                        end,
+                        fun(Held, {Keys, Payload}) ->
+                            case [Key || Key <- Keys, not lists:member(Key, Held)] of
+                                [] -> Locked(Payload);
+                                [Key | _] -> erlang:error({class_lock_busy, Key})
+                            end
+                        end
+                    )
                 end,
-                fun(Held, {Keys, Payload}) ->
-                    case [Key || Key <- Keys, not lists:member(Key, Held)] of
-                        [] -> Locked(Payload);
-                        [Key | _] -> erlang:error({class_lock_busy, Key})
-                    end
-                end
+                Fun,
+                OnBusy
             )
         end,
-        Fun,
         OnBusy
     ).
+
+-doc """
+Run `Body` as one edit of the single writer, `beamtalk_workspace_edit_executor`
+(ADR 0157 A2, BT-5955). `Keys` names the classes it touches, for the queue and the
+own-class rule. A refusal where nothing ran (the executor stopped before the edit
+started) is answered `OnBusy(Error)`, in the entry point's own result shape. What
+`Body` raises is raised in the caller. The body still takes the class locks, the
+exclusion against the entry points that have not moved to the executor yet.
+""".
+-spec run_edit([binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
+run_edit(Keys, Body, OnBusy) ->
+    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Body() end) of
+        {ok, Result} -> Result;
+        {error, Busy} -> OnBusy(Busy)
+    end.
 
 -doc """
 Run `Fun` through `Lock` (a function that runs its argument holding some class

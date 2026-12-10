@@ -324,25 +324,17 @@ pub(in crate::core_erlang) fn render(
                 call,
                 result,
                 load,
-                tier2_local_rebinds,
                 fast_path,
                 ..
             } => docs.push(match (fast_path, result, load) {
                 // BT-4279: a fast path renders only when the bracket has a
-                // result and a reload and no Tier 2 rebinds; the verifier
+                // result and a reload; the verifier
                 // reports any other shape (`FastPathOnUnsplittableBracket`),
                 // which then renders as the plain bracket.
-                (Some(fast), Some(result), Some(load)) if tier2_local_rebinds.is_empty() => {
+                (Some(fast), Some(result), Some(load)) => {
                     render_fast_path_synced_call(store, call, result, load, fast, ctx)
                 }
-                _ => render_synced_call(
-                    store,
-                    call,
-                    result.as_deref(),
-                    load.as_ref(),
-                    tier2_local_rebinds,
-                    ctx,
-                ),
+                _ => render_synced_call(store, call, result.as_deref(), load.as_ref(), ctx),
             }),
         }
     }
@@ -415,7 +407,6 @@ fn render_synced_call(
     call: &Document<'static>,
     result: Option<&str>,
     load: Option<&VersionedVar>,
-    tier2_local_rebinds: &[(String, String)],
     ctx: &RenderCtx,
 ) -> Document<'static> {
     let store_name = ctx.resolve_prefix(store);
@@ -430,23 +421,7 @@ fn render_synced_call(
     }
     if let Some(load) = load {
         let load_name = ctx.resolve_prefix(load);
-        parts.push(form::let_prefix(
-            leaf::var(load_name.clone()),
-            cell_take_call(),
-        ));
-        // BT-4122: a merged Tier 2 call mutated caller-scope locals (the
-        // only bracketed call that can); rebind each live Core name from
-        // the reloaded state, like the statement unpacker's rebinds.
-        for (core_var, key) in tier2_local_rebinds {
-            parts.push(form::let_prefix(
-                leaf::var(core_var.clone()),
-                form::call(
-                    "maps",
-                    "get",
-                    [leaf::atom(key.clone()), leaf::var(load_name.clone())],
-                ),
-            ));
-        }
+        parts.push(form::let_prefix(leaf::var(load_name), cell_take_call()));
     }
     Document::Vec(parts)
 }

@@ -300,11 +300,12 @@ impl<'d> Walker<'d> {
             // ADR 0133: a block literal that is the value of a collection
             // operation's block (`collect: [:x | [t := t + x]]`) escapes into
             // the operation's result.
-            if i + 1 == body.len()
-                && self.containers.last() == Some(&Container::ListOpBody)
-                && let Expression::Block(block) = stmt.expression.unwrap_parens()
-            {
-                self.report_literal(block, &Escape::CollectionResult);
+            // BT-5964: follow the value through `match:` arms as well
+            // (`collect: [:e | e match: [1 -> [t := t + 1]; _ -> [0]]]`).
+            if i + 1 == body.len() && self.containers.last() == Some(&Container::ListOpBody) {
+                for block in value_blocks(&stmt.expression) {
+                    self.report_literal(block, &Escape::CollectionResult);
+                }
             }
             self.expr(&stmt.expression, Position::Statement);
         }

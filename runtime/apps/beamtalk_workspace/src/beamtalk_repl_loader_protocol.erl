@@ -151,25 +151,38 @@ reload_protocol_fanout(
             %% lock it cannot take in order. That refusal answers a structured
             %% busy error, as the protocol edit entry points do (BT-5775); a
             %% busy error raised once the locks are held propagates unchanged.
-            beamtalk_repl_loader_support:answer_lock_refusal(
-                fun(Locked) ->
-                    with_protocol_and_users(
-                        maps:get(protocols, ProtocolInfo), ProtocolAtoms, Locked
+            %%
+            %% BT-5954: the whole reload is one edit of the single writer
+            %% (ADR 0157 A2), queued behind earlier edits and run in an install
+            %% job with its journal; the locks above stay inside it as the
+            %% exclusion against the entry points not yet moved to the executor.
+            run_protocol_edit(
+                maps:get(protocols, ProtocolInfo),
+                fun() ->
+                    beamtalk_repl_loader_support:answer_lock_refusal(
+                        fun(Locked) ->
+                            with_protocol_and_users(
+                                maps:get(protocols, ProtocolInfo), ProtocolAtoms, Locked
+                            )
+                        end,
+                        fun(Held) ->
+                            {TargetAtoms, SkippedNameBins} = held_fanout_targets(
+                                ProtocolAtoms, Held
+                            ),
+                            fanout_users(
+                                ProtocolResult,
+                                Path,
+                                Source,
+                                BatchOpts,
+                                ProtocolAtoms,
+                                TargetAtoms,
+                                SkippedNameBins
+                            )
+                        end,
+                        fun(Busy) -> {error, Busy} end
                     )
                 end,
-                fun(Held) ->
-                    {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
-                    fanout_users(
-                        ProtocolResult,
-                        Path,
-                        Source,
-                        BatchOpts,
-                        ProtocolAtoms,
-                        TargetAtoms,
-                        SkippedNameBins
-                    )
-                end,
-                fun(Busy) -> {error, Busy} end
+                fun(Refusal) -> {error, Refusal} end
             )
     end.
 
@@ -243,21 +256,31 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
             %% (`install_fanout_users/2`), and any other is reported as an
             %% interrupted recheck. The load has committed either way, so it
             %% still answers `Result`.
-            beamtalk_repl_loader_support:answer_lock_refusal(
-                fun(Locked) -> with_recheck_locks(Classes, ClassAtoms, Locked) end,
-                fun(_Held) ->
-                    try
-                        recheck_users_locked(Result, ClassAtoms, Snapshot)
-                    catch
-                        error:{class_lock_busy, _} = Busy ->
-                            warn_recheck_interrupted(ClassAtoms, Busy),
-                            Result
-                    end
+            %% BT-5954: the recheck is an edit of the single writer (ADR 0157
+            %% A2). Called from inside a migrated edit it runs inline in that
+            %% edit's job; a refusal where nothing ran is a skipped recheck.
+            Skipped = fun() ->
+                warn_recheck_skipped(ClassAtoms, Snapshot),
+                Result
+            end,
+            run_protocol_edit(
+                beamtalk_repl_loader_support:class_lock_keys(Classes),
+                fun() ->
+                    beamtalk_repl_loader_support:answer_lock_refusal(
+                        fun(Locked) -> with_recheck_locks(Classes, ClassAtoms, Locked) end,
+                        fun(_Held) ->
+                            try
+                                recheck_users_locked(Result, ClassAtoms, Snapshot)
+                            catch
+                                error:{class_lock_busy, _} = Busy ->
+                                    warn_recheck_interrupted(ClassAtoms, Busy),
+                                    Result
+                            end
+                        end,
+                        fun(_Busy) -> Skipped() end
+                    )
                 end,
-                fun(_Busy) ->
-                    warn_recheck_skipped(ClassAtoms, Snapshot),
-                    Result
-                end
+                fun(_Refusal) -> Skipped() end
             )
     end;
 recheck_users(Result, _Classes, _Snapshot) ->
@@ -531,13 +554,34 @@ with_protocol_locked(ProtocolBin, Fun) ->
             {ok, Atom} -> [Atom];
             _ -> []
         end,
-    beamtalk_repl_loader_support:answer_lock_refusal(
-        fun(Locked) ->
-            with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Locked() end)
+    %% BT-5954: one edit of the single writer (ADR 0157 A2), in an install job.
+    run_protocol_edit(
+        [ProtocolBin],
+        fun() ->
+            beamtalk_repl_loader_support:answer_lock_refusal(
+                fun(Locked) ->
+                    with_protocol_and_users(
+                        [ProtocolBin], ProtocolAtoms, fun(_Held) -> Locked() end
+                    )
+                end,
+                Fun,
+                fun(Busy) -> {error, Busy} end
+            )
         end,
-        Fun,
-        fun(Busy) -> {error, Busy} end
+        fun(Refusal) -> {error, Refusal} end
     ).
+
+%% One protocol edit as one edit of the single writer (ADR 0157 A2, BT-5954):
+%% queued behind earlier edits and run in an install job (A1) with its journal.
+%% `Fun` takes the keyed class locks itself, the exclusion against the entry
+%% points not yet on the executor (rename, `removeFromSystem`, `ClassBuilder`).
+%% `OnRefused` answers a refusal where nothing ran.
+-spec run_protocol_edit([binary()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
+run_protocol_edit(Keys, Fun, OnRefused) ->
+    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Fun() end) of
+        {ok, Result} -> Result;
+        {error, Refusal} -> OnRefused(Refusal)
+    end.
 
 -spec fanout_users(
     {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]

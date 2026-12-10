@@ -11,7 +11,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
-use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
+use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
@@ -199,29 +199,25 @@ impl CoreErlangGenerator {
             if !cached.is_empty() {
                 let frame = self.current_frame();
                 let _ = self.drop_cached_repl_bindings(&cached);
-                let tuple_doc = self.generate_match(value, arms)?;
+                let tuple = self
+                    .generate_match(value, arms)?
+                    .into_carrier("a REPL match: that adopts bindings")?;
                 let carrier = self.fresh_temp_var("CF");
                 let adopt = self.extract_state_family(&carrier, frame, span);
-                let prelude = self.repl_adoption_prelude(
-                    &carrier,
-                    ThreadedCarrier::new(tuple_doc),
-                    &cached,
-                    adopt,
-                    frame,
-                    span,
-                )?;
+                let prelude =
+                    self.repl_adoption_prelude(&carrier, tuple, &cached, adopt, frame, span)?;
                 return Ok(Some(ThreadedValue {
                     prelude,
                     value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
                 }));
             }
             let frame = self.current_frame();
-            let tuple_doc = self.generate_match(value, arms)?;
-            return Ok(Some(self.control_flow_tuple_to_threaded_value(
-                ThreadedCarrier::new(tuple_doc),
-                frame,
-                span,
-            )?));
+            let tuple = self
+                .generate_match(value, arms)?
+                .into_carrier("a match: that threads")?;
+            return Ok(Some(
+                self.control_flow_tuple_to_threaded_value(tuple, frame, span)?,
+            ));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler
         // writes an outer local, a producer here (never `needs_threading`).
@@ -355,18 +351,6 @@ impl CoreErlangGenerator {
         let Expression::FieldAccess { field, .. } = target.as_ref() else {
             unreachable!("field-assignment lowering requires a FieldAccess target");
         };
-        // BT-4122 (`FieldReadFromStateAcc` fun-body arm): a Tier 2 `fun`
-        // threads this write through its `StateAcc`. After the merge the
-        // `fun` writes the cell instead; a merged body never reaches here.
-        if self.in_tier2_stateful_body && self.synced_calls_scope() {
-            self.record_tier2_stateacc_gap(
-                format!(
-                    "{} := (tier2 fun body writes field via StateAcc)",
-                    field.name
-                ),
-                span,
-            );
-        }
         if self.loop_mode.in_hybrid_loop
             && self
                 .loop_mode
@@ -625,7 +609,7 @@ impl CoreErlangGenerator {
             let cf_tuple = self.fresh_temp_var("CfTuple");
             let cf_state = self.fresh_temp_var("CfSt");
             let thread_scope = self.thread_ahead(value, stmts, frame)?;
-            let value_code = self.lower_expression(value).map(Lowered::into_doc)?;
+            let value_code = self.generate_carrier_expression(value)?.into_doc();
             self.finish_precompiled_scope(thread_scope)?;
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(

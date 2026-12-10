@@ -116,6 +116,18 @@ impl From<ThreadedCarrier> for Lowered {
 }
 
 impl Lowered {
+    /// Rewrites the document, keeping its shape: a prefix that is spliced
+    /// ahead of a construct (a scrutinee's prelude) leaves a carrier a carrier.
+    pub(in crate::core_erlang) fn map(
+        self,
+        f: impl FnOnce(Document<'static>) -> Document<'static>,
+    ) -> Self {
+        match self {
+            Self::Value(doc) => Self::Value(f(doc)),
+            Self::Carrier(carrier) => Self::Carrier(ThreadedCarrier::new(f(carrier.into_doc()))),
+        }
+    }
+
     /// The document in whichever shape lowering produced, for a caller that
     /// already decided the shape with its own predicate (an open-chain loop
     /// or a conditional arm's statement walker). Prefer [`Self::into_value`]

@@ -24,7 +24,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
 use super::optional_map_keys::pattern_has_optional_key;
 use super::type_tests::{NON_SYMBOL_ATOMS, pattern_has_nested_type};
-use crate::core_erlang::carrier::Lowered;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use crate::core_erlang::operators::{
     OrderingKind, is_arithmetic_operator, is_ordering_comparison, proven_comparison_kind,
 };
@@ -80,7 +80,7 @@ impl CoreErlangGenerator {
         &mut self,
         value: &Expression,
         arms: &[MatchArm],
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         if arms.is_empty() {
             return Err(CodeGenError::UnsupportedFeature {
                 feature: "match expression with no arms".to_string(),
@@ -91,7 +91,7 @@ impl CoreErlangGenerator {
         let value_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
         let value_doc = self.threaded_value_doc(&recv_tv.value);
         let inner = self.generate_match_after_scrutinee(arms, &value_doc, None)?;
-        Ok(docvec![value_preamble, inner])
+        Ok(inner.map(|doc| docvec![value_preamble, doc]))
     }
 
     /// BT-4146: the scrutinee compiles through `threaded_expression`, like a
@@ -119,13 +119,17 @@ impl CoreErlangGenerator {
     /// local-threading producer's seeded scratch map and arm frame (BT-3947,
     /// [`Self::generate_match_producer`]); `None` threads the arms by the
     /// actor-`State` rule ([`Self::match_needs_state_threading`]).
+    ///
+    /// The answer is a carrier exactly when the arms are threaded (`producer`
+    /// or the actor-`State` rule): every arm then yields `{Value, State}`.
+    /// Otherwise it is a plain value.
     #[allow(clippy::too_many_lines)]
     pub(in crate::core_erlang) fn generate_match_after_scrutinee(
         &mut self,
         arms: &[MatchArm],
         value_doc: &Document<'static>,
         producer: Option<&MatchThreading<'_>>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // BT-3489: a value-type instance-method `self.field := ...` arm body
         // has no `Self`-version merge to thread through (only
         // `ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:` have one — see
@@ -309,7 +313,7 @@ impl CoreErlangGenerator {
                 Document::Vec(parts)
             };
 
-        Ok(docvec![
+        let doc = docvec![
             base_seed,
             "let ",
             leaf::var(match_var.clone()),
@@ -317,7 +321,12 @@ impl CoreErlangGenerator {
             value_doc.clone(),
             " in ",
             inner_doc
-        ])
+        ];
+        Ok(if threading.is_some() {
+            ThreadedCarrier::new(doc).into()
+        } else {
+            doc.into()
+        })
     }
 
     /// `true` when a `match:` needs state threading — i.e. at least one arm's
@@ -666,6 +675,8 @@ impl CoreErlangGenerator {
             && !self.evaluated_block_is_producer(body)
             && !self.is_construct_with_sequenced_operand(body)
         {
+            // Either shape: a REPL `match:` nested here lowers to a plain value
+            // although `control_flow_has_mutations` holds (BT-5972).
             return self.lower_expression(body).map(Lowered::into_doc);
         }
         // ADR 0118 phase 4: an arm body that is plain AST-directed

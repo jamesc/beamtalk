@@ -19,9 +19,7 @@ use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, join, leaf, nest};
-use beamtalk_core::ast::{
-    Block, CascadeMessage, ClassDefinition, Expression, MessageSelector, MethodDefinition,
-};
+use beamtalk_core::ast::{Block, ClassDefinition, Expression, MethodDefinition};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
 
@@ -66,11 +64,6 @@ pub(in crate::core_erlang) enum BodyExprKind {
     DestructureAssignmentControlFlow,
     /// `var := expr` where the RHS is a Tier 2 `value:` call.
     LocalAssignTier2,
-    /// `var := [block]` where the block literal itself needs Tier 2 (captured-local
-    /// or field mutations). Unlike `LocalAssignTier2` (RHS *invokes* a
-    /// Tier 2 block), here the RHS *is* the block literal being stored for later
-    /// invocation (e.g. `blk := [:x | self.total := self.total + x]`).
-    LocalAssignTier2Block,
     /// `var := expr` where the RHS is control flow with field mutations.
     LocalAssignControlFlow,
     /// `var := self method` — local assignment where RHS is a dispatching self-send.
@@ -116,15 +109,6 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         let selector_name = method.selector.name();
         let (mut frame, param_vars) = MethodFrame::enter(self, method, MethodBoundary::Actor);
-
-        // Reset the same-method local-var tracking. The real (re-)population
-        // happens inside lower_body_exprs_with_reply via
-        // prescan_tier2_local_vars — this clear here is belt-and-suspenders
-        // for the case where a caller inspects the field between the clear
-        // and the body being generated.
-        frame.tier2_local_vars.clear();
-        frame.tier2_local_var_captured_mutations.clear();
-        frame.tier2_local_var_may_write_state.clear();
 
         // Detect whether any block argument in this method body contains ^.
         // If so, set up a non-local return token so ^ inside blocks can throw to escape
@@ -223,8 +207,143 @@ impl CoreErlangGenerator {
         // from an earlier (possibly failed) lowering must not leak into this
         // body, and `with_exit_store` takes it when this body is done.
         threaded_ir::take_cell_store_emitted();
+        // ADR 0156 Phase 1 (BT-5948): under the compile-wide flag the body
+        // lowers in cell mode, with no `State` threaded.
+        if self.actor_cell_mode_applies() {
+            match Self::cell_mode_opt_out(method) {
+                None => {
+                    return self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method));
+                }
+                Some(reason) => self.emit_codegen_diagnostic(
+                    format!(
+                        "cell mode: `{}` keeps the threaded lowering ({reason})",
+                        method.selector.name()
+                    ),
+                    method.span,
+                ),
+            }
+        }
         let body = super::super::util::collect_body_exprs(&method.body);
         self.lower_body_exprs_with_reply(&body, true)
+    }
+
+    /// ADR 0156 Phase 1 (BT-5948): the body of an actor instance method in cell
+    /// mode. It threads no `State`: the cell is the one home of the actor's
+    /// fields, so the body lowers exactly as a closure's does in cell mode (the
+    /// shared block-body lowering, which every loop, conditional and
+    /// exception shape already supports there), and the method answers
+    /// `{reply, Value, take()}`, the cell as it stands at the exit.
+    ///
+    /// The method opens by storing its entry `State` (a caller that is not in
+    /// cell mode may hold a newer state than the cell). A root `^` ends the
+    /// body: its value is the method's value.
+    fn lower_cell_actor_method_body(
+        &mut self,
+        method: &MethodDefinition,
+    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
+        use threaded_ir::ThreadedStmt;
+        let span = method.span;
+        let mut stmts = vec![ThreadedStmt::Statement(
+            form::let_prefix(
+                leaf::var("_EntryStore"),
+                threaded_ir::cell_put_call(leaf::var("State")),
+            ),
+            span,
+        )];
+        // The entry store is the only cell store of the straight-line part and
+        // every exit answers the cell: the exit store (`with_exit_store`) would
+        // put back what `take()` just read. A body that stores again marks it.
+        threaded_ir::take_cell_store_emitted();
+
+        let mut body = super::super::util::collect_body_exprs(&method.body);
+        // A root `^` is the method's last statement, whatever follows it.
+        if let Some(at) = body
+            .iter()
+            .position(|e| matches!(e, Expression::Return { .. }))
+        {
+            body.truncate(at + 1);
+            if let Some(Expression::Return { value, .. }) = body.pop() {
+                body.push(value);
+            }
+        }
+        if body.is_empty() {
+            stmts.push(ThreadedStmt::Statement(
+                Self::cell_reply_doc(leaf::var("Self")),
+                span,
+            ));
+            return Ok(stmts);
+        }
+        let last = body.len() - 1;
+        let lowered = self.with_local_producer_sites(&body, |outer| {
+            outer.with_closure_body_frame(&body, |this| {
+                let mut stmts: Vec<ThreadedStmt> = Vec::new();
+                for (i, expr) in body.iter().enumerate() {
+                    let is_last = i == last;
+                    let expr = if is_last { *expr } else { expr.unwrap_parens() };
+                    // A local-threading producer at a root site (the method-root
+                    // rule, shared with class and value-type methods) rebinds its
+                    // locals into the statements after it, in the closure body
+                    // frame the rest of the body lowers in.
+                    let mut producer: Vec<ThreadedStmt> = Vec::new();
+                    let frame = this.current_frame();
+                    if let Some(result_var) =
+                        this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
+                    {
+                        let mut doc = this.closure_prelude_doc(&producer, expr.span());
+                        if is_last {
+                            doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+                        }
+                        stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+                        continue;
+                    }
+                    // Anything else lowers as a statement of a plain closure
+                    // body does: the cell is the home of every field.
+                    let kind = this.classify_block_expr(expr, is_last);
+                    // A loop or fold that writes an outer local but is not a
+                    // producer at its site (`flatMap:`, `takeWhile:`, ...): the
+                    // validator warns `discarded_update` and the write is dropped,
+                    // as in a threaded actor method. A closure body rejects it.
+                    let doc = if matches!(
+                        kind,
+                        super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
+                    ) {
+                        let value = this.lower_expression(expr).map(Lowered::into_doc)?;
+                        if is_last {
+                            value
+                        } else {
+                            docvec![form::let_prefix(
+                                leaf::var(this.fresh_temp_var("seq")),
+                                value
+                            )]
+                        }
+                    } else {
+                        this.generate_block_expr(expr, &kind)?
+                    };
+                    let doc = if is_last {
+                        Self::cell_reply_doc(doc)
+                    } else {
+                        doc
+                    };
+                    stmts.push(ThreadedStmt::Statement(doc, expr.span()));
+                }
+                Ok(stmts)
+            })
+        })?;
+        stmts.extend(lowered);
+        Ok(stmts)
+    }
+
+    /// `{'reply', Value, take()}`: a cell-mode method's answer, the value
+    /// computed first and the cell taken after it.
+    fn cell_reply_doc(value: Document<'static>) -> Document<'static> {
+        docvec![
+            form::let_prefix(leaf::var("_CellReply"), value),
+            form::tuple([
+                leaf::atom("reply"),
+                leaf::var("_CellReply"),
+                threaded_ir::cell_take_call(),
+            ]),
+        ]
     }
 
     /// (ADR 0111 Addendum 4 task 2): mints the NLR token (if
@@ -328,112 +447,6 @@ impl CoreErlangGenerator {
 
     // ── Unified method body state-threading ──────────────────
 
-    /// Pre-scans a method/block body for `var := [block]` assignments
-    /// where the block itself needs Tier 2 (captured-local or field mutations),
-    /// and populates `self.tier2_local_vars` with the ones that are *provably
-    /// safe* to promote — i.e. every later reference to `var` in this same body
-    /// is the receiver of a `value`/`value:`/`value:value:`/`value:value:value:`
-    /// send, never a bare read (return, argument, reassignment, ...).
-    ///
-    /// Only considers `var := [block]` assignments that are themselves *flat
-    /// top-level statements* of `body` — one that's nested inside e.g. an
-    /// `ifTrue:`/`do:` block argument isn't a candidate here. Such a nested
-    /// assignment still falls through to the existing
-    /// `generate_block`/`validate_stored_closure` compile-time diagnostic,
-    /// which is conservative but correct.
-    ///
-    /// **Safety invariant**: `scan_var_uses` marks *any* reference to `var`
-    /// found inside a nested `Block` literal as unsafe, even a `value:` send
-    /// that would otherwise qualify as safe. A nested block literal compiles
-    /// through a completely separate path
-    /// (`generate_block_body_slice`/`BlockExprKind` in `expressions.rs`, not
-    /// `lower_body_exprs_with_reply`/`BodyExprKind` here) that has no
-    /// Tier2-tuple-unpacking logic and never resets `tier2_local_vars` for
-    /// its own body — so a "safe-looking" `value:` call on a promoted var
-    /// found inside a nested block either leaks an unpacked
-    /// `{Result, NewState}` tuple as the inner block's return value (a Tier 1
-    /// inner block, which never resets `tier2_local_vars`) or calls a
-    /// 2-arity Tier 2 fun with only 1 argument (a Tier 2 inner block, which
-    /// resets `tier2_local_vars` for its own body and never re-adds `var`
-    /// since it isn't assigned there) — `badarity` at runtime either way.
-    /// Only a direct top-level method-body `var value:` statement is
-    /// provably safe.
-    ///
-    /// This runs as a full pre-scan rather than incrementally during codegen,
-    /// specifically so that a block which *escapes* this method unsafely
-    /// (returned, stored elsewhere, passed as an argument) is never promoted —
-    /// it must keep hitting the `generate_block`/`validate_stored_closure`
-    /// compile-time diagnostic, since no known call site would thread state
-    /// through it correctly.
-    fn prescan_tier2_local_vars(&mut self, body: &[&Expression]) {
-        for (i, expr) in body.iter().enumerate() {
-            let Expression::Assignment { target, value, .. } = expr else {
-                continue;
-            };
-            let (Expression::Identifier(id), Expression::Block(block)) =
-                (target.as_ref(), value.as_ref())
-            else {
-                continue;
-            };
-            // One analysis pass feeds both facts below (mutations and the
-            // Tier 2 merge predicate) instead of re-walking the block.
-            let analysis = super::super::block_analysis::analyze_block(block);
-            let captured_mutations = Self::captured_mutations_from_analysis(&analysis);
-            // ADR 0137: only a block that mutates a captured local is Tier 2. A
-            // block that writes a field is an ordinary closure over the actor's
-            // state (`actor_state_access.rs`); one that does both stays Tier 2.
-            // BT-4122: such a block's `StateAcc` carries its locals, while its
-            // fields go through the cell (the Tier 2 merge) — recorded in
-            // `tier2_local_var_may_write_state` when promoted below.
-            let needs_tier2 = !captured_mutations.is_empty();
-            if !needs_tier2 {
-                continue;
-            }
-            let var_name = id.name.as_str();
-            let (has_unsafe, has_safe) = body[i + 1..]
-                .iter()
-                .map(|stmt| Self::scan_var_uses(stmt, var_name))
-                .fold((false, false), |(u, s), (u2, s2)| (u || u2, s || s2));
-            // Require at least one safe use, not just the absence of unsafe
-            // ones — otherwise a variable that's never referenced again (e.g.
-            // `var := [block]` as the method's last statement, so the block
-            // value implicitly escapes as the return value) would vacuously
-            // pass "no unsafe use found" and be wrongly promoted.
-            if has_safe && !has_unsafe {
-                crate::core_erlang::reach::hit("prescan_tier2_promotion");
-                self.tier2_local_vars.insert(var_name.to_string());
-                // Record which outer locals this var's block captures
-                // and mutates, so a later `value(:...)` call site — which only
-                // has the variable name, not the block AST — can still rebind
-                // them after the call (mirroring the inline-block-literal case).
-                if !captured_mutations.is_empty() {
-                    self.tier2_local_var_captured_mutations
-                        .insert(var_name.to_string(), captured_mutations);
-                }
-                // BT-4122: and whether the block may write the actor's
-                // fields, so the Tier 2 merge knows which calls bracket.
-                if analysis.may_write_actor_state() {
-                    self.tier2_local_var_may_write_state
-                        .insert(var_name.to_string());
-                }
-            }
-        }
-    }
-
-    /// See [`beamtalk_core::semantic_analysis::block_facts::normalize_cascade`].
-    pub(in crate::core_erlang) fn normalize_cascade<'a>(
-        receiver: &'a Expression,
-        messages: &'a [CascadeMessage],
-    ) -> (&'a Expression, Vec<(&'a MessageSelector, &'a [Expression])>) {
-        beamtalk_core::semantic_analysis::block_facts::normalize_cascade(receiver, messages)
-    }
-
-    /// See [`beamtalk_core::semantic_analysis::block_facts::stored_block_var_uses`],
-    /// shared with the ADR 0131 §6 check.
-    fn scan_var_uses(expr: &Expression, var_name: &str) -> (bool, bool) {
-        beamtalk_core::semantic_analysis::block_facts::stored_block_var_uses(expr, var_name)
-    }
-
     /// BT-4310: the one lowering of the arguments of a send whose statement
     /// lowering compiles them itself: a `self error:`, `self fieldAt:put:` or
     /// `self clearField:` statement, at the method root (`frame` is `ROOT`)
@@ -517,26 +530,7 @@ impl CoreErlangGenerator {
 
         // var := expr — sub-classify by RHS
         if Self::is_local_var_assignment(expr) {
-            if let Expression::Assignment { target, value, .. } = expr {
-                // Var := [block] where the block itself needs Tier 2 —
-                // stored for invocation later in this method (`blk value: x`),
-                // not invoked here. Must be classified before is_tier2_value_call
-                // (which detects the opposite shape: RHS *invoking* a Tier 2 block).
-                //
-                // Only takes this path if `tier2_local_vars` already proved (via
-                // `prescan_tier2_local_vars`, run before classification starts) that
-                // every later use of this variable in the method is a safe
-                // `value`/`value:`/etc. call. Otherwise the block may escape (be
-                // returned, passed elsewhere, reassigned) with no call site that
-                // knows to thread state through it — fall through to the plain
-                // `generate_block` path, which raises the compile-time
-                // `FieldAssignmentInUnsupportedBlock` diagnostic for that case.
-                if let (Expression::Identifier(id), Expression::Block(_)) =
-                    (target.as_ref(), value.as_ref())
-                    && self.tier2_local_vars.contains(id.name.as_str())
-                {
-                    return BodyExprKind::LocalAssignTier2Block;
-                }
+            if let Expression::Assignment { value, .. } = expr {
                 if self.is_tier2_value_call(value) {
                     return BodyExprKind::LocalAssignTier2;
                 }
@@ -760,16 +754,6 @@ impl CoreErlangGenerator {
             )]);
         }
 
-        // (Re-)populate tier2_local_vars for *this* body before
-        // classification reads it. Cleared here (not just in
-        // generate_method_dispatch) because generate_legacy_method_clause
-        // (top-level `name := [block]` workspace methods) calls into this
-        // function without clearing it first.
-        self.tier2_local_vars.clear();
-        self.tier2_local_var_captured_mutations.clear();
-        self.tier2_local_var_may_write_state.clear();
-        self.prescan_tier2_local_vars(body);
-
         // Classify and lower each expression to ThreadedStmts, in order.
         let mut stmts: Vec<ThreadedStmt> = Vec::with_capacity(body.len());
         let body_len = body.len();
@@ -850,9 +834,6 @@ impl CoreErlangGenerator {
                 }
                 BodyExprKind::LocalAssignSelfSend => {
                     self.lower_reply_local_assign_self_send(cx, &mut stmts)
-                }
-                BodyExprKind::LocalAssignTier2Block => {
-                    self.lower_reply_local_assign_tier2_block(cx, &mut stmts)
                 }
                 BodyExprKind::LocalAssignPure => self.lower_reply_local_assign_pure(cx, &mut stmts),
                 BodyExprKind::DestructureAssignment => {
@@ -1516,46 +1497,6 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    // Var := [block needing Tier 2], where prescan_tier2_local_vars
-    // already proved every later use of `var` in this body is a safe
-    // `value`/`value:`/etc. call. Generate the block via
-    // generate_block_stateful directly (bypassing generate_block's
-    // "unsupported block" rejection, which is only needed when the
-    // compiler can't prove the later invocation site is safe).
-    // See `lower_reply_local_assign_pure`: not shared with the arm walker.
-    fn lower_reply_local_assign_tier2_block(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let (Expression::Identifier(id), Expression::Block(block)) =
-                (target.as_ref(), value.as_ref())
-        {
-            let var_name = &id.name;
-            let core_var = self.resolve_local_core_var(var_name);
-            let captured_mutations = Self::captured_mutations_for_block(block);
-            let value_str = self.generate_block_stateful(block, &captured_mutations)?;
-            self.bind_var(var_name, &core_var);
-            stmts.push(ThreadedStmt::Statement(
-                docvec![form::let_prefix(leaf::var(core_var), value_str)],
-                span,
-            ));
-        }
-        if is_last {
-            let reply = self.local_assign_reply_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
     // `LocalAssign*` is deliberately NOT shared with the conditional-arm walker
     // (`lower_arm_local_assign`, which routes every `LocalAssign*` kind through
     // `lower_local_var_assignment_bind`). The two bodies differ in how a local
@@ -1743,7 +1684,7 @@ impl CoreErlangGenerator {
 
             // Extract captured local mutations from NewState
             let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(mutations) = self.get_inline_block_captured_mutations(expr) {
+            if let Some(mutations) = Self::get_inline_block_captured_mutations(expr) {
                 doc_parts.extend(self.rebind_threaded_locals(
                     &mutations,
                     |_, v| Self::local_state_key(v),

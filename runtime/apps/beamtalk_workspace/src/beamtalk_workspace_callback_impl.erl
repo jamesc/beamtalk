@@ -138,6 +138,23 @@ report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
 
 -spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
 with_class_edit_lock(ClassName, Fun) ->
+    %% BT-5955: `removeFromSystem` is one edit of the single writer (ADR 0157 A2).
+    %% A class process runs it itself and an edit of its own class is refused at
+    %% once (BT-5942); both are the executor's class-process rule.
+    Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
+    case
+        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) ->
+            locked(ClassName, Fun)
+        end)
+    of
+        {ok, Result} -> Result;
+        {error, Busy} -> beamtalk_error:raise(Busy)
+    end.
+
+%% The body still takes the class locks, the exclusion against the entry points
+%% that have not moved to the executor yet.
+-spec locked(atom(), fun(() -> T)) -> T.
+locked(ClassName, Fun) ->
     %% A caller already holding a class lock gets `with_available/2` semantics,
     %% which raise rather than wait for a lock it cannot take in order: answer
     %% that as the structured error the loader gives for it.
