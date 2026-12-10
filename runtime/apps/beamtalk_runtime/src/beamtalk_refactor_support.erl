@@ -17,12 +17,12 @@ into it. It holds only what two or more of those modules need:
 * capability guards: `require_class_capability/3`,
   `require_method_capability/3`;
 * removal change-log helpers: `has_runtime_class_fun/2`,
-  `capture_class_removal_snapshot/1`, `log_class_removal/2`,
+  `capture_class_removal_snapshot/1`, `log_class_removal/3`,
   `current_author_context/0`;
 * the rename pipeline shared by class rename (`beamtalk_class_refactor`) and
   method rename (`beamtalk_selector_refactor`): `raise_if_colliding/2`,
   `rename_collision_error/3`, `rename_rewrite_failed_error/5` and
-  `log_rename_change/2`, each parameterised by class-or-selector, and
+  `log_rename_change/3`, each parameterised by class-or-selector, and
   `invalid_new_name_error/4`, the refusal of a new name that is not a name
   (BT-5728).
 
@@ -32,6 +32,14 @@ verbatim.
 
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
+
+-export_type([author/0]).
+
+%% The audit author of an edit: the name and whether a human or an agent made it
+%% (ADR 0082). Passed to every ChangeLog-recording primitive as an argument
+%% (ADR 0157); `current_author_context/0` resolves it once, where a request
+%% enters, and is the only reader of the caller's process dictionary.
+-type author() :: {binary(), human | agent}.
 
 %% The session author an actor message or `fork` carried in (BT-5842).
 -define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
@@ -49,7 +57,7 @@ verbatim.
     has_runtime_class_fun/2,
     capture_class_removal_snapshot/1,
     classify_class/1,
-    log_class_removal/2,
+    log_class_removal/3,
     current_author_context/0,
     raise_in_context/4,
     %% BT-5842: carry the session author across actor sends and `fork`.
@@ -68,7 +76,7 @@ verbatim.
     raise_if_colliding/2,
     rename_collision_error/3,
     rename_rewrite_failed_error/5,
-    log_rename_change/2,
+    log_rename_change/3,
     %% The new-name check of `renameTo:` and `renameSelector:to:` (BT-5728).
     invalid_new_name_error/4
 ]).
@@ -259,9 +267,8 @@ classify_class(ClassNameBin) ->
 %% irreversible in memory by this point, so a logging failure must never
 %% surface to the caller. Returns the seq of the `remove-class` entry it
 %% appended, or `undefined` when it appended none (BT-5819).
--spec log_class_removal(binary(), map()) -> non_neg_integer() | undefined.
-log_class_removal(ClassNameBin, Snapshot) ->
-    {Author, AuthorKind} = current_author_context(),
+-spec log_class_removal(binary(), map(), author()) -> non_neg_integer() | undefined.
+log_class_removal(ClassNameBin, Snapshot, {Author, AuthorKind}) ->
     %% `{error, no_workspace}` (no workspace running) is ignored: no live
     %% ChangeLog to append to. A failed append becomes an eval warning.
     case
@@ -391,7 +398,7 @@ take_changelog_warnings() ->
 %% the `continueWith:' steps it queues, until the next callback a new message
 %% (or a shutdown) starts clears it, so an edit an actor makes because of the
 %% session's message records the session's user.
--spec current_author_context() -> {binary(), human | agent}.
+-spec current_author_context() -> author().
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
         agent ->
@@ -589,9 +596,8 @@ rename_rewrite_failed_error(ErrClass, _Op, Noun, _NoSitesMsg, Reason) ->
 %% (`rename-class` or `rename-method`); the durable intent and author are
 %% common. The rename is already live in memory by this point, so a logging
 %% failure must never surface to the caller.
--spec log_rename_change(map(), map()) -> ok.
-log_rename_change(Fields, RewriteResult) ->
-    {Author, AuthorKind} = current_author_context(),
+-spec log_rename_change(map(), map(), author()) -> ok.
+log_rename_change(Fields, RewriteResult, {Author, AuthorKind}) ->
     Spec = Fields#{intent => durable, author => Author, author_kind => AuthorKind},
     note_changelog_result(
         beamtalk_workspace_callback:emit_rewrite_change_entry(Spec, RewriteResult)

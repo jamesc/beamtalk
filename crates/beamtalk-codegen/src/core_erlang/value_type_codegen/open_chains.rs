@@ -310,7 +310,7 @@ impl CoreErlangGenerator {
         // see the analogous comment in `generate_vt_while_open`.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the counted loop expression (returns {'nil', StateAcc} tuple).
-        let loop_doc = self.lower_expression(expr)?.into_doc();
+        let loop_doc = self.generate_carrier_expression(expr)?.into_doc();
         let threaded_locals = Self::counted_loop_body_block(expr)
             .map(|body| self.loop_threaded_locals(body, None))
             .unwrap_or_default();

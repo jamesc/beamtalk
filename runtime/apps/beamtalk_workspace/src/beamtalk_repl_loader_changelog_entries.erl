@@ -29,6 +29,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     emit_class_def_entry/3,
     emit_rewrite_change_entry/2,
     emit_new_class_entry/3,
+    emit_new_class_entry/4,
     emit_change_entry/1,
     emit_remove_change_entry/5,
     capture_class_removal_snapshot/1,
@@ -215,8 +216,19 @@ read_and_resolve(Base, SourceFile, AbsPath, ReadFailedMsg, ResolveFun) ->
 %% Emit the durable `new-class` ChangeEntry for a freshly created class. Best
 %% effort: a ChangeLog write must never fail or undo the in-memory install (the
 %% class is already live), mirroring emit_change_entry/1's contract.
+%% Test-only convenience: reads the author from the calling process. Code that runs
+%% inside an install job must use `emit_new_class_entry/4` (ADR 0157).
 -spec emit_new_class_entry(binary(), binary(), binary()) -> emit_result().
 emit_new_class_entry(ClassNameBin, Source, SourceFile) ->
+    emit_new_class_entry(
+        ClassNameBin, Source, SourceFile, beamtalk_refactor_support:current_author_context()
+    ).
+
+%% As `emit_new_class_entry/3` for an author the caller already holds, which
+%% is what an entry written inside an install job must use (ADR 0157).
+-spec emit_new_class_entry(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
+    emit_result().
+emit_new_class_entry(ClassNameBin, Source, SourceFile, {Author, AuthorKind}) ->
     append_entry(
         "Failed to emit ChangeLog entry for new class (class still installed)",
         #{class_name => ClassNameBin},
@@ -233,8 +245,8 @@ emit_new_class_entry(ClassNameBin, Source, SourceFile) ->
                 intent => durable,
                 flushable => true,
                 source_file => SourceFile,
-                author => new_class_author(),
-                author_kind => new_class_author_kind()
+                author => Author,
+                author_kind => AuthorKind
             }
         end
     ).
