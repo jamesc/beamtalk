@@ -420,9 +420,9 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
 4. Site discovery (`discover_rename_sites/4`) — read-only: computes the
    union of `referencesTo:`/`direct_subclasses/1` translated into
    `beamtalk_repl_loader_rewrite:rewrite_site()` maps, plus the class's own
-   declaration-header span as the definition site. It runs again once the
-   sites' class locks are held, and the mutation works on what it found
-   there (BT-5798, BT-5824).
+   declaration-header span as the definition site. It runs again
+   inside the rename's edit, and the mutation works on what it found there
+   (BT-5798, BT-5824).
 5. Mutate: for an ordinary (project) class, `rewrite_sites/2` (the shared
    mechanism) installs every site transactionally and that same
    install is what publishes the new pid, so `install_class_rename/3` only
@@ -433,10 +433,10 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
    performs the real rewrite — see `do_rename_and_rewrite/5`'s own doc for
-   why. Either way the mutation runs holding the sites' class locks, so a
-   lock refused there (a busy class) moves nothing and raises the
-   workspace's busy error (BT-5777, BT-5824), and on the sites found again
-   under those locks (BT-5798, BT-5824). Once a dynamic class's identity has
+   why. Either way the mutation is one edit of the workspace's single writer, so a
+   refusal of the edit moves nothing and raises the workspace's busy error
+   (BT-5777, BT-5824), and it works on the sites found inside it (BT-5798,
+   BT-5824). Once a dynamic class's identity has
    moved, every failure of the rewrite is reported as a partial rename.
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
@@ -454,7 +454,7 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
 -doc """
 `classRenameTo/2` for an author the caller already holds (ADR 0157): the REPL
 `rename-class` op passes its request's author. The ChangeLog entry is written
-inside the rename's locked region, which runs in an install job, so the author
+inside the rename's edit, which runs in an install job, so the author
 is a value closed over here and never read from a process dictionary there.
 """.
 -spec classRenameTo(beamtalk_class_object:t(), atom(), beamtalk_refactor_support:author()) ->
@@ -533,16 +533,12 @@ do_rename_and_rewrite(
     #{not_flushable_reason := <<"dynamic">>} = Classification,
     Author
 ) ->
-    %% The sites' classes are locked around all three steps (BT-5777): a lock
-    %% the rewrite could not take in order (this rename running inside another
-    %% edit) is then refused here, before the identity moves, as the
-    %% workspace's "nothing changed, try again" busy error. Taken only by the
-    %% rewrite, it was refused after the move and reported as a partial rename.
-    %% The sites are found again under those locks (BT-5798): a class that
-    %% gained a reference to `OldName` while the rename waited for them is
-    %% locked and rewritten too. (A reference added to a class outside the
-    %% held set after that last discovery is not seen: the same residual
-    %% window the protocol fan-out has, `held_fanout_targets/2`.)
+    %% All three steps are one edit of the workspace's single writer (BT-5777):
+    %% a refusal of that edit comes before the identity moves, as the
+    %% workspace's "nothing changed, try again" busy error, not after the move
+    %% as a partial rename. The sites are found inside the edit (BT-5798): a
+    %% class that gained a reference to `OldName` while the rename waited in the
+    %% queue is rewritten too.
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
@@ -571,11 +567,11 @@ do_rename_and_rewrite(
         end
     );
 do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, Author) ->
-    %% The sites are found under their classes' locks, as for a dynamic class
+    %% The sites are found inside the rename's edit, as for a dynamic class
     %% (BT-5824): the spans then match the source `rewrite_sites/2` snapshots
-    %% under the same locks, so an edit that landed while the rename waited is
-    %% not spliced over at stale offsets, and a class that gained a reference
-    %% to `OldName` meanwhile is locked and rewritten too.
+    %% in the same edit, so an edit that landed while the rename waited is not
+    %% spliced over at stale offsets, and a class that gained a reference to
+    %% `OldName` meanwhile is rewritten too.
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
@@ -593,12 +589,12 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, 
         end
     ).
 
-%% The discovery a rename runs before its sites' locks and again under them
+%% The discovery a rename runs inside its edit
 %% (`beamtalk_workspace_callback:with_discovered_classes_edit_lock/2`): the
-%% sites' classes, which it locks, and the sites themselves. The new name is
-%% locked too, and its collision check runs again under the locks (BT-5829):
-%% a class loaded under the new name while the rename waited for its locks is
-%% then refused, not overwritten by the renamed class.
+%% sites' classes and the sites themselves. The new name's collision check runs
+%% inside the edit too (BT-5829): a class loaded under the new name while the
+%% rename waited in the queue is then refused, not overwritten by the renamed
+%% class.
 -spec locked_rename_sites(atom(), binary(), binary(), map()) ->
     fun(() -> {[binary()], {map() | undefined, [map()]}}).
 locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
@@ -1033,10 +1029,8 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% a bare raise: it is reported as `{error, workspace_unavailable}` so the
 %% caller raises `rename_partial_failure_error/3`, which tells the user the
 %% class HAS been renamed but its reference sites were not rewritten. So is
-%% every other exception the rewrite raises (BT-5798): a raw
-%% `{class_lock_busy, _}` (a lock refused once the sites' locks are held, a
-%% class the rewrite could not know in advance, BT-5777), a structured error,
-%% or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
+%% every other exception the rewrite raises (BT-5798): a structured
+%% error (the edit queue's busy refusal, say), or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
 %% The identity has moved, so none of them may escape as if nothing changed.
 %% A crash is logged with its stack for the investigation the partial-state
 %% error asks for.
@@ -1049,8 +1043,6 @@ rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classificat
     catch
         error:#{error := #beamtalk_error{kind = no_workspace}} ->
             {error, workspace_unavailable};
-        error:{class_lock_busy, _} = Busy ->
-            {error, Busy};
         error:#{error := #beamtalk_error{} = Error} ->
             {error, Error};
         Class:Reason:Stack when Class =:= error; Class =:= exit ->

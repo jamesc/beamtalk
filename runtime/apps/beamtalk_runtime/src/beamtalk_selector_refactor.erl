@@ -122,7 +122,7 @@ classRenameSelector(Self, OldSelector, NewSelector) when
 -doc """
 `classRenameSelector/3` for an author the caller already holds (ADR 0157): the
 REPL `rename-method` op passes its request's author. The author is a value
-closed over by the rename's locked region, which runs in an install job, and is
+closed over by the rename's edit, which runs in an install job, and is
 never read from a process dictionary there.
 """.
 -spec classRenameSelector(
@@ -220,11 +220,11 @@ rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
             %% refused earlier, by `discover_rename_selector_sites/7` itself
             %% — see `definition_selector_sites/4`'s own doc for why.
             Classification = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
-            %% The sites are found under their classes' locks (BT-5824): the
-            %% spans then match the source `rewrite_sites/2` snapshots under
-            %% the same locks, so an edit that landed while the rename waited
-            %% is not spliced over at stale offsets, and a method that came to
-            %% send `OldSelector` meanwhile is locked and rewritten too.
+            %% The sites are found inside the rename's edit (BT-5824): the
+            %% spans then match the source `rewrite_sites/2` snapshots in the
+            %% same edit, so an edit that landed while the rename waited is not
+            %% spliced over at stale offsets, and a method that came to send
+            %% `OldSelector` meanwhile is rewritten too.
             beamtalk_workspace_callback:with_discovered_classes_edit_lock(
                 fun() ->
                     Found = discover_rename_selector_sites(
@@ -297,8 +297,8 @@ rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
             )
     end.
 
-%% The classes whose locks a selector rename holds: its sites' classes. A
-%% refused discovery rewrites nothing and locks nothing.
+%% The classes a selector rename touches: its sites' classes. A refused
+%% discovery rewrites nothing.
 -spec found_site_classes(term()) -> [binary()].
 found_site_classes({ok, DefinitionSite, ReferenceSites, _CandidateSites}) ->
     beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites);
@@ -734,8 +734,8 @@ family_definition_sites(Members, Side, OldSelectorBin, NewSelectorBin) ->
 %% An override that a `uses:` protocol provides has no definition in its own
 %% source, so the family cannot rename it: refuse with the trait error naming
 %% that class, as for the root, rather than the generic "could not be
-%% resolved". Checked before the lock for the message only; discovery inside
-%% the lock still refuses anything it cannot resolve (BT-5888).
+%% resolved". Checked before the edit for the message only; discovery inside
+%% the edit still refuses anything it cannot resolve (BT-5888).
 -spec refuse_protocol_provided_overrides(atom(), instance | class, atom()) -> ok.
 refuse_protocol_provided_overrides(ClassName, Side, OldSelector) ->
     IsClassSide = (Side =:= class),

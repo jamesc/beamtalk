@@ -200,15 +200,16 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode) ->
     %% BT-5724: the "not loaded yet" check, the install and the source write
-    %% under the classes' edit locks, so two creates of one class (or a create
-    %% racing a file load of it) run one after the other.
-    beamtalk_workspace_install_job:with_classes(
-        beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+    %% are one edit of the single writer, so two creates of one class (or a
+    %% create racing a file load of it) run one after the other.
+    beamtalk_repl_loader_support:run_edit(
+        beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
             new_class_validate_and_install_locked(
                 Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
             )
-        end
+        end,
+        fun(Refusal) -> {error, Refusal} end
     ).
 
 -spec new_class_validate_and_install_locked(

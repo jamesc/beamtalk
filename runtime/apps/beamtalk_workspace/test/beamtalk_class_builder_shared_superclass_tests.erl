@@ -8,14 +8,14 @@
 -moduledoc """
 BT-5858: concurrent `ClassBuilder` registrations of sibling subclasses of one
 superclass do not refuse each other with the workspace's busy error, while an
-edit, rename or removal of the superclass (which holds its lock exclusively)
-still excludes them.
+edit, rename or removal of the superclass still excludes them.
 
-BT-5956: a registration is an edit of `beamtalk_workspace_edit_executor`. The
-siblings no longer share a key: they queue behind each other (a registration in
-flight is an executor edit), and a registration that waits past its deadline
-is refused with the busy error. The superclass's class lock is still taken in
-the edit body, because rename/`removeFromSystem` are not on the executor yet.
+BT-5956, BT-5957: a registration is an edit of `beamtalk_workspace_edit_executor`,
+and so is every edit, rename and removal. The siblings queue behind each other
+(a registration in flight is the executor's running edit), an edit of the
+superclass queues behind a registration in flight, and a registration that waits
+past its deadline behind a running edit of the superclass is refused with the
+busy error. The class lock these tests used to hold is gone.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -31,9 +31,6 @@ shared_superclass_test_() ->
 
 setup() ->
     beamtalk_test_boot:registry(),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
-    {ok, Pid} = beamtalk_workspace_class_lock:start_link(),
-    unlink(Pid),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
     unlink(Executor),
@@ -41,9 +38,9 @@ setup() ->
     {ok, _} = beamtalk_class_builder:register(#{
         className => 'BT5858Super', superclassRef => 'Object'
     }),
-    {Pid, Executor}.
+    Executor.
 
-teardown({Pid, Executor}) ->
+teardown(Executor) ->
     application:unset_env(beamtalk_workspace, registration_deadline_ms),
     beamtalk_workspace_callback:uninstall(),
     lists:foreach(
@@ -55,16 +52,15 @@ teardown({Pid, Executor}) ->
         end,
         ['BT5858Super', 'BT5858ChildA', 'BT5858ChildB']
     ),
-    beamtalk_test_proc:stop(Executor),
-    beamtalk_test_proc:stop(Pid).
+    beamtalk_test_proc:stop(Executor).
 
 child(Name) ->
     beamtalk_class_builder:register(#{
         className => Name, superclassRef => 'BT5858Super', builderPid => self()
     }).
 
-%% One registration is mid-flight (an executor edit holding the superclass's
-%% lock as `register/1` does); a sibling registration still succeeds. Before
+%% One registration is mid-flight (the executor's running edit, as `register/1`
+%% runs it); a sibling registration still succeeds. Before
 %% BT-5858 the superclass lock was exclusive and the sibling got the busy error;
 %% under the single writer (BT-5956) it queues behind the one in flight and
 %% registers once that finishes.
@@ -106,12 +102,14 @@ concurrent_siblings_all_register_test_() ->
         end
     ]}.
 
-%% A superclass edit/rename/removal holds its key exclusively: the registration
-%% is refused with the busy error and nothing is installed.
+%% A superclass edit/rename/removal is the executor's running edit: the
+%% registration is refused with the busy error once its deadline passes, and
+%% nothing is installed.
 registration_refused_while_superclass_held_exclusively() ->
+    ok = application:set_env(beamtalk_workspace, registration_deadline_ms, 50),
     Self = self(),
     Holder = spawn(fun() ->
-        beamtalk_workspace_class_lock:with_class(<<"BT5858Super">>, fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun(_) ->
             Self ! {holding, self()},
             receive
                 release -> ok
@@ -126,19 +124,19 @@ registration_refused_while_superclass_held_exclusively() ->
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5858ChildA')),
     Holder ! release.
 
-%% An exclusive take of the superclass (a rename or removal) waits for an
-%% in-flight registration, so it lands wholly after it.
+%% An edit of the superclass (a rename or removal) waits for an in-flight
+%% registration, so it lands wholly after it.
 superclass_edit_waits_for_registration() ->
     Self = self(),
     Registering = hold_registration(<<"BT5858ChildA">>, <<"BT5858Super">>),
     Editor = spawn(fun() ->
-        beamtalk_workspace_class_lock:with_class(<<"BT5858Super">>, fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun(_) ->
             Self ! {edited, self()}
         end)
     end),
     %% Wait until the editor is really queued behind the registration, so the
     %% ordering below is exercised and the test cannot pass vacuously.
-    ok = wait_queued(<<"BT5858Super">>, Editor, 200),
+    ok = wait_executor_queued(Editor, 200),
     receive
         {edited, Editor} -> error(edited_during_registration)
     after 0 -> ok
@@ -161,16 +159,15 @@ registration_refused_when_the_executor_stays_busy() ->
     Holder ! release.
 
 %% A registration in flight: the executor edit a `ClassBuilder` registration
-%% runs (`with_free_class_edit_lock/3`), parked inside its body until released.
+%% runs (`with_free_class_edit_lock/2`), parked inside its body until released.
 %% The edit runs in an install job, so the pid returned is the job's: send it
 %% `release`.
-hold_registration(ClassKey, SuperKey) ->
+hold_registration(ClassKey, _SuperKey) ->
     Self = self(),
     Ref = make_ref(),
     _Submitter = spawn(fun() ->
         beamtalk_workspace_callback:with_free_class_edit_lock(
             [binary_to_atom(ClassKey)],
-            [binary_to_atom(SuperKey)],
             fun() ->
                 Self ! {holding, Ref, self()},
                 receive
@@ -194,16 +191,4 @@ wait_executor_queued(Pid, N) ->
             %% sleep: polling until the executor has queued the registration
             timer:sleep(5),
             wait_executor_queued(Pid, N - 1)
-    end.
-
-wait_queued(Key, _Pid, 0) ->
-    error({not_queued, Key});
-wait_queued(Key, Pid, N) ->
-    case lists:member(Pid, beamtalk_workspace_class_lock:queued(Key)) of
-        true ->
-            ok;
-        false ->
-            %% sleep: polling until the lock server has queued the editor
-            timer:sleep(5),
-            wait_queued(Key, Pid, N - 1)
     end.
