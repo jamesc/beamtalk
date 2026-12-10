@@ -2421,7 +2421,11 @@ fn test_segmented_binary_arm_splits() {
         ),
     ];
     let scrutinee = Expression::Identifier(Identifier::new("bin", Span::new(0, 3)));
-    let doc = generator.generate_match(&scrutinee, &arms).unwrap();
+    let doc = generator
+        .generate_match(&scrutinee, &arms)
+        .unwrap()
+        .into_value("generate_match")
+        .unwrap();
     let output = doc.to_pretty_string();
     assert!(
         output.matches("case ").count() >= 3,
@@ -2499,7 +2503,11 @@ fn test_segmented_binary_arm_hoists_size_expression_under_try() {
         ),
     ];
     let scrutinee = Expression::Identifier(Identifier::new("bin", Span::new(0, 3)));
-    let doc = generator.generate_match(&scrutinee, &arms).unwrap();
+    let doc = generator
+        .generate_match(&scrutinee, &arms)
+        .unwrap()
+        .into_value("generate_match")
+        .unwrap();
     let output = doc.to_pretty_string();
     assert_has(
         "Expected the hoisted size under try/catch",
@@ -2560,7 +2568,11 @@ fn test_trivial_parenthesized_size_stays_inline() {
         ),
     ];
     let scrutinee = Expression::Identifier(Identifier::new("bin", Span::new(0, 3)));
-    let doc = generator.generate_match(&scrutinee, &arms).unwrap();
+    let doc = generator
+        .generate_match(&scrutinee, &arms)
+        .unwrap()
+        .into_value("generate_match")
+        .unwrap();
     let output = doc.to_pretty_string();
     assert_lacks(
         "Trivial parenthesized sizes must not hoist",
