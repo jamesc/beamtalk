@@ -389,9 +389,13 @@ guarded(Fun) ->
     try
         Fun()
     catch
-        error:#{error := #beamtalk_error{} = Error} -> {error, Error};
-        Class:Reason -> {error, {Class, Reason}}
+        Class:Reason -> {error, refusal(Class, Reason)}
     end.
+
+%% A structured refusal raised as `error(#{error := #beamtalk_error{}})` is its
+%% error; anything else is reported with its class.
+refusal(error, #{error := #beamtalk_error{} = Error}) -> Error;
+refusal(Class, Reason) -> {Class, Reason}.
 
 %% `ok` for any answer that is a success tuple, otherwise `{error, Reason}`.
 answer(Result) when is_tuple(Result), element(1, Result) =:= ok -> ok;
