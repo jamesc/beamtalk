@@ -11,12 +11,17 @@
 //! uses. Every shape must keep the error clause that re-raises with a
 //! selector/class breadcrumb, and must still compile through `erlc`.
 
-use super::{assert_compiles_through_erlc, assert_has, assert_lacks, codegen};
+use super::{
+    assert_compiles_through_erlc, assert_has, assert_lacks, codegen, pin_threaded_lowering,
+};
 
 /// Level 1 with keyword arguments: the arguments precede `Self`/`State` in the
 /// direct `__sealed_` call, and the call is not routed through `safe_dispatch`.
 #[test]
 fn sealed_own_keyword_method_calls_standalone_fn_with_args_before_self() {
+    // These shapes are the threaded lowering's (ADR 0156); BT-5982 replaces them
+    // with cell-mode equivalents when it deletes that lowering.
+    let _pin = pin_threaded_lowering();
     let code = codegen(concat!(
         "sealed Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -48,6 +53,9 @@ fn sealed_own_keyword_method_calls_standalone_fn_with_args_before_self() {
 /// skips `safe_dispatch` and calls `dispatch/4` on the compiling module.
 #[test]
 fn sealed_inherited_selector_calls_dispatch_directly() {
+    // These shapes are the threaded lowering's (ADR 0156); BT-5982 replaces them
+    // with cell-mode equivalents when it deletes that lowering.
+    let _pin = pin_threaded_lowering();
     let code = codegen(concat!(
         "sealed Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -76,6 +84,9 @@ fn sealed_inherited_selector_calls_dispatch_directly() {
 /// reached (BT-3666). Guards the sealed fast path from leaking into open classes.
 #[test]
 fn open_actor_self_send_keeps_safe_dispatch_and_class_lookup() {
+    // These shapes are the threaded lowering's (ADR 0156); BT-5982 replaces them
+    // with cell-mode equivalents when it deletes that lowering.
+    let _pin = pin_threaded_lowering();
     let code = codegen(concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
