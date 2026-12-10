@@ -1568,6 +1568,11 @@ remove_from_system_locked(ClassName, Author) ->
                             %% path, run before the workspace/REPL notification
                             %% below.
                             ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
+                            %% BT-5988: the per-process value-dispatch memos skip the
+                            %% `function_exported/3` probe, so an unload must bump the
+                            %% generation *after* the module's code is gone (the
+                            %% metadata removal bumped it before `code:delete/1`).
+                            beamtalk_class_derived_cache:invalidate(),
                             publish_class_removed(ClassName, Module),
                             beamtalk_refactor_support:log_class_removal(
                                 ClassNameBin, RemovalSnapshot, Author
