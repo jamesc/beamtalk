@@ -17,3 +17,5 @@ self-name	crates/beamtalk-core/src/ast/expression.rs	the definition of Expressio
 build-literal	crates/beamtalk-core/src/build_layout.rs	the BuildLayout definition itself (BUILD_DIR_NAME)
 send-form-call	crates/beamtalk-codegen/src/core_erlang/dispatch_codegen/mod.rs	the runtime_send_doc definition itself (the one construction of the send call)
 self-name	crates/beamtalk-core/src/semantic_analysis/validators/class_validators.rs	a block-parameter name (BlockParameter), not an Expression receiver: a block that declares :self rebinds self
+author-pdict-read	runtime/apps/beamtalk_runtime/src/beamtalk_refactor_support.erl	the one submitting-side reader: current_author_context/0 resolves the calling process's author and the eval-side ChangeLog warning queue lives here (ADR 0157)
+author-pdict-read	runtime/apps/beamtalk_workspace/src/beamtalk_workspace_install_job.erl	the job-side copy of the caller's eval-warnings queue that comes back with the reply (ADR 0157, BT-5923)

@@ -96,6 +96,8 @@ refactor_ops_test_() ->
         {"remove-method with side class removes the class-side method",
             fun remove_method_class_side/0},
         {"remove-method records the caller's author", fun remove_method_records_author/0},
+        {"remove-method records the request's author, not a stamp on the calling process (BT-5931)",
+            fun remove_method_explicit_author_beats_stamp/0},
         {"remove-method of a selector the class lacks is selector_not_found",
             fun remove_method_missing_selector/0},
         {"a name is never source: a statement in the selector removes nothing else",
@@ -194,6 +196,37 @@ remove_method_records_author() ->
     ?assertEqual(agent, beamtalk_workspace_changelog:entry_author_kind(Entry)),
     %% The stamp does not leak onto the calling process.
     ?assertEqual(undefined, erlang:get('$beamtalk_author_kind')).
+
+%% ADR 0157: the request's author is passed to the primitive. A stamp already on
+%% the calling process (a stale one, here) neither wins nor is disturbed.
+remove_method_explicit_author_beats_stamp() ->
+    erlang:put('$beamtalk_author', <<"stale">>),
+    erlang:put('$beamtalk_author_kind', human),
+    try
+        {value, _} = request(<<"save-method">>, #{
+            <<"class">> => <<"Bt5728Gadget">>,
+            <<"selector">> => <<"zap">>,
+            <<"source">> => <<"zap -> Integer => 1">>
+        }),
+        {value, _} = request(<<"remove-method">>, #{
+            <<"class">> => <<"Bt5728Gadget">>,
+            <<"selector">> => <<"zap">>,
+            <<"author">> => <<"explicit">>,
+            <<"author_kind">> => <<"agent">>
+        }),
+        [Entry | _] = lists:reverse([
+            E
+         || E <- entries_of_kind('remove-method'),
+            beamtalk_workspace_changelog:entry_selector(E) =:= <<"zap">>
+        ]),
+        ?assertEqual(<<"explicit">>, beamtalk_workspace_changelog:entry_author(Entry)),
+        ?assertEqual(agent, beamtalk_workspace_changelog:entry_author_kind(Entry)),
+        ?assertEqual(<<"stale">>, erlang:get('$beamtalk_author')),
+        ?assertEqual(human, erlang:get('$beamtalk_author_kind'))
+    after
+        erlang:erase('$beamtalk_author'),
+        erlang:erase('$beamtalk_author_kind')
+    end.
 
 remove_method_missing_selector() ->
     ?assertMatch(

@@ -23,6 +23,7 @@ the loader makes no calls into this module.
 
 -export([
     new_class/2,
+    new_class/3,
     %% ADR 0113 — `Workspace changes revert:` extension for a pending
     %% `'remove-class'` entry: reinstalls the class from its recorded prior
     %% source, reusing new_class/2's own compile+install chokepoint minus its
@@ -74,20 +75,31 @@ On success returns `{ok, [ClassObject]}` (the loaded class object(s), matching
 """.
 -spec new_class(binary() | string(), binary() | string()) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
-new_class(Source, TargetPath) when is_binary(Source) ->
-    new_class(binary_to_list(Source), TargetPath);
-new_class(Source, TargetPath) when is_binary(TargetPath) ->
-    new_class(Source, binary_to_list(TargetPath));
-new_class(Source, TargetPath) when is_list(Source), is_list(TargetPath) ->
+new_class(Source, TargetPath) ->
+    new_class(Source, TargetPath, beamtalk_refactor_support:current_author_context()).
+
+-doc """
+`new_class/2` for an author the caller already holds (ADR 0157): the REPL
+`save-class` op passes its request's author, and the `new-class` ChangeLog
+entry (written inside the install journal's commit section) carries it, not
+whatever the writing process's dictionary holds.
+""".
+-spec new_class(binary() | string(), binary() | string(), beamtalk_refactor_support:author()) ->
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
+new_class(Source, TargetPath, Author) when is_binary(Source) ->
+    new_class(binary_to_list(Source), TargetPath, Author);
+new_class(Source, TargetPath, Author) when is_binary(TargetPath) ->
+    new_class(Source, binary_to_list(TargetPath), Author);
+new_class(Source, TargetPath, Author) when is_list(Source), is_list(TargetPath) ->
     %% (a) TargetPath must not already exist on disk; (b) must be in-project.
     %% These checks run before compiling so a bad path fails fast and cheaply.
     case validate_target_path(TargetPath) of
         {ok, AbsPath} ->
-            new_class_compile(Source, TargetPath, AbsPath);
+            new_class_compile(Source, TargetPath, AbsPath, {log, Author});
         {error, _} = PathErr ->
             PathErr
     end;
-new_class(_Source, _TargetPath) ->
+new_class(_Source, _TargetPath, _Author) ->
     {error, new_class_type_error(<<"newClass:at: expects String source and path arguments">>)}.
 
 -doc """
@@ -146,12 +158,7 @@ revert_remove_class(_Source, _TargetPath) ->
 %% Compile (without installing) to discover the declared class name, validate
 %% (c) name == basename and (d) not already loaded, then install (+ log unless
 %% `Mode` is `no_log` — see `new_class_install/8`).
--spec new_class_compile(string(), string(), string()) ->
-    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
-new_class_compile(Source, TargetPath, AbsPath) ->
-    new_class_compile(Source, TargetPath, AbsPath, log).
-
--spec new_class_compile(string(), string(), string(), log | no_log) ->
+-spec new_class_compile(string(), string(), string(), {log, beamtalk_refactor_support:author()} | no_log) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(TargetPath),
@@ -181,7 +188,7 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
 %% With a successful compile, finish validation against the declared class name,
 %% then install the already-compiled binary (+ log unless `Mode` is `no_log`).
 -spec new_class_validate_and_install(
-    string(), string(), string(), binary(), [map()], atom(), log | no_log
+    string(), string(), string(), binary(), [map()], atom(), {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode) ->
     %% BT-5724: the "not loaded yet" check, the install and the source write
@@ -197,7 +204,7 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
     ).
 
 -spec new_class_validate_and_install_locked(
-    string(), string(), string(), binary(), [map()], atom(), log | no_log
+    string(), string(), string(), binary(), [map()], atom(), {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install_locked(
     Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
@@ -231,7 +238,7 @@ new_class_validate_and_install_locked(
 %% `revert_remove_class/2`'s doc) does neither: the file being reinstalled was
 %% never deleted, so there is nothing new to log or flush.
 -spec new_class_install(
-    string(), string(), string(), binary(), [map()], atom(), binary(), log | no_log
+    string(), string(), string(), binary(), [map()], atom(), binary(), {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, DeclaredName, Mode) ->
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
@@ -251,12 +258,15 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
     },
     Step =
         case Mode of
-            log ->
+            {log, Author} ->
                 Step0#{
                     log => #{
                         emit => fun() ->
                             ?ENTRIES:emit_new_class_entry(
-                                DeclaredName, list_to_binary(Source), list_to_binary(AbsPath)
+                                DeclaredName,
+                                list_to_binary(Source),
+                                list_to_binary(AbsPath),
+                                Author
                             )
                         end,
                         class => DeclaredName,
@@ -275,7 +285,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
     of
         {ok, Warnings} ->
             case Mode of
-                log ->
+                {log, _} ->
                     lists:foreach(
                         fun(Text) ->
                             beamtalk_refactor_support:note_changelog_result({warning, Text})
