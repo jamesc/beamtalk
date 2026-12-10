@@ -216,6 +216,8 @@ read_and_resolve(Base, SourceFile, AbsPath, ReadFailedMsg, ResolveFun) ->
 %% Emit the durable `new-class` ChangeEntry for a freshly created class. Best
 %% effort: a ChangeLog write must never fail or undo the in-memory install (the
 %% class is already live), mirroring emit_change_entry/1's contract.
+%% Test-only convenience: reads the author from the calling process. Code that runs
+%% inside an install job must use `emit_new_class_entry/4` (ADR 0157).
 -spec emit_new_class_entry(binary(), binary(), binary()) -> emit_result().
 emit_new_class_entry(ClassNameBin, Source, SourceFile) ->
     emit_new_class_entry(
