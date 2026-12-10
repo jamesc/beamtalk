@@ -1067,7 +1067,9 @@ A request whose `id` is a live job's is refused (`duplicate_request_id`, W10).
 """.
 start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
     Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
-    case beamtalk_repl_jobs:start(SessionPid, beamtalk_repl_protocol:get_id(Msg), Work) of
+    %% A test op is also registered under its `run` id, so `cancel-tests` finds it (BT-5934).
+    Alias = beamtalk_repl_test_runs:job_alias(Msg),
+    case beamtalk_repl_jobs:start(SessionPid, beamtalk_repl_protocol:get_id(Msg), [Alias], Work) of
         {ok, Pid, MonRef} ->
             {ok, State#ws_state{jobs = Jobs#{Pid => {MonRef, Msg}}}};
         {error, duplicate} ->

@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3695: looped driver for examples/bank (actor coordination).
+// Mirrors the examples' own tests: spawn accounts, deposit, transfer through a TransferAgent.
+
+Object subclass: PerfDriver
+
+  class run: n :: Integer -> Integer =>
+    total := 0
+    1
+      to: n
+      do: [:i |
+        alice := Account spawn
+        bob := Account spawn
+        agent := TransferAgent spawn
+        alice deposit: 1000
+        bob deposit: 500
+        agent
+          transfer: 100
+          from: alice
+          to: bob
+        agent
+          transfer: 50
+          from: bob
+          to: alice
+        total := total + alice balance + bob balance
+        alice stop
+        bob stop
+        agent stop
+      ]
+    total

@@ -121,6 +121,99 @@ describe("WorkspaceClient auth flow", () => {
     });
   });
 
+  // BT-5934 (ADR 0157 Part B): the extension opts in to per-request jobs. A
+  // client built directly keeps the frame above, so it stays the default.
+  it("opts in to request jobs when built with requestJobs, and not otherwise", () => {
+    let ws!: MockWebSocket;
+    const factory: WebSocketFactory = (_url, callbacks) => {
+      ws = new MockWebSocket(callbacks);
+      return ws;
+    };
+    const client = new WorkspaceClient(
+      "test-ws-id",
+      9999,
+      "test-cookie",
+      factory,
+      undefined,
+      undefined,
+      true
+    );
+    client.connect();
+    ws.receive({ op: "auth-required" });
+    expect(ws.sent.find((m) => m.type === "auth")).toEqual({
+      type: "auth",
+      cookie: "test-cookie",
+      client: "vscode",
+      protocol_version: WORKSPACE_PROTOCOL_VERSION,
+      request_jobs: true,
+    });
+    client.dispose();
+  });
+
+  it("fromFiles, the extension's path, sends request_jobs in its auth frame", async () => {
+    const base = mkdtempSync(path.join(tmpdir(), "bt-ws-jobs-"));
+    const dir = path.join(base, "ws1");
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "port"), "4000\nnonce-a");
+    writeFileSync(path.join(dir, "cookie"), "secret");
+    writeFileSync(
+      path.join(dir, "node.info"),
+      JSON.stringify({ port: 4000, pid: process.pid, nonce: "nonce-a" })
+    );
+    let ws!: MockWebSocket;
+    const client = await WorkspaceClient.fromFiles("ws1", {
+      baseDir: base,
+      wsFactory: (_url, callbacks) => {
+        ws = new MockWebSocket(callbacks);
+        return ws;
+      },
+    });
+    client.connect();
+    ws.receive({ op: "auth-required" });
+    answerIdentify(ws, "nonce-a");
+    expect(ws.sent.find((m) => m.type === "auth")).toMatchObject({
+      type: "auth",
+      request_jobs: true,
+    });
+    client.dispose();
+  });
+
+  it("matches out-of-order replies to their requests by id (opted-in connection)", async () => {
+    let ws!: MockWebSocket;
+    const client = new WorkspaceClient(
+      "test-ws-id",
+      9999,
+      "test-cookie",
+      (_url, callbacks) => {
+        ws = new MockWebSocket(callbacks);
+        return ws;
+      },
+      undefined,
+      undefined,
+      true
+    );
+    client.connect();
+    ws.receive({ op: "auth-required" });
+    ws.receive({ type: "auth_ok", request_jobs: true });
+    ws.receive({ op: "session-started", session: "sess-abc" });
+
+    const classes = client.classes();
+    const actors = client.actors();
+    const [classesReq, actorsReq] = ws.sent.filter((m) => m.op !== undefined && m.id);
+    expect(classesReq.op).toBe("list-classes");
+    expect(actorsReq.op).toBe("actors");
+    // The later request is answered first: a job finished sooner.
+    ws.receive({ id: actorsReq.id, status: ["done"], actors: [] });
+    ws.receive({
+      id: classesReq.id,
+      status: ["done"],
+      class_list: [{ name: "Counter" }],
+    });
+    await expect(actors).resolves.toEqual([]);
+    await expect(classes).resolves.toMatchObject([{ name: "Counter" }]);
+    client.dispose();
+  });
+
   it("speaks the protocol version defined by the runtime header", () => {
     // The canonical protocol version is `?PROTOCOL_VERSION` in beamtalk.hrl;
     // fail here (not at a user's auth handshake) if the extension drifts.
