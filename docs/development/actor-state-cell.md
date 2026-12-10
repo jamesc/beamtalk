@@ -775,9 +775,12 @@ unchanged in cell mode.
 **Known change.** Today `viaSelfSend` prints **0**: the callee held its write
 in its locals when it raised (§5 limit). Cell-only mode makes it 9. The BUnit
 runner has no known-red or expected-failure mechanism (`skip:` stops the test
-from running at all), so `testEnsureViaSelfSendCleanup` pins today's value 0.
-BT-5948 (Phase 1, cell mode) flips that one assertion to 9 and lists the change
-in the CHANGELOG. `lexical` and `viaDoBlock` already answer 7 and 9.
+from running at all), so BT-5948 (Phase 1) made `testEnsureViaSelfSendCleanup`
+assert the value of the mode it was compiled in: 0 by default, 9 under the
+temporary flag `BEAMTALK_ACTOR_CELL_MODE=1` (read from the same variable the
+compiler ran with; `just test-cell-mode-oracle`). Phase 2 (BT-5949) makes 9 the
+only value and lists the change in the CHANGELOG. `lexical` and `viaDoBlock`
+already answer 7 and 9.
 
 ### Runtime catch sites that carry on after an error
 

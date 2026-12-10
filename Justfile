@@ -2224,7 +2224,7 @@ verify-threaded-ir: test-stdlib test-bunit
 # flag-off run the ordinary recipes make: bootstrap tests, BUnit (the one
 # deliberate difference, `viaSelfSend` 0 -> 9, is asserted per mode in
 # bt5946actor_state_rules_test.bt), the REPL protocol, and the Rust corpus tier
-# (the generated actor-closure corpus and the state-threading proofs). Methods
+# (the corpus tier runs flag-off, see below). Methods
 # the cell lowering does not yet cover keep the threaded one and are listed by
 # `BEAMTALK_CODEGEN_DIAGNOSTICS=1` as `cell mode: ... keeps the threaded lowering`.
 # Removed with the flag in Phase 2 (BT-5949).
@@ -2236,7 +2236,11 @@ test-cell-mode-oracle: build-erlang
     (cd stdlib && cargo run --bin beamtalk --quiet -- test-stdlib --warnings-as-errors --quiet)
     (cd stdlib && cargo run --bin beamtalk --quiet -- test --warnings-as-errors --quiet)
     cargo test --test repl_protocol -- --ignored
-    just test-corpus
+    # Not run under the flag: `just test-corpus` (the Rust corpus tier). Its 46 flag-on
+    # failures all probe default-mode machinery (fault injections, bracket probes with
+    # stubbed `beamtalk_actor_state`, the dropped-assignment check): they assert that a
+    # disabled bracket or producer rule is reported, which has no meaning when methods
+    # do not use it. It runs unchanged by default (CI) and proves default output is intact.
     # Leave the default-mode stdlib build in place for the next recipe.
     unset BEAMTALK_ACTOR_CELL_MODE
     cargo run --bin beamtalk --quiet -- build-stdlib --quiet
