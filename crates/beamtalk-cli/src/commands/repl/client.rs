@@ -555,8 +555,8 @@ impl ReplClient {
 mod tests {
     use super::*;
     use crate::commands::test_support::{
-        answer_describe, closed_port, fake_node_handshake, read_json, spawn_auth_error_server,
-        spawn_auth_ok_server,
+        answer_describe, closed_port, fake_node_handshake, read_auth_frame, read_json, send_json,
+        spawn_auth_error_server, spawn_auth_ok_server,
     };
     use std::net::TcpListener;
     use tungstenite::Message;
@@ -632,6 +632,49 @@ mod tests {
             panic!("expected connect to fail on auth_error");
         };
         assert!(err.to_string().contains("bad cookie"));
+    }
+
+    /// BT-5934 (ADR 0157 Part B): the CLI does not opt in to request jobs. It
+    /// sends one request at a time and takes the first non-push frame as the
+    /// reply, with no `id` correlation, so it could not tell out-of-order
+    /// replies apart. Its `:interrupt` and Ctrl-C use a second connection, which
+    /// needs no opt-in. Opting in is a decision to revisit with `id` correlation.
+    #[test]
+    fn connect_does_not_opt_in_to_request_jobs() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(mut ws) = tungstenite::accept(stream) else {
+                return;
+            };
+            send_json(&mut ws, &serde_json::json!({"op": "auth-required"}));
+            let Some(auth) = read_auth_frame(&mut ws) else {
+                return;
+            };
+            let versions = serde_json::json!({
+                "beamtalk": auth.get("beamtalk_version").cloned().unwrap_or_default(),
+                "protocol": auth.get("protocol_version").cloned().unwrap_or_default(),
+            });
+            let _ = tx.send(auth);
+            send_json(&mut ws, &serde_json::json!({"type": "auth_ok"}));
+            send_json(
+                &mut ws,
+                &serde_json::json!({"op": "session-started", "session": "sess-test"}),
+            );
+            while let Some(req) = read_json(&mut ws) {
+                answer_describe(&mut ws, &req, Some(&versions));
+            }
+        });
+        let _client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let auth = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("auth frame");
+        assert_eq!(auth["type"], "auth");
+        assert!(auth.get("request_jobs").is_none(), "{auth}");
     }
 
     #[test]

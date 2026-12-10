@@ -407,6 +407,7 @@ Opt-in (`request_jobs` in `auth`, see above); ADR 0157 Part B. A connection that
 - **An edit is not cut short (W6).** If the job waits on an install job (a method save, a load, a reload, a rewrite) the install job is a separate process: before its commit it is cancelled, after its commit it lands, and the `interrupted` reply then carries `edit_landed: true` (BT-5928). `edit_landed` is the wire field for what ADR 0157 W6 calls `edit_in_flight`.
 - **Duplicate ids (W10).** A request whose `id` equals a live job's is refused with a `duplicate_request_id` error (`details.id`); the running job is untouched.
 - **Immediate `interrupt` and `cancel-tests` (W9).** On an opted-in connection they are answered in the socket process, never behind a running job.
+- **`cancel-tests` is an alias of `interrupt` for a run id (W4, BT-5934).** A `test`, `test-all` or `load-tests` request with a `run` param is also registered under that `run` id, so `cancel-tests {run}` and `interrupt {target: run}` both find it. `cancel-tests` interrupts the job as `interrupt` does, so the stopped test request answers `interrupted` with the job rule's message (`Interrupted`) and not the run's own (`Test run stopped`, which a connection that did not opt in still gets). The `cancel-tests` reply is unchanged: `stopped` counts run processes, `stop_not_recorded` as before. The stop is still recorded first, because a `cancel-tests` from another connection can beat the request, and a connection that did not opt in has no job to find.
 - **Connection close.** A job dies with its connection. An install job it was waiting on does not.
 - **Streaming.** `eval` and `run-entry` keep their streaming and `pending_eval` rule (one at a time per connection, `eval_busy` otherwise, W5 unchanged); their `out` frames already carry the request `id`. No other op streams, so W2 needs no new frame today.
 - **Discovery.** `describe` carries `capabilities: {"request_jobs": true}` (W8).
@@ -657,7 +658,10 @@ failed.
 (a non-empty String of at most 256 bytes). With one, the work runs in a process
 of its own on the workspace, registered under that id, and the request waits
 for it. `cancel-tests` with the same `run` kills that process; the stopped
-request answers an `interrupted` error (`Test run stopped`). If `cancel-tests`
+request answers an `interrupted` error (`Test run stopped`; on a connection
+that opted in to [per-request jobs](#per-request-jobs-bt-5933) the request is a
+job and `cancel-tests` is an alias of `interrupt` for the run id, so the
+message is the job rule's `Interrupted`, BT-5934). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
 `cancel-tests` is `execute`, like the ops it stops; LiveView's Tests pane Stop
