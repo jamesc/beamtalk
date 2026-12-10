@@ -158,7 +158,9 @@ revert_remove_class(_Source, _TargetPath) ->
 %% Compile (without installing) to discover the declared class name, validate
 %% (c) name == basename and (d) not already loaded, then install (+ log unless
 %% `Mode` is `no_log` — see `new_class_install/8`).
--spec new_class_compile(string(), string(), string(), {log, beamtalk_refactor_support:author()} | no_log) ->
+-spec new_class_compile(
+    string(), string(), string(), {log, beamtalk_refactor_support:author()} | no_log
+) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(TargetPath),
@@ -188,7 +190,13 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
 %% With a successful compile, finish validation against the declared class name,
 %% then install the already-compiled binary (+ log unless `Mode` is `no_log`).
 -spec new_class_validate_and_install(
-    string(), string(), string(), binary(), [map()], atom(), {log, beamtalk_refactor_support:author()} | no_log
+    string(),
+    string(),
+    string(),
+    binary(),
+    [map()],
+    atom(),
+    {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode) ->
     %% BT-5724: the "not loaded yet" check, the install and the source write
@@ -204,7 +212,13 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
     ).
 
 -spec new_class_validate_and_install_locked(
-    string(), string(), string(), binary(), [map()], atom(), {log, beamtalk_refactor_support:author()} | no_log
+    string(),
+    string(),
+    string(),
+    binary(),
+    [map()],
+    atom(),
+    {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install_locked(
     Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
@@ -238,7 +252,14 @@ new_class_validate_and_install_locked(
 %% `revert_remove_class/2`'s doc) does neither: the file being reinstalled was
 %% never deleted, so there is nothing new to log or flush.
 -spec new_class_install(
-    string(), string(), string(), binary(), [map()], atom(), binary(), {log, beamtalk_refactor_support:author()} | no_log
+    string(),
+    string(),
+    string(),
+    binary(),
+    [map()],
+    atom(),
+    binary(),
+    {log, beamtalk_refactor_support:author()} | no_log
 ) -> {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, DeclaredName, Mode) ->
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
