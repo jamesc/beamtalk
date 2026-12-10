@@ -2474,8 +2474,8 @@ struct FieldCase {
 #[test]
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
 fn test_field_operation_codegen_table() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     use Expect::{Dispatches, Has, Lacks, NoSyncSend};
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let cases = [
         // fieldNames on a non-self receiver must go through
         // beamtalk_message_dispatch:send/3, which sync_sends actors (never
