@@ -2088,10 +2088,12 @@ publish_class_removed(ClassName, Module) ->
 -spec delete_module_code(atom(), atom()) -> ok.
 delete_module_code(ClassName, Module) ->
     case erlang:module_loaded(Module) of
-        true -> ensure_code_step(
+        true ->
+            ensure_code_step(
                 ClassName, Module, delete, beamtalk_class_derived_cache:delete_module_code(Module)
             );
-        false -> ok
+        false ->
+            ok
     end.
 
 -doc """
