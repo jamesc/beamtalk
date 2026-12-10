@@ -43,11 +43,13 @@ a node without the workspace supervisor) the edit runs through
 `beamtalk_workspace_install_job:run/1`, which runs it in the caller or in a job
 exactly as before the executor existed.
 
-**Transition (A2.1, A2.2).** Method save and remove (BT-5952), then file load,
-inline class definition and reload (BT-5953), are migrated. The class locks of
+**Transition (A2.1 to A2.3).** Method save and remove (BT-5952), file load,
+inline class definition and reload (BT-5953), then protocol install, the
+protocol reload fan-out, the protocol source edits and the recheck (BT-5954),
+are migrated. The class locks of
 `beamtalk_workspace_class_lock` stay, and the edit body still takes them:
-protocol install, rename/rewrite, `removeFromSystem` and `ClassBuilder` have not
-moved yet (BT-5954 to BT-5956) and rely on them for exclusion, against each
+rename/rewrite, `removeFromSystem` and `ClassBuilder` have not
+moved yet (BT-5955, BT-5956) and rely on them for exclusion, against each
 other and against a migrated edit. A lock mode is deleted when its last caller
 goes; none has yet (BT-5953 left `with_classes`, `with_available` and
 `with_discovered` with callers in the unmigrated entry points, the install
