@@ -670,7 +670,9 @@ impl CoreErlangGenerator {
     /// statement is a producer here and its locals are rebound from the
     /// construct tuple, as for `collect:` or `inject:into:`.
     pub(super) fn is_cell_list_op_statement(&self, expr: &Expression) -> bool {
-        if !self.in_cell_closure() {
+        // (`in_cell_mode_method`, not `in_cell_closure`: a closure in a method
+        // lowered threaded is an actor closure too.)
+        if !self.in_cell_mode_method() {
             return false;
         }
         let Expression::MessageSend {

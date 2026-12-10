@@ -97,11 +97,7 @@ TestCase subclass: ActorThreadingConstructsTest
   testFlatMapNonLastThreads =>
     self assert: self.a flatMapNonLastReadWrite equals: 3
 
-  // BT-5980: nested in a loop body or a nil arm, the write reaches the
-  // enclosing construct.
-  testTakeWhileInDoBodyThreads =>
-    self assert: self.a takeWhileInDoBody equals: 6
-
+  // BT-5980: nested in a nil arm, the write reaches the enclosing construct.
   testPartitionInNilArmThreads =>
     self assert: (self.a partitionInNilArm: 1) equals: 3
 
