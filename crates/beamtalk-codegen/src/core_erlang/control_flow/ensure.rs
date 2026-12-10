@@ -85,15 +85,34 @@ impl CoreErlangGenerator {
                 rethrow: RethrowSlot::CellOverCarried,
             }
         });
-        let other = form::seq(
-            self.annotate_current_send_call(docvec![
-                "apply ",
-                leaf::var(cleanup_var.clone()),
-                " ()"
-            ]),
-            Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone()),
-            Layout::Flat,
-        );
+        let cleanup_apply = self.annotate_current_send_call(docvec![
+            "apply ",
+            leaf::var(cleanup_var.clone()),
+            " ()"
+        ]);
+        let reraise = Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone());
+        // Cell mode (ADR 0156): the cleanup writes the cell in place, so a `^`
+        // of another method of this actor that unwinds through this catch
+        // leaves the cell ahead of the state it carries, and the method that
+        // answers it commits the cell (ADR 0146). `note_unwound/1` tells the
+        // test-build commit check, as the structural fallback's catch does
+        // (BT-4536); it does nothing for any other exception. Gated on cell mode
+        // so default-mode output stays unchanged (BT-5977); a threaded method
+        // whose `ensure:` does not inline (a non-literal receiver) shares this
+        // path and is not covered here.
+        let reraise = if writes_cell && self.in_cell_mode_method() {
+            form::seq(
+                actor_state_call(
+                    actor_state_helper::NOTE_UNWOUND,
+                    [leaf::var(error_var.clone())],
+                ),
+                reraise,
+                Layout::Flat,
+            )
+        } else {
+            reraise
+        };
+        let other = form::seq(cleanup_apply, reraise, Layout::Flat);
         let catch = self.ensure_catch(
             EnsureCatchTriple {
                 type_var,

@@ -75,3 +75,39 @@ fn cell_key_matches_the_runtime_define() {
         "{line}"
     );
 }
+
+const ENSURE_SRC: &str = "Actor subclass: Ce\n  state: n = 0\n  runEnsure: blk =>\n    [blk value] ensure: [self.n := 40]\n    0\n";
+
+fn ensure_core(cell_mode: bool) -> String {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(ENSURE_SRC);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    generate_module(
+        &module,
+        CodegenOptions::new("ce").with_actor_cell_mode(cell_mode),
+    )
+    .expect("codegen")
+}
+
+/// BT-5977: a cell-mode `ensure:` whose cleanup writes the cell tells the
+/// test-build commit check before it re-raises, so a foreign `^` that leaves
+/// the cell ahead of the throw is not reported as a stale cell.
+#[test]
+fn the_flag_on_ensure_notes_the_unwound_throw_before_the_reraise() {
+    let code = ensure_core(true);
+    let note = code
+        .find("call 'beamtalk_actor_state':'note_unwound'(")
+        .unwrap_or_else(|| panic!("no note_unwound: {code}"));
+    let raise = code[note..]
+        .find("primop 'raw_raise'")
+        .unwrap_or_else(|| panic!("no raw_raise after the note: {code}"));
+    assert!(
+        !code[note..note + raise].contains("apply "),
+        "note_unwound must sit directly before the re-raise, after the cleanup: {code}"
+    );
+}
+
+#[test]
+fn the_flag_off_ensure_output_is_unchanged() {
+    let code = ensure_core(false);
+    assert!(!code.contains("'note_unwound'"), "{code}");
+}
