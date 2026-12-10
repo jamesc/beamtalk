@@ -1856,7 +1856,7 @@ impl CoreErlangGenerator {
                         // may end here; one that threads a local is
                         // `FoldLocalsNotCarried` (BT-3839: a nested loop the
                         // statement classifier missed answered its raw value).
-                        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                        let doc = self.generate_carrier_expression(expr)?.into_doc();
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::Value,
                             FoldAccValue::opaque(doc),
