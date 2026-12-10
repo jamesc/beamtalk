@@ -213,7 +213,6 @@ load_class_module_locked(ClassInfo, Expression, State) ->
         )
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ClassModName, State),
             %% Log a pending 'class-def' ChangeLog entry for each
             %% class in this eval that redefined an already-loaded class (the
             %% cockpit `:def` tab's "Compile" action against an *existing*
@@ -224,7 +223,7 @@ load_class_module_locked(ClassInfo, Expression, State) ->
                 _ -> beamtalk_repl_loader_methods:maybe_autoflush(durable)
             end,
             TrailingInfo = extract_trailing_info(ClassInfo),
-            {ok, ClassName, TrailingInfo, NewState1};
+            {ok, ClassName, TrailingInfo, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->
@@ -407,11 +406,7 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
         end)
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
-            NewState2 = beamtalk_repl_loader_support:track_module_source(
-                ModuleName, SourcePath, NewState1
-            ),
-            {ok, ClassNames, NewState2};
+            {ok, ClassNames, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->
@@ -478,11 +473,7 @@ load_protocol_module(ProtocolInfo, Path, State) ->
         end)
     of
         {ok, _Warnings} ->
-            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
-            NewState2 = beamtalk_repl_loader_support:track_module_source(
-                ModuleName, Path, NewState1
-            ),
-            {ok, ProtocolClassNames, NewState2};
+            {ok, ProtocolClassNames, State};
         {activation_failed, {error, ActivateError}} ->
             {error, ActivateError, State};
         {load_error, Reason} ->

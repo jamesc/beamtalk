@@ -44,9 +44,9 @@ shell_test_() ->
         fun handle_info_ignored/0,
         fun code_change_preserves_state/0,
         fun multiple_sessions_independent/0,
-        fun unload_module_removes_from_tracker/0,
+        fun unload_module_purges_code/0,
         fun unload_module_not_loaded_returns_error/0,
-        fun unload_module_not_in_tracker/0
+        fun unload_module_not_in_workspace_meta/0
     ]}.
 
 %% BT-5729: the shell joins `beamtalk_repl_shells` in pg's default scope, and
@@ -215,7 +215,7 @@ multiple_sessions_independent() ->
 %% Unload Module Tests
 %%====================================================================
 
-unload_module_removes_from_tracker() ->
+unload_module_purges_code() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-1">>),
     %% Create a dummy module in the code server
     DummyMod = 'bt519_test_dummy',
@@ -225,23 +225,9 @@ unload_module_removes_from_tracker() ->
         {function, 3, hello, 0, [{clause, 3, [], [], [{atom, 3, world}]}]}
     ],
     ok = beamtalk_test_module:load(DummyMod, Forms),
-    %% Inject module into the session's tracker
-    sys:replace_state(Pid, fun({SId, State, Worker}) ->
-        Tracker = beamtalk_repl_state:get_module_tracker(State),
-        NewTracker = beamtalk_repl_modules:add_module(
-            DummyMod, "test.bt", Tracker
-        ),
-        {SId, beamtalk_repl_state:set_module_tracker(NewTracker, State), Worker}
-    end),
     try
-        %% Verify module is in tracker
-        {ok, Tracker1} = beamtalk_repl_shell:get_module_tracker(Pid),
-        ?assert(beamtalk_repl_modules:module_exists(DummyMod, Tracker1)),
         %% Unload the module
         ok = beamtalk_repl_shell:unload_module(Pid, DummyMod),
-        %% Verify module is removed from tracker
-        {ok, Tracker2} = beamtalk_repl_shell:get_module_tracker(Pid),
-        ?assertNot(beamtalk_repl_modules:module_exists(DummyMod, Tracker2)),
         %% Verify module is no longer loaded in code server
         ?assertEqual(false, code:is_loaded(DummyMod))
     after
@@ -259,9 +245,9 @@ unload_module_not_loaded_returns_error() ->
         beamtalk_repl_shell:stop(Pid)
     end.
 
-unload_module_not_in_tracker() ->
+unload_module_not_in_workspace_meta() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-3">>),
-    %% Create and load a module without adding to tracker
+    %% Create and load a module that workspace_meta never registered
     DummyMod = 'bt519_test_untracked',
     Forms = [
         {attribute, 1, module, DummyMod},
@@ -270,41 +256,29 @@ unload_module_not_in_tracker() ->
     ],
     ok = beamtalk_test_module:load(DummyMod, Forms),
     try
-        %% Unload succeeds even though module isn't tracked
+        %% Unload succeeds even though the module isn't registered anywhere
         ok = beamtalk_repl_shell:unload_module(Pid, DummyMod),
         %% Module is purged from code server
-        ?assertEqual(false, code:is_loaded(DummyMod)),
-        %% Tracker is still empty (no crash from removing non-existent entry)
-        {ok, Tracker} = beamtalk_repl_shell:get_module_tracker(Pid),
-        ?assertEqual(#{}, Tracker)
+        ?assertEqual(false, code:is_loaded(DummyMod))
     after
         _ = code:soft_purge(DummyMod),
         _ = code:delete(DummyMod),
         beamtalk_repl_shell:stop(Pid)
     end.
 
-%% {class_removed, ClassName, Module} info message removes module from tracker.
-class_removed_event_updates_tracker_test_() ->
+%% ADR 0157: the session holds no module state, so the runtime's
+%% {class_removed, ClassName, Module} broadcast has nothing to update. It must
+%% be ignored in every shell state (idle or eval worker active).
+class_removed_event_is_ignored_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             ?_test(begin
                 {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-class-removed-1">>),
-                DummyMod = bt1242_shell_test_module,
-                %% Inject module into the session tracker using the same pattern as
-                %% existing unload tests (sys:replace_state is accepted test practice).
-                sys:replace_state(Pid, fun({SId, State, Worker}) ->
-                    Tracker = beamtalk_repl_state:get_module_tracker(State),
-                    NewTracker = beamtalk_repl_modules:add_module(DummyMod, undefined, Tracker),
-                    {SId, beamtalk_repl_state:set_module_tracker(NewTracker, State), Worker}
-                end),
-                {ok, Tracker1} = beamtalk_repl_shell:get_module_tracker(Pid),
-                ?assert(beamtalk_repl_modules:module_exists(DummyMod, Tracker1)),
-                %% Send class_removed info message directly (simulates the event from runtime)
-                Pid ! {class_removed, 'BT1242TestClass', DummyMod},
-                %% Wait for handle_info to process
+                Before = sys:get_state(Pid),
+                Pid ! {class_removed, 'BT1242TestClass', bt1242_shell_test_module},
                 ok = beamtalk_test_wait:sync(Pid),
-                {ok, Tracker2} = beamtalk_repl_shell:get_module_tracker(Pid),
-                ?assertNot(beamtalk_repl_modules:module_exists(DummyMod, Tracker2)),
+                ?assert(is_process_alive(Pid)),
+                ?assertEqual(Before, sys:get_state(Pid)),
                 beamtalk_repl_shell:stop(Pid)
             end),
             %% class_removed for unknown module must not crash the shell.
@@ -315,12 +289,10 @@ class_removed_event_updates_tracker_test_() ->
                 ?assert(is_process_alive(Pid)),
                 beamtalk_repl_shell:stop(Pid)
             end),
-            %% class_removed while worker active — pending removal is
-            %% stored (not dropped) so eval_result can apply it.
+            %% class_removed while a worker is active changes nothing: no
+            %% pending queue, so an eval_result cannot reinstate anything.
             ?_test(begin
                 {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-class-removed-3">>),
-                DummyMod3 = bt1242_shell_pending_removal,
-                %% Inject module into tracker and a fake running worker.
                 %% FakeWorkerPid must be a real (but idle) process — terminate/2
                 %% calls exit(WorkerPid, kill), so using self() here would kill
                 %% the test process when the shell is stopped.
@@ -331,41 +303,48 @@ class_removed_event_updates_tracker_test_() ->
                 end),
                 FakeFrom = self(),
                 sys:replace_state(Pid, fun({SId, State, _W}) ->
-                    Tracker = beamtalk_repl_state:get_module_tracker(State),
-                    T2 = beamtalk_repl_modules:add_module(DummyMod3, undefined, Tracker),
-                    State2 = beamtalk_repl_state:set_module_tracker(T2, State),
-                    {SId, State2, {FakeWorkerPid, make_ref(), FakeFrom}}
+                    {SId, State, {FakeWorkerPid, make_ref(), FakeFrom}}
                 end),
-                %% Send class_removed while worker is "active" — goes to pending path
-                Pid ! {class_removed, 'BT1242PendingClass', DummyMod3},
+                Before = sys:get_state(Pid),
+                Pid ! {class_removed, 'BT1242PendingClass', bt1242_shell_pending_removal},
                 ok = beamtalk_test_wait:sync(Pid),
-                %% Shell must still be alive
                 ?assert(is_process_alive(Pid)),
-                %% Pending removal recorded in state — verify by extracting ShellState
-                {_SId, ShellState, _Worker} = sys:get_state(Pid),
-                ?assertEqual(
-                    [DummyMod3],
-                    beamtalk_repl_state:get_pending_module_removals(ShellState)
-                ),
-                %% Module is still in tracker (not yet applied)
-                {ok, T3} = beamtalk_repl_shell:get_module_tracker(Pid),
-                ?assert(beamtalk_repl_modules:module_exists(DummyMod3, T3)),
+                ?assertEqual(Before, sys:get_state(Pid)),
                 beamtalk_repl_shell:stop(Pid)
             end)
         ]
     end}.
 
+%% The module-tracker surface is gone from the shell and the session state.
+session_module_state_not_exported_test_() ->
+    Checks = [
+        {beamtalk_repl_shell, remove_from_tracker, 2},
+        {beamtalk_repl_shell, get_module_tracker, 1},
+        {beamtalk_repl_state, get_module_tracker, 1},
+        {beamtalk_repl_state, set_module_tracker, 2},
+        {beamtalk_repl_state, get_loaded_modules, 1},
+        {beamtalk_repl_state, add_loaded_module, 2},
+        {beamtalk_repl_state, get_pending_module_removals, 1},
+        {beamtalk_repl_state, add_pending_module_removal, 2},
+        {beamtalk_repl_state, clear_pending_module_removals, 1}
+    ],
+    [
+        {
+            lists:flatten(io_lib:format("~p:~p/~p", [M, F, A])),
+            ?_assertNot(lists:member({F, A}, M:module_info(exports)))
+        }
+     || {M, F, A} <- Checks
+    ].
+
 class_removed_drained_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        fun class_removed_drained_on_interrupt/0,
-        fun class_removed_drained_on_worker_crash/0
+        fun interrupt_returns_shell_to_idle/0,
+        fun worker_crash_returns_shell_to_idle/0
     ]}.
 
-%% Pending removals are drained on interrupt (worker killed by user).
-class_removed_drained_on_interrupt() ->
+%% Interrupting a worker (killed by user) returns the shell to idle.
+interrupt_returns_shell_to_idle() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-interrupt-drain-1">>),
-    DummyMod = bt1242_interrupt_drain_mod,
-    %% Inject module into tracker + a fake worker + a pending removal.
     FakeWorkerPid = spawn(fun() ->
         receive
             _ -> ok
@@ -375,27 +354,17 @@ class_removed_drained_on_interrupt() ->
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
     FakeFrom = {async, self()},
     sys:replace_state(Pid, fun({SId, State, _W}) ->
-        Tracker = beamtalk_repl_state:get_module_tracker(State),
-        T2 = beamtalk_repl_modules:add_module(DummyMod, undefined, Tracker),
-        State2 = beamtalk_repl_state:set_module_tracker(T2, State),
-        State3 = beamtalk_repl_state:add_pending_module_removal(DummyMod, State2),
-        {SId, State3, {FakeWorkerPid, make_ref(), FakeFrom}}
+        {SId, State, {FakeWorkerPid, make_ref(), FakeFrom}}
     end),
-    %% Interrupt — should kill FakeWorkerPid and drain pending removals
     ok = beamtalk_repl_shell:interrupt(Pid),
-    %% Module must be removed from tracker
-    {ok, Tracker} = beamtalk_repl_shell:get_module_tracker(Pid),
-    ?assertNot(beamtalk_repl_modules:module_exists(DummyMod, Tracker)),
-    %% Pending list must be empty
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
-    ?assertEqual([], beamtalk_repl_state:get_pending_module_removals(CleanState)),
+    {_SId, _CleanState, Worker} = sys:get_state(Pid),
+    ?assertEqual(undefined, Worker),
+    ?assertNot(is_process_alive(FakeWorkerPid)),
     beamtalk_repl_shell:stop(Pid).
 
-%% Pending removals are drained when the worker crashes (DOWN message).
-class_removed_drained_on_worker_crash() ->
+%% A worker crash (DOWN message) returns the shell to idle.
+worker_crash_returns_shell_to_idle() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-crash-drain-1">>),
-    DummyMod = bt1242_crash_drain_mod,
-    %% Spawn a real worker process we can kill to trigger DOWN
     Self = self(),
     {FakeWorkerPid, MonRef} = spawn_monitor(fun() ->
         receive
@@ -403,32 +372,21 @@ class_removed_drained_on_worker_crash() ->
         end
     end),
     erlang:demonitor(MonRef, [flush]),
-    %% Inject module + pending removal + the real worker pid.
     %% Use {async, Self} so reply_eval sends a message rather than
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
     sys:replace_state(Pid, fun({SId, State, _W}) ->
-        Tracker = beamtalk_repl_state:get_module_tracker(State),
-        T2 = beamtalk_repl_modules:add_module(DummyMod, undefined, Tracker),
-        State2 = beamtalk_repl_state:set_module_tracker(T2, State),
-        State3 = beamtalk_repl_state:add_pending_module_removal(DummyMod, State2),
         WorkerMonRef = erlang:monitor(process, FakeWorkerPid),
-        {SId, State3, {FakeWorkerPid, WorkerMonRef, {async, Self}}}
+        {SId, State, {FakeWorkerPid, WorkerMonRef, {async, Self}}}
     end),
     %% Kill the fake worker — shell receives DOWN
     exit(FakeWorkerPid, kill),
     %% Wait for the shell to handle the worker's DOWN, not merely for
     %% the worker to die: the DOWN reaches the shell on its own signal
-    %% path, unordered against this process's calls. The shell clears
-    %% its worker slot in the same step that drains the removals.
+    %% path, unordered against this process's calls.
     beamtalk_test_wait:until(fun() ->
         element(3, sys:get_state(Pid)) =:= undefined
     end),
-    %% Module must be removed from tracker
-    {ok, Tracker} = beamtalk_repl_shell:get_module_tracker(Pid),
-    ?assertNot(beamtalk_repl_modules:module_exists(DummyMod, Tracker)),
-    %% Pending list must be empty
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
-    ?assertEqual([], beamtalk_repl_state:get_pending_module_removals(CleanState)),
+    ?assert(is_process_alive(Pid)),
     beamtalk_repl_shell:stop(Pid).
 
 %%====================================================================

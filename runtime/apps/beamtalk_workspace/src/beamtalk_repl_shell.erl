@@ -55,8 +55,6 @@ bindings while sharing access to actors and loaded modules.
     load_file/2,
     load_file/3,
     load_source/2,
-    remove_from_tracker/2,
-    get_module_tracker/1,
     show_codegen/2
 ]).
 
@@ -556,29 +554,14 @@ load_file(SessionPid, Path, PrebuiltIndexes) ->
 load_source(SessionPid, Source) ->
     gen_server:call(SessionPid, {load_source, Source}, 30000).
 
--doc "Get the module tracker for this session (user-loaded modules only).".
--spec get_module_tracker(pid()) -> {ok, beamtalk_repl_modules:module_tracker()}.
-get_module_tracker(SessionPid) ->
-    gen_server:call(SessionPid, get_module_tracker, 5000).
-
 -ifdef(TEST).
 -doc """
-Unload a module from this session, purging its code and removing it from the tracker.
+Unload a module from this session, purging its code.
 """.
 -spec unload_module(pid(), atom()) -> ok | {error, #beamtalk_error{}}.
 unload_module(SessionPid, Module) ->
     gen_server:call(SessionPid, {unload_module, Module}, 5000).
 -endif.
-
--doc """
-Remove a module from the session tracker only (no BEAM purge).
-
-Used when class removal has already purged the BEAM module
-(e.g., via removeFromSystem), so we only need to clean up the tracker.
-""".
--spec remove_from_tracker(pid(), atom()) -> ok.
-remove_from_tracker(SessionPid, Module) ->
-    gen_server:call(SessionPid, {remove_from_tracker, Module}, 5000).
 
 %%% gen_server callbacks
 
@@ -696,13 +679,9 @@ handle_call(interrupt, _From, {SessionId, State, {WorkerPid, MonRef, EvalFrom}})
     end,
     Err1 = interrupted_error(Landed),
     reply_eval(EvalFrom, {eval_error, Err1, <<>>, []}),
-    %% Apply any pending module removals that accumulated while the
-    %% worker was running.  No WorkerState is returned on interrupt, so we
-    %% drain directly from ShellState.
-    CleanState0 = drain_pending_removals(State),
-    %% ADR 0081 Phase 2: drain session-local mutations too — an
+    %% ADR 0081 Phase 2: drain session-local mutations — an
     %% interrupted eval's issued put/remove/clear edits are not lost.
-    CleanState = drain_pending_mutations(CleanState0, SessionId),
+    CleanState = drain_pending_mutations(State, SessionId),
     {reply, ok, drain_queue({SessionId, CleanState, undefined})};
 handle_call(interrupt, _From, {_SessionId, _State, undefined} = FullState) ->
     %% No eval in progress — nothing to interrupt
@@ -784,19 +763,13 @@ handle_call({load_source, Source}, _From, {SessionId, State, Worker}) ->
         SessionId,
         Worker
     );
-handle_call(get_module_tracker, _From, {SessionId, State, Worker}) ->
-    Tracker = beamtalk_repl_state:get_module_tracker(State),
-    {reply, {ok, Tracker}, {SessionId, State, Worker}};
 handle_call({unload_module, Module}, _From, {SessionId, State, Worker}) ->
     case code:is_loaded(Module) of
         {file, _} ->
             case code:soft_purge(Module) of
                 true ->
                     _ = code:delete(Module),
-                    Tracker = beamtalk_repl_state:get_module_tracker(State),
-                    NewTracker = beamtalk_repl_modules:remove_module(Module, Tracker),
-                    NewState = beamtalk_repl_state:set_module_tracker(NewTracker, State),
-                    {reply, ok, {SessionId, NewState, Worker}};
+                    {reply, ok, {SessionId, State, Worker}};
                 false ->
                     Err0 = beamtalk_error:new(module_in_use, 'Module'),
                     Err1 = beamtalk_error:with_selector(Err0, Module),
@@ -815,18 +788,6 @@ handle_call({unload_module, Module}, _From, {SessionId, State, Worker}) ->
             ),
             {reply, {error, Err}, {SessionId, State, Worker}}
     end;
-handle_call(
-    {remove_from_tracker, _Module}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
-) ->
-    %% Reject while an eval worker is active: the worker's snapshot would
-    %% overwrite any tracker edit we make here once eval_result arrives.
-    {reply, ok, FullState};
-handle_call({remove_from_tracker, Module}, _From, {SessionId, State, undefined}) ->
-    %% Remove module from tracker only (BEAM purge already done by caller).
-    Tracker = beamtalk_repl_state:get_module_tracker(State),
-    NewTracker = beamtalk_repl_modules:remove_module(Module, Tracker),
-    NewState = beamtalk_repl_state:set_module_tracker(NewTracker, State),
-    {reply, ok, {SessionId, NewState, undefined}};
 handle_call({show_codegen, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
     %% Reject if eval is in progress
     Err = beamtalk_repl_errors:eval_busy(<<"Wait for the current evaluation to complete.">>),
@@ -921,10 +882,10 @@ handle_cast(_Msg, State) ->
 -doc """
 Worker completed eval successfully
 
-Use ShellState (gen_server state) instead of discarding it: it
-carries pending_module_removals collected while the worker ran.  Apply them
-to the worker's returned WorkerState so modules removed inside the expression
-being executed are not reinstated when the worker snapshot is merged back.
+ShellState carries the pending session-local mutations collected while the
+worker ran; they are applied on top of the worker's returned WorkerState.
+Module state is not session state (ADR 0157), so there is nothing else to
+reconcile.
 """.
 handle_info({eval_result, WorkerPid, Result}, {SessionId, ShellState, {WorkerPid, MonRef, From}}) ->
     erlang:demonitor(MonRef, [flush]),
@@ -935,12 +896,11 @@ handle_info({eval_result, WorkerPid, Result}, {SessionId, ShellState, {WorkerPid
             %% are resolved live, not injected into the session map, so there is no
             %% injected copy to reconcile after an eval. The session map holds only
             %% locals (the worker's returned WorkerState).
-            %% ADR 0081 Phase 2: apply removals first, then session-local
-            %% mutations on top of the worker's returned locals (so the worker's
-            %% own `x := …` is visible and a same-line `bindings at:put:` overrides
-            %% it).  Success path applies all queued ops, including `clear`.
-            FinalState0 = apply_pending_removals(ShellState, WorkerState),
-            FinalState = apply_pending_mutations(ShellState, FinalState0, SessionId),
+            %% ADR 0081 Phase 2: apply session-local mutations on top of the
+            %% worker's returned locals (so the worker's own `x := …` is visible
+            %% and a same-line `bindings at:put:` overrides it).  Success path
+            %% applies all queued ops, including `clear`.
+            FinalState = apply_pending_mutations(ShellState, WorkerState, SessionId),
             {noreply, drain_queue({SessionId, FinalState, undefined})};
         {error, Reason, Output, Warnings, WorkerState} ->
             reply_eval(From, {eval_error, Reason, Output, Warnings}),
@@ -948,8 +908,7 @@ handle_info({eval_result, WorkerPid, Result}, {SessionId, ShellState, {WorkerPid
             %% (explicit per-key edits the user issued, independent of the failed
             %% expression) and DROP a queued `clear` — `Session current clear. typo`
             %% must not wipe every local because the line after `clear` failed.
-            MergedState0 = apply_pending_removals(ShellState, WorkerState),
-            MergedState = apply_pending_mutations_no_clear(ShellState, MergedState0, SessionId),
+            MergedState = apply_pending_mutations_no_clear(ShellState, WorkerState, SessionId),
             {noreply, drain_queue({SessionId, MergedState, undefined})};
         {script_exit, Code, Output, Warnings, _WorkerState} ->
             %% ADR 0099 §3 / Phase 5: `Program exit: Code` in this
@@ -967,29 +926,10 @@ handle_info(
     {SessionId, State, {WorkerPid, MonRef, From}}
 ) ->
     reply_eval(From, {eval_error, worker_down_error(WorkerPid, Reason), <<>>, []}),
-    %% Apply any pending module removals that arrived while the
-    %% worker was running.  No WorkerState is returned on crash.
-    CleanState0 = drain_pending_removals(State),
     %% ADR 0081 Phase 2: DISCARD session-local mutations — a crashed
     %% worker's partial mutations are not trustworthy.  Reset the queue to [].
-    CleanState = beamtalk_repl_state:clear_pending_mutations(CleanState0),
+    CleanState = beamtalk_repl_state:clear_pending_mutations(State),
     {noreply, drain_queue({SessionId, CleanState, undefined})};
-%% Class removed via Beamtalk code path — clean up session tracker.
-%% Only updates tracker when no eval worker is active: if a worker is running it
-%% holds a snapshot of State that would overwrite our edit on eval_result arrival.
-%% The code:is_loaded filter in the modules op covers the stale-entry window.
-handle_info({class_removed, _ClassName, Module}, {SessionId, State, undefined}) ->
-    Tracker = beamtalk_repl_state:get_module_tracker(State),
-    NewTracker = beamtalk_repl_modules:remove_module(Module, Tracker),
-    NewState = beamtalk_repl_state:set_module_tracker(NewTracker, State),
-    {noreply, {SessionId, NewState, undefined}};
-handle_info({class_removed, _ClassName, Module}, {SessionId, State, Worker}) ->
-    %% Eval worker is active — defer removal: add to pending_module_removals in
-    %% the gen_server State so eval_result can apply it to the worker snapshot.
-    %% (If we edited the tracker here the worker's returned NewState would
-    %% overwrite our change when eval_result is processed.)
-    NewState = beamtalk_repl_state:add_pending_module_removal(Module, State),
-    {noreply, {SessionId, NewState, Worker}};
 %% An attached client went away — start the idle countdown if it was the last.
 handle_info({'DOWN', Ref, process, _Pid, _Reason}, {SessionId, _State, _Worker} = FullState) ->
     case detach_client(Ref) of
@@ -1331,56 +1271,6 @@ seed_session_context(ShellPid, SessionId, Meta) ->
     %% `beamtalk_refactor_support:current_author_context/0`.
     put(beamtalk_session_meta, Meta),
     ok.
-
--doc """
-Apply pending module removals from ShellState to WorkerState.
-
-ShellState is the gen_server state at eval_result time (may have accumulated
-pending_module_removals while the worker ran).  WorkerState is the worker's
-returned snapshot, based on the pre-expression state so it still has those
-modules in its tracker.  We remove them here so the tracker stays consistent.
-
-The pending_module_removals field in WorkerState is always [] (the worker
-never sets it), so the returned state has a clean pending list.
-""".
--spec apply_pending_removals(beamtalk_repl_state:state(), beamtalk_repl_state:state()) ->
-    beamtalk_repl_state:state().
-apply_pending_removals(ShellState, WorkerState) ->
-    case beamtalk_repl_state:get_pending_module_removals(ShellState) of
-        [] ->
-            WorkerState;
-        Pending ->
-            Tracker = beamtalk_repl_state:get_module_tracker(WorkerState),
-            NewTracker = lists:foldl(
-                fun beamtalk_repl_modules:remove_module/2,
-                Tracker,
-                Pending
-            ),
-            beamtalk_repl_state:set_module_tracker(NewTracker, WorkerState)
-    end.
-
--doc """
-Apply pending module removals directly to State and clear the list.
-
-Used when the worker exits via interrupt or crash (no WorkerState is returned).
-In those paths the shell resumes using its own ShellState, so we fold the
-pending list over that state's tracker and reset the list to [].
-""".
--spec drain_pending_removals(beamtalk_repl_state:state()) -> beamtalk_repl_state:state().
-drain_pending_removals(State) ->
-    case beamtalk_repl_state:get_pending_module_removals(State) of
-        [] ->
-            State;
-        Pending ->
-            Tracker = beamtalk_repl_state:get_module_tracker(State),
-            NewTracker = lists:foldl(
-                fun beamtalk_repl_modules:remove_module/2,
-                Tracker,
-                Pending
-            ),
-            State1 = beamtalk_repl_state:set_module_tracker(NewTracker, State),
-            beamtalk_repl_state:clear_pending_module_removals(State1)
-    end.
 
 -doc """
 ADR 0081 Phase 2: apply queued session-local mutations on the success

@@ -505,21 +505,15 @@ compute_package_module_name_no_metadata_camel_case_test() ->
     ?assertEqual({ok, undefined}, Result).
 
 %%====================================================================
-%% maybe_add_loaded_module/2
+%% Session module state is derived, not copied (ADR 0157)
 %%====================================================================
 
-maybe_add_loaded_module_not_present_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
-    NewState = beamtalk_repl_loader_support:maybe_add_loaded_module(lists, State),
-    ?assert(lists:member(lists, beamtalk_repl_state:get_loaded_modules(NewState))).
-
-maybe_add_loaded_module_already_present_test() ->
-    State0 = beamtalk_repl_state:new(undefined, 0),
-    State1 = beamtalk_repl_loader_support:maybe_add_loaded_module(lists, State0),
-    State2 = beamtalk_repl_loader_support:maybe_add_loaded_module(lists, State1),
-    %% Should appear exactly once
-    Modules = beamtalk_repl_state:get_loaded_modules(State2),
-    ?assertEqual(1, length([M || M <- Modules, M =:= lists])).
+loader_support_has_no_session_module_state_test_() ->
+    Exports = beamtalk_repl_loader_support:module_info(exports),
+    [
+        {atom_to_list(F), ?_assertNot(lists:member({F, A}, Exports))}
+     || {F, A} <- [{maybe_add_loaded_module, 2}, {track_module_source, 3}]
+    ].
 
 %%====================================================================
 %% store_file_class_sources/3
@@ -1457,7 +1451,9 @@ t_first_load_recheck_clash_keeps_load(Proj) ->
     {ok, _, LoadedState} = Loaded,
     UAtom = list_to_atom(UName),
     {ok, UModule} = beamtalk_repl_loader_changelog_entries:class_module(list_to_binary(UName)),
-    ?assert(lists:member(UModule, beamtalk_repl_state:get_loaded_modules(LoadedState))),
+    %% Module state is workspace state (ADR 0157): the load leaves the session as is.
+    ?assertEqual(State2, LoadedState),
+    ?assertMatch({file, _}, code:is_loaded(UModule)),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(UAtom))),
     %% It kept the provisions it loaded with.
     ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, hello), <<"v0">>)).
@@ -2546,8 +2542,8 @@ t_handle_load_success(Proj) ->
     State = beamtalk_repl_state:new(undefined, 0),
     {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(Path, State),
     ?assertEqual([#{name => "LoaderOne", superclass => "Object"}], ClassNames),
-    %% The compiled module is recorded in the loaded-modules list.
-    ?assert(length(beamtalk_repl_state:get_loaded_modules(NewState)) >= 1).
+    %% Module state is workspace state (ADR 0157): the load leaves the session as is.
+    ?assertEqual(State, NewState).
 
 t_handle_load_prebuilt_success(Proj) ->
     Path = write_bt(Proj, "LoaderTwo.bt", <<"Object subclass: LoaderTwo\n  v => 1\n">>),
@@ -3479,7 +3475,8 @@ t_handle_load_protocol(Proj) ->
     State = beamtalk_repl_state:new(undefined, 0),
     {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(Path, State),
     ?assertEqual([#{name => "GreetableProto", superclass => "Object"}], ClassNames),
-    ?assert(length(beamtalk_repl_state:get_loaded_modules(NewState)) >= 1).
+    %% Module state is workspace state (ADR 0157): the load leaves the session as is.
+    ?assertEqual(State, NewState).
 
 t_handle_load_3_protocol(Proj) ->
     %% Protocol routing through the /3 (prebuilt-indexes) arity.
