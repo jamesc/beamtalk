@@ -436,7 +436,7 @@ print_string({beamtalk_supervisor, _, _, _} = Sup) ->
     process_label(Sup);
 print_string({beamtalk_future, Pid}) when is_pid(Pid) ->
     %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
-    <<"#Future<", (future_pid_text(Pid))/binary, ">">>;
+    <<"#Future<", (identity_inner(Pid))/binary, ">">>;
 print_string(X) when is_function(X) ->
     %% Without this clause, a Block nested inside a collection (whose
     %% elements are printed via direct recursion, not message dispatch — see
@@ -452,12 +452,6 @@ print_string(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 print_string(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
 print_string(X) ->
     beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
-
--spec future_pid_text(pid()) -> binary().
-future_pid_text(Pid) ->
-    List = pid_to_list(Pid),
-    %% "<0.123.0>" -> "0.123.0"
-    list_to_binary(lists:sublist(List, 2, length(List) - 2)).
 
 -doc "Format tagged maps for display.".
 -spec print_string_map(map()) -> binary().

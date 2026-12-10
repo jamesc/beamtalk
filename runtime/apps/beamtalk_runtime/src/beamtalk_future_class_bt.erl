@@ -19,6 +19,11 @@ The stub has no instance methods of its own: a future handle dispatches
 through the primitive path (`beamtalk_primitive:module_for_value/1`), and the
 class only has to exist so reflection (`class`, `isKindOf:`, `printString` of
 the class) works. No send ever awaits a future.
+
+Known, accepted gap: dispatch still routes the handle to `bt@stdlib@tuple`
+(`module_for_value/1`), so `future size` and `future respondsTo: #size` succeed
+while `Future canUnderstand: #size` is false. The handle is FFI-only, so the
+divergence is limited to code that built one through FFI.
 """.
 
 -include("beamtalk.hrl").

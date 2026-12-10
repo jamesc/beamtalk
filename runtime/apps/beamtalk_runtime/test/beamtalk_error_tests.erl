@@ -730,10 +730,13 @@ await_on_non_future_dnu_hint_test_() ->
             Expected = <<
                 "'",
                 SelBin/binary,
-                "' is only understood by a Future, and this receiver is a Integer."
+                "' is not a message (BT-5909); this receiver is Integer."
             >>,
             ?assertNotEqual(nomatch, binary:match(Formatted, Expected)),
-            ?assertNotEqual(nomatch, binary:match(Formatted, <<"Actor sends are synchronous">>))
+            ?assertNotEqual(nomatch, binary:match(Formatted, <<"Actor sends are synchronous">>)),
+            ?assertNotEqual(
+                nomatch, binary:match(Formatted, <<"(Erlang beamtalk_future) await: f">>)
+            )
         end}
      || Selector <- [await, awaitForever, 'await:']
     ].
