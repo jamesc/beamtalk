@@ -841,7 +841,28 @@ self_dispatch(Selector, Args) ->
     %% `'__class_mod__'` names it.
     ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
     DispatchResult = ClassMod:safe_dispatch(Selector, Args, State),
-    unwrap_dispatch_result(DispatchResult).
+    unwrap_dispatch_result(self_send_mode(ClassMod, Selector), DispatchResult).
+
+-doc """
+ADR 0156 Phase 1 (BT-5975): the one rule for a self-send at home, whatever its
+spelling (aliased, `perform:`, cascade). When the actor's module was compiled in
+cell mode (the `beamtalk_cell_mode` attribute) the cell is the one home of the
+fields and an error keeps the callee's writes (`{keep_cell, Selector}`), as
+`self_dispatch_cell/3` does for a plain `self` send. Otherwise the threaded
+behaviour is unchanged: the error stores the callee's entry state (`rewind`).
+""".
+-spec self_send_mode(module(), atom()) -> rewind | {keep_cell, atom()}.
+self_send_mode(ClassMod, Selector) ->
+    Attrs =
+        try
+            ClassMod:module_info(attributes)
+        catch
+            error:_ -> []
+        end,
+    case lists:keyfind(beamtalk_cell_mode, 1, Attrs) of
+        {beamtalk_cell_mode, [true]} -> {keep_cell, Selector};
+        _ -> rewind
+    end.
 
 -doc """
 ADR 0156 Phase 1: a `self` send from a cell-mode method body (`Self` is the

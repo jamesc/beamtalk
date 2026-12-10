@@ -473,6 +473,19 @@ impl CoreErlangGenerator {
     /// and NOT in stdlib mode. Stdlib classes return nil from `sourceFile` at
     /// runtime, but still use `source_path` for line annotations and the
     /// `'file'` attribute (BEAM stacktrace debug info).
+    /// ADR 0156 Phase 1 (BT-5975): the `beamtalk_cell_mode` module attribute,
+    /// present only when the module compiled with the cell-mode flag. The
+    /// runtime reads it (`beamtalk_actor_send:self_dispatch/2`) so one rule,
+    /// "a self-send at home keeps the cell on error", covers every spelling of
+    /// the send (aliased, `perform:`, cascade) without a per-site codegen form.
+    pub(super) fn cell_mode_attr(&self) -> Document<'static> {
+        if self.actor_cell_mode {
+            docvec![", ", atom("beamtalk_cell_mode"), " = [", atom("true"), "]"]
+        } else {
+            Document::Nil
+        }
+    }
+
     pub(super) fn source_path_attr(&self) -> Document<'static> {
         if self.stdlib_mode() {
             return Document::Nil;

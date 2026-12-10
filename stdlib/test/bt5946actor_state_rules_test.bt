@@ -57,11 +57,34 @@ TestCase subclass: Bt5946ActorStateRulesTest
     ] ifFalse: [0]
     self assert: sink last equals: expected
 
-  // KEPT in both modes until cascades move to cell mode: the method opts out.
-  testEnsureViaCascadeSelfSendStaysThreaded =>
+  // BT-5975: the aliased send and the inner send of `perform:` follow the same
+  // rule as the plain self send: 0 threaded, 9 in cell mode.
+  testEnsureViaAliasedSelfSendCleanup =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn viaAliasedSelfSend: sink
+    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
+      9
+    ] ifFalse: [0]
+    self assert: sink last equals: expected
+
+  testEnsureViaPerformSelfSendCleanup =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn viaPerformSelfSend: sink
+    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
+      9
+    ] ifFalse: [0]
+    self assert: sink last equals: expected
+
+  // Was `...StaysThreaded` (BT-5948): the cascade to `self` opted the method
+  // out of cell mode, so it answered 0 in both modes. BT-5975 moved it to cell
+  // mode, so it follows the one rule: 0 threaded, 9 in cell mode.
+  testEnsureViaCascadeSelfSendCleanup =>
     sink := Bt5946Sink spawn
     Bt5946Pin spawn viaCascadeSelfSend: sink
-    self assert: sink last equals: 0
+    expected := ((System getEnv: "BEAMTALK_ACTOR_CELL_MODE" default: "0") =:= "1") ifTrue: [
+      9
+    ] ifFalse: [0]
+    self assert: sink last equals: expected
 
   testEnsureViaDoBlockCleanupSeesCalleeWrite =>
     sink := Bt5946Sink spawn
