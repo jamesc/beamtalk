@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Runtime: `Result tryDo:` discards the block's writes to an actor's fields when it catches an error (BT-5948, ADR 0156 C1).** `Result tryDo: [self.x := 5. 1 / 0]` answers `Result error:` and leaves `x` as it was before the block, the rule `on:do:` already follows; before, a field write made through a closure before the error stayed. A `^` out of the block still passes through. Also in this change, off by default: the temporary compile flag `BEAMTALK_ACTOR_CELL_MODE=1` (ADR 0156 Phase 1) lowers actor instance methods in cell mode; see `docs/development/environment-variables.md`.
 - **Fix: a looping `printString` on a value object can no longer hang the REPL connection (BT-5906, #6167).** A value object's `printString` now runs in a heap-capped worker under the shared 250 ms result budget; on timeout or heap exhaustion the value shows `ClassName(field: value)`, then the bare class name. Output for a `printString` that returns in time is unchanged. See `docs/repl-protocol.md`.
 
 - **Fix: editing a class from its own class process no longer hangs (BT-5942, #6195).** An edit that includes the caller's own class is refused at once with a `load_error` (`Class X cannot be edited from its own class process`) before anything changes.

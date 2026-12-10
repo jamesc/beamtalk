@@ -368,6 +368,7 @@ pub(crate) fn make_value_subclass_point() -> Module {
     }
 }
 
+mod actor_cell_mode;
 mod analysis_handoff;
 mod arm_local_slot_verifier_corpus;
 mod arm_operand_carrier_corpus;

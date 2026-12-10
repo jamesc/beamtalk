@@ -37,7 +37,8 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
     sync_send_pid/4,
     sync_send_pid/5,
     sync_send_proxy/5,
-    cast_send_registered/3
+    cast_send_registered/3,
+    self_dispatch_cell/3
 ]).
 
 %% Driven directly on a `$bt_nlr` result by the unit tests.
@@ -843,7 +844,35 @@ self_dispatch(Selector, Args) ->
     unwrap_dispatch_result(DispatchResult).
 
 -doc """
+ADR 0156 Phase 1: a `self` send from a cell-mode method body (`Self` is the
+sender's own object). The cell is the one home of the actor's fields, so the
+callee runs against the cell as it stands (`take/0`) and is answered into it.
+
+Unlike `self_dispatch/2` an error does not rewind the cell: the callee's
+writes before it raised stay in the cell, so an `ensure:` cleanup sees every
+write the code made whatever the callee's shape (ADR 0156 owner decision 3), and
+`on:do:` restores the cell to its own snapshot. A callback's wrapper still
+discards every write of a call an error escapes. `dispatch/4` raises rather than
+answers for a compiled callee, so the error arm below is only a
+`does_not_understand`-style answer.
+""".
+-spec self_dispatch_cell(#beamtalk_object{}, atom(), list()) -> term().
+self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
+    case self_send_kind(Pid) of
+        self ->
+            State = beamtalk_actor_state:take(),
+            ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
+            unwrap_dispatch_result(
+                {keep_cell, Selector}, ClassMod:safe_dispatch(Selector, Args, State)
+            );
+        _AwayOrForeign ->
+            %% A closure run away from home: `self` is an ordinary message.
+            beamtalk_message_dispatch:send(Self, Selector, Args)
+    end.
+
+-doc """
 Unwrap a dispatch result, update pdict state, and return the value.
+
 Used by self_dispatch/2 to avoid repeating the put/error pattern.
 
 A `^` that unwound the callee (`safe_dispatch` answers `{error, Nlr,
@@ -856,10 +885,39 @@ boundary from catching it.
 -spec unwrap_dispatch_result(
     {reply, term(), map()} | {noreply, map()} | {error, term(), map()}
 ) -> term().
-unwrap_dispatch_result({error, Nlr, _EntryState}) when ?IS_NLR(Nlr) ->
-    throw(Nlr);
 unwrap_dispatch_result(DispatchResult) ->
-    case beamtalk_actor_state:adapt(DispatchResult) of
+    unwrap_dispatch_result(rewind, DispatchResult).
+
+%% `rewind`: an error answer stores its entry state back to the cell (a
+%% `safe_dispatch/3` answer). `keep_cell`: the cell keeps what the callee wrote
+%% (`self_dispatch_cell/3`).
+-spec unwrap_dispatch_result(
+    rewind | {keep_cell, atom()}, {reply, term(), map()} | {noreply, map()} | {error, term(), map()}
+) -> term().
+unwrap_dispatch_result(_Mode, {error, Nlr, _EntryState}) when ?IS_NLR(Nlr) ->
+    throw(Nlr);
+unwrap_dispatch_result(
+    {keep_cell, Selector}, {error, {ErlType, ErrorValue, Stacktrace}, _EntryState}
+) ->
+    %% The send's selector is the breadcrumb, as in the threaded self-send's error clause.
+    Class = beamtalk_actor:lookup_class(self()),
+    beamtalk_exception_handler:reraise(
+        ErlType, ErrorValue, Stacktrace, #{selector => Selector, class => Class}
+    );
+unwrap_dispatch_result({keep_cell, _}, {error, {ErlType, ErrorValue}, _EntryState}) ->
+    beamtalk_exception_handler:reraise(ErlType, ErrorValue, []);
+unwrap_dispatch_result({keep_cell, _}, {error, Reason, _EntryState}) ->
+    beamtalk_exception_handler:reraise(Reason);
+unwrap_dispatch_result({keep_cell, _}, {reply, _, _} = Reply) ->
+    reply_value(beamtalk_actor_state:adapt(Reply));
+unwrap_dispatch_result({keep_cell, _}, {noreply, _} = Noreply) ->
+    reply_value(beamtalk_actor_state:adapt(Noreply));
+unwrap_dispatch_result(rewind, DispatchResult) ->
+    reply_value(beamtalk_actor_state:adapt(DispatchResult)).
+
+-spec reply_value({reply, term()} | noreply | {error, term()}) -> term().
+reply_value(Adapted) ->
+    case Adapted of
         {reply, Result} ->
             Result;
         noreply ->
