@@ -99,3 +99,58 @@ fn open_actor_self_send_keeps_safe_dispatch_and_class_lookup() {
         &["call 'test':'__sealed_helper'("],
     );
 }
+
+/// Cell mode (the default lowering): every self-send, sealed or open, own or
+/// inherited, is the one `self_dispatch_cell/3` call. It carries the selector
+/// and class breadcrumb on its error branch and never reads `'__class_mod__'`
+/// or calls `safe_dispatch` in the sending method.
+#[test]
+fn cell_mode_self_sends_use_self_dispatch_cell() {
+    for (label, src, selector, args) in [
+        (
+            "sealed own keyword method",
+            concat!(
+                "sealed Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  add: a to: b => a + b\n\n",
+                "  go => (self add: 1 to: 2) + 1\n",
+            ),
+            "add:to:",
+            "[1, 2]",
+        ),
+        (
+            "sealed inherited selector",
+            concat!(
+                "sealed Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  go => (self inherited: 1) + 1\n",
+            ),
+            "inherited:",
+            "[1]",
+        ),
+        (
+            "open actor",
+            concat!(
+                "Actor subclass: Srv\n",
+                "  state: value = 0\n\n",
+                "  helper => 1\n\n",
+                "  go => (self helper) + 1\n",
+            ),
+            "helper",
+            "[]",
+        ),
+    ] {
+        let code = codegen(src);
+        assert_has(
+            label,
+            &code,
+            &[
+                &format!(
+                    "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, '{selector}', {args})"
+                ),
+                &format!("~{{'selector' => '{selector}', 'class' => "),
+            ],
+        );
+        assert_compiles_through_erlc("test", &code);
+    }
+}

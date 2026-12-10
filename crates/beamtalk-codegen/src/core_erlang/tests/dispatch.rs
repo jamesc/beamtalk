@@ -2475,7 +2475,6 @@ struct FieldCase {
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
 fn test_field_operation_codegen_table() {
     use Expect::{Dispatches, Has, Lacks, NoSyncSend};
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let cases = [
         // fieldNames on a non-self receiver must go through
         // beamtalk_message_dispatch:send/3, which sync_sends actors (never
@@ -2680,6 +2679,13 @@ fn test_field_operation_codegen_table() {
         },
     ];
     for case in &cases {
+        // Only the `self` rows assert the threaded `State` shape; the rows for
+        // other receivers do not depend on how `self` is lowered and run in the
+        // default (cell) mode.
+        let self_row = ["self fieldAt:", "self hasField:", "self clearField:"]
+            .iter()
+            .any(|sel| case.src.contains(sel));
+        let _pin = self_row.then(crate::core_erlang::tests::pin_threaded_lowering);
         let code = codegen_source(case.src);
         for expect in case.expect {
             match expect {
@@ -5057,6 +5063,33 @@ fn test_self_slot_reflection_lowers_in_cell_mode() {
         &code,
         &["'beamtalk_primitive':'send'(State"],
     );
+    super::assert_compiles_through_erlc("test", &code);
+}
+
+/// BT-5979: the closure forms: `fieldAt:` reads the creation-time capture away
+/// from home, `hasField:` answers from it (`has/3`), and the module compiles.
+#[test]
+fn test_self_slot_reflection_in_closure_lowers_in_cell_mode() {
+    let code = codegen(concat!(
+        "Actor subclass: Srv\n",
+        "  state: x = 0\n\n",
+        "  go: name =>\n",
+        "    [self fieldAt: name put: 1] value.\n",
+        "    [self clearField: name] value.\n",
+        "    [self fieldAt: name] value.\n",
+        "    [self hasField: name] value\n",
+    ));
+    assert_has(
+        "closure slot reflection goes through the cell helpers",
+        &code,
+        &[
+            "call 'beamtalk_actor_state':'put'(Self,",
+            "call 'beamtalk_actor_state':'clear'(Self,",
+            "call 'beamtalk_actor_state':'view'(Self,",
+            "call 'beamtalk_actor_state':'has'(Self, ",
+        ],
+    );
+    super::assert_compiles_through_erlc("test", &code);
 }
 
 /// BT-5979: `hasField:` in a closure answers from the capture away from home

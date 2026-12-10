@@ -1384,7 +1384,10 @@ impl CoreErlangGenerator {
         // lower_stmt_self_field_at_put, which intercepts before
         // expression_doc is called. This intrinsic path is a
         // deadlock-avoidance fallback for contexts where method-body
-        // threading is unavailable (e.g., inside blocks). It delegates
+        // threading is unavailable (e.g., inside blocks) of a method that keeps
+        // the threaded lowering. A cell-mode method (and its closures) never
+        // reaches it: `cell_self_slot_reflection_doc` answers first (BT-5979).
+        // It delegates
         // to beamtalk_primitive:send(State, 'fieldAt:put:', ...) which
         // returns the assigned value but does NOT thread the updated
         // state back into the actor's State variable.
@@ -1558,7 +1561,10 @@ impl CoreErlangGenerator {
         // before `expression_doc` is called. This intrinsic
         // path is a deadlock-avoidance fallback for contexts
         // where method-body threading is unavailable (e.g.,
-        // inside blocks) — mirrors `fieldAt:put:` above. It
+        // inside blocks) of a method that keeps the threaded lowering; a
+        // cell-mode method is answered by `cell_self_slot_reflection_doc`
+        // (BT-5979), so the gap below does not apply there — mirrors
+        // `fieldAt:put:` above. It
         // delegates to `beamtalk_primitive:send(State,
         // 'clearField:', ...)`, the same pre-existing
         // state-threading gap fieldAt:put: has (BT-1324):
