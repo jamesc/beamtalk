@@ -92,6 +92,8 @@ TestCase subclass: CollectionsTest
     // --- partition: ---
     partitioned := #(1, 2, 3, 4) partition: [:x | x > 2]
     self assert: partitioned size equals: 2
+    self assert: (partitioned at: "matching") equals: #(3, 4)
+    self assert: (partitioned at: "nonMatching") equals: #(1, 2)
     // --- sort: (with comparator) ---
     self assert: (#(3, 1, 2) sort: [:a :b | a >= b]) equals: #(3, 2, 1)
 

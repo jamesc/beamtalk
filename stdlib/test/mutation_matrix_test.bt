@@ -276,6 +276,9 @@ TestCase subclass: MutationMatrixTest
     self assert: log size equals: 2
     // values in key order: "matching", then "nonMatching"
     self assert: log values equals: #(#(1, 3), #(-2))
+    // BT-5998: the documented String keys look up, as in non-actor code
+    self assert: (log at: "matching") equals: #(1, 3)
+    self assert: (log at: "nonMatching") equals: #(-2)
 
   // P3-9: sort: with field mutation in comparator block (BT-1487)
   testSortMutation =>
