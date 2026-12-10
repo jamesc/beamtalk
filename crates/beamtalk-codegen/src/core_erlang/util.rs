@@ -467,12 +467,6 @@ impl CoreErlangGenerator {
         module.classes.iter().find(|c| c.name.name == current_name)
     }
 
-    /// Build the `beamtalk_source` Core Erlang attribute fragment.
-    ///
-    /// Returns `, 'beamtalk_source' = ["<path>"]` when `source_path` is set
-    /// and NOT in stdlib mode. Stdlib classes return nil from `sourceFile` at
-    /// runtime, but still use `source_path` for line annotations and the
-    /// `'file'` attribute (BEAM stacktrace debug info).
     /// ADR 0156 Phase 1 (BT-5975): the `beamtalk_cell_mode` module attribute,
     /// present only when the module compiled with the cell-mode flag. The
     /// runtime reads it (`beamtalk_actor_send:self_dispatch/2`) so one rule,
@@ -486,6 +480,12 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// Build the `beamtalk_source` Core Erlang attribute fragment.
+    ///
+    /// Returns `, 'beamtalk_source' = ["<path>"]` when `source_path` is set
+    /// and NOT in stdlib mode. Stdlib classes return nil from `sourceFile` at
+    /// runtime, but still use `source_path` for line annotations and the
+    /// `'file'` attribute (BEAM stacktrace debug info).
     pub(super) fn source_path_attr(&self) -> Document<'static> {
         if self.stdlib_mode() {
             return Document::Nil;

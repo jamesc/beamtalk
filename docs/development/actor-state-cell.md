@@ -793,7 +793,10 @@ modules carry no attribute and rewind as before. The pins are
 `testEnsureViaSelfSendCleanup`, `testEnsureViaAliasedSelfSendCleanup`,
 `testEnsureViaPerformSelfSendCleanup` and `testEnsureViaCascadeSelfSendCleanup`
 (0 threaded, 9 in cell mode). A cascade to `self` no longer opts its method out
-of cell mode.
+of cell mode. Phase 1 limitation: the attribute is the receiver's leaf class
+module's, not the sending method's, so a hierarchy mixing cell-mode and
+threaded modules applies the leaf's rule to an inherited method's aliased or
+`perform:` self-send; the flag, and with it the mix, goes in Phase 2 (BT-5949).
 
 ### Runtime catch sites that carry on after an error
 
