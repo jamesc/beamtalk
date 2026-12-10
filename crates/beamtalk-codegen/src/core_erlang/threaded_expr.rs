@@ -542,11 +542,11 @@ impl CoreErlangGenerator {
     fn registered_root_producer_site_exprs<'a>(&self, stmt: &'a Expression) -> Vec<&'a Expression> {
         let mut sites =
             beamtalk_core::semantic_analysis::block_facts::sequenced_operand_sites(stmt);
-        Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
         Self::extend_new_sites(
             &mut sites,
             self.registered_family_only_operand_site_exprs(stmt),
         );
+        Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
         sites
     }
 
