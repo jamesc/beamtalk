@@ -37,12 +37,10 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     run_edit/3,
     answer_lock_refusal/3,
     class_busy_error/1,
-    maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
     source_path_binary/1,
     source_path_or_empty/1,
-    track_module_source/3,
     to_snake_case/1,
     safe_atom_result/1
 ]).
@@ -424,23 +422,6 @@ arithmetic — e.g. `"eTag"` wrongly became `"etag"` instead of `"e_tag"`.
 -spec to_snake_case(string()) -> string().
 to_snake_case(Str) ->
     beamtalk_module_name:camel_to_snake(Str).
-
-%% Add a module to the loaded modules list if not already present.
--spec maybe_add_loaded_module(atom(), beamtalk_repl_state:state()) -> beamtalk_repl_state:state().
-maybe_add_loaded_module(ModuleName, State) ->
-    LoadedModules = beamtalk_repl_state:get_loaded_modules(State),
-    case lists:member(ModuleName, LoadedModules) of
-        true -> State;
-        false -> beamtalk_repl_state:add_loaded_module(ModuleName, State)
-    end.
-
-%% Track loaded module in the module tracker.
--spec track_module_source(atom(), string() | undefined, beamtalk_repl_state:state()) ->
-    beamtalk_repl_state:state().
-track_module_source(ModuleName, SourcePath, State) ->
-    Tracker = beamtalk_repl_state:get_module_tracker(State),
-    NewTracker = beamtalk_repl_modules:add_module(ModuleName, SourcePath, Tracker),
-    beamtalk_repl_state:set_module_tracker(NewTracker, State).
 
 -spec normalize_class_source_key(atom() | binary() | list()) -> binary().
 normalize_class_source_key(Name) ->

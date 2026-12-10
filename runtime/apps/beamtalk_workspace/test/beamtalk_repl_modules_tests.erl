@@ -5,207 +5,71 @@
 -module(beamtalk_repl_modules_tests).
 
 -moduledoc """
-EUnit tests for beamtalk_repl_modules module.
-
-Tests module registration, lookup, source file tracking, and load-time metadata.
+EUnit tests for beamtalk_repl_modules (ADR 0157: module state is derived from
+`beamtalk_workspace_meta` at read time, not copied into the session).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 
-%%% Tests for beamtalk_repl_modules module tracker
-
 %% ===================================================================
-%% new/0 tests
+%% The session-side copy is gone
 %% ===================================================================
 
-new_creates_empty_tracker_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    ?assertEqual(#{}, Tracker).
+session_copy_api_not_exported_test_() ->
+    Exports = beamtalk_repl_modules:module_info(exports),
+    [
+        {atom_to_list(F) ++ "/" ++ integer_to_list(A), ?_assertNot(lists:member({F, A}, Exports))}
+     || {F, A} <- [
+            {new, 0},
+            {add_module, 3},
+            {remove_module, 2},
+            {get_module_info, 2},
+            {list_modules, 1},
+            {module_exists, 2},
+            {get_source_file, 1},
+            {format_module_info, 2},
+            {format_time_ago, 1}
+        ]
+    ].
 
 %% ===================================================================
-%% add_module/3 tests
+%% loaded/0 reads beamtalk_workspace_meta
 %% ===================================================================
 
-add_module_with_source_file_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path/to/file.bt", Tracker),
-    ?assert(beamtalk_repl_modules:module_exists(my_module, Tracker2)).
+loaded_is_empty_when_workspace_meta_not_started_test() ->
+    stop_meta_if_running(),
+    ?assertEqual(#{}, beamtalk_repl_modules:loaded()).
 
-add_module_with_undefined_source_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, undefined, Tracker),
-    ?assert(beamtalk_repl_modules:module_exists(my_module, Tracker2)).
-
-add_multiple_modules_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(module1, "/path/1.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:add_module(module2, "/path/2.bt", Tracker2),
-    Tracker4 = beamtalk_repl_modules:add_module(module3, "/path/3.bt", Tracker3),
-    ?assert(beamtalk_repl_modules:module_exists(module1, Tracker4)),
-    ?assert(beamtalk_repl_modules:module_exists(module2, Tracker4)),
-    ?assert(beamtalk_repl_modules:module_exists(module3, Tracker4)).
-
-add_module_overwrites_existing_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/old/path.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:add_module(my_module, "/new/path.bt", Tracker2),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker3),
-    Formatted = beamtalk_repl_modules:format_module_info(Info, 0),
-    ?assertEqual("/new/path.bt", maps:get(source_file, Formatted)).
+loaded_derives_from_workspace_meta_test() ->
+    stop_meta_if_running(),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => <<"bt5932-modules">>,
+        project_path => <<"/bt_test/workspace">>,
+        created_at => erlang:system_time(second)
+    }),
+    try
+        Mod = bt5932_loaded_mod,
+        ok = beamtalk_workspace_meta:register_module(Mod, "/path/to/file.bt"),
+        %% register_module/2 is a cast; loaded_modules/0 is a call from the same
+        %% process, so it is ordered after the cast.
+        #{Mod := Path} = beamtalk_repl_modules:loaded(),
+        ?assertEqual("/path/to/file.bt", Path),
+        ok = beamtalk_workspace_meta:unregister_module(Mod),
+        ?assertNot(maps:is_key(Mod, beamtalk_repl_modules:loaded()))
+    after
+        gen_server:stop(Pid)
+    end.
 
 %% ===================================================================
-%% remove_module/2 tests
+%% get_actor_count/2
 %% ===================================================================
 
-remove_module_existing_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:remove_module(my_module, Tracker2),
-    ?assertNot(beamtalk_repl_modules:module_exists(my_module, Tracker3)).
+get_actor_count_unloaded_module_is_zero_test() ->
+    ?assertEqual(0, beamtalk_repl_modules:get_actor_count(nonexistent, #{})).
 
-remove_module_nonexistent_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:remove_module(nonexistent, Tracker),
-    ?assertEqual(Tracker, Tracker2).
-
-remove_module_from_multiple_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(module1, "/path/1.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:add_module(module2, "/path/2.bt", Tracker2),
-    Tracker4 = beamtalk_repl_modules:add_module(module3, "/path/3.bt", Tracker3),
-    Tracker5 = beamtalk_repl_modules:remove_module(module2, Tracker4),
-    ?assert(beamtalk_repl_modules:module_exists(module1, Tracker5)),
-    ?assertNot(beamtalk_repl_modules:module_exists(module2, Tracker5)),
-    ?assert(beamtalk_repl_modules:module_exists(module3, Tracker5)).
-
-%% ===================================================================
-%% get_module_info/2 tests
-%% ===================================================================
-
-get_module_info_existing_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    Result = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    ?assertMatch({ok, _}, Result).
-
-get_module_info_nonexistent_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Result = beamtalk_repl_modules:get_module_info(nonexistent, Tracker),
-    ?assertEqual({error, not_found}, Result).
-
-%% ===================================================================
-%% list_modules/1 tests
-%% ===================================================================
-
-list_modules_empty_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    List = beamtalk_repl_modules:list_modules(Tracker),
-    ?assertEqual([], List).
-
-list_modules_single_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    List = beamtalk_repl_modules:list_modules(Tracker2),
-    ?assertEqual(1, length(List)),
-    [{Name, _Info}] = List,
-    ?assertEqual(my_module, Name).
-
-list_modules_multiple_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(module1, "/path/1.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:add_module(module2, "/path/2.bt", Tracker2),
-    Tracker4 = beamtalk_repl_modules:add_module(module3, "/path/3.bt", Tracker3),
-    List = beamtalk_repl_modules:list_modules(Tracker4),
-    ?assertEqual(3, length(List)),
-    Names = [Name || {Name, _Info} <- List],
-    ?assert(lists:member(module1, Names)),
-    ?assert(lists:member(module2, Names)),
-    ?assert(lists:member(module3, Names)).
-
-%% ===================================================================
-%% module_exists/2 tests
-%% ===================================================================
-
-module_exists_true_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    ?assert(beamtalk_repl_modules:module_exists(my_module, Tracker2)).
-
-module_exists_false_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    ?assertNot(beamtalk_repl_modules:module_exists(nonexistent, Tracker)).
-
-module_exists_after_removal_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    Tracker3 = beamtalk_repl_modules:remove_module(my_module, Tracker2),
-    ?assertNot(beamtalk_repl_modules:module_exists(my_module, Tracker3)).
-
-%% ===================================================================
-%% get_actor_count/3 tests
-%% ===================================================================
-
-get_actor_count_module_not_tracked_test() ->
-    %% A module the session does not track counts 0, whatever is running.
-    Tracker = beamtalk_repl_modules:new(),
-    ?assertEqual(0, beamtalk_repl_modules:get_actor_count(nonexistent, Tracker)).
-
-get_actor_count_tracked_module_without_actors_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(bt4950_no_actors_mod, "/path.bt", Tracker),
-    ?assertEqual(0, beamtalk_repl_modules:get_actor_count(bt4950_no_actors_mod, Tracker2)).
-
-%% ===================================================================
-%% format_module_info/2 tests
-%% ===================================================================
-
-format_module_info_with_source_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path/to/file.bt", Tracker),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    Formatted = beamtalk_repl_modules:format_module_info(Info, 5),
-    ?assertEqual(<<"my_module">>, maps:get(name, Formatted)),
-    ?assertEqual("/path/to/file.bt", maps:get(source_file, Formatted)),
-    ?assertEqual(5, maps:get(actor_count, Formatted)),
-    ?assert(is_integer(maps:get(load_time, Formatted))),
-    ?assert(is_list(maps:get(time_ago, Formatted))).
-
-format_module_info_without_source_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, undefined, Tracker),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    Formatted = beamtalk_repl_modules:format_module_info(Info, 0),
-    ?assertEqual("unknown", maps:get(source_file, Formatted)).
-
-format_module_info_time_ago_seconds_test() ->
-    %% Create a module and immediately format - should be "Ns ago"
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path.bt", Tracker),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    Formatted = beamtalk_repl_modules:format_module_info(Info, 0),
-    TimeAgo = maps:get(time_ago, Formatted),
-    %% Should be "0s ago" or similar
-    ?assert(lists:suffix("s ago", TimeAgo)).
-
-%% ===================================================================
-%% get_source_file/1 tests
-%% ===================================================================
-
-get_source_file_with_path_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, "/path/to/file.bt", Tracker),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    ?assertEqual("/path/to/file.bt", beamtalk_repl_modules:get_source_file(Info)).
-
-get_source_file_undefined_test() ->
-    Tracker = beamtalk_repl_modules:new(),
-    Tracker2 = beamtalk_repl_modules:add_module(my_module, undefined, Tracker),
-    {ok, Info} = beamtalk_repl_modules:get_module_info(my_module, Tracker2),
-    ?assertEqual(undefined, beamtalk_repl_modules:get_source_file(Info)).
-
-%% ===================================================================
-%% get_actor_count/2 against live actors (one scan)
-%% ===================================================================
+get_actor_count_loaded_module_without_actors_is_zero_test() ->
+    Loaded = #{bt4950_no_actors_mod => "/path.bt"},
+    ?assertEqual(0, beamtalk_repl_modules:get_actor_count(bt4950_no_actors_mod, Loaded)).
 
 get_actor_count_counts_live_actors_test() ->
     {ok, ActorPid} = beamtalk_actor:safe_spawn_linked(test_counter, 0),
@@ -214,74 +78,30 @@ get_actor_count_counts_live_actors_test() ->
             M
          || #{pid := P} = M <- beamtalk_workspace_actors:list(), P =:= ActorPid
         ],
-        Tracker = beamtalk_repl_modules:add_module(Module, "/path.bt", beamtalk_repl_modules:new()),
-        ?assert(beamtalk_repl_modules:get_actor_count(Module, Tracker) >= 1)
+        ?assert(beamtalk_repl_modules:get_actor_count(Module, #{Module => "/path.bt"}) >= 1),
+        %% Not in the loaded set: not counted, even with a live actor.
+        ?assertEqual(0, beamtalk_repl_modules:get_actor_count(Module, #{}))
     after
         unlink(ActorPid),
         exit(ActorPid, kill)
     end.
 
 %% ===================================================================
-%% Integration tests
+%% resolve_source_path/1
 %% ===================================================================
 
-full_lifecycle_test() ->
-    %% Create tracker
-    Tracker = beamtalk_repl_modules:new(),
-    ?assertEqual([], beamtalk_repl_modules:list_modules(Tracker)),
-
-    %% Add first module
-    Tracker2 = beamtalk_repl_modules:add_module(counter, "/stdlib/src/Counter.bt", Tracker),
-    ?assert(beamtalk_repl_modules:module_exists(counter, Tracker2)),
-
-    %% Add second module
-    Tracker3 = beamtalk_repl_modules:add_module(worker, "/stdlib/src/Worker.bt", Tracker2),
-    ?assertEqual(2, length(beamtalk_repl_modules:list_modules(Tracker3))),
-
-    %% Get info and format
-    {ok, Info} = beamtalk_repl_modules:get_module_info(counter, Tracker3),
-    Formatted = beamtalk_repl_modules:format_module_info(Info, 3),
-    ?assertEqual(<<"counter">>, maps:get(name, Formatted)),
-    ?assertEqual(3, maps:get(actor_count, Formatted)),
-
-    %% Remove first module
-    Tracker4 = beamtalk_repl_modules:remove_module(counter, Tracker3),
-    ?assertNot(beamtalk_repl_modules:module_exists(counter, Tracker4)),
-    ?assert(beamtalk_repl_modules:module_exists(worker, Tracker4)),
-
-    %% Remove second module
-    Tracker5 = beamtalk_repl_modules:remove_module(worker, Tracker4),
-    ?assertEqual([], beamtalk_repl_modules:list_modules(Tracker5)).
+resolve_source_path_unknown_module_test() ->
+    ?assertEqual("unknown", beamtalk_repl_modules:resolve_source_path(bt5932_no_such_module)).
 
 %% ===================================================================
-%% format_time_ago/1 tests
+%% Helpers
 %% ===================================================================
 
-%% One row per case: {Seconds, ExpectedSuffix}. Zero is asserted exactly.
-%% The seconds value is the EUnit test title, so a failure names the case.
-format_time_ago_cases() ->
-    [
-        {0, exactly, "0s ago"},
-        {30, suffix, "s ago"},
-        {59, suffix, "s ago"},
-        {60, suffix, "m ago"},
-        {120, suffix, "m ago"},
-        {3599, suffix, "m ago"},
-        {3600, suffix, "h ago"},
-        {7200, suffix, "h ago"},
-        {86399, suffix, "h ago"},
-        {86400, suffix, "d ago"},
-        {172800, suffix, "d ago"}
-    ].
-
-format_time_ago_test_() ->
-    [
-        {"format_time_ago(" ++ integer_to_list(Seconds) ++ ")", fun() ->
-            Result = lists:flatten(beamtalk_repl_modules:format_time_ago(Seconds)),
-            case Mode of
-                exactly -> ?assertEqual(Expected, Result);
-                suffix -> ?assert(lists:suffix(Expected, Result))
-            end
-        end}
-     || {Seconds, Mode, Expected} <- format_time_ago_cases()
-    ].
+stop_meta_if_running() ->
+    case whereis(beamtalk_workspace_meta) of
+        undefined ->
+            ok;
+        Pid ->
+            gen_server:stop(Pid),
+            ok
+    end.
