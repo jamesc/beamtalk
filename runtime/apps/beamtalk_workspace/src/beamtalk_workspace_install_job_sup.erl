@@ -11,7 +11,7 @@ Supervisor of install jobs (ADR 0157, stage A1a, BT-5923).
 
 A `simple_one_for_one` supervisor of `temporary` children under
 `beamtalk_workspace_sup`. Each child is one `beamtalk_workspace_install_job`:
-the class-locked critical section of an edit (read of the stored source,
+the critical section of an edit (read of the stored source,
 compile, load, activate, store, ChangeLog). A job is linked to this
 supervisor and to nothing else, so killing the eval worker, WebSocket
 handler or shell that asked for the edit cannot stop it part-way.

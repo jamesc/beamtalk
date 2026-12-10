@@ -29,13 +29,12 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     load_class_binary/4,
     load_class_binary/5,
     store_class_source/2,
-    class_lock_keys/1,
+    class_keys/1,
     module_class_keys/1,
-    with_module_classes_locked/2,
-    with_module_classes_locked/3,
-    with_discovered_module_classes_locked/3,
+    edit_module_classes/2,
+    edit_module_classes/3,
+    edit_discovered_module_classes/3,
     run_edit/3,
-    answer_lock_refusal/3,
     class_busy_error/1,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -107,23 +106,22 @@ autoload) is discarded first instead of being blamed on this load's real cause.
 -spec load_binary_scoped(atom(), string(), binary(), [map()]) ->
     {module, atom()} | {error, term()}.
 load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
-    %% BT-5724: the one place a loader installs a class module, under the
-    %% classes' edit locks (see `beamtalk_workspace_class_lock`).
-    try
-        beamtalk_workspace_install_job:with_available(class_lock_keys(Classes), fun() ->
+    %% BT-5724: the one place a loader installs a class module, as one edit of
+    %% the single writer (re-entrant: inline inside the edit that calls it).
+    run_edit(
+        class_keys(Classes),
+        fun() ->
             ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
             %% BT-5928: past this claim an interrupt can no longer stop the install.
             ok = beamtalk_workspace_install_job:claim_commit(),
             load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
-        end)
-    catch
-        error:{class_lock_busy, Key} -> {error, class_busy_error(Key)}
-    end.
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 -doc """
-The error for an edit that needs class `Key`'s lock while another edit holds
-it, and waiting for it could deadlock (see
-`beamtalk_workspace_class_lock:with_available/2`).
+The error for an edit refused while another edit is running (`no_wait`, or a
+`{deadline, Ms}` that passed in the queue), naming class `Key`.
 """.
 -spec class_busy_error(binary()) -> #beamtalk_error{}.
 class_busy_error(Key) ->
@@ -136,8 +134,8 @@ class_busy_error(Key) ->
     ).
 
 -doc """
-The lock keys for every class in `ClassName`'s current module, `ClassName`
-included: what an edit of one class must lock up front, since loading the
+The keys for every class in `ClassName`'s current module, `ClassName`
+included: what an edit of one class touches, since loading the
 module replaces them all (BT-5724). Just `ClassName` when it has no module.
 """.
 -spec module_class_keys(binary() | atom()) -> [binary()].
@@ -151,101 +149,54 @@ module_class_keys(ClassName) ->
     lists:usort([Key | [normalize_class_source_key(C) || C <- Others]]).
 
 -doc """
-Run `Fun` holding the edit locks of every class in `ClassNames` and of the
-other classes of their modules (`module_class_keys/1`), what an edit of those
-classes must hold, since loading a module replaces every class in it.
-
-The module's class set is read again under the lock and the lock widened
-until the set is stable (`beamtalk_workspace_class_lock:with_discovered/2`,
-BT-5743): a REPL-defined module can gain a class between the first read and
-taking the lock, and the edit then waits for that class instead of storing
-its source unlocked or failing with `class_lock_busy` once its module is
-installed.
+Run `Fun` as one edit of the single writer, `beamtalk_workspace_edit_executor`,
+touching `ClassNames` and the other classes of their modules (`module_class_keys/1`,
+since loading a module replaces every class in it). Inline inside an edit.
+Answers `OnBusy(Error)` when the edit was refused and nothing ran (see
+`run_edit/3`).
 """.
--spec with_module_classes_locked([binary() | atom()], fun(() -> T)) -> T.
-with_module_classes_locked(ClassNames, Fun) ->
-    beamtalk_workspace_install_job:with_discovered(
-        fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
-        fun(_Keys) -> Fun() end
-    ).
+-spec edit_module_classes([binary() | atom()], fun(() -> T)) -> T.
+edit_module_classes(ClassNames, Fun) ->
+    edit_module_classes(ClassNames, Fun, fun beamtalk_error:raise/1).
 
--doc """
-`with_module_classes_locked/2` for an edit entry point: when the locks cannot
-be taken in order (a caller already holding a class lock gets
-`beamtalk_workspace_class_lock:with_available/2` semantics, which raise
-rather than wait), answers `OnBusy(class_busy_error(Key))` instead of letting
-a raw `{class_lock_busy, Key}` escape (BT-5749). `OnBusy` puts the structured
-error in the entry point's own result shape.
-
-Only a refusal to take these locks is answered so. One raised from inside
-`Fun`, after the edit may have changed something, propagates unchanged: the
-busy error reads as "nothing changed, try again".
-""".
--spec with_module_classes_locked(
+-spec edit_module_classes(
     [binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)
 ) -> T.
-with_module_classes_locked(ClassNames, Fun, OnBusy) ->
-    answer_lock_refusal(
-        fun(Locked) -> with_module_classes_locked(ClassNames, Locked) end, Fun, OnBusy
-    ).
+edit_module_classes(ClassNames, Fun, OnBusy) ->
+    run_edit(lists:flatmap(fun module_class_keys/1, ClassNames), Fun, OnBusy).
 
 -doc """
-`with_module_classes_locked/3` for an edit whose classes depend on state the
-locks protect (BT-5798): `Discover()` answers `{ClassNames, Payload}`, and is
-read before the locks and again under them
-(`beamtalk_workspace_class_lock:with_discovered_payload/2`), so the edit runs as
-`Fun(Payload)` on what it found while holding the locks, never on a stale
-first read. Every class and selector rename, and the revert of each, finds
-its rewrite sites so (BT-5798, BT-5824): a class that gains a reference while
-a rename waits for its locks is locked and rewritten too, and an edit that
-lands while a revert waits is seen by its drift check.
-
-A class named by the last `Discover()`, or another class of its module, whose
-lock is not held (it appeared after the lock set settled, or the caller
-already held other locks and so took the set once, `with_available/2`) is
-refused like a lock that cannot be
-taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
+`edit_module_classes/3` for an edit whose classes depend on state the
+edit reads (BT-5798): `Discover()` answers `{ClassNames, Payload}` inside the
+edit, where nothing else can change them, and the edit runs as `Fun(Payload)`.
+Every class and selector rename, and the revert of each, finds its rewrite
+sites so (BT-5798, BT-5824): a class that gains a reference while a rename
+waits in the queue is rewritten too, and an edit that lands while a revert
+waits is seen by its drift check. An edit of the caller's own class process is
+refused before `Fun` runs.
 """.
--spec with_discovered_module_classes_locked(
+-spec edit_discovered_module_classes(
     fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
 ) -> T.
-with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
-    %% BT-5955: one edit of the single writer (ADR 0157 A2). The classes are
-    %% discovered inside the edit, so the queue is told none up front; the own-class
-    %% rule is applied to the discovered set by the lock entry point below.
+edit_discovered_module_classes(Discover, Fun, OnBusy) ->
     run_edit(
         [],
         fun() ->
-            answer_lock_refusal(
-                fun(Locked) ->
-                    beamtalk_workspace_install_job:with_discovered_payload(
-                        fun() ->
-                            {ClassNames, Payload} = Discover(),
-                            Keys = lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
-                            {Keys, {Keys, Payload}}
-                        end,
-                        fun(Held, {Keys, Payload}) ->
-                            case [Key || Key <- Keys, not lists:member(Key, Held)] of
-                                [] -> Locked(Payload);
-                                [Key | _] -> erlang:error({class_lock_busy, Key})
-                            end
-                        end
-                    )
-                end,
-                Fun,
-                OnBusy
-            )
+            {ClassNames, Payload} = Discover(),
+            ok = beamtalk_workspace_install_job:refuse_own_class(
+                lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames))
+            ),
+            Fun(Payload)
         end,
         OnBusy
     ).
 
 -doc """
 Run `Body` as one edit of the single writer, `beamtalk_workspace_edit_executor`
-(ADR 0157 A2, BT-5955). `Keys` names the classes it touches, for the queue and the
+(ADR 0157 A2). `Keys` names the classes it touches, for the queue and the
 own-class rule. A refusal where nothing ran (the executor stopped before the edit
 started) is answered `OnBusy(Error)`, in the entry point's own result shape. What
-`Body` raises is raised in the caller. The body still takes the class locks, the
-exclusion against the entry points that have not moved to the executor yet.
+`Body` raises is raised in the caller. Inline inside an edit.
 """.
 -spec run_edit([binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
 run_edit(Keys, Body, OnBusy) ->
@@ -255,59 +206,23 @@ run_edit(Keys, Body, OnBusy) ->
     end.
 
 -doc """
-Run `Fun` through `Lock` (a function that runs its argument holding some class
-locks), answering `OnBusy(class_busy_error(Key))` when `Lock` itself is refused
-a lock with `{class_lock_busy, Key}`. A busy error raised from inside `Fun`,
-once the locks are held, propagates unchanged: the edit may have changed
-something by then, and the busy error reads as "nothing changed, try again".
-
-`Fun` takes no argument, or one when `Lock` passes it one (the protocol reload
-passes the keys it holds, BT-5789).
-
-The one rule behind `with_module_classes_locked/3` and the protocol edit and
-reload entry points (`beamtalk_repl_loader_protocol`, BT-5775), which lock
-differently.
-""".
--spec answer_lock_refusal
-    (fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T;
-    (fun((fun((A) -> T)) -> T), fun((A) -> T), fun((#beamtalk_error{}) -> T)) -> T.
-answer_lock_refusal(Lock, Fun, OnBusy) when is_function(Fun, 0); is_function(Fun, 1) ->
-    Inner = make_ref(),
-    Mark = fun(Run) ->
-        try
-            Run()
-        catch
-            error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
-        end
-    end,
-    Locked =
-        case is_function(Fun, 0) of
-            true -> fun() -> Mark(Fun) end;
-            false -> fun(Arg) -> Mark(fun() -> Fun(Arg) end) end
-        end,
-    try
-        Lock(Locked)
-    catch
-        error:{Inner, InnerBusy, InnerStack} -> erlang:raise(error, InnerBusy, InnerStack);
-        error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))
-    end.
-
--doc """
 Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
 text the next method save merges into. The one place a loader writes it
-(BT-5724), under the class's edit lock, so a write never lands between another
-edit's read of the source and its own write.
+(BT-5724), as an edit of the single writer, so a write never lands between
+another edit's read of the source and its own write.
 """.
 -spec store_class_source(atom() | binary() | string(), string()) -> ok.
 store_class_source(Name, Source) ->
     Key = normalize_class_source_key(Name),
-    beamtalk_workspace_install_job:with_available([Key], fun() ->
-        beamtalk_workspace_meta:set_class_source(Key, Source)
-    end).
+    run_edit(
+        [Key],
+        fun() -> beamtalk_workspace_meta:set_class_source(Key, Source) end,
+        fun beamtalk_error:raise/1
+    ).
 
--doc "The class-lock keys for a loader's `[#{name := _}]` class list.".
--spec class_lock_keys([map()]) -> [binary()].
-class_lock_keys(Classes) ->
+-doc "The class keys for a loader's `[#{name := _}]` class list.".
+-spec class_keys([map()]) -> [binary()].
+class_keys(Classes) ->
     [normalize_class_source_key(Name) || #{name := Name} <- Classes].
 
 %% BT-5415: `not_purged` means the module still had old code when this load
@@ -315,8 +230,8 @@ class_lock_keys(Classes) ->
 %% loads, so that old code was left by another load of the same module that
 %% finished in between (two loads racing; a module's `on_load` hook widens the
 %% window). Nothing was loaded (the `on_load` hook did not run), so purge softly
-%% and try again. The loader paths hold the class's edit lock
-%% (`beamtalk_workspace_class_lock`), so what is left is a load from outside
+%% and try again. The loader paths run as edits of the single writer
+%% (`beamtalk_workspace_edit_executor`), so what is left is a load from outside
 %% them (module activation, the code server's autoload). If the race outlasts
 %% the retries, the load fails with an error naming the class (BT-5724).
 -spec load_binary_retrying(atom(), string(), binary(), non_neg_integer(), [map()]) ->
@@ -362,7 +277,7 @@ the processes still running the old code, if any.
 not_purged_error(ModuleName, Classes, Holders) ->
     Shown = lists:sublist(Holders, 5),
     ClassText =
-        case class_lock_keys(Classes) of
+        case class_keys(Classes) of
             [] -> atom_to_binary(ModuleName, utf8);
             Names -> iolist_to_binary(lists:join(<<", ">>, Names))
         end,

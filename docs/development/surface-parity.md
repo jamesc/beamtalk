@@ -873,15 +873,13 @@ entry point returns it with its result:
 
 Every class of the load keeps the old provisions (all or none, BT-5749), except one whose rollback
 also failed after a failed install: the warning names it apart, as one that
-may run the reloaded provisions (BT-5840). A recheck that cannot take its locks
-in order (the load runs inside another edit that holds class locks) is
-skipped; when a protocol the classes use changed since the load compiled, the
-load warns that they may not have its current provisions, and to reload them
-(BT-5841). Unchanged, the skip is silent. Only a refusal to take the locks
-skips the recheck (BT-5847). A busy error raised once they are held is not a
-skip: an install that raises is rolled back like a failed one, and any other
-is reported as an interrupted recheck ("may not all have the same
-provisions"). The load still answers its result.
+may run the reloaded provisions (BT-5840). A recheck the edit queue refuses
+(the executor stopped before the edit started) is skipped; when a protocol the
+classes use changed since the load compiled, the load warns that they may not
+have its current provisions, and to reload them (BT-5841). Unchanged, the skip
+is silent (BT-5847). An install in the recheck that raises is rolled back like
+a failed one (BT-5957: there is no class lock, so no lock-order refusal and no
+"interrupted recheck" warning any more). The load still answers its result.
 
 ### Package class-name clashes (ADR 0070 §3, BT-5786, BT-5800)
 

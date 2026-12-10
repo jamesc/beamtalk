@@ -272,8 +272,8 @@ freshly (re-)registered for a same-name class-group.
 rewrite_sites(undefined, []) ->
     {error, no_sites};
 rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
-    %% BT-5724: every site's class is locked from the source snapshot to the
-    %% last install, so a method save of one of them runs before or after the
+    %% BT-5724: the rewrite is one edit of the single writer from the source
+    %% snapshot to the last install, so a method save of a site runs before or after the
     %% whole rewrite, never between its read and its install (where it used to
     %% be lost, or fail the batch as a stale snapshot).
     %% Each site's class and the other classes of its module, all reloaded.
@@ -284,7 +284,7 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     beamtalk_repl_loader_support:run_edit(
         Classes,
         fun() ->
-            beamtalk_repl_loader_support:with_module_classes_locked(
+            beamtalk_repl_loader_support:edit_module_classes(
                 Classes,
                 fun() ->
                     case validate_and_group_sites(DefinitionSite, ReferenceSites) of
@@ -1044,18 +1044,17 @@ classes' sources rather than one file. Ordinary method-patch revert
 -spec revert_rename_sites(beamtalk_workspace_changelog:entry()) ->
     {ok, binary()} | {error, term()}.
 revert_rename_sites(Entry) ->
-    %% The sites' classes are locked around the whole revert, and the sites
-    %% are built under those locks (BT-5798 for a dynamic class, BT-5824 for
-    %% every other shape): their current spans, and the drift check that they
-    %% still hold what the rename wrote (`verify_current_spans/1`), then
-    %% reflect any edit that landed while the revert waited for the locks,
-    %% rather than being spliced from a stale read. A lock refused in order is
-    %% answered before anything moves, as the busy "nothing changed, try
-    %% again" error.
-    %% A `'rename-class'` revert also locks the name it restores, and checks
-    %% under the locks that no class took that name meanwhile (BT-5829).
+    %% The whole revert is one edit of the single writer, and the sites are
+    %% built inside it (BT-5798 for a dynamic class, BT-5824 for every other
+    %% shape): their current spans, and the drift check that they still hold
+    %% what the rename wrote (`verify_current_spans/1`), then reflect any edit
+    %% that landed while the revert waited in the queue, rather than being
+    %% spliced from a stale read. A refusal of the edit is answered before
+    %% anything moves, as the busy "nothing changed, try again" error.
+    %% A `'rename-class'` revert also checks, inside the edit, that no class
+    %% took the name it restores meanwhile (BT-5829).
     Restored = restored_class_name(Entry),
-    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
+    beamtalk_repl_loader_support:edit_discovered_module_classes(
         fun() ->
             case build_revert_sites(Entry) of
                 {ok, {DefinitionSite, ReferenceSites}} = Ok ->
@@ -1149,8 +1148,8 @@ restored_name_collision(Entry, [OldNameBin]) ->
 %% splice the reference sites (now expected to succeed) last. Every other
 %% shape — an ordinary-class `'rename-class'` (`DefinitionSite` defined) or
 %% any `'rename-method'` (identity never changes) — keeps the original
-%% splice-then-finish order. Every shape runs holding its sites' locks, on
-%% sites built under them (`revert_rename_sites/1`).
+%% splice-then-finish order. Every shape runs inside one edit, on sites built
+%% inside it (`revert_rename_sites/1`).
 -spec revert_rename_sites(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]
 ) -> {ok, binary()} | {error, term()}.
@@ -1165,9 +1164,8 @@ revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
 -spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->
     {ok, binary()} | {error, term()}.
 revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
-    %% Validated, identity moved back, then spliced, all under the sites'
-    %% locks (BT-5777), so a lock the splice could not take in order was
-    %% already refused before the identity moved.
+    %% Validated, identity moved back, then spliced, all inside one edit
+    %% (BT-5777), so a refusal of the edit comes before the identity moves.
     case validate_sites(undefined, ReferenceSites) of
         ok ->
             case finish_rename_revert(Entry) of
@@ -1184,7 +1182,7 @@ revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
 
 %% The reference-site splice once the identity has moved back. It goes
 %% through the forward rename's own post-move rewrite, so any failure here,
-%% a lock refused or a raw busy raised inside it included, is reported as the
+%% an edit refused or a busy error raised inside it included, is reported as the
 %% same partial-state error ("the identity has already moved; investigate
 %% before retrying"), never as "nothing changed, try again" (BT-5777).
 -spec revert_rewrite_after_identity_move(

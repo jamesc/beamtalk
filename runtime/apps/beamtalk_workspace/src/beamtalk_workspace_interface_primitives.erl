@@ -1167,7 +1167,7 @@ handle_load_after_native(Path) ->
     case beamtalk_repl_loader_reload:reload_class_file(Path) of
         {ok, ClassNames} ->
             %% The reload recorded each class's stored source (the file it
-            %% compiled) under the class's edit lock (BT-5724), so subsequent
+            %% compiled) in one edit of the single writer (BT-5724), so subsequent
             %% `Class >> selector => body` patches merge into it.
             loaded_class_objects(ClassNames);
         {error, {file_not_found, _}} ->

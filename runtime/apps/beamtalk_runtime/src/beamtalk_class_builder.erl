@@ -150,40 +150,38 @@ register(BuilderState) when is_map(BuilderState) ->
 
 %% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
 %% own pid as `builderPid`) is registered as an edit of the workspace's single
-%% writer, holding the class's edit lock: a `renameTo:` that holds the name as
-%% its new name, or an edit of the class, then runs wholly before or after the
-%% registration, never between its collision check and its install (BT-5844).
+%% writer: a `renameTo:` that holds the name as its new name, or an edit of the
+%% class, then runs wholly before or after the registration, never between its
+%% collision check and its install (BT-5844).
 %% The registration runs inside the builder actor's 5 s call, which times out,
-%% so it waits in the executor's queue only up to a deadline below that, and the
-%% lock is taken only if it is free: either refusal is the workspace's busy
-%% error ("nothing changed, try again") rather than a wait behind an edit, and a
-%% registration queued behind a rename never lands on the class the rename just
-%% installed (ADR 0157 A2, BT-5956).
+%% so it waits in the executor's queue only up to a deadline below that: the
+%% refusal is the workspace's busy error ("nothing changed, try again") rather
+%% than a wait behind an edit, and a registration queued behind a rename never
+%% lands on the class the rename just installed (ADR 0157 A2, BT-5956).
 %%
-%% A compiled module's `on_load` registration (no `builderPid`) takes no lock,
+%% A compiled module's `on_load` registration (no `builderPid`) is not queued,
 %% by design (BT-5850), for two reasons. Loaded by the workspace loader, it runs
-%% in its own process while the loader already holds the class's lock, so taking
-%% it here would deadlock. Loaded any other way (boot, the code path), it is not
-%% a workspace edit, and a lock taken from an arbitrary loading process risks
+%% in its own process while the loader's edit is running, so queuing it here
+%% would deadlock. Loaded any other way (boot, the code path), it is not a
+%% workspace edit, and a wait taken from an arbitrary loading process risks
 %% deadlock against an edit that is itself waiting on that load. So it registers
 %% at once and is not checked against the superclass either.
-%% With no workspace running there is no lock and the registration just runs.
+%% With no workspace running there is no queue and the registration just runs.
 %%
-%% The superclass's lock is taken too (BT-5850): `renameTo:` and
-%% `removeFromSystem` of the superclass hold the superclass's lock, so with it
-%% held here they run wholly before or after the registration, and the check
+%% The superclass is checked too (BT-5850): `renameTo:` and
+%% `removeFromSystem` of the superclass are edits of the same writer, so they
+%% run wholly before or after the registration, and the check
 %% that the superclass found by `register/1` is still registered under its name
 %% is atomic with the install. If it is not, the registration is refused as
 %% `class_not_found` and nothing is installed. A superclass that was not
 %% registered at all when `register/1` ran stays allowed, as before (name
-%% resolution fails later), and is not locked. A superclass restarted under the
-%% same name is still registered, so it is accepted. Another registration or
-%% edit holding the superclass's lock is the same busy refusal as for the
-%% class's own lock ("nothing changed, try again"). The superclass's lock is
-%% held shared (BT-5858); registrations of two subclasses of one superclass
-%% queue behind each other in the executor and do not refuse each other, and a
-%% rename, removal or edit of the superclass holds it exclusively and still
-%% excludes them.
+%% resolution fails later). A superclass restarted under the same name is
+%% still registered, so it is accepted. The registration is one edit of the
+%% single writer, so a rename, removal or edit of the class or its superclass
+%% runs before or after it, never between the check and the install (BT-5850),
+%% and it is refused as busy ("nothing changed, try again") if the queue does not
+%% reach it within its deadline. Registrations of two subclasses of one
+%% superclass queue behind each other and do not refuse each other (BT-5858).
 -spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
@@ -191,7 +189,7 @@ register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
 register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
     try
         beamtalk_workspace_callback:with_free_class_edit_lock(
-            [ClassName], superclass_lock_names(ClassInfo, SuperclassPid), fun() ->
+            [ClassName], fun() ->
                 case superclass_moved(ClassInfo, SuperclassPid) of
                     {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
                     false -> do_register(ClassName, ClassInfo)
@@ -209,10 +207,6 @@ register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
         error:#{error := #beamtalk_error{kind = load_error} = Refused} ->
             {error, Refused}
     end.
-
--spec superclass_lock_names(map(), pid() | undefined) -> [atom()].
-superclass_lock_names(_ClassInfo, undefined) -> [];
-superclass_lock_names(#{superclass := SuperclassName}, _SuperclassPid) -> [SuperclassName].
 
 -spec superclass_moved(map(), pid() | undefined) -> {true, atom()} | false.
 superclass_moved(_ClassInfo, undefined) ->
