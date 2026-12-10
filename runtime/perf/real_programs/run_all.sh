@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # BT-3695: build every workload and measure it. Run on an otherwise idle machine.
-#   [ONLY="name ..."] [BEAMTALK_ACTOR_CELL_MODE=1] run_all.sh <beamtalk binary> <out dir> [reps=5] [ext dir holding beamtalk-exdura/ and beamtalk-symphony/]
+#   [ONLY="name ..."] run_all.sh <beamtalk binary> <out dir> [reps=5] [ext dir holding beamtalk-exdura/ and beamtalk-symphony/]
 # Per workload: <reps> unprofiled `wall` runs (median/min/max in summary.tsv), one cprof and one
 # eprof run (ranking only: the profilers slow the run, so they are never mixed into wall numbers).
 # Needs `cargo build --release`, `rebar3 compile` and `beamtalk build-stdlib` done first.
@@ -51,8 +51,8 @@ if [ -n "$EXT" ]; then
 fi
 
 # ONLY="bank sicp" restricts the measured set (everything is still built).
-# BEAMTALK_ACTOR_CELL_MODE=1 in the environment builds every workload with cell-mode actor
-# methods (ADR 0156), which is what BT-5949 makes the default.
+# (Commits before BT-5949 also honour BEAMTALK_ACTOR_CELL_MODE=1, which builds every workload
+# with cell-mode actor methods; BT-5949 made that the default and removed the flag.)
 printf 'workload\titers\twall_ms_runs\tmedian_ms\tmin_ms\tmax_ms\treductions\tgcs\n' > "$OUT/summary.tsv"
 for w in "${WORKLOADS[@]}"; do
   IFS='|' read -r name ebin class iters <<< "$w"

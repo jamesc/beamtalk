@@ -24,18 +24,21 @@ is optimised: each hotspot at or above 5% has a follow-up issue (see
   and `beamtalk_class_derived_cache` 5.7% of own time; generated program code is 18.5%.
 - **The toolchain pays a fixed ~450 ms per invocation** to boot `erl` twice, which is 93% of
   `beamtalk check` on a small package; after that, `erlc` is most of a build.
-- **BT-5949 (cell-only actor state, ADR 0156 phase 2) was not in the measured commit.** A
-  preview with `BEAMTALK_ACTOR_CELL_MODE=1` (the shape BT-5949 makes the default) is within
-  run-to-run spread on all four actor workloads. See [BT-5949 and cell mode](#bt-5949-and-cell-mode).
+- **BT-5949 (cell mode by default, ADR 0156 phase 2 part 1) was not in the main measurement
+  and landed while I was working, so the four actor workloads were re-run on it.** Wall time
+  moved by −1% to −12% (only otp-tree is clear of the run-to-run spread), the share of time
+  in actor machinery did not change (28–53% before and after), and the process-dictionary
+  traffic per message did not go down. See [BT-5949 and cell mode](#bt-5949-and-cell-mode).
 
 ## Environment
 
 | | |
 |---|---|
-| Commit | `28049009b98e926fca3a0a7f627d918b0037c1c4` (origin/main, BT-5933 merge) |
-| BT-5949 in it? | **No.** PR #6228 (part 1 of phase 2) was open and unmerged for the whole run. BT-5948's `BEAMTALK_ACTOR_CELL_MODE` flag was in it |
+| Commit (main run) | `28049009b98e926fca3a0a7f627d918b0037c1c4` (origin/main, BT-5933 merge) |
+| BT-5949 in it? | **No.** PR #6228 (phase 2, part 1: cell mode by default, flag removed) merged at 11:49Z, after the main run's measurements and while its flag-preview run was finishing. BT-5948's `BEAMTALK_ACTOR_CELL_MODE` flag was in the measured commit |
+| Commit (re-run) | `f4b32bf` (origin/main with BT-5949, `df2efa4`): release compiler, runtime and stdlib rebuilt. The four actor workloads only, 5 runs, same method |
 | Machine | 4 vCPU Linux VM (6.18, Firecracker), x86_64 |
-| Load | 1-minute load average 0.52 at the start of the main run (0.57–1.06 across the session); nothing else running while a measurement ran |
+| Load | 1-minute load average 0.52 at the start of the main run (0.57–1.06 across the session); nothing else running while a measurement ran. The re-run started at 1.8 right after a release build and was 1.5 at its end, so it is a little less quiet than the main run |
 | Erlang/OTP | 28 (erts 16.4), no JIT tuning |
 | Compiler | `cargo build --release`, `beamtalk 0.8.0-dev+2804900`. Debug vs release changes only the Rust compiler, so the generated code is the same. It was measured once per build of the runtime |
 | Repeats | 5 unprofiled runs per workload; median, min, max reported. Run-to-run spread on this VM is 8–23% (see table), so differences under about 15% are noise |
@@ -77,9 +80,11 @@ cat /tmp/prof/summary.tsv /tmp/prof/env.txt
 python3 -I runtime/perf/real_programs/summarize.py eprof /tmp/prof/bank.eprof 15
 python3 -I runtime/perf/real_programs/summarize.py cprof /tmp/prof/bank.cprof 15
 
-# only the actor workloads, cell mode (what BT-5949 makes the default)
-ONLY="bank chat-room otp-tree sicp" BEAMTALK_ACTOR_CELL_MODE=1 \
-  runtime/perf/real_programs/run_all.sh target/release/beamtalk /tmp/prof-cell 5
+# only the actor workloads (rebuild the compiler, runtime and stdlib first when the commit changes)
+ONLY="bank chat-room otp-tree sicp" runtime/perf/real_programs/run_all.sh target/release/beamtalk /tmp/prof-actors 5
+
+# the flag preview on 2804900 (the flag no longer exists on main): put
+# BEAMTALK_ACTOR_CELL_MODE=1 in front of the same command
 
 # who calls a function ranked high (exact tallies)
 PROFILE_CALLERS_OF="ets:next,erlang:erase" escript runtime/perf/real_programs/profile.escript \
@@ -395,23 +400,42 @@ packages.
 
 ## BT-5949 and cell mode
 
-BT-5949 had not merged when this was measured (PR #6228 open and mergeable throughout), so
-the commit above has the old actor-state compilation. As a stand-in, the four actor workloads
-were rebuilt and re-measured with `BEAMTALK_ACTOR_CELL_MODE=1` (BT-5948's flag, which BT-5949
-makes the default), 5 runs each:
+BT-5949 (ADR 0156 phase 2, part 1: cell mode becomes the default for actor methods and the
+`BEAMTALK_ACTOR_CELL_MODE` flag goes away) merged while this was being measured. The main
+run is therefore on the old actor-state compilation. Two other measurements bracket it:
 
-| workload | default median (min–max) ms | cell mode median (min–max) ms | difference |
-|---|---|---|---|
-| bank | 1363 (1259–1454) | 1351 (1219–1497) | −1% |
-| chat-room | 417 (401–469) | 408 (400–503) | −2% |
-| otp-tree | 1037 (1018–1147) | 990 (874–1083) | −5% |
-| sicp | 1396 (1251–1487) | 1291 (1253–1424) | −8% |
+- **flag preview**: the same commit (`2804900`) rebuilt with `BEAMTALK_ACTOR_CELL_MODE=1`, run
+  right after the main run;
+- **after**: `f4b32bf` (BT-5949 merged), the four actor workloads re-run from a clean rebuild.
 
-All four are inside the run-to-run spread, so this does not show a gain or a loss. Process
-dictionary traffic is unchanged (identical `erase` counts, `put` +11% in bank, −26% in sicp), so
-the process-dictionary follow-up survives the flip. The rest of BT-5949 (deleting the bracket
-machinery) was not measured and may change these numbers. **If BT-5949 lands, re-run the actor
-rows with the reproduce commands above.**
+Wall time, median (min–max) of 5 runs, ms:
+
+| workload | before (2804900) | flag preview | after (f4b32bf) | after vs before |
+|---|---|---|---|---|
+| bank | 1363 (1259–1454) | 1351 (1219–1497) | 1343 (1243–1441) | −1% |
+| chat-room | 417 (401–469) | 408 (400–503) | 392 (381–413) | −6% |
+| otp-tree | 1037 (1018–1147) | 990 (874–1083) | 913 (818–955) | −12% |
+| sicp | 1396 (1251–1487) | 1291 (1253–1424) | 1301 (1222–1368) | −7% |
+
+Only otp-tree's ranges do not overlap. The other three changes are inside the run-to-run
+spread (12–17%), so they show no clear gain and no loss.
+
+What the profiles say, before and after (eprof own-time share; cprof counts per synchronous actor call):
+
+| workload | actor machinery | generated program code | `erase` per call | `put` per call | `beamtalk_actor_state` | `beamtalk_trace_store` |
+|---|---|---|---|---|---|---|
+| bank | 40.8% → 40.5% | 10.2% → 9.3% | 6.2 → 6.2 | 4.2 → 4.8 | 2.8% → 3.9% | 4.8% → 5.3% |
+| chat-room | 52.9% → 52.8% | 8.5% → 9.5% | 8.0 → 8.0 | 3.3 → 5.0 | 2.9% → 3.8% | 2.7% → 2.8% |
+| otp-tree | 52.2% → 51.8% | 10.4% → 11.5% | 8.0 → 8.0 | 4.5 → 5.0 | 5.6% → 5.4% | 4.2% → 4.5% |
+| sicp | 28.1% → 27.9% | 14.8% → 14.0% | 8.0 → 8.0 | 7.5 → 5.5 | 5.3% → 4.7% | 2.5% → 2.6% |
+
+So cell mode as the default does not remove the per-message process-dictionary traffic or the
+bookkeeping around it, and the actor-dispatch share stays at 28–53%. The process-dictionary
+and trace-store follow-ups (BT-5983, BT-5984) apply to the code after BT-5949. The rest of
+phase 2 (deleting the bracket machinery) is later work and was not measured. The class-side
+self-send result is unaffected: `class_self_direct_ok` is still 0 calls in the four actor
+workloads after the merge. gof-patterns and the test-suite workloads were not re-run on
+`f4b32bf`.
 
 ## Toolchain profile
 
