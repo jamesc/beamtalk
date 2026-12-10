@@ -964,6 +964,10 @@ with_free_class_edit_lock(ClassNames, Fun) ->
 
 with_free_class_edit_lock(ClassNames, SharedNames, Fun) ->
     persistent_term:put({?MODULE, bt5850_locked}, {ClassNames, SharedNames}),
+    case persistent_term:get({?MODULE, bt5956_refuse}, undefined) of
+        undefined -> ok;
+        Refusal -> beamtalk_error:raise(Refusal)
+    end,
     case persistent_term:get({?MODULE, bt5850_remove}, undefined) of
         undefined ->
             ok;
@@ -1032,6 +1036,39 @@ register_succeeds_when_superclass_unchanged_under_lock_test_() ->
                 persistent_term:get({?MODULE, bt5850_locked})
             ),
             persistent_term:erase({?MODULE, bt5850_locked})
+        end)}.
+
+%% BT-5956: the registration is an executor edit, so its refusals include the
+%% class-process rule's (a `load_error` naming the class, not `'Workspace'`) and
+%% the executor's stopped/job-died errors. `register/1` answers every one as
+%% `{error, _}`, as its contract says, and installs nothing.
+register_answers_every_edit_refusal_as_error_test_() ->
+    {setup,
+        fun() ->
+            setup(),
+            beamtalk_workspace_callback:install(?MODULE)
+        end,
+        fun(_) ->
+            persistent_term:erase({?MODULE, bt5956_refuse}),
+            persistent_term:erase({?MODULE, bt5850_locked}),
+            beamtalk_workspace_callback:uninstall(),
+            teardown(['BT5956Super', 'BT5956Child'])
+        end,
+        ?_test(begin
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => 'BT5956Super', superclassRef => 'Object'
+            }),
+            Refusal = beamtalk_error:new(load_error, 'BT5956Child'),
+            persistent_term:put({?MODULE, bt5956_refuse}, Refusal),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = load_error, class = 'BT5956Child'}},
+                beamtalk_class_builder:register(#{
+                    className => 'BT5956Child',
+                    superclassRef => 'BT5956Super',
+                    builderPid => self()
+                })
+            ),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5956Child'))
         end)}.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
