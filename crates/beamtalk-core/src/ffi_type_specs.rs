@@ -1229,6 +1229,29 @@ impl KnownErlangModules {
 /// Returns `None` if `erl` cannot be invoked or did not report a version; the
 /// caller then compares provenance on `beamtalk_version` alone.
 pub fn discover_otp_version() -> Option<String> {
+    // BT-5990: no VM boot when the OTP tree can be read from disk, or when the
+    // full discovery below has already run.
+    if let Some(cached) = cached_discovery().and_then(|d| d.version) {
+        return Some(cached);
+    }
+    if let Some(key) = crate::otp_layout::locate_erl_root()
+        .and_then(|root| crate::otp_layout::version_key_from_root(&root))
+    {
+        return Some(key);
+    }
+    // Fall back to the one full probe (memoized), so a later
+    // `discover_otp_beam_files` reuses it: one `erl` start in total, not two.
+    if let Ok(d) = discover_otp_beam_files()
+        && let Some(v) = d.version
+    {
+        return Some(v);
+    }
+    probe_otp_version()
+}
+
+/// The `erl` probe for the version key alone (fallback for
+/// [`discover_otp_version`]).
+fn probe_otp_version() -> Option<String> {
     // Prefix the value with a sentinel (mirroring `discover_otp_beam_files`) and
     // scan for it, rather than trusting the whole of stdout: some OTP/platform
     // combinations emit ERTS startup lines before `io:format`, and a value
@@ -1274,33 +1297,62 @@ pub fn discover_otp_version() -> Option<String> {
 ///
 /// Returns an error if `erl` cannot be invoked to discover the OTP lib directory.
 pub fn discover_otp_beam_files() -> Result<OtpDiscovery> {
-    static CACHE: std::sync::Mutex<Option<OtpDiscovery>> = std::sync::Mutex::new(None);
-    if let Some(cached) = CACHE.lock().ok().and_then(|g| g.clone()) {
+    if let Some(cached) = cached_discovery() {
         return Ok(cached);
     }
-    let discovery = probe_otp_installation()?;
+    // BT-5990: read the OTP tree from disk; boot `erl` only when that cannot
+    // be done with confidence (a version-manager shim, an unusual layout).
+    let discovery = match discover_from_filesystem() {
+        Some(d) => d,
+        None => probe_otp_installation()?,
+    };
     if discovery.discovered
-        && let Ok(mut guard) = CACHE.lock()
+        && let Ok(mut guard) = discovery_cache().lock()
     {
         *guard = Some(discovery.clone());
     }
     Ok(discovery)
 }
 
+fn discovery_cache() -> &'static std::sync::Mutex<Option<OtpDiscovery>> {
+    static CACHE: std::sync::Mutex<Option<OtpDiscovery>> = std::sync::Mutex::new(None);
+    &CACHE
+}
+
+fn cached_discovery() -> Option<OtpDiscovery> {
+    discovery_cache().lock().ok().and_then(|g| g.clone())
+}
+
+fn discover_from_filesystem() -> Option<OtpDiscovery> {
+    let root = crate::otp_layout::locate_erl_root()?;
+    discovery_from_root(&root)
+}
+
+/// [`OtpDiscovery`] read from the OTP tree at `root`, without starting `erl`.
+fn discovery_from_root(root: &std::path::Path) -> Option<OtpDiscovery> {
+    let fs = crate::otp_layout::discover_from_root(root)?;
+    let beam_files = fs
+        .beam_files
+        .into_iter()
+        .filter_map(|p| Utf8PathBuf::from_path_buf(p).ok())
+        .collect();
+    Some(OtpDiscovery {
+        discovered: !fs.module_names.is_empty(),
+        module_names: fs.module_names,
+        version: Some(fs.version),
+        beam_files,
+    })
+}
+
 fn probe_otp_installation() -> Result<OtpDiscovery> {
-    // Apps we want type specs from. `erts` is included so `erlang.beam`
-    // (BIFs like `whereis/1`, `spawn/3`, `self/0`) gets covered — its specs
-    // are on disk even though `code:which(erlang)` returns `preloaded`.
+    // Apps we want type specs from (`erts` included for BIF specs): the one
+    // list shared with the no-VM path, `otp_layout::COMMON_APPS`.
     //
     // We probe `code:lib_dir(App)` per app rather than globbing `<lib_dir>/<app>-*`
     // because OTP layouts differ: upstream/kerl/brew put `erts-<vsn>` directly
     // under the OTP root, while Debian also mirrors it under `lib/`. `code:lib_dir/1`
     // is Erlang's canonical resolution and handles both.
-    const COMMON_APPS: &[&str] = &[
-        "stdlib", "kernel", "erts", "crypto", "ssl", "inets", "mnesia", "os_mon",
-    ];
-
-    let apps_atom_list = COMMON_APPS.join(",");
+    let apps_atom_list = crate::otp_layout::COMMON_APPS.join(",");
     // The probe prints one `otp-version:<release>-<erts>` line (the shared
     // cache key) followed by one ebin directory per discovered app.
     //
@@ -2533,6 +2585,42 @@ mod tests {
             std::env::remove_var("BEAMTALK_CACHE_DIR");
         }
         assert!(dir.is_none(), "empty version must not yield a cache dir");
+    }
+
+    /// The `code:root_dir()` of the `erl` on `PATH`, via one probe — a stand-in
+    /// for root location that also works behind a version-manager shim.
+    fn probe_root_dir() -> Option<std::path::PathBuf> {
+        let mut cmd = Command::new("erl");
+        cmd.args(["-noshell", "-noinput", "-boot", "no_dot_erlang", "-eval"])
+            .arg("io:format(\"root:~s~n\", [code:root_dir()]), halt().");
+        let out = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        stdout
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("root:").map(std::path::PathBuf::from))
+    }
+
+    /// BT-5990: reading the OTP tree from disk must give exactly what the
+    /// `erl` probe reports — the version key (type-spec cache key and ADR 0098
+    /// provenance stamp), the known-module set and the extraction beams.
+    #[test]
+    fn filesystem_discovery_matches_erl_probe() {
+        let Some(root) = probe_root_dir() else {
+            return; // no Erlang in this test environment
+        };
+        let probed = probe_otp_installation().unwrap();
+        assert!(probed.discovered, "probe must succeed when erl runs");
+        let fast = discovery_from_root(&root)
+            .unwrap_or_else(|| panic!("standard OTP layout not read from disk: {root:?}"));
+        assert_eq!(fast.version, probed.version, "version key (cache key)");
+        assert_eq!(fast.module_names, probed.module_names, "known modules");
+        let sorted = |d: &OtpDiscovery| {
+            let mut b = d.beam_files.clone();
+            b.sort();
+            b
+        };
+        assert_eq!(sorted(&fast), sorted(&probed), "spec-extraction beams");
+        assert_eq!(probe_otp_version(), probed.version, "version-only probe");
     }
 
     /// `erts` must be in the OTP discovery set so `erlang.beam`
