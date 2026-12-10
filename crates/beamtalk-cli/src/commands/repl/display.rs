@@ -96,8 +96,8 @@ pub(crate) fn print_help() {
     println!("  x := 42              # Variable assignment");
     println!("  x + 10               # Arithmetic");
     println!("  Counter spawn        # Spawn an actor");
-    println!("  counter increment    # Send a message (auto-awaits result)");
-    println!("  counter getValue     # Query actor state (auto-awaits)");
+    println!("  counter increment    # Send a message (returns the result)");
+    println!("  counter getValue     # Query actor state");
     println!();
     println!("Type information:");
     println!("  :help Result         # Shows class docs and method signatures");
@@ -116,8 +116,9 @@ pub(crate) fn print_help() {
     println!("  Node current actorAt: '<pid>' # Look up actor by PID");
     println!("  Node current actorsOf: Counter # All actors of a class");
     println!();
-    println!("Actor message sends return Futures, which are automatically");
-    println!("awaited for a synchronous REPL experience.");
+    println!("Actor message sends are synchronous and return the value directly;");
+    println!("there is no `await`. Only a future made through FFI");
+    println!("(`(Erlang beamtalk_future) new`) understands it.");
 }
 
 /// Display generated Core Erlang source.

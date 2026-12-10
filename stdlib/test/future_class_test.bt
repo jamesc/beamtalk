@@ -1,0 +1,24 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5973: an FFI future handle (BT-5909) reports its own class, `Future`,
+// instead of the `Tuple` its `{beamtalk_future, Pid}` representation suggests.
+
+TestCase subclass: FutureClassTest
+
+  testFutureReportsFutureClass =>
+    future := (Erlang beamtalk_future) new
+    self assert: future class printString equals: "Future"
+
+  testFutureIsNotATuple =>
+    future := (Erlang beamtalk_future) new
+    self assert: (future class printString == "Tuple") equals: false
+
+  testFuturePrintsAsFuture =>
+    future := (Erlang beamtalk_future) new
+    self assert: (future printString startsWith: "#Future<") equals: true
+
+  testResolvedFutureStillReportsFuture =>
+    future := (Erlang beamtalk_future) new
+    (Erlang beamtalk_future) resolve: future with: 7
+    self assert: future class printString equals: "Future"

@@ -157,6 +157,9 @@ class_of({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
 class_of(X) when is_tuple(X), tuple_size(X) =:= 4, element(1, X) =:= beamtalk_supervisor ->
     % Extract class name from {beamtalk_supervisor, ClassName, Module, Pid}
     element(2, X);
+class_of({beamtalk_future, Pid}) when is_pid(Pid) ->
+    %% An FFI future handle (BT-5909) is its own class, not a 2-Tuple (BT-5973).
+    'Future';
 class_of(X) when is_tuple(X) -> 'Tuple';
 class_of(X) when is_pid(X) -> 'Pid';
 class_of(X) when is_port(X) -> 'Port';
@@ -431,6 +434,9 @@ print_string({beamtalk_supervisor, _, _, _} = Sup) ->
     %% dispatch on the supervisor itself is handled separately, in
     %% beamtalk_dispatch:invoke_method/6).
     process_label(Sup);
+print_string({beamtalk_future, Pid}) when is_pid(Pid) ->
+    %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
+    <<"#Future<", (identity_inner(Pid))/binary, ">">>;
 print_string(X) when is_function(X) ->
     %% Without this clause, a Block nested inside a collection (whose
     %% elements are printed via direct recursion, not message dispatch — see

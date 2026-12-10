@@ -149,7 +149,7 @@ brew install erlang
 ```
 The versioned formulas (`erlang@28`) are keg-only and do not link `erl` onto PATH; if you use one, add `export PATH="$(brew --prefix erlang@28)/bin:$PATH"` to your shell profile.
 
-**macOS (Intel):** Homebrew supports Intel Macs only at Tier 3 and publishes no `erlang` / `erlang@N` bottles for them (`brew install erlang@28` fails with `no bottle available!`). Use asdf (below), or `brew install --build-from-source erlang` (slow).
+**macOS (Intel):** Homebrew supports Intel Macs only at Tier 3 and publishes no `erlang` / `erlang@N` bottles for them (`brew install erlang@28` fails with `no bottle available!`). Use a prebuilt OTP archive from [erlef/otp_builds](https://github.com/erlef/otp_builds/releases) (`OTP-<version>-macos-amd64.tar.gz`; extract it and put its `bin` on PATH, see [docs/beamtalk-installation.md](docs/beamtalk-installation.md)). asdf (below) and `brew install --build-from-source erlang` also work but compile OTP from source (30 minutes or more).
 
 **Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
 

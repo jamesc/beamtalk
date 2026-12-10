@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5973: `await` is understood only by futures (BT-5909). On anything else
+// it is a does_not_understand, never answered by a method on Object.
+
+TestCase subclass: AwaitNonFutureDnuTest
+
+  testAwaitOnIntegerIsDoesNotUnderstand =>
+    self should: [3 perform: #await] raise: #does_not_understand
+
+  testAwaitForeverOnStringIsDoesNotUnderstand =>
+    self should: ["s" perform: #awaitForever] raise: #does_not_understand
+
+  testObjectDoesNotRespondToAwait =>
+    self assert: (3 respondsTo: #await) equals: false

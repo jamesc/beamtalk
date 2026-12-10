@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **Runtime: `Result tryDo:` discards the block's writes to an actor's fields when it catches an error (BT-5948, ADR 0156 C1).** `Result tryDo: [self.x := 5. 1 / 0]` answers `Result error:` and leaves `x` as it was before the block, the rule `on:do:` already follows; before, a field write made through a closure before the error stayed. A `^` out of the block still passes through. Also in this change, off by default: the temporary compile flag `BEAMTALK_ACTOR_CELL_MODE=1` (ADR 0156 Phase 1) lowers actor instance methods in cell mode; see `docs/development/environment-variables.md`.
+- **Fix: a looping `printString` on a value object can no longer hang the REPL connection (BT-5906, #6167).** A value object's `printString` now runs in a heap-capped worker under the shared 250 ms result budget; on timeout or heap exhaustion the value shows `ClassName(field: value)`, then the bare class name. Output for a `printString` that returns in time is unchanged. See `docs/repl-protocol.md`.
+
+- **Fix: editing a class from its own class process no longer hangs (BT-5942, #6195).** An edit that includes the caller's own class is refused at once with a `load_error` (`Class X cannot be edited from its own class process`) before anything changes.
+
+- **Fix: on Windows, the workspace node survives the REPL's process tree being killed (BT-5966, BT-5967, BT-5969, BT-5970, #6204).** `beamtalk repl` now starts the node through a short-lived hidden launcher so the node has no live parent, as `erl -detached` gives on Unix. Before, `taskkill /T /F` on the REPL also killed the node and `beamtalk workspace stop` then reported it was not running.
 
 - **Deps: `windows-sys` 0.61 to 0.101, and `serde_json` 1.0.157 (BT-5944, supersedes #6129, #6134, #6135).** The workspace `windows-sys` requirement moves to 0.101; the Win32 imports in `beamtalk-process`, `beamtalk-workspace`, `beamtalk-desktop-broker` and `beamtalk-cli` and the feature list needed no change (the Windows target type-checks as is). `fuzz` and `desktop/src-tauri` only pick up `windows-sys` transitively, so their lockfiles are refreshed rather than edited. `serde_json` 1.0.157 in all three lockfiles clears RUSTSEC-2026-0659, -0649 and -0650; the yanked `pin-project-lite` is refreshed to 0.2.19. No audit ignore is added.
 

@@ -479,7 +479,7 @@ Counter subclass: Example
     [self increment]
     
   useLater =>
-    callback := self makeIncrementer await
+    callback := self makeIncrementer
     // Later, even if called from another context:
     callback value  // Still calls increment on original self
 ```
@@ -574,10 +574,9 @@ other useSavedRef         // Tries to send message to dead actor — what happen
    counter isAlive   // => true or false
    ```
 
-2. **Async sends to dead actors:** Future rejects with `actor_dead` error
+2. **Sends to dead actors:** the send raises an `actor_dead` error
    ```
-   counter increment        // => Future
-   counter increment await  // => raises BeamtalkError(actor_dead)
+   counter increment        // => raises BeamtalkError(actor_dead)
    ```
 
 3. **Error structure:**
@@ -626,50 +625,18 @@ counter isAlive ifTrue: [counter increment]
 `isAlive` is a hint, not a guarantee. The robust pattern is to **handle the error**:
 ```
 // SAFE: handle the error
-counter increment await 
-    onError: [:e | e kind = #actor_dead ifTrue: [self handleDead]]
+[counter increment]
+    on: Error do: [:e | e kind = #actor_dead ifTrue: [self handleDead]]
 ```
 
 #### Future Await Timeout
 
-**Question:** What if an actor is alive but hung?
-
-```
-counter verySlowMethod await  // Blocks forever?
-```
-
-**Decision: Configurable timeout with sensible default**
-
-```
-// Default timeout (e.g., 30 seconds)
-result := counter slowMethod await
-
-// Explicit timeout
-result := counter slowMethod await: 5 seconds
-
-// No timeout (explicit infinite wait)
-result := counter slowMethod awaitForever
-```
-
-**Implementation:**
-```erlang
-%% await with timeout
-await(Future) -> await(Future, 30000).  %% 30 second default
-
-await(Future, Timeout) ->
-    receive
-        {resolved, Future, Value} -> Value;
-        {rejected, Future, Error} -> error(Error)
-    after Timeout ->
-        error(#beamtalk_error{
-            kind = timeout,
-            message = <<"Await timed out">>,
-            hint = <<"Use 'await: duration' for longer timeout, or 'awaitForever' for no timeout">>
-        })
-    end.
-```
-
-**Note:** Default timeout value (30s) should be configurable at system level.
+> **Superseded (BT-5909, BT-5973).** Message sends to actors are synchronous
+> (ADR 0043), and `await`, `awaitForever` and `await:` are no longer messages:
+> on a non-future they raise `does_not_understand`. A hung actor is bounded by
+> the send timeout (`gen_server:call`), not by an `await` timeout. Futures
+> survive only as the FFI library `beamtalk_future`; code that needs one calls
+> `(Erlang beamtalk_future) await: future` (there is a timeout variant).
 
 ---
 
@@ -971,14 +938,11 @@ has_method(Selector) ->
 
 **Rule:** If it needs to ask the actor, it returns a Future. Metadata in the object reference is sync.
 
-**Error messages for Future confusion:** When a developer sends a message to a Future instead of awaiting:
-```
-Error: Sent 'size' to a Future.
-  Did you mean: (counter fieldNames await) size
-
-  fieldNames returns a Future because it queries actor state.
-  Use 'await' to get the value.
-```
+> **Superseded (BT-5909, BT-5973).** The Future-returning table above and the
+> `future_not_awaited` error describe the pre-ADR 0043 design. Sends are now
+> synchronous, so no send returns a Future and nothing is "awaited". A
+> mistaken `x await` on a non-future raises `does_not_understand`, with a hint
+> naming the receiver's class.
 
 ### 3.5 Code Generation Changes
 
@@ -1115,7 +1079,7 @@ All Beamtalk errors use a consistent structure for tooling and developer experie
 | `immutable_value` | Mutation on primitive | `42 fieldAt:put:` |
 | `arity_mismatch` | Wrong argument count | `counter at:` (missing arg) |
 | `type_error` | Wrong argument type | `"hello" + 42` |
-| `future_not_awaited` | Message sent to Future | `(counter getValue) size` |
+| `future_not_awaited` | *(historical, pre-ADR 0043; no longer raised)* | `(counter getValue) size` |
 | `instantiation_error` | Wrong instantiation method | `Counter new` (should use `spawn`) |
 | `timeout` | Operation timed out | Future await exceeds deadline |
 
@@ -1159,7 +1123,7 @@ call 'erlang':'error'(Error2)
 }
 
 #beamtalk_error{
-    kind = future_not_awaited,
+    kind = future_not_awaited,   %% historical: no longer raised (BT-5909)
     class = 'Future',
     selector = 'size',
     message = <<"Sent 'size' to a Future">>,
@@ -1291,8 +1255,8 @@ Beamtalk objects are `#beamtalk_object{}` records. Use the helper module:
 %% Preferred: beamtalk helper module
 Obj = counter:spawn(),
 beamtalk:send(Obj, increment, []),              %% Sync call
-Future = beamtalk:send_async(Obj, increment, []), %% Async, returns future
-Result = beamtalk:await(Future),                %% Wait for future
+Future = beamtalk:send_async(Obj, increment, []), %% Historical (BT-5909): FFI-only future library
+Result = beamtalk:await(Future),                %% Historical; use beamtalk_future:await/1
 
 %% Low-level: extract pid and use gen_server directly
 Pid = Obj#beamtalk_object.pid,

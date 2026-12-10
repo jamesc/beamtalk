@@ -15,12 +15,8 @@
 //   counter := Counter spawn
 //   // => <pid>
 //
-//   // Send message and get future
-//   future := counter increment
-//   // => <future>
-//
-//   // Await result
-//   future await
+//   // Send a message (synchronous: the value comes back directly)
+//   counter increment
 //   // => 1
 //
 // The test harness maintains state between expressions, so you can:
@@ -62,21 +58,16 @@
 // ASYNC MESSAGE SENDS
 // ===========================================================================
 //
-// All message sends to actors are async by default:
+// Message sends to actors are synchronous (ADR 0043); the value comes back
+// directly. There is no `await` message (BT-5909): `x await` on a non-future
+// raises does_not_understand.
 //
-// future := counter increment   // Returns immediately with a future
-// value := future await          // Block until result is available
-//
-// Or use continuation style:
-// counter increment
-//   whenResolved: [:v | self process: v]
-//   whenRejected: [:e | self handle: e]
+// value := counter increment    // Blocks until the actor replies
 //
 // ===========================================================================
 // BEAM MAPPING
 // ===========================================================================
 //
 // Actor spawn    →  gen_server:start_link/4
-// Async send     →  gen_server:cast/2 + future process
-// await          →  receive block or gen_server:call
+// Send           →  gen_server:call/2
 // Actor state    →  gen_server state map

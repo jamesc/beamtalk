@@ -163,7 +163,7 @@ get acceptable performance, on every release target and supported OTP major.**
   ship ERTS. The supported window comes from `otp-support.toml` (today
   `min-major = 28`, `max-major = 29`). The documented install method for each
   target is part of what the user has:
-  - macOS: `brew install erlang` (Apple Silicon); asdf on Intel, where Homebrew has no bottles (BT-5876);
+  - macOS: `brew install erlang` (Apple Silicon); a prebuilt erlef/otp_builds archive on Intel, where Homebrew has no bottles and asdf compiles OTP from source, too slow for J1's 5-minute test budget (BT-5876, BT-5965);
   - Windows: the erlang.org installer;
   - Linux: asdf (`asdf install erlang <version>`).
 
