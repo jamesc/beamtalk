@@ -104,6 +104,7 @@ fn every_unbroken_arm_local_write_compiles_with_a_silent_verifier() {
 
 #[test]
 fn an_arm_local_put_its_frame_does_not_carry_is_reported_wherever_the_arm_is_lowered_inline() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported = 0;
     let mut wrong = Vec::new();
     for (name, src) in programs() {

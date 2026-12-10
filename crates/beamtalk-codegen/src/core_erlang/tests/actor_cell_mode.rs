@@ -1,13 +1,15 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0156 Phase 1 (BT-5948): the temporary cell-mode flag.
+//! ADR 0156 Phase 2 (BT-5949): cell mode is the default lowering of an actor
+//! instance method.
 //!
-//! Off, an actor instance method lowers as it always did; on, its fields are
-//! read and written inline on the tagged cell `{Owner, Map}`, nothing threads
-//! `State`, and it answers `{reply, Value, take()}`. The agreement oracle
-//! (`just test-cell-mode-oracle`) is what compares the two by running them;
-//! these pin the shape and the one fact that crosses the Rust/Erlang boundary.
+//! In cell mode its fields are read and written inline on the tagged cell
+//! `{Owner, Map}`, nothing threads `State`, and it answers
+//! `{reply, Value, take()}`. `with_actor_cell_mode(false)` keeps the threaded
+//! lowering for the tests of the bracket machinery that the opt-out methods
+//! still use. These pin the shape and the one fact that crosses the
+//! Rust/Erlang boundary.
 
 use crate::core_erlang::{CodegenOptions, generate_module};
 
@@ -22,6 +24,19 @@ fn core(cell_mode: bool) -> String {
         CodegenOptions::new("cm").with_actor_cell_mode(cell_mode),
     )
     .expect("codegen")
+}
+
+/// No option set: an actor instance method lowers in cell mode.
+#[test]
+fn the_default_is_cell_mode() {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(SRC);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("cm")).expect("codegen");
+    assert_eq!(code, core(true));
+    assert!(
+        code.contains("{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}"),
+        "{code}"
+    );
 }
 
 #[test]

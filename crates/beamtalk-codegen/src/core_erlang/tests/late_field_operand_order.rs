@@ -41,6 +41,7 @@ fn two_late_reads_in_one_operand_list_pass_the_check() {
 
 #[test]
 fn late_reads_left_in_place_are_reported() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let report = verifier_report(SRC, Some(Fault::LateFieldReadsStable))
         .expect("two in-place late reads in a list cell must fail the check");
     assert!(report.contains("RacingOperands"), "{report}");
@@ -50,6 +51,7 @@ fn late_reads_left_in_place_are_reported() {
 /// it is evaluated (and raises) first; the last racing operand stays in place.
 #[test]
 fn the_first_late_read_is_bound_before_the_list() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen_named(SRC, "late_ops");
     assert!(
         code.contains("let _ListLit@")
@@ -70,6 +72,7 @@ fn the_first_late_read_is_bound_before_the_list() {
 /// races, and the list stays in place with no temp.
 #[test]
 fn an_eager_read_beside_one_late_read_stays_in_place() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen_named(SRC, "late_ops");
     assert!(
         code.contains("[call 'maps':'get'('count', "),
@@ -83,6 +86,7 @@ fn an_eager_read_beside_one_late_read_stays_in_place() {
 /// argument, evaluate in source order.
 #[test]
 fn self_send_arguments_that_may_raise_are_sequenced() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for body in [
         "m => self pair: self.count / 0 with: self.count / 1",
         "m => self pair: self.first + 1 with: self.second + 1",
@@ -197,6 +201,7 @@ fn function_text<'a>(code: &'a str, selector: &str) -> &'a str {
 
 #[test]
 fn definitely_assigned_late_reads_get_no_temp() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
     let f = function_text(&code, "assignedBoth");
     assert!(

@@ -106,6 +106,7 @@ fn self_in_string_is_a_proven_string_operand() {
 
 #[test]
 fn a_tested_string_comparison_in_an_actor_needs_no_bracket() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // The wrong-kind arm raises and runs no user code, so the comparison
     // between two field writes is not bracketed (no store before it), unlike
     // a number receiver's hook (`a_proven_receiver_with_a_tested_right_operand_is_bracketed`).

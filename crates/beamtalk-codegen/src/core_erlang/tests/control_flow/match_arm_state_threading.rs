@@ -48,6 +48,7 @@ fn test_match_arm_self_mutating_value_block_threads_actor_state() {
 
 #[test]
 fn test_match_two_adjacent_mutating_arms_each_thread_from_the_same_base_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Two DIFFERENT arms in the same match: each
     // mutate a different field via a `[...] value` block. Since only one arm
     // fires at runtime, each arm's `with_branch_context` call must reset to
@@ -122,6 +123,7 @@ fn test_match_arm_cascade_tier2_value_call_compiles_without_double_wrapping() {
 
 #[test]
 fn test_match_arm_nested_if_true_mutation_without_value_wrapper_threads_actor_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // generalization: the same bug also reproduces when an arm
     // body is itself a nested control-flow-with-mutations construct — here
     // `flag ifTrue: [self.count := ...]` — directly, with no `[...] value`
@@ -169,6 +171,7 @@ fn test_match_arm_nested_if_true_mutation_without_value_wrapper_threads_actor_st
 
 #[test]
 fn test_match_two_adjacent_nested_if_true_mutation_arms_thread_from_the_same_base_state() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // The `control_flow_has_mutations` pass-through
     // branch of `generate_match_arm_body` (a nested `ifTrue:`/`ifFalse:` arm
     // body with no `[...] value` wrapper) is separately verified by
@@ -219,6 +222,7 @@ fn test_match_two_adjacent_nested_if_true_mutation_arms_thread_from_the_same_bas
 
 #[test]
 fn test_match_arm_self_mutating_value_block_threads_actor_state_all_native_fast_path() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // same bug, but with every arm using a native Core Erlang
     // pattern (`nil` and `_`, no `Pattern::Type`/`Pattern::Array`) — this
     // routes through `generate_match`'s flat all-native fast path (the
@@ -418,8 +422,11 @@ fn test_actor_field_write_in_match_arm_threads_state() {
     );
     let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(&module, CodegenOptions::new("bt@actormatcharmselfwrite"))
-        .expect("an actor field write in a match: arm must compile");
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("bt@actormatcharmselfwrite").with_actor_cell_mode(false),
+    )
+    .expect("an actor field write in a match: arm must compile");
     assert!(
         code.contains("let StateAcc = "),
         "each arm must be lowered as a threaded branch seeded from the pre-match state. \
@@ -484,8 +491,11 @@ fn test_actor_field_write_in_match_chain_arm_threads_state() {
     );
     let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(&module, CodegenOptions::new("bt@actormatchchainselfwrite"))
-        .expect("an actor field write in a chain-lowered match: arm must compile");
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("bt@actormatchchainselfwrite").with_actor_cell_mode(false),
+    )
+    .expect("an actor field write in a chain-lowered match: arm must compile");
     assert!(
         code.contains("let StateAcc = "),
         "each chain arm must be lowered as a threaded branch seeded from the pre-match state. \
@@ -517,7 +527,7 @@ fn test_actor_parenthesized_field_write_in_match_arm_threads_state() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt@actorparenmatcharmselfwrite"),
+        CodegenOptions::new("bt@actorparenmatcharmselfwrite").with_actor_cell_mode(false),
     )
     .expect("a parenthesized actor field write in a match: arm must compile");
     assert!(
@@ -586,7 +596,8 @@ fn test_actor_field_write_wrapped_in_local_assign_in_match_arm_threads_state() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt@actorlocalassignwrappedfieldwriteinmatcharm"),
+        CodegenOptions::new("bt@actorlocalassignwrappedfieldwriteinmatcharm")
+            .with_actor_cell_mode(false),
     )
     .expect("a local-assign-wrapped actor field write in a match: arm must compile");
     assert!(
@@ -782,6 +793,7 @@ fn test_match_in_private_scratch_closure_frame_compiles() {
 #[test]
 fn test_match_arm_field_write_on_private_scratch_is_reported() {
     use crate::core_erlang::fault::Fault;
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for (name, body) in [
         (
             "to_do_nested_arm",

@@ -203,6 +203,7 @@ fn fast_path_head(out: &str) -> Option<&str> {
 
 #[test]
 fn the_fast_path_test_includes_the_right_operand() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Unknown receiver: the number arm's fast test is
     // `is_number(L) and is_number(R)`; it has no `String` arm (BT-5261).
     let unknown =
@@ -270,6 +271,7 @@ fn hook_calls_are_bracketed(out: &str) -> bool {
 
 #[test]
 fn a_proven_receiver_with_a_tested_right_operand_is_bracketed() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `0 < b` can send `b` its reflected hook, user code, so it is a
     // `GuardedOperator` (`classify_binary`), bracketed like `a < b`.
     let src = "Actor subclass: Probe\n  state: n = 0\n\n  cmp: b => self.n := 0 < b\n";

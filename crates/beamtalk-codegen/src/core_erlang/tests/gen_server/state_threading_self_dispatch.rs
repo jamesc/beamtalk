@@ -147,6 +147,7 @@ fn adr0118_order_unsafe_self_send_in_binary_op_now_threads_with_no_warning() {
 #[test]
 fn bt3396_self_dispatch_nested_in_conditional_receiver_and_threads_state_and_compiles_through_erlc()
 {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Shape 1: `((self recordOnce: which) and: [true]) ifTrue:ifFalse:`
     // — the conditional's receiver is an `and:` send whose OWN receiver is
     // the self-send. Neither block mutates, and the receiver is not itself
@@ -178,6 +179,7 @@ fn bt3396_self_dispatch_nested_in_conditional_receiver_and_threads_state_and_com
 #[test]
 fn bt3396_self_dispatch_as_keyword_argument_in_method_body_threads_state_and_compiles_through_erlc()
 {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Shape 2: `#(10, 20, 30) at: (self bumpCount)` as a top-level
     // method-body statement (`BodyExprKind::Pure`, not inside any
     // conditional) — the self-send is an argument to an arbitrary non-self
@@ -200,6 +202,7 @@ fn bt3396_self_dispatch_as_keyword_argument_in_method_body_threads_state_and_com
 #[test]
 fn bt3396_self_dispatch_in_field_assignment_rhs_snapshots_prior_field_read_and_compiles_through_erlc()
  {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Shape 3 + evaluation order: `self.count := self.count + (self
     // bumpCount)` — the self-send is a sub-expression of a field
     // assignment's RHS (the `lower_field_assignment_bind`/`FieldAssignment`
@@ -263,7 +266,7 @@ fn bt3396_self_dispatch_after_order_unsafe_operand_is_sequenced_behind_a_temp() 
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let generated = generate_module_with_warnings(
         &module,
-        CodegenOptions::new("bt3396_order_unsafe_operand_sequenced"),
+        CodegenOptions::new("bt3396_order_unsafe_operand_sequenced").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     let code = &generated.code;
@@ -320,7 +323,7 @@ fn bt3415_binary_operand_self_send_after_raising_operand_is_sequenced_in_method_
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let generated = generate_module_with_warnings(
         &module,
-        CodegenOptions::new("bt3415_binary_operand_sequenced"),
+        CodegenOptions::new("bt3415_binary_operand_sequenced").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     let code = &generated.code;
@@ -377,7 +380,7 @@ fn bt3415_ffi_receiver_is_not_sequenced_but_its_self_send_argument_is() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3415_ffi_receiver_not_sequenced"),
+        CodegenOptions::new("bt3415_ffi_receiver_not_sequenced").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("an FFI send with a self-send argument must compile. Got: {e:?}"));
     assert_eq!(
@@ -444,7 +447,7 @@ fn bt3415_early_return_reply_state_threads_the_conditionals_own_mutation() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3415_early_return_post_prelude_state"),
+        CodegenOptions::new("bt3415_early_return_post_prelude_state").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert_reply_carries_the_last_dispatch_state(
@@ -465,7 +468,7 @@ fn bt3415_early_return_reply_state_follows_the_prelude_when_there_is_one() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3415_early_return_prelude_state"),
+        CodegenOptions::new("bt3415_early_return_prelude_state").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert_reply_carries_the_last_dispatch_state(&code, "the prelude's State");
@@ -491,7 +494,7 @@ fn bt3416_thread_ahead_no_longer_warns_once_the_interpolation_segment_threads() 
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let generated = generate_module_with_warnings(
         &module,
-        CodegenOptions::new("bt3416_thread_ahead_no_longer_warns"),
+        CodegenOptions::new("bt3416_thread_ahead_no_longer_warns").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert!(
@@ -536,7 +539,8 @@ fn bt3416_self_send_nested_in_a_cast_sends_receiver_still_threads() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3416_cast_send_receiver_self_send_threads"),
+        CodegenOptions::new("bt3416_cast_send_receiver_self_send_threads")
+            .with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert!(
@@ -566,7 +570,7 @@ fn bt3418_field_assign_rhs_in_loop_body_threads_nested_self_send() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3418_field_assign_rhs_in_loop_body"),
+        CodegenOptions::new("bt3418_field_assign_rhs_in_loop_body").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert!(
@@ -590,7 +594,7 @@ fn bt3418_local_assign_rhs_in_loop_body_threads_nested_self_send_with_no_warning
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let generated = generate_module_with_warnings(
         &module,
-        CodegenOptions::new("bt3418_local_assign_rhs_in_loop_body"),
+        CodegenOptions::new("bt3418_local_assign_rhs_in_loop_body").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     assert!(
@@ -711,7 +715,7 @@ fn bt3415_self_send_argument_of_self_send_sequences_args_before_dispatch() {
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(
         &module,
-        CodegenOptions::new("bt3415_self_send_arg_sequenced"),
+        CodegenOptions::new("bt3415_self_send_arg_sequenced").with_actor_cell_mode(false),
     )
     .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     let bump_at = code
@@ -738,6 +742,7 @@ fn bt3415_self_send_argument_of_self_send_sequences_args_before_dispatch() {
 
 #[test]
 fn bt3416_self_dispatch_in_later_interpolation_segment_now_threads_after_earlier_segment() {
+    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `generate_string_interpolation` dispatches
     // `displayString` on each segment's value right after evaluating it,
     // before the next segment runs — a message send that may raise — so

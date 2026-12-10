@@ -883,19 +883,32 @@ write the code made whatever the callee's shape (ADR 0156 owner decision 3), and
 discards every write of a call an error escapes. `dispatch/4` raises rather than
 answers for a compiled callee, so the error arm below is only a
 `does_not_understand`-style answer.
+
+Answers `{ok, Value}`, or `{error, Type, Reason, RawStacktrace}` for a caught
+exception. The raw trace is opaque here: only `primop 'build_stacktrace'` in the
+sending method can turn it into frames, and `reraise/4` reads a raw trace as
+empty, so the generated code builds it and re-raises at the send's own line,
+which keeps the sending method's frame (`Class>>selector (file.bt:N)`, BT-4850).
+An unwinding `^` is thrown, and any other error answer is raised here.
 """.
--spec self_dispatch_cell(#beamtalk_object{}, atom(), list()) -> term().
+-spec self_dispatch_cell(#beamtalk_object{}, atom(), list()) ->
+    {ok, term()} | {error, atom(), term(), term()}.
 self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
     case self_send_kind(Pid) of
         self ->
             State = beamtalk_actor_state:take(),
             ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
-            unwrap_dispatch_result(
-                {keep_cell, Selector}, ClassMod:safe_dispatch(Selector, Args, State)
-            );
+            case ClassMod:safe_dispatch(Selector, Args, State) of
+                {error, Nlr, _} = Unwound when ?IS_NLR(Nlr) ->
+                    unwrap_dispatch_result({keep_cell, Selector}, Unwound);
+                {error, {ErlType, ErrorValue, RawStacktrace}, _EntryState} ->
+                    {error, ErlType, ErrorValue, RawStacktrace};
+                Answered ->
+                    {ok, unwrap_dispatch_result({keep_cell, Selector}, Answered)}
+            end;
         _AwayOrForeign ->
             %% A closure run away from home: `self` is an ordinary message.
-            beamtalk_message_dispatch:send(Self, Selector, Args)
+            {ok, beamtalk_message_dispatch:send(Self, Selector, Args)}
     end.
 
 -ifdef(TEST).

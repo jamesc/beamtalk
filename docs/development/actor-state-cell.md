@@ -772,39 +772,43 @@ unchanged in cell mode.
 | Error escapes a callback | The wrapper returns the pre-call state; every write of the call, the cleanup's included, is discarded. | `testEscapingError*` |
 | `^` inside a protected block | The `^` commits: the method answers the cell, so body writes and the cleanup's writes made while unwinding persist. | `testNlr*` |
 
-**Known change.** Today `viaSelfSend` prints **0**: the callee held its write
-in its locals when it raised (§5 limit). Cell-only mode makes it 9. The BUnit
-runner has no known-red or expected-failure mechanism (`skip:` stops the test
-from running at all), so BT-5948 (Phase 1) made `testEnsureViaSelfSendCleanup`
-assert the value of the mode it was compiled in: 0 by default, 9 under the
-temporary flag `BEAMTALK_ACTOR_CELL_MODE=1` (read from the same variable the
-compiler ran with; `just test-cell-mode-oracle`). Phase 2 (BT-5949) makes 9 the
-only value and lists the change in the CHANGELOG. `lexical` and `viaDoBlock`
-already answer 7 and 9.
+**Known change (BT-5949).** Before cell mode, `viaSelfSend` printed **0**: the
+callee held its write in its locals when it raised (§5 limit). Cell mode
+(ADR 0156 Phase 2, now the default for actor instance methods) makes it 9, and
+the aliased, `perform:` and cascade spellings below with it. The pins
+(`testEnsureViaSelfSendCleanup` and its three siblings) asserted 0 by default
+and 9 under a temporary compile flag while both lowerings existed; they now
+assert 9 only, and the CHANGELOG lists the change. `lexical` and `viaDoBlock`
+already answered 7 and 9.
 
-**One rule for every spelling (BT-5975).** In cell mode a self-send at home
-keeps the callee's partial writes in the cell when it raises, whatever the send
-is spelled: a plain `self foo`, an aliased `other := self. other foo`, the inner
+**One rule for every spelling (BT-5975).** A self-send at home keeps the
+callee's partial writes in the cell when it raises, whatever the send is
+spelled: a plain `self foo`, an aliased `other := self. other foo`, the inner
 send of `self perform: #foo`, or a cascade to `self`. Codegen emits
-`beamtalk_cell_mode = [true]` on a module compiled under the flag, and
+`beamtalk_cell_mode = [true]` on every module it compiles, and
 `beamtalk_actor_send:self_dispatch/2` (the runtime path of every non-plain
-spelling) reads it to choose `keep_cell` over `rewind`. Threaded (default)
-modules carry no attribute and rewind as before. The pins are
+spelling) reads it to choose `keep_cell` over `rewind`. A module built by an
+older compiler carries no attribute and rewinds as before. The pins are
 `testEnsureViaSelfSendCleanup`, `testEnsureViaAliasedSelfSendCleanup`,
 `testEnsureViaPerformSelfSendCleanup` and `testEnsureViaCascadeSelfSendCleanup`
-(0 threaded, 9 in cell mode). A cascade to `self` no longer opts its method out
-of cell mode. Phase 1 limitation: the attribute is the receiver's leaf class
-module's, not the sending method's, so a hierarchy mixing cell-mode and
-threaded modules applies the leaf's rule to an inherited method's aliased or
-`perform:` self-send; the flag, and with it the mix, goes in Phase 2 (BT-5949).
+(all 9). The attribute is the receiver's leaf class module's, not the sending
+method's. Every module a current compiler writes carries it, so the
+cell-mode/threaded hierarchy mix this limited exists only across a stale
+build, which the build stamps (compiler version and dirty tag) rebuild.
 
-**Opted-out methods in a cell-mode module (BT-5977).** A method that keeps the
-threaded lowering inside a module compiled under the flag (listed by
-`BEAMTALK_CODEGEN_DIAGNOSTICS=1` as `cell mode: ... keeps the threaded
-lowering`) still gets `keep_cell` on its aliased and `perform:` self-sends: the
-rule follows the module's `beamtalk_cell_mode` attribute, not the method's
-lowering. Such a method can therefore answer 9 where a fully threaded module
-answers 0 for the `ensure:` cases above.
+**Methods that still keep the threaded lowering (BT-5977, BT-5949).** Cell
+mode is the default, but a method with one of four constructs keeps the
+threaded lowering, because the cell lowering does not yet answer it as the
+threaded one does (`BEAMTALK_CODEGEN_DIAGNOSTICS=1` lists each as
+`cell mode: ... keeps the threaded lowering`): a `^` in a loop body, self slot
+reflection (`fieldAt:`, `fieldAt:put:`, `hasField:`, `clearField:`), a list
+operation whose block writes an outer local (`flatMap:`, `takeWhile:`,
+`dropWhile:`, `partition:`, `sort:`, `sortBy:`), and a nil conditional whose
+arm assigns a local. Such a method still gets `keep_cell` on its aliased and
+`perform:` self-sends, because the rule follows the module's attribute, not the
+method's lowering, so it can answer 9 where its own threaded body answers 0 for
+a direct callee. Each construct has to move to the cell lowering before the
+bracket machinery (`SyncedCall` and its verifier rules) can be deleted.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
 `[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup

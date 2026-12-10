@@ -9,7 +9,7 @@
 //! JSON messages over WebSocket with cookie authentication.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::time::Duration;
 
 pub use beamtalk_repl_protocol::ReplResponse;
@@ -19,10 +19,10 @@ use beamtalk_repl_protocol::ws_client;
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
 use futures_util::SinkExt;
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite::{
-    Error as WsError, Message, error::ProtocolError as WsProtocolError,
-};
+use tokio_tungstenite::tungstenite::Message;
 use tracing::instrument;
+
+use crate::connection::{Connection, SendFailure, Submitted};
 
 /// The `ChangeLog` author of an MCP `save_method` (ADR 0082: MCP saves are
 /// `agent`, not the connection's own `repl`/human).
@@ -117,7 +117,18 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Async WebSocket client for the beamtalk REPL protocol.
 pub struct ReplClient {
-    inner: Arc<Mutex<ReplClientInner>>,
+    /// The live socket. Swapped by [`ReplClient::reconnect`]; a request holds
+    /// the `Arc` it started on, so a swap never moves a request between sockets.
+    conn: std::sync::Mutex<Arc<Connection>>,
+    /// Serialises the requests the server cannot overlap: every request on a
+    /// connection that did not opt in to `request_jobs`, and evals (one per
+    /// connection, `eval_busy` otherwise) on one that did.
+    gate: Arc<Mutex<()>>,
+    /// Held while the socket is replaced, so two callers whose requests failed
+    /// together replace it once.
+    reconnecting: Mutex<()>,
+    /// Source of ids for a request that has none.
+    next_id: AtomicU64,
     /// Current REPL port. Updated atomically when the workspace restarts on a
     /// new port.
     port: AtomicU16,
@@ -143,6 +154,24 @@ impl std::fmt::Debug for ReplClient {
     }
 }
 
+/// How long [`ReplClient::abandon`] waits for the `interrupted` reply of a
+/// request it has just told the server to stop.
+const ABANDON_GRACE: Duration = Duration::from_secs(2);
+
+/// The `op` of a request.
+fn op_of(request: &serde_json::Value) -> &str {
+    request
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+}
+
+/// Ops the server serialises per connection even when it runs the others as
+/// jobs: an eval holds the session's one eval slot (`eval_busy` otherwise).
+fn is_serial_op(op: &str) -> bool {
+    matches!(op, "eval" | "run-entry")
+}
+
 /// Upper bound on [`ReplClient::close_session`] (BT-5884).
 const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -152,13 +181,6 @@ impl Drop for ReplClient {
             abort.abort();
         }
     }
-}
-
-#[derive(Debug)]
-struct ReplClientInner {
-    ws: tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
 }
 
 impl ReplClient {
@@ -196,14 +218,18 @@ impl ReplClient {
             })?;
 
         let nonce = expected_nonce(workspace_id.as_deref(), port)?;
-        let session_id = perform_auth_handshake(&mut ws, cookie, resume, nonce.as_deref()).await?;
+        let (session_id, request_jobs) =
+            perform_auth_handshake(&mut ws, cookie, resume, nonce.as_deref(), true).await?;
         verify_server_versions(&mut ws).await?;
 
-        let inner = Arc::new(Mutex::new(ReplClientInner { ws }));
-        let keepalive_abort = spawn_keepalive(Arc::clone(&inner)).abort_handle();
+        let conn = Connection::start(ws, request_jobs);
+        let keepalive_abort = spawn_keepalive(Arc::clone(&conn)).abort_handle();
 
         Ok(Self {
-            inner,
+            conn: std::sync::Mutex::new(conn),
+            gate: Arc::new(Mutex::new(())),
+            reconnecting: Mutex::new(()),
+            next_id: AtomicU64::new(0),
             port: AtomicU16::new(port),
             cookie: std::sync::Mutex::new(cookie.to_string()),
             session: tokio::sync::Mutex::new(session_id),
@@ -231,10 +257,27 @@ impl ReplClient {
     /// teardown from hanging on the close handshake.
     #[cfg(test)]
     pub async fn close(&self) {
-        let mut inner = self.inner.lock().await;
-        // Send the close frame and wait for the server's response, but
-        // give up after 2 seconds — the BEAM node may never reply.
-        let _ = tokio::time::timeout(Duration::from_secs(2), inner.ws.close(None)).await;
+        // The connection task bounds the close handshake, so the BEAM node
+        // holding the socket open cannot stall this.
+        self.conn().close().await;
+    }
+
+    /// The socket requests currently go to.
+    fn conn(&self) -> Arc<Connection> {
+        match self.conn.lock() {
+            Ok(conn) => Arc::clone(&conn),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        }
+    }
+
+    /// Whether this client's connection runs requests as jobs (ADR 0157 W1):
+    /// the workspace echoed the `request_jobs` opt-in, so replies are matched
+    /// by `id` and `interrupt` travels on the socket that runs the request.
+    /// False against a workspace that predates the capability.
+    #[cfg(test)]
+    #[must_use]
+    pub fn request_jobs(&self) -> bool {
+        self.conn().request_jobs()
     }
 
     /// End this client's session on the workspace (`close`), then close the
@@ -249,25 +292,13 @@ impl ReplClient {
     /// from exiting.
     pub async fn close_session(&self) {
         let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, async {
-            let mut inner = self.inner.lock().await;
-            let Ok(text) = serde_json::to_string(&RequestBuilder::close()) else {
-                return;
-            };
-            if inner.ws.send(Message::Text(text.into())).await.is_err() {
-                return;
+            let conn = self.conn();
+            if let Ok(mut closing) = conn.submit(&RequestBuilder::close()).await {
+                // Wait for the reply so the node has run `close` before we
+                // hang up.
+                let _ = closing.wait().await;
             }
-            // Wait for the reply (skipping push frames) so the node has run
-            // `close` before we hang up.
-            while let Ok(reply) =
-                read_text_message_with_timeout(&mut inner.ws, CLOSE_SESSION_TIMEOUT).await
-            {
-                let is_reply = serde_json::from_str::<serde_json::Value>(&reply)
-                    .is_ok_and(|v| v.get("status").is_some());
-                if is_reply {
-                    break;
-                }
-            }
-            let _ = inner.ws.close(None).await;
+            conn.close().await;
         })
         .await;
     }
@@ -327,11 +358,12 @@ impl ReplClient {
             .map_err(|_| "Internal cookie state unavailable".to_string())?
             .clone();
         let nonce = expected_nonce(self.workspace_id.as_deref(), connect_port)?;
-        let session_id = perform_auth_handshake(
+        let (session_id, request_jobs) = perform_auth_handshake(
             &mut ws,
             &cookie,
             requested_session.as_deref(),
             nonce.as_deref(),
+            true,
         )
         .await?;
         // A restarted node may run a different toolchain — re-verify (BT-4327).
@@ -347,11 +379,17 @@ impl ReplClient {
             "MCP WebSocket reconnect successful"
         );
 
-        // Swap in the new websocket, port, and session
-        {
-            let mut inner = self.inner.lock().await;
-            inner.ws = ws;
-        }
+        // Swap in the new socket, port, and session. Requests still waiting on
+        // the old socket fail, and the old socket closes.
+        let conn = Connection::start(ws, request_jobs);
+        let old = {
+            let mut slot = self
+                .conn
+                .lock()
+                .map_err(|_| "Internal connection state unavailable".to_string())?;
+            std::mem::replace(&mut *slot, Arc::clone(&conn))
+        };
+        old.close().await;
         if connect_port != cached_port {
             self.port.store(connect_port, Ordering::Relaxed);
         }
@@ -367,10 +405,50 @@ impl ReplClient {
                 .lock()
                 .map_err(|_| "Internal keepalive state unavailable".to_string())?;
             abort.abort();
-            *abort = spawn_keepalive(Arc::clone(&self.inner)).abort_handle();
+            *abort = spawn_keepalive(conn).abort_handle();
         }
 
         Ok(resumed)
+    }
+
+    /// Replace `failed` after a request on it failed, unless another request
+    /// already did (several requests can be in flight on one socket, and they
+    /// fail together). Returns what [`Self::reconnect`] does; `true` when the
+    /// socket had already been replaced.
+    async fn reconnect_after(&self, failed: &Arc<Connection>) -> Result<bool, String> {
+        let _replacing = self.reconnecting.lock().await;
+        if !Arc::ptr_eq(&self.conn(), failed) {
+            return Ok(true);
+        }
+        self.reconnect().await
+    }
+
+    /// Begin a request: take the gate when this request must not overlap
+    /// others, and return the socket to use.
+    async fn begin(&self, op: &str) -> (Option<tokio::sync::OwnedMutexGuard<()>>, Arc<Connection>) {
+        let conn = self.conn();
+        if conn.request_jobs() && !is_serial_op(op) {
+            return (None, conn);
+        }
+        let guard = Arc::clone(&self.gate).lock_owned().await;
+        // A reconnect may have replaced the socket while this call queued.
+        (Some(guard), self.conn())
+    }
+
+    /// `request` as the text to send and the `id` that matches its reply,
+    /// giving it an `id` if the builder did not.
+    fn prepare(&self, request: &serde_json::Value) -> Result<(serde_json::Value, String), String> {
+        let mut request = request.clone();
+        if request.get("id").is_none_or(serde_json::Value::is_null) {
+            let n = self.next_id.fetch_add(1, Ordering::Relaxed);
+            request["id"] = serde_json::Value::String(format!("mcp-{n}"));
+        }
+        let text =
+            serde_json::to_string(&request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&text)?;
+        Ok((request, text))
     }
 
     /// Re-read the workspace port file and connect to the new port.
@@ -497,42 +575,19 @@ impl ReplClient {
     /// final response.
     #[instrument(skip(self, request))]
     pub async fn send(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
-        let request_str =
-            serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
-        // BT-5780: over the workspace's frame limit the server drops the
-        // connection without a reply; refuse here, before anything is sent.
-        frame_limit::check_request_size(&request_str)?;
+        let (request, _) = self.prepare(request)?;
+        let op = op_of(&request).to_string();
 
         // Attempt once, and on failure try to reconnect and retry exactly once.
         for attempt in 0..2 {
-            // Lock the websocket for this attempt.
-            let mut inner = self.inner.lock().await;
+            let (gate, conn) = self.begin(&op).await;
 
             let io_future = async {
-                inner
-                    .ws
-                    .send(Message::Text(request_str.clone().into()))
+                let mut submitted = conn
+                    .submit(&request)
                     .await
-                    .map_err(|e| format!("Failed to send: {e}"))?;
-
-                // Loop to skip intermediate streaming messages (e.g. `out` chunks).
-                // The final response always contains a `status` field.
-                loop {
-                    let response_text = read_text_message(&mut inner.ws).await?;
-
-                    let parsed: serde_json::Value =
-                        serde_json::from_str(&response_text).map_err(|e| {
-                            format!("Failed to parse response: {e}\nRaw: {response_text}")
-                        })?;
-
-                    // Intermediate streaming messages lack a `status` field
-                    if parsed.get("status").is_some() {
-                        return serde_json::from_value(parsed).map_err(|e| {
-                            format!("Failed to deserialize response: {e}\nRaw: {response_text}")
-                        });
-                    }
-                    // Skip intermediate `out` messages and continue reading
-                }
+                    .map_err(|f| f.message().to_string())?;
+                submitted.wait().await
             };
 
             match tokio::time::timeout(REPL_IO_TIMEOUT, io_future).await {
@@ -547,9 +602,9 @@ impl ReplClient {
                         return Err(e);
                     }
                     if attempt == 0 {
-                        drop(inner); // release lock before reconnecting
+                        drop(gate); // release before reconnecting
                         tracing::warn!("Send failed, attempting reconnect: {e}");
-                        if let Err(re) = self.reconnect().await {
+                        if let Err(re) = self.reconnect_after(&conn).await {
                             return Err(format!(
                                 "REPL connection lost. Attempted reconnect but failed: {re}. \
                                  Try restarting the MCP server."
@@ -567,9 +622,9 @@ impl ReplClient {
                         REPL_IO_TIMEOUT.as_secs()
                     );
                     if attempt == 0 {
-                        drop(inner);
+                        drop(gate);
                         tracing::warn!("{timeout_err} — attempting reconnect");
-                        if let Err(re) = self.reconnect().await {
+                        if let Err(re) = self.reconnect_after(&conn).await {
                             return Err(format!(
                                 "{timeout_err}. Attempted reconnect but failed: {re}. \
                                  Try restarting the MCP server."
@@ -770,6 +825,67 @@ impl ReplClient {
 
     /// Send an interrupt operation to cancel a running evaluation.
     ///
+    /// Against a workspace that accepted the `request_jobs` opt-in (ADR 0157
+    /// W1/W9) the interrupt is sent on this client's own socket: the server
+    /// answers it at once, even while an eval or a test run holds the
+    /// connection. It names every request still in flight (`target`), so a test
+    /// run is cancelled as well as an eval; with none in flight it is the plain
+    /// `interrupt`, which answers that nothing is running.
+    ///
+    /// Against one that did not (an older workspace), the connection is held
+    /// by the in-flight request and the interrupt travels on its own
+    /// short-lived connection, as before (BT-5029): see
+    /// [`Self::interrupt_second_connection`].
+    pub async fn interrupt(&self) -> Result<ReplResponse, String> {
+        let conn = self.conn();
+        if !conn.request_jobs() {
+            return self.interrupt_second_connection().await;
+        }
+        let mut targets: Vec<String> = conn
+            .in_flight()
+            .into_iter()
+            .filter(|(_, op)| !matches!(op.as_str(), "interrupt" | "cancel-tests" | "close"))
+            .map(|(id, _)| id)
+            .collect();
+        targets.sort();
+        let requests: Vec<serde_json::Value> = if targets.is_empty() {
+            vec![RequestBuilder::interrupt()]
+        } else {
+            targets
+                .iter()
+                .map(|t| RequestBuilder::interrupt_target(t))
+                .collect()
+        };
+        let replies = futures_util::future::join_all(requests.iter().map(|r| async {
+            let mut sent = tokio::time::timeout(REPL_IO_TIMEOUT, conn.submit(r))
+                .await
+                .map_err(|_| "Timed out sending interrupt".to_string())?
+                .map_err(|f| format!("Failed to send interrupt: {}", f.message()))?;
+            tokio::time::timeout(REPL_IO_TIMEOUT, sent.wait())
+                .await
+                .map_err(|_| {
+                    format!(
+                        "REPL I/O timed out after {}s — the REPL may be unresponsive",
+                        REPL_IO_TIMEOUT.as_secs()
+                    )
+                })?
+        }))
+        .await;
+        // One accepted interrupt is a success: a target that finished while
+        // the interrupt was in flight answers an error that does not matter.
+        let mut first_failure = None;
+        for reply in replies {
+            match reply {
+                Ok(resp) if !resp.is_error() => return Ok(resp),
+                other => first_failure = first_failure.or(Some(other)),
+            }
+        }
+        first_failure.unwrap_or_else(|| Err("no interrupt was sent".to_string()))
+    }
+
+    /// The out-of-band interrupt for a connection that did not opt in to
+    /// `request_jobs`.
+    ///
     /// The main connection is held by the in-flight eval for its whole
     /// request, so the interrupt travels on its own short-lived authenticated
     /// connection, as the CLI REPL does. The request carries this client's
@@ -777,10 +893,10 @@ impl ReplClient {
     /// session. A resume would count it as one more shell on a session others have
     /// joined (BT-5768): it would make an untargeted interrupt look ambiguous and
     /// announce its departure to the real shells. The probe gets a session of its
-    /// own and closes it. It never touches the main socket's lock and is not
+    /// own and closes it. It never touches the main socket and is not
     /// retried — a retry could cancel a different evaluation that started in the
     /// meantime.
-    pub async fn interrupt(&self) -> Result<ReplResponse, String> {
+    async fn interrupt_second_connection(&self) -> Result<ReplResponse, String> {
         let port = self.port.load(Ordering::Relaxed);
         let cookie = self
             .cookie
@@ -798,7 +914,7 @@ impl ReplClient {
             .await
             .map_err(|e| format!("Failed to open interrupt connection to {url}: {e:?}"))?;
         let nonce = expected_nonce(self.workspace_id.as_deref(), port)?;
-        perform_auth_handshake(&mut ws, &cookie, None, nonce.as_deref()).await?;
+        perform_auth_handshake(&mut ws, &cookie, None, nonce.as_deref(), false).await?;
         verify_server_versions(&mut ws).await?;
 
         let result = async {
@@ -991,109 +1107,89 @@ impl ReplClient {
         request: &serde_json::Value,
         timeout: Duration,
     ) -> Result<ReplResponse, String> {
-        let request_str =
-            serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
-        // BT-5780: over the workspace's frame limit the server drops the
-        // connection without a reply; refuse here, before anything is sent.
-        frame_limit::check_request_size(&request_str)?;
+        let (request, _) = self.prepare(request)?;
+        let op = op_of(&request).to_string();
 
         for attempt in 0..2 {
-            let mut inner = self.inner.lock().await;
+            let (gate, conn) = self.begin(&op).await;
 
             // Send phase: apply REPL_IO_TIMEOUT so a half-open TCP connection
             // (send buffer full, OS hasn't yet detected the dead link) cannot block forever.
             // The send timeout is always the default — sending a small JSON message is fast.
-            let send_result = tokio::time::timeout(
-                REPL_IO_TIMEOUT,
-                inner.ws.send(Message::Text(request_str.clone().into())),
-            )
-            .await;
-
-            match send_result {
-                Ok(Ok(())) => {} // send succeeded — fall through to receive phase
-                Ok(Err(
-                    e @ (WsError::ConnectionClosed
-                    | WsError::AlreadyClosed
-                    | WsError::Protocol(WsProtocolError::SendAfterClosing)),
-                )) if attempt == 0 => {
-                    // Connection was definitively closed before the send started —
-                    // the server never saw the request, so reconnecting is safe.
-                    // Covers: ConnectionClosed (close handshake complete),
-                    //         AlreadyClosed (post-ConnectionClosed write),
-                    //         SendAfterClosing (write after local close frame).
-                    drop(inner); // release lock before reconnecting
-                    tracing::warn!("send_once: connection closed ({e}), attempting reconnect");
-                    if let Err(re) = self.reconnect().await {
+            let mut submitted =
+                match tokio::time::timeout(REPL_IO_TIMEOUT, conn.submit(&request)).await {
+                    Ok(Ok(submitted)) => submitted,
+                    Ok(Err(SendFailure::Closed(e))) if attempt == 0 => {
+                        // Connection was definitively closed before the send started —
+                        // the server never saw the request, so reconnecting is safe.
+                        drop(gate); // release before reconnecting
+                        tracing::warn!("send_once: connection closed ({e}), attempting reconnect");
+                        if let Err(re) = self.reconnect_after(&conn).await {
+                            return Err(format!(
+                                "REPL connection lost. Attempted reconnect but failed: {re}. \
+                                 The server may have restarted; try restarting the MCP server."
+                            ));
+                        }
+                        continue; // retry with fresh connection
+                    }
+                    Ok(Err(failure)) => {
+                        // Other send error (I/O error, protocol error, or second-attempt
+                        // closed-connection): cannot guarantee the server received nothing,
+                        // so do not retry. Close the socket so the next call is forced
+                        // onto a fresh connection.
+                        tracing::warn!(
+                            "send_once: send failed ({}); closing socket",
+                            failure.message()
+                        );
+                        conn.close().await;
+                        return Err(match failure {
+                            SendFailure::Closed(e) | SendFailure::Other(e) => e,
+                        });
+                    }
+                    Err(_) => {
+                        // Send timed out: request may have been partially transmitted.
+                        tracing::warn!("send_once: send timed out; closing socket");
+                        conn.close().await;
                         return Err(format!(
-                            "REPL connection lost. Attempted reconnect but failed: {re}. \
-                             The server may have restarted; try restarting the MCP server."
+                            "REPL I/O timed out after {}s — the REPL may be unresponsive",
+                            REPL_IO_TIMEOUT.as_secs()
                         ));
                     }
-                    continue; // retry with fresh connection
-                }
-                Ok(Err(e)) => {
-                    // Other send error (I/O error, protocol error, or second-attempt
-                    // closed-connection): cannot guarantee the server received nothing,
-                    // so do not retry. Quarantine the socket through the existing guard
-                    // so the next call is forced onto a fresh connection.
-                    tracing::warn!("send_once: send failed ({e}); closing socket");
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(1), inner.ws.close(None)).await;
-                    return Err(format!("Failed to send: {e}"));
-                }
-                Err(_) => {
-                    // Send timed out: request may have been partially transmitted.
-                    // Quarantine the socket through the existing guard.
-                    tracing::warn!("send_once: send timed out; closing socket");
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(1), inner.ws.close(None)).await;
-                    return Err(format!(
-                        "REPL I/O timed out after {}s — the REPL may be unresponsive",
-                        REPL_IO_TIMEOUT.as_secs()
-                    ));
-                }
-            }
+                };
 
             // Receive phase: the request is now in-flight.
             // Do NOT reconnect — the server may have already processed the request.
-            //
-            // Use select! to apply the timeout while keeping `inner` available through
-            // the existing guard. This avoids a re-lock on the error path and ensures
-            // the quarantine close always goes through the same guard that owns the socket.
-            let receive_result = tokio::select! {
-                result = async {
-                    loop {
-                        let response_text = read_text_message(&mut inner.ws).await?;
-                        let parsed: serde_json::Value =
-                            serde_json::from_str(&response_text).map_err(|e| {
-                                format!("Failed to parse response: {e}\nRaw: {response_text}")
-                            })?;
-                        if parsed.get("status").is_some() {
-                            return serde_json::from_value(parsed).map_err(|e| {
-                                format!(
-                                    "Failed to deserialize response: {e}\nRaw: {response_text}"
-                                )
-                            });
-                        }
-                    }
-                } => result,
-                () = tokio::time::sleep(timeout) => Err(format!(
+            let result = if let Ok(result) = tokio::time::timeout(timeout, submitted.wait()).await {
+                result
+            } else {
+                Self::abandon(&mut submitted, gate).await;
+                Err(format!(
                     "REPL I/O timed out after {}s — the REPL may be unresponsive",
                     timeout.as_secs()
-                )),
+                ))
             };
-
-            if receive_result.is_err() {
-                // Quarantine the socket through the existing guard — no re-lock needed.
-                // A late server response for this failed request cannot reach the next call.
+            if result.is_err() && !conn.request_jobs() {
+                // Quarantine the socket: a late server response for this failed
+                // request must not reach the next call.
                 tracing::warn!("send_once receive phase failed; closing socket");
-                let _ = tokio::time::timeout(Duration::from_secs(1), inner.ws.close(None)).await;
+                conn.close().await;
             }
-
-            return receive_result;
+            return result;
         }
 
         unreachable!("send_once loop always returns on attempt 1")
+    }
+
+    /// Give up on a request that outlived its timeout without dropping the
+    /// connection it runs on. The server is told to stop it
+    /// (`interrupt {target}`), and the request's `interrupted` reply is waited
+    /// for briefly, with `gate` still held, so the next eval does not find the
+    /// session busy. A connection that did not opt in has no such message; the
+    /// caller closes it instead.
+    async fn abandon(submitted: &mut Submitted, gate: Option<tokio::sync::OwnedMutexGuard<()>>) {
+        submitted.cancel();
+        let _ = tokio::time::timeout(ABANDON_GRACE, submitted.wait()).await;
+        drop(gate);
     }
 
     /// Send a list-classes operation.
@@ -1123,11 +1219,9 @@ impl ReplClient {
 
 /// Spawn a background task that sends WebSocket Ping frames at [`KEEPALIVE_INTERVAL`].
 ///
-/// The task uses `try_lock` so it never blocks an in-progress `send`/`send_once`.
-/// If the lock is held, the connection is actively being used and doesn't need a
-/// keepalive ping. The task exits silently when the ping fails (socket closed),
-/// allowing the next RPC call to trigger a reconnect.
-fn spawn_keepalive(inner: Arc<Mutex<ReplClientInner>>) -> tokio::task::JoinHandle<()> {
+/// The task exits silently when the ping fails (socket closed), allowing the
+/// next RPC call to trigger a reconnect.
+fn spawn_keepalive(conn: Arc<Connection>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(KEEPALIVE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1135,34 +1229,12 @@ fn spawn_keepalive(inner: Arc<Mutex<ReplClientInner>>) -> tokio::task::JoinHandl
         interval.tick().await;
         loop {
             interval.tick().await;
-            match inner.try_lock() {
-                Ok(mut guard) => {
-                    match tokio::time::timeout(
-                        Duration::from_secs(5),
-                        guard.ws.send(Message::Ping(vec![].into())),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => tracing::trace!("Keepalive ping sent"),
-                        Ok(Err(e)) => {
-                            tracing::debug!("Keepalive ping failed: {e}");
-                            let _ =
-                                tokio::time::timeout(Duration::from_secs(1), guard.ws.close(None))
-                                    .await;
-                            break;
-                        }
-                        Err(_) => {
-                            tracing::debug!("Keepalive ping timed out; closing socket");
-                            let _ =
-                                tokio::time::timeout(Duration::from_secs(1), guard.ws.close(None))
-                                    .await;
-                            break;
-                        }
-                    }
-                }
-                Err(_) => {
-                    // Lock held — connection is actively being used, skip this ping
-                    tracing::trace!("Keepalive skipped: connection in use");
+            match conn.ping().await {
+                Ok(()) => tracing::trace!("Keepalive ping sent"),
+                Err(e) => {
+                    // The connection closes itself when a ping fails.
+                    tracing::debug!("Keepalive ping failed: {e}");
+                    break;
                 }
             }
         }
@@ -1182,7 +1254,8 @@ async fn perform_auth_handshake<S>(
     cookie: &str,
     resume: Option<&str>,
     nonce: Option<&str>,
-) -> Result<Option<String>, String>
+    request_jobs: bool,
+) -> Result<(Option<String>, bool), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -1206,22 +1279,18 @@ where
                 }
             })
     };
-    match nonce {
-        Some(nonce) => {
-            let challenge = fresh_challenge();
-            handshake::perform_verified_auth_sequence(
-                ws,
-                cookie,
-                "mcp",
-                resume,
-                (nonce, &challenge),
-                send,
-                recv,
-            )
-            .await
-        }
-        None => handshake::perform_auth_sequence(ws, cookie, "mcp", resume, send, recv).await,
+    let mut handshake = handshake::AuthHandshake::new(cookie, "mcp", resume);
+    // ADR 0157 W1: ask to have requests run as jobs and replies matched by
+    // `id`. A workspace that predates it ignores the field and does not echo
+    // it, and the connection then serves one request at a time.
+    if request_jobs {
+        handshake = handshake.with_request_jobs();
     }
+    if let Some(nonce) = nonce {
+        handshake = handshake.with_identity_check(nonce, &fresh_challenge());
+    }
+    let session = handshake::drive_handshake(ws, &mut handshake, send, recv).await?;
+    Ok((session, handshake.request_jobs_granted()))
 }
 
 pub use handshake::{expected_nonce, fresh_challenge};
@@ -2103,6 +2172,418 @@ mod tests {
         );
     }
 
+    // --- BT-5935: id-correlated replies and same-socket interrupt (ADR 0157 W1/W9) ---
+
+    /// A loopback node that grants the `request_jobs` opt-in and runs each
+    /// request on its own task, so replies leave in whatever order the script
+    /// below dictates (the way an opted-in workspace answers).
+    ///
+    /// `eval` and `test-all` block until an `interrupt {target}` names them,
+    /// then answer `interrupted`. `list-classes` is held until `actors` has been
+    /// answered, so its reply is the later one. `interrupt` is answered at once.
+    struct JobsNode {
+        port: u16,
+        /// Every frame received after the handshake, in arrival order.
+        seen: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        /// The `auth` frames received, one per connection.
+        auths: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        /// Largest number of `eval`s the node ever had open at once.
+        max_evals_open: Arc<std::sync::atomic::AtomicUsize>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for JobsNode {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl JobsNode {
+        fn ops(&self) -> Vec<String> {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|f| f.get("op").and_then(|o| o.as_str()).map(String::from))
+                .collect()
+        }
+
+        /// The `target` of every `interrupt` received.
+        fn interrupt_targets(&self) -> Vec<Option<String>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|f| f.get("op").and_then(|o| o.as_str()) == Some("interrupt"))
+                .map(|f| f.get("target").and_then(|t| t.as_str()).map(String::from))
+                .collect()
+        }
+
+        /// The id of the first request with `op`.
+        fn id_of(&self, op: &str) -> Option<String> {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|f| f.get("op").and_then(|o| o.as_str()) == Some(op))
+                .and_then(|f| f.get("id").and_then(|i| i.as_str()).map(String::from))
+        }
+
+        async fn wait_for_op(&self, op: &str) {
+            for _ in 0..500 {
+                if self.ops().iter().any(|o| o == op) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await; // sleep: poll the node's inbox
+            }
+            panic!("node never received `{op}`; saw {:?}", self.ops());
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scripted node, easier to read whole"
+    )]
+    async fn spawn_jobs_node(grant: bool) -> JobsNode {
+        use futures_util::{SinkExt, StreamExt};
+        use serde_json::{Value, json};
+        use std::collections::HashMap;
+        use std::sync::atomic::AtomicUsize;
+        use tokio::sync::{Notify, mpsc};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let auths = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let evals_open = Arc::new(AtomicUsize::new(0));
+        let max_evals_open = Arc::new(AtomicUsize::new(0));
+        let (seen_t, auths_t, open_t, max_t) = (
+            Arc::clone(&seen),
+            Arc::clone(&auths),
+            Arc::clone(&evals_open),
+            Arc::clone(&max_evals_open),
+        );
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (seen, auths, open, max) = (
+                    Arc::clone(&seen_t),
+                    Arc::clone(&auths_t),
+                    Arc::clone(&open_t),
+                    Arc::clone(&max_t),
+                );
+                tokio::spawn(async move {
+                    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    let (mut sink, mut stream) = ws.split();
+                    let frame = |v: Value| Message::Text(v.to_string().into());
+                    let _ = sink.send(frame(json!({"op": "auth-required"}))).await;
+                    let Some(Ok(Message::Text(auth))) = stream.next().await else {
+                        return;
+                    };
+                    let auth: Value = serde_json::from_str(&auth).unwrap_or(json!({}));
+                    let opted_in = auth.get("request_jobs") == Some(&json!(true));
+                    auths.lock().unwrap().push(auth);
+                    let mut ok = json!({"type": "auth_ok"});
+                    if grant && opted_in {
+                        ok["request_jobs"] = json!(true);
+                    }
+                    let _ = sink.send(frame(ok)).await;
+                    let _ = sink
+                        .send(frame(json!({"op": "session-started", "session": "sess-1"})))
+                        .await;
+
+                    // One writer, so job tasks can answer in any order.
+                    let (out, mut out_rx) = mpsc::unbounded_channel::<Value>();
+                    tokio::spawn(async move {
+                        while let Some(v) = out_rx.recv().await {
+                            if sink.send(frame(v)).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    let waiting: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>> =
+                        Arc::default();
+                    let actors_answered = Arc::new(Notify::new());
+
+                    while let Some(Ok(Message::Text(body))) = stream.next().await {
+                        let req: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                        seen.lock().unwrap().push(req.clone());
+                        let id = req.get("id").cloned().unwrap_or(Value::Null);
+                        let key = id.as_str().unwrap_or_default().to_string();
+                        let out = out.clone();
+                        match req.get("op").and_then(Value::as_str) {
+                            Some("describe") => {
+                                let reply = beamtalk_repl_protocol::test_support::describe_reply(
+                                    &req,
+                                    &beamtalk_repl_protocol::test_support::matching_versions(),
+                                );
+                                if let Message::Text(t) = reply {
+                                    let _ = out.send(serde_json::from_str(&t).unwrap());
+                                }
+                            }
+                            Some(op @ ("eval" | "test-all")) => {
+                                let released = Arc::new(Notify::new());
+                                waiting.lock().unwrap().insert(key, Arc::clone(&released));
+                                let is_eval = op == "eval";
+                                if is_eval {
+                                    let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                                    max.fetch_max(now, Ordering::SeqCst);
+                                }
+                                let open = Arc::clone(&open);
+                                tokio::spawn(async move {
+                                    released.notified().await;
+                                    if is_eval {
+                                        open.fetch_sub(1, Ordering::SeqCst);
+                                    }
+                                    let _ = out.send(json!({
+                                        "id": id, "status": ["done", "error"],
+                                        "error": "interrupted"
+                                    }));
+                                });
+                            }
+                            Some("list-classes") => {
+                                let answered = Arc::clone(&actors_answered);
+                                tokio::spawn(async move {
+                                    answered.notified().await;
+                                    let _ = out.send(json!({
+                                        "id": id, "status": ["done"], "value": "classes"
+                                    }));
+                                });
+                            }
+                            Some("actors") => {
+                                // A chunk and a push between the replies: neither is one.
+                                let _ = out.send(json!({"id": "other", "out": "chunk"}));
+                                let _ = out.send(json!({"push": "actors"}));
+                                let _ = out.send(json!({
+                                    "id": id, "status": ["done"], "value": "actors"
+                                }));
+                                actors_answered.notify_one();
+                            }
+                            Some("interrupt") => {
+                                if let Some(target) = req.get("target").and_then(Value::as_str)
+                                    && let Some(job) = waiting.lock().unwrap().get(target)
+                                {
+                                    job.notify_one();
+                                }
+                                let _ = out.send(json!({"id": id, "status": ["done"]}));
+                            }
+                            _ => {
+                                let _ = out.send(json!({"id": id, "status": ["done"]}));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        JobsNode {
+            port,
+            seen,
+            auths,
+            max_evals_open,
+            task,
+        }
+    }
+
+    async fn connect_jobs(node: &JobsNode) -> Arc<ReplClient> {
+        Arc::new(
+            ReplClient::connect(node.port, "cookie", None)
+                .await
+                .expect("connect"),
+        )
+    }
+
+    #[tokio::test]
+    async fn opts_in_to_request_jobs_and_reads_the_echo() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+        assert!(client.request_jobs(), "the node echoed the opt-in");
+        assert_eq!(node.auths.lock().unwrap()[0]["request_jobs"], true);
+
+        // A node that predates the field sends no echo: one request at a time.
+        let old = spawn_jobs_node(false).await;
+        let client = connect_jobs(&old).await;
+        assert!(!client.request_jobs());
+    }
+
+    /// The first reply to leave is the second request's: each caller still gets
+    /// its own, and the `out` chunk and push between them are not replies.
+    #[tokio::test]
+    async fn interleaved_replies_reach_the_request_they_answer() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+
+        let slow = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.list_classes(None).await })
+        };
+        node.wait_for_op("list-classes").await;
+        let fast = client.actors().await.expect("actors reply");
+        assert_eq!(fast.value_string(), "actors");
+
+        let slow = slow.await.expect("join").expect("list-classes reply");
+        assert_eq!(
+            slow.value_string(),
+            "classes",
+            "got the other request's reply"
+        );
+        assert_eq!(node.auths.lock().unwrap().len(), 1, "one socket throughout");
+    }
+
+    /// W9: the interrupt travels on the socket the eval is blocking, and names it.
+    #[tokio::test]
+    async fn interrupt_cancels_an_in_flight_eval_on_the_same_socket() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+
+        let eval = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.eval("[true] whileTrue").await })
+        };
+        node.wait_for_op("eval").await;
+
+        let interrupt = tokio::time::timeout(Duration::from_secs(10), client.interrupt())
+            .await
+            .expect("interrupt must not wait for the eval")
+            .expect("interrupt");
+        assert!(!interrupt.is_error());
+        let eval = tokio::time::timeout(Duration::from_secs(10), eval)
+            .await
+            .expect("eval ends once interrupted")
+            .expect("join")
+            .expect("eval reply");
+        assert_eq!(eval.error_message(), Some("interrupted"));
+
+        assert_eq!(node.auths.lock().unwrap().len(), 1, "no second connection");
+        assert_eq!(node.interrupt_targets(), vec![node.id_of("eval")]);
+    }
+
+    /// A test run is a job: `interrupt` cancels it by id as well as an eval.
+    #[tokio::test]
+    async fn interrupt_cancels_a_test_run_on_the_same_socket() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+
+        let tests = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.test_all().await })
+        };
+        node.wait_for_op("test-all").await;
+        client.interrupt().await.expect("interrupt");
+        let tests = tokio::time::timeout(Duration::from_secs(10), tests)
+            .await
+            .expect("the run ends once interrupted")
+            .expect("join")
+            .expect("test reply");
+        assert!(tests.is_error());
+        assert_eq!(node.auths.lock().unwrap().len(), 1);
+        assert_eq!(node.interrupt_targets(), vec![node.id_of("test-all")]);
+    }
+
+    #[tokio::test]
+    async fn interrupt_with_nothing_running_sends_the_plain_interrupt() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+        client.interrupt().await.expect("interrupt");
+        assert_eq!(node.interrupt_targets(), vec![None]);
+    }
+
+    /// A tool call cancelled by the MCP client drops its future: the work it
+    /// started must stop on the workspace too, not run on unseen.
+    #[tokio::test]
+    async fn dropping_a_request_interrupts_it_on_the_server() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+
+        let tests = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.test_all().await })
+        };
+        node.wait_for_op("test-all").await;
+        tests.abort();
+        let _ = tests.await;
+        node.wait_for_op("interrupt").await;
+        assert_eq!(node.interrupt_targets(), vec![node.id_of("test-all")]);
+
+        // The socket is still good for the next request.
+        let next = client.actors().await.expect("actors reply");
+        assert_eq!(next.value_string(), "actors");
+        assert_eq!(node.auths.lock().unwrap().len(), 1);
+    }
+
+    /// An eval that outlives its timeout is interrupted and the connection kept,
+    /// instead of being closed and re-dialled.
+    #[tokio::test]
+    async fn a_timed_out_eval_is_interrupted_and_the_socket_kept() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+        let err = client
+            .evaluate_with_timeout("1", false, Some(Duration::from_millis(100)))
+            .await
+            .expect_err("a silent eval must time out");
+        assert!(err.contains("timed out"), "got: {err}");
+        assert_eq!(node.interrupt_targets(), vec![node.id_of("eval")]);
+
+        // The interrupted eval's slot is free again, on the same connection.
+        let next = client.actors().await.expect("actors reply");
+        assert_eq!(next.value_string(), "actors");
+        assert_eq!(node.auths.lock().unwrap().len(), 1, "no reconnect");
+    }
+
+    /// The node runs other ops as jobs but an eval holds the session's one eval
+    /// slot, so the client must not put two on the wire at once.
+    #[tokio::test]
+    async fn evals_are_sent_one_at_a_time_on_a_jobs_connection() {
+        let node = spawn_jobs_node(true).await;
+        let client = connect_jobs(&node).await;
+        let first = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.eval("1").await })
+        };
+        node.wait_for_op("eval").await;
+        let second = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.eval("2").await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await; // sleep: give a wrong second send time to arrive
+        assert_eq!(node.ops().iter().filter(|o| *o == "eval").count(), 1);
+
+        // Interrupting releases the first, which lets the second go out.
+        client.interrupt().await.expect("interrupt");
+        first.await.expect("join").expect("first reply");
+        node.wait_for_op("eval").await;
+        while node.ops().iter().filter(|o| *o == "eval").count() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await; // sleep: poll the node's inbox
+        }
+        client.interrupt().await.expect("interrupt");
+        second.await.expect("join").expect("second reply");
+        assert_eq!(node.max_evals_open.load(Ordering::SeqCst), 1);
+    }
+
+    /// Against a workspace that did not grant the opt-in the client keeps the
+    /// one-request-at-a-time rule and the out-of-band interrupt (the fallback).
+    #[tokio::test]
+    async fn without_the_grant_interrupt_uses_a_second_connection() {
+        let node = spawn_jobs_node(false).await;
+        let client = connect_jobs(&node).await;
+        assert!(!client.request_jobs());
+
+        let eval = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.eval("[true] whileTrue").await })
+        };
+        node.wait_for_op("eval").await;
+        client.interrupt().await.expect("interrupt");
+        // The probe's interrupt names the session, not the request.
+        assert_eq!(node.interrupt_targets(), vec![None]);
+        assert_eq!(node.auths.lock().unwrap().len(), 2, "a second connection");
+        // The fake only releases evals named by `target`, so release it the
+        // way the connection's owner would: by closing the client.
+        eval.abort();
+    }
+
     /// BT-5029: the eval timeout is selectable per call.
     #[tokio::test]
     async fn evaluate_with_timeout_honours_per_call_timeout() {
@@ -2210,11 +2691,7 @@ mod tests {
             let _ = client.eval("reconnectTest := 4242").await?;
 
             // Close the underlying websocket to simulate a network drop
-            {
-                let mut inner = client.inner.lock().await;
-                // Attempt a graceful close; ignore errors
-                let _ = inner.ws.close(None).await;
-            }
+            client.conn().close().await;
 
             // Now perform an operation which should trigger reconnect and resume
             let resp = client.eval("Session current bindings keys").await?;
@@ -2257,10 +2734,7 @@ mod tests {
 
             // Force-close the underlying WebSocket to simulate a stale connection
             // (e.g. idle timeout, cowboy restart, or session process crash).
-            {
-                let mut inner = client.inner.lock().await;
-                let _ = inner.ws.close(None).await;
-            }
+            client.conn().close().await;
 
             // evaluate_with_options goes through send_once.  It must reconnect
             // transparently and return the correct result.

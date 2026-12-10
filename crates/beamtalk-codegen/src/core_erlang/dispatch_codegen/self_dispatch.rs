@@ -23,6 +23,103 @@ use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
+    /// ADR 0156: a `self` send from a cell-mode method, as
+    ///
+    /// ```text
+    /// case call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'sel', [Args]) of
+    ///   <{'ok', V}> when 'true' -> V
+    ///   <{'error', Type, Reason, Raw}> when 'true' ->
+    ///     let Built = primop 'build_stacktrace'(Raw) in
+    ///     let Class = call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'()) in
+    ///     call 'beamtalk_exception_handler':'reraise'(Type, Reason, Built, ~{'selector' => 'sel', 'class' => Class}~)
+    ///   <Other> when 'true' -> call 'erlang':'error'({'case_clause', Other})
+    /// end
+    /// ```
+    ///
+    /// The raw trace of a caught exception is opaque to the runtime, which reads
+    /// it as empty; building it here, and re-raising at the send's own annotated
+    /// line, keeps the frame of the sending method (`Class>>selector
+    /// (file.bt:N)`) in the trace, as the threaded self-send does (BT-4850).
+    pub(in crate::core_erlang) fn cell_self_send_doc(
+        &mut self,
+        receiver: Document<'static>,
+        selector_atom: &str,
+        args: Document<'static>,
+    ) -> Document<'static> {
+        let value_var = self.fresh_var("CellValue");
+        let type_var = self.fresh_var("CellType");
+        let reason_var = self.fresh_var("CellReason");
+        let raw_var = self.fresh_var("CellRaw");
+        let built_var = self.fresh_var("CellBuilt");
+        let class_var = self.fresh_var("CellClass");
+        let no_match_var = self.fresh_var("CellNoMatch");
+        let call = self.annotate_current_send_call(form::call(
+            "beamtalk_actor_send",
+            "self_dispatch_cell",
+            [receiver, leaf::atom(selector_atom), args],
+        ));
+        let reraise = self.annotate_current_send_call(form::call(
+            "beamtalk_exception_handler",
+            "reraise",
+            [
+                leaf::var(type_var.clone()),
+                leaf::var(reason_var.clone()),
+                leaf::var(built_var.clone()),
+                docvec![
+                    "~{'selector' => ",
+                    leaf::atom(selector_atom),
+                    ", 'class' => ",
+                    leaf::var(class_var.clone()),
+                    "}~"
+                ],
+            ],
+        ));
+        let layout = form::Layout::Flat;
+        let raise_clause = form::clause(
+            [form::tuple([
+                leaf::atom("error"),
+                leaf::var(type_var),
+                leaf::var(reason_var),
+                leaf::var(raw_var.clone()),
+            ])],
+            None,
+            form::let_in(
+                leaf::var(built_var),
+                form::primop("build_stacktrace", [leaf::var(raw_var)]),
+                form::let_in(
+                    leaf::var(class_var),
+                    form::call(
+                        "beamtalk_actor",
+                        "lookup_class",
+                        [form::call("erlang", "self", [])],
+                    ),
+                    reraise,
+                    layout,
+                ),
+                layout,
+            ),
+            layout,
+        );
+        let ok_clause = form::clause(
+            [form::tuple([
+                leaf::atom("ok"),
+                leaf::var(value_var.clone()),
+            ])],
+            None,
+            leaf::var(value_var),
+            layout,
+        );
+        form::case_of(
+            call,
+            [
+                ok_clause,
+                raise_clause,
+                Self::case_clause_fallback_clause(no_match_var),
+            ],
+            layout,
+        )
+    }
+
     /// Generates the `<{'error',..., _}>` case clauses shared by all
     /// self-dispatch call sites (`safe_dispatch`/`dispatch` error branches).
     ///

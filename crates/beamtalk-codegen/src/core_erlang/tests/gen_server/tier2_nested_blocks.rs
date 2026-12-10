@@ -147,8 +147,11 @@ fn bt3777_class_methods_computed_value_lowers_in_enclosing_method_context() {
         diags.is_empty(),
         "Reproducer must parse cleanly. Got diagnostics: {diags:?}"
     );
-    let code = generate_module(&module, CodegenOptions::new("bt3777_computed_value"))
-        .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("bt3777_computed_value").with_actor_cell_mode(false),
+    )
+    .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     // BT-4310: the computed value is a `collect:` that self-sends, so it is a
     // producer of the method body (its carrier is unpacked: the map holds its
     // element 1), and the cascade binds its message arguments ahead of the
@@ -219,8 +222,11 @@ fn bt3791_class_methods_state_mutating_computed_value_threads_state() {
             "Reproducer must parse cleanly. Got: {diags:?}"
         );
         let name = format!("bt3791_case{i}");
-        let code = generate_module(&module, CodegenOptions::new(&name))
-            .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
+        let code = generate_module(
+            &module,
+            CodegenOptions::new(&name).with_actor_cell_mode(false),
+        )
+        .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
         // Structural check (holds on hosts where erlc is unavailable): the
         // self-send dispatch is hoisted ahead of the `classMethods:` send and
         // is not nested inside the map literal.

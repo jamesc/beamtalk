@@ -494,7 +494,12 @@ mod tests {
 
         let content = fs::read_to_string(output_path).unwrap();
         assert!(content.contains("module 'test_module'"));
-        assert!(content.contains("attributes ['behaviour' = ['gen_server']]"));
+        assert!(
+            content.contains(
+                "attributes ['behaviour' = ['gen_server'], 'beamtalk_cell_mode' = ['true']]"
+            ),
+            "{content}"
+        );
     }
 
     #[test]

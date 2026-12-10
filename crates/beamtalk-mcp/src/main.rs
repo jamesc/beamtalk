@@ -23,6 +23,7 @@
 
 /// Async TCP client for communicating with a running beamtalk REPL.
 mod client;
+mod connection;
 /// MCP server implementation that exposes REPL operations as tools.
 mod server;
 /// Workspace discovery for locating a running REPL server's port.
