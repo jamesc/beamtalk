@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: a loop-body local assigned from a conditional whose arm writes a local of its own now holds the conditional's value (BT-5974).** In a class method, `1 to: 2 do: [:k | r := c ifTrue: [m := 0. m := m + 1. m] ifFalse: [0]]` left `r` as the arm's `{Value, StateAcc}` tuple (`{1, #{}}`) instead of `1`.
+
 - **Actor methods: `self fieldAt:`, `fieldAt:put:`, `hasField:` and `clearField:` lower in cell mode (BT-5979, ADR 0156 Phase 2b).** In a cell-mode method, or a closure inside one, each reads or writes the actor-state cell directly, so a method that uses them no longer keeps the threaded lowering. Away from home, `hasField:` in a closure answers from the closure's capture and never raises, while the writes raise `actor_state_unreachable`, as `self.x :=` does.
 
 - **Actor methods: a nil conditional whose arm assigns a local lowers in cell mode (BT-5980, ADR 0156 Phase 2c).** `x ifNotNil: [:v | m := 0. s := xs inject: 0 into: [:a :e | m := m + e. a + e]. m + s]` in an actor method no longer keeps the threaded lowering. A block body that assigns the result of a fold or loop writing a local the block itself binds now unpacks that local, in a cell closure, and in a class-method closure, as it already did at the method root; before, `s` held the fold's raw `{Value, Map}` carrier. A method with a `^` in a loop body or a list operation (`flatMap:`, `takeWhile:`, `dropWhile:`, `partition:`, `sort:`, `sortBy:`) whose block assigns a local still compiles in the threaded lowering for now.

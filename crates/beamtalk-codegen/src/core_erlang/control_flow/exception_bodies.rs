@@ -17,7 +17,6 @@ use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm};
 use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -659,7 +658,10 @@ impl CoreErlangGenerator {
                         // is unchanged below).
                         let tuple_var = self.fresh_temp_var("Tuple");
                         let rv = self.fresh_temp_var("ExResult");
-                        let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                        let expr_doc = self
+                            .lower_expression(expr)?
+                            .into_carrier("handler body construct")?
+                            .into_doc();
                         let source_version = self.state_version();
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
@@ -697,7 +699,7 @@ impl CoreErlangGenerator {
                 // open scope to propagate.
                 // ADR 0118 phase 2a: see the E6 sub-branch above.
                 let hoist_scope = self.thread_ahead(expr, &mut stmts, frame)?;
-                let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                let expr_doc = self.lower_expression(expr)?.into_discarded();
                 self.finish_precompiled_scope(hoist_scope)?;
                 stmts.push(ThreadedStmt::Statement(
                     form::let_header(leaf::var("_"), expr_doc),

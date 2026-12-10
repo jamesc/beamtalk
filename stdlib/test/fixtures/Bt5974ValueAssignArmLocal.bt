@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5974: a value-type method assigns a local from (or discards) a conditional
+// whose arm writes a local of its own. Used by stdlib/test/bt5974value_assign_arm_local_test.bt.
+
+Value subclass: Bt5974ValueAssignArmLocal
+  field: n = 0
+
+  // Non-last local assignment from a conditional whose arm writes a local of its own.
+  assignThenRead: c =>
+    r := c
+      ifTrue: [
+        m := 0
+        m := m + 1
+        m
+      ]
+      ifFalse: [0]
+    r
+
+  // The same conditional as a discarded statement.
+  discardThenRead: c =>
+    c
+      ifTrue: [
+        m := 0
+        m := m + 1
+        m
+      ]
+      ifFalse: [0]
+    self n

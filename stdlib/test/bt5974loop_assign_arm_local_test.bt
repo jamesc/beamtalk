@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5974: `r := cond ifTrue: [m := ... m] ifFalse: [...]` in a loop body
+// binds `r` to the conditional's value. Before the fix `r` held the arm's
+// `{Value, StateAcc}` carrier tuple.
+
+TestCase subclass: Bt5974LoopAssignArmLocalTest
+
+  test_true_arm_value => self assert: Bt5974LoopAssignArmLocal thenArm equals: 1
+
+  test_false_arm_value =>
+    self assert: Bt5974LoopAssignArmLocal elseArm equals: 0
+
+  test_last_iteration_wins =>
+    self assert: (Bt5974LoopAssignArmLocal eachElement: #(1, 2, 3)) equals: 30

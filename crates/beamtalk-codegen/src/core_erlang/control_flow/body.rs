@@ -694,7 +694,7 @@ impl CoreErlangGenerator {
             // `generate_dict_do_with_mutations` sets) instead of assuming
             // every statement in this branch is an open chain.
             self.loop_mode.direct_params_do_open_chain = false;
-            let expr_code = self.lower_expression(expr)?.into_doc();
+            let expr_code = self.lower_expression(expr)?.into_discarded();
             if self.loop_mode.direct_params_do_open_chain {
                 self.loop_mode.direct_params_do_open_chain = false;
                 stmts.push(ThreadedStmt::Statement(expr_code, span));
@@ -736,7 +736,7 @@ impl CoreErlangGenerator {
                 ));
             }
         } else {
-            let expr_code = self.lower_expression(expr).map(Lowered::into_doc)?;
+            let expr_code = self.lower_expression(expr)?.into_discarded();
             stmts.push(ThreadedStmt::Statement(
                 form::let_header(leaf::var("_"), expr_code),
                 span,
@@ -970,7 +970,10 @@ impl CoreErlangGenerator {
         // (`ConstructLocalsNotRebound`) rather than reread out of the
         // carrier, the legacy write-back BT-4462 deleted.
         let in_place = self.construct_locals_in_place(expr, span);
-        let doc = self.lower_expression(expr)?.into_doc();
+        let doc = self
+            .lower_expression(expr)?
+            .into_carrier("fold body construct")?
+            .into_doc();
         let new_state = self.next_state_var();
         stmts.push(ThreadedStmt::Statement(
             docvec![
@@ -1928,7 +1931,7 @@ impl CoreErlangGenerator {
                     // close a non-last statement so the surrounding sequencing
                     // does not dangle a second `in`.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.lower_expression(expr).map(Lowered::into_doc)?),
+                        form::let_discard(self.lower_expression(expr)?.into_discarded()),
                         span,
                     ));
                 }
@@ -1990,7 +1993,7 @@ impl CoreErlangGenerator {
                 } else {
                     // see FoldlCollect — close a non-last statement.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.lower_expression(expr).map(Lowered::into_doc)?),
+                        form::let_discard(self.lower_expression(expr)?.into_discarded()),
                         span,
                     ));
                 }

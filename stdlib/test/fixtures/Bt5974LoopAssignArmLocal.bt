@@ -1,0 +1,55 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5974: a loop body assigns a local from a conditional whose arm writes a
+// local of its own (`m`). The arm threads only its own scratch, so the
+// assignment must bind the conditional's value, not its `{Value, State}`
+// carrier. Used by stdlib/test/bt5974loop_assign_arm_local_test.bt.
+
+Object subclass: Bt5974LoopAssignArmLocal
+
+  class thenArm =>
+    r := 0
+    s := 3
+    1
+      to: 2
+      do: [:k |
+        r := (s == 3)
+          ifTrue: [
+            m := 0
+            m := m + 1
+            m
+          ]
+          ifFalse: [0]
+      ]
+    r
+
+  class elseArm =>
+    r := 7
+    s := 0
+    1
+      to: 2
+      do: [:k |
+        r := (s == 3)
+          ifTrue: [
+            m := 0
+            m := m + 1
+            m
+          ]
+          ifFalse: [0]
+      ]
+    r
+
+  class eachElement: items =>
+    r := 0
+    items
+      do: [:k |
+        r := (k > 1)
+          ifTrue: [
+            m := k
+            m := m * 10
+            m
+          ]
+          ifFalse: [0]
+      ]
+    r

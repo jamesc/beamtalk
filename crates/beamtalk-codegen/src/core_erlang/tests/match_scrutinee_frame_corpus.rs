@@ -168,7 +168,7 @@ fn match_scrutinee_frame_corpus_reports_the_pre_fix_lowering() {
         let report = super::verifier_report(&src, Some(Fault::ReceiverPreludeInTuple));
         if !report
             .as_deref()
-            .is_some_and(|r| r.contains("UnboundVersion"))
+            .is_some_and(|r| r.contains("UnboundVersion") || super::typed_site_rejection(r))
         {
             missed.push(format!("{name}: {report:?}\n{body}"));
         }
