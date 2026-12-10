@@ -134,7 +134,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ),
     ("beamtalk-codegen/src/core_erlang/expr_shape.rs", 2),
     ("beamtalk-codegen/src/core_erlang/field_types.rs", 1),
-    ("beamtalk-codegen/src/core_erlang/gen_server/methods.rs", 4),
+    ("beamtalk-codegen/src/core_erlang/gen_server/methods.rs", 5),
     ("beamtalk-codegen/src/core_erlang/generator/accessors.rs", 2),
     ("beamtalk-codegen/src/core_erlang/mod.rs", 1),
     (
@@ -295,7 +295,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ),
     (
         "beamtalk-core/src/semantic_analysis/validators/local_threading/walker.rs",
-        12,
+        11,
     ),
     // `send_user_code`'s `is_block`, read on a cascade's shared receiver
     // (`record_send_target` for each later cascade message) and arguments

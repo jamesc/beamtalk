@@ -332,6 +332,10 @@ fn configured_generator(
     if let Some(enabled) = options.codegen_diagnostics {
         generator.codegen_diagnostics_enabled = enabled;
     }
+    // ADR 0156 Phase 1: override the cell-mode flag if explicitly set.
+    if let Some(enabled) = options.actor_cell_mode {
+        generator.actor_cell_mode = enabled;
+    }
     generator
 }
 
