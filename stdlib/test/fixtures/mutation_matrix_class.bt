@@ -1,60 +1,555 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
 
+// BT-6008: flatMap:/takeWhile:/dropWhile:/partition:/sort: whose block writes an
+// OUTER LOCAL, in CLASS methods. Peer of `MutationMatrixActor` (BT-5997) and
+// `MutationMatrixValue`.
+//
+// Each op has two forms. `<op>LocalMutation:tally:` runs it as a statement and
+// answers the outer local's final value (the number of block evaluations).
+// `<op>LocalMutationResult:tally:` runs it as the last expression and answers the
+// op's value. The block also bumps `tally` (a `MutationMatrixTally`), so the test
+// can count its evaluations from outside the method.
+
+Object subclass: MutationMatrixClass
+
+  class takeWhileLocalMutation: items tally: tally =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+    n
+
+  class takeWhileLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+
+  class dropWhileLocalMutation: items tally: tally =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+    n
+
+  class dropWhileLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+
+  class partitionLocalMutation: items tally: tally =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
+    n
+
+  class partitionLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
+
+  class flatMapLocalMutation: items tally: tally =>
+    n := 0
+    items
+      flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
+    n
+
+  class flatMapLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
+
+  class sortLocalMutation: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]
+    n
+
+  class sortLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]
+
+  // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
+  // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:tally:` answers the outer local's final value.
+  class takeWhileInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileInIfElse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfElse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class partitionInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionInIfElse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class flatMapInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapInIfElse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class sortInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfElse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class takeWhileInNestedIfs: items flag: f inner: g tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        g
+          ifTrue: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
 
   // BT-6020: the list op is the arm's last statement and the conditional is the
   // method's last expression: the method answers the op's value (nil when the arm
   // is not taken), never the fold's internal tuple.
-
   class takeWhileResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f ifTrue: [
-      items
-        takeWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
-    ]
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
 
   class dropWhileResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f ifTrue: [
-      items
-        dropWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
-    ]
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
 
   class flatMapResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f ifTrue: [
-      items
-        flatMap: [:x |
-          n := n + 1
-          tally bump
-          #(x, x)
-        ]
-    ]
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
 
   class sortResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f ifTrue: [
-      items
-        sort: [:a :b |
-          n := n + 1
-          tally bump
-          a < b
-        ]
-    ]
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
 
   class partitionResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f ifTrue: [
-      items
-        partition: [:x |
-          n := n + 1
-          tally bump
-          x > 0
-        ]
-    ]
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]

@@ -332,9 +332,11 @@ fn a_caller_producer_statement_exempts_its_block_but_not_its_receiver() {
     assert!(!judge(stmt, false), "the table does not list takeWhile:");
     assert!(judge(stmt, true), "the caller lowers it as a producer");
     // A write in a construct at its receiver is still judged (and declined):
-    // the receiver is sequenced ahead of the list op, not threaded by it.
-    let receiver = "g ifTrue: [(h ifTrue: [items takeWhile: [:x | n := n + 1. true]] \
-                    ifFalse: [items]) takeWhile: [:y | true]]";
+    // the receiver is sequenced ahead of the list op, not threaded by it. (An
+    // `on:do:` is no producer of the caller's: its protected block holds a list
+    // op core's table does not list.)
+    let receiver = "g ifTrue: [([items takeWhile: [:x | n := n + 1. true]] \
+                    on: Error do: [:e | nil]) takeWhile: [:y | true]]";
     assert!(!judge(receiver, false));
     assert!(!judge(receiver, true));
 }
