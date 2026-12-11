@@ -146,12 +146,8 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `ADR0131_MEASURE_VERBOSE` | Verbose output for the statement-measure run. |
 | `ROUTING_TABLE_BLESS` | Rewrites the routing-table fixture. |
 | `PIN_DUMP` | Dumps the class-publish pin data in the EUnit pin test. |
-| `BT4020_PROGRAMS` | Synced-call corpus: generated programs; default 1024. |
-| `BT4020_ERLC_STRIDE` | Synced-call corpus: compile every Nth construct; default 8. |
-| `BT4020_PARSE_DUMP` | Synced-call corpus: dump parse results. |
-| `BT4020_SITES_DUMP` | Synced-call corpus: dump the site matrix. |
-| `BT4020_DUMP_SRC` | Synced-call corpus: dump generated source. |
-| `BT4020_DUMP_OUT` | Synced-call corpus: dump generated output. |
+| `BT4020_PROGRAMS` | Generated-program corpus: programs; default 1024. |
+| `BT4020_ERLC_STRIDE` | Generated-program corpus: compile every Nth construct; default 8. |
 | `BT4059_PROGRAMS` | Paren-transparency corpus: number of programs. |
 | `BT4059_PARSE_DUMP` | Paren-transparency corpus: dump parse results. |
 | `BT4059_TIMING` | Paren-transparency corpus: print timings. |
