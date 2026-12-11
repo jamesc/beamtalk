@@ -107,6 +107,17 @@ stop_subscriber(Sub) ->
     Sub ! {stop, self()},
     ?awaitMessage({stopped, Sub}, 500).
 
+%% Poll until every ref is inactive, counting how often a ref read as inactive
+%% (primary table) is still listed by the by-class index read right after it.
+observe_inactive_but_indexed(Refs, Violations) ->
+    Inactive = [R || R <- Refs, not beamtalk_announcements:is_active(R)],
+    Indexed = sets:from_list(beamtalk_announcements:subscribers_of('E')),
+    Bad = length([R || R <- Inactive, sets:is_element(R, Indexed)]),
+    case length(Inactive) =:= length(Refs) of
+        true -> Violations + Bad;
+        false -> observe_inactive_but_indexed(Refs, Violations + Bad)
+    end.
+
 subscriber_loop(Collector) ->
     receive
         {beamtalk_announcement, SubRef, EventClass, Handler, Event} ->
@@ -260,6 +271,43 @@ deliver_to_subscriber_test_() ->
             ?assertNot(beamtalk_announcements:is_active(SubRef)),
             ?assertEqual([], beamtalk_announcements:subscribers_of('E'))
         end),
+        %%====================================================================
+        %% BT-6005: prune keeps the tables consistent for concurrent readers —
+        %% once a ref is no longer active it must not be listed by the index.
+        %% A stress guard, not a deterministic repro: the unfixed window between
+        %% the two ETS deletes is nanoseconds wide and did not reproduce locally
+        %% (OTP 28); the invariant is enforced by the delete order in
+        %% remove_subscription/3.
+        %%====================================================================
+        {timeout, 60,
+            ?_test(begin
+                Collector = self(),
+                Subs = [spawn_subscriber(Collector) || _ <- lists:seq(1, 1000)],
+                Refs = [
+                    begin
+                        {ok, R} = beamtalk_announcements:subscribe('E', S, h, false),
+                        R
+                    end
+                 || S <- Subs
+                ],
+                Parent = self(),
+                Observers = [
+                    spawn_link(fun() ->
+                        Violations = observe_inactive_but_indexed(Refs, 0),
+                        Parent ! {observer_done, self(), Violations}
+                    end)
+                 || _ <- lists:seq(1, 4)
+                ],
+                [exit(S, kill) || S <- Subs],
+                Total = lists:sum([
+                    receive
+                        {observer_done, O, V} -> V
+                    after 30000 -> error({observer_timeout, O})
+                    end
+                 || O <- Observers
+                ]),
+                ?assertEqual(0, Total)
+            end)},
         %%====================================================================
         %% No subscribers — announce is a harmless no-op
         %%====================================================================
