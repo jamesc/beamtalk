@@ -69,7 +69,7 @@
 //! §Decision / §Constraints for the full narrow-scope rationale.
 
 mod build;
-mod census;
+pub(in crate::core_erlang) mod census;
 mod emit;
 mod fold_acc;
 mod ir;
@@ -84,13 +84,13 @@ pub(super) use build::{
 // the method-root ones; the frame-node builders stay test-only until the
 // phases that lower inside those frames (`#[cfg(test)]` for the same reason
 // as `AccParam`/`CloseContext` below).
-#[cfg(test)]
-pub(super) use build::build_local_rebind;
 pub(super) use build::{
     ThreadedLocalSlot, build_branch_arm, build_construct_tuple, build_discard_locals,
-    build_family_construct_tuple, build_family_local_threading_prelude,
-    build_local_threading_prelude, build_method_body, opaque_escapes, stepping_local_rebinds,
+    build_family_local_threading_prelude, build_local_threading_prelude, build_method_body,
+    opaque_escapes, stepping_local_rebinds,
 };
+#[cfg(test)]
+pub(super) use build::{build_family_construct_tuple, build_local_rebind};
 pub(super) use emit::{
     RenderCtx, cell_put_call, cell_take_call, render, render_keyed_fold_call, render_value,
 };

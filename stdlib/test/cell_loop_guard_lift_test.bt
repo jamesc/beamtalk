@@ -1,0 +1,63 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6013: a loop in a cell scope (actor method, actor closure, class method)
+// whose body sends to `self`, writes a field or mutates in control flow
+// carries only its threaded locals. Every answer is an exact value; the
+// fixture is stdlib/test/fixtures/cell_loop_guard_lift_{actor,class}.bt. Items are #(1, 2, 3)
+// and `weigh: x` answers `x + 1`.
+
+TestCase subclass: CellLoopGuardLiftTest
+
+  testActorSendDo => self assert: CellLoopGuardLiftActor spawn sendDo equals: 9
+
+  testActorSendToDo =>
+    self assert: CellLoopGuardLiftActor spawn sendToDo equals: 9
+
+  testActorSendTimes =>
+    self assert: CellLoopGuardLiftActor spawn sendTimes equals: 6
+
+  testActorSendWhile =>
+    self assert: CellLoopGuardLiftActor spawn sendWhile equals: 6
+
+  testActorSendCollect =>
+    self assert: CellLoopGuardLiftActor spawn sendCollect equals: #[9, #(1, 2, 3)]
+
+  testActorWriteDo =>
+    self assert: CellLoopGuardLiftActor spawn writeDo equals: #[6, 6]
+
+  testActorWriteToDo =>
+    self assert: CellLoopGuardLiftActor spawn writeToDo equals: #[6, 3]
+
+  testActorCfDo =>
+    self assert: CellLoopGuardLiftActor spawn cfDo equals: #[6, 2]
+
+  testActorCfTwoArms =>
+    self assert: CellLoopGuardLiftActor spawn cfTwoArms equals: #[6, 12]
+
+  testActorAllEffectsEarlyReturn =>
+    self assert: CellLoopGuardLiftActor spawn allEffectsEarlyReturn equals: #[5, 6]
+
+  testActorClosureSendAndWrite =>
+    self assert: CellLoopGuardLiftActor spawn closureSendAndWrite equals: #[9, 3]
+
+  testActorCalleeSeesTheLoopsWrites =>
+    self assert: CellLoopGuardLiftActor spawn sendAndWriteAreSeenByCallee equals: #[6, 3]
+
+  testActorStateIsKeptAcrossCalls =>
+    a := CellLoopGuardLiftActor spawn
+    a writeDo
+    self assert: a writeDo equals: #[6, 12]
+
+  testClassSendDo => self assert: CellLoopGuardLiftClass sendDo equals: 9
+
+  testClassSendToDo => self assert: CellLoopGuardLiftClass sendToDo equals: 9
+
+  testClassSendTimes => self assert: CellLoopGuardLiftClass sendTimes equals: 6
+
+  testClassSendWhile => self assert: CellLoopGuardLiftClass sendWhile equals: 6
+
+  testClassSendInIf => self assert: CellLoopGuardLiftClass sendInIf equals: 7
+
+  testClassSendCollect =>
+    self assert: CellLoopGuardLiftClass sendCollect equals: #[9, #(1, 2, 3)]

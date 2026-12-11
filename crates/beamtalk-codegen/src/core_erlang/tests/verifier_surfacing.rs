@@ -95,6 +95,10 @@ fn codegen_hints_are_surfaced_only_on_request() {
 
 /// BT-4292: the `StateAcc` fallback line of the loop report is a codegen report
 /// hint too, surfaced next to the optimized-convention lines.
+///
+/// BT-6013: the loop is one that still falls back in a cell scope: its
+/// *condition* sends to `self` (`ConditionStateEffects`). A self-send in the
+/// loop *body* no longer does (`LoopGuards`).
 #[test]
 fn stateacc_fallback_hint_is_surfaced_on_request() {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(concat!(
@@ -103,7 +107,7 @@ fn stateacc_fallback_hint_is_surfaced_on_request() {
         "  tick => self.n := self.n + 1\n\n",
         "  run =>\n",
         "    x := 0\n",
-        "    [x < 10] whileTrue: [self tick. x := x + 1]\n",
+        "    [self tick. x < 10] whileTrue: [x := x + 1]\n",
     ));
     let module = beamtalk_core::source_analysis::parse(tokens).0;
     let (_, on) = generate_module_surfacing_verifier(

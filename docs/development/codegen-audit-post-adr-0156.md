@@ -324,7 +324,7 @@ expect the test deletion to be of the same order). Risk is about what a wrong de
 | C5 | Delete `StateAcc` for actor and class scopes after C4 and after the three residual families (inline conditional write, nested list op, destructure). `StateAcc` stays for value types and `ConditionStateEffects`. | ~350 prod, probably 700 to 1,000 more in map-mode branches (estimate) | High. State-threading lowering. | `just test-corpus`, `just core-diff` (set `ci:core-diff`) and the per-family corpora. |
 | C6 | Unify the fold early-exit: one per-op spec for `decided()`/`guard_decided`, drop the epilogue `StillTaking`/`StillDropping` `case` and the list-pair `partition:` branch once class and value-type folds match the actors (owner decision needed) | ~45 net | Low once the decision is made. | `MutationMatrixTest` (`testTakeWhileOuterLocalMutation`, `testDropWhileOuterLocalMutation`, `testPartitionOuterLocalMutation`), `fold_acc_shape_agreement.rs`, snapshot `foldl_tuple_acc_actor_codegen`. |
 | C7 | Fix the census histogram: `ScopeKind::ClassMethod` covers `threads_no_actor_state()` (class method or actor closure), so every actor loop reports `ClassMethod` and the "Actor" row is empty. Report method kind (instance/closure/class/value/REPL) instead. | ~40 (script plus census) | Low. | A fixture census file with one line per kind checked against the expected table. |
-| C8 | Remove or test the other test-only items: `emit_stateacc_fallback_diagnostic` (21), `BindOp::Unpack` (marked test-only in `ir.rs`), `flatten_uses_self_sufficient`, `compute_direct_call_eligible` | ~70 | Low to medium; check each one's use outside the CLI first. | None needed beyond the existing tests that call them. |
+| C8 | **Resolved by BT-6016: nothing to delete, all four kept.** `emit_stateacc_fallback_diagnostic` is called by `emit_loop_convention_diagnostic` (the documented `BEAMTALK_CODEGEN_DIAGNOSTICS=1` / `BEAMTALK_WARN_STATEACC=1` loop report; the CLI workloads never set the variable, so they never reached it). `flatten_uses_self_sufficient` is the `uses:` flattening of the self-sufficient path of `generate_module`, which any caller that passes no `AnalysisResult` takes (public API, benches, examples, `write_core_erlang`); deleting it would leave `uses:` unflattened there and change generated code. `compute_direct_call_eligible` is reached by the REPL (Appendix A) through `set_direct_call_eligible_from_hierarchy`; the integration tests `repl_codegen_smoke.rs` (`repl_sealed_stateless_class_method_emits_direct_call`, `repl_non_sealed_class_method_emits_guarded_direct_call`, `repl_beamtalk_class_named_emits_direct_call`) and the repl-protocol cases cover it. `BindOp::Unpack` is `#[cfg(test)]` (absent from release builds) and is the only way to construct the `ThreadingModeUnpackMismatch` check that ADRs 0111/0128/0156 and `debugging.md` cite; deleting it would orphan that verifier variant and weaken a documented invariant, so it stays as a test seam like the fault injectors. | 0 | None. | The tests named above. |
 
 Not recommended: the fault injectors (`inject_local_rebind_fault`, `rebuild_relay_at_site_fault`)
 are test seams by design; the `ensure`/NLR coverage gaps need tests, not deletion.
@@ -358,6 +358,13 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    it over a generated corpus. *Acceptance:* `StateAcc` sites in actor and class code in the corpus
    fall from 725 to about 165 (measured with all seven guards lifted; this issue lifts four); BUnit and `just test-corpus` green; `ci:corpus` and
    `ci:core-diff` labels set. *Blocked by:* 2 (so the effect is measurable).
+   **Done (BT-6013).** `LoopGuards` in `control_flow/plan.rs` states the invariant per scope
+   kind; `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope `StateAcc` loop
+   labelled `SelfSendInBody`; `cell_loop_guard_lift_corpus` proves it (`Fault::KeepCellLoopGuards`
+   puts the old guards back). Actor and class `StateAcc` sites in the corpus: 749 to 262 (actor
+   method 481 to 172, actor closure 1 to 0, class method 267 to 90); value types unchanged at
+   416. The remaining 36 actor-method `ControlFlowMutations` are not a cf guard: they are
+   nested counted loops that `diagnose_guard_failure`'s `else` labels by default.
 7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`).
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
 8. **Attack the residual `StateAcc` families** (L, split into one issue per family:
@@ -400,7 +407,7 @@ This appendix measures that process and re-classifies the `unmeasured` and "dead
   point of view; BT-6011 (dead in every tier) can proceed on this evidence.
 - **The REPL does reach 35 tests-only functions (A.3).** BT-6014 must keep them. Two of them are on the § Candidates deletion lists:
   `generate_block_value_inline_with_mutations` (C1: remove from the list) and
-  `compute_direct_call_eligible` (C8: remove from the list).
+  `compute_direct_call_eligible` (C8: removed from the list; see C8).
 
 ### A.2 Method, and what went wrong first
 

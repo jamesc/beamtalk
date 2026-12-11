@@ -402,8 +402,7 @@ impl CoreErlangGenerator {
     /// `lower_local_threading_construct`, ADR 0131 — in last, `^` and
     /// assignment-RHS position, [`Self::emit_vt_loop_open_extraction`]'s non-last-position
     /// open chain) AND `on:do:`/`ensure:`'s own mirror
-    /// sites (BT-3506: [`Self::emit_vt_exception_tuple_unwrap_to_var`],
-    /// [`Self::generate_vt_exception_construct_open`],
+    /// sites (BT-3506: [`Self::generate_vt_exception_construct_open`],
     /// [`Self::emit_vt_exception_assign_rhs`]) — so none of them can
     /// independently drift on which family maps to which rebind (AGENTS.md's
     /// no-duplicate-implementations rule).
@@ -432,47 +431,6 @@ impl CoreErlangGenerator {
                  only ever carries SelfVt, got {other:?}"
             ),
         })
-    }
-
-    /// Lowers a last/return-position `on:do:`/`ensure:` into its logical
-    /// result var: binds the construct's own `{Result, StateAcc[, Family]}`
-    /// tuple and extracts element 1. The exception-construct mirror of the
-    /// loop/fold local-threading producer's last-position lowering
-    /// (`lower_local_threading_construct`, ADR 0131). Threaded outer locals (element 2) do not
-    /// escape in last position, unlike
-    /// [`Self::generate_vt_exception_construct_open`]'s non-last extraction,
-    /// and are discarded here. When the construct also threads the `SelfVt`
-    /// family ([`Self::exception_construct_threaded_families`]),
-    /// element 3 is rebound via [`Self::extract_vt_loop_family_slot`] (BT-3512's
-    /// shared extraction helper — this construct's own trailing slot is the
-    /// same shape at the same position, so it reuses that helper rather than
-    /// a second one) so the method's own returned value (and NLR tuple)
-    /// reflects the construct's mutation rather than the pre-`try` snapshot.
-    pub(in crate::core_erlang) fn emit_vt_exception_tuple_unwrap_to_var(
-        &mut self,
-        expr: &Expression,
-        body_parts: &mut Vec<Document<'static>>,
-    ) -> Result<String> {
-        let families = self.exception_construct_threaded_families(expr);
-        let span = expr.span();
-        let tuple_var = self.fresh_temp_var("ExTuple");
-        let result_var = self.fresh_temp_var("ExResult");
-        let expr_doc = self.expression_doc(expr)?;
-        body_parts.push(docvec![
-            "    let ",
-            leaf::var(tuple_var.clone()),
-            " = ",
-            expr_doc,
-            " in\n    let ",
-            leaf::var(result_var.clone()),
-            " = ",
-            CarrierRef::new(tuple_var.clone()).value(),
-            " in\n",
-        ]);
-        if let Some(rebind_doc) = self.extract_vt_loop_family_slot(&tuple_var, &families, span) {
-            body_parts.push(docvec!["    ", rebind_doc, "\n"]);
-        }
-        Ok(result_var)
     }
 
     /// Returns `true` if `expr` evaluates to a `{value, StateAcc}` threaded
@@ -728,15 +686,11 @@ impl CoreErlangGenerator {
                 }
             }
             VtBodyExprKind::ConditionalWithLocalThreading => {
-                // Non-last conditional with captured local mutations.
-                // In last position the block is stateful (it reads+writes an outer
-                // local), so the normal dispatch (`True>>ifTrue:`) would call the block with
-                // 0 args and crash. Inline the conditional as a `case` returning the branch's
-                // logical value instead — the threaded locals don't need to escape in last
-                // position — route through the shared `emit_vt_last_expr` like the loop
-                // / foldl-list-op last branches — it dispatches the conditional through the same
-                // unified `emit_threaded_last` emitter, so the dedicated `emit_vt_conditional_last`
-                // wrapper is redundant.
+                // A conditional with captured local mutations. In last position the
+                // block is stateful (it reads+writes an outer local), so the normal
+                // dispatch (`True>>ifTrue:`) would call it with 0 args and crash: route
+                // through the shared `emit_vt_last_expr`, whose `emit_threaded_last`
+                // lowers it through the conditional producer.
                 if is_last {
                     self.emit_vt_last_expr(expr, index, body_parts)?;
                 } else {
@@ -777,11 +731,9 @@ impl CoreErlangGenerator {
             VtBodyExprKind::ExceptionConstructWithThreading => {
                 // Non-last on:do:/ensure: with captured local
                 // mutations, and/or the value-type `self.field := ...`
-                // case on the same non-last path. Last position is not yet
-                // wired through the shared `ThreadedExpr` emitter
-                // (`emit_threaded_last` has no on:do:/ensure: case) — tracked
-                // as a follow-up; today's fixtures/tests only exercise this in
-                // non-last position, same as this issue's repro shapes.
+                // case on the same non-last path. Last position goes through
+                // the shared `ThreadedExpr` emitter (`emit_threaded_last`), whose
+                // exception producer (`exception_producer_locals`) lowers it.
                 if is_last {
                     self.emit_vt_last_expr(expr, index, body_parts)?;
                 } else {
@@ -1132,34 +1084,6 @@ impl CoreErlangGenerator {
         false
     }
 
-    /// Returns the threaded local variable names for any value-type threading
-    /// construct that yields a `{value, StateAcc}` tuple (a `whileTrue:`/`whileFalse:` or
-    /// counted loop, or a `collect:`/`select:`/`reject:`/`inject:into:` foldl list-op).
-    ///
-    /// Used by the callers of [`Self::emit_vt_loop_open_extraction`] (the loop / fold opens and
-    /// the conditional branch builder) to rebind the threaded locals after extracting them
-    /// from the `StateAcc`. Returns the same set the construct's codegen packed into the
-    /// `StateAcc` (`loop_threaded_locals`).
-    pub(in crate::core_erlang) fn vt_construct_threaded_locals(
-        &self,
-        expr: &Expression,
-    ) -> Vec<String> {
-        // peel `Expression::Parenthesized` so a parenthesized construct
-        // (`(1 to: 5 do: [...])`) reports the same threaded locals its codegen packed.
-        let expr = expr.unwrap_parens();
-        if self.is_while_with_vt_local_threading(expr) {
-            self.get_while_threaded_locals(expr)
-        } else if self.is_counted_loop_with_vt_local_threading(expr) {
-            Self::counted_loop_body_block(expr)
-                .map(|body| self.loop_threaded_locals(body, None))
-                .unwrap_or_default()
-        } else {
-            Self::foldl_list_op_body_block(expr)
-                .map(|_| self.producer_threaded_locals(expr))
-                .unwrap_or_default()
-        }
-    }
-
     /// Returns `true` if `expr` is a `to:do:` / `to:by:do:` / `timesRepeat:`
     /// counted loop whose body block captures and mutates outer local variables in
     /// value-type or class-method context.
@@ -1376,9 +1300,9 @@ impl CoreErlangGenerator {
     ///
     /// Deliberately SEPARATE from
     /// [`Self::is_conditional_with_vt_local_threading`] rather than folded
-    /// into it: that predicate also routes the LAST-position
-    /// (`emit_vt_conditional_case_to_var`) path (and, before ADR 0131 Phase 3,
-    /// the assignment-RHS path, now a conditional producer), which does not
+    /// into it: that predicate also routes the non-last
+    /// local-threading conditional (and, before ADR 0131 Phase 3, the last-position
+    /// and assignment-RHS paths, now conditional producers), which does not
     /// thread `Self` — a field write reaching it would be silently dropped
     /// (last position) or, as an assign RHS, emit an `erlc`-rejected reference
     /// to a branch-scoped `Self{N}`, both strictly worse than a clean

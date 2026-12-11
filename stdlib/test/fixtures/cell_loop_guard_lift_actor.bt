@@ -1,0 +1,124 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6013: a loop whose body sends to `self`, writes a field or mutates in
+// control flow carries only its threaded locals in a cell scope (an actor
+// method, an actor closure, a class method), never a `State`. The answers are
+// asserted in stdlib/test/cell_loop_guard_lift_test.bt (the class-side column is
+// cell_loop_guard_lift_class.bt); the compile-side proof
+// is `cell_loop_guard_lift_corpus` in beamtalk-codegen.
+
+Actor subclass: CellLoopGuardLiftActor
+  state: items = #(1, 2, 3)
+  state: total = 0
+
+  weigh: x => x + 1
+
+  bump => self.total := self.total + 1
+
+  total => self.total
+
+  sendDo =>
+    acc := 0
+    self.items do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  sendToDo =>
+    acc := 0
+    1 to: 3 do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  sendTimes =>
+    acc := 0
+    3 timesRepeat: [acc := acc + (self weigh: 1)]
+    acc
+
+  sendWhile =>
+    acc := 0
+    i := 0
+    [i < 3]
+      whileTrue: [
+        acc := acc + (self weigh: i)
+        i := i + 1
+      ]
+    acc
+
+  sendCollect =>
+    acc := 0
+    r := self.items
+      collect: [:x |
+        acc := acc + (self weigh: x)
+        x
+      ]
+    #[acc, r]
+
+  writeDo =>
+    acc := 0
+    self.items
+      do: [:x |
+        acc := acc + x
+        self.total := self.total + x
+      ]
+    #[acc, self.total]
+
+  writeToDo =>
+    acc := 0
+    1
+      to: 3
+      do: [:x |
+        self.total := self.total + 1
+        acc := acc + x
+      ]
+    #[acc, self.total]
+
+  cfDo =>
+    acc := 0
+    self.items
+      do: [:x |
+        x > 1 ifTrue: [self.total := self.total + 1]
+        acc := acc + x
+      ]
+    #[acc, self.total]
+
+  cfTwoArms =>
+    acc := 0
+    self.items
+      do: [:x |
+        x > 1 ifTrue: [
+          self.total := self.total + 1
+        ] ifFalse: [self.total := self.total + 10]
+        acc := acc + x
+      ]
+    #[acc, self.total]
+
+  allEffectsEarlyReturn =>
+    acc := 0
+    self.items
+      do: [:x |
+        self.total := self.total + x
+        x > 2 ifTrue: [^#[acc, self.total]]
+        acc := acc + (self weigh: x)
+      ]
+    #[-1, -1]
+
+  closureSendAndWrite =>
+    blk := [:ys |
+      acc := 0
+      ys
+        do: [:x |
+          acc := acc + (self weigh: x)
+          self.total := self.total + 1
+        ]
+      acc
+    ]
+    r := blk value: self.items
+    #[r, self.total]
+
+  sendAndWriteAreSeenByCallee =>
+    acc := 0
+    self.items
+      do: [:x |
+        self bump
+        acc := acc + self total
+      ]
+    #[acc, self.total]

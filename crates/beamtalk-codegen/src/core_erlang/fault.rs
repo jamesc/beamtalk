@@ -200,6 +200,11 @@ mod registry {
         /// threads its locals through the `StateAcc` map, as before BT-4116.
         /// The agreement corpus's oracle build (`fold_acc_shape_agreement`).
         ForceStateAccFold,
+        /// BT-6013: a cell scope keeps the loop guards it had before BT-6013,
+        /// so a self-send, a field write or a control-flow mutation in a loop
+        /// body sends the loop to `StateAcc` (`LoopGuards` in `plan.rs`;
+        /// `StateAccLoopForLiftedGuard`).
+        KeepCellLoopGuards,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).

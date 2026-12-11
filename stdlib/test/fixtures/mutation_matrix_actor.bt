@@ -428,3 +428,424 @@ Actor subclass: MutationMatrixActor
       ]
     self.log := #(result)
     self.counter
+
+  // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
+  // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:` answers the outer local's final value.
+  takeWhileInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  partitionInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  flatMapInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  sortInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  takeWhileInNestedIfs: items flag: f inner: g =>
+    n := 0
+    f
+      ifTrue: [
+        g
+          ifTrue: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  // BT-6020: the baseline for the `sortIn<Arm>:flag:` methods: the same sort as a
+  // plain statement, answering the number of block evaluations.
+  sortLocalMutation: items =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        a < b
+      ]
+    n
+
+  // BT-6020: the list op is the arm's last statement and the conditional is the
+  // method's last expression: the method answers the op's value (nil when the arm
+  // is not taken), never the fold's internal tuple.
+  takeWhileResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+
+  dropWhileResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+
+  flatMapResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+
+  sortResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+
+  partitionResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]

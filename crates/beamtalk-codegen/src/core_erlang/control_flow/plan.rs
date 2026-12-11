@@ -194,6 +194,61 @@ impl LoopFamilyParam {
     }
 }
 
+/// BT-6013: which loop-body effects force the `StateAcc` shape in this scope.
+///
+/// In a *cell scope* (`threads_no_actor_state`: an actor instance method, an
+/// actor closure, a class method) a self-send, a field write or a
+/// control-flow mutation in a loop body needs no threaded `State`:
+///
+/// - **Actor method (cell mode, ADR 0156).** Fields live in the cell, not in a
+///   threaded `State`: a read is a cell get, a write a cell put, both in place.
+///   A self-send is bracketed with a cell store/reload by the call itself
+///   (ADR 0137), so it neither reads nor rebinds anything the loop carries. A
+///   loop therefore carries exactly its threaded locals.
+/// - **Actor closure (ADR 0137 §3).** The closure reaches the same cell through
+///   its capture variable; the argument above applies unchanged.
+/// - **Class method (ADR 0153, ADR 0142).** A class has no state of its own,
+///   and a self-send rebinds nothing, so there is no family to thread.
+///
+/// A value type's `Self` is an immutable value that a field write *rebinds*,
+/// so there the guards stay (BT-6015). So does the condition guard
+/// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
+/// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
+///
+/// This is the one place the three predicates are decided; every selector and
+/// fallback-reason diagnosis below goes through it. The verifier backs it:
+/// `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope
+/// `StateAcc` loop labelled `SelfSendInBody`, and `ActorStateInClassMethod`'s
+/// family checks reject a lifted loop that still threads a `State` family.
+#[derive(Debug, Clone, Copy)]
+struct LoopGuards {
+    /// The scope threads no actor `State` (`threads_no_actor_state`).
+    cell_scope: bool,
+}
+
+impl LoopGuards {
+    /// A self-send in the body forces `StateAcc` (only outside a cell scope).
+    fn self_sends_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+        !self.cell_scope && body.has_self_sends
+    }
+
+    /// A field write in the body forces `StateAcc` (only outside a cell scope).
+    fn field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+        !self.cell_scope && !body.field_writes.is_empty()
+    }
+
+    /// Self-sends or field writes: the body touches the `State` family.
+    fn body_needs_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+        self.self_sends_need_state(body) || self.field_writes_need_state(body)
+    }
+
+    /// Control flow with field mutations forces `StateAcc` (only outside a
+    /// cell scope).
+    fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
+        !self.cell_scope && effects.has_cf_mutations
+    }
+}
+
 /// Pre-computed body-effect predicates for threading strategy selection.
 ///
 /// Analyzing the loop body for various effects (tier-2 calls, control-flow mutations,
@@ -497,6 +552,12 @@ impl ThreadingPlan {
             KeyStyle::LocalPrefixed
         };
         let context = generator.context;
+        // BT-6013: a cell scope threads no actor `State` (see
+        // `LoopGuards::cell_scope`), so a self-send, a field write or a
+        // control-flow mutation in the loop body does not force `StateAcc`.
+        let guards = LoopGuards {
+            cell_scope: generator.threads_no_actor_state() && !fault!(KeepCellLoopGuards),
+        };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
         // `current_state_var()` — when this plan is built for a loop nested
@@ -520,6 +581,7 @@ impl ThreadingPlan {
         let use_direct_params = Self::select_direct_params(
             allow_direct_params,
             &threaded_locals,
+            guards,
             &body_analysis,
             &effects,
         );
@@ -529,6 +591,7 @@ impl ThreadingPlan {
             allow_tuple_acc,
             &threaded_locals,
             context,
+            guards,
             &body_analysis,
             &effects,
         );
@@ -556,6 +619,7 @@ impl ThreadingPlan {
             any_optimization_allowed,
             &threaded_locals,
             context,
+            guards,
             &body_analysis,
             &effects,
         );
@@ -805,14 +869,14 @@ impl ThreadingPlan {
     fn select_direct_params(
         allow_direct_params: bool,
         threaded_locals: &[String],
+        guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
         if !allow_direct_params || threaded_locals.is_empty() {
             return false;
         }
-        !body_analysis.has_self_sends
-            && body_analysis.field_writes.is_empty()
+        !guards.body_needs_state(body_analysis)
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_non_tuple_safe_list_op
@@ -829,6 +893,7 @@ impl ThreadingPlan {
         allow_tuple_acc: bool,
         threaded_locals: &[String],
         context: CodeGenContext,
+        guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
@@ -843,10 +908,9 @@ impl ThreadingPlan {
         {
             return false;
         }
-        !body_analysis.has_self_sends
-            && body_analysis.field_writes.is_empty()
+        !guards.body_needs_state(body_analysis)
             && !effects.has_tier2_threaded_assign
-            && !effects.has_cf_mutations
+            && !guards.cf_mutations_need_state(effects)
             && !effects.has_conditional_threaded_writes
             && !effects.last_is_destructure
     }
@@ -860,6 +924,7 @@ impl ThreadingPlan {
         any_optimization_allowed: bool,
         threaded_locals: &[String],
         context: CodeGenContext,
+        guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> StateAccFallbackReason {
@@ -872,23 +937,24 @@ impl ThreadingPlan {
         if !any_optimization_allowed {
             return StateAccFallbackReason::NotLetrec;
         }
-        if body_analysis.has_self_sends {
+        if guards.self_sends_need_state(body_analysis) {
             return StateAccFallbackReason::SelfSendInBody;
         }
-        if !body_analysis.field_writes.is_empty() {
+        if guards.field_writes_need_state(body_analysis) {
             // Field writes present (self-sends already excluded above) — check
             // the specific guards.
-            return Self::diagnose_guard_failure(body_analysis, effects);
+            return Self::diagnose_guard_failure(guards, body_analysis, effects);
         }
         if matches!(context, CodeGenContext::ValueType) {
             return StateAccFallbackReason::ValueTypeContext;
         }
         // No field writes, not ValueType — check the specific guards that prevented optimization.
-        Self::diagnose_guard_failure(body_analysis, effects)
+        Self::diagnose_guard_failure(guards, body_analysis, effects)
     }
 
     /// Identify the specific guard that prevented an optimized threading convention.
     fn diagnose_guard_failure(
+        guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> StateAccFallbackReason {
@@ -898,15 +964,15 @@ impl ThreadingPlan {
             StateAccFallbackReason::Tier2ValueCallOnThreaded
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
-        } else if effects.has_cf_mutations {
+        } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
         } else if effects.has_conditional_threaded_writes {
             StateAccFallbackReason::InlineConditionalThreadedWrite
-        } else if effects.has_nlr && !body_analysis.field_writes.is_empty() {
+        } else if effects.has_nlr && guards.field_writes_need_state(body_analysis) {
             StateAccFallbackReason::NonLocalReturn
         } else if effects.last_is_destructure {
             StateAccFallbackReason::DestructureAsLastExpr
-        } else if body_analysis.has_self_sends {
+        } else if guards.self_sends_need_state(body_analysis) {
             StateAccFallbackReason::SelfSendInBody
         } else {
             StateAccFallbackReason::ControlFlowMutations
