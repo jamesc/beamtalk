@@ -6,12 +6,15 @@
 %% an escript has no `-include_lib` path to the runtime app unless ERL_LIBS is set.
 -include("../apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
-%% Any Core Erlang variable name (hand-written, or a compiler temp with its `@N`).
--define(VAR, "[A-Za-z0-9_@]+").
-
 %% ADR 0137 Phase 0 (BT-4007): gates 1-3 of the live-state model, measured in
 %% one VM, interleaved, so the gen_server round trip (about 6 us, and the
 %% dominant noise source) is out of the measurement.
+%%
+%% BT-6003: ADR 0156's cell mode is now the compiler's default, so "today" IS the cell
+%% shape and the threaded baseline cannot be generated. The gate 3 rows therefore
+%% compare the API bracket (`store/1` + `take/0`, what the compiler emits) with the
+%% bare `put`/`get` bracket (ADR 0137 section 1), not threaded against cell. The
+%% runtime and stdlib are booted, because the generated loops are real `to:do:` sends.
 %%
 %% SELF-CONTAINED: the flagged compiler prototype is gone (it lives on the
 %% BT-4007-adr0137-phase0-prototype branch), so nothing here needs a flag. The
@@ -43,22 +46,15 @@
 %% `just test-perf-smoke` runs it once with tiny counts (BT-5059), so a codegen
 %% change that moves the generated shape aborts there instead of silently.
 %%
-%% The hand-lowering matches compiler temps as `_<Base>@<N>` (see `tmp/1`) and
-%% variables it does not rename as any Core name (`?VAR`). The anchors that stay
-%% literal are the ones the lowering is about: the `'foo'` / `'__sealed_foo'`
-%% callee, the `'__class_mod__'` state key and the `maps:get`/`maps:put` of `n`.
-%%
-%% Assumption of the hand-lowering (single state effect): each self-send site
-%% is `let _SDn = case <dispatch>(.., StateVar) of ... end in let NextState =
-%% element(2, _SDn) in`, i.e. the dispatch is the statement's only state effect,
-%% so "load the next State from the cell" can replace `element(2, _SDn)`. The
-%% state variable stored before the dispatch is captured from the dispatch call
-%% itself (not assumed to be named `StateAcc`).
+%% The hand-lowering anchors on the `'foo'` / `'__sealed_foo'` callee markers and on
+%% the two `beamtalk_actor_state` calls of its bracket, and requires the
+%% `self_dispatch_cell` self-send in the caller; a missing anchor aborts with
+%% `hand_lowering_shape_changed`, a wrong match count with `hand_lowering_edit_count`.
 main([PkgDir, BatchesS, RepsS]) ->
     Batches = list_to_integer(BatchesS),
     Reps = list_to_integer(RepsS),
     SelfReps = max(1, Reps div 50),
-    ok = load_dispatch_stub(),
+    ok = boot_runtime(),
     Field = "ssb_field_probe_actor",
     Open = "ssb_open_self_probe_actor",
     Sealed = "ssb_sealed_self_probe_actor",
@@ -119,14 +115,16 @@ core(PkgDir, Class) ->
     {ok, Bin} = file:read_file(Path),
     Bin.
 
-%% `beamtalk_message_dispatch:send/3` for `max:`/`min:` on integers, the only
-%% runtime call the field probe makes.
-load_dispatch_stub() ->
-    Src = "-module(beamtalk_message_dispatch).\n"
-          "-export([send/3]).\n"
-          "send(R, 'max:', [X]) -> erlang:max(R, X);\n"
-          "send(R, 'min:', [X]) -> erlang:min(R, X).\n",
-    compile_source(Src),
+%% The generated `top:`/`arm:` loops are `to:do:` sends through the stdlib's `Integer`
+%% (BT-6003: with cell mode the self-send closure no longer gets a counted loop),
+%% and `max:`/`min:` go through the real `beamtalk_message_dispatch:send/3`, so the
+%% runtime and stdlib are started instead of stubbing the dispatch as before.
+boot_runtime() ->
+    %% The runtime's dependencies (telemetry, ...) sit beside its ebin in the rebar3 lib dir.
+    LibDir = filename:dirname(filename:dirname(filename:dirname(code:which(beamtalk_actor)))),
+    [code:add_pathz(D) || D <- filelib:wildcard(filename:join(LibDir, "*/ebin"))],
+    {ok, _} = application:ensure_all_started(beamtalk_runtime),
+    {ok, _} = application:ensure_all_started(beamtalk_stdlib),
     ok.
 
 compile_source(Src) ->
@@ -186,62 +184,54 @@ os_tmp() ->
         T -> T
     end.
 
-%% ADR 0137 lowering of the open-actor self-send, by regex edits on the
-%% generated Core Erlang: the caller stores the State the dispatch is called
-%% with and loads the next one from the cell; the callee `foo` loads `State` from
-%% the cell on entry and stores its last version on exit. Every edit asserts its
-%% match count.
+%% Hand-lowering of the open-actor self-send (BT-6003). ADR 0156's cell mode is the
+%% default, so the generated code is already the cell shape ADR 0137 proposed:
+%% fields live in the `'$bt_actor_state'` cell, a self-send is
+%% `beamtalk_actor_send:self_dispatch_cell/3`, and a method brackets its body with
+%% `beamtalk_actor_state:store(State)` on entry and `take()` on exit. The threaded
+%% baseline can no longer be generated, so what is still measurable is the bracket
+%% itself: the variant "B" swaps the callee's API pair for the bare `put`/`get`
+%% pair ADR 0137 section 1 wrote down (`o1_api` against `o1_bare` in ADR 0156).
+%% Every edit asserts its match count, and a marker that disappears aborts with
+%% `hand_lowering_shape_changed`, naming what the generated code no longer has.
 hand_lower_open(Core) ->
-    ClassModKey = atom_to_list(?BT_CLASS_MOD_KEY),
     S0 = binary_to_list(Core),
     {Pre, FooOn} = split_at(S0, "<'foo'> when 'true' ->"),
     {Foo0, Rest} = split_at(FooOn, "<'top:'> when 'true' ->"),
+    require_marker(Rest, "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'foo', [])", "open top:/arm: self-send"),
     {Foo, FooEdits} = lower_callee(Foo0),
-    {Callers0, N1} = sub(Rest,
-        "let (" ++ tmp("_SD") ++ ") = case let (" ++ tmp("_SDArgs") ++ ") = \\[\\] in let ("
-        ++ tmp("_ClassMod") ++ ") = call 'maps':'get'\\('" ++ ClassModKey ++ "', (" ++ ?VAR ++ "),",
-        "let _CellStore\\1 = call 'erlang':'put'('$bt_actor_state', \\4) in "
-        "let \\1 = case let \\2 = [] in let \\3 = call 'maps':'get'('" ++ ClassModKey ++ "', \\4,", 2),
-    {Callers1, N2} = sub(Callers0,
-        "let (" ++ ?VAR ++ ") = call 'erlang':'element'\\(2, (" ++ tmp("_SD") ++ ")\\) in",
-        "let \\1 = call 'erlang':'get'('$bt_actor_state') in", 2),
-    {list_to_binary(Pre ++ Foo ++ Callers1), FooEdits + N1 + N2}.
+    {list_to_binary(Pre ++ Foo ++ Rest), FooEdits}.
 
-%% The sealed actor's self-send is a direct call of `__sealed_foo/2`: the same
-%% edits, the callee's entry load and exit store inside `__sealed_foo`.
+%% The sealed actor's `foo` is the standalone `__sealed_foo/2`. The probe's self-send
+%% sits in a `do:` block, which may run away from home, so it still goes through
+%% `self_dispatch_cell/3` and not a static `__sealed_foo` call; the same callee edits.
 hand_lower_sealed(Core) ->
     S0 = binary_to_list(Core),
     {Pre, FooOn} = split_at(S0, "'__sealed_foo'/2  ="),
     {Foo0, Rest} = split_at(FooOn, "'__sealed_top:'/3  ="),
+    require_marker(Rest, "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'foo', [])", "sealed top: self-send"),
     {Foo, FooEdits} = lower_callee(Foo0),
-    All = Pre ++ Foo ++ Rest,
-    {Callers0, N1} = sub(All,
-        "let (" ++ tmp("_SD") ++ ") = case call '([^']+)':'__sealed_foo'\\((" ++ tmp("_SealedSelf")
-        ++ "), (" ++ ?VAR ++ ")\\)",
-        "let _CellStore\\1 = call 'erlang':'put'('$bt_actor_state', \\4) in "
-        "let \\1 = case call '\\2':'__sealed_foo'(\\3, \\4)", 4),
-    {Callers1, N2} = sub(Callers0,
-        "let (" ++ ?VAR ++ ") = call 'erlang':'element'\\(2, (" ++ tmp("_SD") ++ ")\\) in",
-        "let \\1 = call 'erlang':'get'('$bt_actor_state') in", 4),
-    {list_to_binary(Callers1), FooEdits + N1 + N2}.
+    {list_to_binary(Pre ++ Foo ++ Rest), FooEdits}.
 
-%% The callee `foo`: `n := n + 1` on `State`. Reads and the write go through the
-%% loaded copy, the load is the first statement, the store precedes the reply.
+%% The callee `foo` (`n := n + 1`): the entry `store(State)` becomes a `get` of the owner
+%% and a `put` of `{Owner, State}`, and the exit `take()` an `element(2, get(..))`; the
+%% cell is `{Owner, State}`. Anchored on the two API calls,
+%% not on the field-access code between them.
 lower_callee(Foo0) ->
-    {Foo1, A} = sub(Foo0, "call 'maps':'get'\\('n', State\\)", "call 'maps':'get'('n', _CellIn)", 1),
-    {Foo2, B} = sub(Foo1, "call 'maps':'put'\\('n', (" ++ tmp("_Val") ++ "), State\\)",
-                    "call 'maps':'put'('n', \\1, _CellIn)", 1),
-    {Foo3, C} = sub(Foo2, "let (" ++ tmp("_Val") ++ ") = ",
-                    "let _CellIn = call 'erlang':'get'('$bt_actor_state') in let \\1 = ", 1),
-    {Foo4, D} = sub(Foo3, "\\{'reply', (" ++ tmp("_Val") ++ "), State1\\}",
-                    "let _CellOut = call 'erlang':'put'('$bt_actor_state', State1) in "
-                    "{'reply', \\1, State1}", 1),
-    {Foo4, A + B + C + D}.
+    {Foo1, A} = sub(Foo0, "call 'beamtalk_actor_state':'store'\\(State\\)",
+                    "let _BareCell = call 'erlang':'get'('$bt_actor_state') in "
+                    "call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _BareCell), State})", 1),
+    {Foo2, B} = sub(Foo1, "call 'beamtalk_actor_state':'take'\\(\\)",
+                    "call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))", 1),
+    {Foo2, A + B}.
 
-%% Regex for a compiler temp: `_<Base>@<N>` since BT-4140 (#4634), `_<Base><N>` before.
-%% Both spellings are accepted, so a change of the counter separator does not
-%% break the edits again. The counter is required (`_SD` must not match `_SDArgs`).
-tmp(Base) -> Base ++ "@?[0-9]+".
+%% The literal must occur in the generated code, else the benchmark would no longer
+%% measure a self-send.
+require_marker(S, Literal, What) ->
+    case string:find(S, Literal) of
+        nomatch -> erlang:error({hand_lowering_shape_changed, What, missing, Literal});
+        _ -> ok
+    end.
 
 %% Regex substitution that must match exactly `Expected` times.
 sub(S, Re, Repl, Expected) ->
