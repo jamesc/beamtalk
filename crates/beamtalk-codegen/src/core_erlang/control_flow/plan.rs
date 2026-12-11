@@ -235,11 +235,6 @@ struct BodyEffects {
     /// ADR 0137: the body (or condition) holds a call bracketed with a
     /// `State` store/reload (actor instance method), as the block analysis
     /// or codegen's own classifier sees it (BT-4255).
-    /// BT-4121: the body or condition holds a guarded operator (read off
-    /// the same classifier the send emitter exempts). A hybrid loop cannot
-    /// bracket one's slow path — its parameters advance past the entry
-    /// `State` every iteration — so it falls back to `StateAcc`.
-    has_guarded_operator: bool,
     /// Body has a tier-2 value call assigned to a threaded local.
     has_tier2_threaded_assign: bool,
     /// Body has nested list ops incompatible with direct-params.
@@ -427,8 +422,6 @@ impl BodyEffects {
         // blocks as closures): a loop that drops its `State` has nothing to
         // bracket them with.
 
-        let has_guarded_operator = false;
-
         let has_nlr = beamtalk_core::semantic_analysis::facts::block_has_nlr(body)
             || condition.is_some_and(|c| {
                 matches!(c, Expression::Block(cond)
@@ -437,7 +430,6 @@ impl BodyEffects {
 
         Self {
             cond_has_state_effects,
-            has_guarded_operator,
             has_tier2_threaded_assign,
             has_non_tuple_safe_list_op,
             has_nested_counted_loop_mutation,
@@ -898,7 +890,7 @@ impl ThreadingPlan {
             return false;
         }
         !body_analysis.has_self_sends
-            && (body_analysis.field_writes.is_empty() || fault!(StatelessFieldWrites))
+            && body_analysis.field_writes.is_empty()
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_non_tuple_safe_list_op
@@ -930,7 +922,7 @@ impl ThreadingPlan {
             return false;
         }
         !body_analysis.has_self_sends
-            && (body_analysis.field_writes.is_empty() || fault!(StatelessFieldWrites))
+            && body_analysis.field_writes.is_empty()
             && !effects.has_tier2_threaded_assign
             && !effects.has_cf_mutations
             && !effects.has_conditional_threaded_writes
@@ -1007,11 +999,10 @@ impl ThreadingPlan {
             // BT-4121: a guarded operator's slow path can touch this actor's
             // fields, which a hybrid loop holds in parameters that advance
             // past the entry `State` — unbracketable, so thread instead.
-            && !effects.has_guarded_operator
             // BT-4523: a `^` stores and carries a whole `State` (ADR 0146
             // P0); a hybrid loop's `State` omits the fields its parameters
             // hold, so the throw would drop every write the loop made.
-            && (!effects.has_nlr || fault!(HybridAdmitsNlr))
+            && !effects.has_nlr
     }
 
     /// Determine why `StateAcc` fallback was chosen (if no optimized mode was selected).
@@ -1065,10 +1056,6 @@ impl ThreadingPlan {
             StateAccFallbackReason::ControlFlowMutations
         } else if effects.has_conditional_threaded_writes {
             StateAccFallbackReason::InlineConditionalThreadedWrite
-        } else if effects.has_guarded_operator {
-            // BT-4121: a hybrid body with a guarded operator falls back to
-            // `StateAcc` (a hybrid loop cannot bracket its slow path).
-            StateAccFallbackReason::GuardedOperator
         } else if effects.has_nlr && !body_analysis.field_writes.is_empty() {
             // BT-4523: a hybrid body with a `^` threads `StateAcc` (the
             // throw stores and carries a whole `State`).
@@ -1327,45 +1314,19 @@ impl ThreadingPlan {
     /// path's own `StateAcc` rebuild, and class methods have no `State` to
     /// rebuild from here either.
     ///
-    /// BT-4121: `seed_from_cell` (a flagged stateless loop's checkout) seeds
-    /// from the cell instead of the entry `State`: the loop stored its entry
-    /// `State` before running and its slow paths wrote the cell, so the cell
-    /// is the loop's exit state. Without the flag the seed is the entry
-    /// `State` exactly as before. Never seeds from the cell in a fresh-map
-    /// frame (no callback installed one there).
     pub fn generate_exit_stateacc(
         &self,
         param_names: &[String],
         generator: &mut CoreErlangGenerator,
-        seed_from_cell: bool,
     ) -> Document<'static> {
         let starts_from_fresh_map = self.packs_from_fresh_map(generator);
-        let seed_from_cell = seed_from_cell && !starts_from_fresh_map;
         if self.threaded_locals.is_empty() && !starts_from_fresh_map {
-            if seed_from_cell {
-                return docvec!["{'nil', ", super::super::threaded_ir::cell_take_call(), "}",];
-            }
             return docvec!["{'nil', ", leaf::var(self.initial_state_var.clone()), "}",];
         }
         let mut docs: Vec<Document<'static>> = Vec::new();
-        let take_var = if seed_from_cell {
-            let take_var = generator.fresh_temp_var("TakeSt");
-            docs.push(docvec![
-                "let ",
-                leaf::var(take_var.clone()),
-                " = ",
-                super::super::threaded_ir::cell_take_call(),
-                " in ",
-            ]);
-            Some(take_var)
-        } else {
-            None
-        };
         // Value-type methods and class methods have no actor State
         // to rebuild from — start from a fresh empty map instead.
-        let mut current = if let Some(take_var) = take_var {
-            take_var
-        } else if starts_from_fresh_map {
+        let mut current = if starts_from_fresh_map {
             let exit_var = generator.fresh_temp_var("ExitSA");
             docs.push(docvec![
                 "let ",
@@ -1588,17 +1549,9 @@ impl ThreadingPlan {
     /// [`Self::initial_state_var`] unconditionally, which is the ambient actor
     /// `State`, unbound in an actor class method (`erlc` rejects the module
     /// with `unbound variable 'State'`).
-    ///
-    /// BT-4121: `seed_from_cell` (a flagged stateless loop's checkout) seeds
-    /// from the cell instead of the ambient `State`: the loop stored its
-    /// entry `State` before running and its slow paths wrote the cell, so
-    /// the cell is the loop's exit state. Without the flag the seed is the
-    /// ambient `State` exactly as before. Never seeds from the cell in a
-    /// fresh-map frame (no callback installed one there).
     pub fn append_repack_stateacc_doc(
         &self,
         generator: &mut CoreErlangGenerator,
-        seed_from_cell: bool,
     ) -> (Document<'static>, String) {
         // Test-only fault injection (BT-4089): the pre-fix repack, seeding
         // from the ambient actor `State` whatever the scope, so the pin below
@@ -1606,23 +1559,7 @@ impl ThreadingPlan {
         // (`tests/class_side_operand_producer_corpus.rs`).
         let force_ambient = fault!(TupleAccRepackFromAmbientState);
         let mut docs: Vec<Document<'static>> = Vec::new();
-        let take_var = if seed_from_cell && !force_ambient && !self.packs_from_fresh_map(generator)
-        {
-            let take_var = generator.fresh_temp_var("TakeSt");
-            docs.push(docvec![
-                "let ",
-                leaf::var(take_var.clone()),
-                " = ",
-                super::super::threaded_ir::cell_take_call(),
-                " in ",
-            ]);
-            Some(take_var)
-        } else {
-            None
-        };
-        let mut current = if let Some(take_var) = take_var {
-            take_var
-        } else if !force_ambient && self.packs_from_fresh_map(generator) {
+        let mut current = if !force_ambient && self.packs_from_fresh_map(generator) {
             let fresh_map_var = generator.fresh_temp_var("InitMap");
             docs.push(docvec![
                 "let ",
@@ -1672,19 +1609,17 @@ impl ThreadingPlan {
     /// call has bound `extract_doc`'s `FoldResult`. Normally the extracted
     /// locals are repacked into the `{'nil', Map}` carrier the producer site
     /// unpacks. BT-4629: when `discard` (the producer's locals are never read
-    /// again, `LoopMode::discarded_fold_block`) and no guarded-op bracket owes
-    /// a cell take, nothing reads the map, so the carrier is just `{'nil'}`.
+    /// again, `LoopMode::discarded_fold_block`) nothing reads the map, so the carrier is just `{'nil'}`.
     pub fn closed_fold_tail_doc(
         &self,
         generator: &mut CoreErlangGenerator,
         extract_doc: Document<'static>,
-        guarded_op_bracket: bool,
         discard: bool,
     ) -> Document<'static> {
-        if discard && !guarded_op_bracket {
+        if discard {
             return docvec!["{'nil'}"];
         }
-        let (repack_doc, stateacc) = self.append_repack_stateacc_doc(generator, guarded_op_bracket);
+        let (repack_doc, stateacc) = self.append_repack_stateacc_doc(generator);
         docvec![
             extract_doc,
             repack_doc,

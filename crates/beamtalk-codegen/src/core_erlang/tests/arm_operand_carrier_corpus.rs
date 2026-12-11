@@ -322,8 +322,8 @@ fn value_type_field_writing_folds_in_match_arms_are_rejected_with_the_match_arm_
 // registers it there too (`is_family_only_fold_value_site`). Before BT-4287 it was compiled
 // in place: `x + (self.items inject: 0 into: [...])` in a `do:` body crashed with `Tuple does
 // not understand 'plusFromNumber:'`, a `collect:` answered the raw `{Value, State}` pairs, and
-// a `do:` as a receiver dropped every write. `ConstructCarrierInPlace` fails on each of them
-// with the registration withheld (`FoldOperandFamilyOnlyInPlace`); the right answers are run
+// a `do:` as a receiver dropped every write. `ConstructCarrierInPlace` failed on each of them
+// with the registration withheld (that fault was retired, BT-5982); the right answers are run
 // on a BEAM in `stdlib/test/bt4003residuals_test.bt`.
 
 /// The inner constructs: every fold kind and counted loop, each writing no outer local but
@@ -543,9 +543,8 @@ fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier
 // operand through `threaded_expression`. Proved here over every outer body of the fold-body
 // corpus and the method root, in both directions: every cell is accepted, compiles clean and
 // lowers its construct as a producer of the frame (or, in a real closure, compiles no carrier
-// at all: it runs against the actor-state cell, ADR 0137); and with the registration withheld
-// (`UnsequencedOperandInPlace`) every cell whose construct was a producer reports
-// `ConstructCarrierInPlace`, in every frame kind (an `on:do:`/`ensure:` arm included). The
+// at all: it runs against the actor-state cell, ADR 0137); (the proof with the registration withheld was retired with its fault,
+// BT-5982). The
 // right answers are run on a BEAM in `stdlib/test/bt4003residuals_test.bt`. (A cast, a
 // destructuring and a loop statement's receiver are statements only:
 // `STATEMENT_ONLY_POSITIONS`, at the method root. A `match:` guard allows only comparisons

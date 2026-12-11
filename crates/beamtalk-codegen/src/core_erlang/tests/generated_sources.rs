@@ -4,8 +4,7 @@
 //! BT-4020 / BT-5982: the generated actor-program corpus (the construct matrix,
 //! the statement corpus and the drawn programs) shared by `paren_transparency`,
 //! and the check that its construct matrix compiles through `erlc`. (The
-//! `UnbracketedUserCodeSend` site probe that used to live here went with the
-//! cell brackets.)
+//! bracket site probe that used to live here went with the cell brackets.)
 
 use crate::core_erlang::CodegenOptions;
 use crate::core_erlang::dropped_assignment_probe::{PRELUDE, corpus};

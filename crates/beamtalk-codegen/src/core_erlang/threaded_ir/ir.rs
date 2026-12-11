@@ -66,9 +66,6 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     NotLetrec,
     /// Destructure assignment as last expression (incompatible with tuple-acc).
     DestructureAsLastExpr,
-    /// Guarded operator in the body or condition (BT-4121: a hybrid loop
-    /// cannot bracket its slow path, so the loop threads `StateAcc`).
-    GuardedOperator,
     /// A `^` in a body that writes fields (BT-4523): a hybrid loop holds
     /// those writes in parameters its `State` omits, and a `^` stores and
     /// carries that `State`, so the loop threads `StateAcc`.
@@ -98,9 +95,6 @@ impl std::fmt::Display for StateAccFallbackReason {
             Self::NotLetrec => write!(f, "not a letrec loop"),
             Self::DestructureAsLastExpr => {
                 write!(f, "destructure assignment as last expression")
-            }
-            Self::GuardedOperator => {
-                write!(f, "guarded operator in loop body or condition")
             }
             Self::NonLocalReturn => {
                 write!(f, "`^` in a field-writing loop body or condition")
@@ -1198,25 +1192,14 @@ pub(in crate::core_erlang) enum ThreadedStmt {
     /// `slot` is the state slot of the 4-tuple: one version renders bare, two
     /// or more render as a tuple in order.
     ///
-    /// ADR 0137 §5 / ADR 0146: where the actor-state cell is live
-    /// (`cell_live`, an actor instance method's threaded body) the throw
-    /// stores its slot to the cell first (`cell_store`), so the cell is
-    /// current whenever a `^` starts: a cleanup the throw runs reads it, and
-    /// the method's NLR boundary commits it
-    /// (`beamtalk_actor_state:commit/2`). Built by
-    /// `CoreErlangGenerator::nlr_throw_stmt` for a `^` a conditional arm
-    /// lowers to `ThreadedIr` (BT-3374's self-send value, BT-3495's
-    /// field-write value); the generic `Return` lowering builds its throw as
-    /// text from the same `nlr_throw_stores_cell` decision.
+    /// Built by `CoreErlangGenerator::nlr_throw_stmt` for a `^` a conditional
+    /// arm lowers to `ThreadedIr` (BT-3374's self-send value, BT-3495's
+    /// field-write value).
     NlrThrow {
         token: TokenId,
         value: ValueRef,
         slot: Vec<VersionedVar>,
         result_var: String,
-        /// Whether the actor-state cell is live where the throw starts.
-        cell_live: bool,
-        /// Whether the throw stores its (single) slot to the cell first.
-        cell_store: bool,
         span: Span,
     },
 

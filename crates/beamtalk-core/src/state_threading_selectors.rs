@@ -588,8 +588,7 @@ pub fn is_result_exclusive_arms_selector(sel: &str) -> bool {
 // ─── ADR 0137 (BT-4020): which sends may run user code ──────────────────────
 
 /// ADR 0137 §1–2: whether a send, as a *call*, may run one of this actor's
-/// blocks or methods in the calling process — the classification the cell
-/// bracket (`SyncedCall`) and its verifier (`UnbracketedUserCodeSend`) key on.
+/// blocks or methods in the calling process.
 /// Derived entirely from the tables above and [`WellKnownSelector`], so there
 /// is no second list to keep in step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

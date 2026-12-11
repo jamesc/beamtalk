@@ -17,8 +17,8 @@
 //! whose carried state was read while its loop marker was innermost
 //! (`VerifyError::NlrThrowInHybridLoop`, `checkout_hybrid_loop`). The corpus
 //! is loop shape x `^` position x field write before/after the `^`: clean and
-//! `erlc`-valid with the gate on, and with the gate off
-//! (`Fault::HybridAdmitsNlr`) every shape that lowers hybrid reports.
+//! `erlc`-valid with the gate on, (the proof with the
+//! gate off was retired with the threaded lowering, BT-5982).
 
 use super::assert_all_compile_through_erlc;
 use super::codegen;

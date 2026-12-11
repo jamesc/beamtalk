@@ -16,10 +16,9 @@
 //! (`VerifyError::UnbracketedNlrClosure`): a `^`-holding operand of a send
 //! classified `No` outside every window, compiled as a closure with no
 //! covering store. The corpus is how the closure is called x where the call
-//! sits x whether a field write precedes it: clean and `erlc`-valid, and with
-//! the fix off (`Fault::NlrClosuresUnstored`) every shape that relied on it
-//! reports, while the shapes covered independently (a bracketed send, the
-//! `on:do:` entry store, an inlined construct) stay clean.
+//! sits x whether a field write precedes it: clean and `erlc`-valid, (the
+//! fault-injection proof with the fix off was retired with the threaded
+//! lowering, BT-5982).
 //!
 //! BT-4532 (ADR 0146) widens the rule from block literals to every operand
 //! that may be a block: a construct that runs a block parameter or variable
@@ -31,10 +30,7 @@
 //!
 //! BT-4612: the one remaining pre-store (a conditional's non-Boolean
 //! fallback) records the `State` version it stores and is verified after the
-//! version its frame has bound (`VerifyError::StalePrestore`). With the store
-//! read before the conditional's receiver is sequenced
-//! (`Fault::PrestoreReadsBeforeOperands`), every row whose receiver steps
-//! `State` reports and no other does. A parenthesised block literal operand
+//! version its frame has bound (`VerifyError::StalePrestore`). A parenthesised block literal operand
 //! (`([^5]) value`) is the literal: `ast::normalize` peels send operands
 //! before codegen (BT-4059), so every place that matches an operand as a
 //! block literal sees it bare, and these rows report with the fix off like

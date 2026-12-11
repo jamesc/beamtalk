@@ -454,12 +454,11 @@ impl CoreErlangGenerator {
     pub(super) fn on_do_catch_boundary(
         &mut self,
         vars: OnDoCatchVars,
-        pre_region_state: &str,
         try_region: TryRegion,
         span: beamtalk_core::source_analysis::Span,
         handler: Document<'static>,
     ) -> Document<'static> {
-        let cell = self.on_do_cell_boundary(&vars.ex_class_term, pre_region_state, span);
+        let cell = self.on_do_cell_boundary(&vars.ex_class_term);
         // ADR 0137 §5: the cell's half, restored first, before the exception
         // is wrapped.
         let mut steps: Vec<CatchStep> = cell
@@ -607,10 +606,8 @@ impl CoreErlangGenerator {
 
         let handler_apply =
             self.make_handler_apply(handler_var.clone(), ex_obj_var, handler_takes_arg);
-        let pre_region_state = self.state_var_to_store();
         let catch_boundary = self.on_do_catch_boundary(
             catch_vars,
-            &pre_region_state,
             TryRegion {
                 // BT-4366: the protected block's apply is nested in the `try`.
                 body: docvec![
@@ -967,7 +964,7 @@ impl CoreErlangGenerator {
         let ExceptionOuterState {
             prefix: outer_prefix,
             state: current_state,
-            private_scratch,
+            ..
         } = self.exception_body_outer_state();
         // seed `__local__` keys for outer locals mutated by either the
         // try (receiver) block or the handler block — only one of the two ever
@@ -1056,16 +1053,8 @@ impl CoreErlangGenerator {
         // `try` and the class filter end to end: NLR pass-through, restore,
         // wrap, filter, this handler, the `'false'` re-raise and the
         // exhaustive fallback.
-        // (A frame with no `State` chain holds a private scratch map as its outer
-        // state; the cell's pre-region version is then the enclosing `State`.)
-        let pre_region_state = if private_scratch {
-            self.state_var_to_store()
-        } else {
-            current_state.clone()
-        };
         docs.push(self.on_do_catch_boundary(
             catch_vars,
-            &pre_region_state,
             TryRegion {
                 body: Document::Vec(try_docs),
                 result_var: state_after_try,

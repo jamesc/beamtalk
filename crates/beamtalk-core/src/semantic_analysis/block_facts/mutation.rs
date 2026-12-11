@@ -76,19 +76,6 @@ impl BlockMutationAnalysis {
         !self.field_writes.is_empty() || self.has_self_sends || self.has_user_code_sends
     }
 
-    /// ADR 0137: whether the block holds a call that is bracketed with a
-    /// store/reload of `State` in an actor instance method (the switch is on
-    /// and the block has a send that may run user code). It threads `State`
-    /// like a state effect does, and cannot keep its fields in pre-extracted
-    /// loop parameters (hybrid mode): the cell must hold the whole `State`
-    /// map at the call. Deliberately not part of [`Self::has_state_effects`]:
-    /// that one is context-free, and a value-type, class-side or REPL block
-    /// has no actor `State` to bracket (the caller knows the context).
-    #[must_use]
-    pub fn has_synced_user_code_sends(&self) -> bool {
-        self.has_user_code_sends
-    }
-
     /// Whether a loop or fold over this block is lowered with mutation
     /// threading, in a method of kind `root` (`None`: a top-level expression,
     /// the REPL or a script). The one per-context rule: codegen's
@@ -111,25 +98,6 @@ impl BlockMutationAnalysis {
         root: Option<RootMethodKind>,
         actor_state_eligible: bool,
     ) -> bool {
-        self.needs_mutation_threading_with(
-            root,
-            actor_state_eligible,
-            self.has_synced_user_code_sends(),
-        )
-    }
-
-    /// [`Self::needs_mutation_threading`] with the ADR 0137 bracket decided by
-    /// the caller (`synced`: this block holds a call bracketed with a
-    /// `State` store/reload where it is compiled). Codegen passes its own
-    /// context-aware answer (`synced_calls_active`); the context-free default
-    /// above reads only the global switch.
-    #[must_use]
-    pub fn needs_mutation_threading_with(
-        &self,
-        root: Option<RootMethodKind>,
-        actor_state_eligible: bool,
-        synced: bool,
-    ) -> bool {
         let captured_local_mutation = || {
             self.captured_reads
                 .iter()
@@ -139,8 +107,7 @@ impl BlockMutationAnalysis {
             None => self.has_mutations(),
             Some(RootMethodKind::Class) => captured_local_mutation(),
             Some(RootMethodKind::Actor) => {
-                (actor_state_eligible && (self.has_state_effects() || synced))
-                    || !self.local_writes.is_empty()
+                (actor_state_eligible && self.has_state_effects()) || !self.local_writes.is_empty()
             }
             Some(RootMethodKind::ValueType) => {
                 !self.field_writes.is_empty() || captured_local_mutation()
@@ -843,16 +810,6 @@ pub fn is_result_try_do(receiver: &Expression, selector_name: &str) -> bool {
                 ..
             } if name.name == "Result"
         )
-}
-
-/// ADR 0137 (BT-4020): whether a `whileTrue:`/`whileFalse:` `condition` holds
-/// a call bracketed with a `State` store/reload
-/// ([`BlockMutationAnalysis::has_synced_user_code_sends`]). The caller adds it
-/// to [`while_condition_has_state_effects`] in an actor instance method only.
-#[must_use]
-pub fn while_condition_has_synced_user_code_sends(condition: &Expression) -> bool {
-    matches!(condition, Expression::Block(block)
-        if analyze_block(block).has_synced_user_code_sends())
 }
 
 /// ADR 0118 phase 3 / BT-3845: whether a `whileTrue:`/`whileFalse:`

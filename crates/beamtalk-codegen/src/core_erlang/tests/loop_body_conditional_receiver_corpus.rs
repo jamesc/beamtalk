@@ -25,8 +25,7 @@
 //! form x conditional x arm write x loop kind x actor context: every row passes
 //! the debug verifier and compiles through `erlc`.
 //! [`loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering`] shows
-//! the verifier catches the pre-fix lowering
-//! ([`Fault::ReceiverPreludeInTuple`]) over the same rows.
+//! the fault-injection proof against the pre-fix lowering was retired, BT-5982.
 
 use super::{assert_compiles_through_erlc, assert_parses, codegen};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -357,8 +356,7 @@ fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
 // The verifier cannot see this bug: the shape of a run-time value is not in
 // the IR, the fold body's raw-tuple unpack is an opaque statement, and `erlc`
 // accepts `element(2, X)` of any `X`. The proof is a codegen-shape check
-// ([`fold_raw_tuple_unpacks`]) over the generated corpus, shown to catch the
-// pre-fix routing ([`Fault::FoldRawTupleUnpack`]), plus the runtime
+// ([`fold_raw_tuple_unpacks`]) over the generated corpus, (its fault-injection proof against the pre-fix routing was retired, BT-5982), plus the runtime
 // rows in `stdlib/test/bt4017fold_body_block_arg_test.bt`.
 
 /// Every fold kind, with the conditional statement `{S}` as the body's last

@@ -188,8 +188,7 @@ fn sealed_value_field_send_as_server_match_scrutinee_is_bracketed() {
     // BT-4136: catalina's `Handler>>handleContinuation:` — a field write, then
     // a sealed typed Value's field getter as a `match:` scrutinee whose arms
     // send to `self`. The guarded direct call still has a dynamic-send
-    // fallback, so it is bracketed like any other call, never an
-    // `UnbracketedUserCodeSend`: debug assertions are on, so a verifier
+    // fallback, so it compiles like any other call: debug assertions are on, so a verifier
     // finding panics here rather than passing.
     let code = codegen(concat!(
         "Server subclass: Handler\n",

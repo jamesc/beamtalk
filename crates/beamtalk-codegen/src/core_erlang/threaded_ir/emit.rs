@@ -356,24 +356,21 @@ fn cell_store_call<const N: usize>(
 }
 
 /// `call 'beamtalk_actor_state':'take'()`: the one emitter of every cell
-/// reload: the loop-exit packs
-/// BT-4121 weaves it into (a flagged stateless loop seeds its exit pack from
-/// the cell, which holds the loop's slow-path writes).
+/// take (the cell-mode reply and
+/// actor-state access).
 pub(in crate::core_erlang) fn cell_take_call() -> Document<'static> {
     actor_state_call(actor_state_helper::TAKE, [])
 }
 
 /// Renders one [`ThreadedStmt::NlrThrow`]: `let R = call
 /// 'erlang':'throw'({'$bt_nlr', Tok, Val, Slot}) in`, where `Slot` is the one
-/// slot version bare, or every slot version as a tuple in order; with
-/// `cell_store`, after `let _ = beamtalk_actor_state:store(Slot) in`.
+/// slot version bare, or every slot version as a tuple in order.
 fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
     let ThreadedStmt::NlrThrow {
         token,
         value,
         slot,
         result_var,
-        cell_store,
         ..
     } = stmt
     else {
@@ -383,28 +380,19 @@ fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
         [one] => leaf::var(ctx.resolve_prefix(one)),
         many => form::tuple(many.iter().map(|var| leaf::var(ctx.resolve_prefix(var)))),
     };
-    // ADR 0137 §5 / ADR 0146: the cell is current whenever a `^` starts.
-    let store = if *cell_store {
-        form::let_discard(cell_put_call(slot_doc.clone()))
-    } else {
-        Document::Nil
-    };
-    docvec![
-        store,
-        form::let_prefix(
-            leaf::var(result_var.clone()),
-            form::call(
-                "erlang",
-                "throw",
-                [form::tuple([
-                    leaf::atom(sentinel_tags::NLR),
-                    leaf::var(token.name().to_string()),
-                    render_value(value, ctx),
-                    slot_doc,
-                ])],
-            ),
+    form::let_prefix(
+        leaf::var(result_var.clone()),
+        form::call(
+            "erlang",
+            "throw",
+            [form::tuple([
+                leaf::atom(sentinel_tags::NLR),
+                leaf::var(token.name().to_string()),
+                render_value(value, ctx),
+                slot_doc,
+            ])],
         ),
-    ]
+    )
 }
 
 /// ADR 0131 §2's `<read>`: `maps:get(Key, element(2, CF))` for a

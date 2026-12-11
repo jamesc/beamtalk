@@ -335,8 +335,8 @@ impl CoreErlangGenerator {
     /// A `^` a conditional arm lowers to `ThreadedIr`
     /// ([`ThreadedStmt::NlrThrow`](threaded_ir::ThreadedStmt::NlrThrow)):
     /// throws `value` with the arm's current `State` (`state_var`, in the
-    /// arm's threaded scope) to the method's boundary, storing it to the cell
-    /// first where the cell is live ([`Self::nlr_throw_stores_cell`]).
+    /// arm's threaded scope) to the method's boundary. It stores nothing: in
+    /// cell mode (ADR 0156) the cell is already current when a `^` starts.
     /// Answers the node and the variable its (never-produced) result binds.
     pub(in crate::core_erlang) fn nlr_throw_stmt(
         &mut self,
@@ -346,8 +346,6 @@ impl CoreErlangGenerator {
         span: Span,
     ) -> (threaded_ir::ThreadedStmt, String) {
         let result_var = self.fresh_temp_var("NlrThrow");
-        let cell_live = false;
-        let cell_store = false;
         // A gensym slot renders the arm's state variable verbatim; the arm's
         // own `Bind`s already verified the version it names.
         let slot = threaded_ir::VersionedVar::new(
@@ -360,8 +358,6 @@ impl CoreErlangGenerator {
             value,
             slot: vec![slot],
             result_var: result_var.clone(),
-            cell_live,
-            cell_store,
             span,
         };
         (stmt, result_var)

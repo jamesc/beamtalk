@@ -8,7 +8,7 @@
 //! ifTrue: [self.total := items]]]` in an actor instance method panicked the
 //! debug verifier (`NonLinearVersion` / `UnboundVersion State1`). The arm
 //! statement lowered the `match:` as a raw `{Value, State}` tuple
-//! (`generate_match`), which compiled the sent scrutinee's `SyncedCall`
+//! (`generate_match`), which compiled the sent scrutinee (a call bracket then)
 //! inside the tuple's own document. The `State` version that call binds was
 //! out of the arm frame's sight, so the arm's `State` extraction off the tuple
 //! read a version no `Bind` of the frame produced. The emitted Core Erlang was
@@ -32,9 +32,8 @@
 //! of the same splice (a scrutinee holding a local assignment, BT-3910) in
 //! every context: actor, class, value-type and plain-object methods and the
 //! REPL.
-//! [`match_scrutinee_frame_corpus_reports_the_pre_fix_lowering`] shows the
-//! verifier catches the pre-fix lowering ([`Fault::ReceiverPreludeInTuple`])
-//! over the same rows.
+//! The fault-injection proof that the verifier catches the pre-fix lowering was
+//! retired, BT-5982.
 //!
 //! BT-5291: a `^` out of a conditional nested in such an arm
 //! (`self bump match: [k -> k > 2 ifTrue: [^ k * 10]]`) was an
@@ -48,9 +47,8 @@
 //! the send's names (`InlinedClassScope`).
 //! [`match_arm_nested_return_corpus_compiles`] proves it over scrutinee x
 //! shape x return arm x position x frame x actor context (any scrutinee: the
-//! class never depended on it), and
-//! [`match_arm_nested_return_corpus_reports_the_pre_fix_lowering`] shows the
-//! verifier catches the pre-fix cache ([`Fault::InlinedClassScopeBlind`]).
+//! class never depended on it), (the
+//! fault-injection proof against the pre-fix cache was retired, BT-5982).
 
 use super::loop_body_conditional_receiver_corpus::{
     ARMS, HELPERS, LOOPS, RECEIVERS, assert_rows_pass, phase0_rejects,
@@ -61,7 +59,7 @@ use super::{assert_all_compile_through_erlc, assert_parses, codegen};
 
 /// `match:` scrutinees whose evaluation advances `State`: BT-4000's
 /// self-send receivers, and the issue's send to a parameter (`xs first`, a
-/// dynamic send that runs in a `SyncedCall` window).
+/// dynamic send that runs user code).
 fn scrutinees() -> Vec<&'static str> {
     let mut out = RECEIVERS.to_vec();
     out.extend(["(xs first)", "xs first"]);

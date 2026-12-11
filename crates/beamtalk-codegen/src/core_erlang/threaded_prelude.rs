@@ -254,13 +254,6 @@ impl CoreErlangGenerator {
         }
 
         if let Some(children) = Self::sequenced_send_children(inner) {
-            // BT-4591 fault: skip a `super` send's argument pre-sequencing.
-            let children = if fault!(SuperArgsNotPresequenced) && Self::is_super_message_send(inner)
-            {
-                Vec::new()
-            } else {
-                children
-            };
             let (mut prelude, scope) = self.sequence_children(&children, frame)?;
             let value = self.generate_expression_as_value(expr, span, &mut prelude)?;
             self.finish_precompiled_scope(scope)?;
@@ -684,9 +677,6 @@ impl CoreErlangGenerator {
     /// ([`Self::super_send_threads_state`]) — [`Self::super_send_producer`]'s
     /// shape. Every other `super` send answers a plain value.
     pub(super) fn is_super_send_producer(&self, expr: &Expression) -> bool {
-        if fault!(SuperSendNotAProducer) {
-            return false;
-        }
         matches!(expr, Expression::MessageSend { is_cast: false, .. })
             && Self::is_super_message_send(expr)
             && self.super_send_threads_state()
@@ -847,12 +837,6 @@ impl CoreErlangGenerator {
         if !self.contained_local_assignment_targets(receiver).is_empty() {
             return true;
         }
-        // Test-only fault injection: the pre-BT-4000 lowering, so the
-        // verifier's `UnboundVersion` is shown to fire on a real compile
-        // (`tests/loop_body_conditional_receiver_corpus.rs`).
-        if fault!(ReceiverPreludeInTuple) {
-            return false;
-        }
         self.in_actor_instance_context() && self.subexpr_needs_prelude(receiver)
     }
 
@@ -886,11 +870,6 @@ impl CoreErlangGenerator {
     /// scrutinee's and the arms' field writes.
     pub(super) fn sequenced_construct_operand(expr: &Expression) -> Option<&Expression> {
         match expr {
-            // Test-only fault injection: the pre-BT-5289 routing, so a
-            // producer `match:` compiles its own scrutinee and
-            // `SeedBeforeScrutinee` can seed ahead of it
-            // (`tests/match_scrutinee_state_corpus.rs`).
-            Expression::Match { .. } if fault!(SeedBeforeScrutinee) => None,
             Expression::Match { value, .. } => Some(value.as_ref()),
             _ => Self::conditional_send_receiver(expr),
         }
@@ -1314,7 +1293,7 @@ impl CoreErlangGenerator {
         let Some(k) = children
             .iter()
             .rposition(|child| self.subexpr_needs_prelude(child))
-            .max(self.sequence_children_racing_point(children))
+            .max(self.last_racing_operand(children))
         else {
             return Ok((prelude, scope));
         };

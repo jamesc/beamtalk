@@ -118,11 +118,7 @@ impl CoreErlangGenerator {
         other: Document<'static>,
         span: Span,
     ) -> Document<'static> {
-        let foreign = if fault!(RelayForeignOnErrorPath) {
-            // The catch before ADR 0146 R1: a foreign `^` takes the error
-            // path, whose cleanup's writes die with the re-raise.
-            None
-        } else if fault!(RelayNoRelay) {
+        let foreign = if fault!(RelayNoRelay) {
             // With the relay off, a foreign clause that shared its cleanup
             // (BT-4598) keeps it as its own, as it compiled before sharing.
             foreign.map(|foreign| match (&foreign.body, &relay) {

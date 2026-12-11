@@ -17,7 +17,6 @@ fn plain_generator() -> CoreErlangGenerator {
 fn clean_effects() -> BodyEffects {
     BodyEffects {
         cond_has_state_effects: false,
-        has_guarded_operator: false,
         has_tier2_threaded_assign: false,
         has_non_tuple_safe_list_op: false,
         has_nested_counted_loop_mutation: false,
@@ -128,7 +127,6 @@ fn fallback_reason_display_all_variants() {
         StateAccFallbackReason::ValueTypeContext,
         StateAccFallbackReason::NotLetrec,
         StateAccFallbackReason::DestructureAsLastExpr,
-        StateAccFallbackReason::GuardedOperator,
     ];
     for v in &variants {
         assert!(!v.to_string().is_empty(), "variant {v:?} has empty display");
@@ -990,7 +988,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 
 // ─── closed_fold_tail_doc (BT-4647) ─────────────────────────────────────────
 
-fn closed_tail(guarded_op_bracket: bool, discard: bool) -> String {
+fn closed_tail(discard: bool) -> String {
     let mut generator = plain_generator();
     let plan = make_plan(
         vec!["x".into()],
@@ -1001,34 +999,20 @@ fn closed_tail(guarded_op_bracket: bool, discard: bool) -> String {
         vec![],
         vec![],
     );
-    plan.closed_fold_tail_doc(
-        &mut generator,
-        Document::Str("EXTRACT "),
-        guarded_op_bracket,
-        discard,
-    )
-    .to_pretty_string()
+    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard)
+        .to_pretty_string()
 }
 
 #[test]
-fn closed_fold_tail_discarded_without_bracket_is_bare_carrier() {
-    assert_eq!(closed_tail(false, true), "{'nil'}");
+fn closed_fold_tail_discarded_is_bare_carrier() {
+    assert_eq!(closed_tail(true), "{'nil'}");
 }
 
 #[test]
 fn closed_fold_tail_keeps_repack_unless_discarded() {
-    let tail = closed_tail(false, false);
+    let tail = closed_tail(false);
     assert!(
         tail.starts_with("EXTRACT ") && tail.contains("{'nil', "),
         "a non-discarded fold repacks its carrier. Got: {tail}"
-    );
-}
-
-#[test]
-fn closed_fold_tail_guarded_op_bracket_keeps_repack_even_when_discarded() {
-    let tail = closed_tail(true, true);
-    assert!(
-        tail.contains("{'nil', ") && tail.contains("'take'"),
-        "a guarded-op bracket owes a cell take, so the repack stays. Got: {tail}"
     );
 }

@@ -600,19 +600,6 @@ pub(in crate::core_erlang) enum VerifyError {
     /// scope's own single state).
     NlrThrowWithoutSlot { at: Span },
 
-    /// ADR 0146 (BT-4535): an [`ThreadedStmt::NlrThrow`] where the
-    /// actor-state cell is live (`cell_live`, an actor instance method's
-    /// threaded body) that does not store its state to the cell before it
-    /// throws. Invariant, in every scope kind whose state lives in the cell:
-    /// the cell is current whenever a `^` starts, because the method's NLR
-    /// boundary commits the cell, not the copy the throw carries, and a
-    /// cleanup the throw runs reads the cell. The repro: `flag ifTrue:
-    /// [^(self.count := self.count + 10)]` (BT-3495's arm lowering) threw
-    /// the written `State` without storing it, so the boundary committed
-    /// the cell from before the write; found by the test-build check in
-    /// `beamtalk_actor_state:commit/2` over `BUnit`.
-    NlrThrowWithoutCellStore { at: Span },
-
     /// BT-4288 / BT-4312: a REPL `^` run in place (`beamtalk-core`'s
     /// `block_facts::repl_eval_returns`: at the root, in a conditional arm,
     /// an evaluated or protected block, a loop or fold body; not the input's
@@ -2044,20 +2031,11 @@ impl VerifyWalk<'_> {
             // ADR 0041 §State-Carrying NLR: a `^` throw reads its slot
             // versions and value like a `Return` reads its own.
             ThreadedStmt::NlrThrow {
-                value,
-                slot,
-                cell_live,
-                cell_store,
-                span,
-                ..
+                value, slot, span, ..
             } => {
                 if slot.is_empty() {
                     self.errors
                         .push(VerifyError::NlrThrowWithoutSlot { at: *span });
-                }
-                if *cell_live && !*cell_store {
-                    self.errors
-                        .push(VerifyError::NlrThrowWithoutCellStore { at: *span });
                 }
                 for v in slot {
                     self.check_use(v, *span);

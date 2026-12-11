@@ -95,7 +95,7 @@ impl CoreErlangGenerator {
         // actor's state threads `State` rather than run its blocks as closures
         // against the cell (a bracketed call, or a plain field read, which must
         // see the version the method holds).
-        analysis.needs_mutation_threading_with(root, actor_state_eligible, false)
+        analysis.needs_mutation_threading(root, actor_state_eligible)
     }
 
     /// Whether an evaluated literal block (`[...] value`) is lowered in place with
@@ -106,7 +106,7 @@ impl CoreErlangGenerator {
         &self,
         analysis: &block_analysis::BlockMutationAnalysis,
     ) -> bool {
-        self.needs_mutation_threading_with_synced(analysis, false)
+        self.needs_mutation_threading(analysis)
     }
 
     /// Whether the evaluated literal block `block` is inlined with its writes
@@ -223,9 +223,6 @@ impl CoreErlangGenerator {
         &self,
         expr: &'a Expression,
     ) -> Option<(&'a Block, &'a [Expression])> {
-        if fault!(EvaluatedBlockNotAProducer) {
-            return None;
-        }
         beamtalk_core::semantic_analysis::block_facts::literal_block_value_send(expr)
             .filter(|(block, _)| self.actor_producer_claims_block(block))
     }
@@ -258,31 +255,6 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn name_is_unbound_here(&self, name: &str) -> bool {
         !matches!(name, "self" | "super" | "true" | "false" | "nil")
             && self.lookup_var(name).is_none()
-    }
-
-    /// [`Self::needs_mutation_threading`] with the bracket's contribution
-    /// decided by the caller ([`Self::block_arg_needs_threading_with`]).
-    fn needs_mutation_threading_with_synced(
-        &self,
-        analysis: &block_analysis::BlockMutationAnalysis,
-        synced: bool,
-    ) -> bool {
-        if synced {
-            return self.needs_mutation_threading(analysis);
-        }
-        let root = if self.is_repl_mode() {
-            None
-        } else if self.threads_no_actor_state() {
-            Some(RootMethodKind::Class)
-        } else if self.context == CodeGenContext::Actor {
-            Some(RootMethodKind::Actor)
-        } else {
-            Some(RootMethodKind::ValueType)
-        };
-        let actor_state_eligible = !ThreadedFamilies::from_matches(&self.eligible_families())
-            .as_slice()
-            .is_empty();
-        analysis.needs_mutation_threading_with(root, actor_state_eligible, false)
     }
 
     /// Returns `true` if the block body contains list op message sends
@@ -428,18 +400,8 @@ impl CoreErlangGenerator {
     /// fold treats as carried the same way: such a body threads the bindings map
     /// (the REPL always has that ambient carrier).
     pub(in crate::core_erlang) fn block_arg_needs_threading(&self, block: &Block) -> bool {
-        self.block_arg_needs_threading_with(block, true)
-    }
-
-    /// [`Self::block_arg_needs_threading`] with the ADR 0137 bracket decided by
-    /// the caller: a conditional arm or protected body that holds a bracketed
-    /// call threads `State` through it (`synced`), a loop or fold body does
-    /// not. A body with no state effect of its own is a plain closure that
-    /// runs in cell mode ([`Self::in_cell_closure`]); the loop call as a whole
-    /// is the bracket.
-    fn block_arg_needs_threading_with(&self, block: &Block, synced: bool) -> bool {
         let analysis = self.block_profile_or_analyze(block);
-        self.needs_mutation_threading_with_synced(&analysis, synced)
+        self.needs_mutation_threading(&analysis)
             || self.body_has_list_op_cross_scope_mutations(block)
             // BT-3823: in the REPL, a block that writes a binding anywhere (a
             // conditional arm whose write sits in a fold inside a nested
@@ -478,8 +440,7 @@ impl CoreErlangGenerator {
     /// so the lowering and the caller that unpacks it cannot disagree.
     pub(in crate::core_erlang) fn loop_body_has_carried_mutations(&self, body: &Block) -> bool {
         !self.loop_threaded_locals(body, None).is_empty()
-            || (self.block_arg_needs_threading_with(body, false)
-                && self.loop_has_ambient_carrier(body))
+            || (self.block_arg_needs_threading(body) && self.loop_has_ambient_carrier(body))
     }
 
     /// BT-3999: whether a `whileTrue:`/`whileFalse:` `condition` has a state

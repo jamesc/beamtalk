@@ -18,29 +18,7 @@ use beamtalk_core::ast::Expression;
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
-#[cfg(any(test, feature = "test"))]
-use super::fault;
 use super::threaded_expr::ProducerTail;
-
-/// Which sites of an actor loop or fold threading only `State` a frame body
-/// registers beyond the core rule's (`is_loop_body_producer_site`): both,
-/// except under a test-only fault that withholds one kind.
-#[derive(Debug, Clone, Copy)]
-struct FamilyOnlySites {
-    /// BT-4287: the value-bearing sites the core rule leaves out under a fold
-    /// frame (`is_family_only_fold_value_site`).
-    value_sites: bool,
-    /// BT-4310: the operands the sequencing rule leaves to another lowering
-    /// (`family_only_operand_site_exprs`).
-    unsequenced_operands: bool,
-}
-
-impl FamilyOnlySites {
-    const ALL: Self = Self {
-        value_sites: true,
-        unsequenced_operands: true,
-    };
-}
 
 impl CoreErlangGenerator {
     /// BT-4629: the span of the body block of `expr` when it is a plain
@@ -174,56 +152,6 @@ impl CoreErlangGenerator {
         fold: bool,
         arm: bool,
     ) -> Vec<&'a Expression> {
-        self.body_producer_site_exprs_with(stmt, fold, arm, FamilyOnlySites::ALL)
-    }
-
-    /// The sites [`Self::with_body_producer_sites`] registers for `stmt`:
-    /// [`Self::body_producer_site_exprs`], except that the test-only fault
-    /// `FoldOperandFamilyOnlyInPlace` withholds the BT-4287 sites
-    /// ([`Self::is_family_only_fold_value_site`]) while the check still reads
-    /// them.
-    fn registered_body_producer_site_exprs<'a>(
-        &self,
-        stmt: &'a Expression,
-        fold: bool,
-        arm: bool,
-    ) -> Vec<&'a Expression> {
-        // (The BT-4310 sites hold the BT-4287 operand sites' constructs too,
-        // so the BT-4287 fault withholds both, as before BT-4287.)
-        if fault!(FoldOperandFamilyOnlyInPlace) {
-            return self.body_producer_site_exprs_with(
-                stmt,
-                fold,
-                arm,
-                FamilyOnlySites {
-                    value_sites: false,
-                    unsequenced_operands: false,
-                },
-            );
-        }
-        if fault!(UnsequencedOperandInPlace) {
-            return self.body_producer_site_exprs_with(
-                stmt,
-                fold,
-                arm,
-                FamilyOnlySites {
-                    value_sites: true,
-                    unsequenced_operands: false,
-                },
-            );
-        }
-        self.body_producer_site_exprs(stmt, fold, arm)
-    }
-
-    /// [`Self::body_producer_site_exprs`], with the family-only sites `family`
-    /// names.
-    fn body_producer_site_exprs_with<'a>(
-        &self,
-        stmt: &'a Expression,
-        fold: bool,
-        arm: bool,
-        family: FamilyOnlySites,
-    ) -> Vec<&'a Expression> {
         use beamtalk_core::semantic_analysis::block_facts::{
             LoopBodyContext, is_loop_body_producer_site, loop_body_producer_sites,
         };
@@ -239,20 +167,11 @@ impl CoreErlangGenerator {
         let mut sites: Vec<&Expression> = loop_body_producer_sites(stmt)
             .into_iter()
             .filter(|site| {
-                is_loop_body_producer_site(site, &ctx)
-                    || (family.value_sites && self.is_family_only_fold_value_site(site))
+                is_loop_body_producer_site(site, &ctx) || self.is_family_only_fold_value_site(site)
             })
             .collect();
         Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
-        if family.unsequenced_operands {
-            Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
-        }
-        #[cfg(any(test, feature = "test"))]
-        if arm && fault::in_plain_arm() && fault!(ArmLoopOrFoldSitesOnly) {
-            sites.retain(|site| {
-                beamtalk_core::semantic_analysis::block_facts::producer_body_block(site).is_some()
-            });
-        }
+        Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
         sites
     }
 
@@ -344,19 +263,6 @@ impl CoreErlangGenerator {
             ),
             span,
         );
-    }
-
-    /// [`Self::family_only_operand_site_exprs`] as the method root registers
-    /// them: none under the test-only fault `UnsequencedOperandInPlace`, while
-    /// the method root's check still reads them.
-    pub(super) fn registered_family_only_operand_site_exprs<'a>(
-        &self,
-        stmt: &'a Expression,
-    ) -> Vec<&'a Expression> {
-        if fault!(UnsequencedOperandInPlace) {
-            return Vec::new();
-        }
-        self.family_only_operand_site_exprs(stmt)
     }
 
     /// BT-4287: whether `site`, a value-bearing site of a frame-body statement
@@ -517,7 +423,7 @@ impl CoreErlangGenerator {
         let mut sites: std::collections::HashSet<Span> = self.local_producer_sites.clone();
         for stmt in body {
             sites.extend(
-                self.registered_body_producer_site_exprs(stmt, fold, arm)
+                self.body_producer_site_exprs(stmt, fold, arm)
                     .into_iter()
                     .map(Expression::span),
             );

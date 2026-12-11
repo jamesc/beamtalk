@@ -121,7 +121,6 @@ impl CoreErlangGenerator {
                 0,
             )?;
             docs.push(lowered.body_doc);
-            docs.insert(0, lowered.prestore);
 
             // After foldl: extract vars from result tuple, repack into StateAcc.
             let fold_result = self.fresh_temp_var("FoldResult");
@@ -150,12 +149,7 @@ impl CoreErlangGenerator {
             } else {
                 // Re-pack updated locals into StateAcc so the outer method-body
                 // threading (`maps:get` in `lower_body_exprs_with_reply`) can extract them.
-                let tail = plan.closed_fold_tail_doc(
-                    self,
-                    extract_doc,
-                    lowered.guarded_op_bracket,
-                    discard,
-                );
+                let tail = plan.closed_fold_tail_doc(self, extract_doc, discard);
                 docvec![
                     ThreadingPlan::foldl_call_doc(
                         &lambda_var,

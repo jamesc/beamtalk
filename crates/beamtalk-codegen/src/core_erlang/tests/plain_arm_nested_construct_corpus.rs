@@ -15,9 +15,8 @@
 //! (`scripts/gen-bt4460-plain-arm-nested-grid.py`): nested selector x
 //! statement position x write placement x writer, in actor, value-type and
 //! `Object` class-side methods. Each method is compiled on its own: every one
-//! is clean, and with the plain arm's producer sites withheld
-//! (`PlainArmOpaqueProducers`) every actor cell that writes the arm-local as a
-//! statement reports the construct compiled in place.
+//! is clean (the proof with the plain arm's producer sites
+//! withheld was retired with its fault, BT-5982).
 
 use super::verifier_report;
 
