@@ -264,7 +264,8 @@ fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
             for (position, body) in positions {
                 let src = format!(
                     "{header}\n  {method}\n    n := 0\n{}",
-                    body.replace("OPM", &op.replace('n', "m")).replace("OP", op)
+                    body.replace("OPM", &op.replace("n := n", "m := m"))
+                        .replace("OP", op)
                 );
                 let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
                 let (module, _) = beamtalk_core::source_analysis::parse(tokens);
