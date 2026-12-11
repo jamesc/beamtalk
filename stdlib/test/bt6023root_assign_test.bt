@@ -34,14 +34,12 @@ TestCase subclass: Bt6023RootAssignTest
     self assert: a storedClosureBumps equals: 4
     a stop
 
-  testClassPlain =>
-    self assert: (Bt6023RootAssignClass plain: 0) equals: 1
+  testClassPlain => self assert: (Bt6023RootAssignClass plain: 0) equals: 1
 
   testClassReadInReply =>
     self assert: (Bt6023RootAssignClass readInReply: 2) equals: 7
 
-  testValuePlain =>
-    self assert: (Bt6023RootAssignValue new plain: 0) equals: 1
+  testValuePlain => self assert: (Bt6023RootAssignValue new plain: 0) equals: 1
 
   testValueReadInReply =>
     self assert: (Bt6023RootAssignValue new readInReply: 2) equals: 7
