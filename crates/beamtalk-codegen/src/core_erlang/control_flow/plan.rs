@@ -975,7 +975,7 @@ impl ThreadingPlan {
             return StateAccFallbackReason::NoThreadedLocals;
         }
         if !any_optimization_allowed {
-            return StateAccFallbackReason::Other;
+            return StateAccFallbackReason::Other("not a letrec loop");
         }
         if guards.self_sends_need_state(body_analysis) {
             return StateAccFallbackReason::SelfSendInBody;
@@ -986,7 +986,7 @@ impl ThreadingPlan {
             return Self::diagnose_guard_failure(guards, body_analysis, effects);
         }
         if matches!(context, CodeGenContext::ValueType) {
-            return StateAccFallbackReason::Other;
+            return StateAccFallbackReason::Other("ValueType context");
         }
         // No field writes, not ValueType — check the specific guards that prevented optimization.
         Self::diagnose_guard_failure(guards, body_analysis, effects)
@@ -995,26 +995,28 @@ impl ThreadingPlan {
     /// Identify the specific guard that prevented an optimized threading convention.
     ///
     /// Kept (rather than deleted) because the verifier's lifted-guard check
-    /// (`StateAccLoopForLiftedGuard`) is only as strong as the labels this
-    /// produces: the distinct `SelfSendInBody` / `InlineConditionalThreadedWrite`
-    /// / `ControlFlowMutations` / `ConditionStateEffects` labels are read.
+    /// (`StateAccLoopForLiftedGuard`) reads the `SelfSendInBody` /
+    /// `InlineConditionalThreadedWrite` labels this produces, and the
+    /// loop-guard-lift corpora read `ControlFlowMutations` / `ConditionStateEffects`.
     fn diagnose_guard_failure(
         guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> StateAccFallbackReason {
-        if effects.has_non_tuple_safe_list_op || effects.has_tier2_threaded_assign {
-            StateAccFallbackReason::Other
+        if effects.has_non_tuple_safe_list_op {
+            StateAccFallbackReason::Other("nested list op with cross-scope mutation")
+        } else if effects.has_tier2_threaded_assign {
+            StateAccFallbackReason::Other("tier-2 value call on threaded local")
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
         } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
         } else if guards.conditional_writes_need_state(effects) {
             StateAccFallbackReason::InlineConditionalThreadedWrite
-        } else if (effects.has_nlr && guards.field_writes_need_state(body_analysis))
-            || effects.last_is_destructure
-        {
-            StateAccFallbackReason::Other
+        } else if effects.has_nlr && guards.field_writes_need_state(body_analysis) {
+            StateAccFallbackReason::Other("`^` in a field-writing loop body or condition")
+        } else if effects.last_is_destructure {
+            StateAccFallbackReason::Other("destructure assignment as last expression")
         } else if guards.self_sends_need_state(body_analysis) {
             StateAccFallbackReason::SelfSendInBody
         } else {

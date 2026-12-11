@@ -61,8 +61,9 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     ControlFlowMutations,
     /// Any other guard (nested list op, tier-2 value call, destructure as last
     /// expression, `^` in a field-writing body, not a letrec loop, value-type
-    /// context). Nothing branches on which; the histogram lumps them.
-    Other,
+    /// context). Nothing branches on which, so the census lumps them under
+    /// `Other`; the detail only keeps the `--warn-stateacc` text actionable.
+    Other(&'static str),
 }
 
 impl std::fmt::Display for StateAccFallbackReason {
@@ -78,7 +79,7 @@ impl std::fmt::Display for StateAccFallbackReason {
             Self::ControlFlowMutations => {
                 write!(f, "control-flow sub-expression with mutations")
             }
-            Self::Other => write!(f, "other loop guard"),
+            Self::Other(detail) => write!(f, "{detail}"),
         }
     }
 }

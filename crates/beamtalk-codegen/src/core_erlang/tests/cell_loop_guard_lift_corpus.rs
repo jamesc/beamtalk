@@ -260,7 +260,7 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
             );
         }
         if cell.effect != Effect::All {
-            // `All` holds a `^`, whose own guards (NonLocalReturn) are not lifted here.
+            // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
             assert!(
                 found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
                 "{:?} {:?}: {found:?}\n{}",
