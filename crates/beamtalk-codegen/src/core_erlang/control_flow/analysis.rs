@@ -144,7 +144,7 @@ impl CoreErlangGenerator {
             && !self.in_class_method()
             && !self.in_cell_closure()
         {
-            eligible.push(VersionPrefix::State);
+            eligible.push(VersionPrefix::Bindings);
         }
         if matches!(self.context, CodeGenContext::ValueType) && !self.in_class_method() {
             eligible.push(VersionPrefix::SelfVt);
@@ -179,7 +179,7 @@ impl CoreErlangGenerator {
         expr: &Expression,
     ) -> bool {
         match prefix {
-            VersionPrefix::State => true,
+            VersionPrefix::Bindings => true,
             VersionPrefix::SelfVt => {
                 !self.in_class_method()
                     && matches!(self.context, CodeGenContext::ValueType)
@@ -220,7 +220,7 @@ impl CoreErlangGenerator {
             .filter(|prefix| {
                 // `State` needs no body walk at all — see
                 // `Self::is_family_mutation`'s doc comment.
-                matches!(prefix, VersionPrefix::State)
+                matches!(prefix, VersionPrefix::Bindings)
                     || body.body.iter().any(|stmt| {
                         let mut hit = false;
                         beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {

@@ -86,7 +86,7 @@ impl CoreErlangGenerator {
     /// unchanged from the pre-migration two-step sequence — `fresh_temp_var`
     /// draws from one global counter shared across both steps); only the
     /// body lowering, verification, and rendering happen inside it, so
-    /// every `VersionPrefix::State` reference the body's own real `Bind`s
+    /// every `VersionPrefix::Bindings` reference the body's own real `Bind`s
     /// produce resolves under the SAME `in_loop_body` render-time context
     /// live production always used.
     pub(in crate::core_erlang) fn generate_foldl_loop_body(
@@ -255,7 +255,7 @@ impl CoreErlangGenerator {
             let backfilled_body = threaded_ir::backfill_opaque_version_gaps(
                 real_body,
                 frame,
-                &[threaded_ir::VersionPrefix::State],
+                &[threaded_ir::VersionPrefix::Bindings],
             );
             let fixture = ThreadedStmt::Threaded {
                 mode,
@@ -681,8 +681,8 @@ impl CoreErlangGenerator {
                     span,
                 ));
                 stmts.push(ThreadedStmt::Bind {
-                    target: VersionedVar::new(VersionPrefix::State, target_version, frame),
-                    source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                    target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
+                    source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                     op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
                     span,
                 });

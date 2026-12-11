@@ -568,7 +568,7 @@ impl CoreErlangGenerator {
             " end "
         ];
 
-        let mut produces = vec![VersionedVar::new(VersionPrefix::State, 0, frame)];
+        let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)];
         for param in &family_params {
             let real_seed = param.real_seed(frame);
             let gensym_seed = param.gensym_seed(frame);
@@ -892,7 +892,7 @@ impl CoreErlangGenerator {
             // A typed `Return` of the frame's current `State` version, so the
             // verifier checks the map the closure hands back is the one the
             // frame's last write bound (renders `{Value, StateAccN}`).
-            let state = VersionedVar::new(VersionPrefix::State, self.state_version(), frame);
+            let state = VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame);
             stmts.push(ThreadedStmt::Return(tv.value, state, span));
             return Ok(());
         }

@@ -197,8 +197,8 @@ fn dual_run_conditional_loop_direct_params_condition_with_prelude() {
     let mut generator = CoreErlangGenerator::new("dual_run_conditional_loop_direct_prelude");
     let frame = FrameId::new(1);
     let sum_v0 = local("sum", 0, frame);
-    let state_v0 = VersionedVar::new(VersionPrefix::State, 0, frame);
-    let state_v1 = VersionedVar::new(VersionPrefix::State, 1, frame);
+    let state_v0 = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+    let state_v1 = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
     let sd_var = generator.fresh_temp_var("SD"); // mint #1: condition's self-send dispatch temp
     let condition = vec![
         ThreadedStmt::Statement(
@@ -382,10 +382,10 @@ fn dual_run_conditional_loop_stateacc_state_prefix_matches_live_generator() {
             span: span(),
         },
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Version(VersionedVar::new(
-                VersionPrefix::State,
+                VersionPrefix::Bindings,
                 0,
                 frame,
             ))),
@@ -438,7 +438,7 @@ fn render_loop_letrec_param_list_and_final_args_use_loop_context_even_when_ambie
     // the `fun (<param_list>) -> <body_doc> apply 'FnName'/N (<final_args>)`
     // declaration, its body, and its recursive tail call are all the
     // SAME `fun` block, so `param_list` and `final_args` must resolve
-    // `VersionPrefix::State` under the identical loop context
+    // `VersionPrefix::Bindings` under the identical loop context
     // `body_doc` renders under — computing either of them under the
     // pre-loop ambient context instead would name the `fun`'s declared
     // parameter differently from what the body/recursive-call actually
@@ -463,16 +463,16 @@ fn render_loop_letrec_param_list_and_final_args_use_loop_context_even_when_ambie
         condition_value: ValueRef::Literal("'true'"),
         continue_arm: Document::Str("<'true'> when 'true' -> "),
         body: vec![ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Version(VersionedVar::new(
-                VersionPrefix::State,
+                VersionPrefix::Bindings,
                 0,
                 frame,
             ))),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 1, frame)],
         outer_args: None,
         exit_arm: Document::Str("<'false'> when 'true' -> 'ok' end "),
         entry_line: None,

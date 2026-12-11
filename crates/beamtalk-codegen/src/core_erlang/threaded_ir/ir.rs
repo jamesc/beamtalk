@@ -153,12 +153,16 @@ impl FrameId {
 /// tests construct.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(in crate::core_erlang) enum VersionPrefix {
-    /// Actor/instance state (`State`, `State1`, … — rendered as `StateAcc{N}`
-    /// inside loop bodies, `with_branch_context` conditional
-    /// branches, and `on:do:`/`ensure:` bodies; that rendering
+    /// The threaded bindings map: the REPL input expression's bindings and an
+    /// actor instance method's scratch map of locals (`State`, `State1`, … —
+    /// rendered as `StateAcc{N}` inside loop bodies, `with_branch_context`
+    /// conditional branches, and `on:do:`/`ensure:` bodies; that rendering
     /// choice is a function of generator context and stays outside the IR,
-    /// decided at Document-construction time).
-    State,
+    /// decided at Document-construction time). The rendered Core Erlang name
+    /// is still `State`. This was `VersionPrefix::State` until ADR 0156
+    /// Phase 4: actor *fields* no longer thread through it, they live in the
+    /// actor-state cell.
+    Bindings,
     /// Value-type fields (`Self`, `Self1`, …).
     SelfVt,
     /// A directly-named loop-threaded local (`Sum`, `Count`, …) as produced
@@ -227,12 +231,12 @@ impl VersionedVar {
     ///
     /// `pub(in crate::core_erlang)` (widened from private) so [`VersionCounter`]'s
     /// emitter-facing accessors — and `CoreErlangGenerator`'s `StateAcc*`
-    /// rendering, which stays outside the IR (see [`VersionPrefix::State`]'s
+    /// rendering, which stays outside the IR (see [`VersionPrefix::Bindings`]'s
     /// doc comment) — can render through this single canonical namer instead
     /// of duplicating it.
     pub(in crate::core_erlang) fn render_name(&self) -> String {
         match &self.prefix {
-            VersionPrefix::State => super::super::util::versioned_var("State", self.version),
+            VersionPrefix::Bindings => super::super::util::versioned_var("State", self.version),
             VersionPrefix::SelfVt => super::super::util::versioned_var("Self", self.version),
             VersionPrefix::Local(name) => {
                 let core_name = super::super::CoreErlangGenerator::to_core_erlang_var(name);
@@ -251,7 +255,7 @@ impl VersionedVar {
 /// normalizes through [`canonical_families`], so a construct's tuple and its
 /// family extraction can never disagree on order.
 pub(in crate::core_erlang) const FAMILY_SLOT_ORDER: [VersionPrefix; 2] =
-    [VersionPrefix::State, VersionPrefix::SelfVt];
+    [VersionPrefix::Bindings, VersionPrefix::SelfVt];
 
 /// `families` re-sorted into [`FAMILY_SLOT_ORDER`], keeping only storage
 /// families (a `Local`/`Gensym` entry is not one and is dropped).
@@ -279,7 +283,7 @@ pub(in crate::core_erlang) const LOCAL_STATE_KEY_PREFIX: &str = "__local__";
 /// ADR 0111 §Deviations flags this exact identity confusion by name: the
 /// unversioned `StateAcc` lambda parameter of foldl list-ops is "two distinct
 /// roles one string currently covers" versus the actor/instance `State`
-/// [`VersionPrefix::State`] counter, "which the IR must model as distinct
+/// [`VersionPrefix::Bindings`] counter, "which the IR must model as distinct
 /// nodes." `AccParam` is that distinct node — never a [`VersionedVar`] (it is
 /// bound exactly once per lambda invocation, not threaded across a version
 /// sequence), so [`verify`]'s linearity/liveness checks do not apply to it;
@@ -491,7 +495,7 @@ pub(in crate::core_erlang) enum ValueRef {
     /// family's current version as a trailing tuple slot — the natural fit,
     /// since [`super::emit::render_value`]'s arm for it already renders
     /// through `RenderCtx`'s own prefix resolution, which is exactly what
-    /// gives `VersionPrefix::State` its loop-context-aware `StateAcc` vs.
+    /// gives `VersionPrefix::Bindings` its loop-context-aware `StateAcc` vs.
     /// `State` spelling for free (this variant's whole reason to exist over
     /// a plain [`Self::Var`]/[`Self::Doc`]). Live since the ADR 0122 site
     /// migrations (BT-3512–BT-3516).
@@ -823,7 +827,7 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         ///
         /// `param_list` renders each `produces` entry under LOOP context, as
         /// the fixed convention name every hand-rolled reference inside
-        /// `body` hardcodes (`StateAcc` for the `VersionPrefix::State` entry
+        /// `body` hardcodes (`StateAcc` for the `VersionPrefix::Bindings` entry
         /// — e.g. `generate_unpack_at_iteration_start`'s `maps:get` prelude
         /// — or a fun parameter's own generic `to_core_erlang_var` spelling
         /// for a `VersionPrefix::Local` entry). The value actually LIVE at
@@ -835,7 +839,7 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         ///   the loop — bound to a gensym'd pattern name (e.g. `_startFlag1`
         ///   from unpacking `Args`), not the generic `StartFlag` spelling —
         ///   see [`ThreadingPlan::initial_direct_args`]'s doc comment;
-        /// - a `VersionPrefix::State` entry (`StateAcc` mode) is whatever
+        /// - a `VersionPrefix::Bindings` entry (`StateAcc` mode) is whatever
         ///   [`ThreadingPlan::generate_pack_prefix`] produced: `self`'s own
         ///   ambient `State`/`StateN` only when `threaded_locals` is empty
         ///   and the method already had a live actor state (never true for a
@@ -1531,7 +1535,7 @@ impl RebindLowering {
         else {
             return None;
         };
-        (current == Some(map) && map.prefix == VersionPrefix::State && map.frame == frame).then(
+        (current == Some(map) && map.prefix == VersionPrefix::Bindings && map.frame == frame).then(
             || Self::MapHeld {
                 key: key.clone(),
                 map: map.clone(),

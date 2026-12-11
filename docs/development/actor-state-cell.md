@@ -25,6 +25,43 @@ Tracking: BT-4006 (epic), BT-4009 (Phase 2), BT-4010, BT-4020.
 > of the threaded convention is refused at load, so cell-mode and threaded
 > classes never share a hierarchy.
 
+## Current design (ADR 0156: cell-only)
+
+This is what the compiler and runtime do now. Everything marked **Historical**
+below describes machinery that has been deleted; it is kept as the record of
+the design and its measurements.
+
+- **One home for actor fields.** An actor instance method stores the `State`
+  it is given in the actor-state cell (the `'$bt_actor_state'` process
+  dictionary entry) on entry, reads and writes fields in the cell, and answers
+  the cell (`take()`) for its reply. Nothing threads actor fields through the
+  method's locals, so no call that may run user code needs a store/call/reload
+  bracket, and there is no `SyncedCall`, no `UnbracketedUserCodeSend` and no
+  `Hybrid` loop mode.
+- **Closures** at home read and write the same cell; away from home they see
+  their creation-time capture (§3, which is still current).
+- **Self-sends.** A self-send at home calls the callee with the cell as it
+  stands. If the callee raises, the cell keeps the callee's partial writes,
+  whatever the send is spelled (`self foo`, an alias, `perform:`, a cascade).
+  The earlier rule rolled the cell back to the callee's entry state.
+- **`on:do:`** is unchanged: the handler continues with the state from before
+  the protected block, and the catch arm stores that state to the cell before
+  the handler runs (`OnDoCatch`, `CatchWithoutStateRestore`).
+- **`ensure:`** cleanup sees every write the protected code made, including
+  those of a callee that then raised (§5).
+- **`^`** that reaches an actor method commits the cell as it stands
+  (`beamtalk_actor_state:commit/2`: the cell at home, the carried state away).
+  There is no test-build check of the cell against the throw's copy.
+- **Still threaded.** Locals that a loop, fold or conditional writes thread
+  through the `StateAcc` scratch map (the `Bindings` family,
+  `VersionPrefix::Bindings`, renamed from `State` in ADR 0156 Phase 4; it
+  renders as `State`/`StateAcc` in Core Erlang). The REPL's per-input
+  bindings map uses the same family. Value types thread `Self` (`SelfVt`).
+- **`module_abi` 5.** A module compiled for the threaded convention (ABI 4)
+  is refused at load with `abi_mismatch`, so a cell-mode class and a threaded
+  class never share a hierarchy. `threads_actor_state` now means "the class's
+  methods are cell-mode methods".
+
 ## Background
 
 ### The shapes ADR 0133 Phase 3 met
@@ -90,6 +127,8 @@ An error that escapes a method returns the pre-call `State`. An actor's
 
 ### 1. Thread inside a method, sync at calls that may run user code
 
+> **Historical (ADR 0156).** This section describes the store/call/reload bracket, which BT-5982 deleted. Actor methods now keep their fields in the cell for the whole method (see Current design).
+
 Method bodies keep threading `State` in locals as today. A field read is
 `maps:get/2` on the current version and a field write binds the next one,
 with no process-dictionary access.
@@ -149,6 +188,8 @@ threaded `State`, and the caller reloads after it. Between callbacks the
 `gen_server` state is the only copy, and the cell does not exist.
 
 ### 2. Self-sends
+
+> **Historical (ADR 0156).** The threaded self-send convention below (pass `State` as an argument, rebind from the callee's answer, bracket an unresolved send) is the pre-cell-only lowering. Today a self-send at home calls the callee with the cell as it stands, and a callee that raises leaves its partial writes in the cell (see Current design). The rule about which self-sends resolve statically to a compiled method still decides the direct-call path.
 
 A self-send whose selector statically resolves to a compiled Beamtalk
 method of this actor class, or of a compiled actor superclass, is not
@@ -296,6 +337,8 @@ actor `State` from a Tier 2 block's `StateAcc`.
 
 ### 4. One node, one check
 
+> **Historical (ADR 0156).** `SyncedCall`, `UnbracketedUserCodeSend` and the fast-path rules were deleted in BT-5982. Nothing below this heading in this section describes the code.
+
 The bracket is emitted in one place, the send emitter, as one `ThreadedIr`
 node, `SyncedCall`, that renders the store, the call and the load together,
 as `OnDoCatch` does for its snapshot and restore. A new `VerifyError`,
@@ -362,6 +405,8 @@ threaded self-send that passes `State` as an argument, and the verifier
 checks both.
 
 ### 4b. Stateless loops bracket the guarded-operator slow path
+
+> **Historical (ADR 0156).** The whole of §4b is history. The guarded-operator bracket (BT-5982) and the `Hybrid` loop mode (BT-5950) it refers to are deleted, so every paragraph that mentions a bracketing loop or a hybrid loop ("A hybrid loop cannot bracket", "A hybrid loop keeps `PreState`", `lower_hybrid_field_rebind`, `FieldWriteInBracketedLoop`, `StaleReadInBracketedLoop`, `UnbracketedGuardedOperator`) describes machinery that no longer exists.
 
 A loop that keeps its variables in parameters (tuple-accumulator folds,
 direct-params counted and `while` loops, the dict and list lowerings) holds
@@ -524,17 +569,15 @@ owner stamp it read to tell this actor's state from another's (BT-4448), are
 gone. A closure's `^` carries `view/2`: the cell at home, the creation-time
 capture away.
 
-Entering an `ensure:` stores the current `State` to the cell, and inside the
-protected body every field write also stores (write-through). The protected
-body still threads `State`; the cleanup reads the cell. On a normal exit and
-on a `^` the cleanup sees every write the method made. After an error it is
-guaranteed to see the state at `ensure:` entry plus the protected body's own
-lexical writes made before the error. Writes made by a callee that then
-raised are not guaranteed: the callee may have held them only in its locals.
-Making every method store on its exception path would need a `try` per
-method, and ADR 0137 does not add one. The next catch boundary or the
-callback discards those writes anyway. This fixes the actor half of BT-3910
-and BT-3993.
+An `ensure:` cleanup runs against the cell, which holds every write the
+protected code made. On a normal exit, on a `^` and after an error the cleanup
+sees them all, including the writes of a callee that then raised, whatever
+the callee's shape (ADR 0156 owner decision 3). Before cell-only mode a callee
+could hold its writes in its locals when it raised, so the cleanup saw the
+state at `ensure:` entry plus the protected body's own lexical writes only; the
+cleanup now sees more, and the CHANGELOG lists the change. The next catch
+boundary or the callback still discards those writes on an error that escapes.
+This fixes the actor half of BT-3910 and BT-3993.
 
 Each `gen_server` callback keeps its own contract. A callback returns the
 state its method answered only when it exits normally; on an exception it
@@ -576,6 +619,8 @@ OTP keeps process-scoped context in the dictionary (`'$ancestors'`,
 `'$initial_call'`, logger metadata), and so does Beamtalk (`'$bt_call_stack'`).
 
 ## 7. Cost and gates
+
+> **Historical (ADR 0156).** The bracket costs and gates in this section were measured for the design ADR 0137 chose, which ADR 0156 replaced. Read them as the record of that decision; the cell-only measurements are in ADR 0156.
 
 **Sealed actors in cell mode (BT-5994).** A cell-mode self-send lowers to
 `beamtalk_actor_send:self_dispatch_cell/3`, which resolves the instance class at
@@ -635,6 +680,8 @@ The gates, as Phase 0 left them:
    mutation-threaded statements) and produced two stale reads there.
 
 ## 8. Deletion inventory
+
+> **Historical (ADR 0156).** This inventory is ADR 0137's. ADR 0156 deleted the bracket, `Hybrid` and the NLR commit check on top of it; the deletion counts are in the PR descriptions of BT-5949, BT-5982 and BT-5950.
 
 Classified against `main` at `d887c155a` (2026-10-21).
 
@@ -708,6 +755,8 @@ BT-3993); `reject_last_statement_block_value` (BT-3971) and
 the position check with the rest of ADR 0133 Phase 3.)
 
 ## 9. Phase detail
+
+> **Historical (ADR 0156).** These are ADR 0137's phases. The bracket phases (`SyncedCall`, the guarded-operator checkouts) were later deleted by ADR 0156.
 
 **Phase 0 (S, done: BT-4007, #4478).** A prototype behind a codegen flag,
 the four gates, the oracle and the OTP checks as EUnit tests. Gate 3 failed

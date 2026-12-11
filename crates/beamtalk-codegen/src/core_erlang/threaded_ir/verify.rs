@@ -1380,7 +1380,7 @@ fn carries_family(produces: &[VersionedVar], body: &[ThreadedStmt]) -> bool {
     }
     produces
         .iter()
-        .any(|v| !matches!(v.prefix, VersionPrefix::State))
+        .any(|v| !matches!(v.prefix, VersionPrefix::Bindings))
         || binds_self_vt(body)
 }
 
@@ -1601,7 +1601,10 @@ impl VerifyWalk<'_> {
                     op: BindOp::Direct(_),
                     ..
                 } if open.is_some()
-                    && matches!(target.prefix, VersionPrefix::State | VersionPrefix::SelfVt) =>
+                    && matches!(
+                        target.prefix,
+                        VersionPrefix::Bindings | VersionPrefix::SelfVt
+                    ) =>
                 {
                     if let Some(o) = open.as_mut() {
                         o.pending_families.retain(|f| *f != target.prefix);
@@ -1672,7 +1675,7 @@ impl VerifyWalk<'_> {
     /// before it ([`verify_in_scope_after`]).
     fn check_frame_state_reads(&mut self, stmts: &[ThreadedStmt]) {
         let frame = self.enclosing_frame().frame;
-        let own_state = |v: &VersionedVar| v.prefix == VersionPrefix::State && v.frame == frame;
+        let own_state = |v: &VersionedVar| v.prefix == VersionPrefix::Bindings && v.frame == frame;
         // Only the first list walked (the slice's top level) runs after the
         // bound `State`; every nested list is a frame or region of its own.
         let bound_before = self.bound_before.take();
@@ -1813,7 +1816,7 @@ impl VerifyWalk<'_> {
             return;
         }
         let is_family = match var.prefix {
-            VersionPrefix::State => self.mode_stack.is_empty(),
+            VersionPrefix::Bindings => self.mode_stack.is_empty(),
             VersionPrefix::SelfVt => self.scope == ScopeKind::ClassMethod,
             VersionPrefix::Local(_) | VersionPrefix::Gensym(_) => false,
         };

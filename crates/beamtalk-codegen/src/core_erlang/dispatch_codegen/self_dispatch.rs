@@ -567,8 +567,8 @@ impl CoreErlangGenerator {
         let prelude = vec![
             dispatch,
             ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, target_version, frame),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
                     2,
                     leaf::var(dispatch_var.clone())

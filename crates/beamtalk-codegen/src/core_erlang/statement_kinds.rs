@@ -266,7 +266,7 @@ impl CoreErlangGenerator {
             self.push_state_bind(
                 stmts,
                 frame,
-                VersionedVar::new(VersionPrefix::State, source_version, frame),
+                VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 BindOp::Direct(ValueRef::Doc(docvec![
                     "call 'maps':'put'(",
                     leaf::var(name_var),
@@ -322,7 +322,7 @@ impl CoreErlangGenerator {
             self.push_state_bind(
                 stmts,
                 frame,
-                VersionedVar::new(VersionPrefix::State, source_version, frame),
+                VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 BindOp::Direct(ValueRef::Doc(docvec![
                     "call 'maps':'remove'(",
                     leaf::var(name_var),

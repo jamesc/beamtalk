@@ -16,7 +16,7 @@ use crate::core_erlang::control_flow::family_slots::{FamilyVersionStep, extract_
 const CARRIER: &str = "_CF3";
 
 fn state(version: usize, frame: FrameId) -> VersionedVar {
-    VersionedVar::new(VersionPrefix::State, version, frame)
+    VersionedVar::new(VersionPrefix::Bindings, version, frame)
 }
 
 fn gensym(name: &str, frame: FrameId) -> VersionedVar {
@@ -456,7 +456,7 @@ fn actor_state_family_bind_renders_first_and_rebinds_read_the_new_state() {
     // comes first, and each rebind reads from that new `State` version.
     let frame = FrameId::ROOT;
     let enclosing = frame_of(&build_method_body(frame, Vec::new(), Vec::new()));
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State]);
+    let families = ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]);
     // `{Value, StateAcc}`: one element before the family slot.
     let family_binds = extract_family_slots(
         CARRIER,
@@ -700,7 +700,7 @@ fn family_binds_may_read_the_carrier_ahead_of_the_rebinds() {
     // the `State` family `Bind` sits between the tuple and the rebind.
     let frame = FrameId::ROOT;
     let enclosing = frame_of(&build_method_body(frame, Vec::new(), Vec::new()));
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State]);
+    let families = ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]);
     let family_binds = extract_family_slots(
         CARRIER,
         1,
@@ -899,7 +899,7 @@ fn a_family_merged_straight_after_the_tuple_passes() {
 #[test]
 fn a_merge_of_another_family_does_not_satisfy_the_declared_one() {
     let mut body = vec![family_construct(&[VersionPrefix::SelfVt])];
-    body.extend(merge_binds(FrameId::ROOT, &[VersionPrefix::State]));
+    body.extend(merge_binds(FrameId::ROOT, &[VersionPrefix::Bindings]));
     body.push(read_value());
     assert_eq!(
         verify(&[build_method_body(FrameId::ROOT, Vec::new(), body)]),
@@ -919,9 +919,9 @@ fn a_merge_after_an_intervening_statement_is_too_late() {
 
 #[test]
 fn every_declared_family_needs_its_own_merge() {
-    let both = [VersionPrefix::State, VersionPrefix::SelfVt];
+    let both = [VersionPrefix::Bindings, VersionPrefix::SelfVt];
     let mut body = vec![family_construct(&both)];
-    body.extend(merge_binds(FrameId::ROOT, &[VersionPrefix::State]));
+    body.extend(merge_binds(FrameId::ROOT, &[VersionPrefix::Bindings]));
     body.push(read_value());
     assert_eq!(
         verify(&[build_method_body(FrameId::ROOT, Vec::new(), body)]),
@@ -1296,7 +1296,7 @@ fn state_acc_family_binds(frame: FrameId) -> Vec<ThreadedStmt> {
     extract_family_slots(
         CARRIER,
         1,
-        &ThreadedFamilies::from_matches(&[VersionPrefix::State]),
+        &ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]),
         |_| FamilyVersionStep::new(state(0, frame), state(1, frame)),
         span(),
     )

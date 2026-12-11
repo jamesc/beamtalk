@@ -16,7 +16,7 @@ use crate::core_erlang::threaded_ir::{
 use crate::core_erlang::util;
 use beamtalk_core::source_analysis::Span;
 
-/// Renders a `VersionPrefix::State` counter value, honoring loop context —
+/// Renders a `VersionPrefix::Bindings` counter value, honoring loop context —
 /// the single shared implementation behind `current_state_var`/
 /// `next_state_var` (this impl block) and
 /// `threaded_ir::RenderCtx::resolve_prefix` (ADR 0111 §Addendum, "Renderer
@@ -51,7 +51,7 @@ impl CoreErlangGenerator {
     // widened from `pub(crate)` — `beamtalk-repl` advances the
     // state version while threading REPL bindings.
     pub fn next_state_var(&mut self) -> String {
-        self.state_threading.next_var(VersionPrefix::State);
+        self.state_threading.next_var(VersionPrefix::Bindings);
         render_state_prefix(self.in_loop_body, self.state_threading.version())
     }
 
@@ -112,7 +112,7 @@ impl CoreErlangGenerator {
         let _ = self.next_state_var();
         let target_version = self.state_version();
         out.push(ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, target_version, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
             source,
             op,
             span,
@@ -134,7 +134,7 @@ impl CoreErlangGenerator {
         self.push_state_bind(
             out,
             frame,
-            VersionedVar::new(VersionPrefix::State, source_version, frame),
+            VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
             BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
             span,
         )

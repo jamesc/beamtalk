@@ -37,7 +37,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_core::test_helpers::test_support::unit_span as span;
 
 fn state(version: usize) -> VersionedVar {
-    VersionedVar::new(VersionPrefix::State, version, FrameId::ROOT)
+    VersionedVar::new(VersionPrefix::Bindings, version, FrameId::ROOT)
 }
 
 fn self_vt(version: usize) -> VersionedVar {
@@ -47,7 +47,7 @@ fn self_vt(version: usize) -> VersionedVar {
 /// Renders `append_family_slots`/`append_baseline_family_slots`'s output
 /// with a throwaway generator's `in_loop_body` set — the context every real
 /// `while_loops.rs`/`counted_loops.rs` exit-arm tuple (the two corpus tests
-/// this file pins against) renders under, giving `VersionPrefix::State` its
+/// this file pins against) renders under, giving `VersionPrefix::Bindings` its
 /// `StateAcc` spelling rather than the top-level `State` one.
 fn append_in_loop_body(
     base: Document<'static>,
@@ -64,7 +64,7 @@ fn append_in_loop_body(
 /// `render()` production every spliced `Bind` goes through, at the
 /// generator's DEFAULT (non-loop-body) context — the context a construct's
 /// OWN extraction site runs in today (after the loop/conditional/exception
-/// construct has already returned its tuple), so `VersionPrefix::State`
+/// construct has already returned its tuple), so `VersionPrefix::Bindings`
 /// renders as plain `State{N}`, not `StateAcc{N}` — matching
 /// `conditionals.rs`'s own post-construct `element/N` extraction Binds
 /// (`BodyExprKind::ControlFlowWithMutations`).
@@ -81,9 +81,9 @@ fn append_state_only_shape() {
     // ADR 0122's trivial case (`State` already fits — the predicate is
     // always true): a loop with no SelfVt mutation carries only
     // the mandatory scratch-map slot.
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State]);
+    let families = ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]);
     let doc = append_in_loop_body(docvec!["{'nil'"], &families, |prefix| match prefix {
-        VersionPrefix::State => state(0),
+        VersionPrefix::Bindings => state(0),
         other => panic!("unexpected family queried: {other:?}"),
     });
     assert_eq!(doc, "{'nil', StateAcc}");
@@ -94,9 +94,10 @@ fn append_state_and_self_vt_shape() {
     // Matches `tests/control_flow/list_and_loop_value_threading.rs`'s
     // `test_value_type_field_write_in_to_do_threads_self_through_tail_call`
     // exit-arm shape byte-for-byte: `{'nil', StateAcc, Self}`.
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let doc = append_in_loop_body(docvec!["{'nil'"], &families, |prefix| match prefix {
-        VersionPrefix::State => state(0),
+        VersionPrefix::Bindings => state(0),
         VersionPrefix::SelfVt => self_vt(0),
         other => panic!("unexpected family queried: {other:?}"),
     });
@@ -143,14 +144,15 @@ fn append_with_nil_base_and_two_families_still_separates_the_second() {
     // `ThreadedFamilies::from_matches`'s general contract, never in practice
     // at the one real `Document::Nil` call site, which carries at most one
     // family) still gets its own leading `", "`.
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let mut generator = CoreErlangGenerator::new("bt@family_slots_nil_base_multi_test");
     let ctx = RenderCtx::new(&mut generator);
     let doc = append_family_slots(
         Document::Nil,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => state(1),
+            VersionPrefix::Bindings => state(1),
             VersionPrefix::SelfVt => self_vt(2),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -169,9 +171,10 @@ fn append_baseline_family_slots_is_append_family_slots_with_the_baseline_source(
     // drives the output, not a hardcoded baseline) version source must
     // produce the exact same shape `append_family_slots` would for that
     // same closure.
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let baseline = |prefix: &VersionPrefix| match prefix {
-        VersionPrefix::State => state(0),
+        VersionPrefix::Bindings => state(0),
         VersionPrefix::SelfVt => self_vt(1),
         other => panic!("unexpected family queried: {other:?}"),
     };
@@ -200,9 +203,10 @@ fn append_and_extract_agree_on_slot_positions_for_both_families_together() {
     // and confirm the `element/N` reads land on exactly the positions
     // `append_family_slots` put each family's value at (2 = StateAcc,
     // 3 = Self, matching `appended`'s own 1-based tuple layout).
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let current = |prefix: &VersionPrefix| match prefix {
-        VersionPrefix::State => state(0),
+        VersionPrefix::Bindings => state(0),
         VersionPrefix::SelfVt => self_vt(0),
         other => panic!("unexpected family queried: {other:?}"),
     };
@@ -214,7 +218,7 @@ fn append_and_extract_agree_on_slot_positions_for_both_families_together() {
         1,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             VersionPrefix::SelfVt => FamilyVersionStep::new(self_vt(0), self_vt(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -231,13 +235,13 @@ fn append_and_extract_agree_on_slot_positions_for_both_families_together() {
 
 #[test]
 fn extract_state_only_shape() {
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State]);
+    let families = ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]);
     let stmts = extract_family_slots(
         "Tuple",
         1,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
         span(),
@@ -250,13 +254,14 @@ fn extract_state_only_shape() {
 
 #[test]
 fn extract_state_and_self_vt_shape() {
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let stmts = extract_family_slots(
         "Tuple",
         1,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             VersionPrefix::SelfVt => FamilyVersionStep::new(self_vt(0), self_vt(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -277,13 +282,14 @@ fn extract_family_slots_honors_a_nonzero_base_arity() {
     // family slots to start one position later — `base_arity: 2` — so this
     // pins the general `base_arity + i + 1` formula, not just the `1` case
     // every other test in this file happens to share.
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let stmts = extract_family_slots(
         "Tuple",
         2,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             VersionPrefix::SelfVt => FamilyVersionStep::new(self_vt(0), self_vt(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -300,13 +306,14 @@ fn extract_family_slots_honors_a_nonzero_base_arity() {
 fn extract_family_slots_orders_state_first_whatever_the_input_order() {
     // ADR 0122 Decision 2: `State` is extracted before `SelfVt` whatever order
     // the eligible set arrives in (`threaded_ir::FAMILY_SLOT_ORDER`).
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::SelfVt, VersionPrefix::State]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::SelfVt, VersionPrefix::Bindings]);
     let stmts = extract_family_slots(
         "Tuple",
         1,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             VersionPrefix::SelfVt => FamilyVersionStep::new(self_vt(0), self_vt(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -321,13 +328,14 @@ fn extract_family_slots_orders_state_first_whatever_the_input_order() {
 
 #[test]
 fn extract_family_slots_produces_binds_that_verify_cleanly_when_every_target_is_consumed() {
-    let families = ThreadedFamilies::from_matches(&[VersionPrefix::State, VersionPrefix::SelfVt]);
+    let families =
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings, VersionPrefix::SelfVt]);
     let mut ir = extract_family_slots(
         "Tuple",
         1,
         &families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             VersionPrefix::SelfVt => FamilyVersionStep::new(self_vt(0), self_vt(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
@@ -350,13 +358,13 @@ fn extract_family_slots_omitting_a_family_fails_verify_with_unbound_version() {
     // statement that reads the version the (correct) `append_family_slots`
     // side of the SAME construct claimed to produce is an `UnboundVersion`
     // `verify()` catches — never a silent dropped mutation.
-    let extraction_families = ThreadedFamilies::from_matches(&[VersionPrefix::State]); // BUG: omits SelfVt
+    let extraction_families = ThreadedFamilies::from_matches(&[VersionPrefix::Bindings]); // BUG: omits SelfVt
     let mut ir = extract_family_slots(
         "Tuple",
         1,
         &extraction_families,
         |prefix| match prefix {
-            VersionPrefix::State => FamilyVersionStep::new(state(0), state(1)),
+            VersionPrefix::Bindings => FamilyVersionStep::new(state(0), state(1)),
             other => panic!("unexpected family queried: {other:?}"),
         },
         span(),

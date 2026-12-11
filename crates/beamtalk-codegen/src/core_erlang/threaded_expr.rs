@@ -375,8 +375,8 @@ impl CoreErlangGenerator {
             span,
         ));
         stmts.push(ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, target_version, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, source_version, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, target_version, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, source_version, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
             span,
         });
@@ -1182,8 +1182,8 @@ mod closure_prelude_tests {
                 let prelude = vec![
                     ThreadedStmt::Statement(docvec!["<opaque, mints State1>"], span),
                     ThreadedStmt::Bind {
-                        target: VersionedVar::new(VersionPrefix::State, 2, frame),
-                        source: VersionedVar::new(VersionPrefix::State, 1, frame),
+                        target: VersionedVar::new(VersionPrefix::Bindings, 2, frame),
+                        source: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
                         op: BindOp::Direct(ValueRef::Literal("'_'")),
                         span,
                     },

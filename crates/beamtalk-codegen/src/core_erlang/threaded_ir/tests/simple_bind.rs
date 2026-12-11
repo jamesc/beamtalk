@@ -19,7 +19,7 @@ fn verify_simple_bind_silent_on_a_method_first_mutation() {
         Vec::new()
     );
     assert_eq!(
-        verify_simple_bind(VersionPrefix::State, 0, 1, span(), ScopeKind::Instance),
+        verify_simple_bind(VersionPrefix::Bindings, 0, 1, span(), ScopeKind::Instance),
         Vec::new()
     );
 }
@@ -34,7 +34,7 @@ fn verify_simple_bind_silent_after_several_prior_mutations() {
         Vec::new()
     );
     assert_eq!(
-        verify_simple_bind(VersionPrefix::State, 7, 8, span(), ScopeKind::Instance),
+        verify_simple_bind(VersionPrefix::Bindings, 7, 8, span(), ScopeKind::Instance),
         Vec::new()
     );
 }
@@ -132,8 +132,8 @@ fn verify_body_with_opaque_version_gaps_backfills_gap_from_opaque_statement() {
     let span = span();
     let ir = vec![
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
@@ -142,8 +142,8 @@ fn verify_body_with_opaque_version_gaps_backfills_gap_from_opaque_statement() {
         // State1 -> State3 with no `Bind` of its own in this body's IR.
         ThreadedStmt::Statement(docvec!["<opaque dispatch, mints State2 and State3>"], span),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 4, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 3, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 4, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 3, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
@@ -183,8 +183,8 @@ fn opaque_state_gap_body() -> Vec<ThreadedStmt> {
     vec![
         ThreadedStmt::Statement(docvec!["<opaque dispatch, mints State1>"], span),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 2, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 2, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
@@ -207,7 +207,7 @@ fn verify_body_with_opaque_version_gaps_rejects_an_unexplained_gap_in_a_class_me
         errors.iter().any(|e| matches!(
             e,
             VerifyError::UnboundVersion { var, .. }
-                if *var == VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT)
+                if *var == VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT)
         )),
         "a class-method version gap must be UnboundVersion, got: {errors:?}"
     );
@@ -242,14 +242,14 @@ fn verify_body_with_opaque_version_gaps_still_catches_a_real_non_linear_version(
     // gap-backfill must not paper over.
     let ir = vec![
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
@@ -259,7 +259,7 @@ fn verify_body_with_opaque_version_gaps_still_catches_a_real_non_linear_version(
         errors.iter().any(|e| matches!(
             e,
             VerifyError::NonLinearVersion { var, producers: 2, .. }
-                if *var == VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT)
+                if *var == VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT)
         )),
         "expected NonLinearVersion for the duplicate State1 producer, got: {errors:?}"
     );
@@ -271,7 +271,7 @@ fn verify_body_with_opaque_version_gaps_still_catches_a_real_non_linear_version(
 fn verify_simple_bind_rejects_family_mint_in_a_class_method_scope() {
     // A class method has no `State`/`Self` parameter and threads no family:
     // a simple-bind mint of either is the actor-state-in-class-method defect.
-    for prefix in [VersionPrefix::State, VersionPrefix::SelfVt] {
+    for prefix in [VersionPrefix::Bindings, VersionPrefix::SelfVt] {
         assert_eq!(
             verify_simple_bind(prefix.clone(), 0, 1, span(), ScopeKind::ClassMethod),
             vec![VerifyError::ActorStateInClassMethod {

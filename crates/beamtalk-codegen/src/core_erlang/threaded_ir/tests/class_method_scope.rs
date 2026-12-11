@@ -27,7 +27,7 @@ fn locals_less_state_acc_loop(reason: StateAccFallbackReason) -> Vec<ThreadedStm
         condition_value: ValueRef::Literal("'true'"),
         continue_arm: Document::Str("<opaque continue arm>"),
         body: Vec::new(),
-        produces: vec![VersionedVar::new(VersionPrefix::State, 0, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)],
         outer_args: Some(vec![leaf::var("State".to_string())]),
         exit_arm: Document::Str("<opaque exit>"),
         entry_line: None,
@@ -115,7 +115,7 @@ fn value_type_accepts_locals_less_state_acc_fold_binding_self() {
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 0, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());
@@ -125,15 +125,15 @@ fn value_type_accepts_locals_less_state_acc_fold_binding_self() {
 fn class_method_rejects_state_family_bind() {
     let frame = FrameId::ROOT;
     let ir = vec![ThreadedStmt::Bind {
-        target: VersionedVar::new(VersionPrefix::State, 1, frame),
-        source: VersionedVar::new(VersionPrefix::State, 0, frame),
+        target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+        source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
         op: BindOp::Direct(ValueRef::Literal("'ok'")),
         span: span(),
     }];
     assert_eq!(
         verify_in_scope(&ir, ScopeKind::ClassMethod),
         vec![VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::State),
+            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::Bindings),
             at: span(),
         }]
     );
@@ -169,12 +169,12 @@ fn class_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 1, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod), Vec::new());
@@ -204,8 +204,8 @@ fn o3_value_type_pre_fix_ir() -> Vec<ThreadedStmt> {
     vec![
         ThreadedStmt::Statement(docvec!["let _CF1 = <conditional tuple> in "], span()),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Doc(docvec!["call 'erlang':'element'(2, _CF1)"])),
             span: span(),
         },
@@ -217,7 +217,7 @@ fn value_type_method_rejects_the_actor_state_family() {
     assert_eq!(
         verify_in_scope(&o3_value_type_pre_fix_ir(), ScopeKind::ValueType),
         vec![VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::State),
+            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::Bindings),
             at: span(),
         }]
     );
@@ -261,12 +261,12 @@ fn value_type_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 1, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());

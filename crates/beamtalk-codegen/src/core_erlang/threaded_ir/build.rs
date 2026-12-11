@@ -180,7 +180,7 @@ pub(in crate::core_erlang) fn opaque_gap_families(scope: ScopeKind) -> &'static 
         // Each remaining scope backfills only the family its measured gaps
         // were in: every `Instance` and `Repl` gap was `State`, every
         // `ValueType` gap was `SelfVt`.
-        ScopeKind::Instance | ScopeKind::Repl => &[VersionPrefix::State],
+        ScopeKind::Instance | ScopeKind::Repl => &[VersionPrefix::Bindings],
         ScopeKind::ValueType => &[VersionPrefix::SelfVt],
     }
 }
@@ -637,7 +637,7 @@ pub(in crate::core_erlang) fn build_family_local_threading_prelude(
     mut lower: impl FnMut(&ThreadedLocalSlot, RebindShape) -> RebindLowering,
 ) -> Vec<ThreadedStmt> {
     let state_first = family_binds.iter().find_map(|stmt| match stmt {
-        ThreadedStmt::Bind { target, .. } if target.prefix == VersionPrefix::State => {
+        ThreadedStmt::Bind { target, .. } if target.prefix == VersionPrefix::Bindings => {
             Some(target.clone())
         }
         _ => None,
@@ -666,7 +666,7 @@ pub(in crate::core_erlang) fn build_family_local_threading_prelude(
         );
         if let ThreadedStmt::LocalRebind { lowering, .. } = &rebind
             && let Some((_, target)) = lowering.version_step()
-            && target.prefix == VersionPrefix::State
+            && target.prefix == VersionPrefix::Bindings
         {
             current = Some(target.clone());
         }

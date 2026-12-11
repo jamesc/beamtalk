@@ -73,7 +73,7 @@ impl<'g> RenderCtx<'g> {
     }
 
     /// Resolves `var`'s render-time name, honoring loop context for
-    /// `VersionPrefix::State` (`StateN` vs `StateAccN`) exactly as
+    /// `VersionPrefix::Bindings` (`StateN` vs `StateAccN`) exactly as
     /// [`CoreErlangGenerator::current_state_var`]/`next_state_var` do — both
     /// paths call the same [`super::super::render_state_prefix`] helper, so this
     /// can never independently drift from live-generator rendering. Every
@@ -81,7 +81,7 @@ impl<'g> RenderCtx<'g> {
     /// [`VersionedVar::render_name`] unchanged.
     fn resolve_prefix(&self, var: &VersionedVar) -> String {
         match &var.prefix {
-            VersionPrefix::State => {
+            VersionPrefix::Bindings => {
                 super::super::render_state_prefix(self.generator.in_loop_body, var.version)
             }
             VersionPrefix::SelfVt | VersionPrefix::Local(_) | VersionPrefix::Gensym(_) => {
@@ -938,7 +938,7 @@ struct ConditionalLoopHeader<'a> {
 /// OuterArgN>)` — the shared skeleton behind [`ThreadingMode::DirectParams`]
 /// (`loop_context: None`) and the `StateAcc` conditional loop
 /// (`loop_context: Some(..)`, flipping `in_loop_body` for the `fun`
-/// declaration/body/recursive-call render so any `VersionPrefix::State`
+/// declaration/body/recursive-call render so any `VersionPrefix::Bindings`
 /// reference among them resolves `StateAcc`/`StateAccN`).
 ///
 /// `produces`' own (post-body) versions render as the `fun`'s declared
@@ -1282,7 +1282,7 @@ fn render_conditional_loop(
 ) -> Document<'static> {
     let loop_context = match mode {
         // ADR 0111 Addendum 15: a `StateAcc`-mode loop's param_list/body_doc/
-        // final_args must resolve `VersionPrefix::State` under LOOP context
+        // final_args must resolve `VersionPrefix::Bindings` under LOOP context
         // (`StateAcc`/`StateAccN`, matching the fun's own literal `StateAcc`
         // parameter every real `StateAcc`-mode call site declares).
         // `outer_args` is always overridden wholesale by

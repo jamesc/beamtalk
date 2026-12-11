@@ -474,7 +474,7 @@ impl CoreErlangGenerator {
             let gensym_state = VersionedVar::new(VersionPrefix::Gensym(t2_state.clone()), 1, frame);
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
                 span,
             });
@@ -543,7 +543,7 @@ impl CoreErlangGenerator {
             let gensym_state = VersionedVar::new(VersionPrefix::Gensym(cf_state.clone()), 1, frame);
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(cf_tuple).state(),])),
                 span,
             });
@@ -630,7 +630,7 @@ impl CoreErlangGenerator {
         if !self.local_has_scratch_slot(frame, local) {
             return;
         }
-        let source = VersionedVar::new(VersionPrefix::State, self.state_version(), frame);
+        let source = VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame);
         self.push_local_slot_put_from(stmts, frame, local, state_key, val_var, source, span);
     }
 
@@ -652,7 +652,7 @@ impl CoreErlangGenerator {
         let slot = self.local_has_scratch_slot(frame, local);
         let _ = self.next_state_var();
         let target_version = self.state_version();
-        let target = VersionedVar::new(VersionPrefix::State, target_version, frame);
+        let target = VersionedVar::new(VersionPrefix::Bindings, target_version, frame);
         let op = if slot {
             // BT-4461: the binding's variable now mirrors its map key.
             if self.is_repl_mode() {
