@@ -5358,11 +5358,11 @@ fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver()
 /// BT-6022: codegen's `exception_producer_locals` takes the list-op recogniser at
 /// any method-root site, but Phase 0 decides the position by core's table alone
 /// (`exception_producer_writes`). A list-op write inside an `on:do:` that is an
-/// assignment's value or a `^` value is therefore rejected here, in a class and
+/// assignment's value, a `^` value, a message argument or a receiver is therefore rejected here, in a class and
 /// in a value-type method, so codegen never has to lower it. Pins that the two
 /// rules cannot drift into a silent write-drop.
 #[test]
-fn a_list_op_in_an_on_do_is_rejected_as_an_assignment_value_or_return_value() {
+fn a_list_op_in_an_on_do_is_rejected_at_every_non_statement_method_root_site() {
     let ops = [
         "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
@@ -5374,6 +5374,8 @@ fn a_list_op_in_an_on_do_is_rejected_as_an_assignment_value_or_return_value() {
         for stmt in [
             format!("x := [{op}] on: Error do: [:e | nil]\nt"),
             format!("^[{op}] on: Error do: [:e | nil]"),
+            format!("self foo: ([{op}] on: Error do: [:e | nil])\nt"),
+            format!("([{op}] on: Error do: [:e | #(1)]) size\nt"),
         ] {
             let body = format!("t := 0\n{stmt}");
             for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {

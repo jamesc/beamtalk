@@ -835,3 +835,98 @@ Object subclass: MutationMatrixClass
           ]
       ]
     n
+
+  // BT-6022: the list op inside `on:do:` / `Result tryDo:` as the method's LAST
+  // expression: the method answers the construct's value (BT-6008 answered an
+  // internal tuple at this spot).
+  class takeWhileResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+
+  class takeWhileResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+
+  class dropWhileResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+
+  class dropWhileResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+
+  class flatMapResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+    ] on: Error do: [:e | nil]
+
+  class flatMapResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+
+  class sortResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+
+  class sortResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
