@@ -1874,6 +1874,10 @@ ordered_delivery_test_() ->
                 {timeout, 30, ?_test(killed_delivery_is_replaced())}},
             {"an event already announced to a doOnce block runs once, then its process exits",
                 {timeout, 30, ?_test(do_once_delivery_process_exits())}},
+            {"a doOnce consumed by announceAndWait leaves no delivery process",
+                {timeout, 30, ?_test(do_once_consumed_by_announce_and_wait())}},
+            {"a doOnce consumed by raw announce/2 leaves no delivery process",
+                {timeout, 30, ?_test(do_once_consumed_by_raw_announce())}},
             {"inert handlers get no delivery process", ?_test(inert_handler_has_no_delivery())},
             {"no delivery process remains after unsubscribe",
                 {timeout, 30, ?_test(no_delivery_after_unsubscribe())}},
@@ -2107,6 +2111,48 @@ do_once_delivery_process_exits() ->
         stop_idle(Sub)
     end.
 
+%% `announceAndWait:` runs the handler itself, so the row's delivery process has
+%% nothing left to wait for and must end (and drop its table entry).
+do_once_consumed_by_announce_and_wait() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    #{ref := Ref} = Announcer,
+    Sub = spawn_idle(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        Ref, 'OnceWaitEvent', Sub, fun(_) -> Collector ! once_wait_ran end, true
+    ),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        ?assert(is_pid(DeliveryPid)),
+        nil = beamtalk_announcements:announceAndWaitOn(
+            Announcer, bt6007_event('OnceWaitEvent', #{})
+        ),
+        ?awaitMessage(once_wait_ran, 5000),
+        ok = beamtalk_test_wait:dead(DeliveryPid),
+        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef))
+    after
+        stop_idle(Sub)
+    end.
+
+do_once_consumed_by_raw_announce() ->
+    Announcer = bt6007_announcer(),
+    #{ref := Ref} = Announcer,
+    Sub = spawn_idle(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        Ref, 'OnceRawEvent', Sub, fun(_) -> ok end, true
+    ),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        ?assert(is_pid(DeliveryPid)),
+        %% Raw `announce/2` sends the native message to the subscriber, never to a
+        %% delivery process; the consumed row's process must still end.
+        ok = beamtalk_announcements:announce(Ref, 'OnceRawEvent', payload),
+        ok = beamtalk_test_wait:dead(DeliveryPid),
+        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef))
+    after
+        stop_idle(Sub)
+    end.
+
 inert_handler_has_no_delivery() ->
     Announcer = bt6007_announcer(),
     Sub = spawn_idle(),
@@ -2313,8 +2359,10 @@ orphaned_delivery_expires_test_() ->
                         {ok, _} = beamtalk_announcements:start_link(),
                         clear_all_subscriptions(),
                         Sub = spawn_idle(),
-                        Announcer = bt6007_announcer(),
-                        SubRef = bt6007_subscribe(Announcer, 'OrphanEvent', Sub, fun(_) -> ok end),
+                        Collector = self(),
+                        {ok, SubRef} = beamtalk_announcements:subscribe(
+                            'OrphanEvent', Sub, fun(E) -> Collector ! {orphan_saw, E} end, false
+                        ),
                         Pid = beamtalk_announcements:delivery_pid(SubRef),
                         Bus = whereis(beamtalk_announcements),
                         unlink(Bus),
@@ -2322,6 +2370,11 @@ orphaned_delivery_expires_test_() ->
                         exit(Bus, kill),
                         ?awaitMessage({'DOWN', BusMon, process, Bus, _}, 2000),
                         ok = beamtalk_test_wait:dead(Pid),
+                        %% The reaped process left no stale entry, so an announcement
+                        %% made before the bus returns is still delivered (one-off path).
+                        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef)),
+                        ok = beamtalk_announcements:system_announce_running('OrphanEvent', #{n => 1}),
+                        ?awaitMessage({orphan_saw, #{n := 1}}, 5000),
                         {ok, _} = beamtalk_announcements:start_link(),
                         %% The row survived; the restarted bus gives it a fresh process.
                         NewPid = beamtalk_announcements:delivery_pid(SubRef),

@@ -730,6 +730,19 @@ place). Returns `not_found` for an unknown / already-consumed / unsubscribed ref
 -spec claim_row(sub_ref()) ->
     {ok, announcement_class(), pid(), handler(), boolean()} | not_found.
 claim_row(SubRef) ->
+    claim_row(SubRef, stop_delivery).
+
+-doc """
+`claim_row/1`, with the fate of a consumed `doOnce` row's delivery process chosen
+by the caller (BT-6007). `stop_delivery` (every caller but the async veneer path)
+ends it: that caller runs the handler itself, or skips it, so the process would
+otherwise wait forever for an event that never comes. `keep_delivery` is for the
+async veneer path, which hands the single event to the process (which exits after
+running it) or calls `stop_delivery/1` itself when it skips the event.
+""".
+-spec claim_row(sub_ref(), stop_delivery | keep_delivery) ->
+    {ok, announcement_class(), pid(), handler(), boolean()} | not_found.
+claim_row(SubRef, DeliveryFate) ->
     case ets:lookup(?SUBS_TABLE, SubRef) of
         [{SubRef, _AnnouncerRef, Class, Pid, Handler, false}] ->
             {ok, Class, Pid, Handler, false};
@@ -739,6 +752,10 @@ claim_row(SubRef) ->
             case ets:take(?SUBS_TABLE, SubRef) of
                 [{SubRef, AnnouncerRef, Class, Pid, Handler, true}] ->
                     true = ets:delete(?BY_CLASS_TABLE, {AnnouncerRef, Class, SubRef}),
+                    case DeliveryFate of
+                        stop_delivery -> stop_delivery(SubRef);
+                        keep_delivery -> ok
+                    end,
                     {ok, Class, Pid, Handler, true};
                 [] ->
                     not_found
@@ -1274,8 +1291,17 @@ terminate(Reason, #state{deliveries = Deliveries}) ->
     %% bus is down are still delivered, in order, and the restarted bus adopts them
     %% (`rearm_deliveries/1`); one that is never adopted reaps itself.
     case orderly_shutdown(Reason) of
-        true -> maps:foreach(fun(Pid, _SubRef) -> exit(Pid, shutdown) end, Deliveries);
-        false -> ok
+        true ->
+            %% Entries go too, so a quick restart does not adopt a dying process.
+            maps:foreach(
+                fun(Pid, SubRef) ->
+                    _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid}),
+                    exit(Pid, shutdown)
+                end,
+                Deliveries
+            );
+        false ->
+            ok
     end,
     ok.
 
@@ -1618,7 +1644,7 @@ Deliver `Event` to each of `Refs` (already matched; no re-filtering).
 dispatch_refs(Refs, EventClass, Event) ->
     lists:foreach(
         fun(SubRef) ->
-            case claim_row(SubRef) of
+            case claim_row(SubRef, keep_delivery) of
                 {ok, _Class, SubscriberPid, Handler, Once} ->
                     case subscriber_alive(SubscriberPid) of
                         true ->
@@ -1626,7 +1652,12 @@ dispatch_refs(Refs, EventClass, Event) ->
                                 SubRef, EventClass, Event, SubscriberPid, Handler, Once
                             );
                         false ->
-                            ok
+                            %% The consumed `doOnce` event is skipped: its process
+                            %% would wait forever for it.
+                            case Once of
+                                true -> stop_delivery(SubRef);
+                                false -> ok
+                            end
                     end;
                 not_found ->
                     ok
@@ -1789,17 +1820,27 @@ delivery for a still-live subscription so it keeps receiving later events — th
 events queued in the dead process are lost.
 """.
 -spec delivery_down(sub_ref(), pid(), term(), #state{}) -> #state{}.
-delivery_down(_SubRef, _Pid, normal, State) ->
-    State;
 delivery_down(SubRef, Pid, Reason, State) ->
-    case {ets:lookup(?SUBS_TABLE, SubRef), ets:lookup(?DELIVERY_TABLE, SubRef)} of
-        {[{SubRef, _Ann, Class, SubscriberPid, _Handler, _Once}], [{SubRef, Pid}]} ->
-            ?LOG_ERROR(#{
-                event => announcement_delivery_died,
-                event_class => Class,
-                subscriber => SubscriberPid,
-                reason => Reason
-            }),
+    %% Whatever the reason, a *live* subscription whose table entry is this process
+    %% (or gone: an orphan removes its own) must not be left without one. `stop`,
+    %% unsubscribe, subscriber death and a fired `doOnce` row all have no row or no
+    %% entry by now, so only a real loss restarts.
+    Entry = ets:lookup(?DELIVERY_TABLE, SubRef),
+    case {ets:lookup(?SUBS_TABLE, SubRef), Entry} of
+        {[{SubRef, _Ann, Class, SubscriberPid, _Handler, _Once}], _} when
+            Entry =:= [{SubRef, Pid}]; Entry =:= []
+        ->
+            case Reason of
+                normal ->
+                    ok;
+                _ ->
+                    ?LOG_ERROR(#{
+                        event => announcement_delivery_died,
+                        event_class => Class,
+                        subscriber => SubscriberPid,
+                        reason => Reason
+                    })
+            end,
             start_delivery(SubRef, State);
         _ ->
             State
@@ -1840,6 +1881,14 @@ delivery_loop(SubRef, BusState) ->
             TimerRef = erlang:send_after(Grace, self(), {orphan_expired, Token}),
             delivery_loop(SubRef, {orphan, TimerRef, Token});
         {orphan_expired, Token} when element(3, BusState) =:= Token ->
+            %% Leave no stale entry: later announcements take the degraded path
+            %% (a one-off process) instead of going to a dead pid.
+            _ =
+                try
+                    ets:delete_object(?DELIVERY_TABLE, {SubRef, self()})
+                catch
+                    error:badarg -> ok
+                end,
             ok;
         _Stray ->
             %% A message a handler left behind (a late reply, a `DOWN`, a timer):

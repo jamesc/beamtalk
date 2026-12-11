@@ -804,14 +804,19 @@ time in mailbox order.
   announcer shutdown (`terminate/2`). It is not linked to the bus, so a handler
   cannot take the bus down; the bus monitors it and starts a replacement if it
   dies abnormally while the subscription is live.
-- **A bus crash loses nothing.** Delivery processes outlive a crashed bus (the
-  delivery table survives through the heir like the others), so announcements made
-  while the bus is down, events already queued, and the one event of a `doOnce`
-  row consumed in that window are all still delivered, in order. The restarted bus
-  *adopts* the live processes (monitors them, keeps their queues) and starts a new
-  one only for a row whose process is gone. A process whose bus died and which is
-  not adopted within `announcement_orphan_grace_ms` (default 30 s) exits, so a bus
-  that never returns leaks nothing.
+- **A bus crash loses nothing within a grace period.** Delivery processes outlive
+  a crashed bus (the delivery table survives through the heir like the others), so
+  announcements made while the bus is down, events already queued, and the one
+  event of a `doOnce` row consumed in that window are all still delivered, in
+  order. The restarted bus *adopts* the live processes (monitors them, keeps their
+  queues) and starts a new one only for a row whose process is gone. A process
+  whose bus died and which is not adopted within `announcement_orphan_grace_ms`
+  (default 30 s) removes its table entry and exits, so a bus that never returns
+  leaks nothing; announcements after that point use the degraded one-off path
+  below (delivered, but unordered).
+- **A handler that links or traps exits** carries that over to later events, and a
+  linked process that crashes kills the delivery process: its queued events are
+  lost, and the bus starts a replacement (logged as `announcement_delivery_died`).
 - **After unsubscribe.** The handler in flight finishes (a handler may unsubscribe
   its own subscription); events queued behind it are dropped. This narrows the
   "at-most-one in-flight delivery after `unsubscribe:`" consequence for runnable

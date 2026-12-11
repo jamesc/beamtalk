@@ -7891,9 +7891,10 @@ to the same class, and re-subscribing never silently replaces an earlier one.
 
 ### Synchronous vs asynchronous
 
-`announce:` is asynchronous: it returns immediately and each handler runs in its
-own transient process, so a slow or crashing handler never blocks the publisher
-or its siblings. `announceAndWait:` is synchronous — it waits for every handler,
+`announce:` is asynchronous: it returns immediately. Each subscription's handler
+runs in that subscription's own delivery process, one announcement at a time and
+in the order one sender announced them, so a slow or crashing handler never
+blocks the publisher or other subscriptions (ADR 0093, BT-6007). `announceAndWait:` is synchronous — it waits for every handler,
 with per-handler fault isolation and a timeout, so a wedged handler can never
 hang the caller:
 
