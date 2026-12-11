@@ -1,0 +1,52 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6013: a loop whose body sends to `self`, writes a field or mutates in
+// control flow carries only its threaded locals in a cell scope (an actor
+// method, an actor closure, a class method), never a `State`. The answers are
+// asserted in stdlib/test/cell_loop_guard_lift_test.bt (the actor column is
+// cell_loop_guard_lift_actor.bt); the compile-side proof
+// is `cell_loop_guard_lift_corpus` in beamtalk-codegen.
+
+Object subclass: CellLoopGuardLiftClass
+
+  class weigh: x => x + 1
+
+  class sendDo =>
+    acc := 0
+    #(1, 2, 3) do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  class sendToDo =>
+    acc := 0
+    1 to: 3 do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  class sendTimes =>
+    acc := 0
+    3 timesRepeat: [acc := acc + (self weigh: 1)]
+    acc
+
+  class sendWhile =>
+    acc := 0
+    i := 0
+    [i < 3]
+      whileTrue: [
+        acc := acc + (self weigh: i)
+        i := i + 1
+      ]
+    acc
+
+  class sendInIf =>
+    acc := 0
+    #(1, 2, 3) do: [:x | x > 1 ifTrue: [acc := acc + (self weigh: x)]]
+    acc
+
+  class sendCollect =>
+    acc := 0
+    r := #(1, 2, 3)
+      collect: [:x |
+        acc := acc + (self weigh: x)
+        x
+      ]
+    #[acc, r]
