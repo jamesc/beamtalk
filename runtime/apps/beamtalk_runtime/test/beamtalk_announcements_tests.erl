@@ -1878,6 +1878,10 @@ ordered_delivery_test_() ->
                 {timeout, 30, ?_test(do_once_consumed_by_announce_and_wait())}},
             {"a doOnce consumed by raw announce/2 leaves no delivery process",
                 {timeout, 30, ?_test(do_once_consumed_by_raw_announce())}},
+            {"a handler runs with the announcing process's group leader",
+                {timeout, 30, ?_test(handler_uses_announcers_group_leader())}},
+            {"a consumed doOnce whose announcer died does not leak its process",
+                {timeout, 30, ?_test(do_once_orphan_follows_subscriber())}},
             {"inert handlers get no delivery process", ?_test(inert_handler_has_no_delivery())},
             {"no delivery process remains after unsubscribe",
                 {timeout, 30, ?_test(no_delivery_after_unsubscribe())}},
@@ -2152,6 +2156,62 @@ do_once_consumed_by_raw_announce() ->
     after
         stop_idle(Sub)
     end.
+
+%% Output a block prints goes where the announcing process's output goes (a REPL
+%% eval's capture), as when the announcer spawned the handler itself.
+handler_uses_announcers_group_leader() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    CaptureA = spawn_idle(),
+    CaptureB = spawn_idle(),
+    SubRef = bt6007_subscribe(
+        Announcer,
+        'GroupLeaderEvent',
+        Sub,
+        fun(#{n := N}) -> Collector ! {gl, N, group_leader()} end
+    ),
+    try
+        Announce = fun(N, GL) ->
+            Done = make_ref(),
+            spawn_link(fun() ->
+                group_leader(GL, self()),
+                nil = beamtalk_announcements:announceOn(
+                    Announcer, bt6007_event('GroupLeaderEvent', #{n => N})
+                ),
+                Collector ! Done
+            end),
+            ?awaitMessage(Done, 5000)
+        end,
+        Announce(1, CaptureA),
+        Announce(2, CaptureB),
+        ?awaitMessage({gl, 1, CaptureA}, 5000),
+        ?awaitMessage({gl, 2, CaptureB}, 5000)
+    after
+        beamtalk_announcements:unsubscribe(SubRef),
+        stop_idle(Sub),
+        stop_idle(CaptureA),
+        stop_idle(CaptureB)
+    end.
+
+%% A consumed `doOnce` row has nobody left to unsubscribe or prune it. If its
+%% announcer died before handing over the event, the process follows the subscriber.
+do_once_orphan_follows_subscriber() ->
+    Announcer = bt6007_announcer(),
+    #{ref := Ref} = Announcer,
+    Sub = spawn_idle(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        Ref, 'OnceOrphanEvent', Sub, fun(_) -> ok end, true
+    ),
+    DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+    ?assert(is_pid(DeliveryPid)),
+    %% What an announcer killed between `claim_row` and the send leaves behind.
+    [{SubRef, Ref, Class, Sub, _, true}] = ets:take(beamtalk_announcement_subs, SubRef),
+    true = ets:delete(beamtalk_announcement_by_class, {Ref, Class, SubRef}),
+    ?assert(is_process_alive(DeliveryPid)),
+    beamtalk_test_proc:kill_and_wait(Sub),
+    ok = beamtalk_test_wait:dead(DeliveryPid),
+    ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef)).
 
 inert_handler_has_no_delivery() ->
     Announcer = bt6007_announcer(),

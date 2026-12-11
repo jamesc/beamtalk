@@ -176,6 +176,10 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
     code_change/3
 ]).
 
+%% Internal, exported only so the delivery loop can recurse through `?MODULE:` and
+%% follow hot code reloads (BT-6007).
+-export([delivery_loop/3]).
+
 %% Exported for tests only (BT-4903): no production caller.
 -ifdef(TEST).
 -export([
@@ -1240,7 +1244,7 @@ handle_call(
     %% index: a reader that finds the row can already find its delivery pid.
     State1 =
         case is_runnable_handler(Handler) of
-            true -> start_delivery(SubRef, State);
+            true -> start_delivery(SubRef, SubscriberPid, OnceFlag, State);
             false -> State
         end,
     true = ets:insert(
@@ -1688,7 +1692,8 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
         true ->
             case ets:lookup(?DELIVERY_TABLE, SubRef) of
                 [{SubRef, DeliveryPid}] ->
-                    DeliveryPid ! {deliver, EventClass, SubscriberPid, Handler, Event, Once},
+                    DeliveryPid !
+                        {deliver, EventClass, SubscriberPid, Handler, Event, Once, group_leader()},
                     ok;
                 [] ->
                     %% No delivery process. A live row means it never had one (degraded
@@ -1736,7 +1741,15 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
 %%   sees its bus die and is not adopted within the grace period
 %%   (`announcement_orphan_grace_ms`, default 30 s) exits.
 %% * Between events the process drops stray messages and erases its process
-%%   dictionary, so one event's handler leaves nothing behind for the next.
+%%   dictionary, so one event's handler leaves nothing behind for the next. Each
+%%   event runs with the announcing process's group leader (sent with the event),
+%%   as it did when the announcer spawned the handler, so printed output goes where
+%%   the announcer's output goes (e.g. a REPL eval's capture).
+%% * A `doOnce` process also monitors its subscriber and exits when it dies, so an
+%%   announcer killed between consuming the row and handing over the event cannot
+%%   leave it behind. Under a supervisor that stops the bus without `terminate/2`
+%%   (no exit trapping), processes are orphaned and reap themselves after the grace
+%%   period.
 %% * Once the subscription is gone the process runs no further *queued* events:
 %%   the handler in flight finishes (a handler may unsubscribe itself), then it
 %%   exits. A handler that never returns keeps its own process alive, as a wedged
@@ -1748,10 +1761,10 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
 %%   own and is not ordered against this queue.
 
 -doc "Start the delivery process for `SubRef` and record it (table + bus state).".
--spec start_delivery(sub_ref(), #state{}) -> #state{}.
-start_delivery(SubRef, #state{deliveries = Deliveries} = State) ->
+-spec start_delivery(sub_ref(), pid(), boolean(), #state{}) -> #state{}.
+start_delivery(SubRef, SubscriberPid, Once, #state{deliveries = Deliveries} = State) ->
     Bus = self(),
-    {Pid, _MonRef} = spawn_monitor(fun() -> delivery_init(Bus, SubRef) end),
+    {Pid, _MonRef} = spawn_monitor(fun() -> delivery_init(Bus, SubRef, SubscriberPid, Once) end),
     true = ets:insert(?DELIVERY_TABLE, {SubRef, Pid}),
     State#state{deliveries = Deliveries#{Pid => SubRef}}.
 
@@ -1781,9 +1794,9 @@ rearm_deliveries(State0) ->
         Recorded
     ),
     lists:foldl(
-        fun({SubRef, _AnnouncerRef, _Class, _SubscriberPid, Handler, _Once}, Acc) ->
+        fun({SubRef, _AnnouncerRef, _Class, SubscriberPid, Handler, Once}, Acc) ->
             case is_runnable_handler(Handler) andalso not ets:member(?DELIVERY_TABLE, SubRef) of
-                true -> start_delivery(SubRef, Acc);
+                true -> start_delivery(SubRef, SubscriberPid, Once, Acc);
                 false -> Acc
             end
         end,
@@ -1827,7 +1840,7 @@ delivery_down(SubRef, Pid, Reason, State) ->
     %% entry by now, so only a real loss restarts.
     Entry = ets:lookup(?DELIVERY_TABLE, SubRef),
     case {ets:lookup(?SUBS_TABLE, SubRef), Entry} of
-        {[{SubRef, _Ann, Class, SubscriberPid, _Handler, _Once}], _} when
+        {[{SubRef, _Ann, Class, SubscriberPid, _Handler, Once}], _} when
             Entry =:= [{SubRef, Pid}]; Entry =:= []
         ->
             case Reason of
@@ -1841,60 +1854,105 @@ delivery_down(SubRef, Pid, Reason, State) ->
                         reason => Reason
                     })
             end,
-            start_delivery(SubRef, State);
+            start_delivery(SubRef, SubscriberPid, Once, State);
         _ ->
             State
     end.
 
--spec delivery_init(pid(), sub_ref()) -> ok.
-delivery_init(Bus, SubRef) ->
-    delivery_loop(SubRef, {bus, erlang:monitor(process, Bus)}).
+-spec delivery_init(pid(), sub_ref(), pid(), boolean()) -> ok.
+delivery_init(Bus, SubRef, SubscriberPid, Once) ->
+    %% A `doOnce` row is consumed by whoever announces first. If that announcer dies
+    %% between consuming the row and handing over the event, nothing would ever end
+    %% this process, so it follows its subscriber's lifetime instead.
+    SubMon =
+        case Once of
+            true -> erlang:monitor(process, SubscriberPid);
+            false -> none
+        end,
+    delivery_loop(SubRef, {bus, erlang:monitor(process, Bus)}, SubMon).
 
 %% `BusState` is `{bus, MonitorRef}` while a bus is believed up, or
 %% `{orphan, TimerRef, Token}` after its `DOWN` (the grace timer for a restarted
-%% bus to adopt this process).
--spec delivery_loop(sub_ref(), {bus, reference()} | {orphan, reference(), reference()}) -> ok.
-delivery_loop(SubRef, BusState) ->
+%% bus to adopt this process). `SubMon` is the subscriber monitor of a `doOnce`
+%% subscription, else `none`. Recursion goes through `?MODULE:` so a hot reload
+%% moves this long-lived process to the new code instead of stranding it.
+-spec delivery_loop(
+    sub_ref(), {bus, reference()} | {orphan, reference(), reference()}, reference() | none
+) -> ok.
+delivery_loop(SubRef, BusState, SubMon) ->
     receive
-        {deliver, EventClass, SubscriberPid, Handler, Event, Once} ->
-            case delivery_wanted(SubRef, Once) of
-                true -> run_handler_isolated(EventClass, SubscriberPid, Handler, Event);
-                false -> ok
-            end,
-            %% Nothing a handler leaves in the process dictionary reaches the next event.
-            _ = erase(),
+        {deliver, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader} ->
+            deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader),
             case Once of
                 true ->
                     %% The consumed `doOnce` row is gone; this process was its only use.
                     _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
                     ok;
                 false ->
-                    delivery_loop(SubRef, BusState)
+                    ?MODULE:delivery_loop(SubRef, BusState, SubMon)
             end;
         stop ->
             ok;
         {adopt, NewBus} ->
-            delivery_loop(SubRef, adopt_bus(NewBus, BusState));
+            ?MODULE:delivery_loop(SubRef, adopt_bus(NewBus, BusState), SubMon);
+        {'DOWN', Ref, process, _Subscriber, _Reason} when SubMon =/= none, Ref =:= SubMon ->
+            _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
+            ok;
         {'DOWN', BusRef, process, _Bus, _Reason} when BusState =:= {bus, BusRef} ->
             Token = make_ref(),
             Grace = application:get_env(beamtalk_runtime, announcement_orphan_grace_ms, 30000),
             TimerRef = erlang:send_after(Grace, self(), {orphan_expired, Token}),
-            delivery_loop(SubRef, {orphan, TimerRef, Token});
+            ?MODULE:delivery_loop(SubRef, {orphan, TimerRef, Token}, SubMon);
         {orphan_expired, Token} when element(3, BusState) =:= Token ->
             %% Leave no stale entry: later announcements take the degraded path
-            %% (a one-off process) instead of going to a dead pid.
+            %% (a one-off process) instead of going to a dead pid. Then run what
+            %% was already sent behind the timer message so none of it is lost.
             _ =
                 try
                     ets:delete_object(?DELIVERY_TABLE, {SubRef, self()})
                 catch
                     error:badarg -> ok
                 end,
-            ok;
+            drain_deliveries(SubRef);
         _Stray ->
             %% A message a handler left behind (a late reply, a `DOWN`, a timer):
             %% drop it so it cannot accumulate and slow every later receive.
-            delivery_loop(SubRef, BusState)
+            ?MODULE:delivery_loop(SubRef, BusState, SubMon)
     end.
+
+-spec drain_deliveries(sub_ref()) -> ok.
+drain_deliveries(SubRef) ->
+    receive
+        {deliver, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader} ->
+            deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader),
+            drain_deliveries(SubRef)
+    after 0 ->
+        ok
+    end.
+
+%% Run one queued event if still wanted. The handler runs with the *announcer's*
+%% group leader, as it did when each event ran in a process the announcer spawned,
+%% so output a block prints lands where the announcing process's output lands (a
+%% REPL eval's capture). Nothing a handler leaves in the process dictionary reaches
+%% the next event.
+-spec deliver_one(
+    sub_ref(), announcement_class(), pid(), handler(), term(), boolean(), pid()
+) -> ok.
+deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader) ->
+    case delivery_wanted(SubRef, Once) of
+        true ->
+            _ =
+                try
+                    group_leader(GroupLeader, self())
+                catch
+                    error:badarg -> ok
+                end,
+            run_handler_isolated(EventClass, SubscriberPid, Handler, Event);
+        false ->
+            ok
+    end,
+    _ = erase(),
+    ok.
 
 -spec adopt_bus(pid(), {bus, reference()} | {orphan, reference(), reference()}) ->
     {bus, reference()}.

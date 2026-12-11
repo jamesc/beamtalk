@@ -830,11 +830,20 @@ time in mailbox order.
   announcement. A bounded policy can be added later behind this one mailbox.
 - **Not changed.** `announceAndWait:` still runs each handler in its own transient
   process and gathers acks, and is not ordered against the async queue. Inert
-  handlers are unchanged. The handler now runs in the delivery process, not in a fresh process: its
-  group leader is the bus's, and between events the process drops stray messages
-  and erases its process dictionary, so one event's handler leaves nothing behind
-  for the next (a handler that traps exits or changes the group leader would carry
-  that over).
+  handlers are unchanged. The handler now runs in the delivery process, not in a
+  fresh one. Each event runs with the *announcing* process's group leader (sent with the event),
+  exactly as when the announcer spawned the handler, so output a block prints still
+  lands where the announcer's output lands (a REPL eval's capture). Between events
+  the process drops stray messages and erases its process dictionary, so one
+  event's handler leaves nothing behind for the next (a handler that traps exits
+  would carry that over).
+- **Shutdown.** `gen_server:stop` (`terminate/2`) ends every delivery process. The
+  bus does not trap exits, so a supervisor's `shutdown` kills it without
+  `terminate/2`; the processes are then orphans and exit after the grace period. A
+  `doOnce` process also monitors its subscriber, so an announcer killed between
+  consuming the row and handing over the event cannot leave one behind.
+- **Hot reload.** The loop recurses through `?MODULE:`, so a long-lived process
+  follows a reload instead of being purged with the old code.
 - **Degraded path.** A runnable row that has no delivery process (inserted without
   going through `subscribe/5`) is run by a one-off process, as before, so its event
   is not lost but is unordered. A row removed by a concurrent `unsubscribe` is not
