@@ -157,6 +157,40 @@ fn a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode() {
     }
 }
 
+/// BT-5997: in a cell frame the stateful fold of `takeWhile:`/`dropWhile:` skips
+/// the block once the flag is false (so they stop at the first false), and
+/// `partition:` answers the `Dictionary` non-actor code answers, not a list pair.
+#[test]
+fn an_outer_local_list_op_in_cell_mode_stops_at_the_first_false_and_partition_answers_a_dictionary()
+{
+    let lower = |selector: &str| {
+        let src = format!(
+            "Actor subclass: Lo\n  state: k = 0\n  run =>\n    n := 0\n    #(3, 1, 2) {selector} [:i | n := n + 1. i < 9]\n    n\n"
+        );
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(&module, CodegenOptions::new("lo")).expect("codegen");
+        crate::core_erlang::tests::assert_compiles_through_erlc("lo", &code);
+        code
+    };
+    let take = lower("takeWhile:");
+    assert!(
+        take.contains("case StillTaking of <'false'> when 'true' ->"),
+        "takeWhile: skips the block once it has stopped: {take}"
+    );
+    let drop = lower("dropWhile:");
+    assert!(
+        drop.contains("case StillDropping of <'false'> when 'true' ->")
+            && drop.contains("'setelement'(1,"),
+        "dropWhile: keeps the item without evaluating the block once it has started keeping: {drop}"
+    );
+    let partition = lower("partition:");
+    assert!(
+        partition.contains("call 'beamtalk_list':'partition_result'("),
+        "partition: answers a Dictionary: {partition}"
+    );
+}
+
 /// BT-5980: a list-op statement nested in a loop body (`do:`) or a nil arm hands
 /// its write to the enclosing construct: the module is cell mode, compiles
 /// through `erlc`, and the list op rebinds `n` from its own construct tuple.
