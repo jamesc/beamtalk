@@ -33,6 +33,13 @@ The synchronous, fault-isolated path and the once-only consume:
   process — there is no shared gen_server in the path — an `announceAndWait/2`
   issued from inside a handler is reentrant-safe and cannot deadlock.
 
+- **Async block handlers: ordered per subscription (BT-6007).** `announce/2`'s
+  veneer path (`announceOn/2`, `system_announce/2`) hands each runnable handler to
+  its subscription's own long-lived delivery process, which runs that
+  subscription's events one at a time in announcement order. Subscriptions never
+  wait on each other and the publisher never waits. See "Per-subscription
+  delivery" below and ADR 0093.
+
 - **Handler invocation (`run_handler/2`).** The transient process runs the stored
   handler: a `fun/1` (block) is applied to the event, a `fun/0` is applied with no
   args, and a `{send, Selector, Receiver}` handler (the `when:send:to:` form) is
@@ -169,17 +176,25 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
     code_change/3
 ]).
 
+%% Internal, exported only so the delivery loop can recurse through `?MODULE:` and
+%% follow hot code reloads (BT-6007).
+-export([delivery_loop/3]).
+
 %% Exported for tests only (BT-4903): no production caller.
 -ifdef(TEST).
 -export([
     subscription_count/0,
-    subscribed_classes/1
+    subscribed_classes/1,
+    delivery_pids/0,
+    delivery_pid/1
 ]).
 -endif.
 
 %% Table names
 -define(SUBS_TABLE, beamtalk_announcement_subs).
 -define(BY_CLASS_TABLE, beamtalk_announcement_by_class).
+%% `SubRef -> DeliveryPid` for every subscription with a runnable handler (BT-6007).
+-define(DELIVERY_TABLE, beamtalk_announcement_delivery).
 
 %% Dedicated pg scope (ADR 0093 §1 — NOT the default scope).
 -define(PG_SCOPE, beamtalk_pg).
@@ -257,8 +272,11 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
 %% subscriber pid to `{MonitorRef, RefCount}` so a pid with several
 %% subscriptions is monitored exactly once and the monitor is demonitored only
 %% when its last subscription is removed.
+%% `deliveries` maps each live per-subscription delivery process (BT-6007) to the
+%% `SubRef` it serves, so its `DOWN` can be told apart from a subscriber's `DOWN`.
 -record(state, {
-    monitors = #{} :: #{pid() => {reference(), pos_integer()}}
+    monitors = #{} :: #{pid() => {reference(), pos_integer()}},
+    deliveries = #{} :: #{pid() => sub_ref()}
 }).
 
 %%====================================================================
@@ -716,6 +734,19 @@ place). Returns `not_found` for an unknown / already-consumed / unsubscribed ref
 -spec claim_row(sub_ref()) ->
     {ok, announcement_class(), pid(), handler(), boolean()} | not_found.
 claim_row(SubRef) ->
+    claim_row(SubRef, stop_delivery).
+
+-doc """
+`claim_row/1`, with the fate of a consumed `doOnce` row's delivery process chosen
+by the caller (BT-6007). `stop_delivery` (every caller but the async veneer path)
+ends it: that caller runs the handler itself, or skips it, so the process would
+otherwise wait forever for an event that never comes. `keep_delivery` is for the
+async veneer path, which hands the single event to the process (which exits after
+running it) or calls `stop_delivery/1` itself when it skips the event.
+""".
+-spec claim_row(sub_ref(), stop_delivery | keep_delivery) ->
+    {ok, announcement_class(), pid(), handler(), boolean()} | not_found.
+claim_row(SubRef, DeliveryFate) ->
     case ets:lookup(?SUBS_TABLE, SubRef) of
         [{SubRef, _AnnouncerRef, Class, Pid, Handler, false}] ->
             {ok, Class, Pid, Handler, false};
@@ -725,6 +756,10 @@ claim_row(SubRef) ->
             case ets:take(?SUBS_TABLE, SubRef) of
                 [{SubRef, AnnouncerRef, Class, Pid, Handler, true}] ->
                     true = ets:delete(?BY_CLASS_TABLE, {AnnouncerRef, Class, SubRef}),
+                    case DeliveryFate of
+                        stop_delivery -> stop_delivery(SubRef);
+                        keep_delivery -> ok
+                    end,
                     {ok, Class, Pid, Handler, true};
                 [] ->
                     not_found
@@ -929,6 +964,27 @@ log_handler_timeout(EventClass, SubscriberPid, Timeout) ->
 %%====================================================================
 
 -ifdef(TEST).
+-doc "Every live delivery process (one per runnable-handler subscription).".
+-spec delivery_pids() -> [pid()].
+delivery_pids() ->
+    case ets:whereis(?DELIVERY_TABLE) of
+        undefined -> [];
+        _ -> [Pid || {_SubRef, Pid} <- ets:tab2list(?DELIVERY_TABLE)]
+    end.
+
+-doc "The delivery process of `SubRef`, or `undefined`.".
+-spec delivery_pid(sub_ref()) -> pid() | undefined.
+delivery_pid(SubRef) ->
+    case ets:whereis(?DELIVERY_TABLE) of
+        undefined ->
+            undefined;
+        _ ->
+            case ets:lookup(?DELIVERY_TABLE, SubRef) of
+                [{SubRef, Pid}] -> Pid;
+                [] -> undefined
+            end
+    end.
+
 -doc "Total number of live subscriptions across all classes. Direct ETS read.".
 -spec subscription_count() -> non_neg_integer().
 subscription_count() ->
@@ -1178,17 +1234,24 @@ init([]) ->
         rearmed_subscribers => maps:size(Monitors),
         pruned_dead_subscriptions => PrunedSubscriptions
     }),
-    {ok, #state{monitors = Monitors}}.
+    {ok, rearm_deliveries(#state{monitors = Monitors})}.
 
 handle_call(
     {subscribe, AnnouncerRef, AnnouncementClass, SubscriberPid, Handler, OnceFlag}, _From, State
 ) ->
     SubRef = make_ref(),
+    %% Delivery process (and its table entry) first, then the primary row, then the
+    %% index: a reader that finds the row can already find its delivery pid.
+    State1 =
+        case is_runnable_handler(Handler) of
+            true -> start_delivery(SubRef, SubscriberPid, OnceFlag, State);
+            false -> State
+        end,
     true = ets:insert(
         ?SUBS_TABLE, {SubRef, AnnouncerRef, AnnouncementClass, SubscriberPid, Handler, OnceFlag}
     ),
     true = ets:insert(?BY_CLASS_TABLE, {{AnnouncerRef, AnnouncementClass, SubRef}}),
-    NewState = arm_monitor(SubscriberPid, State),
+    NewState = arm_monitor(SubscriberPid, State1),
     {reply, {ok, SubRef}, NewState};
 handle_call({unsubscribe, SubRef}, _From, State) ->
     NewState =
@@ -1207,11 +1270,16 @@ handle_call(_Request, _From, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({'DOWN', _MonRef, process, Pid, _Reason}, State) ->
-    %% A monitored subscriber died — prune all of its subscriptions and drop the
-    %% monitor bookkeeping. Auto-cleanup, no manual unsubscribe needed.
-    NewState = prune_subscriber(Pid, State),
-    {noreply, NewState};
+handle_info({'DOWN', _MonRef, process, Pid, Reason}, #state{deliveries = Deliveries} = State) ->
+    case maps:take(Pid, Deliveries) of
+        {SubRef, Rest} ->
+            %% A delivery process ended (BT-6007).
+            {noreply, delivery_down(SubRef, Pid, Reason, State#state{deliveries = Rest})};
+        error ->
+            %% A monitored subscriber died — prune all of its subscriptions and drop
+            %% the monitor bookkeeping. Auto-cleanup, no manual unsubscribe needed.
+            {noreply, prune_subscriber(Pid, State)}
+    end;
 handle_info({'ETS-TRANSFER', TableName, _FromPid, _HeirData}, State) ->
     %% `beamtalk_ets_heir` handed a table back during init (ensure_tables/0).
     ?LOG_DEBUG(#{event => announcements_table_reclaimed, table => TableName}),
@@ -1219,10 +1287,33 @@ handle_info({'ETS-TRANSFER', TableName, _FromPid, _HeirData}, State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, _State) ->
+terminate(Reason, #state{deliveries = Deliveries}) ->
     %% Tables are heir'd to `beamtalk_ets_heir` and survive; monitors die with this
-    %% process. The restarted bus re-arms from the surviving rows.
+    %% process. The restarted bus re-arms from the surviving rows. Delivery
+    %% processes are not linked. An orderly shutdown ends them here. After a crash
+    %% they are left running, so announcements made (or already queued) while the
+    %% bus is down are still delivered, in order, and the restarted bus adopts them
+    %% (`rearm_deliveries/1`); one that is never adopted reaps itself.
+    case orderly_shutdown(Reason) of
+        true ->
+            %% Entries go too, so a quick restart does not adopt a dying process.
+            maps:foreach(
+                fun(Pid, SubRef) ->
+                    _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid}),
+                    exit(Pid, shutdown)
+                end,
+                Deliveries
+            );
+        false ->
+            ok
+    end,
     ok.
+
+-spec orderly_shutdown(term()) -> boolean().
+orderly_shutdown(normal) -> true;
+orderly_shutdown(shutdown) -> true;
+orderly_shutdown({shutdown, _}) -> true;
+orderly_shutdown(_) -> false.
 
 code_change(OldVsn, State, Extra) ->
     beamtalk_hot_reload:code_change(OldVsn, State, Extra).
@@ -1270,6 +1361,7 @@ ensure_tables() ->
     Opts = [named_table, public, {read_concurrency, true}],
     ok = beamtalk_ets_heir:ensure_table(?SUBS_TABLE, [set | Opts]),
     ok = beamtalk_ets_heir:ensure_table(?BY_CLASS_TABLE, [ordered_set | Opts]),
+    ok = beamtalk_ets_heir:ensure_table(?DELIVERY_TABLE, [set | Opts]),
     ok.
 
 -doc """
@@ -1393,7 +1485,10 @@ mirror order (primary first, index second).
 remove_subscription(SubRef, AnnouncerRef, AnnouncementClass) ->
     true = ets:delete(?BY_CLASS_TABLE, {AnnouncerRef, AnnouncementClass, SubRef}),
     true = ets:delete(?SUBS_TABLE, SubRef),
-    ok.
+    %% Last, so a reader that finds the row in the index finds its delivery pid
+    %% too (a dispatch already past `claim_row/1` can still miss it; see
+    %% `dispatch_one_veneer/6`).
+    stop_delivery(SubRef).
 
 %%====================================================================
 %% Internal: structured errors
@@ -1523,10 +1618,10 @@ For the stdlib veneer, *runnable* handlers (a Block / `{send, ...}` tuple) are
 invoked caller-side rather than by sending raw `{beamtalk_announcement, ...}`
 messages to subscriber mailboxes: the raw `announce/2` requires a Beamtalk actor
 message loop to process, but a veneer handler is a Block / `{send, ...}` tuple.
-Each runnable handler runs in its own transient process (fire-and-forget) so a
-slow or crashing handler never blocks the publisher or its siblings — async
-semantics (ADR 0093 §1), mirroring the sync path's `spawn_monitor` minus the
-gather.
+Each runnable handler runs in its subscription's own long-lived delivery process
+(BT-6007), so handlers run in announcement order per subscription while a slow or
+crashing handler never blocks the publisher or other subscriptions — async
+semantics (ADR 0093 §1).
 
 An **inert / opaque handler** (anything `run_handler/2` would treat as a no-op —
 a bare atom, a tuple that is not `{send, ...}`, etc.) is instead delivered the
@@ -1553,13 +1648,20 @@ Deliver `Event` to each of `Refs` (already matched; no re-filtering).
 dispatch_refs(Refs, EventClass, Event) ->
     lists:foreach(
         fun(SubRef) ->
-            case claim_row(SubRef) of
-                {ok, _Class, SubscriberPid, Handler, _Once} ->
+            case claim_row(SubRef, keep_delivery) of
+                {ok, _Class, SubscriberPid, Handler, Once} ->
                     case subscriber_alive(SubscriberPid) of
                         true ->
-                            dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler);
+                            dispatch_one_veneer(
+                                SubRef, EventClass, Event, SubscriberPid, Handler, Once
+                            );
                         false ->
-                            ok
+                            %% The consumed `doOnce` event is skipped: its process
+                            %% would wait forever for it.
+                            case Once of
+                                true -> stop_delivery(SubRef);
+                                false -> ok
+                            end
                     end;
                 not_found ->
                     ok
@@ -1571,36 +1673,326 @@ dispatch_refs(Refs, EventClass, Event) ->
 
 -doc """
 Dispatch a single claimed subscription on the async veneer path. A runnable
-handler (block / `{send, ...}`) runs in its own transient fire-and-forget
-process; an inert / opaque handler is delivered the native announcement message
-to the subscriber's mailbox (the raw `deliver/3` contract — used by the workspace
+handler (block / `{send, ...}`) is handed to the subscription's own delivery
+process (see "Per-subscription delivery" below), which runs it after the
+subscription's earlier events; the publisher only does a mailbox send and never
+waits. An inert / opaque handler is delivered the native announcement message to
+the subscriber's mailbox (the raw `deliver/3` contract — used by the workspace
 push-stream consumers).
+
+A runnable row with no delivery process (one that never went through
+`subscribe/5`, e.g. a row inserted directly or restored before the restarted bus
+re-armed it) degrades to the pre-BT-6007 behaviour: a one-off process runs the
+handler, so the event is not lost but carries no ordering guarantee.
 """.
--spec dispatch_one_veneer(sub_ref(), announcement_class(), term(), pid(), handler()) -> ok.
-dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler) ->
+-spec dispatch_one_veneer(sub_ref(), announcement_class(), term(), pid(), handler(), boolean()) ->
+    ok.
+dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
     case is_runnable_handler(Handler) of
         true ->
-            _ = spawn(fun() ->
-                try
-                    run_handler(Handler, Event)
-                catch
-                    %% Same visibility as the sync path (`gather_replies/4`):
-                    %% log the crash, never re-raise.
-                    Class:Reason:Stack ->
-                        log_handler_crash(EventClass, SubscriberPid, {Class, Reason, Stack})
-                end
-            end),
-            ok;
+            case ets:lookup(?DELIVERY_TABLE, SubRef) of
+                [{SubRef, DeliveryPid}] ->
+                    DeliveryPid !
+                        {deliver, EventClass, SubscriberPid, Handler, Event, Once, group_leader()},
+                    ok;
+                [] ->
+                    %% No delivery process. A live row means it never had one (degraded
+                    %% path); a gone row was just unsubscribed, so drop the event. A
+                    %% consumed `doOnce` row is gone by design: it still runs.
+                    case Once orelse ets:member(?SUBS_TABLE, SubRef) of
+                        true ->
+                            _ = spawn(fun() ->
+                                run_handler_isolated(EventClass, SubscriberPid, Handler, Event)
+                            end),
+                            ok;
+                        false ->
+                            ok
+                    end
+            end;
         false ->
             SubscriberPid ! {beamtalk_announcement, SubRef, EventClass, Handler, Event},
             ok
     end.
 
+%%====================================================================
+%% Per-subscription delivery (BT-6007, ADR 0093 amendment)
+%%====================================================================
+%%
+%% Every subscription with a runnable handler owns one long-lived delivery
+%% process, started by the bus when the subscription is made. `dispatch_one_veneer/6`
+%% sends it `{deliver, ...}` and it runs the handlers one at a time in mailbox
+%% order. Erlang orders signals per sender/receiver pair, so everything one
+%% announcing process announces reaches a block handler in the order it was
+%% announced; events from different senders are ordered by arrival.
+%%
+%% * Ordered per subscription, isolated across subscriptions: a slow or crashing
+%%   handler only delays its own subscription's later events; the publisher never
+%%   waits and other subscriptions have their own process.
+%% * A handler that raises is caught and logged; the next event still runs.
+%% * Lifetime: ends on unsubscribe, on subscriber death (both via
+%%   `remove_subscription/3` -> `stop_delivery/1`), after a `doOnce` event, and on
+%%   orderly bus shutdown (`terminate/2`). The process is not linked, so a handler
+%%   that kills it can never take the bus down; the bus monitors it and starts a
+%%   replacement if the row is still live.
+%% * A bus *crash* does not touch it: events announced while the bus is down (the
+%%   delivery table survives through the heir) and events already queued are still
+%%   delivered, in order, including the one event of a consumed `doOnce` row. The
+%%   restarted bus adopts the live processes (`rearm_deliveries/1`). A process that
+%%   sees its bus die and is not adopted within the grace period
+%%   (`announcement_orphan_grace_ms`, default 30 s) exits.
+%% * Between events the process drops stray messages and erases its process
+%%   dictionary, so one event's handler leaves nothing behind for the next. Each
+%%   event runs with the announcing process's group leader (sent with the event),
+%%   as it did when the announcer spawned the handler, so printed output goes where
+%%   the announcer's output goes (e.g. a REPL eval's capture).
+%% * A `doOnce` process also monitors its subscriber and exits when it dies, so an
+%%   announcer killed between consuming the row and handing over the event cannot
+%%   leave it behind. Under a supervisor that stops the bus without `terminate/2`
+%%   (no exit trapping), processes are orphaned and reap themselves after the grace
+%%   period.
+%% * Once the subscription is gone the process runs no further *queued* events:
+%%   the handler in flight finishes (a handler may unsubscribe itself), then it
+%%   exits. A handler that never returns keeps its own process alive, as a wedged
+%%   spawn-per-event handler did before.
+%% * Overflow: the mailbox is unbounded. Dropping would lose events silently and
+%%   blocking would make the publisher wait, so a handler that cannot keep up
+%%   accumulates a backlog in memory, exactly as an inert subscriber's mailbox does.
+%% * `announceAndWait/2,3` still runs each handler in a transient process of its
+%%   own and is not ordered against this queue.
+
+-doc "Start the delivery process for `SubRef` and record it (table + bus state).".
+-spec start_delivery(sub_ref(), pid(), boolean(), #state{}) -> #state{}.
+start_delivery(SubRef, SubscriberPid, Once, #state{deliveries = Deliveries} = State) ->
+    Bus = self(),
+    {Pid, _MonRef} = spawn_monitor(fun() -> delivery_init(Bus, SubRef, SubscriberPid, Once) end),
+    true = ets:insert(?DELIVERY_TABLE, {SubRef, Pid}),
+    State#state{deliveries = Deliveries#{Pid => SubRef}}.
+
+-doc """
+Re-arm delivery for the surviving rows on a bus (re)start. A live delivery process
+recorded in the table is *adopted* (monitored and told the new bus), keeping its
+queue, so nothing announced across a crash is lost and ordering holds across the
+restart. A row whose recorded process is gone (orderly stop, orphan reaped) gets a
+fresh one; an entry for a gone process with no row is dropped.
+""".
+-spec rearm_deliveries(#state{}) -> #state{}.
+rearm_deliveries(State0) ->
+    Recorded = ets:tab2list(?DELIVERY_TABLE),
+    %% Adopt every live recorded process, even one whose `doOnce` row was already
+    %% consumed (it still has that one event to run).
+    State1 = lists:foldl(
+        fun({SubRef, Pid}, Acc) ->
+            case is_process_alive(Pid) of
+                true ->
+                    adopt_delivery(SubRef, Pid, Acc);
+                false ->
+                    ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid}),
+                    Acc
+            end
+        end,
+        State0,
+        Recorded
+    ),
+    lists:foldl(
+        fun({SubRef, _AnnouncerRef, _Class, SubscriberPid, Handler, Once}, Acc) ->
+            case is_runnable_handler(Handler) andalso not ets:member(?DELIVERY_TABLE, SubRef) of
+                true -> start_delivery(SubRef, SubscriberPid, Once, Acc);
+                false -> Acc
+            end
+        end,
+        State1,
+        ets:tab2list(?SUBS_TABLE)
+    ).
+
+-spec adopt_delivery(sub_ref(), pid(), #state{}) -> #state{}.
+adopt_delivery(SubRef, Pid, #state{deliveries = Deliveries} = State) ->
+    _ = erlang:monitor(process, Pid),
+    Pid ! {adopt, self()},
+    State#state{deliveries = Deliveries#{Pid => SubRef}}.
+
+-doc "Tell `SubRef`'s delivery process (if any) to exit, and forget it.".
+-spec stop_delivery(sub_ref()) -> ok.
+stop_delivery(SubRef) ->
+    case ets:whereis(?DELIVERY_TABLE) of
+        undefined ->
+            ok;
+        _ ->
+            case ets:take(?DELIVERY_TABLE, SubRef) of
+                [{SubRef, Pid}] ->
+                    Pid ! stop,
+                    ok;
+                [] ->
+                    ok
+            end
+    end.
+
+-doc """
+A delivery process ended. A normal exit is expected (unsubscribe, subscriber death,
+`doOnce`); an abnormal one (the handler killed it, e.g. a heap limit) restarts the
+delivery for a still-live subscription so it keeps receiving later events — the
+events queued in the dead process are lost.
+""".
+-spec delivery_down(sub_ref(), pid(), term(), #state{}) -> #state{}.
+delivery_down(SubRef, Pid, Reason, State) ->
+    %% Whatever the reason, a *live* subscription whose table entry is this process
+    %% (or gone: an orphan removes its own) must not be left without one. `stop`,
+    %% unsubscribe, subscriber death and a fired `doOnce` row all have no row or no
+    %% entry by now, so only a real loss restarts.
+    Entry = ets:lookup(?DELIVERY_TABLE, SubRef),
+    case {ets:lookup(?SUBS_TABLE, SubRef), Entry} of
+        {[{SubRef, _Ann, Class, SubscriberPid, _Handler, Once}], _} when
+            Entry =:= [{SubRef, Pid}]; Entry =:= []
+        ->
+            case Reason of
+                normal ->
+                    ok;
+                _ ->
+                    ?LOG_ERROR(#{
+                        event => announcement_delivery_died,
+                        event_class => Class,
+                        subscriber => SubscriberPid,
+                        reason => Reason
+                    })
+            end,
+            start_delivery(SubRef, SubscriberPid, Once, State);
+        _ ->
+            State
+    end.
+
+-spec delivery_init(pid(), sub_ref(), pid(), boolean()) -> ok.
+delivery_init(Bus, SubRef, SubscriberPid, Once) ->
+    %% A `doOnce` row is consumed by whoever announces first. If that announcer dies
+    %% between consuming the row and handing over the event, nothing would ever end
+    %% this process, so it follows its subscriber's lifetime instead.
+    SubMon =
+        case Once of
+            true -> erlang:monitor(process, SubscriberPid);
+            false -> none
+        end,
+    delivery_loop(SubRef, {bus, erlang:monitor(process, Bus)}, SubMon).
+
+%% `BusState` is `{bus, MonitorRef}` while a bus is believed up, or
+%% `{orphan, TimerRef, Token}` after its `DOWN` (the grace timer for a restarted
+%% bus to adopt this process). `SubMon` is the subscriber monitor of a `doOnce`
+%% subscription, else `none`. Recursion goes through `?MODULE:` so a hot reload
+%% moves this long-lived process to the new code instead of stranding it.
+-spec delivery_loop(
+    sub_ref(), {bus, reference()} | {orphan, reference(), reference()}, reference() | none
+) -> ok.
+delivery_loop(SubRef, BusState, SubMon) ->
+    receive
+        {deliver, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader} ->
+            deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader),
+            case Once of
+                true ->
+                    %% The consumed `doOnce` row is gone; this process was its only use.
+                    _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
+                    ok;
+                false ->
+                    ?MODULE:delivery_loop(SubRef, BusState, SubMon)
+            end;
+        stop ->
+            ok;
+        {adopt, NewBus} ->
+            ?MODULE:delivery_loop(SubRef, adopt_bus(NewBus, BusState), SubMon);
+        {'DOWN', Ref, process, _Subscriber, _Reason} when SubMon =/= none, Ref =:= SubMon ->
+            _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
+            ok;
+        {'DOWN', BusRef, process, _Bus, _Reason} when BusState =:= {bus, BusRef} ->
+            Token = make_ref(),
+            Grace = application:get_env(beamtalk_runtime, announcement_orphan_grace_ms, 30000),
+            TimerRef = erlang:send_after(Grace, self(), {orphan_expired, Token}),
+            ?MODULE:delivery_loop(SubRef, {orphan, TimerRef, Token}, SubMon);
+        {orphan_expired, Token} when element(3, BusState) =:= Token ->
+            %% Leave no stale entry: later announcements take the degraded path
+            %% (a one-off process) instead of going to a dead pid. Then run what
+            %% was already sent behind the timer message so none of it is lost.
+            _ =
+                try
+                    ets:delete_object(?DELIVERY_TABLE, {SubRef, self()})
+                catch
+                    error:badarg -> ok
+                end,
+            drain_deliveries(SubRef);
+        _Stray ->
+            %% A message a handler left behind (a late reply, a `DOWN`, a timer):
+            %% drop it so it cannot accumulate and slow every later receive.
+            ?MODULE:delivery_loop(SubRef, BusState, SubMon)
+    end.
+
+-spec drain_deliveries(sub_ref()) -> ok.
+drain_deliveries(SubRef) ->
+    receive
+        {deliver, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader} ->
+            deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader),
+            drain_deliveries(SubRef)
+    after 0 ->
+        ok
+    end.
+
+%% Run one queued event if still wanted. The handler runs with the *announcer's*
+%% group leader, as it did when each event ran in a process the announcer spawned,
+%% so output a block prints lands where the announcing process's output lands (a
+%% REPL eval's capture). Nothing a handler leaves in the process dictionary reaches
+%% the next event.
+-spec deliver_one(
+    sub_ref(), announcement_class(), pid(), handler(), term(), boolean(), pid()
+) -> ok.
+deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GroupLeader) ->
+    case delivery_wanted(SubRef, Once) of
+        true ->
+            _ =
+                try
+                    group_leader(GroupLeader, self())
+                catch
+                    error:badarg -> ok
+                end,
+            run_handler_isolated(EventClass, SubscriberPid, Handler, Event);
+        false ->
+            ok
+    end,
+    _ = erase(),
+    ok.
+
+-spec adopt_bus(pid(), {bus, reference()} | {orphan, reference(), reference()}) ->
+    {bus, reference()}.
+adopt_bus(NewBus, {bus, OldRef}) ->
+    erlang:demonitor(OldRef, [flush]),
+    {bus, erlang:monitor(process, NewBus)};
+adopt_bus(NewBus, {orphan, TimerRef, _Token}) ->
+    _ = erlang:cancel_timer(TimerRef),
+    {bus, erlang:monitor(process, NewBus)}.
+
+%% A queued event is still wanted while its subscription is live (the one event of
+%% a consumed `doOnce` row is always wanted). A bus that is down does not matter.
+-spec delivery_wanted(sub_ref(), boolean()) -> boolean().
+delivery_wanted(_SubRef, true) ->
+    true;
+delivery_wanted(SubRef, false) ->
+    try
+        ets:member(?SUBS_TABLE, SubRef)
+    catch
+        error:badarg -> false
+    end.
+
+-doc "Run one handler, logging (never re-raising) anything it raises.".
+-spec run_handler_isolated(announcement_class(), pid(), handler(), term()) -> ok.
+run_handler_isolated(EventClass, SubscriberPid, Handler, Event) ->
+    try
+        run_handler(Handler, Event)
+    catch
+        %% Same visibility as the sync path (`gather_replies/4`): log the crash,
+        %% never re-raise.
+        Class:Reason:Stack ->
+            log_handler_crash(EventClass, SubscriberPid, {Class, Reason, Stack})
+    end,
+    ok.
+
 -doc """
 Whether a stored handler term is something `run_handler/2` can *execute* (a
 zero/one-arg block, or a `{send, Selector, Receiver}` tuple). Anything else is an
 inert / opaque handler that the veneer path delivers as a native announcement
-message instead (see `dispatch_one_veneer/5`).
+message instead (see `dispatch_one_veneer/6`).
 """.
 -spec is_runnable_handler(handler()) -> boolean().
 is_runnable_handler(Handler) when is_function(Handler, 0); is_function(Handler, 1) ->
