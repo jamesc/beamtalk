@@ -571,9 +571,6 @@ impl CoreErlangGenerator {
     /// (ADR 0124 §3). Any other field read answers a value, and so does one
     /// the method definitely assigned earlier (BT-5352, `late_assigned`).
     fn field_read_may_raise(&self, receiver: &Expression, field: &Identifier) -> bool {
-        if fault!(LateFieldReadsStable) {
-            return false;
-        }
         receiver.is_self()
             && self.is_late_state_field(&self.class_name(), field.name.as_str())
             && !self.definitely_assigned_reads.contains(&field.span)
@@ -586,14 +583,6 @@ impl CoreErlangGenerator {
     /// the fault does not peel parentheses, which no fault-driven test needs).
     pub(super) fn sequence_children_racing_point(&self, children: &[&Expression]) -> Option<usize> {
         let racing = self.last_racing_operand(children)?;
-        if fault!(SequenceChildrenBlockCapturesOnly) {
-            return children
-                .iter()
-                .any(
-                    |c| matches!(c, Expression::Block(b) if self.block_capture_reads_live_state(b)),
-                )
-                .then_some(racing);
-        }
         Some(racing)
     }
 

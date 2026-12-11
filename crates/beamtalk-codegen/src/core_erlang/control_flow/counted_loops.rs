@@ -591,16 +591,15 @@ impl CoreErlangGenerator {
                 lowered
             },
             // Build exit StateAcc using the INITIAL param names (current iteration values).
-            |this, guarded_op_bracket| {
-                let exit_stateacc =
-                    plan.generate_exit_stateacc(&param_names, this, guarded_op_bracket);
+            |this| {
+                let exit_stateacc = plan.generate_exit_stateacc(&param_names, this);
                 docvec!["<'false'> when 'true' -> ", exit_stateacc, " end "]
             },
         )?;
         let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
         let condition_value = ValueRef::Doc(frame.condition_value.clone());
         let (body_stmts, ir_frame) = outcome.lowered;
-        let (exit_arm, prestore) = (outcome.exit_stateacc, outcome.prestore);
+        let exit_arm = outcome.exit_stateacc;
 
         let produces: Vec<VersionedVar> = plan
             .threaded_locals
@@ -636,7 +635,7 @@ impl CoreErlangGenerator {
             threaded_ir::render(&ir, &mut ctx)
         };
 
-        Ok(docvec![frame.preamble.clone(), " ", prestore, rendered])
+        Ok(docvec![frame.preamble.clone(), " ", rendered])
     }
 
     /// Full-extract variant of `generate_counted_stateful_loop`.
@@ -708,7 +707,7 @@ impl CoreErlangGenerator {
             |this| this.generate_letrec_hybrid_body_ir(body, plan, &all_field_params),
             // Exit StateAcc: uses initial param names (current iteration's starting values).
             // In the exit arm (false branch), the body hasn't executed, so params are unchanged.
-            |this, _bracket| {
+            |this| {
                 let exit_stateacc = plan.generate_exit_stateacc_full_extract(
                     &local_param_names,
                     &mutated_param_names,
@@ -721,7 +720,7 @@ impl CoreErlangGenerator {
         let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
         let condition_value = ValueRef::Doc(frame.condition_value.clone());
         let (body_stmts, ir_frame) = outcome.lowered;
-        let (exit_arm, nlr_errors) = (outcome.exit_stateacc, outcome.nlr_errors);
+        let exit_arm = outcome.exit_stateacc;
 
         let produces: Vec<VersionedVar> =
             plan.threaded_locals
@@ -759,8 +758,7 @@ impl CoreErlangGenerator {
             entry_line: self.current_send_call_site_line(),
             span: body.span,
         }];
-        let mut errors = self.verify_threaded_ir(&ir);
-        errors.extend(nlr_errors);
+        let errors = self.verify_threaded_ir(&ir);
         self.report_threaded_ir_verify_errors(&errors, "counted hybrid ConditionalLoop", body.span);
         let rendered = {
             let mut ctx = threaded_ir::RenderCtx::new(self);

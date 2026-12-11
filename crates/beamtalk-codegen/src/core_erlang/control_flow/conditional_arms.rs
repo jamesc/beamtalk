@@ -92,14 +92,7 @@ impl CoreErlangGenerator {
             threads: arm.threads.clone(),
         };
         let body = super::super::util::collect_body_exprs(&block.body);
-        #[cfg(any(test, feature = "test"))]
-        let _plain = super::super::fault::PlainArmScope::enter(true);
         self.with_rebind_frame(rebind, |this| {
-            // Test-only fault (`PlainArmOpaqueProducers`): the producer sites
-            // BT-3949 registers, withheld.
-            if fault!(PlainArmOpaqueProducers) {
-                return this.generate_conditional_arm_statements(block, Some(&arm));
-            }
             this.with_body_producer_sites(&body, false, true, |this| {
                 this.generate_conditional_arm_statements(block, Some(&arm))
             })
@@ -147,8 +140,6 @@ impl CoreErlangGenerator {
             threads: arm.threads.clone(),
         };
         let body = super::super::util::collect_body_exprs(&block.body);
-        #[cfg(any(test, feature = "test"))]
-        let _plain = super::super::fault::PlainArmScope::enter(false);
         self.with_rebind_frame(rebind, |this| {
             this.with_body_producer_sites(&body, false, true, |this| {
                 this.generate_conditional_arm_statements(block, Some(arm))

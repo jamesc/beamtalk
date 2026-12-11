@@ -53,12 +53,12 @@ fn a_nested_block_contributes_its_user_code_sends() {
 }
 
 #[test]
-fn a_call_is_a_state_effect_only_in_an_actor_root() {
+fn a_call_is_not_a_state_effect_in_any_root() {
+    // Cell mode (ADR 0156): a call that may run user code needs no `State`
+    // threading in any root; the cell carries the actor's fields across it.
     let analysis = analyzed("[x foo]");
-    assert!(analysis.has_synced_user_code_sends());
-    // `has_state_effects` stays context-free; only the actor root counts the bracket.
     assert!(!analysis.has_state_effects());
-    assert!(analysis.needs_mutation_threading(Some(RootMethodKind::Actor), true));
+    assert!(!analysis.needs_mutation_threading(Some(RootMethodKind::Actor), true));
     assert!(!analysis.needs_mutation_threading(Some(RootMethodKind::ValueType), true));
     assert!(!analysis.needs_mutation_threading(Some(RootMethodKind::Class), true));
     assert!(!analysis.needs_mutation_threading(None, true));

@@ -365,15 +365,13 @@ pub(in crate::core_erlang) fn cell_take_call() -> Document<'static> {
 
 /// Renders one [`ThreadedStmt::NlrThrow`]: `let R = call
 /// 'erlang':'throw'({'$bt_nlr', Tok, Val, Slot}) in`, where `Slot` is the one
-/// slot version bare, or every slot version as a tuple in order; with
-/// `cell_store`, after `let _ = beamtalk_actor_state:store(Slot) in`.
+/// slot version bare, or every slot version as a tuple in order.
 fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
     let ThreadedStmt::NlrThrow {
         token,
         value,
         slot,
         result_var,
-        cell_store,
         ..
     } = stmt
     else {
@@ -383,28 +381,19 @@ fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
         [one] => leaf::var(ctx.resolve_prefix(one)),
         many => form::tuple(many.iter().map(|var| leaf::var(ctx.resolve_prefix(var)))),
     };
-    // ADR 0137 §5 / ADR 0146: the cell is current whenever a `^` starts.
-    let store = if *cell_store {
-        form::let_discard(cell_put_call(slot_doc.clone()))
-    } else {
-        Document::Nil
-    };
-    docvec![
-        store,
-        form::let_prefix(
-            leaf::var(result_var.clone()),
-            form::call(
-                "erlang",
-                "throw",
-                [form::tuple([
-                    leaf::atom(sentinel_tags::NLR),
-                    leaf::var(token.name().to_string()),
-                    render_value(value, ctx),
-                    slot_doc,
-                ])],
-            ),
+    docvec![form::let_prefix(
+        leaf::var(result_var.clone()),
+        form::call(
+            "erlang",
+            "throw",
+            [form::tuple([
+                leaf::atom(sentinel_tags::NLR),
+                leaf::var(token.name().to_string()),
+                render_value(value, ctx),
+                slot_doc,
+            ])],
         ),
-    ]
+    ),]
 }
 
 /// ADR 0131 §2's `<read>`: `maps:get(Key, element(2, CF))` for a

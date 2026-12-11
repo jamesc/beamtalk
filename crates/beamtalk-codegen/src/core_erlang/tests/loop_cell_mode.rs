@@ -43,7 +43,7 @@ fn loop_nest_value_block(iter: &str) -> String {
 #[test]
 fn value_block_over_scratch_in_stateless_loop_does_not_bracket_its_scratch() {
     let src = loop_nest_value_block("do:");
-    // Verifier-clean (`SyncedCallOnPrivateScratch` would panic here).
+    // Verifier-clean (a debug-build verifier finding would panic here).
     assert_eq!(enforce_report(&src), None);
     let out = codegen(&src);
     let seeded = out.find("_SeededState").expect("seeded scratch map");

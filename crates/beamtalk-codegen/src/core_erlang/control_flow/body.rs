@@ -135,7 +135,7 @@ impl CoreErlangGenerator {
         // actor-state name its body resolves is the fold's entry state —
         // captured here, like a direct-params loop's (BT-3562), and logged
         // for the check below.
-        let tuple_acc_capture = plan.use_tuple_acc && !fault!(TupleAccNoEntryCapture);
+        let tuple_acc_capture = plan.use_tuple_acc;
         let prev_outer_state = if tuple_acc_capture {
             self.loop_mode
                 .direct_params_outer_state_var
@@ -362,9 +362,6 @@ impl CoreErlangGenerator {
         // Test-only fault injection: the pre-BT-4017 routing, so the
         // codegen-shape check is shown to catch it on a real compile
         // (`tests/loop_body_conditional_receiver_corpus.rs`).
-        if fault!(FoldRawTupleUnpack) {
-            return false;
-        }
         self.thread_ahead_unwraps(expr)
     }
 

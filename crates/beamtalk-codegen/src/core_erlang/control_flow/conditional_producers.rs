@@ -11,7 +11,7 @@ use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{ThreadedStmt, ThreadedValue};
 use super::super::{CoreErlangGenerator, Result};
 use super::conditionals::{
-    FALLBACK_WRITING_BLOCK_HINT, IF_TRUE_IF_FALSE, ProducerSeed, PureArm, ScratchStart, SoloBoolean,
+    FALLBACK_WRITING_BLOCK_HINT, IF_TRUE_IF_FALSE, PureArm, ScratchStart, SoloBoolean,
 };
 use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
@@ -45,10 +45,6 @@ impl CoreErlangGenerator {
         let scratch = self.conditional_scratch(frame);
         let blocks: Vec<Block> = arms.iter().map(match_arm_block).collect();
         let block_refs: Vec<&Block> = blocks.iter().collect();
-        // Test-only: the pre-BT-4196 ordering, seeding before the scrutinee
-        // (`StaleConstructSeed`).
-        let early_seed: Option<ProducerSeed> =
-            fault!(SeedBeforeScrutinee).then(|| self.producer_scratch_seed(&block_refs, scratch));
         // BT-4196: the scrutinee compiles FIRST, so its State steps (a field
         // write, a bracket reload) are in the base State the scratch seed and
         // the arms thread from, like `ifTrue:`'s receiver and the lookup
@@ -56,10 +52,7 @@ impl CoreErlangGenerator {
         let recv_tv = self.compile_match_scrutinee(value)?;
         let value_doc = self.threaded_value_doc(&recv_tv.value);
         let inline_prelude = self.threaded_prelude_doc(&recv_tv.prelude);
-        let seed = match early_seed {
-            Some(seed) => seed,
-            None => self.producer_scratch_seed(&block_refs, scratch),
-        };
+        let seed = self.producer_scratch_seed(&block_refs, scratch);
         let arm_frame = self.conditional_arm_frame(&block_refs, true);
         let threading = MatchThreading {
             base_state: &seed.base_state,

@@ -36,7 +36,6 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Block;
-use beamtalk_core::source_analysis::Span;
 
 /// The process-dictionary key of the actor-state cell. The one copy outside
 /// `beamtalk_actor_state.erl`'s `?CELL`, pinned to it by
@@ -541,16 +540,9 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn on_do_cell_boundary(
         &self,
         ex_class_term: &str,
-        pre_region_state: &str,
-        at: Span,
     ) -> Option<CellBoundary> {
-        if self.cell_is_live() {
-            return Some(CellBoundary::Snapshot(ErlangVar::new(
-                [ex_class_term, "CellSnap"].concat(),
-            )));
-        }
-        let _ = (pre_region_state, at);
-        None
+        self.cell_is_live()
+            .then(|| CellBoundary::Snapshot(ErlangVar::new([ex_class_term, "CellSnap"].concat())))
     }
 
     /// A write of field `name` inside an actor closure to the value `value_doc`

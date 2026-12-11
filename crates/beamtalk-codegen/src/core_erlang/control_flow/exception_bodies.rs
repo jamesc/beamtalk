@@ -73,7 +73,6 @@ impl CoreErlangGenerator {
         // No source span: this is the generically-dispatched `onDo` body.
         self.on_do_catch_boundary(
             catch_vars,
-            "State",
             TryRegion {
                 body: docvec![
                     self.annotate_current_send_call(docvec![

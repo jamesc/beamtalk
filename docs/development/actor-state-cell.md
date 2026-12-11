@@ -8,6 +8,16 @@ rules, the measurements and the phase detail. Read the ADR first:
 
 Tracking: BT-4006 (epic), BT-4009 (Phase 2), BT-4010, BT-4020.
 
+> **Status (ADR 0156, BT-5982).** The store/call/reload bracket described in
+> §§ 1, 4 and 4b (`SyncedCall`, `UnbracketedUserCodeSend`, the guarded-operator
+> loop checkouts, `ensure_write_through`, the exit store) was the lowering used
+> before every actor method ran in cell mode. It has been deleted from the
+> compiler (`synced_call.rs`, its verifier rules and `Fault` injections are
+> gone); those sections are kept as the record of the design and its
+> measurements, and are not a description of the code. In cell mode a method
+> stores its state in the cell on entry and takes it back out for the reply, so
+> there is no bracket to build or verify.
+
 ## Background
 
 ### The shapes ADR 0133 Phase 3 met
@@ -824,8 +834,8 @@ capture in a closure, so `hasField:` never raises away from home) and
 `clear/2`.
 With no method opting out, the `keep_cell` rule on aliased and `perform:`
 self-sends follows the module's attribute and every current module carries it.
-The bracket machinery (`SyncedCall` and its verifier rules) is now only reached
-by tests that pin the threaded lowering, and can be deleted.
+The bracket machinery (`SyncedCall` and its verifier rules) was deleted in
+BT-5982.
 
 **List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of

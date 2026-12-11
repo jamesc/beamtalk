@@ -469,8 +469,8 @@ fn test_match_in_private_scratch_closure_frame_compiles() {
     }
 }
 
-/// BT-5289: a `match:` whose scrutinee advances `State` (a send run in a
-/// `SyncedCall` window, a self-send) and whose arm writes a field, as a
+/// BT-5289: a `match:` whose scrutinee advances `State` (a send that runs
+/// user code, a self-send) and whose arm writes a field, as a
 /// statement of a conditional arm (the issue's repro, and the two-guard form
 /// BT-4415 nests the same way) and of a loop body. Its scrutinee is sequenced
 /// into the statement's frame (`sequenced_construct_operand`), so each is

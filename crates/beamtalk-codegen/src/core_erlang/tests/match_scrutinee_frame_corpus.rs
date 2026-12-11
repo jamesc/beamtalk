@@ -8,7 +8,7 @@
 //! ifTrue: [self.total := items]]]` in an actor instance method panicked the
 //! debug verifier (`NonLinearVersion` / `UnboundVersion State1`). The arm
 //! statement lowered the `match:` as a raw `{Value, State}` tuple
-//! (`generate_match`), which compiled the sent scrutinee's `SyncedCall`
+//! (`generate_match`), which compiled the sent scrutinee (a call bracket then)
 //! inside the tuple's own document. The `State` version that call binds was
 //! out of the arm frame's sight, so the arm's `State` extraction off the tuple
 //! read a version no `Bind` of the frame produced. The emitted Core Erlang was
@@ -61,7 +61,7 @@ use super::{assert_all_compile_through_erlc, assert_parses, codegen};
 
 /// `match:` scrutinees whose evaluation advances `State`: BT-4000's
 /// self-send receivers, and the issue's send to a parameter (`xs first`, a
-/// dynamic send that runs in a `SyncedCall` window).
+/// dynamic send that runs user code).
 fn scrutinees() -> Vec<&'static str> {
     let mut out = RECEIVERS.to_vec();
     out.extend(["(xs first)", "xs first"]);

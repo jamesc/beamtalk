@@ -1114,9 +1114,8 @@ impl CoreErlangGenerator {
                 ))
             },
             // Build exit StateAcc using the CURRENT iteration's param names.
-            |this, guarded_op_bracket| {
-                let exit_stateacc =
-                    plan.generate_exit_stateacc(&param_names, this, guarded_op_bracket);
+            |this| {
+                let exit_stateacc = plan.generate_exit_stateacc(&param_names, this);
                 docvec![
                     exit_atom,
                     exit_stateacc,
@@ -1127,7 +1126,7 @@ impl CoreErlangGenerator {
         )?;
         let (condition_stmt, condition_families, condition_value, body_stmts, frame) =
             outcome.lowered;
-        let (exit_arm, prestore) = (outcome.exit_stateacc, outcome.prestore);
+        let exit_arm = outcome.exit_stateacc;
 
         let produces: Vec<VersionedVar> = plan
             .threaded_locals
@@ -1159,7 +1158,7 @@ impl CoreErlangGenerator {
             body.span,
         );
         let mut ctx = threaded_ir::RenderCtx::new(self);
-        Ok(docvec![prestore, threaded_ir::render(&ir, &mut ctx)])
+        Ok(threaded_ir::render(&ir, &mut ctx))
     }
 
     /// Full-extract variant of `generate_while_loop_with_mutations`.
@@ -1280,7 +1279,7 @@ impl CoreErlangGenerator {
                     frame,
                 ))
             },
-            |this, _bracket| {
+            |this| {
                 let exit_stateacc = plan.generate_exit_stateacc_full_extract(
                     &local_param_names,
                     &mutated_param_names,
@@ -1297,7 +1296,7 @@ impl CoreErlangGenerator {
         )?;
         let (condition_stmt, condition_families, condition_value, body_stmts, frame) =
             outcome.lowered;
-        let (exit_arm, nlr_errors) = (outcome.exit_stateacc, outcome.nlr_errors);
+        let exit_arm = outcome.exit_stateacc;
 
         let produces: Vec<VersionedVar> =
             plan.threaded_locals
@@ -1335,8 +1334,7 @@ impl CoreErlangGenerator {
             entry_line: self.current_send_call_site_line(),
             span: body.span,
         }];
-        let mut errors = self.verify_threaded_ir(&ir);
-        errors.extend(nlr_errors);
+        let errors = self.verify_threaded_ir(&ir);
         self.report_threaded_ir_verify_errors(&errors, "while hybrid ConditionalLoop", body.span);
         let rendered = {
             let mut ctx = threaded_ir::RenderCtx::new(self);

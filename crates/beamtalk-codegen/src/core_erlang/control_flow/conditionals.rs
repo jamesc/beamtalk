@@ -200,7 +200,7 @@ impl CoreErlangGenerator {
             FieldWriteSite::ValueType => self.self_version(),
             FieldWriteSite::Actor => self.state_version(),
         };
-        let (prelude_doc, value_doc) = (Document::Nil, self.expression_doc(value)?);
+        let value_doc = self.expression_doc(value)?;
         let target_version = match site {
             FieldWriteSite::ValueType => {
                 self.next_self_var();
@@ -220,14 +220,7 @@ impl CoreErlangGenerator {
             site.invariant_label(closure),
             value.span(),
         );
-        let preamble = docvec![
-            prelude_doc,
-            "let ",
-            leaf::var(val_var.clone()),
-            " = ",
-            value_doc,
-            " in ",
-        ];
+        let preamble = docvec!["let ", leaf::var(val_var.clone()), " = ", value_doc, " in ",];
         let bind = ThreadedStmt::Bind {
             target: VersionedVar::new(prefix.clone(), target_version, frame),
             source: VersionedVar::new(prefix, source_version, frame),

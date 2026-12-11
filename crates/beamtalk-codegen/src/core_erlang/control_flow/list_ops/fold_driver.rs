@@ -66,10 +66,6 @@ pub(super) struct FoldHead {
 /// What the tuple-accumulator body lowering hands back to its epilogue.
 pub(in crate::core_erlang::control_flow) struct TupleFoldBody {
     pub(in crate::core_erlang::control_flow) body_doc: Document<'static>,
-    /// Whether the guarded-operator marker asked for a `State` bracket.
-    pub(in crate::core_erlang::control_flow) guarded_op_bracket: bool,
-    /// The pre-store to splice before the lambda (`nil` unless bracketing).
-    pub(in crate::core_erlang::control_flow) prestore: Document<'static>,
 }
 
 /// Which Core Erlang variables the fold body block's parameters bind to.
@@ -675,12 +671,7 @@ impl CoreErlangGenerator {
         let lowered = self.generate_foldl_loop_body(body, plan, kind, acc_var, index_offset);
         self.pop_scope();
         let (body_doc, _) = lowered?;
-        let (guarded_op_bracket, prestore) = (false, Document::Nil);
-        Ok(TupleFoldBody {
-            body_doc,
-            guarded_op_bracket,
-            prestore,
-        })
+        Ok(TupleFoldBody { body_doc })
     }
 
     /// Step 3, map-accumulator flavour: lowers `body` in a fresh scope.
@@ -878,7 +869,6 @@ impl CoreErlangGenerator {
                 slot_count,
             )?;
             docs.push(op.guard_decided(&acc_state_var, lowered.body_doc));
-            docs.insert(0, lowered.prestore);
 
             let fold_result = self.fresh_temp_var(op.fold_result_prefix());
             let vars = op.epilogue_vars(self);
@@ -887,8 +877,7 @@ impl CoreErlangGenerator {
             let extract_doc =
                 plan.generate_tuple_extract_suffix_doc(&fold_result, slot_count + 1, self);
             // Re-pack into StateAcc for outer method-body `maps:get` extraction.
-            let (repack_doc, stateacc) =
-                plan.append_repack_stateacc_doc(self, lowered.guarded_op_bracket);
+            let (repack_doc, stateacc) = plan.append_repack_stateacc_doc(self);
             let tail = self.fold_tail_doc(epilogue.tail, epilogue.result, &stateacc, None)?;
             docs.push(docvec![
                 keyed_fold_call(self, &lambda_var, init_tuple_doc, false, &fold_result),
@@ -1130,7 +1119,6 @@ impl CoreErlangGenerator {
             let lowered =
                 self.lower_tuple_fold_body(body, &plan, &BodyKind::FoldlDo, params, &acc_var, 0)?;
             docs.push(lowered.body_doc);
-            docs.insert(0, lowered.prestore);
 
             let fold_result = self.fresh_temp_var("FoldResult");
             let extract_doc = plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self);
@@ -1141,7 +1129,7 @@ impl CoreErlangGenerator {
                 self.loop_mode.direct_params_do_open_chain = true;
                 extract_doc
             } else {
-                plan.closed_fold_tail_doc(self, extract_doc, lowered.guarded_op_bracket, discard)
+                plan.closed_fold_tail_doc(self, extract_doc, discard)
             };
             docs.push(docvec![
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),

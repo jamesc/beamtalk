@@ -59,7 +59,7 @@ pub const fn disabled() -> bool {
 pub use registry::{Fault, is_active, set, with};
 #[cfg(any(test, feature = "test"))]
 #[cfg_attr(not(test), allow(unused_imports))]
-pub(super) use registry::{PlainArmScope, in_plain_arm, record_producer, recording_producers};
+pub(super) use registry::{record_producer, recording_producers};
 
 #[cfg(any(test, feature = "test"))]
 mod registry {
@@ -78,12 +78,6 @@ mod registry {
         /// state the throw carries, `{'reply', Value, State}`, instead of
         /// the actor's cell (`VerifyError::ActorNlrCommitBypassesCell`).
         NlrCommitCarried,
-        /// A `^` a conditional arm lowers to a
-        /// [`ThreadedStmt::NlrThrow`](crate::core_erlang::threaded_ir::ThreadedStmt::NlrThrow)
-        /// throws without storing its state to the cell, as BT-3374's and
-        /// BT-3495's arm throws did before BT-4535
-        /// (`VerifyError::NlrThrowWithoutCellStore`).
-        NlrThrowWithoutCellStore,
 
         // ── `ensure:` relay (`ensure_nlr_relay.rs`) ─────────────────────
         /// No relay: the catch re-raises the scope's own throw after the
@@ -95,11 +89,6 @@ mod registry {
         /// the first BT-4312 relay did. Builds the test-only
         /// [`RethrowSlot::SiteState`](crate::core_erlang::threaded_ir::RethrowSlot::SiteState).
         RelayRebuildAtSite,
-        /// ADR 0146 R1: no foreign clause. A `^` of another method of the
-        /// same actor takes the error path, which runs the cleanup with
-        /// write-through off and re-raises, so the cleanup's writes never
-        /// reach the cell (`VerifyError::EnsureForeignCleanupNotStored`).
-        RelayForeignOnErrorPath,
 
         // ── REPL eval boundary (`repl_nlr.rs`) ──────────────────────────
         /// REPL inputs compile without their eval boundary, as before
@@ -107,52 +96,6 @@ mod registry {
         ReplBoundaryOff,
 
         // ── Synced-call brackets and loop modes (`synced_call.rs`) ──────
-        /// BT-5291: `classify_inlined` caches a conditional's class under its
-        /// span alone and classifies with its receiver's own bindings unbound,
-        /// as before BT-5291, so a class decided by a probe run before an
-        /// enclosing `match:` arm or loop (or the conditional's receiver)
-        /// binds the names the conditional reads outlives the probe: the
-        /// window brackets nothing while the lowering runs the `^` block as a
-        /// closure (`UnbracketedNlrClosure`).
-        InlinedClassScopeBlind,
-        /// No call is bracketed (every user-code call is a gap), so the
-        /// invariant probe can be shown to see a missing bracket.
-        NoBrackets,
-        /// BT-4179: inside a loop that brackets guarded operators, an
-        /// `on:do:` stores the threaded `State` (`Snapshot` only in an actor
-        /// closure) and a nested `StateAcc` producer seeds from it, as before
-        /// the fix, so the loop checkout can be shown to report both.
-        StaleStateInBracketedLoop,
-        /// BT-4369: mode selection ignores a body's field writes, so a loop
-        /// with a field write and a guarded operator is lowered stateless
-        /// (direct params or tuple accumulator) and brackets, as the §4b
-        /// prose says never happens (`FieldWriteInBracketedLoop`).
-        StatelessFieldWrites,
-        /// BT-4180: the read choke point
-        /// (`CoreErlangGenerator::actor_state_read_source`) ignores the
-        /// take-reads decision while the loop still brackets, so every read
-        /// site emits the threaded `State` (or a pre-extracted parameter) and
-        /// the checkout can be shown to report `StaleReadInBracketedLoop`.
-        EntryStateReads,
-        /// BT-4524: a `^` in a block run as a closure does not make its call
-        /// store first (no bracket, no fallback pre-store), as before the
-        /// fix (`UnbracketedNlrClosure`).
-        NlrClosuresUnstored,
-        /// BT-4523: mode selection ignores a body's `^`, so a body with a
-        /// field write and a `^` is lowered hybrid, as before the fix
-        /// (`NlrThrowInHybridLoop`).
-        HybridAdmitsNlr,
-        /// BT-4612: the `^`-closure pre-store of a conditional's non-Boolean
-        /// fallback stores the state read before the conditional's receiver
-        /// was sequenced (`(self flip: p) ifTrue: [^8]`), as BT-4532's first
-        /// cut did for the runtime dispatch's operands (`StalePrestore`).
-        PrestoreReadsBeforeOperands,
-        /// BT-5210: the bracket classification (`classify_binary`) reads
-        /// only the receiver of an ordering comparison, as before ADR 0116
-        /// § Addendum, so `0 < x` (whose right operand is now tested and may
-        /// be sent a reflected hook) is not bracketed
-        /// (`UnbracketedGuardedOperator`).
-        ComparisonBracketIgnoresRightOperand,
 
         // ── Guard-return rewrite (`guard_returns.rs`) ───────────────────
         /// BT-5210: the rewrite takes a literal-receiver comparison for a
@@ -230,31 +173,10 @@ mod registry {
         /// answers `false`, so the assignment reaches the value-only lowering
         /// (`UnthreadedLocalAssignment`).
         NotAProducer,
-        /// BT-3949: the arm of a construct that is not a local-threading
-        /// producer (`generate_plain_arm`: a conditional, `match:` or
-        /// `detect:ifNone:` arm) registers no producer sites, as before
-        /// BT-3949, so an actor fold that self-sends at an operand site of an
-        /// arm statement (a map-literal value) is compiled in place and its
-        /// carrier tuple becomes the operand (`ConstructCarrierInPlace`).
-        PlainArmOpaqueProducers,
-        /// BT-4460: a plain arm's producer sites (registered and checked) are
-        /// only its loops and folds, the plain-arm rule before BT-4460,
-        /// so a nested conditional, `ifNil:`, `and:`/`or:`, `match:` or
-        /// `on:do:`/`ensure:` that writes a local of a plain arm is compiled in
-        /// place and no frame rule rebinds its locals
-        /// (`ConstructLocalsNotRebound`).
-        ArmLoopOrFoldSitesOnly,
         /// BT-4002: a `Letrec` loop takes its families from its body only, as
         /// before BT-4002, so the `Self` a `whileTrue:`/`whileFalse:` condition
         /// writes is not carried (`ConditionFamilyNotCarried`).
         BodyOnlyLoopFamilies,
-        /// BT-4000: an actor conditional's state-advancing receiver is not
-        /// sequenced ahead, as before BT-4000: its prelude is rendered into
-        /// the conditional's own tuple document, out of the frame's sight, so
-        /// in a loop body the conditional's `State` extraction reads a version
-        /// the frame never binds (`UnboundVersion`). Also covers a `match:`
-        /// scrutinee, as before BT-5289.
-        ReceiverPreludeInTuple,
         /// BT-4015: a `whileTrue:`/`whileFalse:` condition's outer-local (in
         /// the REPL, binding) write is not a carried effect, as before BT-4015,
         /// so the condition closure answers only its boolean and the write
@@ -265,13 +187,6 @@ mod registry {
         /// `let`s, as before BT-4584, so the map the condition hands back
         /// lacks the write (`ConditionWriteNotInMap`).
         ConditionDestructurePlain,
-        /// BT-4017: a fold body statement that `thread_ahead` would register
-        /// unwrapped takes the fold's raw `{Value, StateAcc}` unpack instead,
-        /// as before BT-4017. With a non-literal block argument the
-        /// conditional is a plain send, so the unpack raises `badarg` at run
-        /// time; the verifier and `erlc` cannot see a run-time value's shape,
-        /// so the corpus's codegen-shape check is what catches it.
-        FoldRawTupleUnpack,
         /// BT-4014: a class-side self-send's arguments are not sequenced, as
         /// before BT-4014, so a producer in one is compiled inside the send's
         /// closed argument list and its `LocalRebind`s are scoped there
@@ -281,19 +196,6 @@ mod registry {
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).
         TupleAccRepackFromAmbientState,
-        /// BT-4206: a `match:` producer reads its base `State` and seeds its
-        /// scratch map before compiling its scrutinee, as before BT-4196, so
-        /// the arms thread from the `State` the scrutinee's spliced prelude
-        /// has already stepped past (`StaleConstructSeed`). Since BT-5289 an
-        /// actor `match:`'s state-advancing scrutinee is sequenced ahead of
-        /// the producer, so this fault also restores the pre-BT-5289 routing
-        /// that let the producer compile it.
-        SeedBeforeScrutinee,
-        /// BT-4178: a tuple-accumulator fold does not capture its entry
-        /// state for its body, as before BT-4178, so a field read there
-        /// names the loop context's `StateAcc`
-        /// (`TupleAccStateReadNotEntryState`).
-        TupleAccNoEntryCapture,
         /// BT-4116: no fold selects a tuple/bare accumulator — every fold
         /// threads its locals through the `StateAcc` map, as before BT-4116.
         /// The agreement corpus's oracle build (`fold_acc_shape_agreement`).
@@ -302,30 +204,6 @@ mod registry {
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).
         BareFoldTupleRepack,
-        /// BT-3982: an actor evaluated literal block that threads `State` is
-        /// no producer (`actor_evaluated_block_producer_parts` answers
-        /// `None`), as before BT-3982: in value position it reaches the
-        /// legacy inline lowering, whose raw `{Value, State}` tuple becomes
-        /// the value (`UnthreadedEvaluatedBlock`).
-        EvaluatedBlockNotAProducer,
-        /// BT-4287: a frame registers none of its statements' value-bearing
-        /// sites that hold an actor loop or fold threading only `State`
-        /// (`is_family_only_fold_value_site`), as before BT-4287, so such a
-        /// fold as an operand in a fold body is compiled in place and its
-        /// `{Value, State}` carrier becomes the operand
-        /// (`ConstructCarrierInPlace`).
-        FoldOperandFamilyOnlyInPlace,
-        /// BT-4310: a frame (the method root included) registers none of
-        /// its statements' operands that the sequencing rule leaves to
-        /// another lowering (a conditional's receiver, a lookup key, a cascade
-        /// message's argument, an argument of a `super`, `error:`,
-        /// block-invocation, cast or block-taking send) holding an actor loop
-        /// or fold that threads only `State`
-        /// ([`super::CoreErlangGenerator::family_only_operand_site_exprs`]),
-        /// as before BT-4310, so such a fold there is compiled in place and
-        /// its `{Value, State}` carrier becomes the operand
-        /// (`ConstructCarrierInPlace`).
-        UnsequencedOperandInPlace,
         /// BT-4263: an evaluated block with arguments that is a
         /// local-threading producer leaves its `LocalRebind`s bound only in
         /// the parameter scope it pops (`generate_evaluated_block_producer`
@@ -337,28 +215,6 @@ mod registry {
         /// as before BT-4461, so the frame reads the value from before the
         /// construct (`ReplCachedBindingStale`).
         ReplCachedBindingsNotRethreaded,
-        /// BT-4318: the `super` producer gate answers `false`, so a
-        /// `State`-threading `super` send is compiled in place and its
-        /// `{reply, Result, NewState}` tuple becomes the value
-        /// (`StateEffectEscapesExpression`).
-        SuperSendNotAProducer,
-        /// BT-4591: the enclosing `sequence_children` pre-sequencing of a
-        /// `super` send's arguments is skipped, so a state-writing argument
-        /// reaches the cell/loop-body `super` lowering un-sequenced and its
-        /// `State` `Bind` is closed into that lowering's argument list
-        /// (`StateEffectEscapesExpression`).
-        SuperArgsNotPresequenced,
-        /// BT-5339: a `late` field read counts as a stable operand, as before
-        /// BT-5339, so `#(self.a, self.b)` over two `late` fields stays in
-        /// place and erlc evaluates `self.b` first: unassigned, it raises for
-        /// `b` instead of `a` (`operand_order_check`'s `RacingOperands`).
-        LateFieldReadsStable,
-        /// BT-5339: `sequence_children` extends its hoisting point to the last
-        /// racing child only when a child is a live-capture block (BT-4722),
-        /// as before BT-5339, so a self-send's in-place argument list
-        /// (`capture_argument_list_doc`) evaluates two raising arguments
-        /// last-first (`operand_order_check`'s `RacingOperands`).
-        SequenceChildrenBlockCapturesOnly,
         /// BT-4591: `thread_subexprs` leaves operands in place even when two or
         /// more may run code — the in-place list builder BT-4296 removed — so a
         /// list cell or map literal evaluates its later operand first
@@ -369,7 +225,6 @@ mod registry {
     thread_local! {
         static ACTIVE: Cell<u64> = const { Cell::new(0) };
         static PRODUCERS: RefCell<Option<Vec<ProducerRecord>>> = const { RefCell::new(None) };
-        static IN_PLAIN_ARM: Cell<bool> = const { Cell::new(false) };
     }
 
     /// The `ACTIVE` bit of `fault`: one load per `fault!` on the hot lowering
@@ -421,28 +276,6 @@ mod registry {
         let _restore = Restore(fault, is_active(fault));
         set(fault, true);
         body()
-    }
-
-    /// Whether the arm frame being lowered is a plain arm
-    /// (`generate_plain_arm`), for [`Fault::ArmLoopOrFoldSitesOnly`].
-    pub(in crate::core_erlang) fn in_plain_arm() -> bool {
-        IN_PLAIN_ARM.with(Cell::get)
-    }
-
-    /// Marks the arm frame being lowered as plain (or not) until the guard is
-    /// dropped, restoring the enclosing arm's mark.
-    pub(in crate::core_erlang) struct PlainArmScope(bool);
-
-    impl PlainArmScope {
-        pub(in crate::core_erlang) fn enter(plain: bool) -> Self {
-            Self(IN_PLAIN_ARM.with(|c| c.replace(plain)))
-        }
-    }
-
-    impl Drop for PlainArmScope {
-        fn drop(&mut self) {
-            IN_PLAIN_ARM.with(|c| c.set(self.0));
-        }
     }
 
     /// Records a producer lowering of the construct at `span` threading

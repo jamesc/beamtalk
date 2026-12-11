@@ -33,7 +33,6 @@
 //!
 //! [`LoopMode::direct_params_outer_state_var`]: super::loop_mode::LoopMode::direct_params_outer_state_var
 
-use super::super::threaded_ir::VerifyError;
 use super::super::{CoreErlangGenerator, Result};
 use super::plan::ThreadingPlan;
 use beamtalk_cerl_doc::Document;
@@ -61,24 +60,17 @@ pub(super) struct DirectParamsLoopOutcome<B> {
     pub lowered: B,
     /// The exit-arm `StateAcc` the `exit_stateacc` closure built.
     pub exit_stateacc: Document<'static>,
-    /// The `let _ = store(State) in ` prefix ([`Document::Nil`] for a loop
-    /// that needs none, and always for a hybrid one).
-    pub prestore: Document<'static>,
-    /// Hybrid only: `^`-in-loop findings to report with the loop's own.
-    pub nlr_errors: Vec<VerifyError>,
 }
 
 impl CoreErlangGenerator {
     /// Runs `lower` (the condition + body) inside the shared direct-params /
     /// hybrid loop bracket described in the [module docs](self), then builds
-    /// the exit `StateAcc` with `exit_stateacc` (handed whether the loop
-    /// brackets its guarded operators; always `false` for a hybrid loop)
-    /// before popping the scope.
+    /// the exit `StateAcc` with `exit_stateacc` before popping the scope.
     pub(super) fn with_direct_params_loop_scope<B>(
         &mut self,
         scope: &DirectParamsLoopScope<'_>,
         lower: impl FnOnce(&mut Self) -> Result<B>,
-        exit_stateacc: impl FnOnce(&mut Self, bool) -> Document<'static>,
+        exit_stateacc: impl FnOnce(&mut Self) -> Document<'static>,
     ) -> Result<DirectParamsLoopOutcome<B>> {
         let direct = scope.kind == DirectParamsKind::Direct;
 
@@ -107,15 +99,11 @@ impl CoreErlangGenerator {
             self.loop_mode.direct_params_outer_state_var = prev_outer_state;
         }
 
-        let (bracket, prestore, nlr_errors) = (false, Document::Nil, Vec::new());
-
-        let exit_stateacc = exit_stateacc(self, bracket);
+        let exit_stateacc = exit_stateacc(self);
         self.pop_scope();
         Ok(DirectParamsLoopOutcome {
             lowered,
             exit_stateacc,
-            prestore,
-            nlr_errors,
         })
     }
 }

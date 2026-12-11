@@ -18,8 +18,6 @@ use beamtalk_core::ast::Expression;
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
-#[cfg(any(test, feature = "test"))]
-use super::fault;
 use super::threaded_expr::ProducerTail;
 
 /// Which sites of an actor loop or fold threading only `State` a frame body
@@ -188,30 +186,6 @@ impl CoreErlangGenerator {
         fold: bool,
         arm: bool,
     ) -> Vec<&'a Expression> {
-        // (The BT-4310 sites hold the BT-4287 operand sites' constructs too,
-        // so the BT-4287 fault withholds both, as before BT-4287.)
-        if fault!(FoldOperandFamilyOnlyInPlace) {
-            return self.body_producer_site_exprs_with(
-                stmt,
-                fold,
-                arm,
-                FamilyOnlySites {
-                    value_sites: false,
-                    unsequenced_operands: false,
-                },
-            );
-        }
-        if fault!(UnsequencedOperandInPlace) {
-            return self.body_producer_site_exprs_with(
-                stmt,
-                fold,
-                arm,
-                FamilyOnlySites {
-                    value_sites: true,
-                    unsequenced_operands: false,
-                },
-            );
-        }
         self.body_producer_site_exprs(stmt, fold, arm)
     }
 
@@ -246,12 +220,6 @@ impl CoreErlangGenerator {
         Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
         if family.unsequenced_operands {
             Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
-        }
-        #[cfg(any(test, feature = "test"))]
-        if arm && fault::in_plain_arm() && fault!(ArmLoopOrFoldSitesOnly) {
-            sites.retain(|site| {
-                beamtalk_core::semantic_analysis::block_facts::producer_body_block(site).is_some()
-            });
         }
         sites
     }
@@ -353,9 +321,6 @@ impl CoreErlangGenerator {
         &self,
         stmt: &'a Expression,
     ) -> Vec<&'a Expression> {
-        if fault!(UnsequencedOperandInPlace) {
-            return Vec::new();
-        }
         self.family_only_operand_site_exprs(stmt)
     }
 

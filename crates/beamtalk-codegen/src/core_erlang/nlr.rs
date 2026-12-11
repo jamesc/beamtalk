@@ -346,8 +346,6 @@ impl CoreErlangGenerator {
         span: Span,
     ) -> (threaded_ir::ThreadedStmt, String) {
         let result_var = self.fresh_temp_var("NlrThrow");
-        let cell_live = false;
-        let cell_store = false;
         // A gensym slot renders the arm's state variable verbatim; the arm's
         // own `Bind`s already verified the version it names.
         let slot = threaded_ir::VersionedVar::new(
@@ -360,8 +358,6 @@ impl CoreErlangGenerator {
             value,
             slot: vec![slot],
             result_var: result_var.clone(),
-            cell_live,
-            cell_store,
             span,
         };
         (stmt, result_var)
