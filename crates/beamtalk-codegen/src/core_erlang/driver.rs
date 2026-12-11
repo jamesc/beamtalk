@@ -563,7 +563,6 @@ fn finish_generation(
         )));
     }
 
-    generator.finish_synced_calls(module_span);
     generator.inject_synthetic_verifier_violation(inject_verifier_violation, module_span);
     let code = doc.to_pretty_string();
     // BT-4591: left-to-right operand evaluation is a checked invariant on the

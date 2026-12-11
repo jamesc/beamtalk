@@ -334,8 +334,7 @@ impl CoreErlangGenerator {
         // and value-type methods) no bracket applies, so the condition
         // keeps the pre-BT-4121 answer — in particular the BT-4015
         // `ConditionWritesNotCarried` fault keeps defeating it.
-        let cond_effects = super::condition_has_state_effects(self, condition, Some(body))
-            || (self.synced_calls_active() && self.expr_contains_guarded_operator(condition));
+        let cond_effects = super::condition_has_state_effects(self, condition, Some(body));
 
         let (pack_doc, init_state) = plan.generate_pack_prefix(self);
 
@@ -1072,8 +1071,6 @@ impl CoreErlangGenerator {
         let scope = DirectParamsLoopScope {
             kind: DirectParamsKind::Direct,
             plan,
-            body,
-            condition: Some(condition),
             counter_param: None,
         };
         let outcome = self.with_direct_params_loop_scope(
@@ -1188,7 +1185,6 @@ impl CoreErlangGenerator {
         negate: bool,
     ) -> Result<Document<'static>> {
         // BT-4180: the pre-extraction reads every field from it.
-        plan.note_initial_state_read(self);
         let initial_state = plan.initial_state_var.clone();
 
         // Pre-extract ALL fields (readonly + mutated) before the letrec.
@@ -1243,8 +1239,6 @@ impl CoreErlangGenerator {
         let scope = DirectParamsLoopScope {
             kind: DirectParamsKind::Hybrid,
             plan,
-            body,
-            condition: Some(condition),
             counter_param: None,
         };
         let outcome = self.with_direct_params_loop_scope(

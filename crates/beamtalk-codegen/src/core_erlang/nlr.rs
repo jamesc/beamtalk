@@ -15,7 +15,6 @@ use crate::core_erlang::CodeGenContext;
 use crate::core_erlang::actor_state_access::{actor_state_call, actor_state_helper};
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::sentinel_tags;
-use crate::core_erlang::synced_call::ActorStateSource;
 use crate::core_erlang::threaded_ir::{self, NlrCarry};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -328,26 +327,9 @@ impl CoreErlangGenerator {
             // pack, and the pre-throw store keeps those writes instead of
             // clobbering them with the entry state. (BT-4180: decided and
             // recorded by the read choke point.)
-            NlrSlot::Actor => {
-                match self.actor_state_source(threaded_ir::StateReadSite::NlrThrowState, span) {
-                    ActorStateSource::Cell => threaded_ir::cell_take_call(),
-                    ActorStateSource::Var(var) => leaf::var(var),
-                }
-            }
+            NlrSlot::Actor => leaf::var(self.actor_state_read_var()),
             NlrSlot::ValueType => leaf::var(self.current_self_var()),
         }
-    }
-
-    /// ADR 0137 §5 / ADR 0146: whether a `^` thrown here stores its state to
-    /// the actor-state cell before the throw: an actor instance method's
-    /// threaded body (the cell protocol's scope outside a closure, whose
-    /// state already is the cell). The cell is then current whenever a `^`
-    /// starts: a cleanup the throw runs reads it, and the method's NLR
-    /// boundary commits it (`beamtalk_actor_state:commit/2`). The one
-    /// decision behind every actor `^` throw: the generic `Return` lowering
-    /// and [`Self::nlr_throw_stmt`].
-    pub(in crate::core_erlang) fn nlr_throw_stores_cell(&self) -> bool {
-        self.synced_calls_active()
     }
 
     /// A `^` a conditional arm lowers to `ThreadedIr`
@@ -364,8 +346,8 @@ impl CoreErlangGenerator {
         span: Span,
     ) -> (threaded_ir::ThreadedStmt, String) {
         let result_var = self.fresh_temp_var("NlrThrow");
-        let cell_live = self.nlr_throw_stores_cell();
-        let cell_store = cell_live && !fault!(NlrThrowWithoutCellStore);
+        let cell_live = false;
+        let cell_store = false;
         // A gensym slot renders the arm's state variable verbatim; the arm's
         // own `Bind`s already verified the version it names.
         let slot = threaded_ir::VersionedVar::new(

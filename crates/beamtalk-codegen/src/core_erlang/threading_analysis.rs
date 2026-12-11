@@ -95,8 +95,7 @@ impl CoreErlangGenerator {
         // actor's state threads `State` rather than run its blocks as closures
         // against the cell (a bracketed call, or a plain field read, which must
         // see the version the method holds).
-        let synced = self.synced_calls_active() && self.analysis_touches_actor_state(analysis);
-        analysis.needs_mutation_threading_with(root, actor_state_eligible, synced)
+        analysis.needs_mutation_threading_with(root, actor_state_eligible, false)
     }
 
     /// Whether an evaluated literal block (`[...] value`) is lowered in place with
@@ -259,7 +258,6 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn name_is_unbound_here(&self, name: &str) -> bool {
         !matches!(name, "self" | "super" | "true" | "false" | "nil")
             && self.lookup_var(name).is_none()
-            && !self.synced.probe_locals.borrow().iter().any(|l| l == name)
     }
 
     /// [`Self::needs_mutation_threading`] with the bracket's contribution
@@ -531,13 +529,7 @@ impl CoreErlangGenerator {
         // call threads `State` like a state effect does, once the loop threads
         // at all. A loop whose body carries nothing is a plain loop whose
         // condition is a cell closure, bracketed with the loop as one call.
-        let synced = self.synced_calls_active()
-            && body.is_some_and(|body| self.loop_body_has_carried_mutations(body))
-            && beamtalk_core::semantic_analysis::block_facts::while_condition_has_synced_user_code_sends(
-                condition,
-            );
-        if !synced
-            && !self.condition_write_is_carried(condition)
+        if !self.condition_write_is_carried(condition)
             && !beamtalk_core::semantic_analysis::block_facts::while_condition_has_state_effects(
                 condition,
                 self.in_class_method(),

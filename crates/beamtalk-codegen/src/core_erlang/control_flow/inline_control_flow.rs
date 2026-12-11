@@ -413,7 +413,6 @@ impl CoreErlangGenerator {
     ) -> Result<String> {
         // BT-4369: a hybrid loop never brackets, but one nested in a bracketing
         // loop would be a field write in its body (ADR 0137 §4b).
-        self.note_field_write(field, span);
         let val_var = self.fresh_temp_var("Val");
         let ahead_scope = self.thread_ahead(value, stmts, frame)?;
         // `thread_ahead` above already committed any nested field

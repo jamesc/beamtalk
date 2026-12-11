@@ -248,7 +248,7 @@ impl CoreErlangGenerator {
             // conditional with a block-local write) must not leak out. It is an
             // actor closure (ADR 0137 §3): it reads the cell, and the call to
             // `lists:foldl` is the bracket.
-            self.with_actor_closure(body_block.span, |this| {
+            self.with_actor_closure(|this| {
                 let body_doc = this.with_closed_fun_scope(|this| {
                     // Bind in swapped order: foldl's first param is Elem, second is Acc
                     if let Some(param) = body_block.parameters.get(1) {

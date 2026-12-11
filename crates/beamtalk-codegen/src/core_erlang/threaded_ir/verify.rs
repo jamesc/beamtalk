@@ -21,7 +21,7 @@ use super::ir::{
     EnsureForeignNlr, EnsureNlrRelay, FoldAccShape, FoldCarry, FoldResultList, ForeignCleanupBody,
     FrameId, KeyedFoldCall, LOCAL_STATE_KEY_PREFIX, NlrCarry, NlrThrowShape, RebindFrame,
     RebindFrameKind, RebindLowering, RebindShape, RethrowSlot, StateAccFallbackReason,
-    ThreadedStmt, ThreadingMode, UserCodeRegion, ValueRef, VersionPrefix, VersionedVar,
+    ThreadedStmt, ThreadingMode, ValueRef, VersionPrefix, VersionedVar,
 };
 use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
@@ -432,28 +432,6 @@ pub(in crate::core_erlang) enum VerifyError {
         at: Span,
     },
 
-    /// BT-4612: a store-only [`ThreadedStmt::SyncedCall`] stores `State`
-    /// version `reads` (its `reads`) while an earlier statement of the same
-    /// frame already bound the newer version `newest`: the store was read
-    /// before a step that precedes it, so the cell it fills misses that
-    /// step's field writes, and a `^` thrown from a closure the call runs
-    /// carries the stale cell out of the method (the `^`-closure pre-store
-    /// read before the call's operands were threaded, BT-4532). The same
-    /// check as [`Self::StaleConstructSeed`], over every statement list at
-    /// every nesting level, including the frame's `State` bound before a
-    /// verified slice ([`verify_in_scope_after`]).
-    ///
-    /// Today the pre-store's builder takes `reads` and the frame's bound
-    /// version from the same `frame_state_version()` read with no frame step
-    /// in between, so this cannot fire on shipped code. It guards a future
-    /// builder that reads the store earlier; only the test-only
-    /// `Fault::PrestoreReadsBeforeOperands` makes it fire now.
-    StalePrestore {
-        reads: VersionedVar,
-        newest: VersionedVar,
-        at: Span,
-    },
-
     /// ADR 0133 Phase 3 (BT-3911), [`Self::ConstructFamilyDropped`] extended
     /// to the `Local` family: a [`ThreadedStmt::BranchArm`]'s body writes the
     /// scratch-map slot of a local (a `Put` of its `__local__` key) that the
@@ -773,182 +751,6 @@ pub(in crate::core_erlang) enum VerifyError {
     /// [`verify_condition_writes_in_map`].
     ConditionWriteNotInMap { local: String, at: Span },
 
-    /// ADR 0137 §2 (Phase 2a, BT-4020): a call that may run user code in this
-    /// process (a non-inlined `value`-family call, a send with a block
-    /// argument, a send to an in-process or unknown receiver, an Erlang FFI
-    /// call, an unmarked primitive, the dispatching branch of an operator
-    /// guard, ...) in an actor instance method was not built into a
-    /// [`ThreadedStmt::SyncedCall`], so the cell the closures and aliased
-    /// self-sends read holds an earlier `State` than the method's own and the
-    /// call's writes are lost to the method. `selector` names the send, `region` the kind of
-    /// region the lowering was in when it emitted it without a bracket (the
-    /// node that owns the fix). Reported by the generator at the send
-    /// emitter, because the sends in an unbracketed region are exactly the
-    /// ones that are not in the IR to be walked.
-    UnbracketedUserCodeSend {
-        selector: String,
-        region: UserCodeRegion,
-        at: Span,
-    },
-
-    /// BT-4524 (ADR 0146 P0, the `SyncedCall` rule for a `^`): a block
-    /// literal holding a `^` of this scope was compiled as an actor closure
-    /// for a call (`selector`) that stores nothing to the cell first: the
-    /// send was classified `UserCodeCall::No` outside every bracket window,
-    /// and no conditional-fallback pre-store or `on:do:` entry store covers
-    /// it. The closure's `^` carries the cell (`view`), which then holds
-    /// an older version than the method's `State`, so the method's earlier
-    /// field writes are lost (`self.n := 6. [^2] ensure: [nil]` left `n` at
-    /// 0; so did `timesRepeat:`, `to:do:`, `whileTrue:`, `[^2] value` and a
-    /// non-Boolean receiver's `ifTrue:`). The invariant: a call that may run
-    /// a block holding a `^` of the current scope stores the threaded state
-    /// first. Recorded by the send emitter (`note_send`, the operands) and
-    /// checked where the block becomes a closure (`with_actor_closure`), so
-    /// an operand the lowering inlines is never a finding. A store covers
-    /// only the block literals it stores for (`with_nlr_closure_cover`,
-    /// BT-4532), never a closure of another send nested in an operand.
-    ///
-    /// BT-4532 (ADR 0146): the same rule for every operand that may be a
-    /// block. A send that runs as a closure something other than a block
-    /// literal (a block variable or parameter, any expression:
-    /// `SendUserCode::ClosureOperand`) and is left unbracketed is itself the
-    /// finding, at the send: the value may hold a `^` of this method.
-    UnbracketedNlrClosure {
-        selector: String,
-        region: UserCodeRegion,
-        at: Span,
-    },
-
-    /// BT-4121 (ADR 0137): the dispatching branch of a guarded operator
-    /// (`selector`, e.g. `+`) in an actor instance method compiled in a loop
-    /// that holds no whole `State` (direct-params, hybrid or tuple-accumulator
-    /// parameters) with no loop-level bracket around it, so a user-defined
-    /// operator that touches this actor's fields would run against a stale
-    /// cell and its writes would never load back. The loop that owns the
-    /// region brackets the slow path (a store before the loop, a reload
-    /// woven into its exit); this fires only when no enclosing loop did (a
-    /// loop lowering that never pushed a guarded-operator marker, or a
-    /// hybrid loop whose operator the mode selection missed). Detected at
-    /// the send emitter and reported there or at the loop checkout, like
-    /// [`Self::UnbracketedUserCodeSend`].
-    UnbracketedGuardedOperator {
-        selector: String,
-        region: UserCodeRegion,
-        at: Span,
-    },
-
-    /// BT-4179 (ADR 0137): a `StateAcc` loop or fold nested in a stateless
-    /// loop that brackets guarded operators packs its accumulator from that
-    /// loop's entry `State`. The bracket's slow paths have written the cell
-    /// past it, so every store the nested construct makes (a bracket, an
-    /// `on:do:` or `ensure:` boundary) puts the stale entry back and drops
-    /// those writes. The seed must come from the cell (`take()`), as the
-    /// loop's own exit pack does. Reported by the loop checkout from its own
-    /// bracket decision and entry `State`, like
-    /// [`StateRestoreDefect::PreStateOverLiveCell`].
-    StaleStateSeedInBracketedLoop { at: Span },
-
-    /// BT-4369 (ADR 0137 §4b): an actor field write was lowered in the body of
-    /// a loop that brackets guarded operators. Such a loop holds no whole
-    /// `State` (it keeps its variables in parameters), and the prose rule is
-    /// that mode selection never routes a body with a field write to it. The
-    /// rule matters because a `StateAcc` loop or fold nested in the region
-    /// seeds its accumulator from the cell (`take()`, not the `State` in scope):
-    /// a field write held only in a frame's threaded `State` has not reached the
-    /// cell, so that seed would silently drop it. Each field-write lowering
-    /// records the write on the innermost loop marker
-    /// (`CoreErlangGenerator::note_field_write`); the checkout that brackets
-    /// reports every one from its own decision, and a loop that does not
-    /// bracket hands them to the enclosing marker, so a write in a nested
-    /// non-bracketing loop is still seen by a bracketing ancestor. A write
-    /// inside an actor closure goes through the cell view and records nothing.
-    FieldWriteInBracketedLoop { at: Span },
-
-    /// BT-4523 (ADR 0146 P0): a `^` was lowered in the body or condition of a
-    /// hybrid-params loop, or of a nested loop that holds no whole `State` and
-    /// so hands its uses outward. A `^` inside a nested loop or fold that
-    /// threads a whole `State` (`StateAcc`) records nothing here; mode
-    /// selection keeps such a body out of hybrid mode instead, because
-    /// `facts::block_has_nlr` looks inside nested blocks. A hybrid loop holds
-    /// every field it writes in a fun parameter
-    /// (`_NField`), so the `State` in scope is the loop-entry map; the `^`
-    /// stores that map to the cell and carries it in its throw, dropping
-    /// every write the loop made so far (`1 to: 5 do: [:i | self.n := i.
-    /// i == 3 ifTrue: [^i]]` answered 3 and left `n` at 0). The invariant,
-    /// for every loop mode: a `^` in a loop body stores and carries a state
-    /// that includes every field written so far. `StateAcc` threads the whole
-    /// `State`; direct-params and tuple-accumulator bodies write no field
-    /// (mode selection, checked by `FieldWriteInBracketedLoop`); a hybrid body
-    /// therefore admits no `^`. The `^`'s state read is recorded on the
-    /// innermost loop marker (`actor_state_read_source`,
-    /// `StateReadSite::NlrThrowState`), and each hybrid lowering checks its
-    /// marker before checkout.
-    NlrThrowInHybridLoop { at: Span },
-
-    /// BT-4180 (ADR 0137 §4b): an actor-state read source emitted inside a
-    /// **bracketed region** (the body and condition of a stateless loop
-    /// whose checkout bracketed guarded operators, plus everything lowered
-    /// inside it) was not the cell. The bracket's slow paths write the cell
-    /// past the loop-entry `State`, so a field read, a `^`'s carried state,
-    /// an actor closure's creation-time capture or a nested loop's exit seed
-    /// taken from a threaded `State` variable or a hybrid loop's
-    /// pre-extracted field parameter answers the actor as of loop entry,
-    /// silently dropping earlier iterations' writes.
-    ///
-    /// Each read site records the source it emitted on the innermost loop
-    /// marker through one choke point
-    /// (`CoreErlangGenerator::actor_state_read_source`); the records travel
-    /// outward with the marker's other threaded-`State` uses and the loop
-    /// checkout that brackets reports every one taken in a frame that holds
-    /// no whole `State`, from its own decision (never from the push-time
-    /// prediction `guarded_op_take_reads` that chose the source). A read in
-    /// a whole-`State` frame nested in the region (a `StateAcc` loop or
-    /// fold) is exempt: that frame's seed is the cell, checked as
-    /// [`Self::StaleStateSeedInBracketedLoop`]. A read inside an actor
-    /// closure goes through the cell view and records nothing.
-    StaleReadInBracketedLoop {
-        site: StateReadSite,
-        defect: StaleReadDefect,
-        region: UserCodeRegion,
-        at: Span,
-    },
-
-    /// BT-4194 (ADR 0137): a [`ThreadedStmt::SyncedCall`] built in a frame
-    /// whose `StateAcc` is a private scratch map, not the actor's whole
-    /// `State`: a direct-params or tuple-accumulator loop frame, or an arm
-    /// frame nested in one (seeded fresh from the loop's locals). The
-    /// bracket's `store` would overwrite the cell with that scratch map and
-    /// its `load` hand it back as the `State`, losing the loop-level
-    /// bracket's snapshot: a loop that holds no whole `State` brackets at the
-    /// loop (`note_stateless_guarded_op`), never at a site inside it. Carried
-    /// by [`ThreadedStmt::SyncedCall::on_private_scratch`], since a node is
-    /// verified without its ancestor frames.
-    SyncedCallOnPrivateScratch { at: Span },
-
-    /// BT-5281 (ADR 0131 §3): an actor field write lowered, outside an actor
-    /// closure's cell mode, in a frame whose `StateAcc` is a private scratch
-    /// map (`CoreErlangGenerator::in_private_scratch`: a direct-params or
-    /// tuple-accumulator loop frame, or an arm frame nested in one). Nothing
-    /// adopts such a scratch map as the next `State` (a producer there binds
-    /// no `State` family, `conditional_families`), so the write would be
-    /// silently lost. The invariant, for every scope kind: a frame that holds
-    /// a field write holds the actor's whole `State` (mode selection keeps a
-    /// body that writes a field off the direct-params and tuple-acc shapes),
-    /// or writes through the cell (an actor closure). Reported from
-    /// `note_field_write`, the one hook every field-write lowering calls, not
-    /// from the structural walk: a field write's node is a plain `Bind`, and
-    /// the `Document`-returning field-write path never reaches a frame-level
-    /// `verify()` (BT-5770; see `docs/development/debugging.md`).
-    FieldWriteOnPrivateScratch { field: String, at: Span },
-
-    /// BT-4279: a [`ThreadedStmt::SyncedCall`] carries a
-    /// [`FastPath`](super::ir::FastPath) but is not a value bracket that
-    /// reloads (`result` and `load` both set): the fast
-    /// arm hands the stored `State` through as `load` and answers the bracket's
-    /// `result`, so a store-only or statement-form bracket has
-    /// no shape for it. The emitter renders such a node as the plain bracket.
-    FastPathOnUnsplittableBracket { at: Span },
-
     /// BT-4178: a tuple-accumulator fold body resolved the actor-state map
     /// (a field read, a `^`'s carried state, a closure's capture, a nested
     /// loop's seed) to `read_from`, which is not the fold's entry state
@@ -972,6 +774,16 @@ pub(in crate::core_erlang) enum VerifyError {
 /// resolved (`reads`) must be the fold's `entry_state` and must not be the
 /// lambda's accumulator parameter `acc_param` (which would shadow it). Any
 /// other mode binds a whole state map and is not constrained here.
+/// What is wrong with the cell half of an [`ThreadedStmt::OnDoCatch`] node
+/// ([`VerifyError::CatchWithoutStateRestore`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::core_erlang) enum StateRestoreDefect {
+    /// The non-NLR clause does not begin with the cell restore.
+    NotFirst,
+    /// The cell restore reads a different variable than the node's entry binds.
+    RestoresWrongVariable,
+}
+
 pub(in crate::core_erlang) fn verify_tuple_acc_state_reads(
     mode: &ThreadingMode,
     acc_param: &str,
@@ -1111,83 +923,6 @@ pub(in crate::core_erlang) enum CatchNlrDefect {
     /// An NLR pass-through shape is missing before the non-NLR clause (it is
     /// absent, or ordered after it): a `^` of that shape would be handled.
     NlrArmNotBeforeNonNlr(NlrThrowShape),
-}
-
-/// BT-4180: the codegen site that emitted an actor-state read source
-/// ([`VerifyError::StaleReadInBracketedLoop`]). Every site that hands a
-/// lowering the actor's state map to read from routes through
-/// `CoreErlangGenerator::actor_state_read_source`, which records it. (An
-/// `on:do:` boundary's pre-region `State` is a store, noted where the
-/// boundary is chosen and reported as
-/// [`StateRestoreDefect::PreStateOverLiveCell`]; a `StateAcc` producer's
-/// seed is [`VerifyError::StaleStateSeedInBracketedLoop`].)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::core_erlang) enum StateReadSite {
-    /// `self.x` (a `late` field included).
-    FieldRead,
-    /// A bare field name (the identifier fallback).
-    ImplicitFieldRead,
-    /// A `^`'s carried state and its pre-throw store.
-    NlrThrowState,
-    /// The creation-time capture of an actor closure (`with_actor_closure`):
-    /// what its reads see away from home.
-    ClosureCapture,
-    /// The state an `on:do:`/`ensure:` body continues in a plain closure
-    /// frame (`exception_body_outer_state`).
-    ExceptionBodyOuterState,
-    /// The scratch seed of a conditional in a plain closure frame
-    /// (`seed_scratch_locals`, `ScratchStart::Fresh`).
-    BranchScratchSeed,
-    /// A loop plan's initial state where a lowering emits it as a source: a
-    /// nested loop's exit-arm rebuild or repack seed, or a hybrid loop's
-    /// pre-extracted fields.
-    LoopPlanInitialState,
-}
-
-impl StateReadSite {
-    /// The name the invariant probe and reports use.
-    pub(in crate::core_erlang) const fn label(self) -> &'static str {
-        match self {
-            Self::FieldRead => "field-read",
-            Self::ImplicitFieldRead => "implicit-field-read",
-            Self::NlrThrowState => "nlr-throw-state",
-            Self::ClosureCapture => "closure-capture",
-            Self::ExceptionBodyOuterState => "exception-body-outer-state",
-            Self::BranchScratchSeed => "branch-scratch-seed",
-            Self::LoopPlanInitialState => "loop-plan-initial-state",
-        }
-    }
-}
-
-/// BT-4180: which stale source a [`VerifyError::StaleReadInBracketedLoop`]
-/// read took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::core_erlang) enum StaleReadDefect {
-    /// A threaded `State` variable: the loop-entry `State`, the captured
-    /// pre-loop state of a direct-params loop or tuple-accumulator fold
-    /// (BT-3562, BT-4178), or any other state map name.
-    ThreadedState,
-    /// A hybrid loop's pre-extracted field parameter.
-    PreExtractedParam,
-}
-
-/// What is wrong with the cell half of an [`ThreadedStmt::OnDoCatch`] node
-/// ([`VerifyError::CatchWithoutStateRestore`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::core_erlang) enum StateRestoreDefect {
-    /// The non-NLR clause does not begin with the cell restore.
-    NotFirst,
-    /// The cell restore reads a different variable than the node's entry binds.
-    RestoresWrongVariable,
-    /// BT-4179: the node sits inside a loop whose checkout brackets guarded
-    /// operators but stores a threaded `State` ([`CellBoundary::PreState`])
-    /// instead of snapshotting the cell. That `State` is stale for the writes
-    /// the bracket's slow paths leave in the cell (the loop-entry version), so
-    /// the entry store and the catch restore both drop them. Reported by the
-    /// loop checkout (`checkout_guarded_op_loop`), whose decision comes from
-    /// the loop's mode and operators, not from the gate that picked the
-    /// boundary.
-    PreStateOverLiveCell,
 }
 
 /// Checks `ir` against the invariants documented on each [`VerifyError`]
@@ -1638,14 +1373,6 @@ fn collect_producer_consumer_counts(
                     *consumers.entry(source.clone()).or_insert(0) += 1;
                 }
             }
-            // ADR 0137: a bracket steps the `State` family from `store` to
-            // `load` like a `Bind`; the store-only form consumes nothing.
-            ThreadedStmt::SyncedCall { store, load, .. } => {
-                if let Some(load) = load {
-                    *producers.entry(load.clone()).or_insert(0) += 1;
-                    *consumers.entry(store.clone()).or_insert(0) += 1;
-                }
-            }
             ThreadedStmt::NlrCatch { .. }
             | ThreadedStmt::NlrThrow { .. }
             | ThreadedStmt::Return(..)
@@ -1986,26 +1713,8 @@ impl VerifyWalk<'_> {
         let bound_before = self.bound_before.take();
         let mut current: Option<&VersionedVar> = bound_before.as_ref();
         for stmt in stmts {
-            if let ThreadedStmt::SyncedCall {
-                reads: Some(reads),
-                span,
-                ..
-            } = stmt
-                && let Some(newest) = current
-                && own_state(reads)
-                && reads.version < newest.version
-            {
-                self.errors.push(VerifyError::StalePrestore {
-                    reads: reads.clone(),
-                    newest: newest.clone(),
-                    at: *span,
-                });
-            }
             match stmt {
-                ThreadedStmt::Bind { target, .. }
-                | ThreadedStmt::SyncedCall {
-                    load: Some(target), ..
-                } if own_state(target) => current = Some(target),
+                ThreadedStmt::Bind { target, .. } if own_state(target) => current = Some(target),
                 ThreadedStmt::TupleAccUnpack { targets, .. } => {
                     if let Some(target) = targets.iter().rev().find(|t| own_state(t)) {
                         current = Some(target);
@@ -2330,34 +2039,6 @@ impl VerifyWalk<'_> {
                         locals: locals.clone(),
                         at: *span,
                     });
-                }
-            }
-            // ADR 0137: the bracket reads `store` and binds `load` in the
-            // frame it sits in, exactly as the `Bind` it steps like.
-            ThreadedStmt::SyncedCall {
-                store,
-                result,
-                load,
-                span,
-                on_private_scratch,
-                fast_path,
-                ..
-            } => {
-                self.check_use(store, *span);
-                if *on_private_scratch {
-                    self.errors
-                        .push(VerifyError::SyncedCallOnPrivateScratch { at: *span });
-                }
-                if fast_path.is_some() && (result.is_none() || load.is_none()) {
-                    self.errors
-                        .push(VerifyError::FastPathOnUnsplittableBracket { at: *span });
-                }
-                if let Some(load) = load {
-                    self.check_class_method_family(load, *span);
-                    let enclosing = self.frame_stack.last().copied().unwrap_or(FrameId::ROOT);
-                    if let Some(error) = bind_frame_mismatch(load, enclosing, *span) {
-                        self.errors.push(error);
-                    }
                 }
             }
             // ADR 0041 §State-Carrying NLR: a `^` throw reads its slot
@@ -2831,17 +2512,6 @@ impl CoreErlangGenerator {
         });
     }
 
-    /// BT-4612: [`Self::verify_threaded_ir`] for a slice rendered mid-frame,
-    /// after the frame bound `State` version `bound_before`
-    /// ([`verify_in_scope_after`]).
-    pub(in crate::core_erlang) fn verify_threaded_ir_after(
-        &self,
-        ir: &[ThreadedStmt],
-        bound_before: VersionedVar,
-    ) -> Vec<VerifyError> {
-        verify_in_scope_after(ir, self.threaded_scope(), Some(bound_before))
-    }
-
     /// Shared failure-reporting path for every `ThreadedIr` production
     /// invariant check (ADR 0111 §The verifier / AGENTS.md's "never panic
     /// on user input" rule): hard-fails in debug/CI via `debug_assert!`,
@@ -2868,10 +2538,6 @@ impl CoreErlangGenerator {
         span: Span,
     ) {
         if errors.is_empty() {
-            return;
-        }
-        // The invariant probe (test-only count mode) tallies findings instead of aborting.
-        if self.note_counted_verify_errors() {
             return;
         }
         debug_assert!(

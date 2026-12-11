@@ -176,17 +176,11 @@ pub struct CoreErlangGenerator {
     pub(in crate::core_erlang) block_depth: usize,
     /// ADR 0137 Phase 2a (BT-4020): the cell bracket's mode and bookkeeping
     /// (`synced_call.rs`). Inert outside an actor instance method.
-    pub(in crate::core_erlang) synced: super::synced_call::SyncedCallState,
     /// ADR 0137 Phase 2b: the innermost enclosing actor closure being lowered
     /// (`None` at method level). Inside one, field access and self-sends go
     /// through the actor-state cell (`actor_state_access.rs`), not a threaded
     /// `State`.
     pub(in crate::core_erlang) actor_closure: Option<super::actor_state_access::ActorClosure>,
-    /// ADR 0137 §5: how many `ensure:` protected bodies enclose the code being
-    /// lowered in an actor instance method. While non-zero, every field write
-    /// also stores the new `State` to the cell (write-through), so the cleanup
-    /// an error runs sees the writes the body made before it failed.
-    pub(in crate::core_erlang) ensure_write_through: usize,
     /// Original source text for extracting method source.
     pub(in crate::core_erlang) source_text: Option<String>,
     /// Source identity of each provision-bearing protocol (ADR 0127 §3);
@@ -648,9 +642,7 @@ impl CoreErlangGenerator {
             loop_mode: LoopMode::new(),
             context: CodeGenContext::Actor, // Default to Actor for backward compatibility
             block_depth: 0,
-            synced: super::synced_call::SyncedCallState::new(),
             actor_closure: None,
-            ensure_write_through: 0,
             source_text: None,
             protocol_sources: std::collections::HashMap::new(),
             local_protocol_names: std::collections::HashSet::new(),

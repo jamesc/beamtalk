@@ -17,7 +17,6 @@ fn plain_generator() -> CoreErlangGenerator {
 fn clean_effects() -> BodyEffects {
     BodyEffects {
         cond_has_state_effects: false,
-        body_has_synced_sends: false,
         has_guarded_operator: false,
         has_tier2_threaded_assign: false,
         has_non_tuple_safe_list_op: false,
@@ -130,7 +129,6 @@ fn fallback_reason_display_all_variants() {
         StateAccFallbackReason::NotLetrec,
         StateAccFallbackReason::DestructureAsLastExpr,
         StateAccFallbackReason::GuardedOperator,
-        StateAccFallbackReason::SyncedUserCodeCall,
     ];
     for v in &variants {
         assert!(!v.to_string().is_empty(), "variant {v:?} has empty display");
@@ -754,17 +752,6 @@ fn diagnose_nested_list_op() {
         reason,
         StateAccFallbackReason::NestedListOpCrossScope
     ));
-}
-
-#[test]
-fn diagnose_synced_user_code_call() {
-    // BT-4269: a bracketed call is named as such, not as a control-flow
-    // mutation.
-    let analysis = clean_body_analysis();
-    let mut effects = clean_effects();
-    effects.body_has_synced_sends = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(reason, StateAccFallbackReason::SyncedUserCodeCall));
 }
 
 #[test]

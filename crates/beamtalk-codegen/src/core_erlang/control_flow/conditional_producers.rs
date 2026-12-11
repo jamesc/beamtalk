@@ -47,23 +47,18 @@ impl CoreErlangGenerator {
         let block_refs: Vec<&Block> = blocks.iter().collect();
         // Test-only: the pre-BT-4196 ordering, seeding before the scrutinee
         // (`StaleConstructSeed`).
-        let early_seed: Option<ProducerSeed> = fault!(SeedBeforeScrutinee)
-            .then(|| self.producer_scratch_seed(&block_refs, scratch, frame));
+        let early_seed: Option<ProducerSeed> =
+            fault!(SeedBeforeScrutinee).then(|| self.producer_scratch_seed(&block_refs, scratch));
         // BT-4196: the scrutinee compiles FIRST, so its State steps (a field
         // write, a bracket reload) are in the base State the scratch seed and
         // the arms thread from, like `ifTrue:`'s receiver and the lookup
         // producer's receiver/key.
         let recv_tv = self.compile_match_scrutinee(value)?;
         let value_doc = self.threaded_value_doc(&recv_tv.value);
-        let splice = self.splices_operand_preludes(&[&recv_tv.prelude]);
-        let (head, inline_prelude): (Vec<ThreadedStmt>, Document<'static>) = if splice {
-            (recv_tv.prelude, Document::Nil)
-        } else {
-            (Vec::new(), self.threaded_prelude_doc(&recv_tv.prelude))
-        };
+        let inline_prelude = self.threaded_prelude_doc(&recv_tv.prelude);
         let seed = match early_seed {
             Some(seed) => seed,
-            None => self.producer_scratch_seed(&block_refs, scratch, frame),
+            None => self.producer_scratch_seed(&block_refs, scratch),
         };
         let arm_frame = self.conditional_arm_frame(&block_refs, true);
         let threading = MatchThreading {
@@ -83,7 +78,7 @@ impl CoreErlangGenerator {
             tail,
             true,
         )?;
-        Ok(Self::with_producer_head(head, seed.base, tv))
+        Ok(tv)
     }
 
     /// ADR 0118 phase 4: the [`ThreadedValue`] producer for a single-block
@@ -639,7 +634,7 @@ impl CoreErlangGenerator {
         let no_match = if provable {
             Document::Str("")
         } else {
-            let fallback = self.boolean_fallback_send(&cond_var, selector_atom, blocks, false)?;
+            let fallback = self.boolean_fallback_send(&cond_var, selector_atom, blocks)?;
             let no_match_var = self.fresh_temp_var("CondNoMatch");
             docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback]
         };
@@ -694,7 +689,6 @@ impl CoreErlangGenerator {
         cond_var: &str,
         selector_atom: &str,
         blocks: &[&Block],
-        bracketed: bool,
     ) -> Result<Document<'static>> {
         // BT-4991: an `ifFalse:ifTrue:` written with two literal blocks is
         // lowered as `ifTrue:ifFalse:` (`ast::normalize`), but a non-Boolean
@@ -738,45 +732,16 @@ impl CoreErlangGenerator {
                 ],
             ));
         }
-        let at = blocks.first().map(|b| b.span).unwrap_or_default();
-        // The send's `^`-holding arms that go as closures are checked
-        // whichever path lowered the conditional (the mutation path never
-        // reaches `note_send`): uncovered, each is an `UnbracketedNlrClosure`.
-        // An arm passed as a raising stub never becomes a closure, so it is
-        // not recorded (BT-4532).
-        let closure_arms: Vec<&Block> = blocks
-            .iter()
-            .copied()
-            .filter(|block| self.fallback_passes_closure(block))
-            .collect();
-        self.note_nlr_blocks(closure_arms.iter().copied(), selector_atom);
-        let prestore = if bracketed {
-            None
-        } else {
-            self.nlr_closure_prestore(&closure_arms, at)
-        };
-        let cover: Vec<_> = if bracketed || prestore.is_some() {
-            closure_arms.iter().map(|block| block.span).collect()
-        } else {
-            Vec::new()
-        };
         let prev = std::mem::replace(&mut self.decline_pure_boolean_inline, true);
         let warn_len = self.codegen_warnings.len();
-        let closures: Result<Vec<_>> = self.with_nlr_closure_cover(&cover, |this| {
-            blocks
-                .iter()
-                .map(|block| this.fallback_block_doc(block, selector_atom))
-                .collect()
-        });
+        let closures: Result<Vec<_>> = blocks
+            .iter()
+            .map(|block| self.fallback_block_doc(block, selector_atom))
+            .collect();
         self.decline_pure_boolean_inline = prev;
         let new_warnings = self.codegen_warnings.split_off(warn_len);
         self.dedup_append_codegen_warnings(new_warnings);
-        let send =
-            self.runtime_send_call(leaf::var(cond_var.to_string()), selector_atom, closures?);
-        Ok(match prestore {
-            Some(prestore) => self.nlr_closure_prestored_call(prestore, send),
-            None => send,
-        })
+        Ok(self.runtime_send_call(leaf::var(cond_var.to_string()), selector_atom, closures?))
     }
 
     /// BT-4244: one block argument of [`Self::boolean_fallback_send`]: the
@@ -831,8 +796,6 @@ impl CoreErlangGenerator {
         let analysis = crate::core_erlang::block_analysis::analyze_block(block);
         !self.conditional_arms_write_outer_locals(&[block])
             && self.check_closure_field_writes(block, &analysis).is_ok()
-            && !(self.conditional_fallback_stubs_state()
-                && self.analysis_touches_actor_state(&analysis))
     }
 
     /// BT-4244: the wildcard clause of a mutation-path boolean `case`
@@ -865,20 +828,9 @@ impl CoreErlangGenerator {
         // actor's state: a stub touches nothing. Decided before the send is
         // compiled, so a `^` in a bracketed closure needs no pre-store of its
         // own (BT-4524).
-        let brackets = self.conditional_fallback_brackets()
-            && blocks.iter().any(|block| {
-                self.fallback_passes_closure(block) && self.block_touches_actor_state(block)
-            });
-        let send = self.boolean_fallback_send(cond_var, selector_atom, blocks, brackets)?;
-        let span = blocks.first().map(|b| b.span).unwrap_or_default();
+        let send = self.boolean_fallback_send(cond_var, selector_atom, blocks)?;
         let no_match_var = self.fresh_temp_var("CondNoMatch");
-        let body = if brackets {
-            let bracket = self.bracket_conditional_fallback(send, base_state, span);
-            let tuple = self.conditional_baseline_tuple(leaf::var(bracket.result), &bracket.state);
-            docvec![bracket.prelude, tuple]
-        } else {
-            self.conditional_baseline_tuple(send, base_state)
-        };
+        let body = self.conditional_baseline_tuple(send, base_state);
         Ok(docvec![
             " <",
             leaf::var(no_match_var),

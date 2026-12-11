@@ -170,3 +170,30 @@ pub(super) fn definitely_assigned_reads(
     }
     stable
 }
+
+impl super::CoreErlangGenerator {
+    /// Whether `receiver selector` is statically a `no_user_code` primitive
+    /// (ADR 0137 §4): the receiver's inferred class has a method for `selector`
+    /// that is a primitive the stdlib marked `no_user_code`. `build-stdlib` rejects
+    /// the mark unless the declaring class is `sealed` (no override can run user
+    /// code) and every parameter is a primitive value type.
+    pub(in crate::core_erlang) fn is_no_user_code_send(
+        &self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+    ) -> bool {
+        use beamtalk_core::semantic_analysis::InferredType;
+        // Only a type the compiler derived (a literal, a constructor): a declared
+        // annotation is not checked at run time, so the value may be any class.
+        use beamtalk_core::semantic_analysis::TypeProvenance;
+        let Some((class_name, TypeProvenance::Inferred(_))) = self
+            .type_map
+            .get(receiver.span())
+            .and_then(InferredType::instance_class)
+        else {
+            return false;
+        };
+        self.primitive_bindings
+            .is_no_user_code(class_name.as_str(), selector.name().as_str())
+    }
+}

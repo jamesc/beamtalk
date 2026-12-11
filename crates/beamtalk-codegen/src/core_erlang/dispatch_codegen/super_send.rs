@@ -16,7 +16,6 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
-use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
     /// Generates code for a super message send.
@@ -176,10 +175,7 @@ impl CoreErlangGenerator {
             leaf::atom(class_name),
             ")",
         ];
-        // ADR 0137: a `super` send that may reach the default arm is bracketed.
-        // A `super` send in a closure runs against the cell (the early returns
-        // above), so its change is kept and no guard is needed (BT-3985 retired).
-        Ok(self.bracket_super_send(selector, doc, Span::default()))
+        Ok(doc)
     }
 
     /// Whether a `super` send compiled now threads the method's own `State`:
@@ -194,6 +190,5 @@ impl CoreErlangGenerator {
             && !self.in_class_method()
             && self.context != CodeGenContext::ValueType
             && !self.in_cell_closure()
-            && !self.super_send_uses_cell()
     }
 }

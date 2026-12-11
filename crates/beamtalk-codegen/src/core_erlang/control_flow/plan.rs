@@ -235,7 +235,6 @@ struct BodyEffects {
     /// ADR 0137: the body (or condition) holds a call bracketed with a
     /// `State` store/reload (actor instance method), as the block analysis
     /// or codegen's own classifier sees it (BT-4255).
-    body_has_synced_sends: bool,
     /// BT-4121: the body or condition holds a guarded operator (read off
     /// the same classifier the send emitter exempts). A hybrid loop cannot
     /// bracket one's slow path — its parameters advance past the entry
@@ -427,12 +426,8 @@ impl BodyEffects {
         // evaluated block that carries nothing is a runtime call with its
         // blocks as closures): a loop that drops its `State` has nothing to
         // bracket them with.
-        let body_has_synced_sends = generator.synced_calls_active()
-            && (block_analysis::analyze_block(body).has_synced_user_code_sends()
-                || generator.loop_holds_bracketed_call(body, condition));
 
-        let has_guarded_operator = generator.block_contains_guarded_operator(body)
-            || condition.is_some_and(|c| generator.expr_contains_guarded_operator(c));
+        let has_guarded_operator = false;
 
         let has_nlr = beamtalk_core::semantic_analysis::facts::block_has_nlr(body)
             || condition.is_some_and(|c| {
@@ -442,7 +437,6 @@ impl BodyEffects {
 
         Self {
             cond_has_state_effects,
-            body_has_synced_sends,
             has_guarded_operator,
             has_tier2_threaded_assign,
             has_non_tuple_safe_list_op,
@@ -905,7 +899,6 @@ impl ThreadingPlan {
         }
         !body_analysis.has_self_sends
             && (body_analysis.field_writes.is_empty() || fault!(StatelessFieldWrites))
-            && !effects.body_has_synced_sends
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_non_tuple_safe_list_op
@@ -938,7 +931,6 @@ impl ThreadingPlan {
         }
         !body_analysis.has_self_sends
             && (body_analysis.field_writes.is_empty() || fault!(StatelessFieldWrites))
-            && !effects.body_has_synced_sends
             && !effects.has_tier2_threaded_assign
             && !effects.has_cf_mutations
             && !effects.has_conditional_threaded_writes
@@ -1007,7 +999,6 @@ impl ThreadingPlan {
         }
         !body_analysis.field_writes.is_empty()
             && !body_analysis.has_self_sends
-            && !effects.body_has_synced_sends
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_cf_mutations
@@ -1086,10 +1077,6 @@ impl ThreadingPlan {
             StateAccFallbackReason::DestructureAsLastExpr
         } else if body_analysis.has_self_sends {
             StateAccFallbackReason::SelfSendInBody
-        } else if effects.body_has_synced_sends {
-            // BT-4269: a call that may run user code is bracketed with a
-            // `State` store/reload, which a loop without one cannot do.
-            StateAccFallbackReason::SyncedUserCodeCall
         } else {
             StateAccFallbackReason::ControlFlowMutations
         }
@@ -1195,22 +1182,7 @@ impl ThreadingPlan {
                 " = call 'maps':'new'() in ",
             ]);
             init_map_var
-        } else if generator.nested_state_acc_seed_from_cell() {
-            let take_var = generator.fresh_temp_var("TakeSeed");
-            pack_docs.push(docvec![
-                "let ",
-                leaf::var(take_var.clone()),
-                " = ",
-                super::super::threaded_ir::cell_take_call(),
-                " in ",
-            ]);
-            take_var
         } else {
-            generator.note_threaded_state_use(
-                crate::core_erlang::synced_call::StaleStateUseKind::StateAccSeed,
-                &self.initial_state_var,
-                self.span,
-            );
             if self.threaded_locals.is_empty() && !self.threads_value_self() {
                 return (Document::Nil, self.initial_state_var.clone());
             }
@@ -1340,19 +1312,6 @@ impl ThreadingPlan {
             .collect()
     }
 
-    /// BT-4180: notes that a lowering emits [`Self::initial_state_var`] as the
-    /// source of a state map (an exit-arm rebuild, a repack, a hybrid loop's
-    /// pre-extracted fields), for the checkout of an enclosing loop that
-    /// brackets: inside one that `State` is the loop-entry version.
-    pub(in crate::core_erlang) fn note_initial_state_read(&self, generator: &CoreErlangGenerator) {
-        generator.note_state_read(
-            crate::core_erlang::threaded_ir::StateReadSite::LoopPlanInitialState,
-            crate::core_erlang::threaded_ir::StaleReadDefect::ThreadedState,
-            &self.initial_state_var,
-            self.span,
-        );
-    }
-
     /// Generates the exit `{'nil', StateAcc}` expression for the false arm of a
     /// direct-params loop.
     ///
@@ -1386,7 +1345,6 @@ impl ThreadingPlan {
             if seed_from_cell {
                 return docvec!["{'nil', ", super::super::threaded_ir::cell_take_call(), "}",];
             }
-            self.note_initial_state_read(generator);
             return docvec!["{'nil', ", leaf::var(self.initial_state_var.clone()), "}",];
         }
         let mut docs: Vec<Document<'static>> = Vec::new();
@@ -1416,7 +1374,6 @@ impl ThreadingPlan {
             ]);
             exit_var
         } else {
-            self.note_initial_state_read(generator);
             self.initial_state_var.clone()
         };
         for (var_name, param) in self.threaded_locals.iter().zip(param_names.iter()) {
@@ -1689,7 +1646,6 @@ impl ThreadingPlan {
                     self.span,
                 );
             }
-            self.note_initial_state_read(generator);
             self.initial_state_var.clone()
         };
         for var_name in &self.threaded_locals {

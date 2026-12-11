@@ -116,13 +116,6 @@ impl CoreErlangGenerator {
         expr: &Expression,
         frame: FrameId,
     ) -> Result<ThreadedValue> {
-        // ADR 0137: with the flag on, a call that may run user code is bracketed.
-        if let Some(window) = self.open_sync_window(expr) {
-            let version_before = self.state_version();
-            let tv = self.threaded_expression_core(expr, frame);
-            self.close_sync_window(window);
-            return Ok(self.synced_call_value(tv?, expr, frame, version_before));
-        }
         self.threaded_expression_core(expr, frame)
     }
 
@@ -390,11 +383,7 @@ impl CoreErlangGenerator {
         else {
             return Ok(None);
         };
-        #[cfg(test)]
-        let early_prestore_read = self.fault_prestore_read_before_operands(inner);
         let (mut prelude, scope) = self.sequence_children(&[receiver], frame)?;
-        #[cfg(test)]
-        Self::publish_fault_prestore_read(early_prestore_read);
         let over_receiver = match self.local_threading_producer(inner, frame)? {
             Some(tv) => Some(tv),
             None => self.inline_control_flow_producer(inner)?,
@@ -1123,10 +1112,6 @@ impl CoreErlangGenerator {
             return true;
         }
         if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
-            return true;
-        }
-        // ADR 0137: mirrors `threaded_expression`'s bracket window.
-        if all_producers && self.is_sync_site(inner) {
             return true;
         }
         // BT-3803: mirrors `threaded_expression`'s field-assignment producer.

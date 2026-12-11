@@ -1845,11 +1845,7 @@ impl CoreErlangGenerator {
                     // bracketed call can select that mode for a body whose own
                     // statements advance nothing (a cast, an operator codegen proves
                     // numeric), so the raw value must not become the accumulator.
-                    let threads_here = has_mutations
-                        || has_plain_lets
-                        || (self.synced_calls_active()
-                            && !plan.use_tuple_acc
-                            && !fault!(SplitFoldStatementGate));
+                    let threads_here = has_mutations || has_plain_lets;
                     if threads_here {
                         let doc = self.bind_closed_expr_doc(expr, "_")?;
                         stmts.push(ThreadedStmt::Statement(doc, span));

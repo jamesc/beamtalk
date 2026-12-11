@@ -203,10 +203,6 @@ impl CoreErlangGenerator {
         &mut self,
         method: &MethodDefinition,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // Scope the cell-store mark to this one method body: a mark left over
-        // from an earlier (possibly failed) lowering must not leak into this
-        // body, and `with_exit_store` takes it when this body is done.
-        threaded_ir::take_cell_store_emitted();
         // ADR 0156 Phase 1 (BT-5948): under the compile-wide flag the body
         // lowers in cell mode, with no `State` threaded.
         if self.actor_cell_mode_applies() {
@@ -240,9 +236,7 @@ impl CoreErlangGenerator {
             span,
         )];
         // The entry store is the only cell store of the straight-line part and
-        // every exit answers the cell: the exit store (`with_exit_store`) would
-        // put back what `take()` just read. A body that stores again marks it.
-        threaded_ir::take_cell_store_emitted();
+        // every exit answers the cell.
 
         let mut body = super::super::util::collect_body_exprs(&method.body);
         // A root `^` is the method's last statement, whatever follows it.
@@ -404,7 +398,7 @@ impl CoreErlangGenerator {
         // already produced the try/catch itself; the letrec is a Document-level
         // wrapper around that, unchanged from `wrap_actor_body_with_nlr_catch`'s
         // own `needs_letrec` shape.
-        let body = if needs_letrec && nlr_token_var.is_some() {
+        if needs_letrec && nlr_token_var.is_some() {
             docvec![
                 "letrec '__nlr_body'/0 = fun () ->\n",
                 rendered_body,
@@ -412,8 +406,7 @@ impl CoreErlangGenerator {
             ]
         } else {
             rendered_body
-        };
-        self.with_exit_store(body)
+        }
     }
 
     /// (ADR 0111 Addendum 4/6): lowering-only counterpart of the old
@@ -430,7 +423,6 @@ impl CoreErlangGenerator {
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
         // Same per-body scoping as `lower_method_definition_body_with_reply`:
         // legacy clauses lower through here, not through that wrapper.
-        threaded_ir::take_cell_store_emitted();
         let body = super::super::util::collect_body_exprs(&block.body);
         self.lower_body_exprs_with_reply(&body, false)
     }
@@ -655,7 +647,6 @@ impl CoreErlangGenerator {
             span,
         });
         // BT-4369: every field write records itself for the loop checkout.
-        self.note_field_write(field_name, span);
         self.push_state_bind(
             stmts,
             FrameId::ROOT,
@@ -1091,7 +1082,6 @@ impl CoreErlangGenerator {
                     span,
                 ));
                 // BT-4369: every field write records itself.
-                self.note_field_write(&field.name, span);
                 self.push_state_bind(
                     stmts,
                     threaded_ir::FrameId::ROOT,
@@ -1192,7 +1182,6 @@ impl CoreErlangGenerator {
         } = cx;
         if let Expression::MessageSend { arguments, .. } = expr {
             // BT-4369: a dynamic-key field write records itself for the loop checkout.
-            self.note_field_write("<dynamic>", span);
             let name_var = self.fresh_temp_var("Name");
             let name_code = self.expression_doc(&arguments[0])?;
             let tuple_var = self.fresh_temp_var("CfTuple");

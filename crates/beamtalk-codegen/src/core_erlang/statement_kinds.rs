@@ -236,7 +236,6 @@ impl CoreErlangGenerator {
         } = cx;
         if let Expression::MessageSend { arguments, .. } = expr {
             // BT-4369: a dynamic-key field write records itself for the loop checkout.
-            self.note_field_write("<dynamic>", span);
             // BT-4310: the name and value are sequenced ahead of
             // the put, so the `State` read below is the one after
             // the value: a value's own change (a self-send, a
@@ -304,7 +303,6 @@ impl CoreErlangGenerator {
         } = cx;
         if let Expression::MessageSend { arguments, .. } = expr {
             // BT-4369: a dynamic-key field write records itself for the loop checkout.
-            self.note_field_write("<dynamic>", span);
             let scope = self.thread_send_arguments(expr, frame, stmts)?;
             let name_var = self.fresh_var("Name");
             let name_code = self.expression_doc(&arguments[0])?;

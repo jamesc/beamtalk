@@ -37,7 +37,6 @@ use super::super::threaded_ir::VerifyError;
 use super::super::{CoreErlangGenerator, Result};
 use super::plan::ThreadingPlan;
 use beamtalk_cerl_doc::Document;
-use beamtalk_core::ast::{Block, Expression};
 
 /// Which letrec parameter convention the loop uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +51,6 @@ pub(super) enum DirectParamsKind {
 pub(super) struct DirectParamsLoopScope<'a> {
     pub kind: DirectParamsKind,
     pub plan: &'a ThreadingPlan,
-    pub body: &'a Block,
-    /// The `whileTrue:`/`whileFalse:` receiver block's expression, when the
-    /// guarded-operator marker must scan it too.
-    pub condition: Option<&'a Expression>,
     /// `(Beamtalk name, Core var)` of a counted loop's block parameter.
     pub counter_param: Option<(&'a str, &'a str)>,
 }
@@ -97,11 +92,6 @@ impl CoreErlangGenerator {
             None
         };
 
-        // BT-4121: the marker spans the lowering. `prestore_state` is the
-        // loop-entry `State` a pre-store captures when the marker asks for
-        // the bracket.
-        let prestore_state = direct.then(|| self.state_var_to_store());
-        self.push_guarded_op_loop(scope.body, scope.condition);
         self.push_scope();
         if let Some((bt_name, core_var)) = scope.counter_param {
             self.bind_var(bt_name, core_var);
@@ -117,22 +107,7 @@ impl CoreErlangGenerator {
             self.loop_mode.direct_params_outer_state_var = prev_outer_state;
         }
 
-        let (bracket, prestore, nlr_errors) = match prestore_state {
-            Some(state) => {
-                let (bracket, prestore) = self.checkout_guarded_op_loop_docs(
-                    self.pop_guarded_op_loop(),
-                    false,
-                    scope.body.span,
-                    &state,
-                );
-                (bracket, prestore, Vec::new())
-            }
-            None => (
-                false,
-                Document::Nil,
-                self.checkout_hybrid_loop(scope.body.span),
-            ),
-        };
+        let (bracket, prestore, nlr_errors) = (false, Document::Nil, Vec::new());
 
         let exit_stateacc = exit_stateacc(self, bracket);
         self.pop_scope();

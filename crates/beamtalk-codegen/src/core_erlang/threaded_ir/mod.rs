@@ -93,7 +93,6 @@ pub(super) use build::{
 };
 pub(super) use emit::{
     RenderCtx, cell_put_call, cell_take_call, render, render_keyed_fold_call, render_value,
-    take_cell_store_emitted,
 };
 // ADR 0131 §1a: `sequence_children`'s sibling-read check.
 pub(super) use ir::CallSiteLine;
@@ -107,23 +106,21 @@ pub(super) use ir::RebindFrameKind;
 pub(super) use ir::STATIC_LOOP_FNS;
 pub(super) use ir::{
     BindOp, CatchClause, CatchStep, CellBoundary, ConsPerCall, EnsureCatchVars, EnsureCleanup,
-    EnsureForeignNlr, EnsureNlrRelay, FOLD_RESULT_LIST_SLOT, FastPath, FoldAccShape, FoldCarry,
+    EnsureForeignNlr, EnsureNlrRelay, FOLD_RESULT_LIST_SLOT, FoldAccShape, FoldCarry,
     FoldResultList, ForeignCleanupBody, FrameId, KeyedFoldCall, LoopCounter, NlrCarry,
     NlrThrowShape, OnDoCatchVars, RethrowSlot, StateAccFallbackReason, ThreadedStmt, ThreadedValue,
-    ThreadingMode, TokenId, TryRegion, UserCodeRegion, ValueRef, VersionCounter, VersionPrefix,
-    VersionedVar,
+    ThreadingMode, TokenId, TryRegion, ValueRef, VersionCounter, VersionPrefix, VersionedVar,
 };
 pub(super) use ir::{COUNTED_LOOP_FN, LOOP_FN_STEM, REPEAT_LOOP_FN, WHILE_LOOP_FN};
 pub(super) use ir::{CarrierSlot, RebindFrame, RebindLowering, RebindShape};
 // The one family slot order and the `'__local__'` key prefix.
 pub(super) use ir::{LOCAL_STATE_KEY_PREFIX, canonical_families};
 pub(super) use verify::{
-    ClassMethodDefect, ConditionWriteSite, RacingConstruct, SequencedSibling, StaleReadDefect,
-    StateReadSite, StateRestoreDefect, VerifyError, verify_bind_frames,
-    verify_condition_writes_in_map, verify_fold_family_carried, verify_fold_locals_carried,
-    verify_fold_result_list_declared, verify_keyed_fold_call, verify_producer_sites_threaded,
-    verify_repl_producer_sites_threaded, verify_sibling_reads, verify_tuple_acc_no_family,
-    verify_tuple_acc_state_reads,
+    ClassMethodDefect, ConditionWriteSite, RacingConstruct, SequencedSibling, VerifyError,
+    verify_bind_frames, verify_condition_writes_in_map, verify_fold_family_carried,
+    verify_fold_locals_carried, verify_fold_result_list_declared, verify_keyed_fold_call,
+    verify_producer_sites_threaded, verify_repl_producer_sites_threaded, verify_sibling_reads,
+    verify_tuple_acc_no_family, verify_tuple_acc_state_reads,
 };
 
 // `AccParam`/`CloseContext` have no production caller by name
@@ -140,7 +137,6 @@ pub(super) use ir::{AccParam, CloseContext};
 #[cfg(test)]
 pub(super) use verify::{
     CatchNlrDefect, EnsureRelayDefect, ForeignStoreDefect, ScopeKind, verify, verify_in_scope,
-    verify_in_scope_after,
 };
 
 // Test-only: brings the ambient names `threaded_ir.rs`'s own top-level

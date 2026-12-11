@@ -125,7 +125,7 @@ impl CoreErlangGenerator {
         let no_match = if provable {
             Document::Str("")
         } else {
-            let fallback = self.boolean_fallback_send(&cond_var, &selector_name, &blocks, false)?;
+            let fallback = self.boolean_fallback_send(&cond_var, &selector_name, &blocks)?;
             let no_match_var = self.fresh_temp_var("CondNoMatch");
             docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback]
         };
@@ -1187,7 +1187,7 @@ impl CoreErlangGenerator {
         all_mutations: &[String],
         capture_value: bool,
     ) -> Result<VtBranchPieces> {
-        let send = self.boolean_fallback_send(cond_var, selector_name, blocks, false)?;
+        let send = self.boolean_fallback_send(cond_var, selector_name, blocks)?;
         let (preamble, value) = if capture_value {
             (Vec::new(), Some(send))
         } else {
