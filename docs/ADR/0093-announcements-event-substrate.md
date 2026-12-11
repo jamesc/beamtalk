@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-06-08)
 
+> **Amended by BT-6007 (2026-12-11).** A runnable (block / `when:send:to:`) handler now runs in a per-subscription delivery process, so a subscription's handlers run in announcement order: *ordered per subscription, isolated across subscriptions*. This replaces "no cross-event ordering guarantee" for one announcing process. See the Amendments section and Consequences.
+
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** `ActorSpawned` / `ActorStopped` are unchanged. They are now the only incremental feed of actor starts and stops: the former `actor_spawned_hook` / `actor_spawn_callback` and the actor list server `beamtalk_repl_actors` are deleted, and `beamtalk_workspace_meta` learns of actors by subscribing to `ActorSpawned`.
 
 ## Context
@@ -638,10 +640,16 @@ exists to stop.
 - Two buses coexist (`telemetry` + Announcements); the "measure vs react" line
   must be taught or people will reach for the wrong one. (Mitigated by §4 + the
   package bridge.)
-- **No cross-event ordering guarantee** across different announcing processes
-  (each fans out from its own process); within a single `announce:` order is
-  per-subscription. Consumers needing causal order (e.g. `ActorSpawned` before a
-  dependent event) must not assume it — documented, not engineered, in v1.
+- **Ordered per subscription, isolated across subscriptions** (Amendment BT-6007).
+  A subscription's handlers run one at a time, in the order the announcements
+  reached it: everything one announcing process announces arrives in the order it
+  was announced (Erlang's per-sender signal order). Announcements from *different*
+  announcing processes have no order relative to each other beyond arrival at the
+  subscription, and there is no order *across* subscriptions (each runs
+  independently). Consumers needing causal order between two different publishers
+  (e.g. `ActorSpawned` before a dependent event from elsewhere) must not assume it.
+  The price is an unbounded per-subscription queue: a handler that cannot keep up
+  backlogs in memory (see the amendment).
 - MRO matching costs an ETS-metadata walk per announce (~ depth × ~150 ns + fan-
   out send cost — the ns figure is an order-of-magnitude estimate, to be
   confirmed by the Phase-1 EUnit benchmark). Fine for discrete events at
@@ -768,6 +776,54 @@ falls out as just the atom-keyed namespace; `system_announce/2` publishes there.
 announcer, like `Announcer` carries its ref) so `default` (system bus) and
 `of: anAnnouncer` (that announcer) report different subscription sets — realising
 the §7 design that was vestigial under the shared bus.
+
+### BT-6007 — block handlers run in order per subscription
+
+**Context.** The async path ran each *runnable* handler (a block, or the
+`when:send:to:` tuple) in a freshly spawned process per announcement. Two
+announcements made in order by one process could therefore run their handler in
+the reverse order, and a handler that keeps "the latest value" silently kept a
+stale one. Inert handlers (a plain pid or term, delivered as a mailbox message)
+were already ordered. BT-5995 found this through a flaky REPL test. The decision
+of 2026-12-11 (owner): deliver in order per subscription, as Pharo does, since
+block handlers are the path user code takes.
+
+**Decision.** Each subscription with a runnable handler owns one long-lived
+*delivery process*, started by the bus when the subscription is made and recorded
+in a third ETS table (`SubRef -> Pid`). `announce:` / `system_announce/2` still run
+caller-side off ETS reads; for a runnable handler the announcing process now only
+sends `{deliver, ...}` to that delivery process, which runs the handlers one at a
+time in mailbox order.
+
+- **Isolation is unchanged where it matters.** The publisher never waits. A slow
+  or wedged handler delays only its own subscription's later events; every other
+  subscription has its own process. A handler that raises is caught and logged
+  (`announcement_handler_crashed`), and the next event still runs.
+- **Lifetime.** The process ends on `unsubscribe`, on subscriber death (the `DOWN`
+  prune), after the single event of a `doOnce` subscription, and on announcer
+  shutdown (`terminate/2`, or the bus `DOWN` it monitors if the bus is killed).
+  It is not linked to the bus, so a handler cannot take the bus down; the bus
+  monitors it and starts a replacement if it dies abnormally while the
+  subscription is live. After a bus restart, delivery processes are re-created
+  for the surviving rows.
+- **After unsubscribe.** The handler in flight finishes (a handler may unsubscribe
+  its own subscription); events queued behind it are dropped. This narrows the
+  "at-most-one in-flight delivery after `unsubscribe:`" consequence for runnable
+  handlers rather than widening it.
+- **Overflow: unbounded.** The delivery mailbox is unbounded, as an inert
+  subscriber's mailbox always was. The alternatives each break a stated
+  requirement: dropping loses announcements silently (and breaks ordered,
+  complete delivery), and blocking makes the publisher wait. A handler that cannot
+  keep up backlogs in memory until it catches up or the subscription ends. This is
+  no worse than spawn-per-event, where a slow handler accumulated one process per
+  announcement. A bounded policy can be added later behind this one mailbox.
+- **Not changed.** `announceAndWait:` still runs each handler in its own transient
+  process and gathers acks, and is not ordered against the async queue. Inert
+  handlers are unchanged. The handler now runs in the delivery process (group
+  leader and process dictionary are the bus's, not the announcing process's).
+- **Degraded path.** A runnable row that has no delivery process (inserted without
+  going through `subscribe/5`) is run by a one-off process, as before, so its event
+  is not lost but is unordered.
 
 ## References
 - Related issues: BT-2396 (this ADR), BT-2193 (package — to be re-scoped),

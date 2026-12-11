@@ -68,9 +68,17 @@ clear_all_subscriptions() ->
     try
         ets:delete_all_objects(beamtalk_announcement_subs),
         ets:delete_all_objects(beamtalk_announcement_by_class),
+        %% The per-subscription delivery processes (BT-6007) go with their rows.
+        %% Killed (not asked to stop) so a handler wedged by a test cannot linger.
+        lists:foreach(
+            fun(DeliveryPid) -> beamtalk_test_proc:kill_and_wait(DeliveryPid) end,
+            beamtalk_announcements:delivery_pids()
+        ),
+        ets:delete_all_objects(beamtalk_announcement_delivery),
         sys:replace_state(beamtalk_announcements, fun(S) ->
-            %% Clear the in-state monitor map (record field 2).
-            setelement(2, S, #{})
+            %% Clear the in-state monitor map (record field 2) and the delivery
+            %% process map (field 3).
+            setelement(3, setelement(2, S, #{}), #{})
         end)
     catch
         _:_ -> ok
@@ -1840,3 +1848,427 @@ gather_replies_total_wait_bounded_test_() ->
                 end
             end)}
     end}.
+
+%%% ============================================================================
+%%% BT-6007: block handlers run in announcement order per subscription
+%%% ============================================================================
+%%
+%% A runnable handler (block / `{send, ...}`) is run by one long-lived delivery
+%% process per subscription, so a subscription's handlers run in the order the
+%% announcements were made, while subscriptions stay isolated from each other and
+%% the publisher never waits. Every test below synchronises on messages and process
+%% monitors, never on sleeps; the timeouts are only failure bounds.
+
+ordered_delivery_test_() ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
+        [
+            {"one sender's announcements reach a block handler in order, under load",
+                {timeout, 60, ?_test(ordered_under_concurrent_load())}},
+            {"a {send, ...} handler gets a delivery process too",
+                ?_test(send_handler_has_delivery())},
+            {"a slow handler delays neither another subscription nor the publisher",
+                {timeout, 30, ?_test(slow_handler_is_isolated())}},
+            {"a crashing handler does not stop later events for its subscription",
+                {timeout, 30, ?_test(crashing_handler_keeps_subscription())}},
+            {"a killed delivery process is replaced while the subscription lives",
+                {timeout, 30, ?_test(killed_delivery_is_replaced())}},
+            {"an event already announced to a doOnce block runs once, then its process exits",
+                {timeout, 30, ?_test(do_once_delivery_process_exits())}},
+            {"inert handlers get no delivery process", ?_test(inert_handler_has_no_delivery())},
+            {"no delivery process remains after unsubscribe",
+                {timeout, 30, ?_test(no_delivery_after_unsubscribe())}},
+            {"a handler may unsubscribe its own subscription",
+                {timeout, 30, ?_test(handler_can_unsubscribe_itself())}},
+            {"no delivery process remains after subscriber death",
+                {timeout, 30, ?_test(no_delivery_after_subscriber_death())}},
+            {"no delivery process remains after the announcer stops",
+                {timeout, 30, ?_test(no_delivery_after_bus_stop())}}
+        ]
+    end}.
+
+bt6007_event(Class, Fields) -> Fields#{?BT_CLASS_TAG_KEY => Class}.
+
+bt6007_announcer() -> #{?BT_CLASS_TAG_KEY => 'Announcer', ref => make_ref()}.
+
+bt6007_subscribe(Announcer, Class, Subscriber, Handler) ->
+    #{ref := Ref} = Announcer,
+    {ok, SubRef} = beamtalk_announcements:subscribe(Ref, Class, Subscriber, Handler, false),
+    SubRef.
+
+%% Collect exactly `Total` `{got, Pub, Seq}` messages from the test mailbox.
+bt6007_collect(0, Acc) ->
+    lists:reverse(Acc);
+bt6007_collect(Left, Acc) ->
+    receive
+        {got, Pub, Seq} -> bt6007_collect(Left - 1, [{Pub, Seq} | Acc])
+    after 20000 -> error({bt6007_collect_timeout, Left})
+    end.
+
+ordered_under_concurrent_load() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    Publishers = 4,
+    PerPublisher = 2000,
+    %% The subscription under test, plus background subscriptions on the same class
+    %% whose handlers do work, so the delivery processes compete for schedulers.
+    SubRef = bt6007_subscribe(
+        Announcer,
+        'OrderedEvent',
+        Sub,
+        fun(#{pub := P, seq := N}) -> Collector ! {got, P, N} end
+    ),
+    Noise = [
+        bt6007_subscribe(
+            Announcer,
+            'OrderedEvent',
+            Sub,
+            fun(_) -> lists:foldl(fun(X, A) -> (A + X) rem 7919 end, 0, lists:seq(1, 200)) end
+        )
+     || _ <- lists:seq(1, 8)
+    ],
+    try
+        ?assertNotEqual(undefined, beamtalk_announcements:delivery_pid(SubRef)),
+        _Publishers = [
+            spawn_link(fun() ->
+                lists:foreach(
+                    fun(N) ->
+                        nil = beamtalk_announcements:announceOn(
+                            Announcer, bt6007_event('OrderedEvent', #{pub => P, seq => N})
+                        )
+                    end,
+                    lists:seq(1, PerPublisher)
+                )
+            end)
+         || P <- lists:seq(1, Publishers)
+        ],
+        Got = bt6007_collect(Publishers * PerPublisher, []),
+        %% Per sender, delivery order is announcement order.
+        lists:foreach(
+            fun(P) ->
+                ?assertEqual(
+                    lists:seq(1, PerPublisher),
+                    [N || {P1, N} <- Got, P1 =:= P]
+                )
+            end,
+            lists:seq(1, Publishers)
+        ),
+        ok
+    after
+        lists:foreach(fun beamtalk_announcements:unsubscribe/1, [SubRef | Noise]),
+        stop_idle(Sub)
+    end.
+
+send_handler_has_delivery() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    %% `{send, Selector, Receiver}` is a runnable handler (`when:send:to:`), so it
+    %% is ordered like a block. The receiver is a plain pid here, so only the
+    %% delivery process is asserted, not a Beamtalk dispatch.
+    SubRef = bt6007_subscribe(Announcer, 'SendEvent', Sub, {send, handle, Collector}),
+    try
+        ?assert(is_pid(beamtalk_announcements:delivery_pid(SubRef)))
+    after
+        beamtalk_announcements:unsubscribe(SubRef),
+        stop_idle(Sub)
+    end.
+
+slow_handler_is_isolated() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    SubA = spawn_idle(),
+    SubB = spawn_idle(),
+    %% A blocks inside its handler until told to continue.
+    RefA = bt6007_subscribe(
+        Announcer,
+        'SlowEvent',
+        SubA,
+        fun(#{n := N}) ->
+            Collector ! {a_entered, self(), N},
+            receive
+                {a_continue, N} -> Collector ! {a_done, N}
+            end
+        end
+    ),
+    RefB = bt6007_subscribe(
+        Announcer, 'SlowEvent', SubB, fun(#{n := N}) -> Collector ! {b_got, N} end
+    ),
+    try
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('SlowEvent', #{n => 1})),
+        HandlerA =
+            receive
+                {a_entered, PidA, 1} -> PidA
+            after 5000 -> error(a_never_entered)
+            end,
+        %% A is now wedged inside event 1. The publisher keeps announcing without
+        %% waiting on it, and B keeps receiving, in order.
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('SlowEvent', #{n => 2})),
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('SlowEvent', #{n => 3})),
+        ?awaitMessage({b_got, 1}, 5000),
+        ?awaitMessage({b_got, 2}, 5000),
+        ?awaitMessage({b_got, 3}, 5000),
+        %% A has not started event 2: its later events wait behind event 1 only.
+        ?assertNoMessage({a_entered, _, 2}, 50),
+        %% Releasing event 1 lets A run events 2 and 3, in order.
+        HandlerA ! {a_continue, 1},
+        ?awaitMessage({a_done, 1}, 5000),
+        ?awaitMessage({a_entered, HandlerA, 2}, 5000),
+        HandlerA ! {a_continue, 2},
+        ?awaitMessage({a_done, 2}, 5000),
+        ?awaitMessage({a_entered, HandlerA, 3}, 5000),
+        HandlerA ! {a_continue, 3},
+        ?awaitMessage({a_done, 3}, 5000)
+    after
+        beamtalk_announcements:unsubscribe(RefA),
+        beamtalk_announcements:unsubscribe(RefB),
+        stop_idle(SubA),
+        stop_idle(SubB)
+    end.
+
+crashing_handler_keeps_subscription() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRef = bt6007_subscribe(
+        Announcer,
+        'CrashEvent',
+        Sub,
+        fun(#{n := N}) ->
+            Collector ! {saw, N},
+            case N of
+                1 -> error(boom_bt6007);
+                2 -> exit(boom_bt6007);
+                3 -> throw(boom_bt6007);
+                _ -> ok
+            end
+        end
+    ),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        lists:foreach(
+            fun(N) ->
+                nil = beamtalk_announcements:announceOn(
+                    Announcer, bt6007_event('CrashEvent', #{n => N})
+                )
+            end,
+            [1, 2, 3, 4, 5]
+        ),
+        lists:foreach(fun(N) -> ?awaitMessage({saw, N}, 5000) end, [1, 2, 3, 4, 5]),
+        %% Same process throughout: the raise was caught, not a restart.
+        ?assertEqual(DeliveryPid, beamtalk_announcements:delivery_pid(SubRef)),
+        ?assert(is_process_alive(DeliveryPid))
+    after
+        beamtalk_announcements:unsubscribe(SubRef),
+        stop_idle(Sub)
+    end.
+
+killed_delivery_is_replaced() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRef = bt6007_subscribe(
+        Announcer, 'KilledEvent', Sub, fun(#{n := N}) -> Collector ! {saw, N} end
+    ),
+    try
+        Old = beamtalk_announcements:delivery_pid(SubRef),
+        beamtalk_test_proc:kill_and_wait(Old),
+        ok = beamtalk_test_wait:until(fun() ->
+            case beamtalk_announcements:delivery_pid(SubRef) of
+                New when is_pid(New), New =/= Old -> is_process_alive(New);
+                _ -> false
+            end
+        end),
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('KilledEvent', #{n => 1})),
+        ?awaitMessage({saw, 1}, 5000)
+    after
+        beamtalk_announcements:unsubscribe(SubRef),
+        stop_idle(Sub)
+    end.
+
+do_once_delivery_process_exits() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    #{ref := Ref} = Announcer,
+    Sub = spawn_idle(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        Ref, 'OnceEvent', Sub, fun(#{n := N}) -> Collector ! {once_saw, N} end, true
+    ),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        Mon = erlang:monitor(process, DeliveryPid),
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('OnceEvent', #{n => 1})),
+        nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('OnceEvent', #{n => 2})),
+        ?awaitMessage({once_saw, 1}, 5000),
+        ?awaitMessage({'DOWN', Mon, process, DeliveryPid, _}, 5000),
+        ?assertNoMessage({once_saw, _}, 50),
+        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef))
+    after
+        stop_idle(Sub)
+    end.
+
+inert_handler_has_no_delivery() ->
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRef = bt6007_subscribe(Announcer, 'InertDeliveryEvent', Sub, inert_marker),
+    try
+        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef))
+    after
+        beamtalk_announcements:unsubscribe(SubRef),
+        stop_idle(Sub)
+    end.
+
+no_delivery_after_unsubscribe() ->
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRef = bt6007_subscribe(Announcer, 'UnsubEvent', Sub, fun(_) -> ok end),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        ?assert(is_pid(DeliveryPid)),
+        ok = beamtalk_announcements:unsubscribe(SubRef),
+        ok = beamtalk_test_wait:dead(DeliveryPid),
+        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef)),
+        ?assertNot(lists:member(DeliveryPid, beamtalk_announcements:delivery_pids()))
+    after
+        stop_idle(Sub)
+    end.
+
+handler_can_unsubscribe_itself() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRefCell = make_ref(),
+    SubRef = bt6007_subscribe(
+        Announcer,
+        'SelfUnsubEvent',
+        Sub,
+        fun(#{n := N}) ->
+            Collector ! {self_unsub_entered, self(), N},
+            receive
+                {SubRefCell, Ref} ->
+                    ok = beamtalk_announcements:unsubscribe(Ref),
+                    %% Code after `unsubscribe` still runs: the handler in flight
+                    %% is never cut short.
+                    Collector ! {self_unsub_after, N}
+            end
+        end
+    ),
+    try
+        DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+        Mon = erlang:monitor(process, DeliveryPid),
+        nil = beamtalk_announcements:announceOn(
+            Announcer, bt6007_event('SelfUnsubEvent', #{n => 1})
+        ),
+        nil = beamtalk_announcements:announceOn(
+            Announcer, bt6007_event('SelfUnsubEvent', #{n => 2})
+        ),
+        ?awaitMessage({self_unsub_entered, DeliveryPid, 1}, 5000),
+        DeliveryPid ! {SubRefCell, SubRef},
+        ?awaitMessage({self_unsub_after, 1}, 5000),
+        %% The queued event 2 is dropped with the subscription, and the process ends.
+        ?awaitMessage({'DOWN', Mon, process, DeliveryPid, _}, 5000),
+        ?assertNoMessage({self_unsub_entered, _, 2}, 50)
+    after
+        stop_idle(Sub)
+    end.
+
+no_delivery_after_subscriber_death() ->
+    Announcer = bt6007_announcer(),
+    Sub = spawn_idle(),
+    SubRef = bt6007_subscribe(Announcer, 'DeathEvent', Sub, fun(_) -> ok end),
+    DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+    ?assert(is_pid(DeliveryPid)),
+    beamtalk_test_proc:kill_and_wait(Sub),
+    ok = beamtalk_test_wait:dead(DeliveryPid),
+    ?assertEqual(undefined, beamtalk_announcements:delivery_pid(SubRef)),
+    ?assertNot(beamtalk_announcements:is_active(SubRef)).
+
+no_delivery_after_bus_stop() ->
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) ->
+            %% The live runtime supervises (and would restart) the bus.
+            ok;
+        undefined ->
+            Announcer = bt6007_announcer(),
+            Sub = spawn_idle(),
+            Refs = [
+                bt6007_subscribe(Announcer, 'StopEvent', Sub, fun(_) -> ok end)
+             || _ <- lists:seq(1, 5)
+            ],
+            Pids = [beamtalk_announcements:delivery_pid(R) || R <- Refs],
+            ?assertEqual(5, length(lists:usort(Pids))),
+            %% An in-flight handler must not keep a process alive past shutdown.
+            Collector = self(),
+            Wedged = bt6007_subscribe(
+                Announcer,
+                'WedgedStopEvent',
+                Sub,
+                fun(_) ->
+                    Collector ! {wedged_entered, self()},
+                    receive
+                        never -> ok
+                    end
+                end
+            ),
+            nil = beamtalk_announcements:announceOn(
+                Announcer, bt6007_event('WedgedStopEvent', #{})
+            ),
+            WedgedPid =
+                receive
+                    {wedged_entered, PidW} -> PidW
+                after 5000 -> error(wedged_never_entered)
+                end,
+            AllPids = [WedgedPid | Pids],
+            Bus = whereis(beamtalk_announcements),
+            _ = Wedged,
+            unlink(Bus),
+            ok = gen_server:stop(Bus, normal, 5000),
+            lists:foreach(fun(P) -> ok = beamtalk_test_wait:dead(P) end, AllPids),
+            ?assertEqual([], [P || P <- AllPids, is_process_alive(P)]),
+            stop_idle(Sub)
+    end.
+
+%% A bus that is killed (no `terminate/2`) leaves its delivery processes to notice
+%% the bus `DOWN`; a restarted bus starts fresh ones for the surviving rows.
+bus_crash_restart_test_() ->
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) ->
+            {"bus crash/restart delivery (skipped: live runtime supervises the bus)", ?_test(ok)};
+        undefined ->
+            {timeout, 30,
+                ?_test(begin
+                    FakeSup = ensure_heir_process(),
+                    try
+                        stop_existing_bus(),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        clear_all_subscriptions(),
+                        Collector = self(),
+                        Announcer = bt6007_announcer(),
+                        Sub = spawn_idle(),
+                        SubRef = bt6007_subscribe(
+                            Announcer, 'RestartEvent', Sub, fun(#{n := N}) ->
+                                Collector ! {saw, N}
+                            end
+                        ),
+                        OldPid = beamtalk_announcements:delivery_pid(SubRef),
+                        Bus = whereis(beamtalk_announcements),
+                        unlink(Bus),
+                        BusMon = erlang:monitor(process, Bus),
+                        exit(Bus, kill),
+                        ?awaitMessage({'DOWN', BusMon, process, Bus, _}, 2000),
+                        %% The old delivery process notices the bus is gone.
+                        ok = beamtalk_test_wait:dead(OldPid),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        NewPid = beamtalk_announcements:delivery_pid(SubRef),
+                        ?assert(is_pid(NewPid)),
+                        ?assertNotEqual(OldPid, NewPid),
+                        nil = beamtalk_announcements:announceOn(
+                            Announcer, bt6007_event('RestartEvent', #{n => 1})
+                        ),
+                        ?awaitMessage({saw, 1}, 5000),
+                        stop_idle(Sub)
+                    after
+                        stop_heir_process(FakeSup)
+                    end
+                end)}
+    end.

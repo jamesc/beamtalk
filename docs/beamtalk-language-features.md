@@ -7881,7 +7881,7 @@ sub isActive    // => false
 | `when: aClass do: aBlock` | Evaluate `aBlock` with the event on each announcement of `aClass` (or a subclass). |
 | `when: aClass send: sel to: receiver` | Send `sel` to `receiver` with the event as the sole argument. |
 | `when: aClass doOnce: aBlock` | Deliver exactly once, then auto-unsubscribe. Consumed atomically under concurrent announcers. |
-| `announce: anEvent` | Publish asynchronously — returns immediately, handlers run fire-and-forget. |
+| `announce: anEvent` | Publish asynchronously — returns immediately. Each subscription's handler runs one announcement at a time, in the order one sender announced them; a slow handler delays only its own subscription (ADR 0093, BT-6007). |
 | `announceAndWait: anEvent` | Publish synchronously — block until every handler completes (default 5 s timeout). |
 | `announceAndWait: anEvent timeout: ms` | Synchronous publish with a custom per-handler timeout (Integer milliseconds or a `Duration`). |
 | `unsubscribe: receiver` | Remove every subscription `receiver` holds on this announcer. |
