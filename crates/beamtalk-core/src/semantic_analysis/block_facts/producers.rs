@@ -1049,12 +1049,24 @@ fn arm_statement_lowers(
     // The producers of the statement: constructs at its sites that are
     // loop/fold producers. A construct inside one is its own frame's business.
     let mut producers: Vec<Span> = Vec::new();
+    let top = stmt.unwrap_parens();
     crate::ast_walker::walk_expression(stmt, &mut |e| {
+        // BT-6022: the caller's recogniser reaches an `on:do:`/`ensure:`/`tryDo:`
+        // only where it is the arm statement itself. At any other site (the
+        // receiver of a message, an assignment's value) the Phase 0 position
+        // check rejects a list-op write inside it (BT-3913), so the arm must not
+        // be judged a producer on its account.
+        let exception_statement_producer: &dyn Fn(&Expression) -> bool = if e.span() == top.span() {
+            statement_producer
+        } else {
+            &|_| false
+        };
         if sites.contains(&e.span())
             && (operand_producer_writes(e, arm_bound).is_some()
                 || conditional_producer_writes_with(e, arm_bound, kind, statement_producer)
                     .is_some()
-                || exception_producer_writes_with(e, arm_bound, kind, statement_producer).is_some()
+                || exception_producer_writes_with(e, arm_bound, kind, exception_statement_producer)
+                    .is_some()
                 || match_producer_writes(e, arm_bound, kind).is_some())
         {
             producers.push(e.span());
@@ -1066,7 +1078,6 @@ fn arm_statement_lowers(
     // its own frame's business, as for a loop or fold. Its receiver is still
     // judged by the rules below: it is sequenced ahead of the statement, not
     // threaded by it.
-    let top = stmt.unwrap_parens();
     let producer_statement = statement_producer(top).then(|| top.span());
     if producer_statement.is_some()
         && let Expression::MessageSend { arguments, .. } = top

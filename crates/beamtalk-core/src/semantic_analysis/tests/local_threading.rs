@@ -5318,6 +5318,43 @@ fn a_list_op_statement_in_a_conditional_arm_raises_no_position_diagnostic() {
     }
 }
 
+/// BT-6022: an `on:do:` that holds a list op writing an outer local raises no
+/// position diagnostic as a statement or as an arm statement (codegen lowers it
+/// as a producer), while the same `on:do:` at the receiver of a message is still
+/// rejected (BT-3913, "the write is not threaded back"). Class and value-type
+/// methods.
+#[test]
+fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
+    ];
+    for op in ops {
+        for stmt in [
+            format!("[{op}] on: Error do: [:e | nil]"),
+            format!("f ifTrue: [[{op}] on: Error do: [:e | nil]]"),
+            format!("f ifTrue: [g ifTrue: [[{op}] on: Error do: [:e | nil]]]"),
+        ] {
+            let body = format!("f := true\ng := true\nt := 0\n{stmt}\nt");
+            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(errors.is_empty(), "{kind}: `{stmt}`: {errors:?}");
+            }
+        }
+        let receiver = format!("f ifTrue: [([{op}] on: Error do: [:e | #(1)]) size]");
+        let body = format!("f := true\nt := 0\n{receiver}\nt");
+        for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+            let diags = adr0131_diagnostics(&source);
+            let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+            assert!(!errors.is_empty(), "{kind}: `{receiver}` must be rejected");
+        }
+    }
+}
+
 /// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
 /// `partition:` and `sort:` are not in the producer table, and cell mode lowers
 /// them as producers at statement position only (`is_list_op_statement`).
