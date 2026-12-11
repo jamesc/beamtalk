@@ -374,3 +374,183 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
 
 Separately noted in #6243 and not part of this audit: a `partition:` result's keys print as
 `"matching"`/`"nonMatching"` but do not compare equal to those string literals.
+
+
+## Appendix A. The REPL compile path under coverage (BT-6009)
+
+§ 5 could not see the REPL, because it compiles inside the `beamtalk-compiler-port` process.
+This appendix measures that process and re-classifies the `unmeasured` and "dead" functions.
+
+### A.1 Answer
+
+| | Functions | Lines |
+|---|--:|--:|
+| Production `fn` items in `core_erlang/` reached by no Rust test and no CLI workload ("dead") | 61 | 2,405 |
+| ... of which the REPL reaches | **0** | **0** |
+| Reached by Rust tests but by no CLI workload ("tests only") | 119 | 2,487 |
+| ... of which the REPL reaches | **35** | **656** |
+| ... of which nothing reaches except unit tests (REPL included) | 84 | 1,831 |
+
+- **`lower_body_exprs_with_reply`, `lower_body_exprs_with_reply_in_sites`,
+  `lower_method_body_with_reply` and `generate_legacy_method_clause`: the REPL does not reach
+  any of them.** It served 28,162 requests (7,793 `compile_expression`) and reached none. The
+  only non-test caller of `generate_legacy_method_clause` is `generate_dispatch`, which the
+  REPL does not run (it is reached by `generate_actor_module` for compiled class files).
+- **The REPL reaches none of the dead functions.** Everything in A.4 is safe from the REPL's
+  point of view; BT-6011 (dead in every tier) can proceed on this evidence.
+- **The REPL does reach 35 tests-only functions (A.3).** BT-6014 must keep them. Two of them are on the § Candidates deletion lists:
+  `generate_block_value_inline_with_mutations` (C1: remove from the list) and
+  `compute_direct_call_eligible` (C8: remove from the list).
+
+### A.2 Method, and what went wrong first
+
+Recipe: `just coverage-repl` (`scripts/coverage-repl.sh`). Classification:
+`scripts/coverage-fn-classify.py`. The other profiles were rebuilt the way § Method describes
+(Rust fast and corpus tiers for `beamtalk-core`, `-codegen`, `-repl` and `-compiler-port`, 8,948
+tests; CLI workloads `build-stdlib`, `test-stdlib` (233 tests) and BUnit `test` (10,565 tests)).
+Functions are keyed by the first line of their entry region, so generic instantiations merge.
+
+Three things made the first attempts measure almost nothing. Each is handled in the script:
+
+1. **The main REPL node does not use the instrumented port.** `ProcessManager::start` does not set
+   `BEAMTALK_COMPILER_PORT_BIN` (only the library-project node does), so the BEAM finds the
+   port relative to the workspace, at `target/debug/`: the uninstrumented build. The profile
+   then held 34 port requests. With the variable set it holds 28,162. A sanity check in the
+   script fails the run below 1,000.
+2. **Killed ports lose their profile.** The tests end a node with `SIGKILL`; the instrumented
+   port never writes its profile at exit. The script uses continuous mode (`%c` in
+   `LLVM_PROFILE_FILE` with `-Cllvm-args=-runtime-counter-relocation`), which keeps the counters in a
+   memory-mapped file.
+3. **A stale BEAM node fails the suite.** A node left over from an earlier run holds
+   `beamtalk_e2e_test@localhost`; every REPL-spawning test then fails with "Timed out waiting for
+   BEAM node to report its port". The script refuses to start while one is registered with epmd.
+
+**Limits.** The REPL profile is `just test-repl-protocol` only (14 tests; 36 `repl_protocol`
+tests exist, 22 are not `--ignored`). Code that only a REPL user reaches and no case exercises
+(for example `wrap_repl_eval_body` needs top-level `^`; the 35 below were reached, so the cases
+do cover it) shows as "not reached". For the 84 in A.3 that means *no test or workload reaches
+it*, not *no user can*; a deletion there should still check the static callers. The seven
+package builds of § Method were not re-run, so "dead" here is "unreached by the tiers and
+workloads listed". The audit counted 133 functions (2,486 lines) and 194 (2,807 lines) because it
+counted nested closures as functions; this appendix counts source `fn` items, so function
+counts differ (61 and 119) and line totals are close (2,405 and 2,487). The audit's list of the
+43 `unmeasured` functions was not kept, so A.3 and A.4 classify every function in both sets
+instead.
+
+### A.3 Tests-only functions the REPL reaches (keep)
+
+| Function | File:line | Lines |
+|---|---|--:|
+| `generate_repl_arm_inline` | `control_flow/conditional_arms.rs:108` | 11 |
+| `construct_base_state` | `control_flow/conditionals.rs:579` | 10 |
+| `control_flow_tuple_to_threaded_value` | `control_flow/conditionals.rs:975` | 15 |
+| `continues` | `control_flow/exception_handling.rs:128` | 7 |
+| `repl_try_do_tier2_tuple_doc` | `control_flow/exception_handling.rs:823` | 7 |
+| `compute_direct_call_eligible` | `driver.rs:813` | 15 |
+| `set_direct_call_eligible_from_hierarchy` | `generator/accessors.rs:314` | 7 |
+| `set_supervisor_classes_from_hierarchy` | `generator/accessors.rs:326` | 13 |
+| `hide_var` | `generator/accessors.rs:570` | 3 |
+| `eager` | `generator/context.rs:113` | 13 |
+| `bind_inline_block_value_args` | `intrinsics/block_calls.rs:1286` | 21 |
+| `generate_block_value_inline_with_mutations` | `intrinsics/block_calls.rs:1320` | 122 |
+| `with_source` | `options.rs:152` | 4 |
+| `injects_verifier_violation` | `options.rs:195` | 3 |
+| `field_write_name_and_span` | `patterns/match_lowering.rs:542` | 9 |
+| `wrap_repl_eval_body` | `repl_nlr.rs:83` | 26 |
+| `repl_return_statement` | `repl_nlr.rs:120` | 11 |
+| `repl_return_token` | `repl_nlr.rs:137` | 18 |
+| `build_method_body` | `threaded_ir/build.rs:692` | 12 |
+| `with_repl_binding` | `threaded_ir/ir.rs:1425` | 13 |
+| `lower_repl_construct_tuple` | `threaded_producers.rs:189` | 80 |
+| `repl_cached_bindings_written_by` | `threaded_producers.rs:279` | 5 |
+| `repl_frame_bindings_written_by` | `threaded_producers.rs:310` | 5 |
+| `holds_repl_map_binding` | `threaded_producers.rs:337` | 4 |
+| `repl_seed_restore_doc` | `threaded_producers.rs:415` | 20 |
+| `repl_nlr_state_doc` | `threaded_producers.rs:444` | 34 |
+| `unseed_repl_params` | `threaded_producers.rs:484` | 26 |
+| `repl_producer_cached_bindings` | `threaded_producers.rs:533` | 6 |
+| `drop_cached_repl_bindings` | `threaded_producers.rs:546` | 6 |
+| `repl_adoption_prelude` | `threaded_producers.rs:583` | 41 |
+| `with_repl_arm_rebind_frame` | `threaded_rebind_sites.rs:459` | 10 |
+| `registered_state_acc_threads` | `threaded_rebind_sites.rs:474` | 13 |
+| `with_repl_arm_producer_sites` | `threaded_rebind_sites.rs:496` | 21 |
+| `verified_repl_root_prelude_doc` | `threaded_rebind_sites.rs:865` | 38 |
+| `hide` | `variable_context.rs:127` | 7 |
+
+### A.3b Tests-only functions nothing but unit tests reaches
+
+| File | Functions | Lines | Names |
+|---|--:|--:|---|
+| `blocks.rs` | 1 | 25 | `generate_unrun_writing_block` |
+| `class_method_codegen.rs` | 1 | 8 | `class_method_block_param_example` |
+| `class_registry.rs` | 1 | 24 | `gate_on_registration_ok` |
+| `control_flow/body.rs` | 1 | 122 | `lower_foldl_control_flow_with_mutations` |
+| `control_flow/conditional_arms.rs` | 1 | 63 | `lower_arm_control_flow_with_mutations` |
+| `control_flow/counted_loops.rs` | 1 | 29 | `generate_repeat` |
+| `control_flow/plan.rs` | 1 | 9 | `convention_label` |
+| `control_flow/util.rs` | 1 | 10 | `construct_locals_in_place` |
+| `dispatch_codegen/ffi.rs` | 1 | 59 | `inline_result_doc` |
+| `driver.rs` | 4 | 39 | `generate_module`, `flatten_uses_self_sufficient`, `self_sufficient_package`, `generate` |
+| `dropped_assignment_probe.rs` | 3 | 27 | `record`, `recording`, `corpus` |
+| `dynamic_site_report.rs` | 6 | 139 | `describe_type`, `describe_provenance`, `describe_routed`, `dynamic_site_description`, `describe_gate`, `describe_supervisor_family` |
+| `ensure_nlr_relay.rs` | 1 | 22 | `rebuild_relay_at_site_fault` |
+| `erlang_types.rs` | 10 | 38 | `new`, `name`, `from_selector`, `fmt`, `from_beamtalk_ident`, `fresh`, `fmt`, `raw`, `as_atom`, `fmt` |
+| `error.rs` | 2 | 13 | `fmt`, `span` |
+| `expr_shape.rs` | 1 | 74 | `selector_dispatches_via_self` (line 489, the free fn) |
+| `expressions.rs` | 1 | 11 | `class_side_field_write_error` |
+| `fault.rs` | 7 | 47 | `bit`, `is_active`, `set`, `with`, `drop`, `record_producer`, `recording_producers` |
+| `gen_server/dispatch.rs` | 2 | 96 | `generate_legacy_method_clause`, `build_dispatch_clause` |
+| `gen_server/methods.rs` | 8 | 457 | `lower_method_body_with_reply`, `lower_body_exprs_with_reply`, `lower_body_exprs_with_reply_in_sites`, `lower_reply_pure`, `lower_reply_local_assign_control_flow`, `lower_reply_local_assign_pure`, `lower_reply_control_flow_with_mutations`, `local_assign_reply_doc` |
+| `generator/accessors.rs` | 1 | 21 | `emit_stateacc_fallback_diagnostic` |
+| `generator/body_state.rs` | 1 | 3 | `deref` |
+| `generator/version.rs` | 2 | 34 | `push_state_bind`, `bind_tuple_state` |
+| `options.rs` | 2 | 8 | `with_codegen_diagnostics`, `with_injected_verifier_violation` |
+| `patterns/destructure.rs` | 2 | 17 | `generate_destructure_bindings`, `generate_destructure_bindings_from_var` |
+| `primitive_bindings.rs` | 3 | 28 | `len`, `find_selector`, `build_binding_table` |
+| `primitives/actor_types.rs` | 1 | 3 | `no_extra` |
+| `sequencing.rs` | 1 | 35 | `capture_argument_list_doc` |
+| `statement_kinds.rs` | 1 | 8 | `root` |
+| `threaded_expr.rs` | 2 | 106 | `emit_actor_threaded_last_stmts`, `emit_actor_threaded_assign_rhs_stmts` |
+| `threaded_ir/emit.rs` | 6 | 109 | `fresh_temp_var`, `render_nlr_throw`, `foreign_clause_head`, `foreign_reraise`, `render_ensure_foreign_clause`, `render_ensure_shared_clause` |
+| `threaded_ir/ir.rs` | 1 | 28 | `fmt` |
+| `threaded_ir/verify.rs` | 1 | 8 | `verify_errors_to_diagnostic` |
+| `threaded_prelude.rs` | 1 | 3 | `inline_producer_construct` |
+| `threaded_rebind_sites.rs` | 2 | 58 | `is_family_only_fold_value_site`, `inject_local_rebind_fault` |
+| `threading_analysis.rs` | 1 | 6 | `block_writes_outer_local` |
+| `value_type_codegen/body.rs` | 1 | 3 | `generate_vt_empty_body` |
+| `value_type_codegen/conditionals.rs` | 1 | 41 | `generate_vt_exception_construct_open` |
+
+### A.4 Dead functions (the REPL reaches none)
+
+| File | Functions | Lines | Names |
+|---|--:|--:|---|
+| `actor_state_access.rs` | 1 | 3 | `new` |
+| `blocks/tier2_value_calls.rs` | 2 | 26 | `get_inline_block_captured_mutations`, `generate_tier2_value_call_doc` |
+| `class_registry.rs` | 1 | 19 | `is_self_error_body` |
+| `control_flow/analysis.rs` | 1 | 19 | `emit_self_send_in_loop_diagnostic` |
+| `control_flow/body.rs` | 4 | 216 | `lower_foldl_tier2_value_call`, `lower_foldl_actor_self_send`, `lower_self_send_last_expr`, `lower_tier2_value_call_last_expr` |
+| `control_flow/conditional_arms.rs` | 5 | 302 | `lower_arm_tier2_value_call`, `lower_arm_destructure_assignment_control_flow`, `lower_arm_destructure_assignment_producer`, `lower_arm_self_field_at_put_control_flow`, `lower_arm_field_assignment_control_flow` |
+| `control_flow/ensure.rs` | 2 | 24 | `ensure_cleanup_from_cell`, `ensure_cell_refresh_doc` |
+| `control_flow/list_ops/fold_driver.rs` | 1 | 3 | `from` |
+| `control_flow/local_assign.rs` | 1 | 14 | `lower_destructure_bind_from_var` |
+| `dispatch_codegen/self_dispatch.rs` | 9 | 448 | `generate_self_dispatch_error_clause`, `generate_self_dispatch`, `self_dispatch_result_value`, `generate_self_dispatch_parts`, `generate_discarding_self_dispatch`, `generate_self_dispatch_call_doc_for`, `generate_sealed_self_dispatch`, `generate_direct_sealed_call`, `safe_dispatch_call_doc` |
+| `expr_shape.rs` | 1 | 3 | `selector_dispatches_via_self` (line 746; the wrapper method that delegates to the free fn) |
+| `expressions.rs` | 1 | 8 | `generate_late_field_read` |
+| `gen_server/methods.rs` | 14 | 706 | `thread_send_arguments`, `lower_cf_field_assignment_binds`, `lower_reply_early_return`, `lower_reply_field_assignment_control_flow`, `lower_reply_self_field_at_put_control_flow`, `lower_reply_destructure_assignment_control_flow`, `lower_reply_local_assign_tier2`, `lower_reply_local_assign_self_send`, `lower_reply_super_send`, `lower_reply_error_send`, `lower_reply_tier2_value_call`, `destructure_reply_doc`, `threaded_value_reply_doc`, `emit_tuple_unpack_reply` |
+| `nlr.rs` | 1 | 24 | `nlr_throw_stmt` |
+| `statement_kinds.rs` | 5 | 167 | `deliver_last_value`, `lower_stmt_dispatching_self_send`, `lower_stmt_field_assignment`, `lower_stmt_self_field_at_put`, `lower_stmt_self_clear_field` |
+| `threaded_ir/census.rs` | 3 | 64 | `mode_label`, `record`, `collect` |
+| `threaded_prelude.rs` | 3 | 80 | `sequenced_self_dispatch`, `super_send_producer`, `state_var_after_prelude` |
+| `value_type_codegen/body.rs` | 2 | 45 | `emit_vt_exception_tuple_unwrap_to_var`, `vt_construct_threaded_locals` |
+| `value_type_codegen/conditionals.rs` | 4 | 234 | `emit_vt_conditional_case_to_var`, `build_vt_conditional_branch_value`, `build_vt_conditional_branch_value_parts`, `vt_conditional_local_rebinds` |
+
+### A.5 The two `repl_protocol` failures
+
+Both tests pass on a normal build of this branch's base (`e2e_built_project_source_path_survives_reload_and_sync`
+and `e2e_library_project_program_package_and_sync` together: 2 passed in 5 s), and the whole
+`--ignored` suite passes (14 of 14) on a normal build and under the coverage build. I could not
+reproduce either failure, and found no bug in either. The failures in the audit's run match the
+stale-node failure in A.2 item 3 (a node from an earlier run holding the node name); I saw that
+cascade on my own first runs, where four REPL-spawning tests failed with the port timeout until the
+stale processes were killed. I did not see the two named tests fail that way, so this is the likely
+cause, not a confirmed one.
