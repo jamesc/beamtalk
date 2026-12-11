@@ -11,6 +11,11 @@ TestCase subclass: Bt6023RootAssignTest
     self assert: (a plain: 0) equals: 1
     a stop
 
+  testActorParenthesisedRoot =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a parenRoot: 0) equals: 1
+    a stop
+
   testActorReadInReply =>
     a := Bt6023RootAssignActor spawn
     self assert: (a readInReply: 2) equals: 7

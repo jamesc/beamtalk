@@ -260,7 +260,11 @@ impl CoreErlangGenerator {
                 // assignment must bind. Lowered as the last statement the
                 // assignment would compile to its value only (a dropped write,
                 // `UnthreadedLocalAssignment`). So it lowers as a statement of
-                // its own and the reply reads the local back.
+                // its own and the reply reads the local back. A parenthesised
+                // `^ (t := e)` is not looked through (a new `unwrap_parens` would
+                // raise the paren-peel ceiling): it keeps the value-only lowering,
+                // which answers the right value, and `Bt6023RootAssignTest
+                // testActorParenthesisedRoot` pins that.
                 let assigned_local = match value.as_ref() {
                     Expression::Assignment { target, .. } => match target.as_ref() {
                         Expression::Identifier(_) => Some(target.as_ref()),
@@ -454,6 +458,16 @@ impl CoreErlangGenerator {
         // (the caller has set the method selector, so
         // `actor_cell_mode_applies` holds).
         let span = block.span;
+        // The body lowers in cell mode, so its nested blocks must too
+        // (`cell_closures_apply` is the same predicate): refuse, rather than mix
+        // a cell body with threaded closures, when the clause is not in an actor
+        // method scope.
+        if !self.actor_cell_mode_applies() {
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a top-level block body",
+                span,
+            ));
+        }
         self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 
@@ -461,12 +475,12 @@ impl CoreErlangGenerator {
 
     /// The error for a statement whose threaded (non-cell) actor lowering is
     /// gone (ADR 0156: an actor instance method lowers in cell mode, which
-    /// threads no `State`). A top-level `name := [block]` is the one place a
-    /// body still lowers outside cell mode, and semantic analysis rejects a
-    /// `self` or `super` send there ("self can only be used inside a method
-    /// body"), so only a module handed to `generate_module` *without* analysis
-    /// reaches this. Raising a user-facing error keeps that input from
-    /// silently miscompiling.
+    /// threads no `State`). Since BT-6023 a top-level `name := [block]` lowers in
+    /// cell mode too (`lower_method_body_with_reply`), so no compiled path
+    /// reaches the non-cell body lowering that raises this; the call sites are
+    /// kept as a refusal, never a silent miscompile, until BT-6014 deletes them.
+    /// `lower_method_body_with_reply` itself raises it when the clause is not in
+    /// an actor method scope.
     pub(in crate::core_erlang) fn non_cell_threaded_lowering_error(
         what: &str,
         span: Span,
