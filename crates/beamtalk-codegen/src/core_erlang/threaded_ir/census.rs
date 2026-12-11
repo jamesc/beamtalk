@@ -12,7 +12,7 @@
 //! default) nothing is read, written or allocated beyond the env lookup, so
 //! generated code is unchanged. A node is verified more than once when it is
 //! re-wrapped, so the aggregator (`scripts/ci/threading-mode-histogram.py`)
-//! counts each `file:line@offset scope kind mode` once.
+//! counts each `file:line@offset scope meth kind mode` once.
 
 use super::ir::{StateAccFallbackReason, ThreadedStmt, ThreadingMode};
 use super::verify::ScopeKind;
@@ -21,6 +21,27 @@ use std::io::Write;
 
 /// Environment variable naming the census file (append-only).
 pub(in crate::core_erlang) const CENSUS_ENV: &str = "BEAMTALK_THREADING_MODE_CENSUS";
+
+/// BT-6010: the kind of body a census node was lowered in, derived from the
+/// generator context (`CoreErlangGenerator::census_method_kind`), not from
+/// [`ScopeKind`]: `ScopeKind::ClassMethod` is what `threads_no_actor_state()`
+/// maps to, which since ADR 0156's cell mode also covers actor instance
+/// methods' closures, so it cannot tell them from class methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::core_erlang) enum MethodKind {
+    /// An actor instance method body lowered in cell mode.
+    ActorMethod,
+    /// A block inside an actor instance method (an actor closure, ADR 0137 §3).
+    ActorClosure,
+    /// A class-side method body.
+    ClassMethod,
+    /// A value-type instance method body.
+    ValueType,
+    /// A REPL input.
+    Repl,
+    /// Anything else (e.g. an actor body outside cell mode, a `state:` default).
+    Other,
+}
 
 /// The mode as one whitespace-free token: `DirectParams`, `TupleAcc`,
 /// or `StateAcc:<fallback reason>`.
@@ -47,13 +68,14 @@ fn mode_label(mode: &ThreadingMode) -> String {
 pub(in crate::core_erlang) fn record(
     ir: &[ThreadedStmt],
     scope: ScopeKind,
+    method: MethodKind,
     locate: &dyn Fn(beamtalk_core::source_analysis::Span) -> String,
 ) {
     let Some(path) = std::env::var_os(CENSUS_ENV) else {
         return;
     };
     let mut lines = String::new();
-    collect(ir, scope, locate, &mut lines);
+    collect(ir, scope, method, locate, &mut lines);
     if lines.is_empty() {
         return;
     }
@@ -69,6 +91,7 @@ pub(in crate::core_erlang) fn record(
 fn collect(
     ir: &[ThreadedStmt],
     scope: ScopeKind,
+    method: MethodKind,
     locate: &dyn Fn(beamtalk_core::source_analysis::Span) -> String,
     out: &mut String,
 ) {
@@ -79,11 +102,11 @@ fn collect(
             } => {
                 let _ = writeln!(
                     out,
-                    "THREADMODE {} scope={scope:?} kind=Threaded mode={}",
+                    "THREADMODE {} scope={scope:?} meth={method:?} kind=Threaded mode={}",
                     locate(*span),
                     mode_label(mode)
                 );
-                collect(body, scope, locate, out);
+                collect(body, scope, method, locate, out);
             }
             ThreadedStmt::ConditionalLoop {
                 mode,
@@ -94,15 +117,15 @@ fn collect(
             } => {
                 let _ = writeln!(
                     out,
-                    "THREADMODE {} scope={scope:?} kind=ConditionalLoop mode={}",
+                    "THREADMODE {} scope={scope:?} meth={method:?} kind=ConditionalLoop mode={}",
                     locate(*span),
                     mode_label(mode)
                 );
-                collect(condition, scope, locate, out);
-                collect(body, scope, locate, out);
+                collect(condition, scope, method, locate, out);
+                collect(body, scope, method, locate, out);
             }
             ThreadedStmt::MethodBody { body, .. } | ThreadedStmt::BranchArm { body, .. } => {
-                collect(body, scope, locate, out);
+                collect(body, scope, method, locate, out);
             }
             _ => {}
         }

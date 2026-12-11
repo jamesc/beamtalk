@@ -2448,6 +2448,29 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// BT-6010: the kind of body being lowered, for the census only. Unlike
+    /// [`Self::threaded_scope`] it tells an actor method and an actor closure
+    /// apart from a class method (all three have `threads_no_actor_state()`
+    /// or cell mode in common). Same precedence as `threaded_scope`.
+    fn census_method_kind(&self) -> super::census::MethodKind {
+        use super::census::MethodKind;
+        if self.in_class_method() {
+            MethodKind::ClassMethod
+        } else if self.in_cell_closure() {
+            if self.in_method_cell_mode() {
+                MethodKind::ActorMethod
+            } else {
+                MethodKind::ActorClosure
+            }
+        } else if self.context == CodeGenContext::ValueType {
+            MethodKind::ValueType
+        } else if self.is_repl_mode() {
+            MethodKind::Repl
+        } else {
+            MethodKind::Other
+        }
+    }
+
     /// [`verify_in_scope`] with the current [`Self::threaded_scope`] — what
     /// every production lowering site calls instead of bare [`verify`].
     pub(in crate::core_erlang) fn verify_threaded_ir(
@@ -2465,10 +2488,15 @@ impl CoreErlangGenerator {
             return;
         }
         let file = self.source_path.clone().unwrap_or_else(|| "<none>".into());
-        super::census::record(ir, self.threaded_scope(), &|span| {
-            let line = self.span_to_line(span).unwrap_or(0);
-            format!("{file}:{line}@{}", span.start())
-        });
+        super::census::record(
+            ir,
+            self.threaded_scope(),
+            self.census_method_kind(),
+            &|span| {
+                let line = self.span_to_line(span).unwrap_or(0);
+                format!("{file}:{line}@{}", span.start())
+            },
+        );
     }
 
     /// Shared failure-reporting path for every `ThreadedIr` production

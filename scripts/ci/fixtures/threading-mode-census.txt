@@ -1,0 +1,6 @@
+THREADMODE a.bt:1@10 scope=Instance meth=ActorMethod kind=Threaded mode=DirectParams
+THREADMODE a.bt:2@20 scope=ClassMethod meth=ActorClosure kind=Threaded mode=TupleAcc
+THREADMODE a.bt:2@20 scope=ClassMethod meth=ActorClosure kind=Threaded mode=TupleAcc
+THREADMODE b.bt:3@30 scope=ClassMethod meth=ClassMethod kind=ConditionalLoop mode=StateAcc:NoLocals
+THREADMODE c.bt:4@40 scope=ValueType meth=ValueType kind=Threaded mode=TupleAcc
+THREADMODE d.bt:5@50 scope=Repl meth=Repl kind=ConditionalLoop mode=StateAcc:ReplBindings
