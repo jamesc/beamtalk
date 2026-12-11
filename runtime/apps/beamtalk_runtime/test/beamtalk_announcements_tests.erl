@@ -107,6 +107,16 @@ stop_subscriber(Sub) ->
     Sub ! {stop, self()},
     ?awaitMessage({stopped, Sub}, 500).
 
+subscriber_loop(Collector) ->
+    receive
+        {beamtalk_announcement, SubRef, EventClass, Handler, Event} ->
+            Collector ! {received, self(), SubRef, EventClass, Handler, Event},
+            subscriber_loop(Collector);
+        {stop, From} ->
+            From ! {stopped, self()},
+            ok
+    end.
+
 %% Poll until every ref is inactive, counting how often a ref read as inactive
 %% (primary table) is still listed by the by-class index read right after it.
 observe_inactive_but_indexed(Refs, Violations) ->
@@ -116,16 +126,6 @@ observe_inactive_but_indexed(Refs, Violations) ->
     case length(Inactive) =:= length(Refs) of
         true -> Violations + Bad;
         false -> observe_inactive_but_indexed(Refs, Violations + Bad)
-    end.
-
-subscriber_loop(Collector) ->
-    receive
-        {beamtalk_announcement, SubRef, EventClass, Handler, Event} ->
-            Collector ! {received, self(), SubRef, EventClass, Handler, Event},
-            subscriber_loop(Collector);
-        {stop, From} ->
-            From ! {stopped, self()},
-            ok
     end.
 
 %% Block until a `{received, ...}` arrives or fail after a timeout.

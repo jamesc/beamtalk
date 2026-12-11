@@ -1377,7 +1377,12 @@ Remove one subscription's rows from both the primary table and the by-class
 index. Runs inside the gen_server (serialised write).
 
 The two tables cannot be updated in one atomic step, so the order is the
-invariant: the by-class index entry goes first, the primary row last. Concurrent
+invariant for gen_server-serialised removals (unsubscribe, `DOWN` prune): the
+by-class index entry goes first, the primary row last. (`claim_row/1`'s `doOnce`
+consumption deliberately keeps the opposite order: the `ets:take/2` on the
+primary row is the exactly-once arbiter, and deleting the index first would leave
+a live primary row with no index entry if the caller died in between, silently
+losing the subscription.) Concurrent
 readers therefore never see "primary row gone (`is_active/1` false,
 `subscription_count/0` decremented) but index entry still present". The
 opposite transient (index gone, primary row still there) is harmless: delivery
