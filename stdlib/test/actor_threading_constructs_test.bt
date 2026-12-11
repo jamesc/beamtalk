@@ -111,9 +111,10 @@ TestCase subclass: ActorThreadingConstructsTest
   testTakeWhileArmValueIsTheListAndKeepsTheWrite =>
     self assert: (self.a takeWhileArmValue: 1) equals: 403
 
-  // 3 evaluations and the matching list #(2, 3); `first` on a leaked construct
-  // tuple raises. (A block that writes a local runs the fold, which answers the
-  // list pair.)
+  // 3 evaluations and the matching list #(2, 3) under the "matching" key; a
+  // leaked construct tuple has no such key. BT-5997 (owner decision,
+  // 2026-12-10): `partition:` answers a Dictionary, as in non-actor code, not
+  // the list pair the fold built (the fixture read `r first size`).
   testPartitionArmValueAnswersTheMatchingListAndKeepsTheWrite =>
     self assert: (self.a partitionArmValue: 1) equals: 302
 
