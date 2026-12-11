@@ -13,7 +13,16 @@ Actor subclass: Bt5996FoldReceiversActor
   nestedInToDo =>
     t := 0
     u := 0
-    1 to: 2 do: [:i | (#(1) collect: [:y | u := u + y]) inject: 0 into: [:a :x | t := t + x. a + x]]
+    1
+      to: 2
+      do: [:i |
+        (#(1) collect: [:y | u := u + y])
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
+          ]
+      ]
     #[t, u]
 
   nestedInArm: c =>
@@ -25,5 +34,15 @@ Actor subclass: Bt5996FoldReceiversActor
   dictInject =>
     t := 0
     u := 0
-    r := (#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) inject: 0 into: [:a :v | t := t + 1. a + v]
+    r := (#(1, 2)
+      inject: #{}
+      into: [:acc :x |
+        u := u + 1
+        acc at: x put: x
+      ])
+      inject: 0
+      into: [:a :v |
+        t := t + 1
+        a + v
+      ]
     #[r, t, u]
