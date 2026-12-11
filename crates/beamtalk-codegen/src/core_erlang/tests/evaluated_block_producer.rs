@@ -112,7 +112,7 @@ fn every_repro_row_compiles_through_the_verifier_and_erlc() {
 /// evaluated block is lowered exactly as before BT-3982: the actor producer
 /// and its loop-plan rule (`is_inlined_evaluated_block`) are not value-type
 /// rules, so the loop keeps its direct-params mode (no `StateAcc`) instead of
-/// falling back to the `Tier2ValueCallOnThreaded` `StateAcc` loop.
+/// falling back to the `Other` (tier-2 value call) `StateAcc` loop.
 #[test]
 fn a_value_type_loop_assigning_an_evaluated_block_keeps_direct_params() {
     let src = "Value subclass: VtLoopProbe\n  go =>\n    t := 0\n    u := 0\n    1 to: 3 do: [:i | t := [u := u + 1. u] value]\n    t\n";

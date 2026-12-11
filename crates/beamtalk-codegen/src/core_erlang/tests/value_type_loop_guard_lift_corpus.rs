@@ -23,7 +23,7 @@
 //!    behaviour) every self-send cell is rejected by the verifier
 //!    (`StateAccLoopForLiftedGuard`): the check that fails before the fix. A
 //!    conditional-write or control-flow-mutation cell with no field write is
-//!    labelled `ValueTypeContext` (the mask in `determine_fallback_reason`), a
+//!    labelled `Other` (the value-type-context detail) (the mask in `determine_fallback_reason`), a
 //!    label no rule can attribute, so there the corpus shows the loop is
 //!    `StateAcc` again (and the rule is pinned by a hand-built-IR unit test);
 //! 4. the guards that stay do stay (a field write, a nested counted loop, a
@@ -178,7 +178,7 @@ fn value_type_loops_are_not_state_acc_for_the_lifted_guards() {
 /// Proof 3: the pre-fix guards (`KeepValueTypeLoopGuards`) put every lifted
 /// cell back on `StateAcc`: either the verifier rejects it
 /// (`StateAccLoopForLiftedGuard`, a self-send label), or the loop is `StateAcc`
-/// again (the `ValueTypeContext` mask hides the other labels).
+/// again (the `Other` (the value-type-context detail) mask hides the other labels).
 #[test]
 fn pre_fix_value_type_guards_are_rejected_by_the_verifier() {
     let mut rejected = 0;
