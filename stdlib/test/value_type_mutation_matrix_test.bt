@@ -247,6 +247,15 @@ TestCase subclass: ValueTypeMutationMatrixTest
       x
     ] on: Error do: [:e | x := 2]
 
+  fragLastOnDoLocalAndFieldRaising =>
+    x := 0
+    [
+      x := 1
+      self.total := 3
+      Error signal: "boom"
+      x
+    ] on: Error do: [:e | x := 2]
+
   fragLastEnsureLocalAndField =>
     x := 0
     [
@@ -980,6 +989,29 @@ TestCase subclass: ValueTypeMutationMatrixTest
   testStateFieldIfTrueNonLastReadWriteFalseActor =>
     self assert: (self actorCorpus stateFieldIfTrueNonLastReadWrite: false) equals: 0
 
+  // BT-6012: the last-position cells for the `frag*LocalAndField` fragments:
+  // the taken and non-taken arms, and an `on:do:` that does and does not raise.
+  testLastIfTrueIfFalseLocalAndFieldTestCase =>
+    self assert: (self fragLastIfTrueIfFalseLocalAndField: true) equals: 5
+
+  testLastIfTrueIfFalseLocalAndFieldFalseTestCase =>
+    self assert: (self fragLastIfTrueIfFalseLocalAndField: false) equals: 101
+
+  testLastIfTrueLocalAndFieldTestCase =>
+    self assert: (self fragLastIfTrueLocalAndField: true) equals: 5
+
+  testLastIfTrueLocalAndFieldFalseTestCase =>
+    self assert: (self fragLastIfTrueLocalAndField: false) equals: false
+
+  testLastOnDoLocalAndFieldTestCase =>
+    self assert: self fragLastOnDoLocalAndField equals: 1
+
+  testLastOnDoLocalAndFieldRaisingTestCase =>
+    self assert: self fragLastOnDoLocalAndFieldRaising equals: 2
+
+  testLastEnsureLocalAndFieldTestCase =>
+    self assert: self fragLastEnsureLocalAndField equals: 1
+
   // BT-3484: the TestCase-context (value-type) analogue of the two Actor
   // cells directly above. Before BT-3484 this shape could not be checked in
   // at all — the branch's `Self1` binding was scoped inside the `case` arm's
@@ -988,18 +1020,6 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // conditional's branch-merge tuple now carries `Self` out of the taken
   // arm (and the untaken arm passes the pre-`case` `Self` through), so both
   // ground truths match the Actor cells: 7 when taken, 0 when not.
-  testLastIfTrueIfFalseLocalAndFieldTestCase =>
-    self assert: (self fragLastIfTrueIfFalseLocalAndField: true) equals: 5
-
-  testLastIfTrueLocalAndFieldTestCase =>
-    self assert: (self fragLastIfTrueLocalAndField: true) equals: 5
-
-  testLastOnDoLocalAndFieldTestCase =>
-    self assert: self fragLastOnDoLocalAndField equals: 1
-
-  testLastEnsureLocalAndFieldTestCase =>
-    self assert: self fragLastEnsureLocalAndField equals: 1
-
   testStateFieldIfTrueNonLastReadWriteTrueTestCase =>
     self bt3484ValueTypeFieldWriteThreadingPending
       ifTrue: [
