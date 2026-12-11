@@ -767,7 +767,6 @@ fn disagreements(methods: &[Method], cores: &[String]) -> Option<Vec<String>> {
 
 #[test]
 fn generated_comparisons_agree_with_the_reference_when_run() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let methods = methods();
     // Debug codegen: the `ThreadedIr` verifier is on and panics on any finding.
     let cores = compile_hosts(&methods);
@@ -791,7 +790,6 @@ fn generated_comparisons_agree_with_the_reference_when_run() {
 
 #[test]
 fn a_bracket_classification_that_ignores_the_right_operand_disagrees_when_run() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `5 < b` in an actor sends `b` its hook, user code that may reach the
     // actor's cell. Classified by its receiver alone (as before the addendum),
     // the hook runs unbracketed and sees no stored state: the actor rows with

@@ -383,7 +383,6 @@ fn nlr_closure_call_corpus_is_clean() {
 /// fix too, so a finding there may name `ifTrue:` instead.
 #[test]
 fn unstored_nlr_closure_calls_report_with_the_fix_off() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut wrong = Vec::new();
     let mut reported = 0;
     for (name, src, needs_fix) in corpus() {
@@ -447,7 +446,6 @@ fn is_state_step_prestore(name: &str) -> bool {
 /// verifier's finding, not a silently lost write.
 #[test]
 fn a_prestore_read_before_its_operands_reports_stale() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut wrong = Vec::new();
     let mut reported = 0;
     for (name, src, _) in corpus() {
@@ -488,7 +486,6 @@ fn a_prestore_read_before_its_operands_reports_stale() {
 fn only_sends_that_run_no_operand_reach_the_dispatch_with_a_nlr_literal() {
     // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
     // `^` in a loop body now lowers in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     DISPATCH_NLR_LITERALS.with(|log| log.borrow_mut().clear());
     for (_, src, _) in corpus() {
         compile_with_probe_bindings(&src);
@@ -532,7 +529,6 @@ fn nlr_closure_nested_in_a_non_block_operand_is_clean() {
 
 #[test]
 fn nlr_closure_nested_in_a_non_block_operand_reports_with_the_fix_off() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let finding = with_fix_off(|| report(&nested_in_operand_src()));
     assert!(
         finding
@@ -565,7 +561,6 @@ fn classify_calls_at_depth(depth: usize) -> usize {
 /// where discarding them made it `2^depth - 1`.
 #[test]
 fn nested_nlr_conditional_probes_stay_polynomial() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let at_12 = classify_calls_at_depth(12);
     let at_14 = classify_calls_at_depth(14);
     assert!(

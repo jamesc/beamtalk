@@ -10,6 +10,10 @@
 
 use super::*;
 
+/// The actor-state cell's field map, as a cell-mode method body reads it inline
+/// (ADR 0156): `element(2, get('$bt_actor_state'))`.
+const CELL: &str = "call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))";
+
 /// Renders `text` exactly as [`beamtalk_cerl_doc::leaf::binary_lit`] would
 /// inline it into generated Core Erlang (`#{#<byte>(8,1,...),...}#`) — error
 /// hints are UTF-8 byte-segment binaries, not literal source text, so a
@@ -24,7 +28,6 @@ fn hint_binary(text: &str) -> String {
 /// result must be real erlc-valid Core Erlang.
 #[test]
 fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: proc :: Subprocess\n",
@@ -34,7 +37,7 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
     let code = codegen_named(src, "codex_client");
 
     assert!(
-        code.contains("case call 'maps':'find'('proc', State) of"),
+        code.contains(&format!("case call 'maps':'find'('proc', {CELL}) of")),
         "a `late` instance field read must guard with maps:find, not maps:get. Got:\n{code}"
     );
     // BT-4061: presence — not value — is assignment (ADR 0124 §2, as
@@ -62,7 +65,7 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
     );
     // Bare maps:get on 'proc' must never appear — every read is guarded.
     assert!(
-        !code.contains("call 'maps':'get'('proc', State)"),
+        !code.contains("call 'maps':'get'('proc'"),
         "a `late` field must never fall through to a bare maps:get. Got:\n{code}"
     );
 
@@ -73,7 +76,6 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
 /// — the guard is opt-in per slot, not a blanket change to field access.
 #[test]
 fn eager_instance_field_read_stays_bare_maps_get_alongside_late_sibling() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: proc :: Subprocess\n",
@@ -83,7 +85,7 @@ fn eager_instance_field_read_stays_bare_maps_get_alongside_late_sibling() {
     let code = codegen_named(src, "codex_client");
 
     assert!(
-        code.contains("call 'maps':'get'('id', State)"),
+        code.contains(&format!("call 'maps':'get'('id', {CELL})")),
         "an eager field's read must stay a bare maps:get. Got:\n{code}"
     );
 }
@@ -130,46 +132,24 @@ fn cross_file_inherited_late_field_read_is_guarded() {
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
     let result = generate_module(
         &module,
-        CodegenOptions::new("bt@codex_client")
-            .with_actor_cell_mode(false)
-            .with_class_hierarchy(vec![ancestor]),
+        CodegenOptions::new("bt@codex_client").with_class_hierarchy(vec![ancestor]),
     );
     let code = result.unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
 
     assert!(
-        code.contains("case call 'maps':'find'('proc', State) of"),
+        code.contains(&format!("case call 'maps':'find'('proc', {CELL}) of")),
         "a `late` field inherited from a cross-file ancestor must still be guarded in the subclass. Got:\n{code}"
     );
 }
 
-/// ADR 0124 §4b: a `late` field read inside a hybrid `whileTrue:` loop body
-/// must NOT be pre-extracted before the loop (`pre_extract_hybrid_fields`,
-/// `while_loops.rs`) — that would turn "raises when the body actually reads
-/// it" into "raises even if the loop condition is false on the very first
-/// check and the body never runs at all". The read stays a guarded
-/// `maps:find` inside the loop body instead.
-///
-/// Hybrid mode only activates when the body has at least one field
-/// *mutation* (`select_hybrid_params`, `plan.rs`) — a pure read-only loop
-/// body takes the ordinary `StateAcc`-threaded path, which was never
-/// pre-extracted and so was never at risk. Mutating an eager sibling field
-/// (`n`) alongside the `late` read is what actually exercises the
-/// hybrid pre-extraction path this test targets.
-///
-/// The `late` read is bound to a local (`p := self.proc`) rather than left
-/// as a bare discarded mid-body statement: a bare discarded field-read
-/// statement in the middle of a hybrid loop body fails to compile even for
-/// an ordinary eager field (a separate, pre-existing hybrid-loop
-/// statement-sequencing gap, unrelated to `late` — confirmed via a probe
-/// test below and tracked as a follow-up, not part of ADR 0124 B3).
+/// ADR 0124 §4b: a `late` field read inside a `whileTrue:` loop body must
+/// stay a guarded `maps:find` inside the loop body — never be hoisted ahead
+/// of the loop, which would turn "raises when the body actually reads it"
+/// into "raises even if the loop condition is false on the very first check
+/// and the body never runs at all". In cell mode (ADR 0156) every read is an
+/// inline cell read at the point of use, so nothing is hoisted.
 #[test]
-fn late_field_read_inside_hybrid_while_loop_is_not_pre_extracted_and_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // BT-4121: neither the condition (`=:=` is a structural BIF; an ordering
-    // comparison on the local `i` would be guarded, ADR 0116 § Addendum)
-    // nor the body (`self.n + 1` is bare on the `:: Integer` field) holds a
-    // guarded operator; one would route the loop to `StateAcc` (a hybrid
-    // loop cannot bracket its slow path).
+fn late_field_read_inside_while_loop_is_not_hoisted_and_compiles() {
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: proc :: Subprocess\n",
@@ -185,21 +165,14 @@ fn late_field_read_inside_hybrid_while_loop_is_not_pre_extracted_and_compiles() 
     );
     let code = codegen_named(src, "codex_client");
 
-    // The hybrid pre-extraction preamble must mutate-extract 'n' (eager)
-    // but never pre-extract 'proc' via a bare maps:get.
+    // The `late` field is never read with a bare maps:get, ahead of the loop or in it.
     assert!(
-        code.contains("call 'maps':'get'('n', "),
-        "the eager mutated field 'n' should still be pre-extracted by hybrid mode. Got:\n{code}"
+        !code.contains("call 'maps':'get'('proc'"),
+        "a `late` field must never be read with a bare maps:get. Got:\n{code}"
     );
+    // The guarded read stays in the method, against the cell.
     assert!(
-        !code.contains("call 'maps':'get'('proc', "),
-        "a `late` field must never be pre-extracted with a bare maps:get ahead of the loop. Got:\n{code}"
-    );
-    // The guarded read must still appear (inside the loop body), reading
-    // against the hybrid loop's closed-over State (its live-map naming
-    // under `in_hybrid_loop`, per `current_state_var`), not a pre-extracted var.
-    assert!(
-        code.contains("case call 'maps':'find'('proc', State) of"),
+        code.contains(&format!("case call 'maps':'find'('proc', {CELL}) of")),
         "the `late` field read inside the loop body must still be the guarded maps:find form. Got:\n{code}"
     );
 

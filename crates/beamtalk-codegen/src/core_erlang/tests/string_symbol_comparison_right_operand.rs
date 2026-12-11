@@ -105,30 +105,6 @@ fn self_in_string_is_a_proven_string_operand() {
 }
 
 #[test]
-fn a_tested_string_comparison_in_an_actor_needs_no_bracket() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // The wrong-kind arm raises and runs no user code, so the comparison
-    // between two field writes is not bracketed (no store before it), unlike
-    // a number receiver's hook (`a_proven_receiver_with_a_tested_right_operand_is_bracketed`).
-    let code = codegen(
-        "Actor subclass: A\n\
-         \x20 state: n :: Integer = 0\n\
-         \x20 bump: x =>\n\
-         \x20   self.n := self.n + 1\n\
-         \x20   r := \"m\" < x\n\
-         \x20   self.n := self.n + 10\n\
-         \x20   r\n",
-    );
-    assert!(code.contains(STRING_TEST), "{code}");
-    assert!(code.contains(RAISE), "{code}");
-    assert!(
-        !code.contains("'beamtalk_actor_state':'store'"),
-        "no user code runs, so no bracket:\n{code}"
-    );
-    assert_compiles_through_erlc("test", &code);
-}
-
-#[test]
 fn symbol_and_unknown_receivers_still_dispatch() {
     // A Symbol literal is not a proven comparison kind: it dispatches to
     // `Symbol>><`, whose primitive body tests the argument.

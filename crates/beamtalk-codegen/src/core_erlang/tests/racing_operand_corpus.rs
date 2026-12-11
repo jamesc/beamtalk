@@ -55,7 +55,6 @@ fn a_cell_super_send_with_a_state_argument_compiles_clean() {
 
 #[test]
 fn skipping_super_argument_presequencing_reaches_the_opaque_escapes_report() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let report = verifier_report(CELL_SUPER, Some(Fault::SuperArgsNotPresequenced))
         .expect("the escaping state bind must be reported");
     assert!(report.contains("StateEffectEscapesExpression"), "{report}");

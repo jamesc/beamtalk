@@ -157,7 +157,6 @@ fn match_scrutinee_frame_corpus_compiles() {
 #[cfg(debug_assertions)]
 #[test]
 fn match_scrutinee_frame_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut missed = Vec::new();
     let mut checked = 0;
     for (name, body) in rows().into_iter().filter(|(name, _)| {
@@ -349,7 +348,6 @@ fn match_arm_nested_return_corpus_compiles() {
 #[cfg(debug_assertions)]
 #[test]
 fn match_arm_nested_return_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut missed = Vec::new();
     let mut checked = 0;
     // The rows of the method root, whose statement classifier is the probe,

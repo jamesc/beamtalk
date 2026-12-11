@@ -58,7 +58,6 @@ fn reported_in_place(report: &str) -> bool {
 
 #[test]
 fn the_repro_unpacks_the_fold_carrier_before_the_map_literal() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen(repro());
     let method = clause(&code, "inBranchMapLiteral");
     // The fold is a producer of the arm frame: its carrier is bound, the
@@ -82,7 +81,6 @@ fn the_unbroken_repro_passes_the_verifier() {
 
 #[test]
 fn withholding_the_arm_producer_sites_is_construct_carrier_in_place() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let report = verifier_report(repro(), Some(Fault::PlainArmOpaqueProducers))
         .expect("the in-place lowering is a verifier finding");
     assert!(
@@ -199,7 +197,6 @@ fn outcome(src: &str, fault: Option<Fault>) -> Outcome {
 /// bound and unpacked, never embedded in the operand).
 #[test]
 fn every_corpus_program_compiles_clean_and_unpacks_its_carrier() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut failures = Vec::new();
     for host in [Host::Actor, Host::Class, Host::Value] {
         let mut clean = 0;
@@ -239,7 +236,6 @@ fn every_corpus_program_compiles_clean_and_unpacks_its_carrier() {
 /// `ConstructCarrierInPlace` and nothing else.
 #[test]
 fn the_fault_is_reported_over_the_generated_corpus() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported = 0;
     let mut missed = Vec::new();
     for src in programs(Host::Actor) {
@@ -615,7 +611,6 @@ fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier
 /// `ConstructCarrierInPlace`, and no cell reports anything else.
 #[test]
 fn withholding_the_fold_body_family_only_sites_is_reported_over_the_corpus() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut reported = 0;
     let mut missed = Vec::new();
     for cell in fold_body_cells() {
@@ -989,37 +984,31 @@ fn check_unsequenced_partition(part: usize) -> usize {
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_0() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(0) >= 400);
 }
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_1() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(1) >= 400);
 }
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_2() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(2) >= 400);
 }
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_3() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(3) >= 400);
 }
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_4() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(4) >= 400);
 }
 
 #[test]
 fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_5() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert!(check_unsequenced_partition(5) >= 400);
 }
 
@@ -1059,7 +1048,6 @@ fn check_withholding_unsequenced_sites(parts: &[usize]) -> usize {
 
 #[test]
 fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_a() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let reported = check_withholding_unsequenced_sites(&[0, 1, 2]);
     assert!(
         reported >= 1500,
@@ -1069,7 +1057,6 @@ fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_a(
 
 #[test]
 fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_b() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let reported = check_withholding_unsequenced_sites(&[3, 4, 5]);
     assert!(
         reported >= 1500,
@@ -1082,7 +1069,6 @@ fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_b(
 /// producer now, and `ConstructCarrierInPlace` with the BT-4310 sites withheld.
 #[test]
 fn the_bt4310_repros_are_producers_and_withholding_their_sites_is_reported() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let fold = "(self.items inject: 0 into: [:b :y | b + self bump])";
     let header = "Actor subclass: P\n  state: n = 0\n  state: items = #(1, 2)\n  \
                   bump =>\n    self.n := self.n + 1\n    self.n\n  \

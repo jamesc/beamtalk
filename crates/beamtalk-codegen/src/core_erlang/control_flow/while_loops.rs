@@ -1813,27 +1813,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_while_true_with_field_mutation_threads_actor_state() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // whileTrue: with field mutation uses actor state threading (not simple letrec)
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    [self.n < 10] whileTrue: [self.n := self.n + 1]\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "whileTrue: with mutation should generate a letrec. Got:\n{code}"
-        );
-        // State-threading variant uses 'while'/1 with StateAcc parameter
-        assert!(
-            code.contains("'while'/1"),
-            "Mutating whileTrue: should use 'while'/1 with state parameter. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "whileTrue: body should update 'n' via maps:put. Got:\n{code}"
-        );
-    }
-
     // ── direct-params optimisation ──────────────────────────────────
 
     #[test]
@@ -1886,85 +1865,6 @@ mod tests {
 
     // ── full-extract direct-params + field extraction ───────
 
-    #[test]
-    fn test_while_true_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // whileTrue: with BOTH local var mutation AND field mutation uses
-        // full-extract mode — mutated field 'n' is a direct param, no State param.
-        // BT-4121: neither the condition nor the body holds a guarded
-        // operator; one would route the loop to `StateAcc` (a hybrid loop
-        // cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n  state: go = true\n\n  run =>\n    sum := 0\n    [self.go] whileTrue: [sum := 1. self.n := sum]\n    sum\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "full-extract: whileTrue: should generate a letrec. Got:\n{code}"
-        );
-        // No State in fun signature — mutated field 'n' is a direct param.
-        assert!(
-            !code.contains("fun (Sum@, State)"),
-            "full-extract: whileTrue: fun must not have State param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains("fun (StateAcc)"),
-            "full-extract: whileTrue: fun must not use StateAcc signature. Got:\n{code}"
-        );
-        // Mutated field 'n' pre-extracted as NField param.
-        assert!(
-            code.contains("NField"),
-            "full-extract: whileTrue: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Exit rebuilds StateAcc with repacked field + locals.
-        assert!(
-            code.contains("ExitSA"),
-            "full-extract: whileTrue: exit StateAcc rebuild expected. Got:\n{code}"
-        );
-        // Exit packs mutated field + local into ExitSA.
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "full-extract: whileTrue: exit arm must repack 'n'. Got:\n{code}"
-        );
-        assert!(
-            code.match_indices("maps':'put'('__local__sum'").count() <= 1,
-            "full-extract: whileTrue: at most one maps:put for local (exit rebuild). Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_while_true_readonly_field_pre_extracted_as_direct_param() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // whileTrue: body reads self.step (never written) and writes self.n:
-        // self.step is pre-extracted as read-only param, self.n is pre-extracted as mutated param.
-        // BT-4121: neither the condition nor the body holds a guarded
-        // operator; one would route the loop to `StateAcc` (a hybrid loop
-        // cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n  state: step = 1\n  state: go = true\n\n  run =>\n    sum := 0\n    [self.go] whileTrue: [sum := self.step. self.n := sum]\n    sum\n";
-        let code = codegen(src);
-        assert!(
-            !code.contains("fun (StateAcc)"),
-            "readonly field: whileTrue: must not use StateAcc signature. Got:\n{code}"
-        );
-        // 'step' is read-only — pre-extracted before letrec.
-        assert!(
-            code.contains("StepField"),
-            "readonly field: whileTrue: fun should have a StepField param. Got:\n{code}"
-        );
-        // Only one maps:get for 'step' (the pre-extraction).
-        assert!(
-            code.match_indices("maps':'get'('step'").count() == 1,
-            "readonly field: whileTrue: exactly one maps:get for 'step'. Got:\n{code}"
-        );
-        // Mutable field 'n' is also pre-extracted and repacked at exit.
-        assert!(
-            code.contains("NField"),
-            "readonly field: whileTrue: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "readonly field: whileTrue: exit arm must repack 'n'. Got:\n{code}"
-        );
-    }
-
     // ── codegen diagnostics ─────────────────────────────────────────
 
     fn codegen_with_diagnostics(
@@ -2010,20 +1910,6 @@ mod tests {
         assert!(
             diag_msgs.iter().any(|m| m.contains("direct-params")),
             "Expected direct-params diagnostic. Got: {diag_msgs:?}"
-        );
-    }
-
-    #[test]
-    fn test_bt1343_stateacc_fallback_diagnostic() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    [self.n < 10] whileTrue: [self.n := self.n + 1]\n";
-        let (_, warnings) = codegen_with_diagnostics(src, true);
-        let diag_msgs: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
-        assert!(
-            diag_msgs
-                .iter()
-                .any(|m| m.contains("StateAcc fallback") || m.contains("hybrid")),
-            "Expected StateAcc or hybrid diagnostic for field-only mutations. Got: {diag_msgs:?}"
         );
     }
 

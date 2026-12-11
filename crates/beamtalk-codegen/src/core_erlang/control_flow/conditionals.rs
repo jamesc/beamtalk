@@ -1259,34 +1259,6 @@ mod tests {
     }
 
     #[test]
-    fn test_if_true_mutation_bypasses_runtime_dispatch() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Actor ifTrue: with field mutation compiles to inline case (not runtime dispatch).
-        // Also verifies the non-taken (false) branch answers the receiver,
-        // `{_CondN, State}` (BT-4189: `False>>ifTrue: => self`, not `nil`).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  inc: flag =>\n    flag ifTrue: [self.n := self.n + 1].\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "ifTrue: with field mutation should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "True branch should update 'n' via maps:put. Got:\n{code}"
-        );
-        // The untyped `self.n + 1` keeps its operator guard (whose fallback
-        // sends `+`, BT-3925); the conditional itself is sent only for a
-        // non-Boolean receiver (BT-4244).
-        crate::core_erlang::tests::assert_selector_sent_only_by_fallback(&code, "ifTrue:");
-        // Non-taken branch answers the receiver with unchanged state.
-        assert_non_taken_answers_receiver(&code, "false");
-        assert!(
-            code.contains("StateAcc"),
-            "Branch bodies should use StateAcc naming. Got:\n{code}"
-        );
-    }
-
-    #[test]
     fn test_nested_list_op_in_branch_threads_outer_local() {
         // Case (B): a nested list op (`do:`) inside an `ifTrue:` branch
         // mutates an outer local. The conditional must be recognised as
@@ -1316,49 +1288,6 @@ mod tests {
         assert!(
             code.contains("maps':'get'('__local__sum'"),
             "nested-op-in-branch should extract 'sum' via maps:get after the conditional. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_if_false_mutation_threads_state_in_false_arm() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Actor ifFalse: with field mutation compiles to inline case with false branch mutating
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  dec: flag =>\n    flag ifFalse: [self.n := self.n - 1].\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "ifFalse: with field mutation should generate inline case. Got:\n{code}"
-        );
-        // False branch maps:put happens in the '<false>' arm
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "False branch should update 'n' via maps:put. Got:\n{code}"
-        );
-        // True arm answers the receiver with unchanged state (BT-4189:
-        // `True>>ifFalse: => self`, not `nil`).
-        assert_non_taken_answers_receiver(&code, "true");
-    }
-
-    /// BT-4189: the `<'arm'>` clause of a single-block conditional answers
-    /// `{_CondN, State}` — the receiver the `case` scrutinises — and no
-    /// non-taken arm answers `nil`.
-    fn assert_non_taken_answers_receiver(code: &str, arm: &str) {
-        let head = format!("<'{arm}'> when 'true' -> {{");
-        let at = code
-            .find(&head)
-            .unwrap_or_else(|| panic!("no `{head}` non-taken arm. Got:\n{code}"));
-        let answer = code[at + head.len()..]
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim();
-        assert!(
-            answer.starts_with("_Cond") && code.contains(&format!("case {answer} of")),
-            "non-taken `{arm}` arm should answer the receiver `case` var, got `{answer}`. Got:\n{code}"
-        );
-        assert!(
-            !code.contains("{'nil',"),
-            "no non-taken arm should answer nil. Got:\n{code}"
         );
     }
 
@@ -1493,29 +1422,6 @@ mod tests {
             );
             crate::core_erlang::tests::assert_selector_sent_only_by_fallback(&code, selector);
         }
-    }
-
-    /// BT-4244: an actor field-writing arm reaches the non-Boolean receiver's
-    /// method as a cell closure, and the send is bracketed: store the
-    /// scratch map, send, answer the reloaded cell as the arm's state.
-    #[test]
-    fn actor_field_fallback_brackets_the_send() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        let code = codegen(
-            "Actor subclass: C\n  state: n = 0\n\n  run: x =>\n    x ifTrue: [self.n := 1]\n    self.n\n",
-        );
-        let clause = fallback_clause(&code);
-        let store = clause.find("'beamtalk_actor_state':'store'(");
-        let send = clause.find("'beamtalk_message_dispatch':'send'(");
-        let take = clause.find("'beamtalk_actor_state':'take'()");
-        assert!(
-            store < send && send < take && store.is_some(),
-            "store, send, take in order:\n{clause}"
-        );
-        assert!(
-            clause.contains("'beamtalk_actor_state':'put'(Self, 'n'"),
-            "the closure writes the field through the cell:\n{clause}"
-        );
     }
 
     /// BT-4244: an arm that writes a captured local or a value-type field
@@ -1709,65 +1615,6 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_wrapping_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // collect: block containing ifTrue: with self.field := mutation.
-        // The field mutation inside the conditional must be threaded through the
-        // collect: loop accumulator, not silently lost.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: list =>\n    list collect: [:each | each > 0 ifTrue: [self.n := self.n + 1]. each * 2]\n    self.n\n";
-        let code = codegen(src);
-        // The collect: should use a stateful accumulator (maps:put for field 'n')
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: collect: wrapping ifTrue: with field mutation should thread state. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_if_true_wrapping_do_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // ifTrue: wrapping do: block with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | self.n := self.n + each]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "BT-1477: ifTrue: wrapping do: should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: do: inside ifTrue: should thread field mutations. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_do_wrapping_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // do: block containing ifTrue: with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: list =>\n    list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: do: wrapping ifTrue: with field mutation should thread state. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_triple_nested_if_true_do_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // ifTrue: wrapping do: wrapping ifTrue: with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "BT-1477: triple-nested should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: triple-nested should thread field mutations. Got:\n{code}"
-        );
-    }
-
-    #[test]
     fn test_field_assignment_control_flow_rhs_unpacks_tuple() {
         // self.field := <control-flow-with-mutations> must unpack {Value, State}
         let src = "Actor subclass: A\n  state: x = 0\n  state: y = 0\n\n  m: flag =>\n    self.x := flag ifTrue: [self.y := 1. 42] ifFalse: [0]\n    self.x\n";
@@ -1783,30 +1630,6 @@ mod tests {
         assert!(
             code.contains("maps':'put'('x'"),
             "Should update field 'x' via maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_self_field_at_put_in_conditional_branch() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // SelfFieldAtPut inside conditional branch must not fall through to wildcard
-        let src = "Actor subclass: A\n  state: x = 0\n\n  m: flag =>\n    flag ifTrue: [self fieldAt: #x put: 42]\n    self.x\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'("),
-            "SelfFieldAtPut in conditional branch should generate maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_self_field_at_put_in_method_body() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // self fieldAt: name put: value in method body (non-conditional context)
-        let src = "Actor subclass: A\n  state: x = 0\n\n  m =>\n    self fieldAt: #x put: 42\n    self.x\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'("),
-            "SelfFieldAtPut should generate maps:put. Got:\n{code}"
         );
     }
 }

@@ -208,7 +208,6 @@ fn every_evaluated_block_grid_corpus_pin_names_a_cell() {
 /// threads the writes, and its absence is reported, not papered over.
 #[test]
 fn the_evaluated_block_grid_corpus_fails_without_the_bt3982_producer() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for host in ["method", "arm", "collect", "protected"] {
         let cells = grid::cells_of(&[host]);
         for &context in CONTEXTS {

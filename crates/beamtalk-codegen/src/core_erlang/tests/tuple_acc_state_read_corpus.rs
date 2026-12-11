@@ -131,7 +131,6 @@ fn tuple_acc_fold_bodies_never_read_their_accumulator() {
 
 #[test]
 fn skipping_the_entry_capture_is_reported() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut missed = Vec::new();
     let mut fired_contexts = [false; CONTEXTS.len()];
     let mut fired_folds = [false; FOLDS.len()];

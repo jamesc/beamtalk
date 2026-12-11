@@ -802,46 +802,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_times_repeat_with_field_mutation_threads_actor_state() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // timesRepeat: with field mutation generates state-threading loop with StateAcc
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    3 timesRepeat: [self.n := self.n + 1]\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "timesRepeat: with mutation should generate a letrec. Got:\n{code}"
-        );
-        assert!(
-            code.contains("StateAcc"),
-            "timesRepeat: with mutation should thread state via StateAcc. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "timesRepeat: body should update 'n' via maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_do_with_field_mutation_generates_counted_loop_with_state() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // to:do: with field mutation generates a counted loop with state threading
-        let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run =>\n    1 to: 5 do: [:i | self.sum := self.sum + i]\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "to:do: with mutation should generate a letrec. Got:\n{code}"
-        );
-        assert!(
-            code.contains("StateAcc"),
-            "to:do: with mutation should thread state via StateAcc. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('sum'"),
-            "to:do: body should update 'sum' via maps:put. Got:\n{code}"
-        );
-    }
-
     // ── direct-params optimisation ──────────────────────────────────
 
     #[test]
@@ -1006,114 +966,6 @@ mod tests {
 
     // ── full-extract direct-params + field extraction ───────
 
-    #[test]
-    fn test_to_do_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // When both field AND local vars are mutated, full-extract mode
-        // extracts mutated fields to direct params (no State param in loop).
-        // BT-4121: the body holds no guarded operator; one would route the
-        // loop to `StateAcc` (a hybrid loop cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    1 to: 5 do: [:i | sum := i. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "full-extract: should generate a letrec. Got:\n{code}"
-        );
-        // Fun signature must NOT have State — mutated field 'n' is a direct param.
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "full-extract: letrec fun must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "full-extract: letrec fun must not use StateAcc signature. Got:\n{code}"
-        );
-        // Mutated field 'n' is pre-extracted before the letrec.
-        assert!(
-            code.contains("NField"),
-            "full-extract: mutated field 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Field 'n' is pre-extracted with maps:get('n') and repacked at exit.
-        assert!(
-            code.contains("maps':'get'('n'"),
-            "full-extract: field 'n' should be pre-extracted via maps:get. Got:\n{code}"
-        );
-        // Exit arm packs mutated field AND locals back.
-        // Verify the repack is inside the exit arm (near ExitSA), not just from
-        // the trailing `self.n := sum` outside the loop.
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "full-extract: exit arm must repack 'n' (separate from post-loop assignment). Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_times_repeat_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
-        // timesRepeat: with both field + local mutations uses full-extract mode.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    3 timesRepeat: [sum := 1. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        // No State in fun signature.
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "timesRepeat: full-extract: must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "timesRepeat: full-extract: must not use StateAcc signature. Got:\n{code}"
-        );
-        // Mutated field 'n' is a direct param.
-        assert!(
-            code.contains("NField"),
-            "timesRepeat: full-extract: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Exit arm repacks 'n' (separate from post-loop `self.n := sum`).
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "timesRepeat: full-extract: exit arm must repack 'n'. Got:\n{code}"
-        );
-        // Exit arm packs locals back.
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "timesRepeat: full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_by_do_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // to:by:do: with both field + local mutations uses full-extract mode.
-        // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    1 to: 10 by: 2 do: [:i | sum := i. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "to:by:do: full-extract: must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "to:by:do: full-extract: must not use StateAcc signature. Got:\n{code}"
-        );
-        assert!(
-            code.contains("NField"),
-            "to:by:do: full-extract: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Exit arm repacks 'n' (separate from post-loop `self.n := sum`).
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "to:by:do: full-extract: exit arm must repack 'n'. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "to:by:do: full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
     // ── value-type local threading for counted loops ────────────────
 
     #[test]
@@ -1179,44 +1031,6 @@ mod tests {
         assert!(
             code.contains("element'(1,"),
             "last-expr counted loop should unwrap element 1 (nil). Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_do_readonly_field_pre_extracted_as_direct_param() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // When the loop body reads a field that it never writes, that field is
-        // pre-extracted before the letrec and passed as a direct fun parameter.
-        // Body reads self.step (readonly) and writes self.n + local sum (hybrid mode).
-        // BT-4121: the body holds no guarded operator; one would route the
-        // loop to `StateAcc` (a hybrid loop cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n  state: step = 1\n\n  run =>\n    sum := 0\n    1 to: 5 do: [:i | sum := self.step. self.n := i]\n    sum\n";
-        let code = codegen(src);
-        // Hybrid mode triggered (field write for n, local sum).
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "readonly field: must not use StateAcc signature. Got:\n{code}"
-        );
-        // Readonly field pre-extracted before the letrec with maps:get.
-        assert!(
-            code.contains("maps':'get'('step'"),
-            "readonly field: 'step' should be pre-extracted via maps:get. Got:\n{code}"
-        );
-        // The pre-extracted value used as a fun parameter (StepField1 or similar).
-        assert!(
-            code.contains("StepField"),
-            "readonly field: fun should have a StepField param. Got:\n{code}"
-        );
-        // Inside the loop, self.step should NOT generate additional maps:get for 'step'.
-        // The single maps:get is the pre-extraction; body uses the param directly.
-        assert!(
-            code.match_indices("maps':'get'('step'").count() == 1,
-            "readonly field: exactly one maps:get for 'step' (pre-extraction only). Got:\n{code}"
-        );
-        // Mutable field 'n' still uses maps:put for writes.
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "readonly field: 'n' writes should still use maps:put. Got:\n{code}"
         );
     }
 }

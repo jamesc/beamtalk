@@ -56,40 +56,6 @@ fn sort_comparator_with_nested_loop_after_field_write() {
     );
 }
 
-/// BT-3771: the same inherited version made a comparator's field write read the
-/// enclosing method's `State` (captured when the fun was built) instead of the `StateAcc`
-/// it reads from the process dictionary, so every comparison started from the pre-sort
-/// state and all but the last comparison's writes were lost.
-#[test]
-fn sort_comparator_field_write_reads_its_own_stateacc() {
-    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
-    // list-op block is in place in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let code = codegen(
-        "Actor subclass: SortCountProbe
-  state: n = 0
-
-  probe -> Integer =>
-    #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. e < f].
-    self.n
-",
-    );
-    let comparator = code
-        .split("fun (E@, F@) -> ")
-        .nth(1)
-        .and_then(|rest| rest.split("'lists':'sort'").next())
-        .expect("the comparator fun");
-    assert!(
-        comparator.contains("call 'maps':'get'('n', StateAcc)"),
-        "the comparator must read the state it got from the process dictionary:\n{comparator}"
-    );
-    assert!(
-        !comparator.contains("'n', State)"),
-        "the comparator must not read the enclosing method's State:\n{comparator}"
-    );
-    assert_compiles_through_erlc("test", &code);
-}
-
 /// BT-3771: the comparator's statement shapes, now lowered by the shared fold-body
 /// dispatch, in every context that reaches the mutating `sort:` path.
 #[test]

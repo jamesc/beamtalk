@@ -270,7 +270,6 @@ fn loop_body_conditional_receiver_value_positions_compile() {
 #[cfg(debug_assertions)]
 #[test]
 fn loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut missed = Vec::new();
     for (name, body) in rows()
         .into_iter()
@@ -389,7 +388,6 @@ fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
 fn loop_body_conditional_receiver_nested_return_reports_the_pre_fix_lowering() {
     // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
     // `^` in a loop body now lowers in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for body in [
         "1 to: 5 do: [:i | (self done) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
         "1 to: 5 do: [:i | (self isAlive: n) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
@@ -606,7 +604,6 @@ fn fold_body_block_arg_corpus_reports_the_pre_fix_routing() {
     use crate::core_erlang::fault;
     // BT-5980: the fault injects the threaded fold's routing, so the rows are
     // lowered threaded; a nil arm that assigns a local is cell mode now.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut verifier_saw = Vec::new();
     let mut detected = 0usize;
     let rows: Vec<_> = block_arg_sources("")

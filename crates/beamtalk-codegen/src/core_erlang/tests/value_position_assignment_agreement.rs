@@ -111,7 +111,6 @@ const CONTEXT_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4];
 /// The whole corpus in the method contexts named: the whole proof is the
 /// per-context tests below.
 fn no_value_position_local_assignment_is_dropped(contexts: &[&str]) {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     assert_eq!(sources("").len(), CONTEXTS.len(), "one source per context");
     let mut compiled = 0;
     let mut failures = Vec::new();

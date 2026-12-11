@@ -8,38 +8,6 @@
 use super::*;
 
 #[test]
-fn test_immediately_invoked_literal_block_with_field_mutation_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // `[self.total := self.total + n] value` — a literal block that is
-    // immediately invoked (the block is the *receiver* of `value`, not stored or
-    // passed) — must NOT hit the FieldAssignmentInUnsupportedBlock rejection. The
-    // compiler inlines this case correctly (state threads through StateAcc, same
-    // as ifTrue:/do:), unlike a block bound to a variable and invoked later.
-    let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: n =>\n    [self.total := self.total + n] value\n";
-    let code = codegen(src);
-    assert!(
-        code.contains("'maps':'put'('total'"),
-        "Immediately-invoked block with a field mutation must thread state via maps:put. Got:\n{code}"
-    );
-}
-
-#[test]
-fn test_immediately_invoked_literal_block_value_keyword_with_field_mutation_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // PR review follow-up: same as the unary `value` case above, but
-    // for the keyword form `[...] value: arg`. This goes through a separate
-    // code path (`try_generate_block_value_keyword`'s check in
-    // intrinsics.rs) that must also inline field mutations rather than falling
-    // through to generate_block's rejection.
-    let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: n =>\n    [:x | self.total := self.total + x] value: n\n";
-    let code = codegen(src);
-    assert!(
-        code.contains("'maps':'put'('total'"),
-        "Immediately-invoked block (value: form) with a field mutation must thread state via maps:put. Got:\n{code}"
-    );
-}
-
-#[test]
 fn test_block_returned_from_method_with_field_mutation_compiles_against_the_cell() {
     // `^[self.total := self.total + 1]` — a block *returned as a value*
     // (never invoked in this method) is not caught by any of the semantic-analysis

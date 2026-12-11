@@ -31,41 +31,12 @@ fn count(haystack: &str, needle: &str) -> usize {
 }
 
 #[test]
-fn a_send_to_another_object_is_stored_called_and_reloaded() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let src = "Actor subclass: Probe\n  state: n = 0\n\n  poke: other =>\n    other process.\n    self.n := self.n\n";
-    let on = codegen(src);
-    assert_eq!(brackets(&on), 1, "{on}");
-    // The reload is the next `State` version, bound right after the call.
-    assert!(
-        on.contains("call 'beamtalk_actor_state':'store'(State) in let _Synced")
-            && on.contains("let State1 = call 'beamtalk_actor_state':'take'() in"),
-        "{on}"
-    );
-}
-
-#[test]
 fn a_compiled_self_send_keeps_explicit_threading_and_no_bracket() {
     // The callee is a compiled method of this actor, so it brackets whatever it
     // runs itself (amended ADR 0137 §1): the caller's output is unchanged.
     let src = "Actor subclass: Probe\n  state: n = 0\n\n  a => self b\n\n  b => self.n := 1\n";
     let out = codegen(src);
     assert_eq!(brackets(&out), 0, "{out}");
-}
-
-#[test]
-fn a_self_send_that_may_reach_the_default_arm_stores_before_the_dispatch() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // `printString` is an inherited `Object` method: compiled without actor
-    // `State`, reached through `dispatch/4`'s default arm, so it is bracketed
-    // (store-only: the explicit `{reply, R, State}` still brings `State` back).
-    let src =
-        "Actor subclass: Probe\n  state: n = 0\n\n  a =>\n    self printString.\n    self.n\n";
-    let on = codegen(src);
-    let control = codegen("Actor subclass: Probe\n  state: n = 0\n\n  a =>\n    self.n\n");
-    let store = "let _ = call 'beamtalk_actor_state':'store'(State) in";
-    assert_eq!(count(&on, store), count(&control, store) + 1, "{on}");
-    assert!(!on.contains("call 'beamtalk_actor_state':'take'()"), "{on}");
 }
 
 #[test]
@@ -92,15 +63,6 @@ fn arithmetic_on_a_declared_integer_field_stays_a_bare_bif() {
 }
 
 #[test]
-fn arithmetic_on_an_untyped_field_is_bracketed_where_it_can_dispatch() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // The operator guard's dispatching branch can reach a user `+`.
-    let src = "Actor subclass: Probe\n  state: n = 0\n\n  bump => self.n := self.n + 1\n";
-    let on = codegen(src);
-    assert_eq!(brackets(&on), 1, "{on}");
-}
-
-#[test]
 fn a_class_method_and_a_value_type_are_never_bracketed() {
     let value = "Value subclass: Pt\n  field: x = 0\n\n  plus: other => self.x + other\n";
     assert_eq!(brackets(&codegen(value)), 0);
@@ -110,46 +72,9 @@ fn a_class_method_and_a_value_type_are_never_bracketed() {
 }
 
 #[test]
-fn a_block_body_called_through_a_loop_is_one_bracketed_call() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // A call in a loop body is no state effect of the loop (ADR 0137 §3): the
-    // body is a closure that runs against the cell, and the call that hands it
-    // to the runtime is the bracket. The fold keeps its plain shape.
-    let src = "Actor subclass: Probe\n  state: n = 0\n\n  each: items with: other =>\n    items do: [:x | other process: x].\n    self.n\n";
-    let on = codegen(src);
-    assert!(!on.contains("StateAcc"), "{on}");
-    assert_eq!(brackets(&on), 1, "{on}");
-    assert_eq!(enforce_report(src), None);
-}
-
-#[test]
-fn a_call_in_an_inlined_block_values_argument_is_bracketed() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // The argument of a `value:` sent to a literal block that writes a captured
-    // local is compiled in the construct's own statement sequence (BT-4020).
-    let src = "Actor subclass: Probe\n  state: n = 0\n\n  run: a =>\n    loc := 0.\n    [:p | loc := p] value: a < a.\n    loc\n";
-    assert_eq!(enforce_report(src), None);
-    let on = codegen(src);
-    assert!(on.contains("let _Synced"), "{on}");
-}
-
-#[test]
 fn a_loop_with_a_non_literal_body_is_a_call_not_a_construct_tuple() {
     let src = "Actor subclass: Probe\n  state: n = 0\n\n  run: a with: body =>\n    [a] whileTrue: body printString.\n    self.n\n";
     assert_eq!(enforce_report(src), None);
-}
-
-#[test]
-fn a_cast_in_a_fold_body_does_not_make_the_fold_threaded() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // A cast posts to a mailbox: it is no call into user code, so the fold
-    // keeps its plain closure (and a `Set` receiver keeps working). Handing a
-    // closure to the runtime fold is itself a call, bracketed as one.
-    let src = "Actor subclass: Room\n  state: members = Set new\n\n  say: text =>\n    self.members do: [:m | m receiveMessage: text!]\n";
-    let on = codegen(src);
-    assert!(!on.contains("StateAcc"), "{on}");
-    assert!(on.contains("let _Synced"), "{on}");
-    super::assert_compiles_through_erlc("test", &on);
 }
 
 #[test]
@@ -245,20 +170,6 @@ fn an_early_return_out_of_a_direct_params_loop_compiles_through_erlc() {
     assert_eq!(enforce_report(src), None);
 }
 
-/// A method that built a bracket leaves the cell at the last stored version, so its
-/// reply stores the final `State` back; a method without a bracket does not.
-#[test]
-fn a_bracketed_method_stores_its_final_state_on_exit() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let with = codegen(
-        "Actor subclass: Probe\n  state: n = 0\n\n  poke: other =>\n    other process.\n    self.n := 1\n",
-    );
-    assert!(with.contains("_ExitReply"), "{with}");
-    let without = codegen("Actor subclass: Probe\n  state: n = 0\n\n  bump => self.n := 1\n");
-    assert!(!without.contains("_ExitReply"), "{without}");
-    super::assert_compiles_through_erlc("test", &with);
-}
-
 #[test]
 fn a_send_as_a_match_scrutinee_after_a_field_write_is_bracketed() {
     // BT-4136 (fixed by BT-4018's match `SyncedCall` bracket): catalina's
@@ -302,65 +213,6 @@ fn meta_flags_threads_actor_state_only_for_actor_subclasses() {
 fn fast_path_head(out: &str) -> Option<&str> {
     let start = out.find("let <_Synced")?;
     Some(&out[start..out[start..].find("<_> when 'true' -> let _ = ")? + start])
-}
-
-/// BT-4279: a guarded operator on a number hands the stored `State` through
-/// on its fast arm (no store, no reload); only the dispatching arm brackets.
-#[test]
-fn a_guarded_operator_brackets_only_its_dispatching_arm() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let out = codegen("Actor subclass: Probe\n  state: n = 0\n\n  bump: v => self.n := v + 1\n");
-    let head = fast_path_head(&out).expect("a fast-path bracket");
-    assert!(head.contains("call 'erlang':'is_number'("), "{head}");
-    assert!(head.contains("<call 'erlang':'+'("), "{head}");
-    assert!(
-        !head.contains("'store'") && !head.contains("'take'"),
-        "{head}"
-    );
-    assert!(out.contains("let _SyncedSlowState"), "{out}");
-    super::assert_compiles_through_erlc("test", &out);
-}
-
-/// BT-4279: an arithmetic operator whose right operand is not statically
-/// numeric reaches the number-on-the-left coercion `try`/`catch` on its true
-/// arm, which can dispatch a reflected selector. Integer `+ - *` never raise,
-/// so they take a fast path under an integer test; `/` (zero divisor) keeps
-/// the whole bracket.
-#[test]
-fn a_coercing_operator_has_a_fast_path_only_for_integer_add_sub_mul() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let add =
-        codegen("Actor subclass: Probe\n  state: n = 0\n\n  add: a to: b => self.n := a + b\n");
-    let head = fast_path_head(&add).expect("a fast-path bracket");
-    assert!(
-        head.contains("call 'erlang':'and'(call 'erlang':'is_integer'("),
-        "{head}"
-    );
-    assert!(!head.contains("try"), "{head}");
-    super::assert_compiles_through_erlc("test", &add);
-    let div =
-        codegen("Actor subclass: Probe\n  state: n = 0\n\n  div: a by: b => self.n := a / b\n");
-    assert!(fast_path_head(&div).is_none(), "{div}");
-}
-
-/// BT-4279: a unary send of a field name to a typed tagged Value reads the
-/// slot with no bracket when the loaded module's `__is_slot/1` says it is
-/// still the auto getter; otherwise the guarded send is bracketed.
-#[test]
-fn a_typed_slot_read_brackets_only_its_slow_arm() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let out = codegen(concat!(
-        "Actor subclass: Probe\n  state: n = 0\n\n  read: p :: Pt => self.n := p x\n\n",
-        "sealed Value subclass: Pt\n  field: x :: Integer = 0\n",
-    ));
-    let head = fast_path_head(&out).expect("a fast-path bracket");
-    assert!(head.contains(":'__is_slot'('x')"), "{head}");
-    assert!(head.contains("<call 'maps':'get'('x', "), "{head}");
-    assert!(
-        !head.contains("'store'") && !head.contains("'take'"),
-        "{head}"
-    );
-    super::assert_compiles_through_erlc("test", &out);
 }
 
 /// BT-4279: a unary send that names no field of the Value class (a
