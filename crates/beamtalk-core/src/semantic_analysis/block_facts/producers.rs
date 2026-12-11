@@ -1037,7 +1037,8 @@ fn arm_statement_lowers(
     crate::ast_walker::walk_expression(stmt, &mut |e| {
         if sites.contains(&e.span())
             && (operand_producer_writes(e, arm_bound).is_some()
-                || conditional_producer_writes(e, arm_bound, kind).is_some()
+                || conditional_producer_writes_with(e, arm_bound, kind, statement_producer)
+                    .is_some()
                 || exception_producer_writes(e, arm_bound, kind).is_some()
                 || match_producer_writes(e, arm_bound, kind).is_some())
         {
@@ -1047,9 +1048,9 @@ fn arm_statement_lowers(
     // BT-6020: the statement the caller lowers as a producer
     // ([`conditional_arms_lower_as_producer_with`]). The statement node itself
     // is not judged (`producer_statement`), and what its block arguments hold is
-    // its own frame's business, as for a loop or fold. Its receiver and other
-    // arguments are still judged by the rules below: they are sequenced ahead
-    // of it, not threaded by it.
+    // its own frame's business, as for a loop or fold. Its receiver is still
+    // judged by the rules below: it is sequenced ahead of the statement, not
+    // threaded by it.
     let top = stmt.unwrap_parens();
     let producer_statement = statement_producer(top).then(|| top.span());
     if producer_statement.is_some()
@@ -1119,8 +1120,23 @@ pub fn conditional_producer_writes(
     bound_outside: &dyn Fn(&str) -> bool,
     kind: RootMethodKind,
 ) -> Option<Vec<OuterLocalWrite>> {
+    conditional_producer_writes_with(expr, bound_outside, kind, &|_| false)
+}
+
+/// BT-6020: [`conditional_producer_writes`] for a caller that lowers some arm
+/// statements as producers itself ([`conditional_arms_lower_as_producer_with`]).
+/// The rule for a conditional nested in an arm, so that a list-op statement two
+/// arms deep is judged as it is one arm deep. The Phase 0 check calls
+/// [`conditional_producer_writes`].
+#[must_use]
+fn conditional_producer_writes_with(
+    expr: &Expression,
+    bound_outside: &dyn Fn(&str) -> bool,
+    kind: RootMethodKind,
+    statement_producer: &dyn Fn(&Expression) -> bool,
+) -> Option<Vec<OuterLocalWrite>> {
     let arms = conditional_arm_blocks(expr)?;
-    if !conditional_arms_lower_as_producer(&arms, kind, bound_outside) {
+    if !conditional_arms_lower_as_producer_with(&arms, kind, bound_outside, statement_producer) {
         return None;
     }
     let construct = local_threading_construct(expr)?;
