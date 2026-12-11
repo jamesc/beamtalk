@@ -1375,11 +1375,24 @@ prune_subscriber(Pid, #state{monitors = Monitors} = State) ->
 -doc """
 Remove one subscription's rows from both the primary table and the by-class
 index. Runs inside the gen_server (serialised write).
+
+The two tables cannot be updated in one atomic step, so the order is the
+invariant for gen_server-serialised removals (unsubscribe, `DOWN` prune): the
+by-class index entry goes first, the primary row last. (`claim_row/1`'s `doOnce`
+consumption deliberately keeps the opposite order: the `ets:take/2` on the
+primary row is the exactly-once arbiter, and deleting the index first would leave
+a live primary row with no index entry if the caller died in between, silently
+losing the subscription.) Concurrent
+readers therefore never see "primary row gone (`is_active/1` false,
+`subscription_count/0` decremented) but index entry still present". The
+opposite transient (index gone, primary row still there) is harmless: delivery
+discovers subscriptions through the index, and `subscribe/4` inserts in the
+mirror order (primary first, index second).
 """.
 -spec remove_subscription(sub_ref(), announcer_ref(), announcement_class()) -> ok.
 remove_subscription(SubRef, AnnouncerRef, AnnouncementClass) ->
-    true = ets:delete(?SUBS_TABLE, SubRef),
     true = ets:delete(?BY_CLASS_TABLE, {AnnouncerRef, AnnouncementClass, SubRef}),
+    true = ets:delete(?SUBS_TABLE, SubRef),
     ok.
 
 %%====================================================================
