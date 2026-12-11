@@ -17,7 +17,9 @@ use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, join, leaf, nest};
-use beamtalk_core::ast::{Block, ClassDefinition, Expression, MethodDefinition};
+use beamtalk_core::ast::{
+    Block, ClassDefinition, Expression, ExpressionStatement, MethodDefinition,
+};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
 
@@ -224,8 +226,18 @@ impl CoreErlangGenerator {
         &mut self,
         method: &MethodDefinition,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
+        self.lower_cell_actor_body(&method.body, method.span)
+    }
+
+    /// The cell-mode actor body for a statement list: a method's body, or the
+    /// body of a legacy top-level `name := [block]` clause (BT-6023), which
+    /// lowers exactly as an instance method does.
+    fn lower_cell_actor_body(
+        &mut self,
+        statements: &[ExpressionStatement],
+        span: Span,
+    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
         use threaded_ir::ThreadedStmt;
-        let span = method.span;
         let mut stmts = vec![ThreadedStmt::Statement(
             form::let_prefix(
                 leaf::var("_EntryStore"),
@@ -236,7 +248,7 @@ impl CoreErlangGenerator {
         // The entry store is the only cell store of the straight-line part and
         // every exit answers the cell.
 
-        let mut body = super::super::util::collect_body_exprs(&method.body);
+        let mut body = super::super::util::collect_body_exprs(statements);
         // A root `^` is the method's last statement, whatever follows it.
         if let Some(at) = body
             .iter()
@@ -419,10 +431,11 @@ impl CoreErlangGenerator {
         &mut self,
         block: &Block,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // Same per-body scoping as `lower_method_definition_body_with_reply`:
-        // legacy clauses lower through here, not through that wrapper.
-        let body = super::super::util::collect_body_exprs(&block.body);
-        self.lower_body_exprs_with_reply(&body, false)
+        // BT-6023: a legacy clause lowers in cell mode like an instance method
+        // (the caller has set the method selector, so
+        // `actor_cell_mode_applies` holds).
+        let span = block.span;
+        self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 
     // ── Unified method body state-threading ──────────────────
