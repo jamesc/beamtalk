@@ -1591,3 +1591,190 @@ TestCase subclass: MutationMatrixTest
         flag: false
         inner: true)
       equals: 0
+
+  testClassTakeWhileResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    self
+      assert: (MutationMatrixClass
+        takeWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: true
+        tally: tally)
+      equals: #(1, 2)
+    self
+      assert: (MutationMatrixClass
+        takeWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testClassDropWhileResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    self
+      assert: (MutationMatrixClass
+        dropWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: true
+        tally: tally)
+      equals: #(30, 4)
+    self
+      assert: (MutationMatrixClass
+        dropWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testClassFlatMapResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    self
+      assert: (MutationMatrixClass
+        flatMapResultInIfTrue: #(1, 2, 3)
+        flag: true
+        tally: tally)
+      equals: #(1, 1, 2, 2, 3, 3)
+    self
+      assert: (MutationMatrixClass
+        flatMapResultInIfTrue: #(1, 2, 3)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testClassSortResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    self
+      assert: (MutationMatrixClass
+        sortResultInIfTrue: #(3, 1, 2)
+        flag: true
+        tally: tally)
+      equals: #(1, 2, 3)
+    self
+      assert: (MutationMatrixClass
+        sortResultInIfTrue: #(3, 1, 2)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testClassPartitionResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    r := MutationMatrixClass
+      partitionResultInIfTrue: #(1, -2, 3)
+      flag: true
+      tally: tally
+    self assert: (r at: "matching") equals: #(1, 3)
+    self assert: (r at: "nonMatching") equals: #(-2)
+    self
+      assert: (MutationMatrixClass
+        partitionResultInIfTrue: #(1, -2, 3)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testValueTakeWhileResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self
+      assert: (v
+        takeWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: true
+        tally: tally)
+      equals: #(1, 2)
+    self
+      assert: (v
+        takeWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testValueDropWhileResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self
+      assert: (v
+        dropWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: true
+        tally: tally)
+      equals: #(30, 4)
+    self
+      assert: (v
+        dropWhileResultInIfTrue: #(1, 2, 30, 4)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testValueFlatMapResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self
+      assert: (v
+        flatMapResultInIfTrue: #(1, 2, 3)
+        flag: true
+        tally: tally)
+      equals: #(1, 1, 2, 2, 3, 3)
+    self
+      assert: (v
+        flatMapResultInIfTrue: #(1, 2, 3)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testValueSortResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self
+      assert: (v
+        sortResultInIfTrue: #(3, 1, 2)
+        flag: true
+        tally: tally)
+      equals: #(1, 2, 3)
+    self
+      assert: (v
+        sortResultInIfTrue: #(3, 1, 2)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testValuePartitionResultInIfTrue =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    r := v
+      partitionResultInIfTrue: #(1, -2, 3)
+      flag: true
+      tally: tally
+    self assert: (r at: "matching") equals: #(1, 3)
+    self assert: (r at: "nonMatching") equals: #(-2)
+    self
+      assert: (v
+        partitionResultInIfTrue: #(1, -2, 3)
+        flag: false
+        tally: tally)
+      equals: nil
+    tally stop
+
+  testActorTakeWhileResultInIfTrue =>
+    self assert: (self.a takeWhileResultInIfTrue: #(1, 2, 30, 4) flag: true) equals: #(1, 2)
+    self assert: (self.a takeWhileResultInIfTrue: #(1, 2, 30, 4) flag: false) equals: nil
+
+  testActorDropWhileResultInIfTrue =>
+    self assert: (self.a dropWhileResultInIfTrue: #(1, 2, 30, 4) flag: true) equals: #(30, 4)
+    self assert: (self.a dropWhileResultInIfTrue: #(1, 2, 30, 4) flag: false) equals: nil
+
+  testActorFlatMapResultInIfTrue =>
+    self assert: (self.a flatMapResultInIfTrue: #(1, 2, 3) flag: true) equals: #(1, 1, 2, 2, 3, 3)
+    self assert: (self.a flatMapResultInIfTrue: #(1, 2, 3) flag: false) equals: nil
+
+  testActorSortResultInIfTrue =>
+    self assert: (self.a sortResultInIfTrue: #(3, 1, 2) flag: true) equals: #(1, 2, 3)
+    self assert: (self.a sortResultInIfTrue: #(3, 1, 2) flag: false) equals: nil
+
+  testActorPartitionResultInIfTrue =>
+    r := self.a partitionResultInIfTrue: #(1, -2, 3) flag: true
+    self assert: (r at: "matching") equals: #(1, 3)
+    self assert: (r at: "nonMatching") equals: #(-2)
+    self assert: (self.a partitionResultInIfTrue: #(1, -2, 3) flag: false) equals: nil
