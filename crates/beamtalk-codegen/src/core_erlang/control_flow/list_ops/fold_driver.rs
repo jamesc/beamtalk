@@ -762,7 +762,7 @@ impl CoreErlangGenerator {
         let label = op.label();
         // BT-5997: a cell frame's takeWhile:/dropWhile: stop at the first false
         // and its partition: answers a `Dictionary`, as in non-actor code.
-        let cell = self.in_cell_mode_method();
+        let in_cell_frame = self.in_cell_mode_method();
         let (plan, _) = self.begin_fold_plan(
             body,
             op.list_kind(),
@@ -906,7 +906,7 @@ impl CoreErlangGenerator {
                 &acc_state_var,
                 slot_count,
             )?;
-            docs.push(op.guard_decided(&acc_state_var, &item_var, cell, lowered.body_doc));
+            docs.push(op.guard_decided(&acc_state_var, &item_var, in_cell_frame, lowered.body_doc));
 
             let fold_result = self.fresh_temp_var(op.fold_result_prefix());
             let vars = op.epilogue_vars(self);
@@ -958,7 +958,7 @@ impl CoreErlangGenerator {
         ]);
         let body_doc =
             self.lower_map_fold_body(body, &plan, &body_kind, params, &acc_state_var, slot_count)?;
-        docs.push(op.guard_decided(&acc_state_var, &item_var, cell, body_doc));
+        docs.push(op.guard_decided(&acc_state_var, &item_var, in_cell_frame, body_doc));
 
         let fold_result = self.fresh_temp_var(op.fold_result_prefix());
         let vars = op.epilogue_vars(self);
