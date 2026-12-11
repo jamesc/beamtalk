@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6023: a root `^ local := expr` in a value-type method.
+
+Value subclass: Bt6023RootAssignValue
+
+  plain: _a =>
+    t := 0
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^t := t + 1
+
+  readInReply: a =>
+    t := 0
+    u := 5
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^t := t + u + a

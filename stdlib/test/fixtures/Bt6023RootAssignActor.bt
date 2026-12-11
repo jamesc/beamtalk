@@ -1,0 +1,42 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6023: a root `^ local := expr` in an actor method binds the local and
+// answers the assigned value.
+
+Actor subclass: Bt6023RootAssignActor
+  state: value = 0
+
+  plain: _a =>
+    t := 0
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^t := t + 1
+
+  readInReply: a =>
+    t := 0
+    u := 5
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^t := t + u + a
+
+  inCondArm: flag =>
+    flag ifTrue: [
+      t := 0
+      @expect lint "root ^ of a local assignment is the shape under test"
+      ^t := t + 1]
+    0
+
+  inLoop: n =>
+    #(1, 2, 3) do: [:x |
+      x =:= n ifTrue: [
+        t := x
+        @expect lint "root ^ of a local assignment is the shape under test"
+        ^t := t * 10]]
+    0
+
+  // BT-2792 runtime equivalent: a stored closure writing a field.
+  storedClosureBumps =>
+    myBlock := [self.value := self.value + 1]
+    myBlock value
+    myBlock value
+    @expect lint "early return after stored closure calls is the shape under test"
+    ^self.value

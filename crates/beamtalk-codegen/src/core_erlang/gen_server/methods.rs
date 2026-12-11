@@ -256,7 +256,24 @@ impl CoreErlangGenerator {
         {
             body.truncate(at + 1);
             if let Some(Expression::Return { value, .. }) = body.pop() {
-                body.push(value);
+                // BT-6023: `^ local := expr` answers the assigned value, and the
+                // assignment must bind. Lowered as the last statement the
+                // assignment would compile to its value only (a dropped write,
+                // `UnthreadedLocalAssignment`). So it lowers as a statement of
+                // its own and the reply reads the local back.
+                let assigned_local = match value.unwrap_parens() {
+                    Expression::Assignment { target, .. } => match target.as_ref() {
+                        Expression::Identifier(_) => Some(target.as_ref()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(local) = assigned_local {
+                    body.push(value.unwrap_parens());
+                    body.push(local);
+                } else {
+                    body.push(value);
+                }
             }
         }
         if body.is_empty() {
