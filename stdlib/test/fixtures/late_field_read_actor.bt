@@ -33,10 +33,10 @@ typed Actor subclass: LateFieldReadActor
     nil
 
   // A `late` field *mutated* inside a `whileTrue:` loop body (ADR 0124
-  // §4e/B3): eligible for Hybrid mode by shape (a field mutation, no
-  // self-sends), so this exercises `select_hybrid_params`'s `late`
-  // exclusion — without it, Hybrid's pre-extraction preamble would
-  // `badkey`-crash on the very first iteration.
+  // §4e/B3): a regression guard for the deleted `Hybrid` loop mode (BT-5950),
+  // which pre-extracted every mutated field before the loop, so a `late`
+  // slot absent from `State` would have `badkey`-crashed on the very first
+  // iteration; the write now goes through the cell.
   pumpAndSetProc: limit :: Integer -> Integer =>
     i := 0
     [i < limit]
