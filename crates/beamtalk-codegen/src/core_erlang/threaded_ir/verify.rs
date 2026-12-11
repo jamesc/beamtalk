@@ -847,6 +847,13 @@ pub(in crate::core_erlang) enum ClassMethodDefect {
     /// seed is the ambient actor `State` — unbound in a class method, and in a
     /// value-type method unless the loop carries `SelfVt` (BT-3999).
     StateAccLoopWithoutLocals,
+    /// BT-6013: a `StateAcc` loop in a cell scope (an actor method or closure,
+    /// a class method) whose fallback reason is
+    /// [`StateAccFallbackReason::SelfSendInBody`]. Nothing in a cell scope
+    /// makes a self-send force `StateAcc` (`LoopGuards` in `plan.rs`): the
+    /// loop carries its locals only, so the label can only come from a guard
+    /// that was not lifted for this scope.
+    StateAccLoopForLiftedGuard,
     /// A versioned `Bind` / `Return` of the actor `State` family produced at
     /// method level (outside every threading frame, where `State` is not the
     /// `StateAcc` map), or of `SelfVt` anywhere: a class method threads no
@@ -1862,6 +1869,20 @@ impl VerifyWalk<'_> {
                 at,
             });
         }
+        // BT-6013: a cell-scope loop is never sent to `StateAcc` for a lifted
+        // guard. `ScopeKind::ClassMethod` is the cell scope (it is what
+        // `threads_no_actor_state` maps to).
+        if self.scope == ScopeKind::ClassMethod
+            && matches!(
+                mode,
+                ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody)
+            )
+        {
+            self.errors.push(VerifyError::ActorStateInClassMethod {
+                defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+                at,
+            });
+        }
     }
 
     #[allow(clippy::too_many_lines)] // ADR 0118 phase 3 (BT-3419) split the Threaded/ConditionalLoop arm in two
@@ -2484,7 +2505,7 @@ impl CoreErlangGenerator {
     /// BT-5947: feeds `just verify-threaded-ir`'s `ThreadingMode` histogram
     /// (see `census`); a no-op unless `BEAMTALK_THREADING_MODE_CENSUS` is set.
     fn record_threading_mode_census(&self, ir: &[ThreadedStmt]) {
-        if std::env::var_os(super::census::CENSUS_ENV).is_none() {
+        if std::env::var_os(super::census::CENSUS_ENV).is_none() && !super::census::capturing() {
             return;
         }
         let file = self.source_path.clone().unwrap_or_else(|| "<none>".into());

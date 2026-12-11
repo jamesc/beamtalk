@@ -358,6 +358,13 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    it over a generated corpus. *Acceptance:* `StateAcc` sites in actor and class code in the corpus
    fall from 725 to about 165 (measured with all seven guards lifted; this issue lifts four); BUnit and `just test-corpus` green; `ci:corpus` and
    `ci:core-diff` labels set. *Blocked by:* 2 (so the effect is measurable).
+   **Done (BT-6013).** `LoopGuards` in `control_flow/plan.rs` states the invariant per scope
+   kind; `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope `StateAcc` loop
+   labelled `SelfSendInBody`; `cell_loop_guard_lift_corpus` proves it (`Fault::KeepCellLoopGuards`
+   puts the old guards back). Actor and class `StateAcc` sites in the corpus: 749 to 262 (actor
+   method 481 to 172, actor closure 1 to 0, class method 267 to 90); value types unchanged at
+   416. The remaining 36 actor-method `ControlFlowMutations` are not a cf guard: they are
+   nested counted loops that `diagnose_guard_failure`'s `else` labels by default.
 7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`).
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
 8. **Attack the residual `StateAcc` families** (L, split into one issue per family:

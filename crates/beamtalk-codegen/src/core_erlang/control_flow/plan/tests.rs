@@ -4,6 +4,12 @@
 use super::*;
 use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 
+/// The non-cell scope: every guard in force (an instance method outside cell mode, a value type).
+const NOT_CELL: LoopGuards = LoopGuards { cell_scope: false };
+
+/// BT-6013: a cell scope (actor method, actor closure, class method).
+const CELL: LoopGuards = LoopGuards { cell_scope: true };
+
 // ─── Helper constructors ────────────────────────────────────────────────────
 
 /// Creates a bare `CoreErlangGenerator` (not inside a class method).
@@ -160,7 +166,7 @@ fn select_direct_params_eligible() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -170,7 +176,7 @@ fn select_direct_params_not_allowed() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_direct_params(
-        false, &threaded, &analysis, &effects
+        false, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -181,6 +187,7 @@ fn select_direct_params_empty_threaded() {
     assert!(!ThreadingPlan::select_direct_params(
         true,
         &[],
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -192,7 +199,7 @@ fn select_direct_params_blocked_by_state_effects() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -203,7 +210,7 @@ fn select_direct_params_blocked_by_cond_state_effects() {
     let mut effects = clean_effects();
     effects.cond_has_state_effects = true;
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -214,7 +221,7 @@ fn select_direct_params_blocked_by_tier2() {
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -225,7 +232,41 @@ fn select_direct_params_blocked_by_nested_list_op() {
     let mut effects = clean_effects();
     effects.has_non_tuple_safe_list_op = true;
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
+    ));
+}
+
+#[test]
+fn select_direct_params_cell_scope_lifts_self_sends_and_field_writes() {
+    let threaded = vec!["x".to_string()];
+    let effects = clean_effects();
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_field_writes(&["n"]),
+        &effects
+    ));
+}
+
+#[test]
+fn select_direct_params_cell_scope_keeps_the_condition_guard() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.cond_has_state_effects = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &clean_body_analysis(),
+        &effects
     ));
 }
 
@@ -240,6 +281,7 @@ fn select_tuple_acc_eligible() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -254,6 +296,7 @@ fn select_tuple_acc_not_allowed() {
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -267,6 +310,7 @@ fn select_tuple_acc_empty_threaded() {
         true,
         &[],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -281,6 +325,7 @@ fn select_tuple_acc_allowed_in_value_type_context() {
         true,
         &threaded,
         CodeGenContext::ValueType,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -295,7 +340,44 @@ fn select_tuple_acc_blocked_by_state_effects() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
+        &effects
+    ));
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_lifts_self_sends_field_writes_and_cf_mutations() {
+    let threaded = vec!["x".to_string()];
+    let mut cf = clean_effects();
+    cf.has_cf_mutations = true;
+    for (analysis, effects) in [
+        (body_with_self_sends(), clean_effects()),
+        (body_with_field_writes(&["n"]), clean_effects()),
+        (clean_body_analysis(), cf),
+    ] {
+        assert!(ThreadingPlan::select_tuple_acc(
+            true,
+            &threaded,
+            CodeGenContext::Actor,
+            CELL,
+            &analysis,
+            &effects
+        ));
+    }
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_keeps_the_other_guards() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.has_conditional_threaded_writes = true;
+    assert!(!ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::Actor,
+        CELL,
+        &clean_body_analysis(),
         &effects
     ));
 }
@@ -310,6 +392,7 @@ fn select_tuple_acc_blocked_by_cf_mutations() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -325,6 +408,7 @@ fn select_tuple_acc_blocked_by_conditional_threaded_writes() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -340,6 +424,7 @@ fn select_tuple_acc_blocked_by_destructure() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -356,6 +441,7 @@ fn fallback_reason_none_when_optimized_selected() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -371,6 +457,7 @@ fn fallback_reason_no_threaded_locals() {
         true,
         &[],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -386,6 +473,7 @@ fn fallback_reason_not_letrec() {
         false,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -401,6 +489,7 @@ fn fallback_reason_self_send_in_body() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -418,6 +507,7 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -436,6 +526,7 @@ fn fallback_reason_value_type_context() {
         true,
         &["x".to_string()],
         CodeGenContext::ValueType,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -449,7 +540,7 @@ fn diagnose_nested_list_op() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_non_tuple_safe_list_op = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::NestedListOpCrossScope
@@ -461,7 +552,7 @@ fn diagnose_tier2_threaded_assign() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::Tier2ValueCallOnThreaded
@@ -473,7 +564,7 @@ fn diagnose_cond_state_effects() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.cond_has_state_effects = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ConditionStateEffects
@@ -485,7 +576,7 @@ fn diagnose_cf_mutations() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_cf_mutations = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ControlFlowMutations
@@ -497,7 +588,7 @@ fn diagnose_conditional_threaded_writes() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_conditional_threaded_writes = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::InlineConditionalThreadedWrite
@@ -509,7 +600,7 @@ fn diagnose_destructure_as_last_expr() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.last_is_destructure = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::DestructureAsLastExpr
@@ -520,7 +611,7 @@ fn diagnose_destructure_as_last_expr() {
 fn diagnose_self_sends_fallback() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(reason, StateAccFallbackReason::SelfSendInBody));
 }
 
@@ -533,7 +624,7 @@ fn diagnose_guard_priority_order() {
     effects.has_tier2_threaded_assign = true;
     effects.cond_has_state_effects = true;
     // nested_list_op has highest priority in diagnose_guard_failure
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::NestedListOpCrossScope
@@ -545,7 +636,7 @@ fn diagnose_default_is_control_flow_mutations() {
     // No specific guard triggered, no self-sends — falls through to default.
     let analysis = clean_body_analysis();
     let effects = clean_effects();
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ControlFlowMutations
@@ -575,11 +666,13 @@ fn letrec_pure_locals_selects_direct_params() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -595,11 +688,13 @@ fn foldl_pure_locals_selects_tuple_acc() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(false, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(false, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -616,7 +711,8 @@ fn letrec_field_writes_block_direct_params() {
     let analysis = body_with_field_writes(&["counter"]);
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
 
     assert!(!direct); // field writes block direct-params
 }
@@ -628,11 +724,13 @@ fn letrec_self_sends_falls_back_to_stateacc() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -645,6 +743,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );

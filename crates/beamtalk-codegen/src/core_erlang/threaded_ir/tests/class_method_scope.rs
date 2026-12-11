@@ -47,12 +47,34 @@ fn class_method_rejects_locals_less_state_acc_loop() {
     );
 }
 
+/// BT-6013: a cell scope never sends a loop to `StateAcc` for a self-send in its
+/// body (`LoopGuards`), so that label is a guard that was not lifted. A value
+/// type keeps the guard (BT-6015), so it is not rejected there.
+#[test]
+fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
+    let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ClassMethod),
+        vec![VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+            at: span(),
+        }]
+    );
+    assert!(!verify_in_scope(&ir, ScopeKind::ValueType).contains(
+        &VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+            at: span(),
+        }
+    ));
+}
+
 #[test]
 fn class_method_accepts_state_acc_loop_carrying_locals() {
     // A class-method loop that threads a local rides a `StateAcc` map seeded
     // from a fresh `maps:new()` — legitimate, and its reason is never
-    // `NoThreadedLocals`.
-    let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
+    // `NoThreadedLocals`. (BT-6013: not `SelfSendInBody`, which a cell scope
+    // never has; `ConditionStateEffects` is a reason that stays.)
+    let ir = locals_less_state_acc_loop(StateAccFallbackReason::ConditionStateEffects);
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod), Vec::new());
 }
 
@@ -165,7 +187,7 @@ fn class_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
     // not the actor `State` family — only a method-level `State` bind is.
     let frame = FrameId::new(1);
     let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {

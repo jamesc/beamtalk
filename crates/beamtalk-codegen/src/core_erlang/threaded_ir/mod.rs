@@ -69,7 +69,7 @@
 //! §Decision / §Constraints for the full narrow-scope rationale.
 
 mod build;
-mod census;
+pub(in crate::core_erlang) mod census;
 mod emit;
 mod fold_acc;
 mod ir;
