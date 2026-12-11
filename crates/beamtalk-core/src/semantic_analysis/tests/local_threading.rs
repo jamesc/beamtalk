@@ -5358,9 +5358,10 @@ fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver()
 /// BT-6022: codegen's `exception_producer_locals` takes the list-op recogniser at
 /// any method-root site, but Phase 0 decides the position by core's table alone
 /// (`exception_producer_writes`). A list-op write inside an `on:do:` that is an
-/// assignment's value, a `^` value, a message argument or a receiver is therefore rejected here, in a class and
-/// in a value-type method, so codegen never has to lower it. Pins that the two
-/// rules cannot drift into a silent write-drop.
+/// assignment's value, a `^` value, a message argument or a receiver is
+/// therefore rejected here, in a class and in a value-type method, so codegen
+/// never has to lower it. Pins that the two rules cannot drift into a silent
+/// write-drop.
 #[test]
 fn a_list_op_in_an_on_do_is_rejected_at_every_non_statement_method_root_site() {
     let ops = [

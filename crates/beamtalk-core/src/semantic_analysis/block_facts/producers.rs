@@ -1198,7 +1198,7 @@ pub fn exception_producer_writes(
 /// judged as it is one level up. The Phase 0 check calls
 /// [`exception_producer_writes`].
 #[must_use]
-pub fn exception_producer_writes_with(
+pub(crate) fn exception_producer_writes_with(
     expr: &Expression,
     bound_outside: &dyn Fn(&str) -> bool,
     kind: RootMethodKind,
