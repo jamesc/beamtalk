@@ -2,14 +2,14 @@
 
 ## Status
 
-Accepted (2026-12-09): Option 1 (cell only), with the conditions in
+Implemented (2026-12-11), all phases under epic BT-5945. Accepted (2026-12-09): Option 1 (cell only), with the conditions in
 [Owner decisions](#owner-decisions). Option 2 with strict (syntactic) regions is
 the recorded fallback if condition C3 fails.
 
 Amends [ADR 0137](0137-actor-closures-see-live-state.md) (which chose the current
 split) and [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md)
-(the verifier whose actor-state rules it retires). The amendment notes land with
-Phase 4.
+(the verifier whose actor-state rules it retires). The amendment notes landed with
+Phase 4 (BT-5951).
 
 ## Owner decisions
 
