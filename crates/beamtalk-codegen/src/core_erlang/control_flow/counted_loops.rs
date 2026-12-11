@@ -14,7 +14,6 @@ use super::super::threaded_ir::{
 };
 use super::super::{CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
-use super::list_ops::LoopOperands;
 use super::loop_scope::DirectParamsLoopScope;
 use super::plan::ThreadingPlan;
 use crate::core_erlang::carrier::ThreadedCarrier;
@@ -118,14 +117,11 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
     ) -> Result<ThreadedCarrier> {
-        let mut operands = LoopOperands::default();
-        let n_var = self.fresh_temp_var("temp");
-        let recv_slot = self.lower_loop_operand(&mut operands, receiver)?;
-        let (operand_prelude, mut values) = operands.finish();
-        let receiver_code = std::mem::replace(&mut values[recv_slot], Document::Nil);
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
+        let n_var = self.fresh_temp_var("temp");
+        let receiver_code = self.expression_doc(receiver)?;
         // gensym the loop counter so a user local named `i` (→ Core `I`)
         // cannot collide with the loop fun parameter.
         let counter = self.fresh_temp_var("loopidx");
@@ -163,7 +159,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
-            .map(|doc| Self::with_operand_prelude(operand_prelude, doc))
+            .map(ThreadedCarrier::new)
     }
 
     pub(in crate::core_erlang) fn generate_to_do_with_mutations(
@@ -172,16 +168,13 @@ impl CoreErlangGenerator {
         limit: &Expression,
         body: &Block,
     ) -> Result<ThreadedCarrier> {
-        let mut operands = LoopOperands::default();
-        let start_var = self.fresh_temp_var("temp");
-        let recv_slot = self.lower_loop_operand(&mut operands, receiver)?;
-        let end_var = self.fresh_temp_var("temp");
-        let limit_slot = self.lower_loop_operand(&mut operands, limit)?;
-        let (operand_prelude, mut values) = operands.finish();
-        let receiver_code = std::mem::replace(&mut values[recv_slot], Document::Nil);
-        let limit_code = std::mem::replace(&mut values[limit_slot], Document::Nil);
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
+
+        let start_var = self.fresh_temp_var("temp");
+        let receiver_code = self.expression_doc(receiver)?;
+        let end_var = self.fresh_temp_var("temp");
+        let limit_code = self.expression_doc(limit)?;
         // gensym the loop counter (the block param is aliased to it).
         let counter = self.fresh_temp_var("loopidx");
 
@@ -225,7 +218,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
-            .map(|doc| Self::with_operand_prelude(operand_prelude, doc))
+            .map(ThreadedCarrier::new)
     }
 
     /// BT-5136: `do case is_number(Step) and is_number(Limit) of 'false' ->
@@ -325,19 +318,15 @@ impl CoreErlangGenerator {
         step: &Expression,
         body: &Block,
     ) -> Result<ThreadedCarrier> {
-        let mut operands = LoopOperands::default();
-        let start_var = self.fresh_temp_var("temp");
-        let recv_slot = self.lower_loop_operand(&mut operands, receiver)?;
-        let end_var = self.fresh_temp_var("temp");
-        let limit_slot = self.lower_loop_operand(&mut operands, limit)?;
-        let step_var = self.fresh_temp_var("temp");
-        let step_slot = self.lower_loop_operand(&mut operands, step)?;
-        let (operand_prelude, mut values) = operands.finish();
-        let receiver_code = std::mem::replace(&mut values[recv_slot], Document::Nil);
-        let limit_code = std::mem::replace(&mut values[limit_slot], Document::Nil);
-        let step_code = std::mem::replace(&mut values[step_slot], Document::Nil);
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
+
+        let start_var = self.fresh_temp_var("temp");
+        let receiver_code = self.expression_doc(receiver)?;
+        let end_var = self.fresh_temp_var("temp");
+        let limit_code = self.expression_doc(limit)?;
+        let step_var = self.fresh_temp_var("temp");
+        let step_code = self.expression_doc(step)?;
         // BT-5215: a non-Integer start raises what the pure send raises.
         let start_guard = Self::start_guard_doc(receiver, &start_var, Construct::ToByDo.selector());
         // BT-5098: a step of 0 raises, as `Integer>>to:by:do:` does. Checked
@@ -411,19 +400,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
-            .map(|doc| Self::with_operand_prelude(operand_prelude, doc))
-    }
-
-    /// The counted loop's carrier behind the preludes of its sequenced
-    /// operands (BT-5996), or the loop alone when none was sequenced.
-    fn with_operand_prelude(
-        prelude: Option<Document<'static>>,
-        loop_doc: Document<'static>,
-    ) -> ThreadedCarrier {
-        ThreadedCarrier::new(match prelude {
-            Some(prelude) => docvec![prelude, loop_doc],
-            None => loop_doc,
-        })
+            .map(ThreadedCarrier::new)
     }
 
     /// Generates a stateful counted loop using a `letrec`.

@@ -572,61 +572,58 @@ fn a_bare_fold_statement_reads_its_threading_receiver_as_a_value() {
 const DICT_RECEIVER: &str = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
 const INT_OPERAND: &str = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
 
-/// BT-5996: a loop operand that threads (a REPL `inject:into:` writing a
-/// binding) is read as a value by every loop that embeds an operand in its own
-/// preamble: the dictionary folds' receiver and the counted loops' receiver,
-/// limit and step. Each is sequenced as a producer, as BT-5972 did for the
-/// fold receivers, not passed as its `{Value, Bindings}` carrier. (The
-/// validator rejects these shapes in a real program, BT-3913; this is the
-/// codegen layer's own invariant.)
+/// BT-5996: a threading operand of a dictionary `keysAndValuesDo:` /
+/// `doWithKey:` or of a counted loop (receiver, limit or step) at the REPL root
+/// is the clean internal error BT-5972 added, never its `{Value, Bindings}`
+/// carrier used as the value. Unreachable from user code: the BT-3913 check
+/// rejects these shapes (the validator test and
+/// `bt5996_fold_receivers.btscript` pin the message). Supporting them would be
+/// a language change (accepting outer-local writes in a loop operand).
 #[test]
-fn a_threading_dictionary_fold_or_counted_loop_operand_is_read_as_a_value() {
-    let shapes = [
+fn a_threading_dictionary_or_counted_loop_operand_is_an_internal_error_unreachable_from_user_code()
+{
+    for shape in [
         format!("{DICT_RECEIVER} keysAndValuesDo: [:k :v | t := t + v]"),
         format!("{DICT_RECEIVER} doWithKey: [:k :v | t := t + k + v]"),
-        format!("{DICT_RECEIVER} do: [:v | t := t + v]"),
-        format!("{DICT_RECEIVER} inject: 0 into: [:a :v | t := t + 1. a + v]"),
         format!("{INT_OPERAND} timesRepeat: [t := t + 1]"),
         format!("{INT_OPERAND} to: 5 do: [:i | t := t + i]"),
         format!("{INT_OPERAND} to: 5 by: 2 do: [:i | t := t + i]"),
         format!("1 to: {INT_OPERAND} do: [:i | t := t + i]"),
         format!("1 to: {INT_OPERAND} by: 2 do: [:i | t := t + i]"),
         format!("1 to: 5 by: {INT_OPERAND} do: [:i | t := t + i]"),
-        // As the statement of a nested loop body, and as an assignment's value.
-        format!("#(1, 2) do: [:i | {DICT_RECEIVER} keysAndValuesDo: [:k :v | t := t + v]]"),
-        format!("#(1, 2) do: [:i | {INT_OPERAND} timesRepeat: [t := t + 1]]"),
-        format!("#(1, 2) do: [:i | 1 to: {INT_OPERAND} do: [:j | t := t + j]]"),
-        format!("r := {INT_OPERAND} timesRepeat: [t := t + 1]"),
-        format!("r := 1 to: {INT_OPERAND} do: [:i | t := t + i]"),
-    ];
-    for (i, shape) in shapes.iter().enumerate() {
+    ] {
         let src = format!("t := 0\nu := 0\n{shape}\n#[t, u]");
-        for (entry, code) in both_outputs(&format!("loop_operand_{i}"), &src, true) {
-            assert!(
-                code.contains("'erlang':'element'(1, _ThreadedResult"),
-                "{entry}: the loop does not read its operand's value from the carrier\n{src}\n{code}"
-            );
-        }
+        let error = generate_repl_expressions(&statements(&src), "repl_producer")
+            .expect_err(&format!("{src}: a carrier must not be used as the value"));
+        assert!(
+            format!("{error:?}").contains("answered a carrier where a value is read"),
+            "{src}: {error:?}"
+        );
     }
 }
 
-/// BT-5996: operands evaluate in order. A plain operand written before a
-/// threading one is bound ahead of that operand's prelude, so it reads the
-/// binding before the threading operand writes it.
+/// BT-5996: the dictionary folds the list-fold driver lowers read a threading
+/// receiver as a value, as the list folds do (BT-5972), and a threading
+/// receiver sequenced by an enclosing loop body's frame is read as one too.
 #[test]
-fn a_plain_loop_operand_evaluates_before_a_later_threading_one() {
-    let src = format!("t := 0\nu := 0\n(t + 10) to: {INT_OPERAND} do: [:i | u := u + i]\n#[t, u]");
-    for (entry, code) in both_outputs("loop_operand_order", &src, true) {
-        let read = code
-            .find("call 'erlang':'+'(")
-            .unwrap_or_else(|| panic!("{entry}: no read of `t`\n{code}"));
-        let carrier = code
-            .find("_ThreadedResult")
-            .unwrap_or_else(|| panic!("{entry}: no carrier\n{code}"));
-        assert!(
-            read < carrier,
-            "{entry}: the plain receiver is evaluated after the threading limit's prelude\n{src}\n{code}"
-        );
+fn a_threading_dictionary_receiver_of_a_list_fold_driver_op_is_read_as_a_value() {
+    for (i, shape) in [
+        format!("{DICT_RECEIVER} do: [:v | t := t + v]"),
+        format!("{DICT_RECEIVER} inject: 0 into: [:a :v | t := t + 1. a + v]"),
+        format!("#(1, 2) do: [:i | {DICT_RECEIVER} keysAndValuesDo: [:k :v | t := t + v]]"),
+        format!("#(1, 2) do: [:i | {INT_OPERAND} timesRepeat: [t := t + 1]]"),
+        format!("#(1, 2) do: [:i | 1 to: {INT_OPERAND} do: [:j | t := t + j]]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let src = format!("t := 0\nu := 0\n{shape}\n#[t, u]");
+        for (entry, code) in both_outputs(&format!("dict_operand_{i}"), &src, true) {
+            assert!(
+                code.contains("'erlang':'element'(1, _ThreadedResult"),
+                "{entry}: the fold does not read its receiver's value from the carrier\n{src}\n{code}"
+            );
+        }
     }
 }
 

@@ -8,7 +8,8 @@
 // or counted loop that thread are rejected by the BT-3913 check instead
 // (`a_threading_receiver_of_a_dictionary_fold_or_counted_loop_is_rejected`).
 // (An actor method rejects the nested dictionary and counted-loop receivers,
-// BT-3913; its pin is the validator test.) The fixtures are fixtures/bt5996fold_receivers_{class,value,actor}.bt.
+// BT-3913; its pin is the validator test.) The fixtures are
+// fixtures/bt5996fold_receivers_{class,value,actor}.bt.
 
 TestCase subclass: Bt5996FoldReceiversTest
 
