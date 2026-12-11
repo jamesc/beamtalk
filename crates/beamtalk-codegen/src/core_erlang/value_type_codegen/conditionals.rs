@@ -17,8 +17,7 @@ use super::super::control_flow::analysis::ThreadedFamilies;
 use super::super::control_flow::family_slots::{self, FamilyVersionStep};
 use super::super::threaded_ir::{
     CarrierSlot, FrameId, RebindLowering, RenderCtx, ThreadedLocalSlot, ThreadedStmt,
-    ThreadedValue, ValueRef, VersionPrefix, VersionedVar, build_family_construct_tuple,
-    build_family_local_threading_prelude,
+    ThreadedValue, ValueRef, VersionPrefix, VersionedVar, build_family_local_threading_prelude,
 };
 use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
@@ -44,216 +43,6 @@ impl CoreErlangGenerator {
             .collect();
         result.sort();
         result
-    }
-
-    /// Emits a read+write conditional (`ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:`
-    /// whose branch blocks read+write an outer local) as an inline `case` binding its logical
-    /// value to a fresh result var, pushed onto `body_parts` as an open let chain
-    /// (`let CondVal = case ... in\n`). Returns the result var name.
-    ///
-    /// Returns `None` when `expr` is not one of the supported conditional shapes, so the caller
-    /// can fall back to the generic last-expression path. The threaded locals don't escape in
-    /// last position, so each branch yields only its logical value (its last expression).
-    ///
-    /// Reached via the shared [`Self::lower_threaded_last`] transform for both the value-type
-    /// and the class-method boundary, which both return it bare.
-    pub(in crate::core_erlang) fn emit_vt_conditional_case_to_var(
-        &mut self,
-        expr: &Expression,
-        body_parts: &mut Vec<Document<'static>>,
-    ) -> Result<Option<String>> {
-        let (receiver, selector_name, arguments) = match expr {
-            Expression::MessageSend {
-                receiver,
-                selector: MessageSelector::Keyword(parts),
-                arguments,
-                ..
-            } => {
-                let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-                (receiver.as_ref(), sel, arguments)
-            }
-            _ => return Ok(None),
-        };
-
-        // A solo `ifTrue:`/`ifFalse:`'s non-taken arm answers what the one
-        // `SoloBoolean` table says (the receiver, BT-4189); it is rendered once
-        // the receiver's `Cond` var is minted, below.
-        let arms = match (
-            SoloBoolean::from_keyword(&selector_name),
-            arguments.as_slice(),
-        ) {
-            (
-                Some(sel @ (SoloBoolean::IfTrue | SoloBoolean::IfFalse)),
-                [Expression::Block(block)],
-            ) => VtCondArms::Solo(sel, self.build_vt_conditional_branch_value(block)?),
-            (None, [Expression::Block(tb), Expression::Block(fb)])
-                if selector_name == Construct::IfTrueIfFalse.selector() =>
-            {
-                VtCondArms::Both(
-                    self.build_vt_conditional_branch_value(tb)?,
-                    self.build_vt_conditional_branch_value(fb)?,
-                )
-            }
-            _ => return Ok(None),
-        };
-
-        let cond_var = self.fresh_temp_var("Cond");
-        let cond_doc = self.expression_doc(receiver)?;
-        let cond_doc = self.guard_condition_doc(receiver, cond_doc);
-        let result_var = self.fresh_temp_var("CondVal");
-        let (true_branch, false_branch) = match arms {
-            VtCondArms::Both(t, f) => (t, f),
-            VtCondArms::Solo(sel, taken) => {
-                let answer = sel.non_taken().doc(&cond_var);
-                if sel.block_on_true() {
-                    (taken, answer)
-                } else {
-                    (answer, taken)
-                }
-            }
-        };
-        // BT-4244: a non-Boolean receiver sends the message (the shared
-        // fallback the pure and actor paths use).
-        let blocks: Vec<&Block> = arguments
-            .iter()
-            .filter_map(|arg| match arg {
-                Expression::Block(block) => Some(block),
-                _ => None,
-            })
-            .collect();
-        let provable = self.condition_is_provably_boolean(receiver);
-        let no_match = if provable {
-            Document::Str("")
-        } else {
-            let fallback = self.boolean_fallback_send(&cond_var, &selector_name, &blocks)?;
-            let no_match_var = self.fresh_temp_var("CondNoMatch");
-            docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback]
-        };
-        body_parts.push(docvec![
-            "    let ",
-            leaf::var(cond_var.clone()),
-            " = ",
-            cond_doc,
-            " in\n    let ",
-            leaf::var(result_var.clone()),
-            " = case ",
-            leaf::var(cond_var),
-            " of <'true'> when 'true' -> ",
-            true_branch,
-            Self::false_clause_head(provable),
-            false_branch,
-            no_match,
-            " end in\n",
-        ]);
-        Ok(Some(result_var))
-    }
-
-    /// Inlines a conditional branch's block body, returning the block's logical
-    /// value (its last expression) rather than the mutated-local tuple that
-    /// [`Self::generate_vt_conditional_branch`] produces.
-    ///
-    /// Intermediate expressions are emitted as sequential `let` bindings (assignments rebind
-    /// their target in scope so later expressions see the update); the final expression is
-    /// the branch's value. An empty block yields `'nil'`.
-    fn build_vt_conditional_branch_value(
-        &mut self,
-        block: &beamtalk_core::ast::Block,
-    ) -> Result<Document<'static>> {
-        self.push_scope();
-        let result = self.build_vt_conditional_branch_value_parts(block);
-        self.pop_scope();
-        result
-    }
-
-    /// Inner implementation for [`Self::build_vt_conditional_branch_value`], bracketed by
-    /// `push_scope`/`pop_scope` so the fallible work always restores scope.
-    fn build_vt_conditional_branch_value_parts(
-        &mut self,
-        block: &beamtalk_core::ast::Block,
-    ) -> Result<Document<'static>> {
-        let body = super::super::util::collect_body_exprs(&block.body);
-        if body.is_empty() {
-            return Ok(Document::Str("'nil'"));
-        }
-        let last = body.len() - 1;
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        for (i, body_expr) in body.iter().enumerate() {
-            if i == last {
-                // Value position: the assignment's value (for `x := v`) or the expression.
-                let value_expr = match body_expr {
-                    Expression::Assignment { value, .. } => value.as_ref(),
-                    other => *other,
-                };
-                // a threading construct (loop / foldl list-op mutating captured
-                // locals) here yields a `{value, StateAcc}` tuple. The branch value is its
-                // logical result — element 1 — not the raw tuple. The threaded locals don't
-                // need to escape in value position, so unwrap without extracting them.
-                if self.expr_yields_vt_threaded_tuple(value_expr) {
-                    let tuple_var = self.fresh_temp_var("BranchThreadedResult");
-                    let val_doc = self.expression_doc(value_expr)?;
-                    parts.push(docvec![
-                        "let ",
-                        leaf::var(tuple_var.clone()),
-                        " = ",
-                        val_doc,
-                        " in ",
-                        CarrierRef::new(tuple_var).value(),
-                    ]);
-                } else {
-                    parts.push(self.expression_doc(value_expr)?);
-                }
-            } else if Self::is_local_var_assignment(body_expr) {
-                if let Expression::Assignment { target, value, .. } = body_expr
-                    && let Expression::Identifier(id) = target.as_ref()
-                {
-                    // No assignment-RHS threading construct reaches this arm
-                    // (BT-4889 measured the former tuple-rebind branch as never
-                    // hit): the local-threading producer lowers those. Binding the
-                    // target to the raw tuple would lose the threaded locals, so
-                    // fail loudly instead.
-                    if self.expr_yields_vt_threaded_tuple(value) {
-                        return Err(CodeGenError::Internal(
-                            "BT-4889: threading-construct assignment RHS reached the vt \
-                             branch-value builder"
-                                .to_string(),
-                        ));
-                    }
-                    let core_var = self.resolve_local_core_var(&id.name);
-                    let val_doc = self.expression_doc(value)?;
-                    parts.push(docvec![
-                        "let ",
-                        leaf::var(core_var.clone()),
-                        " = ",
-                        val_doc,
-                        " in ",
-                    ]);
-                    self.bind_var(&id.name, &core_var);
-                }
-            } else if self.expr_yields_vt_threaded_tuple(body_expr) {
-                // a non-last loop / foldl list-op that mutates captured locals returns
-                // a `{value, StateAcc}` tuple. Extract and rebind the threaded locals so later
-                // statements in this branch see the updates (the value itself is discarded).
-                let families = self.vt_loop_threaded_families(body_expr);
-                let loop_doc = self.with_fold_self_slot_consumer(body_expr, |this| {
-                    this.expression_doc(body_expr)
-                })?;
-                let threaded_locals = self.vt_construct_threaded_locals(body_expr);
-                let doc = self.emit_vt_loop_open_extraction(
-                    loop_doc,
-                    &threaded_locals,
-                    &families,
-                    body_expr.span(),
-                    "BranchThreadedResult",
-                    "BranchThreadedState",
-                );
-                parts.push(doc);
-            } else {
-                let tmp = self.fresh_temp_var("seq");
-                let doc = self.expression_doc(body_expr)?;
-                parts.push(docvec!["let ", leaf::var(tmp), " = ", doc, " in ",]);
-            }
-        }
-        Ok(Document::Vec(parts))
     }
 
     /// Generates a non-last `ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:` with captured
@@ -576,35 +365,16 @@ impl CoreErlangGenerator {
             frame,
             span,
         );
-        if families.as_slice().is_empty() && !capture_value {
-            // Plain local threading (no field write, no value): the case returns the
-            // bare local, or a flat tuple of them, and the rebinds stay statements.
-            prelude.push(build_family_construct_tuple(
-                result_var.clone(),
-                case_doc,
-                Vec::new(),
-                Vec::new(),
-                span,
-            ));
-            prelude.extend(self.vt_conditional_local_rebinds(
-                &all_mutations,
-                &result_var,
-                true,
-                value_slots,
-                span,
-            ));
-        } else {
-            prelude.extend(self.vt_conditional_threaded_merge(
-                &all_mutations,
-                value_slots,
-                &result_var,
-                case_doc,
-                mutated_families,
-                family_binds,
-                frame,
-                span,
-            )?);
-        }
+        prelude.extend(self.vt_conditional_threaded_merge(
+            &all_mutations,
+            value_slots,
+            &result_var,
+            case_doc,
+            mutated_families,
+            family_binds,
+            frame,
+            span,
+        )?);
         let value =
             capture_value.then(|| ValueRef::Doc(docvec![CarrierRef::new(result_var).value()]));
         Ok(Some(VtConditionalLowered { prelude, value }))
@@ -1221,8 +991,7 @@ impl CoreErlangGenerator {
     ///
     /// Slot order is fixed: the arm's value (value position only, BT-3821),
     /// locals, then the family slot — [`ThreadedFamilies`]' own canonical
-    /// order, matching [`Self::vt_conditional_local_rebinds`]'s and
-    /// [`Self::vt_conditional_family_binds`]'s extraction order.
+    /// order, matching [`Self::vt_conditional_family_binds`]'s extraction order.
     ///
     /// When `families` is empty (and there is no value slot), this renders
     /// byte-identically to the original shape (bare value for one mutation,
@@ -1288,63 +1057,6 @@ impl CoreErlangGenerator {
             )
         };
         Document::Vec(vec![Document::Vec(preamble), return_doc])
-    }
-
-    /// Rebinds each of `all_mutations` from the case result as a
-    /// `let VAR = <result_var>` or `let VAR = element(N, <result_var>)`
-    /// statement, updating the scope so subsequent expressions see the new
-    /// variable names.
-    ///
-    /// `bare` says the case returns the single local directly rather than in a
-    /// tuple (one mutation, no family slot, no value slot). `slot_offset` is the
-    /// number of tuple elements ahead of the locals (`1` when the arms' value
-    /// opens the tuple, BT-3821).
-    fn vt_conditional_local_rebinds(
-        &mut self,
-        all_mutations: &[String],
-        result_var: &str,
-        bare: bool,
-        slot_offset: usize,
-        span: beamtalk_core::source_analysis::Span,
-    ) -> Vec<ThreadedStmt> {
-        if bare && all_mutations.len() == 1 {
-            // Single variable, no family threading: case returns the value directly.
-            let var = &all_mutations[0];
-            let core_var = Self::to_core_erlang_var(var);
-            self.bind_var(var, &core_var);
-            return vec![ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(core_var),
-                    " = ",
-                    leaf::var(result_var.to_string()),
-                    " in ",
-                ],
-                span,
-            )];
-        }
-        // Multiple variables (and/or a threaded family or value): case returns a
-        // tuple, extract with element/N.
-        all_mutations
-            .iter()
-            .enumerate()
-            .map(|(i, var)| {
-                let core_var = Self::to_core_erlang_var(var);
-                self.bind_var(var, &core_var);
-                ThreadedStmt::Statement(
-                    docvec![
-                        "let ",
-                        leaf::var(core_var),
-                        " = call 'erlang':'element'(",
-                        leaf::int_lit(i64::try_from(i + slot_offset + 1).unwrap_or(i64::MAX)),
-                        ", ",
-                        leaf::var(result_var.to_string()),
-                        ") in ",
-                    ],
-                    span,
-                )
-            })
-            .collect()
     }
 
     /// The merge of each of the conditional's threaded `families` out of the
@@ -1448,14 +1160,4 @@ impl CoreErlangGenerator {
         }
         extraction
     }
-}
-
-/// The arms of a last-position value-type read+write conditional
-/// ([`CoreErlangGenerator::emit_vt_conditional_case_to_var`]): a solo
-/// `ifTrue:`/`ifFalse:` (its block's value; the non-taken answer comes from
-/// [`SoloBoolean`] once the receiver var exists), or both `ifTrue:ifFalse:`
-/// arms.
-enum VtCondArms {
-    Solo(SoloBoolean, Document<'static>),
-    Both(Document<'static>, Document<'static>),
 }

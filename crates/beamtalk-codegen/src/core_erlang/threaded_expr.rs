@@ -262,18 +262,6 @@ impl CoreErlangGenerator {
                 " in\n",
             ]);
             result_var
-        } else if self.is_conditional_with_vt_local_threading(expr) {
-            match self.emit_vt_conditional_case_to_var(expr, &mut parts)? {
-                Some(result_var) => result_var,
-                None => return Ok(None),
-            }
-        } else if self.is_exception_construct_with_vt_local_threading(expr) {
-            // `on:do:`/`ensure:` — the third construct family this
-            // recognizes, alongside loops/foldl-list-ops and read+write
-            // conditionals. (ADR 0122: this predicate also answers `true`
-            // for `SelfVt` family threading, folding what used to be a
-            // two-predicate OR here into one call.)
-            self.emit_vt_exception_tuple_unwrap_to_var(expr, &mut parts)?
         } else {
             return Ok(None);
         };
