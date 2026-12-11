@@ -7,6 +7,9 @@ use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 /// The non-cell scope: every guard in force (an instance method outside cell mode, a value type).
 const NOT_CELL: LoopGuards = LoopGuards { cell_scope: false };
 
+/// BT-6013: a cell scope (actor method, actor closure, class method).
+const CELL: LoopGuards = LoopGuards { cell_scope: true };
+
 // ─── Helper constructors ────────────────────────────────────────────────────
 
 /// Creates a bare `CoreErlangGenerator` (not inside a class method).
@@ -233,6 +236,40 @@ fn select_direct_params_blocked_by_nested_list_op() {
     ));
 }
 
+#[test]
+fn select_direct_params_cell_scope_lifts_self_sends_and_field_writes() {
+    let threaded = vec!["x".to_string()];
+    let effects = clean_effects();
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_field_writes(&["n"]),
+        &effects
+    ));
+}
+
+#[test]
+fn select_direct_params_cell_scope_keeps_the_condition_guard() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.cond_has_state_effects = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &clean_body_analysis(),
+        &effects
+    ));
+}
+
 // ─── select_tuple_acc tests ─────────────────────────────────────────────────
 
 #[test]
@@ -305,6 +342,42 @@ fn select_tuple_acc_blocked_by_state_effects() {
         CodeGenContext::Actor,
         NOT_CELL,
         &analysis,
+        &effects
+    ));
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_lifts_self_sends_field_writes_and_cf_mutations() {
+    let threaded = vec!["x".to_string()];
+    let mut cf = clean_effects();
+    cf.has_cf_mutations = true;
+    for (analysis, effects) in [
+        (body_with_self_sends(), clean_effects()),
+        (body_with_field_writes(&["n"]), clean_effects()),
+        (clean_body_analysis(), cf),
+    ] {
+        assert!(ThreadingPlan::select_tuple_acc(
+            true,
+            &threaded,
+            CodeGenContext::Actor,
+            CELL,
+            &analysis,
+            &effects
+        ));
+    }
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_keeps_the_other_guards() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.has_conditional_threaded_writes = true;
+    assert!(!ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::Actor,
+        CELL,
+        &clean_body_analysis(),
         &effects
     ));
 }
