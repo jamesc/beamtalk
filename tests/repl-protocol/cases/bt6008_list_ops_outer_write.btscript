@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6008 (follows BT-5997): takeWhile:/dropWhile:/partition: whose block writes
+// a REPL binding behave as they do when it writes nothing: takeWhile:/dropWhile:
+// stop evaluating at the first false, and partition: answers a Dictionary.
+
+n := 0
+// => 0
+
+#(1, 2, 30, 4) takeWhile: [:x | n := n + 1. x < 10]
+// => [1,2]
+
+n
+// => 3
+
+n := 0
+// => 0
+
+#(1, 2, 30, 4) dropWhile: [:x | n := n + 1. x < 10]
+// => [30,4]
+
+n
+// => 3
+
+n := 0
+// => 0
+
+r := #(1, -2, 3) partition: [:x | n := n + 1. x > 0]
+// => _
+
+n
+// => 3
+
+r at: "matching"
+// => [1,3]
+
+r at: "nonMatching"
+// => [-2]

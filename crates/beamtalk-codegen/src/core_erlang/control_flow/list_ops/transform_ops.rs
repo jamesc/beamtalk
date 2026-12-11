@@ -364,7 +364,7 @@ impl CoreErlangGenerator {
     ///
     /// Accumulator is `{ResultList, StillTaking, StateVars...}`.
     /// Once predicate returns false, `StillTaking` flips to false and all
-    /// subsequent elements are excluded; in a cell frame they are not evaluated.
+    /// subsequent elements are excluded and, in every frame, not evaluated.
     pub(in crate::core_erlang) fn generate_list_take_while_with_mutations(
         &mut self,
         receiver: &Expression,
@@ -376,8 +376,9 @@ impl CoreErlangGenerator {
     /// Generates code for `list dropWhile:` with mutation analysis.
     ///
     /// Without mutations: falls through to `lists:dropwhile/2`.
-    /// With mutations: uses `lists:foldl` processing ALL elements, tracking
-    /// a `StillDropping` flag that flips to false on first predicate failure.
+    /// With mutations: uses `lists:foldl`, tracking a `StillDropping` flag that
+    /// flips to false on first predicate failure; from then on the block is
+    /// skipped and each item is kept (BT-5997, BT-6008).
     pub(in crate::core_erlang) fn generate_list_drop_while(
         &mut self,
         receiver: &Expression,
@@ -476,8 +477,8 @@ impl CoreErlangGenerator {
     /// Generates stateful `partition:` using `lists:foldl` with state threading.
     ///
     /// Accumulator is `{MatchList, NoMatchList, StateVars...}`.
-    /// Result is `{lists:reverse(MatchList), lists:reverse(NoMatchList)}` (a 2-tuple, converted to
-    /// `#(matches, nonMatches)` by the runtime).
+    /// Result is `beamtalk_list:partition_result(Match, NoMatch)`: the `Dictionary`
+    /// `partition:` answers when the block writes nothing (BT-5997, BT-6008).
     pub(in crate::core_erlang) fn generate_list_partition_with_mutations(
         &mut self,
         receiver: &Expression,

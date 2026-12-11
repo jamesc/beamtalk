@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Behaviour change: `takeWhile:`, `dropWhile:` and `partition:` whose block writes a local behave the same as when it writes nothing, in class methods, value-type methods and the REPL (BT-6008).** A block that wrote a local made these three evaluate the block for every element, and `partition:` answered a list pair `#(matching, nonMatching)`. They now stop evaluating the block at the first false for `takeWhile:`/`dropWhile:` (3 evaluations of `#(1, 2, 30, 4)` with `[:x | x < 10]`, not 4), and `partition:` answers a `Dictionary` with the `matching` and `nonMatching` keys, as actors do (BT-5997). Code that read the pair with `first`/`last` should use `at: "matching"` / `at: "nonMatching"`. The write to the local is also kept now: in a class or value-type method it was silently dropped at statement position, and as the last expression the method answered an internal tuple instead of the op's value. The same holds for `flatMap:` and `sort:`.
+
 ## 0.8.0 — 2026-12-11
 
 ### Upgrading from 0.7
@@ -44,8 +46,6 @@ These entries change behaviour. Each entry below carries the detail, the migrati
 ### Standard Library
 
 - **Fix: `List>>partition:` keys are now real `String`s, so `result at: "matching"` finds them (BT-5998).** The Dictionary printed `"matching"` and `"nonMatching"` but stored raw binaries, so lookup by the documented String key raised key-not-found, in actors and non-actor code alike. The keys are now tagged `String` values.
-
-- **Fix: in class and value-type methods, `takeWhile:`, `dropWhile:` and `partition:` behave the same whether or not the block writes a local (BT-6008).** A block that wrote a local the method holds made these three evaluate the block for every element, and `partition:` answered a list pair `#(matching, nonMatching)`. They now match a block that writes nothing, and actors (BT-5997): `takeWhile:`/`dropWhile:` stop evaluating the block at the first false (3 evaluations of `#(1, 2, 30, 4)` with `[:x | x < 10]`, not 4), and `partition:` answers a `Dictionary` with the `matching` and `nonMatching` keys.
 
 - **Actors: `takeWhile:` and `dropWhile:` stop at the first false, and `partition:` answers a `Dictionary`, whether the block writes fields or a local (BT-5980, BT-5997, ADR 0156 Phase 2c).** In an actor method, a block that wrote a field made these three fold over every element, so `takeWhile:`/`dropWhile:` evaluated the block for all of them and `partition:` answered a list pair `#(matching, nonMatching)`. They now behave as they do in non-actor code (owner decision, 2026-12-10): evaluation stops at the first false (3 evaluations of `#(1, 2, 30, 4)` with `[:x | x < 10]`, not 4), and `partition:` answers a `Dictionary` with the `matching` and `nonMatching` keys. A block that writes a local the method holds behaves the same way (BT-5997): the stateful fold skips the block once `takeWhile:`/`dropWhile:` have passed their first false, and `partition:` answers the `Dictionary`. `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:` and `sort:` whose block writes such a local no longer keep the threaded lowering; the write is kept as before. A `^` in a loop body moved to cell mode in BT-5981.
 

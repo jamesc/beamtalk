@@ -747,7 +747,7 @@ impl CoreErlangGenerator {
             return Some(locals);
         }
         // BT-5980 (ADR 0156 Phase 2c): a list operation outside core's producer
-        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell
+        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell, class or value-type
         // frame and writes an outer local.
         if self.is_list_op_statement(inner) {
             let set = self.threaded_locals_of(inner)?;
@@ -1010,7 +1010,8 @@ impl CoreErlangGenerator {
     /// `on:do:`/`ensure:`), whose element 2 is the next `State`.
     pub(super) fn construct_tuple_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         // BT-5980: a list operation outside core's producer table, as a
-        // statement in a cell frame ([`Self::is_list_op_statement`]): its
+        // statement in a cell, class or value-type frame
+        // ([`Self::is_list_op_statement`]): its
         // fold packs the locals it writes, whatever the table says.
         if self.is_list_op_statement(expr) {
             return self
