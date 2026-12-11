@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Announcements: a block handler now receives announcements in the order they were made (BT-6007, ADR 0093).** A block given to `when:do:`, `when:doOnce:` or `when:send:to:` used to run each announcement in a new process, so two announcements from one sender could reach it in reverse order and leave a handler holding a stale value. Each subscription now has its own delivery process that runs its handler for one announcement at a time, in announcement order. Subscriptions stay independent: a slow or failing handler delays only its own later announcements, never the publisher or other subscriptions, and a handler that raises is logged while the next announcement still runs. The delivery process ends when the subscription ends (unsubscribe, subscriber exit, announcer shutdown). A handler that unsubscribes itself finishes its current run, and announcements queued behind it are dropped. The queue is unbounded: a handler that cannot keep up lets announcements pile up in memory. Announcements from different announcing processes have no order relative to each other, and `announceAndWait:` is unchanged.
+
 ## 0.8.0 — 2026-12-11
 
 ### Upgrading from 0.7
