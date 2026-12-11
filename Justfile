@@ -2680,6 +2680,14 @@ fuzz-corpus-lint CORPUS_DIRS="stdlib/test tests/repl-protocol/cases":
 # Coverage
 # ═══════════════════════════════════════════════════════════════════════════
 
+# Coverage of the REPL compile path (BT-6009): `just test-repl-protocol` under
+# `cargo llvm-cov` with `beamtalk-compiler-port` instrumented. Writes
+# target/coverage-repl/repl.json; classify with scripts/coverage-fn-classify.py.
+# Needs a built stdlib (`just build-stdlib`). Not part of `just ci`.
+[unix]
+coverage-repl: build-stdlib
+    scripts/coverage-repl.sh
+
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime
 [unix]
