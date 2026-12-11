@@ -1808,3 +1808,383 @@ TestCase subclass: MutationMatrixTest
     self assert: (r at: "matching") equals: #(1, 3)
     self assert: (r at: "nonMatching") equals: #(-2)
     self assert: (self.a partitionResultInIfTrue: #(1, -2, 3) flag: false) equals: false
+
+  // BT-6022: an outer-local write in a list-op block inside `on:do:` or
+  // `Result tryDo:` (statement, and inside an `ifTrue:` arm) survives, in class and
+  // value-type methods. The method answers the number of block evaluations.
+  testClassTakeWhileInOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass takeWhileInOnDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassTakeWhileInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass takeWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass takeWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassTakeWhileInTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass takeWhileInTryDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassTakeWhileInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass takeWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass takeWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassDropWhileInOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass dropWhileInOnDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassDropWhileInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass dropWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass dropWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassDropWhileInTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass dropWhileInTryDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassDropWhileInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass dropWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass dropWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassPartitionInOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass partitionInOnDo: #(1, -2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassPartitionInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass partitionInIfTrueOnDo: #(1, -2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass partitionInIfTrueOnDo: #(1, -2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassPartitionInTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass partitionInTryDo: #(1, -2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassPartitionInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass partitionInIfTrueTryDo: #(1, -2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass partitionInIfTrueTryDo: #(1, -2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassFlatMapInOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass flatMapInOnDo: #(1, 2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassFlatMapInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass flatMapInIfTrueOnDo: #(1, 2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass flatMapInIfTrueOnDo: #(1, 2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassFlatMapInTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass flatMapInTryDo: #(1, 2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testClassFlatMapInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass flatMapInIfTrueTryDo: #(1, 2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass flatMapInIfTrueTryDo: #(1, 2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassSortInOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass sortInOnDo: #(3, 1, 2) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    tally stop
+
+  testClassSortInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass sortInIfTrueOnDo: #(3, 1, 2) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass sortInIfTrueOnDo: #(3, 1, 2) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testClassSortInTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass sortInTryDo: #(3, 1, 2) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    tally stop
+
+  testClassSortInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass sortInIfTrueTryDo: #(3, 1, 2) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (MutationMatrixClass sortInIfTrueTryDo: #(3, 1, 2) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueTakeWhileInOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v takeWhileInOnDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueTakeWhileInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v takeWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v takeWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueTakeWhileInTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v takeWhileInTryDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueTakeWhileInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v takeWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v takeWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueDropWhileInOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v dropWhileInOnDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueDropWhileInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v dropWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v dropWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueDropWhileInTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v dropWhileInTryDo: #(1, 2, 30, 4) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueDropWhileInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v dropWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v dropWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValuePartitionInOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v partitionInOnDo: #(1, -2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValuePartitionInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v partitionInIfTrueOnDo: #(1, -2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v partitionInIfTrueOnDo: #(1, -2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValuePartitionInTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v partitionInTryDo: #(1, -2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValuePartitionInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v partitionInIfTrueTryDo: #(1, -2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v partitionInIfTrueTryDo: #(1, -2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueFlatMapInOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v flatMapInOnDo: #(1, 2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueFlatMapInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v flatMapInIfTrueOnDo: #(1, 2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v flatMapInIfTrueOnDo: #(1, 2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueFlatMapInTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v flatMapInTryDo: #(1, 2, 3) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    self assert: n equals: 3
+    tally stop
+
+  testValueFlatMapInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v flatMapInIfTrueTryDo: #(1, 2, 3) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v flatMapInIfTrueTryDo: #(1, 2, 3) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueSortInOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v sortInOnDo: #(3, 1, 2) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    tally stop
+
+  testValueSortInIfTrueOnDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v sortInIfTrueOnDo: #(3, 1, 2) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v sortInIfTrueOnDo: #(3, 1, 2) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+
+  testValueSortInTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v sortInTryDo: #(3, 1, 2) tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    tally stop
+
+  testValueSortInIfTrueTryDo =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v sortInIfTrueTryDo: #(3, 1, 2) flag: true tally: tally
+    self assert: n equals: tally count
+    self assert: n > 0 equals: true
+    c := tally count
+    self assert: (v sortInIfTrueTryDo: #(3, 1, 2) flag: false tally: tally) equals: 0
+    self assert: tally count equals: c
+    tally stop
+

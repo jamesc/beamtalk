@@ -553,3 +553,275 @@ Value subclass: MutationMatrixValue
             x > 0
           ]
       ]
+
+  // BT-6022: the same ops inside `on:do:` (statement, and in an `ifTrue:` arm) and
+  // `Result tryDo:`. Each answers the outer local's final value.
+  takeWhileInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  takeWhileInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  takeWhileInTryDo: items tally: tally =>
+    n := 0
+    Result tryDo: [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ]
+    n
+
+  takeWhileInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result tryDo: [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ]
+      ]
+    n
+
+  dropWhileInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  dropWhileInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            dropWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  dropWhileInTryDo: items tally: tally =>
+    n := 0
+    Result tryDo: [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ]
+    n
+
+  dropWhileInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result tryDo: [
+          items
+            dropWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ]
+      ]
+    n
+
+  partitionInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  partitionInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            partition: [:x |
+              n := n + 1
+              tally bump
+              x > 0
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  partitionInTryDo: items tally: tally =>
+    n := 0
+    Result tryDo: [
+      items
+        partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+    ]
+    n
+
+  partitionInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result tryDo: [
+          items
+            partition: [:x |
+              n := n + 1
+              tally bump
+              x > 0
+            ]
+        ]
+      ]
+    n
+
+  flatMapInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  flatMapInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            flatMap: [:x |
+              n := n + 1
+              tally bump
+              #(x, x)
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  flatMapInTryDo: items tally: tally =>
+    n := 0
+    Result tryDo: [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+    ]
+    n
+
+  flatMapInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result tryDo: [
+          items
+            flatMap: [:x |
+              n := n + 1
+              tally bump
+              #(x, x)
+            ]
+        ]
+      ]
+    n
+
+  sortInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  sortInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  sortInTryDo: items tally: tally =>
+    n := 0
+    Result tryDo: [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ]
+    n
+
+  sortInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result tryDo: [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ]
+      ]
+    n

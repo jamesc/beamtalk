@@ -973,7 +973,22 @@ pub fn exception_arms_lower_as_producer(
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
 ) -> bool {
-    arms_lower_as_producer(arms, kind, bound_outside, true, &|_| false)
+    exception_arms_lower_as_producer_with(arms, kind, bound_outside, &|_| false)
+}
+
+/// BT-6022: [`exception_arms_lower_as_producer`] for a caller that lowers some
+/// arm statements as producers itself, as
+/// [`conditional_arms_lower_as_producer_with`] does for a conditional. The
+/// Phase 0 position check calls [`exception_producer_writes`] (nothing is a
+/// producer beyond the table), so its decisions and diagnostics are unchanged.
+#[must_use]
+pub fn exception_arms_lower_as_producer_with(
+    arms: &[&Block],
+    kind: RootMethodKind,
+    bound_outside: &dyn Fn(&str) -> bool,
+    statement_producer: &dyn Fn(&Expression) -> bool,
+) -> bool {
+    arms_lower_as_producer(arms, kind, bound_outside, true, statement_producer)
 }
 
 /// The one rule behind [`conditional_arms_lower_as_producer`] and
@@ -1039,7 +1054,8 @@ fn arm_statement_lowers(
             && (operand_producer_writes(e, arm_bound).is_some()
                 || conditional_producer_writes_with(e, arm_bound, kind, statement_producer)
                     .is_some()
-                || exception_producer_writes(e, arm_bound, kind).is_some()
+                || exception_producer_writes_with(e, arm_bound, kind, statement_producer)
+                    .is_some()
                 || match_producer_writes(e, arm_bound, kind).is_some())
         {
             producers.push(e.span());
@@ -1162,8 +1178,25 @@ pub fn exception_producer_writes(
     bound_outside: &dyn Fn(&str) -> bool,
     kind: RootMethodKind,
 ) -> Option<Vec<OuterLocalWrite>> {
+    exception_producer_writes_with(expr, bound_outside, kind, &|_| false)
+}
+
+/// BT-6022: [`exception_producer_writes`] for a caller that lowers some arm
+/// statements as producers itself
+/// ([`conditional_arms_lower_as_producer_with`]); also the rule for an
+/// exception construct nested in an arm, so a list-op statement inside it is
+/// judged as it is one level up. The Phase 0 check calls
+/// [`exception_producer_writes`].
+#[must_use]
+pub fn exception_producer_writes_with(
+    expr: &Expression,
+    bound_outside: &dyn Fn(&str) -> bool,
+    kind: RootMethodKind,
+    statement_producer: &dyn Fn(&Expression) -> bool,
+) -> Option<Vec<OuterLocalWrite>> {
     let arms = exception_arm_blocks(expr)?;
-    if !exception_send_lowers_as_producer(expr, &arms, kind, bound_outside) {
+    if !exception_send_lowers_as_producer_with(expr, &arms, kind, bound_outside, statement_producer)
+    {
         return None;
     }
     let construct = local_threading_construct(expr)?;
@@ -1193,6 +1226,21 @@ pub fn exception_send_lowers_as_producer(
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
 ) -> bool {
+    exception_send_lowers_as_producer_with(expr, arms, kind, bound_outside, &|_| false)
+}
+
+/// BT-6022: [`exception_send_lowers_as_producer`] for a caller that lowers some
+/// arm statements as producers itself
+/// ([`conditional_arms_lower_as_producer_with`]). Codegen's
+/// `exception_producer_locals` passes its list-op-statement recogniser.
+#[must_use]
+pub fn exception_send_lowers_as_producer_with(
+    expr: &Expression,
+    arms: &[&Block],
+    kind: RootMethodKind,
+    bound_outside: &dyn Fn(&str) -> bool,
+    statement_producer: &dyn Fn(&Expression) -> bool,
+) -> bool {
     match local_threading_construct(expr).map(|c| c.family) {
         // The block is a `BranchArm` frame whose `StateAcc` the runtime's
         // `tryDo:/2` threads, so the rule is a conditional arm's: a nested
@@ -1200,9 +1248,14 @@ pub fn exception_send_lowers_as_producer(
         // value-type block writes no field (its tuple carries no `Self`).
         Some(LocalThreadingFamily::TryDo) => {
             matches!(arms, [body] if body.parameters.is_empty())
-                && conditional_arms_lower_as_producer(arms, kind, bound_outside)
+                && conditional_arms_lower_as_producer_with(
+                    arms,
+                    kind,
+                    bound_outside,
+                    statement_producer,
+                )
         }
-        _ => exception_arms_lower_as_producer(arms, kind, bound_outside),
+        _ => exception_arms_lower_as_producer_with(arms, kind, bound_outside, statement_producer),
     }
 }
 

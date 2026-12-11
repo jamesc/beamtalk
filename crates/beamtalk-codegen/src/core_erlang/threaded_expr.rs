@@ -932,13 +932,20 @@ impl CoreErlangGenerator {
     /// frame.
     pub(super) fn exception_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         use beamtalk_core::semantic_analysis::block_facts::{
-            exception_arm_blocks, exception_send_lowers_as_producer,
+            exception_arm_blocks, exception_send_lowers_as_producer_with,
         };
         let arms = exception_arm_blocks(expr)?;
         let kind = self.root_method_kind()?;
-        if !exception_send_lowers_as_producer(expr, &arms, kind, &|name| {
-            self.binds_threadable_local(name)
-        }) {
+        // BT-6022: a list-op statement ([`Self::is_list_op_statement`]) in a
+        // protected body, handler or cleanup is a producer of its frame, as in a
+        // conditional arm (`conditional_producer_locals`, BT-6020).
+        if !exception_send_lowers_as_producer_with(
+            expr,
+            &arms,
+            kind,
+            &|name| self.binds_threadable_local(name),
+            &|stmt| self.is_list_op_statement(stmt),
+        ) {
             return None;
         }
         let Some(set) = self.threaded_locals_of(expr) else {
