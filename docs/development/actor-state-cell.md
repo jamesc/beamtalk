@@ -885,9 +885,10 @@ BT-5982.
 **List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of
 them whose block writes an outer local is a local-threading producer in a cell
-frame (a cell-mode method body, or a closure in one): its fold packs the locals
+frame (a cell-mode method body, or a closure in one) and, since BT-6008, in a
+class or value-type method: its fold packs the locals
 it writes into the construct tuple and the statement rebinds them
-(`is_cell_list_op_statement`, which `construct_tuple_locals`,
+(`is_list_op_statement`, which `construct_tuple_locals`,
 `producer_locals_at_site` and the site registration read). Core's producer
 table (`producer_body_arg_index`) is unchanged on purpose: the Phase 0 position
 check reads it, and it still rejects a write of these ops in an assignment, `^`

@@ -747,8 +747,8 @@ impl CoreErlangGenerator {
             return Some(locals);
         }
         // BT-5980 (ADR 0156 Phase 2c): a list operation outside core's producer
-        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell, class or value-type
-        // frame and writes an outer local.
+        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell,
+        // class or value-type frame and writes an outer local.
         if self.is_list_op_statement(inner) {
             let set = self.threaded_locals_of(inner)?;
             return (set.lowered == set.names).then_some(set.lowered);
