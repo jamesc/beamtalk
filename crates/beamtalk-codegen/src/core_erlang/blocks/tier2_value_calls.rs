@@ -8,9 +8,7 @@
 //! Classifies `value:`-family sends on an inline literal block that mutates
 //! threaded state, and control-flow expressions that mutate threaded state.
 
-use crate::core_erlang::carrier::Lowered;
-use crate::core_erlang::{CoreErlangGenerator, Result};
-use beamtalk_cerl_doc::Document;
+use crate::core_erlang::CoreErlangGenerator;
 use beamtalk_core::ast::Expression;
 
 impl CoreErlangGenerator {
@@ -64,55 +62,6 @@ impl CoreErlangGenerator {
             }
         }
         false
-    }
-
-    /// Returns captured mutation variable names for an inline literal block
-    /// receiver (`[block] value`/`value:`/...) that `is_tier2_value_call`
-    /// proved mutates outer locals, so the caller can rebind them after the
-    /// call. A `Cascade` is normalised to its true underlying receiver first.
-    //
-    // Widened from private to
-    // `pub(in crate::core_erlang)` so `control_flow/conditionals.rs`
-    // can rebind captured local-var mutations for a bare `Tier2ValueCall`
-    // statement inside a conditional branch, mirroring this file's own
-    // `Tier2ValueCall` handling.
-    pub(in crate::core_erlang) fn get_inline_block_captured_mutations(
-        expr: &Expression,
-    ) -> Option<Vec<String>> {
-        Self::inline_block_captured_mutations(expr)
-    }
-
-    /// Generates the `Document` for an expression already classified as
-    /// `BodyExprKind::Tier2ValueCall` or the RHS of
-    /// `BodyExprKind::LocalAssignTier2`: a `value`-family send on an inline
-    /// literal block that mutates state, whose raw `{Result, NewState}` tuple
-    /// the caller unpacks. Also called from `control_flow/mod.rs`'s
-    /// `lower_local_var_assignment_bind` for the same reason.
-    ///
-    /// A block stored in a field is not a `Tier2ValueCall`: a block that
-    /// writes a field or a captured local and is stored in a field is a
-    /// compile error (ADR 0133, BT-3902/BT-3922), so a field only ever holds
-    /// a Tier 1 block (BT-3986).
-    pub(in crate::core_erlang) fn generate_tier2_value_call_doc(
-        &mut self,
-        expr: &Expression,
-    ) -> Result<Document<'static>> {
-        if let Expression::MessageSend { receiver, .. } = expr {
-            // BT-3982: a literal block receiver is inlined by
-            // `generate_block_value_inline_with_mutations`, whose raw tuple
-            // this statement's caller unpacks: the one consumed site. Only a
-            // block the actor producer does not claim reaches here in a normal
-            // compile (one it claims is classified to the producer), so the
-            // registration is a safety net for a statement that stays on this
-            // path and must not be reported.
-            if let Expression::Block(block) = receiver.as_ref() {
-                self.tier2_evaluated_block_sites.insert(block.span);
-                let doc = self.lower_expression(expr).map(Lowered::into_doc);
-                self.tier2_evaluated_block_sites.remove(&block.span);
-                return doc;
-            }
-        }
-        self.expression_doc(expr)
     }
 
     /// Checks if a control flow expression actually threads state through mutations.

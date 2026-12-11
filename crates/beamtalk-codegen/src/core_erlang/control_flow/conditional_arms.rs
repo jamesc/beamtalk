@@ -7,12 +7,10 @@
 use super::super::gen_server::BodyExprKind;
 use super::super::statement_kinds::{StmtCx, StmtTail};
 use super::super::threaded_ir::{
-    self, BindOp, FrameId, RebindFrame, RebindFrameKind, ThreadedStmt, ThreadingMode, ValueRef,
+    self, FrameId, RebindFrame, RebindFrameKind, ThreadedStmt, ThreadingMode, ValueRef,
     VersionPrefix, VersionedVar,
 };
-use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
-use super::LocalWrite;
 use super::StateAccFallbackReason;
 use super::conditionals::ArmFrame;
 use crate::core_erlang::carrier::CarrierRef;
@@ -241,37 +239,9 @@ impl CoreErlangGenerator {
                 continue;
             }
 
-            // BT-4000: `self.f := <conditional whose receiver is sequenced>` is
-            // lowered by C1, whose `lower_field_assignment_bind` threads the
-            // value ahead, so the receiver's `Bind`s are this arm's own
-            // statements rather than text inside C6's raw tuple. BT-3982: so is
-            // `self.f := <evaluated block that is a producer>`.
-            let kind = match kind {
-                BodyExprKind::FieldAssignmentControlFlow
-                    if matches!(expr, Expression::Assignment { value, .. }
-                        if self.is_construct_with_sequenced_operand(value)
-                            || self.evaluated_block_is_producer(value)) =>
-                {
-                    BodyExprKind::FieldAssignment
-                }
-                kind => kind,
-            };
             match kind {
-                // C1
-                BodyExprKind::FieldAssignment => {
-                    self.lower_stmt_field_assignment(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
-                }
                 // C2/C3/C4
-                BodyExprKind::LocalAssignPure
-                | BodyExprKind::LocalAssignTier2
-                | BodyExprKind::LocalAssignControlFlow
-                | BodyExprKind::LocalAssignSelfSend => {
+                BodyExprKind::LocalAssignPure | BodyExprKind::LocalAssignControlFlow => {
                     self.lower_arm_local_assign(cx, &mut last_result, &mut stmts)?;
                 }
                 // C5 — exempt from Bind modeling: no state version is
@@ -282,87 +252,6 @@ impl CoreErlangGenerator {
                         &mut StmtTail::Arm {
                             last_result: &mut last_result,
                         },
-                        &mut stmts,
-                    )?;
-                }
-                // C6 — self.field := <control-flow-with-mutations>.
-                // The sanctioned Gensym two-hop.
-                //
-                // BT-3913: a RHS that is a local-threading producer at a
-                // producer site (`self.n := #(1, 2) do: [...]` in an arm) is
-                // spliced as a prelude by `thread_ahead` and `expression_doc`
-                // reads back its already-unwrapped value; compiling it in place
-                // drops the write and trips `ProducerSiteNotThreaded`. That is
-                // exactly the method-root field assignment, so it goes through
-                // the one lowering (`lower_field_assignment_bind`, BT-4369):
-                // thread ahead, `let Val = <value>`, `Put` the field.
-                //
-                // The unwrapped value covers loop and fold producers too, not
-                // just `thread_ahead_unwraps` shapes (inline control flow,
-                // exception and evaluated-block producers): `thread_ahead`
-                // splices a loop's prelude and `expression_doc` answers
-                // `element(1, <carrier>)`, so the tuple two-hop below would
-                // re-unwrap the plain value and raise `badarg` at run time.
-                // Like C3b's guard (`control_flow_has_mutations &&
-                // !expr_has_local_producer && !thread_ahead_unwraps`), only a
-                // RHS with mutations but no local producer still answers a
-                // closed `{Value, State}` tuple here.
-                BodyExprKind::FieldAssignmentControlFlow => {
-                    self.lower_arm_field_assignment_control_flow(cx, &mut last_result, &mut stmts)?;
-                }
-                // C7 — self fieldAt: name put: value. Dynamic field
-                // name ⇒ §Dynamic-field-puts option 1 (Direct, not Put).
-                BodyExprKind::SelfFieldAtPut => {
-                    self.lower_stmt_self_field_at_put(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
-                }
-                // C7b — self clearField: name (ADR 0124 §1/B4), mirroring C7
-                // immediately above: same `BindOp::Direct` shape with
-                // `maps:remove` in place of `maps:put` and no value argument
-                // to thread. Returns `Self` (`clearField: -> Self`,
-                // `lower_stmt_self_clear_field`'s own convention) rather
-                // than a written value.
-                BodyExprKind::SelfClearField => {
-                    self.lower_stmt_self_clear_field(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
-                }
-                // C8 — self fieldAt: name put: <control-flow-with-mutations>.
-                BodyExprKind::SelfFieldAtPutControlFlow => {
-                    self.lower_arm_self_field_at_put_control_flow(
-                        cx,
-                        &mut last_result,
-                        &mut stmts,
-                    )?;
-                }
-                // BT-4000: `{a, b} := <conditional whose receiver is sequenced>`:
-                // the value's prelude is this arm's own statements (C9's raw
-                // tuple would hold the receiver's `Bind`s inside it).
-                BodyExprKind::DestructureAssignmentControlFlow
-                    if matches!(expr, Expression::DestructureAssignment { value, .. }
-                        if self.is_construct_with_sequenced_operand(value)) =>
-                {
-                    self.lower_arm_destructure_assignment_producer(
-                        cx,
-                        &mut last_result,
-                        &mut stmts,
-                    )?;
-                }
-                // C9 — {a, b} := <control-flow-with-mutations>. No
-                // Gensym hop — element(2, tuple) binds State(v+1) directly.
-                BodyExprKind::DestructureAssignmentControlFlow => {
-                    self.lower_arm_destructure_assignment_control_flow(
-                        cx,
-                        &mut last_result,
                         &mut stmts,
                     )?;
                 }
@@ -391,34 +280,7 @@ impl CoreErlangGenerator {
                 BodyExprKind::ControlFlowWithMutations => {
                     self.lower_arm_control_flow_with_mutations(cx, &mut last_result, &mut stmts)?;
                 }
-                // C11 — a Tier 2 `value(:...)` call on a stored
-                // block. Non-last carries the newline quirk
-                // (`")\n in let "`) confirmed against real compiled output.
-                BodyExprKind::Tier2ValueCall => {
-                    self.lower_arm_tier2_value_call(cx, &mut last_result, &mut stmts)?;
-                }
-                // C12b — a same-class self-send dispatched through
-                // `safe_dispatch`/a sealed call, which itself may mutate
-                // `self`'s state — returns `{Result, NewState}`. Unlike the
-                // C12 catch-all below (whose `expression_doc` render+`let`
-                // discards everything but the raw tuple value), this must
-                // Bind the returned `NewState` as this branch's own next
-                // real `State` version, mirroring C11
-                // (`ControlFlowWithMutations`)'s tuple-unpack `Bind` above —
-                // otherwise a mutation performed via the self-send (as
-                // opposed to a direct `self.field := value`) is silently
-                // dropped once the branch closes.
-                BodyExprKind::DispatchingSelfSend => {
-                    self.lower_stmt_dispatching_self_send(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
-                }
-                // C12 — catch-all pure statements (EarlyReturn, SuperSend,
-                // ErrorSend, Pure).
+                // C12 — catch-all pure statements (EarlyReturn, Pure).
                 //
                 // ADR 0118 phase 2a/2b: before compiling,
                 // thread ahead (as real `Bind`s pushed into `stmts`) every
@@ -463,45 +325,8 @@ impl CoreErlangGenerator {
         Ok(self.render_branch_arm(stmts, frame, final_version, block.span, arm))
     }
 
-    // C0b — `^self otherMethod` (early return whose value is
-    // a dispatching actor self-send, e.g. `ifTrue: [^self
-    // configureVictim]`). `classify_body_expr` always classifies the
-    // outer `Return` as `EarlyReturn` (never `DispatchingSelfSend` —
-    // that classification only applies to a bare, un-returned
-    // self-send), so without this check the statement below falls to
-    // the C12 catch-all, which renders the whole `Return` as one
-    // opaque `expression_doc` blob via the generic AST-directed
-    // `Expression::Return` handler. That handler (pre-ADR-0118-phase-5b)
-    // reached `generate_self_dispatch`'s *closed* form for a plain
-    // self-send value — which computed the call's `Result` but
-    // dropped its `NewState`, so the NLR throw's 4-tuple carried
-    // this branch's
-    // pre-call `StateAcc` instead of the mutation the self-send just
-    // made. The call still runs; its effects vanish the instant this
-    // `^` unwinds. Confirmed by `ThreadedIr::verify()` itself: the
-    // opaque blob's raw text and this loop's own version bookkeeping
-    // silently diverge (`report_threaded_ir_verify_errors` panics
-    // debug-fatal on this exact shape).
-    //
-    // Mirrors C12b's `DispatchingSelfSend` Bind pattern immediately
-    // below: dispatch via `generate_self_dispatch_call_doc_for`, Bind the
-    // arm's next real `State` version from the call's `NewState`
-    // element, then throw the NLR tuple against *that* version
-    // instead of the branch's stale entry state — the same
-    // `generate_self_dispatch_parts`-vs-closed distinction
-    // `lower_body_exprs_with_reply`'s own `DispatchingSelfSend` arm
-    // already applies for the top-level (unnested) `^self foo` shape
-    // — just expressed as this loop's own `Bind`+`Statement`
-    // pair rather than that flat body lowering's open let-chain, since
-    // this arm's `ThreadedIr` wrapper needs the version bump to be a
-    // real, verifiable production, not text buried in an opaque `Doc`.
-    // excludes class methods (`in_class_method()`) for the
-    // same reason `mod.rs`'s `Expression::Return` handler does —
-    // `generate_self_dispatch_call_doc_for` unconditionally threads
-    // `current_state_var()` (Actor instance state), which a class
-    // method does not have — so a class-method self-send here falls
-    // to the C12 catch-all below instead, unchanged from before this
-    // fix.
+    // C0b — `^ (self.field := ...)` in an arm: the field write is lowered as
+    // its own `Bind`, then the NLR throw carries the assigned value.
     fn lower_arm_early_return_value(
         &mut self,
         cx: StmtCx<'_>,
@@ -515,47 +340,6 @@ impl CoreErlangGenerator {
             frame,
             ..
         } = cx;
-        if !self.threads_no_actor_state()
-            && matches!(
-                self.classify_body_expr(value),
-                BodyExprKind::DispatchingSelfSend
-            )
-        {
-            // ADR 0118 phase 2a: `threaded_expression`'s
-            // producer path (`is_prelude_producer`, matching this
-            // arm's own `is_dispatching_actor_self_send`
-            // classification exactly, per C12b's identical swap
-            // above) replaces `dispatch_self_send_as_bind` —
-            // same `Statement`+`Bind` pair, plus (a genuine fix)
-            // `value`'s own arguments are now sequenced too
-            // (`^self log: (self nextId)`), which the old direct
-            // call never threaded.
-            let tv = self.threaded_expression(value, frame)?;
-            stmts.extend(tv.prelude);
-            let dispatch_value_doc = self.threaded_value_doc(&tv.value);
-            let nlr_token = self.current_nlr_token().cloned().ok_or_else(|| {
-                CodeGenError::Internal(
-                    "BT-3374: EarlyReturn classification implies an active NLR \
-                         context, but none is set"
-                        .to_string(),
-                )
-            })?;
-            let new_state = self.current_state_var();
-            // BT-4535: the node stores `new_state` to the cell
-            // before the throw where the cell is live.
-            let (throw, throw_var) = self.nlr_throw_stmt(
-                nlr_token,
-                ValueRef::Doc(dispatch_value_doc),
-                new_state,
-                span,
-            );
-            stmts.push(throw);
-            if is_last {
-                *last_result = Some(ValueRef::Var(throw_var));
-            }
-            return Ok(true);
-        }
-
         // BT-3495: `^ (self.field := ...)` — the RHS is itself
         // a field write, at any parenthesization depth (the
         // same "value-carrying parent" shape BT-3493 fixed for
@@ -564,10 +348,8 @@ impl CoreErlangGenerator {
         // through the SAME real-`Bind` producer C1
         // (`lower_field_assignment_bind`) uses for a bare
         // `self.field := ...` statement, then throw the NLR
-        // tuple carrying the assigned value — mirroring C0b's
-        // `DispatchingSelfSend` throw immediately above, just
-        // with the field write's own value in place of the
-        // self-send's result.
+        // tuple carrying the assigned value — then throw the NLR
+        // tuple carrying the assigned value.
         if let Some(field_write) = self.local_assign_field_write(value) {
             let field_val_var =
                 self.lower_field_assignment_bind(field_write, frame, span, stmts)?;
@@ -628,81 +410,6 @@ impl CoreErlangGenerator {
                 docvec!["let ", leaf::var(seq_var), " = ", expr_doc, " in "],
                 span,
             ));
-        }
-        Ok(())
-    }
-
-    // Not shared with the method walker (`lower_reply_tier2_value_call`); see `lower_arm_local_assign`.
-    fn lower_arm_tier2_value_call(
-        &mut self,
-        cx: StmtCx<'_>,
-        last_result: &mut Option<ValueRef>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            frame,
-            ..
-        } = cx;
-        if is_last {
-            let tuple_var = self.fresh_temp_var("T2Tuple");
-            let result_var = self.fresh_temp_var("BranchResult");
-            let expr_doc = self.generate_tier2_value_call_doc(expr)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    expr_doc,
-                    " in let ",
-                    leaf::var(result_var.clone()),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(stmts, frame, source_version, &tuple_var, span);
-            *last_result = Some(ValueRef::Var(result_var));
-        } else {
-            let tuple_var = self.fresh_temp_var("T2Tuple");
-            let discard_var = self.fresh_temp_var("T2Discard");
-            let expr_doc = self.generate_tier2_value_call_doc(expr)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    expr_doc,
-                    " in let ",
-                    leaf::var(discard_var),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    "\n in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(stmts, frame, source_version, &tuple_var, span);
-            // rebind captured local-var mutations from
-            // NewState so a later read in this branch sees the
-            // mutated value.
-            if let Some(mutations) = Self::get_inline_block_captured_mutations(expr) {
-                let new_state_name = self.current_state_var();
-                let re_reads: Vec<Document<'static>> = self.rebind_threaded_locals(
-                    &mutations,
-                    CoreErlangGenerator::local_scratch_key,
-                    &new_state_name,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                );
-                if !re_reads.is_empty() {
-                    stmts.push(ThreadedStmt::Statement(Document::Vec(re_reads), span));
-                }
-            }
         }
         Ok(())
     }
@@ -796,243 +503,6 @@ impl CoreErlangGenerator {
         ));
         if is_last {
             *last_result = Some(ValueRef::Var(var));
-        }
-        Ok(())
-    }
-
-    // Not shared with the method walker (`lower_reply_destructure_assignment_control_flow`); see `lower_arm_local_assign`.
-    fn lower_arm_destructure_assignment_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        last_result: &mut Option<ValueRef>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            frame,
-            ..
-        } = cx;
-        if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            let tuple_var = self.fresh_temp_var("CfTuple");
-            let actual_val = self.fresh_temp_var("CfVal");
-            let value_str = self.expression_doc(value)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    value_str,
-                    " in let ",
-                    leaf::var(actual_val.clone()),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(stmts, frame, source_version, &tuple_var, span);
-            stmts.extend(self.construct_locals_in_place(value, span));
-            // BT-4439: each name is written to the arm's slot.
-            let _ = self.lower_destructure_bind_from_var(
-                pattern,
-                &actual_val,
-                frame,
-                span,
-                stmts,
-                &|_| LocalWrite::Slot,
-            )?;
-            if is_last {
-                *last_result = Some(ValueRef::Var(actual_val));
-            }
-        }
-        Ok(())
-    }
-
-    // Not shared with the method walker (`lower_reply_destructure_assignment_control_flow`); see `lower_arm_local_assign`.
-    fn lower_arm_destructure_assignment_producer(
-        &mut self,
-        cx: StmtCx<'_>,
-        last_result: &mut Option<ValueRef>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            frame,
-            ..
-        } = cx;
-        if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            let tv = self.threaded_expression(value, frame)?;
-            stmts.extend(tv.prelude);
-            let actual_val = self.fresh_temp_var("CfVal");
-            let value_doc = self.threaded_value_doc(&tv.value);
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(actual_val.clone()),
-                    " = ",
-                    value_doc,
-                    " in "
-                ],
-                span,
-            ));
-            // BT-4439: each name is written to the arm's slot.
-            let _ = self.lower_destructure_bind_from_var(
-                pattern,
-                &actual_val,
-                frame,
-                span,
-                stmts,
-                &|_| LocalWrite::Slot,
-            )?;
-            if is_last {
-                *last_result = Some(ValueRef::Var(actual_val));
-            }
-        }
-        Ok(())
-    }
-
-    // Not shared with the method walker (`lower_reply_self_field_at_put_control_flow`); see `lower_arm_local_assign`.
-    fn lower_arm_self_field_at_put_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        last_result: &mut Option<ValueRef>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            frame,
-            ..
-        } = cx;
-        if let Expression::MessageSend { arguments, .. } = expr {
-            let name_var = self.fresh_temp_var("Name");
-            let name_code = self.expression_doc(&arguments[0])?;
-            let tuple_var = self.fresh_temp_var("CfTuple");
-            let val_var = self.fresh_temp_var("CfVal");
-            let val_code = self.expression_doc(&arguments[1])?;
-            let rhs_state = self.fresh_temp_var("CfState");
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(name_var.clone()),
-                    " = ",
-                    name_code,
-                    " in let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    val_code,
-                    " in let ",
-                    leaf::var(val_var.clone()),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            let gensym_state =
-                VersionedVar::new(VersionPrefix::Gensym(rhs_state.clone()), 1, frame);
-            stmts.push(ThreadedStmt::Bind {
-                target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
-                span,
-            });
-            self.push_state_bind(
-                stmts,
-                frame,
-                gensym_state,
-                BindOp::Direct(ValueRef::Doc(docvec![
-                    "call 'maps':'put'(",
-                    leaf::var(name_var),
-                    ", ",
-                    leaf::var(val_var.clone()),
-                    ", ",
-                    leaf::var(rhs_state),
-                    ")",
-                ])),
-                span,
-            );
-            stmts.extend(self.construct_locals_in_place(&arguments[1], span));
-            if is_last {
-                *last_result = Some(ValueRef::Var(val_var));
-            }
-        }
-        Ok(())
-    }
-
-    // Not shared with the method walker (`lower_reply_field_assignment_control_flow`); see `lower_arm_local_assign`.
-    fn lower_arm_field_assignment_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        last_result: &mut Option<ValueRef>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            frame,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::FieldAccess { field, .. } = target.as_ref()
-        {
-            if self.thread_ahead_unwraps(value) || self.expr_has_local_producer(value) {
-                let val_var = self.lower_field_assignment_bind(expr, frame, span, stmts)?;
-                if is_last {
-                    *last_result = Some(ValueRef::Var(val_var));
-                }
-                return Ok(());
-            }
-            let thread_scope = self.thread_ahead(value, stmts, frame)?;
-            let rhs_doc = self.expression_doc(value)?;
-            self.finish_precompiled_scope(thread_scope)?;
-            let tuple_var = self.fresh_temp_var("CfTuple");
-            let val_var = self.fresh_temp_var("CfVal");
-            let rhs_state = self.fresh_temp_var("CfState");
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    rhs_doc,
-                    " in let ",
-                    leaf::var(val_var.clone()),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            let gensym_state = VersionedVar::new(VersionPrefix::Gensym(rhs_state), 1, frame);
-            stmts.push(ThreadedStmt::Bind {
-                target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
-                span,
-            });
-            self.push_state_bind(
-                stmts,
-                frame,
-                gensym_state,
-                BindOp::Put {
-                    field: field.name.to_string(),
-                    value: ValueRef::Var(val_var.clone()),
-                },
-                span,
-            );
-            stmts.extend(self.construct_locals_in_place(value, span));
-            if is_last {
-                *last_result = Some(ValueRef::Var(val_var));
-            }
         }
         Ok(())
     }

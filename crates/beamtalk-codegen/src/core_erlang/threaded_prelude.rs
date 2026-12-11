@@ -8,15 +8,12 @@
 use super::sequencing::PrecompiledScope;
 use super::threaded_expr::ProducerTail;
 use super::threaded_ir::{
-    BindOp, FrameId, RenderCtx, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
-    render, render_value,
+    FrameId, RenderCtx, ThreadedStmt, ThreadedValue, ValueRef, render, render_value,
 };
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinarySegment, CascadeMessage, Expression, MessageSelector, StringSegment,
 };
@@ -227,30 +224,16 @@ impl CoreErlangGenerator {
             return Ok(tv);
         }
 
-        if self.is_prelude_producer(inner) {
-            let Expression::MessageSend {
-                selector,
-                arguments,
-                ..
-            } = inner
-            else {
-                return Err(CodeGenError::Internal(
-                    "is_prelude_producer accepted a non-MessageSend expression".to_string(),
-                ));
-            };
-            let (prelude, dispatch_var) =
-                self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-            return Ok(ThreadedValue {
-                prelude,
-                value: Self::self_dispatch_result_value(&dispatch_var),
-            });
-        }
-
-        // BT-4318: a `super` send that threads the method's `State` is a
-        // producer: its `{reply, Result, NewState}` tuple is unpacked into a
-        // `State` `Bind`, and it answers `Result` in any value position.
-        if self.is_super_send_producer(inner) {
-            return self.super_send_producer(inner, frame);
+        // ADR 0156: every actor instance method lowers in cell mode, where
+        // neither producer applies. The probes (`is_prelude_producer`,
+        // `is_super_send_producer`) still answer for the shapes they match, so
+        // a producer reached outside cell mode is an error, not a silent
+        // fall-through to a lowering that would drop its `State` rebind.
+        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
+            return Err(CodeGenError::Internal(
+                "an actor self-send or `super` send producer is lowered only in cell mode"
+                    .to_string(),
+            ));
         }
 
         if let Some(children) = Self::sequenced_send_children(inner) {
@@ -439,37 +422,6 @@ impl CoreErlangGenerator {
         Ok(Some(ThreadedValue { prelude, value }))
     }
 
-    /// BT-3809: the one lowering of an Actor self-send *statement* with its
-    /// operands sequenced (ADR 0118 §Decision 3): each operand that needs a
-    /// prelude is compiled first and its `State` rebind spliced into the
-    /// returned prelude, then the dispatch `Statement` + `Bind` follow, so the
-    /// dispatch reads the post-operand `State` and a sibling operand sees the
-    /// previous operand's rebind. Returns the prelude and the dispatch
-    /// variable holding the reply tuple.
-    ///
-    /// Shared by [`Self::threaded_expression`]'s self-send producer, the
-    /// Letrec body (`lower_letrec_non_assign_expr` via `threaded_expression`),
-    /// every fold body statement that is a self-send (`lower_foldl_body`) and
-    /// the `on:do:`/`ensure:` arm's self-send statement
-    /// (`generate_exception_body_with_threading_inner`, which keeps its own `ExResult`
-    /// epilogue), so a body statement cannot compile its operands in a
-    /// closed argument list that scopes their rebind away.
-    pub(super) fn sequenced_self_dispatch(
-        &mut self,
-        selector: &MessageSelector,
-        arguments: &[Expression],
-        frame: FrameId,
-        span: Span,
-    ) -> Result<(Vec<ThreadedStmt>, String)> {
-        let children: Vec<&Expression> = arguments.iter().collect();
-        let (mut prelude, scope) = self.sequence_children(&children, frame)?;
-        let (dispatch_prelude, dispatch_var) =
-            self.generate_self_dispatch_parts(selector, arguments, frame, span)?;
-        self.finish_precompiled_scope(scope)?;
-        prelude.extend(dispatch_prelude);
-        Ok((prelude, dispatch_var))
-    }
-
     /// ADR 0118 phase 5b: compiles `expr` via plain
     /// `generate_expression` and wraps the result as a [`ValueRef`] —
     /// `ValueRef::Doc` in the common case, but `ValueRef::Literal("'nil'")`
@@ -634,28 +586,16 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         messages: &[CascadeMessage],
-        frame: FrameId,
+        _frame: FrameId,
     ) -> Result<Option<ThreadedValue>> {
-        let Some(all_messages) = self.cascade_self_dispatch_messages(receiver, messages) else {
+        let Some(_) = self.cascade_self_dispatch_messages(receiver, messages) else {
             return Ok(None);
         };
-        let mut prelude: Vec<ThreadedStmt> = Vec::new();
-        // Overwritten by the loop below on every iteration: `all_messages`
-        // is non-empty (`cascade_self_dispatch_messages` rejects the
-        // empty case), so the cascade's own value is always the LAST
-        // message's — matching `generate_cascade`'s "the cascade returns
-        // the result of the final message" contract.
-        let mut value = ValueRef::Literal("'nil'");
-        for (selector, arguments, msg_span) in all_messages {
-            let children: Vec<&Expression> = arguments.iter().collect();
-            let (mut msg_prelude, scope) = self.sequence_children(&children, frame)?;
-            let dispatch = self.generate_self_dispatch(selector, arguments, frame, msg_span)?;
-            self.finish_precompiled_scope(scope)?;
-            msg_prelude.extend(dispatch.prelude);
-            prelude.extend(msg_prelude);
-            value = dispatch.value;
-        }
-        Ok(Some(ThreadedValue { prelude, value }))
+        // ADR 0156: the per-message dispatch this threaded is gone with the
+        // non-cell actor lowering; the probe still matches the shape.
+        Err(CodeGenError::Internal(
+            "a cascade of self-sends is lowered only in cell mode".to_string(),
+        ))
     }
 
     /// `true` inside an Actor *instance* method — the only context in
@@ -680,59 +620,6 @@ impl CoreErlangGenerator {
         matches!(expr, Expression::MessageSend { is_cast: false, .. })
             && Self::is_super_message_send(expr)
             && self.super_send_threads_state()
-    }
-
-    /// BT-4318: the one lowering of a `State`-threading `super` send
-    /// ([`Self::is_super_send_producer`]), in statement and value position
-    /// alike. Its arguments are sequenced ahead (BT-3814), the
-    /// `beamtalk_dispatch:super_reply/5` call is bound to a `_SuperReply` temp
-    /// (bracketed by `generate_super_send` when it may reach the default
-    /// arm), and a `State` `Bind` takes the callee's state from the reply
-    /// tuple; the value is the reply's result.
-    pub(super) fn super_send_producer(
-        &mut self,
-        expr: &Expression,
-        frame: FrameId,
-    ) -> Result<ThreadedValue> {
-        let Expression::MessageSend {
-            selector,
-            arguments,
-            span,
-            ..
-        } = expr
-        else {
-            return Err(CodeGenError::Internal(
-                "super_send_producer called on a non-MessageSend expression".to_string(),
-            ));
-        };
-        let span = *span;
-        let children: Vec<&Expression> = arguments.iter().collect();
-        let (mut prelude, scope) = self.sequence_children(&children, frame)?;
-        let source_version = self.state_version();
-        self.in_super_send_producer = true;
-        let call = self.generate_super_send(selector, arguments);
-        self.in_super_send_producer = false;
-        let call = call?;
-        self.finish_precompiled_scope(scope)?;
-        let reply_var = self.fresh_temp_var("SuperReply");
-        prelude.push(ThreadedStmt::Statement(
-            docvec!["let ", leaf::var(reply_var.clone()), " = ", call, " in "],
-            span,
-        ));
-        self.push_state_bind(
-            &mut prelude,
-            frame,
-            VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-            BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                3,
-                leaf::var(reply_var.clone())
-            ),])),
-            span,
-        );
-        Ok(ThreadedValue {
-            prelude,
-            value: ValueRef::Doc(docvec![form::element(2, leaf::var(reply_var)),]),
-        })
     }
 
     /// Compiles `expr` (already paren-unwrapped) through the
@@ -1203,36 +1090,6 @@ impl CoreErlangGenerator {
         expr: &Expression,
     ) -> bool {
         self.subexpr_needs_prelude_with(expr, PreludeProbe::Threading)
-    }
-
-    /// The `State` variable a consumer must continue from once it has
-    /// spliced `prelude` — the target of the prelude's last top-level
-    /// `State` `Bind`, or `version_before` (the counter as read BEFORE
-    /// `threaded_expression` ran) when the prelude has none. Read this
-    /// instead of `current_state_var()` after a `threaded_expression` call:
-    /// the value's own compile may have minted versions INSIDE its closed
-    /// document (a conditional receiver's `generate_self_dispatch_call_doc_for`
-    /// chain, say), and those are not in scope where the consumer's reply
-    /// or next statement runs.
-    pub(super) fn state_var_after_prelude(
-        &self,
-        prelude: &[ThreadedStmt],
-        version_before: usize,
-    ) -> String {
-        let version = prelude
-            .iter()
-            .rev()
-            .find_map(|stmt| match stmt.version_step() {
-                Some((target, _, _))
-                    if target.prefix == VersionPrefix::Bindings
-                        && target.frame == FrameId::ROOT =>
-                {
-                    Some(target.version)
-                }
-                _ => None,
-            })
-            .unwrap_or(version_before);
-        super::render_state_prefix(self.in_loop_body, version)
     }
 
     /// A child the sequencing rule never compiles ahead of its parent: a

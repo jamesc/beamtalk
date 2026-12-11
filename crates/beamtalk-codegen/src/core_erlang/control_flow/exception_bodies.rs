@@ -540,46 +540,6 @@ impl CoreErlangGenerator {
                     // bound it to `val_var`).
                     result_var = val_var;
                 }
-            } else if self.is_actor_self_send(expr) {
-                let Expression::MessageSend {
-                    selector,
-                    arguments,
-                    ..
-                } = expr
-                else {
-                    unreachable!("is_actor_self_send guarantees a MessageSend");
-                };
-                // E2 — BT-3814: the one self-send-statement lowering
-                // (`sequenced_self_dispatch`, shared with
-                // `threaded_expression`'s producer, the Letrec body and the
-                // fold bodies): operands sequenced ahead, then the dispatch
-                // `Statement` + the `State` `Bind` (`element(2, _SD)`). This
-                // arm keeps its own `ExResult` epilogue below.
-                //
-                // `expr` stays on this path, NOT `threaded_expression`'s
-                // producer: `is_actor_self_send` (this arm's guard) is WIDER
-                // than `is_dispatching_actor_self_send` (the producer's
-                // gate) — it also matches a well-known selector (`self
-                // class`, `self hash`, …) that the dispatch call dispatches
-                // uniformly through `safe_dispatch` here (an `on:do:`/
-                // `ensure:` body's own long-standing behavior), where the
-                // producer would instead intercept it specially — a real
-                // behavior change this call site must not make.
-                let (prelude, dispatch_var) =
-                    self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-                stmts.extend(prelude);
-                if is_last {
-                    // Self-dispatch result is in dispatch_var
-                    let rv = self.fresh_temp_var("ExResult");
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(rv.clone()),
-                            form::element(1, leaf::var(dispatch_var))
-                        )],
-                        span,
-                    ));
-                    result_var = rv;
-                }
             } else if Self::is_local_var_assignment(expr) {
                 // E3 — same shape/mint-order as C2/C3/C4; reused directly.
                 let val_var =
