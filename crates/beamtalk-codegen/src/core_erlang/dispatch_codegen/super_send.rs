@@ -148,7 +148,7 @@ impl CoreErlangGenerator {
             let at = self.current_send_span.unwrap_or_default();
             self.report_threaded_ir_verify_errors(
                 &[VerifyError::StateEffectEscapesExpression {
-                    prefix: VersionPrefix::State,
+                    prefix: VersionPrefix::Bindings,
                     at,
                 }],
                 "state-threading super send compiled outside its producer",

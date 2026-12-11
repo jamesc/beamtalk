@@ -639,7 +639,7 @@ impl CoreErlangGenerator {
         );
         stmts.push(ThreadedStmt::Bind {
             target: cf_state.clone(),
-            source: VersionedVar::new(VersionPrefix::State, source_version, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, source_version, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
                 2,
                 leaf::var(tuple_var.to_string())
@@ -1086,7 +1086,7 @@ impl CoreErlangGenerator {
                     stmts,
                     threaded_ir::FrameId::ROOT,
                     threaded_ir::VersionedVar::new(
-                        threaded_ir::VersionPrefix::State,
+                        threaded_ir::VersionPrefix::Bindings,
                         source_version,
                         threaded_ir::FrameId::ROOT,
                     ),
@@ -1208,7 +1208,7 @@ impl CoreErlangGenerator {
                 stmts,
                 threaded_ir::FrameId::ROOT,
                 threaded_ir::VersionedVar::new(
-                    threaded_ir::VersionPrefix::State,
+                    threaded_ir::VersionPrefix::Bindings,
                     source_version,
                     threaded_ir::FrameId::ROOT,
                 ),

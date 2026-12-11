@@ -170,7 +170,7 @@ impl CoreErlangGenerator {
             return Ok(self.render_branch_arm(
                 vec![ThreadedStmt::Return(
                     ValueRef::Literal("'nil'"),
-                    VersionedVar::new(VersionPrefix::State, final_version, frame),
+                    VersionedVar::new(VersionPrefix::Bindings, final_version, frame),
                     block.span,
                 )],
                 frame,
@@ -455,7 +455,7 @@ impl CoreErlangGenerator {
         let closing_span = body.last().map_or(block.span, |e| e.span());
         stmts.push(ThreadedStmt::Return(
             result_value,
-            VersionedVar::new(VersionPrefix::State, final_version, frame),
+            VersionedVar::new(VersionPrefix::Bindings, final_version, frame),
             closing_span,
         ));
 
@@ -940,7 +940,7 @@ impl CoreErlangGenerator {
                 VersionedVar::new(VersionPrefix::Gensym(rhs_state.clone()), 1, frame);
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
                 span,
             });
@@ -1015,7 +1015,7 @@ impl CoreErlangGenerator {
             let gensym_state = VersionedVar::new(VersionPrefix::Gensym(rhs_state), 1, frame);
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
                 span,
             });
@@ -1098,7 +1098,7 @@ impl CoreErlangGenerator {
         }
         let produces = if final_version > 0 {
             vec![VersionedVar::new(
-                VersionPrefix::State,
+                VersionPrefix::Bindings,
                 final_version,
                 frame,
             )]

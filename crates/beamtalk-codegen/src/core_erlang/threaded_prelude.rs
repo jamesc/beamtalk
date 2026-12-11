@@ -722,7 +722,7 @@ impl CoreErlangGenerator {
         self.push_state_bind(
             &mut prelude,
             frame,
-            VersionedVar::new(VersionPrefix::State, source_version, frame),
+            VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
             BindOp::Direct(ValueRef::Doc(docvec![form::element(
                 3,
                 leaf::var(reply_var.clone())
@@ -1224,7 +1224,8 @@ impl CoreErlangGenerator {
             .rev()
             .find_map(|stmt| match stmt.version_step() {
                 Some((target, _, _))
-                    if target.prefix == VersionPrefix::State && target.frame == FrameId::ROOT =>
+                    if target.prefix == VersionPrefix::Bindings
+                        && target.frame == FrameId::ROOT =>
                 {
                     Some(target.version)
                 }

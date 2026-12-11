@@ -487,7 +487,7 @@ impl CoreErlangGenerator {
         };
         let exit_arm = docvec!["<'false'> when 'true' -> ", exit_arm_tuple, " end "];
 
-        let mut produces = vec![VersionedVar::new(VersionPrefix::State, 0, ir_frame)];
+        let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, ir_frame)];
         for param in &family_params {
             // ADR 0111 Addendum 15: see `Self::rebase_loop_seed`'s doc
             // comment for why this loop's own family `produces` entry must

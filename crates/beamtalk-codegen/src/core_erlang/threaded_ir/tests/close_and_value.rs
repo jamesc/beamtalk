@@ -18,8 +18,8 @@ fn self_send_prelude(dispatch_var: &str) -> Vec<ThreadedStmt> {
             span(),
         ),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Doc(docvec![
                 "call 'erlang':'element'(2, ",
                 leaf::var(dispatch_var.to_string()),
@@ -62,7 +62,7 @@ fn close_reports_a_state_bind_the_context_cannot_thread() {
     assert_eq!(
         errors,
         vec![VerifyError::StateEffectEscapesExpression {
-            prefix: VersionPrefix::State,
+            prefix: VersionPrefix::Bindings,
             at: span(),
         }],
         "the State Bind is scoped away by the closed let — an escape"
@@ -102,8 +102,8 @@ fn close_does_not_report_binds_nested_inside_a_threaded_node() {
             frame,
             threads: Vec::new(),
             body: vec![ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, 1, frame),
-                source: VersionedVar::new(VersionPrefix::State, 0, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
                 op: BindOp::Direct(ValueRef::Literal("'_'")),
                 span: span(),
             }],

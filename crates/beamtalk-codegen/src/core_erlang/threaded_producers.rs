@@ -76,8 +76,8 @@ impl CoreErlangGenerator {
         if actor && enclosing.kind.extends_state_chain() {
             let _ = self.next_state_var();
             family_binds.push(ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
                 span,
             });
@@ -245,8 +245,8 @@ impl CoreErlangGenerator {
         let carrier = self.fresh_temp_var("ThreadedResult");
         let _ = self.next_state_var();
         let adopt = ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
-            source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
             op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
             span,
         };
@@ -499,8 +499,8 @@ impl CoreErlangGenerator {
             let _ = self.next_state_var();
             let restore = self.repl_seed_restore_doc(seed, &state);
             prelude.push(ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(restore)),
                 span,
             });

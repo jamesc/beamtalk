@@ -87,8 +87,8 @@ fn verify_silent_on_conditional_loop_with_condition_prelude() {
     // exact shape phase 3 makes possible: before it, the condition's
     // Binds were never real IR at all.
     let frame = FrameId::new(1);
-    let state_v0 = VersionedVar::new(VersionPrefix::State, 0, frame);
-    let state_v1 = VersionedVar::new(VersionPrefix::State, 1, frame);
+    let state_v0 = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+    let state_v1 = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
     let sum_v0 = local("sum", 0, frame);
     let sum_v1 = VersionedVar::new(VersionPrefix::Gensym("_Sum7".to_string()), 1, frame);
     let ir = vec![ThreadedStmt::ConditionalLoop {
@@ -135,7 +135,7 @@ fn verify_unbound_version_conditional_loop_condition_references_unbound_version(
         counter: None,
         condition: Vec::new(),
         condition_families: Vec::new(),
-        condition_value: ValueRef::Version(VersionedVar::new(VersionPrefix::State, 1, frame)),
+        condition_value: ValueRef::Version(VersionedVar::new(VersionPrefix::Bindings, 1, frame)),
         continue_arm: Document::Str("<opaque continue arm>"),
         body: Vec::new(),
         produces: Vec::new(),
@@ -149,7 +149,7 @@ fn verify_unbound_version_conditional_loop_condition_references_unbound_version(
         errors.iter().any(|e| matches!(
             e,
             VerifyError::UnboundVersion { var, .. }
-                if *var == VersionedVar::new(VersionPrefix::State, 1, frame)
+                if *var == VersionedVar::new(VersionPrefix::Bindings, 1, frame)
         )),
         "expected UnboundVersion for the condition_value's unbound State1, got: {errors:?}"
     );
@@ -564,7 +564,7 @@ fn repro_b_loop(hand_back: bool) -> Vec<ThreadedStmt> {
         Document::Str("let _CondPair = apply _CondFun (StateAcc) in "),
         span(),
     )];
-    let mut produces = vec![VersionedVar::new(VersionPrefix::State, 0, frame)];
+    let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)];
     if hand_back {
         condition.push(ThreadedStmt::Bind {
             target: VersionedVar::new(VersionPrefix::SelfVt, 1, frame),
@@ -654,7 +654,7 @@ fn repl_condition_binding_loop(hand_back: bool) -> Vec<ThreadedStmt> {
         condition_value: ValueRef::Doc(Document::Str("_CondBool")),
         continue_arm: Document::Str("<'true'> when 'true' -> "),
         body: Vec::new(),
-        produces: vec![VersionedVar::new(VersionPrefix::State, 0, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)],
         outer_args: None,
         exit_arm: Document::Str("<opaque exit>"),
         entry_line: None,
@@ -717,8 +717,8 @@ fn in_place_arm(locals: &[&str]) -> Vec<ThreadedStmt> {
         vec![
             ThreadedStmt::Statement(docvec!["let _Tuple = {7, StateAcc} in "], span()),
             ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, 1, frame),
-                source: VersionedVar::new(VersionPrefix::State, 0, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec!["call 'erlang':'element'(2, _Tuple)"])),
                 span: span(),
             },
@@ -728,7 +728,7 @@ fn in_place_arm(locals: &[&str]) -> Vec<ThreadedStmt> {
             },
             ThreadedStmt::Return(
                 ValueRef::Var("M".to_string()),
-                VersionedVar::new(VersionPrefix::State, 1, frame),
+                VersionedVar::new(VersionPrefix::Bindings, 1, frame),
                 span(),
             ),
         ],

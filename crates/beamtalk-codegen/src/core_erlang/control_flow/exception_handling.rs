@@ -367,7 +367,7 @@ impl CoreErlangGenerator {
         let eligible: Vec<VersionPrefix> = self
             .eligible_families()
             .into_iter()
-            .filter(|prefix| !matches!(prefix, VersionPrefix::State))
+            .filter(|prefix| !matches!(prefix, VersionPrefix::Bindings))
             .collect();
         let matches: Vec<VersionPrefix> = blocks
             .iter()
@@ -1296,8 +1296,8 @@ Actor subclass: Foo
             // lowering (e.g. forgetting to call `next_state_var()` between
             // two field assignments in the same exception-body arm) would
             // produce. Mirrors E1's real `BindOp::Put` shape exactly.
-            let source = VersionedVar::new(VersionPrefix::State, 0, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 1, frame);
+            let source = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
             let make_put = |field: &str, val: &str, target: VersionedVar, source: VersionedVar| {
                 ThreadedStmt::Bind {
                     target,
@@ -1344,8 +1344,8 @@ Actor subclass: Foo
         let mut generator = CoreErlangGenerator::new("bt3165_regression_unbound");
         let errors = generator.with_branch_context(|this| {
             let frame = this.current_branch_frame();
-            let phantom_source = VersionedVar::new(VersionPrefix::State, 5, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 6, frame);
+            let phantom_source = VersionedVar::new(VersionPrefix::Bindings, 5, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 6, frame);
             let bind = ThreadedStmt::Bind {
                 target: target.clone(),
                 source: phantom_source,

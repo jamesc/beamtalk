@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn render_name_version_zero_is_bare_prefix() {
     assert_eq!(
-        VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT).render_name(),
+        VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT).render_name(),
         "State"
     );
 }
@@ -33,16 +33,16 @@ fn render_name_nonzero_version_appends_number() {
 fn version_counter_starts_at_zero() {
     let counter = VersionCounter::new();
     assert_eq!(counter.version(), 0);
-    assert_eq!(counter.current_var(VersionPrefix::State), "State");
+    assert_eq!(counter.current_var(VersionPrefix::Bindings), "State");
 }
 
 #[test]
 fn version_counter_next_var_increments_and_persists() {
     let mut counter = VersionCounter::new();
-    assert_eq!(counter.next_var(VersionPrefix::State), "State1");
+    assert_eq!(counter.next_var(VersionPrefix::Bindings), "State1");
     assert_eq!(counter.version(), 1);
-    assert_eq!(counter.current_var(VersionPrefix::State), "State1");
-    assert_eq!(counter.next_var(VersionPrefix::State), "State2");
+    assert_eq!(counter.current_var(VersionPrefix::Bindings), "State1");
+    assert_eq!(counter.next_var(VersionPrefix::Bindings), "State2");
     assert_eq!(counter.version(), 2);
 }
 
@@ -62,7 +62,7 @@ fn version_counter_set_version_overwrites_directly() {
     let mut counter = VersionCounter::new();
     counter.set_version(5);
     assert_eq!(counter.version(), 5);
-    assert_eq!(counter.current_var(VersionPrefix::State), "State5");
+    assert_eq!(counter.current_var(VersionPrefix::Bindings), "State5");
 }
 
 #[test]
@@ -71,6 +71,6 @@ fn version_counter_is_reused_identically_across_prefixes() {
     // purely a function of (prefix, version), never counter identity.
     let mut counter = VersionCounter::new();
     counter.set_version(3);
-    assert_eq!(counter.current_var(VersionPrefix::State), "State3");
+    assert_eq!(counter.current_var(VersionPrefix::Bindings), "State3");
     assert_eq!(counter.current_var(VersionPrefix::SelfVt), "Self3");
 }

@@ -663,8 +663,8 @@ impl CoreErlangGenerator {
                 };
                 RebindLowering::MapPut {
                     key,
-                    source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                    target: VersionedVar::new(VersionPrefix::State, target_version, frame),
+                    source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
+                    target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
                 }
             }
         }
@@ -719,8 +719,8 @@ impl CoreErlangGenerator {
         if actor && enclosing.kind.extends_state_chain() {
             let _ = self.next_state_var();
             family_binds.push(ThreadedStmt::Bind {
-                target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                target: VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
                 span,
             });
@@ -822,8 +822,8 @@ impl CoreErlangGenerator {
             {
                 *lowering = RebindLowering::MapPut {
                     key: Self::local_state_key(local),
-                    source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
-                    target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
+                    source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
+                    target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
                 };
             }
         } else if fault!(StaleHeld) {

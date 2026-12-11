@@ -190,7 +190,7 @@ impl CoreErlangGenerator {
     ) -> Result<(Document<'static>, ThreadedStmt, String)> {
         let prefix = match site {
             FieldWriteSite::ValueType => VersionPrefix::SelfVt,
-            FieldWriteSite::Actor => VersionPrefix::State,
+            FieldWriteSite::Actor => VersionPrefix::Bindings,
         };
         let val_var = self.fresh_temp_var("Val");
         // Capture the source version BEFORE generating the value expression —
@@ -817,7 +817,7 @@ impl CoreErlangGenerator {
             return false;
         }
         if frame == FrameId::ROOT {
-            return !self.eligible_families().contains(&VersionPrefix::State);
+            return !self.eligible_families().contains(&VersionPrefix::Bindings);
         }
         self.rebind_frames.get(&frame).is_some_and(|rebind| {
             matches!(
@@ -852,7 +852,7 @@ impl CoreErlangGenerator {
         if self.conditional_has_private_scratch(frame) {
             ThreadedFamilies::default()
         } else {
-            ThreadedFamilies::from_matches(&[VersionPrefix::State])
+            ThreadedFamilies::from_matches(&[VersionPrefix::Bindings])
         }
     }
 
@@ -860,7 +860,7 @@ impl CoreErlangGenerator {
     /// the scratch map at element 2 (ADR 0122 §"State already fits"), whether
     /// the context adopts it as the `State` family or keeps it private.
     fn conditional_result_slots() -> ThreadedFamilies {
-        ThreadedFamilies::from_matches(&[VersionPrefix::State])
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings])
     }
 
     /// ADR 0118 phase 4: wraps a `_tuple` builder's raw
@@ -1023,8 +1023,8 @@ impl CoreErlangGenerator {
             &families,
             |_| {
                 FamilyVersionStep::new(
-                    VersionedVar::new(VersionPrefix::State, source_version, frame),
-                    VersionedVar::new(VersionPrefix::State, target_version, frame),
+                    VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
+                    VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
                 )
             },
             span,
@@ -1050,7 +1050,7 @@ impl CoreErlangGenerator {
     /// mismatch" Gap 2) — so it renders through [`VersionPrefix::Gensym`],
     /// whose [`VersionedVar::render_name`] returns the stored name back out
     /// VERBATIM regardless of `version`, rather than through a numbered
-    /// `VersionPrefix::State` [`VersionedVar`] (which would render via
+    /// `VersionPrefix::Bindings` [`VersionedVar`] (which would render via
     /// `RenderCtx`'s loop-context-dependent `State{N}`/`StateAcc{N}`
     /// counter naming instead of `base_state`'s own text). The slot LIST
     /// passed to the helper is [`Self::conditional_result_slots`]: element 2
@@ -1103,8 +1103,8 @@ mod tests {
             // broken lowering (e.g. forgetting to call `next_state_var()`
             // between two field assignments in the same arm) would
             // produce. Mirrors C1's real `BindOp::Put` shape exactly.
-            let source = VersionedVar::new(VersionPrefix::State, 0, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 1, frame);
+            let source = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
             let make_put = |field: &str, val: &str, target: VersionedVar, source: VersionedVar| {
                 ThreadedStmt::Bind {
                     target,
@@ -1149,8 +1149,8 @@ mod tests {
             // produced — the exact shape a broken lowering (e.g. reading a
             // stale `state_version()` snapshot from before an earlier
             // mutation actually landed) would produce.
-            let phantom_source = VersionedVar::new(VersionPrefix::State, 5, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 6, frame);
+            let phantom_source = VersionedVar::new(VersionPrefix::Bindings, 5, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 6, frame);
             let bind = ThreadedStmt::Bind {
                 target: target.clone(),
                 source: phantom_source,

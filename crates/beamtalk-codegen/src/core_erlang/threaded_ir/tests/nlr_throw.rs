@@ -7,7 +7,7 @@
 use super::*;
 
 fn state(version: usize, frame: FrameId) -> VersionedVar {
-    VersionedVar::new(VersionPrefix::State, version, frame)
+    VersionedVar::new(VersionPrefix::Bindings, version, frame)
 }
 
 fn nlr_throw(slot: Vec<VersionedVar>) -> ThreadedStmt {
