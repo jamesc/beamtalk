@@ -282,9 +282,9 @@ fn select_direct_params_cell_scope_keeps_the_condition_guard() {
     ));
 }
 
-/// BT-6015: a value-type loop lifts the self-send, nested-counted-loop and
-/// (for a tuple accumulator) control-flow and conditional-write guards, and
-/// keeps the field-write and condition guards.
+/// BT-6015: a value-type loop lifts the self-send and (for a tuple
+/// accumulator) control-flow and conditional-write guards, and keeps the
+/// field-write, condition and nested-counted-loop guards.
 #[test]
 fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() {
     let threaded = vec!["x".to_string()];
@@ -303,7 +303,7 @@ fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() 
         &body_with_self_sends(),
         &effects
     ));
-    // The nested counted-loop guard is not lifted (see `nested_counted_loop_needs_state`).
+    // The nested counted-loop guard is not lifted (see `select_direct_params`).
     let mut nested = clean_effects();
     nested.has_nested_counted_loop_mutation = true;
     assert!(!ThreadingPlan::select_direct_params(
