@@ -340,3 +340,60 @@ fn a_caller_producer_statement_exempts_its_block_but_not_its_receiver() {
     assert!(!judge(receiver, false));
     assert!(!judge(receiver, true));
 }
+
+/// BT-6022: an `on:do:`, `ensure:` or `Result tryDo:` that is itself the arm
+/// statement takes the caller's recogniser for the list op in its block, so a
+/// list-op write inside it keeps the arm a producer; the default entry points
+/// accept none. At any other site (the receiver of a message here) the Phase 0
+/// position check rejects the write (BT-3913), so the recogniser is not
+/// consulted and the arm is no producer either way.
+#[test]
+fn a_caller_producer_statement_in_an_exception_arm_statement_only() {
+    let is_take_while = |e: &Expression| {
+        matches!(
+            e,
+            Expression::MessageSend {
+                selector: MessageSelector::Keyword(parts),
+                arguments,
+                ..
+            } if parts.len() == 1
+                && parts[0].keyword == "takeWhile:"
+                && matches!(arguments.first(), Some(Expression::Block(_)))
+        )
+    };
+    let judge = |src: &str, with: bool| {
+        let expr = parse_first_expr(src);
+        let arms = conditional_arm_blocks(&expr).expect("a conditional");
+        let bound = |n: &str| n == "n" || n == "items" || n == "g";
+        if with {
+            conditional_arms_lower_as_producer_with(
+                &arms,
+                RootMethodKind::Class,
+                &bound,
+                &is_take_while,
+            )
+        } else {
+            conditional_arms_lower_as_producer(&arms, RootMethodKind::Class, &bound)
+        }
+    };
+    for stmt in [
+        "[items takeWhile: [:x | n := n + 1. x < 10]] on: Error do: [:e | nil]",
+        "[items takeWhile: [:x | n := n + 1. x < 10]] ensure: [nil]",
+        "Result tryDo: [items takeWhile: [:x | n := n + 1. x < 10]]",
+    ] {
+        let src = format!("g ifTrue: [{stmt}]");
+        assert!(
+            !judge(&src, false),
+            "{src}: the table lists no such list op"
+        );
+        assert!(judge(&src, true), "{src}: the caller lowers the list op");
+        // Nested one arm deeper.
+        let nested = format!("g ifTrue: [g ifTrue: [{stmt}]]");
+        assert!(!judge(&nested, false), "{nested}");
+        assert!(judge(&nested, true), "{nested}");
+    }
+    let receiver = "g ifTrue: [([items takeWhile: [:x | n := n + 1. true]] \
+                    on: Error do: [:e | nil]) takeWhile: [:y | true]]";
+    assert!(!judge(receiver, false));
+    assert!(!judge(receiver, true));
+}

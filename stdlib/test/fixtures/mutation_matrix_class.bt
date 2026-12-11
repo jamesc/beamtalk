@@ -553,3 +553,941 @@ Object subclass: MutationMatrixClass
             x > 0
           ]
       ]
+
+  // BT-6022: the same ops inside `on:do:` (statement, and in an `ifTrue:` arm) and
+  // `Result tryDo:`. Each answers the outer local's final value.
+  class takeWhileInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class takeWhileInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class dropWhileInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class dropWhileInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            dropWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class dropWhileInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              dropWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class partitionInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class partitionInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            partition: [:x |
+              n := n + 1
+              tally bump
+              x > 0
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class partitionInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              partition: [:x |
+                n := n + 1
+                tally bump
+                x > 0
+              ]
+          ]
+      ]
+    n
+
+  class flatMapInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class flatMapInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            flatMap: [:x |
+              n := n + 1
+              tally bump
+              #(x, x)
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class flatMapInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              flatMap: [:x |
+                n := n + 1
+                tally bump
+                #(x, x)
+              ]
+          ]
+      ]
+    n
+
+  class sortInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  // BT-6022: the list op inside `on:do:` / `Result tryDo:` as the method's LAST
+  // expression: the method answers the construct's value (BT-6008 answered an
+  // internal tuple at this spot).
+  class takeWhileResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+
+  class takeWhileResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+
+  class dropWhileResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+    ] on: Error do: [:e | nil]
+
+  class dropWhileResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+
+  class flatMapResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+    ] on: Error do: [:e | nil]
+
+  class flatMapResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+
+  class sortResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+
+  class sortResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+
+  // BT-6022: a list op in the handler, as a non-last statement of the protected
+  // body, and in a nested `on:do:` statement.
+  class takeWhileInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class takeWhileNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class takeWhileInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class dropWhileInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
+    n
+
+  class dropWhileNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class dropWhileInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class partitionInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+    n
+
+  class partitionNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class partitionInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class flatMapInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
+    n
+
+  class flatMapNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class flatMapInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class partitionResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+    ] on: Error do: [:e | nil]
+
+  class partitionResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
+
+  // BT-6022: the construct inside a loop or fold body.
+  class takeWhileOnDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+        acc + i
+      ]
+    n
+
+  class takeWhileTryDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+        acc + i
+      ]
+    n
+
+  class takeWhileOnDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+        acc + i
+      ]
+    n
+
+  class sortTryDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+        acc + i
+      ]
+    n
+
+  class sortOnDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
