@@ -205,6 +205,12 @@ mod registry {
         /// body sends the loop to `StateAcc` (`LoopGuards` in `plan.rs`;
         /// `StateAccLoopForLiftedGuard`).
         KeepCellLoopGuards,
+        /// BT-6015: put the value-type loop guards back, so a self-send, a
+        /// control-flow mutation, a conditional threaded-local write or a
+        /// nested counted-loop mutation in a value-type loop body sends the
+        /// loop to `StateAcc` (`LoopGuards` in `plan.rs`;
+        /// `StateAccLoopForLiftedGuard`).
+        KeepValueTypeLoopGuards,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).

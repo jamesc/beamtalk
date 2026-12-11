@@ -4,11 +4,23 @@
 use super::*;
 use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 
-/// The non-cell scope: every guard in force (an instance method outside cell mode, a value type).
-const NOT_CELL: LoopGuards = LoopGuards { cell_scope: false };
+/// The non-cell, non-value-type scope: every guard in force (an instance method outside cell mode).
+const NOT_CELL: LoopGuards = LoopGuards {
+    cell_scope: false,
+    value_type: false,
+};
 
 /// BT-6013: a cell scope (actor method, actor closure, class method).
-const CELL: LoopGuards = LoopGuards { cell_scope: true };
+const CELL: LoopGuards = LoopGuards {
+    cell_scope: true,
+    value_type: false,
+};
+
+/// BT-6015: a value-type method: only the field-write guard stays.
+const VALUE_TYPE: LoopGuards = LoopGuards {
+    cell_scope: false,
+    value_type: true,
+};
 
 // ─── Helper constructors ────────────────────────────────────────────────────
 
@@ -265,6 +277,84 @@ fn select_direct_params_cell_scope_keeps_the_condition_guard() {
         true,
         &threaded,
         CELL,
+        &clean_body_analysis(),
+        &effects
+    ));
+}
+
+/// BT-6015: a value-type loop lifts the self-send, nested-counted-loop and
+/// (for a tuple accumulator) control-flow and conditional-write guards, and
+/// keeps the field-write and condition guards.
+#[test]
+fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() {
+    let threaded = vec!["x".to_string()];
+    let effects = clean_effects();
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        NOT_CELL,
+        &body_with_self_sends(),
+        &effects
+    ));
+    // The nested counted-loop guard is not lifted (see `nested_counted_loop_needs_state`).
+    let mut nested = clean_effects();
+    nested.has_nested_counted_loop_mutation = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &clean_body_analysis(),
+        &nested
+    ));
+}
+
+#[test]
+fn value_type_keeps_the_field_write_and_condition_guards() {
+    let threaded = vec!["x".to_string()];
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &body_with_field_writes(&["n"]),
+        &clean_effects()
+    ));
+    let mut effects = clean_effects();
+    effects.cond_has_state_effects = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &clean_body_analysis(),
+        &effects
+    ));
+}
+
+#[test]
+fn value_type_lifts_cf_mutations_and_conditional_writes_for_tuple_acc() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.has_cf_mutations = true;
+    effects.has_conditional_threaded_writes = true;
+    assert!(ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::ValueType,
+        VALUE_TYPE,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(!ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::Actor,
+        NOT_CELL,
         &clean_body_analysis(),
         &effects
     ));

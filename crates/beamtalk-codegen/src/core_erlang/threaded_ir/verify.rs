@@ -852,7 +852,8 @@ pub(in crate::core_erlang) enum ClassMethodDefect {
     /// [`StateAccFallbackReason::SelfSendInBody`]. Nothing in a cell scope
     /// makes a self-send force `StateAcc` (`LoopGuards` in `plan.rs`): the
     /// loop carries its locals only, so the label can only come from a guard
-    /// that was not lifted for this scope.
+    /// that was not lifted for this scope. BT-6015: likewise a value-type
+    /// loop labelled `SelfSendInBody` or `InlineConditionalThreadedWrite`.
     StateAccLoopForLiftedGuard,
     /// A versioned `Bind` / `Return` of the actor `State` family produced at
     /// method level (outside every threading frame, where `State` is not the
@@ -1872,12 +1873,24 @@ impl VerifyWalk<'_> {
         // BT-6013: a cell-scope loop is never sent to `StateAcc` for a lifted
         // guard. `ScopeKind::ClassMethod` is the cell scope (it is what
         // `threads_no_actor_state` maps to).
-        if self.scope == ScopeKind::ClassMethod
-            && matches!(
+        // BT-6015: nor is a value-type loop, for a self-send or an inline
+        // conditional write of a threaded local. A value type's remaining
+        // guard is the field write, whose label is neither.
+        let lifted_reason = match self.scope {
+            ScopeKind::ClassMethod => matches!(
                 mode,
                 ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody)
-            )
-        {
+            ),
+            ScopeKind::ValueType => matches!(
+                mode,
+                ThreadingMode::StateAcc(
+                    StateAccFallbackReason::SelfSendInBody
+                        | StateAccFallbackReason::InlineConditionalThreadedWrite
+                )
+            ),
+            ScopeKind::Instance | ScopeKind::Repl => false,
+        };
+        if lifted_reason {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
                 at,

@@ -367,6 +367,13 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    nested counted loops that `diagnose_guard_failure`'s `else` labels by default.
 7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`).
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
+   **Done (BT-6015), three of four.** `LoopGuards { value_type }` lifts `vss`, `vcf` and `vcw`;
+   `vnc` (nested counted loop) stays because lifting it fails
+   `bt2363_nested_counted_loops::test_nested_times_repeat_threads_outer_local`.
+   `StateAccLoopForLiftedGuard` now also rejects a value-type `StateAcc` loop labelled
+   `SelfSendInBody` or `InlineConditionalThreadedWrite`; `value_type_loop_guard_lift_corpus`
+   proves it (`Fault::KeepValueTypeLoopGuards`). Value-type `StateAcc` sites in the corpus:
+   425 to 175 (the estimate of about 101 assumed `vnc` as well).
 8. **Attack the residual `StateAcc` families** (L, split into one issue per family:
    `InlineConditionalThreadedWrite` 59 corpus / 8 package sites; `NestedListOpCrossScope` 36;
    `DestructureAsLastExpr` and `NotLetrec`). *Blocked by:* 6, 7.

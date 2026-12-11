@@ -210,26 +210,52 @@ impl LoopFamilyParam {
 /// - **Class method (ADR 0153, ADR 0142).** A class has no state of its own,
 ///   and a self-send rebinds nothing, so there is no family to thread.
 ///
+/// BT-6015: in a *value-type* method a loop body's self-send, control-flow
+/// mutation, conditional threaded-local write and nested counted-loop
+/// mutation are lifted too. The invariant, for a value type:
+///
+/// - A value type has no actor `State`. Its only family is `SelfVt`, the
+///   immutable `Self` map, and only a *field write* rebinds it (the field-write
+///   guard stays, below). A self-send passes `Self` by value and returns a
+///   value (a value-type method cannot mutate its receiver in place), so it
+///   reads nothing the loop carries and rebinds nothing.
+/// - A control-flow mutation (`c ifTrue: [x := ...]`) and a conditional write
+///   of a threaded local rebind *locals*, which a direct-params or tuple-acc
+///   loop carries as parameters or accumulator elements. Any *field* write
+///   inside them is still caught by the field-write guard.
+/// - A nested counted loop that mutates an outer threaded local is NOT lifted:
+///   its inner loop returns a `{value, StateAcc}` tuple that the outer loop
+///   unpacks through its own `StateAcc` (an existing test pins this).
+///
+/// So a value-type loop whose body writes no field carries exactly its
+/// threaded locals; one that writes a field carries `SelfVt` and stays on
+/// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
+///
 /// A value type's `Self` is an immutable value that a field write *rebinds*,
-/// so there the guards stay (BT-6015). So does the condition guard
+/// so the field-write guard stays. So does the condition guard
 /// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
 /// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
 ///
-/// This is the one place the three predicates are decided; every selector and
+/// This is the one place these predicates are decided; every selector and
 /// fallback-reason diagnosis below goes through it. The verifier backs it:
-/// `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope
-/// `StateAcc` loop labelled `SelfSendInBody`, and `ActorStateInClassMethod`'s
-/// family checks reject a lifted loop that still threads a `State` family.
+/// `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope or
+/// value-type `StateAcc` loop labelled with a lifted guard's reason, and
+/// `ActorStateInClassMethod`'s family checks reject a lifted loop that still
+/// threads a `State` family.
 #[derive(Debug, Clone, Copy)]
 struct LoopGuards {
     /// The scope threads no actor `State` (`threads_no_actor_state`).
     cell_scope: bool,
+    /// BT-6015: a value-type method (`CodeGenContext::ValueType`, not a cell
+    /// scope). Its field-write guard is the only one that stays.
+    value_type: bool,
 }
 
 impl LoopGuards {
-    /// A self-send in the body forces `StateAcc` (only outside a cell scope).
+    /// A self-send in the body forces `StateAcc` (only outside a cell scope
+    /// and a value-type method).
     fn self_sends_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
-        !self.cell_scope && body.has_self_sends
+        !self.cell_scope && !self.value_type && body.has_self_sends
     }
 
     /// A field write in the body forces `StateAcc` (only outside a cell scope).
@@ -243,9 +269,16 @@ impl LoopGuards {
     }
 
     /// Control flow with field mutations forces `StateAcc` (only outside a
-    /// cell scope).
+    /// cell scope and a value-type method; a field write itself is still
+    /// [`Self::field_writes_need_state`] in a value type).
     fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
-        !self.cell_scope && effects.has_cf_mutations
+        !self.cell_scope && !self.value_type && effects.has_cf_mutations
+    }
+
+    /// BT-6015: an inline conditional writing a threaded local forces
+    /// `StateAcc` (only outside a value-type method).
+    fn conditional_writes_need_state(self, effects: &BodyEffects) -> bool {
+        !self.value_type && effects.has_conditional_threaded_writes
     }
 }
 
@@ -557,6 +590,10 @@ impl ThreadingPlan {
         // control-flow mutation in the loop body does not force `StateAcc`.
         let guards = LoopGuards {
             cell_scope: generator.threads_no_actor_state() && !fault!(KeepCellLoopGuards),
+            // BT-6015: a value-type method (a class method is a cell scope).
+            value_type: matches!(context, CodeGenContext::ValueType)
+                && !generator.threads_no_actor_state()
+                && !fault!(KeepValueTypeLoopGuards),
         };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
@@ -880,6 +917,9 @@ impl ThreadingPlan {
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_non_tuple_safe_list_op
+            // Not lifted for a value type either (BT-6015): the inner loop's
+            // `{value, StateAcc}` tuple is unpacked through this loop's own
+            // `StateAcc` (`bt2363_nested_counted_loops` pins it).
             && !effects.has_nested_counted_loop_mutation
     }
 
@@ -911,7 +951,7 @@ impl ThreadingPlan {
         !guards.body_needs_state(body_analysis)
             && !effects.has_tier2_threaded_assign
             && !guards.cf_mutations_need_state(effects)
-            && !effects.has_conditional_threaded_writes
+            && !guards.conditional_writes_need_state(effects)
             && !effects.last_is_destructure
     }
 
@@ -966,7 +1006,7 @@ impl ThreadingPlan {
             StateAccFallbackReason::ConditionStateEffects
         } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
-        } else if effects.has_conditional_threaded_writes {
+        } else if guards.conditional_writes_need_state(effects) {
             StateAccFallbackReason::InlineConditionalThreadedWrite
         } else if effects.has_nlr && guards.field_writes_need_state(body_analysis) {
             StateAccFallbackReason::NonLocalReturn
