@@ -262,8 +262,8 @@ impl CoreErlangGenerator {
                 " in\n",
             ]);
             result_var
-        } else if Self::vt_conditional_has_literal_arms(expr)
-            && self.is_conditional_with_vt_local_threading(expr)
+        } else if (Self::vt_conditional_has_literal_arms(expr)
+            && self.is_conditional_with_vt_local_threading(expr))
             || self.is_exception_construct_with_vt_local_threading(expr)
         {
             // BT-6012: the producers above lower every such construct the validator

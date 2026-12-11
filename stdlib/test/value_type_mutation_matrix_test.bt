@@ -216,6 +216,45 @@ TestCase subclass: ValueTypeMutationMatrixTest
       ]
     self.total
 
+  // BT-6012: last-position conditionals and `on:do:`/`ensure:` that write an
+  // outer local and a field. The old value-type last-position lowerings
+  // (`emit_vt_conditional_case_to_var`, `emit_vt_exception_tuple_unwrap_to_var`)
+  // were deleted as unreachable; the conditional and exception producers lower
+  // every one of these, and `lower_threaded_last` raises an internal error if a
+  // construct ever falls through to where those lowerings were.
+  fragLastIfTrueIfFalseLocalAndField: flag =>
+    x := 1
+    flag
+      ifTrue: [
+        x := x + 1
+        self.total := 5
+      ]
+      ifFalse: [x := x + 100]
+
+  fragLastIfTrueLocalAndField: flag =>
+    x := 1
+    flag
+      ifTrue: [
+        x := x + 1
+        self.total := 5
+      ]
+
+  fragLastOnDoLocalAndField =>
+    x := 0
+    [
+      x := 1
+      self.total := 3
+      x
+    ] on: Error do: [:e | x := 2]
+
+  fragLastEnsureLocalAndField =>
+    x := 0
+    [
+      x := 1
+      self.total := 2
+      x
+    ] ensure: [x := 3]
+
   // BT-3522 guard rail: the `VtBodyExprKind::ConditionalWithSelfFieldThreading`
   // base case — a non-last conditional whose branch's ONLY mutation is a
   // TOP-LEVEL `self.field := ...` write, with no co-occurring outer local
@@ -949,6 +988,18 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // conditional's branch-merge tuple now carries `Self` out of the taken
   // arm (and the untaken arm passes the pre-`case` `Self` through), so both
   // ground truths match the Actor cells: 7 when taken, 0 when not.
+  testLastIfTrueIfFalseLocalAndFieldTestCase =>
+    self assert: (self fragLastIfTrueIfFalseLocalAndField: true) equals: 5
+
+  testLastIfTrueLocalAndFieldTestCase =>
+    self assert: (self fragLastIfTrueLocalAndField: true) equals: 5
+
+  testLastOnDoLocalAndFieldTestCase =>
+    self assert: self fragLastOnDoLocalAndField equals: 1
+
+  testLastEnsureLocalAndFieldTestCase =>
+    self assert: self fragLastEnsureLocalAndField equals: 1
+
   testStateFieldIfTrueNonLastReadWriteTrueTestCase =>
     self bt3484ValueTypeFieldWriteThreadingPending
       ifTrue: [
