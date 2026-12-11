@@ -1642,11 +1642,9 @@ fn test_bt4924_parenthesized_self_error_in_class_method_is_still_class_self() {
 
 #[test]
 fn test_bt4075_actor_error_on_untyped_receiver_replies_with_its_answer() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A class object's class-side `error:` answers a value, so an actor
     // method ending in `obj error: msg` must reply with it (no bare
-    // never-returns emission), and the send may run user code, so it is
-    // bracketed like any other call. `self error:` keeps the bare raise.
+    // never-returns emission). `self error:` keeps the bare raise.
     let code = codegen(
         "Actor subclass: Probe\n  state: n = 0\n  raise: msg via: obj => obj error: msg\n  boom => self error: \"x\"\n",
     );
@@ -1657,27 +1655,22 @@ fn test_bt4075_actor_error_on_untyped_receiver_replies_with_its_answer() {
     assert_has(
         "`obj error:` as the last statement must reply with its answer",
         guarded,
-        &["{'reply', _Result, "],
-    );
-    assert_has(
-        "`obj error:` may run user code, so it must be bracketed",
-        guarded,
-        &["'beamtalk_actor_state':'store'("],
+        &["{'reply', _CellReply, "],
     );
     let raise = code
         .lines()
         .find(|l| l.contains("'user_error'") && !l.contains("class_object_understands"))
         .unwrap_or_else(|| panic!("no bare `self error:` raise:\n{code}"));
-    assert_lacks(
-        "`self error:` never returns, so it gets no reply tuple",
-        raise,
-        &["'reply'"],
+    assert!(
+        raise
+            .find("'raise'(")
+            .is_some_and(|at| at < raise.find("'reply'").unwrap_or(usize::MAX)),
+        "`self error:` raises before anything could reply. Got:\n{raise}"
     );
 }
 
 #[test]
 fn test_bt4075_actor_logger_error_last_statement_replies() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `Logger error:` answers nil: as the last statement it must reply, not
     // be emitted bare as a never-returning `error:`.
     let code = codegen("Actor subclass: Probe\n  state: n = 0\n  log: msg => Logger error: msg\n");
@@ -1688,7 +1681,7 @@ fn test_bt4075_actor_logger_error_last_statement_replies() {
     assert_has(
         "`Logger error:` as the last statement must reply",
         line,
-        &["{'reply', _Result, "],
+        &["{'reply', _CellReply, "],
     );
 }
 
@@ -2202,7 +2195,6 @@ fn test_generate_cast_send_table() {
 
 #[test]
 fn test_cast_send_in_actor_method_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // `counter increment!` as a statement in an actor method compiles
     // to Core Erlang that calls beamtalk_message_dispatch:cast/3.
     let src = "Actor subclass: Sender\n  state: target = nil\n\n  fire =>\n    target increment!\n    \"done\"\n";
@@ -2222,7 +2214,7 @@ fn test_cast_send_in_actor_method_compiles() {
     assert_has(
         "Cast send should be wrapped in let to discard its result.",
         &code,
-        &["let _seq"],
+        &["let _Unit = call 'beamtalk_message_dispatch':'cast'("],
     );
 }
 
@@ -2560,27 +2552,33 @@ fn test_field_operation_codegen_table() {
                 "  getField: name =>\n",
                 "    self fieldAt: name\n",
             ),
-            expect: &[NoSyncSend("'fieldAt:'"), Has("'beamtalk_primitive':'send'")],
+            expect: &[
+                NoSyncSend("'fieldAt:'"),
+                Has("'beamtalk_reflection':'read_field'("),
+            ],
         },
         // `self fieldAt: name put: val` inside an actor must NOT route through sync_send.
         // Must thread state update via maps:put so subsequent reads see the new value
         // (BT-1324).
         FieldCase {
-            label: "self fieldAt:put: does not sync_send and threads state via maps:put",
+            label: "self fieldAt:put: does not sync_send and writes the cell",
             src: concat!(
                 "Actor subclass: Srv\n",
                 "  state: x = 0\n\n",
                 "  setField: name to: val =>\n",
                 "    self fieldAt: name put: val\n",
             ),
-            expect: &[NoSyncSend("'fieldAt:put:'"), Has("'maps':'put'")],
+            expect: &[
+                NoSyncSend("'fieldAt:put:'"),
+                Has("'beamtalk_actor_state':'put'(Self"),
+            ],
         },
         // After `self fieldAt: #x put: val`, subsequent `self fieldAt: #x`
         // must read from the updated state, not the stale snapshot. The maps:put
         // must produce a new State variable (State1) and the subsequent fieldAt:
         // read must use State1, not State0.
         FieldCase {
-            label: "self fieldAt:put: then fieldAt: reads threaded State1",
+            label: "self fieldAt:put: then fieldAt: reads the cell",
             src: concat!(
                 "Actor subclass: Srv\n",
                 "  state: x = 0\n\n",
@@ -2589,8 +2587,8 @@ fn test_field_operation_codegen_table() {
                 "    self fieldAt: #x\n",
             ),
             expect: &[
-                Has("'maps':'put'"),
-                Has("'beamtalk_primitive':'send'(State1, 'fieldAt:'"),
+                Has("'beamtalk_actor_state':'put'(Self"),
+                Has("'beamtalk_reflection':'read_field'("),
             ],
         },
         // clearField: on a non-self receiver delegates to
@@ -2620,19 +2618,22 @@ fn test_field_operation_codegen_table() {
         // (`lower_stmt_self_clear_field`, mirroring `fieldAt:put:`'s
         // `maps:put`; ADR 0124 §4f).
         FieldCase {
-            label: "self clearField: does not sync_send and threads state via maps:remove",
+            label: "self clearField: does not sync_send and clears the cell field",
             src: concat!(
                 "Actor subclass: Srv\n",
                 "  state: x = 0\n\n",
                 "  clear: name =>\n",
                 "    self clearField: name\n",
             ),
-            expect: &[NoSyncSend("'clearField:'"), Has("'maps':'remove'")],
+            expect: &[
+                NoSyncSend("'clearField:'"),
+                Has("'beamtalk_actor_state':'clear'(Self"),
+            ],
         },
         // After `self clearField: #x`, a subsequent `self fieldAt: #x` must
         // read from the updated (post-remove) state, not the stale snapshot.
         FieldCase {
-            label: "self clearField: then fieldAt: reads threaded State1",
+            label: "self clearField: then fieldAt: reads the cell",
             src: concat!(
                 "Actor subclass: Srv\n",
                 "  state: x = 0\n\n",
@@ -2641,8 +2642,8 @@ fn test_field_operation_codegen_table() {
                 "    self fieldAt: #x\n",
             ),
             expect: &[
-                Has("'maps':'remove'"),
-                Has("'beamtalk_primitive':'send'(State1, 'fieldAt:'"),
+                Has("'beamtalk_actor_state':'clear'(Self"),
+                Has("'beamtalk_reflection':'read_field'("),
             ],
         },
         // `self hasField: name` inside an actor must NOT route through
@@ -2658,7 +2659,7 @@ fn test_field_operation_codegen_table() {
             ),
             expect: &[
                 NoSyncSend("'hasField:'"),
-                Has("'beamtalk_primitive':'send'"),
+                Has("'beamtalk_actor_state':'has'(Self"),
             ],
         },
         // hasField: on a non-self receiver delegates to
@@ -2679,13 +2680,6 @@ fn test_field_operation_codegen_table() {
         },
     ];
     for case in &cases {
-        // Only the `self` rows assert the threaded `State` shape; the rows for
-        // other receivers do not depend on how `self` is lowered and run in the
-        // default (cell) mode.
-        let self_row = ["self fieldAt:", "self hasField:", "self clearField:"]
-            .iter()
-            .any(|sel| case.src.contains(sel));
-        let _pin = self_row.then(crate::core_erlang::tests::pin_threaded_lowering);
         let code = codegen_source(case.src);
         for expect in case.expect {
             match expect {
@@ -2843,10 +2837,9 @@ fn test_value_keyword_guard_field_assignment_arg_hoisted() {
 // --- Self-call state threading ---
 
 #[test]
-fn test_self_call_non_last_threads_state() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // `self setup` followed by `self.value` — the self-send must
-    // thread NewState so the subsequent field read sees the mutation.
+fn test_self_call_non_last_then_field_read_sees_the_callee_write() {
+    // `self setup` followed by `self.value`: the self-send runs against the
+    // cell, so the subsequent field read (an inline cell read) sees the write.
     let src = concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -2857,23 +2850,17 @@ fn test_self_call_non_last_threads_state() {
         "    self.value\n",
     );
     let code = codegen_source(src);
-    // The self-send must produce a state variable (SDState/State1) that is used
-    // by the subsequent maps:get for self.value
-    assert!(
-        code.contains("safe_dispatch") || code.contains("dispatch"),
-        "Self-call should use dispatch. Got:\n{code}"
-    );
-    // The state must be threaded: extract element(2, ...) into a new State var
     assert_has(
-        "Self-call must extract NewState from dispatch result.",
+        "The self-call runs the callee against the cell.",
         &code,
-        &["'erlang':'element'(2,"],
+        &["call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'setup', [])"],
     );
-    // The field read (self.value) must reference the threaded state, not the original
     assert_has(
-        "Field read after self-call must use threaded State1.",
+        "The field read after the self-call reads the cell.",
         &code,
-        &["'maps':'get'('value', State1)"],
+        &[
+            "'maps':'get'('value', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+        ],
     );
 }
 
@@ -2963,7 +2950,6 @@ fn test_self_call_error_branch_handles_both_error_shapes() {
 
 #[test]
 fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // (follow-up): the caught-exception clause of a
     // self-dispatch error branch must call reraise/4 with a
     // #{selector => ..., class => ...} breadcrumb — mirroring
@@ -3037,7 +3023,6 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
 
 #[test]
 fn test_self_call_error_branch_builds_the_caught_stack_bt_4850() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // BT-4850: the caught raw trace is built (`primop 'build_stacktrace'`)
     // before `reraise/4`, which keeps only a list: a raw trace reads as empty and
     // the raise-site frames of a self-send's error were lost. (The line
@@ -3097,7 +3082,6 @@ fn test_handle_call_error_arm_builds_the_caught_stack_bt_4850() {
 
 #[test]
 fn test_self_call_error_branch_sealed_direct_call_breadcrumb() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // generate_direct_sealed_call (a sealed class self-sending one
     // of its own sealed methods, in *closed* expression position — e.g. as
     // the receiver of another message) had no breadcrumb coverage at all.
@@ -3260,7 +3244,6 @@ fn test_logger_intrinsic_bodies_route_through_runtime_string_unwrap() {
 
 #[test]
 fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // A self-send passing a stateful block argument — one that captures
     // and mutates an outer local, e.g. a user-defined HOM invocation like
     // `self eachItem: [:x | count := count + x]` — had no breadcrumb
@@ -3281,13 +3264,6 @@ fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
     );
     let code = codegen_source(src);
 
-    // Sanity: the Tier 2 stateful-block argument (StateAcc threading) is
-    // present.
-    assert_has(
-        "Test setup must pass a Tier 2 stateful block argument.",
-        &code,
-        &["StateAcc"],
-    );
     assert_has(
         "The self-send's error branch must resolve the \
          breadcrumb 'class' via a runtime lookup_class(self()) call",
@@ -4014,24 +3990,6 @@ fn test_self_send_in_class_method_has_no_receiver_tag_case() {
         "self who walks from the receiver.",
         &code,
         &["'class_self_send'(ClassSelf, 'who', [])"],
-    );
-}
-
-/// BT-3666: an open Actor's instance-side self-send resolves the callee
-/// module from the instance's own `'__class_mod__'` at run time, so an
-/// inherited method's `self foo` reaches a subclass override.
-#[test]
-fn test_actor_self_send_in_open_class_uses_instance_class_module() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let src = "Actor subclass: OpenActor\n  foo => 1\n\n  bar => self foo\n";
-    let code = codegen_source(src);
-    assert_has(
-        "open actor self-send must dispatch on the instance's class module",
-        &code,
-        &[
-            "call 'maps':'get'('__class_mod__', ",
-            ":'safe_dispatch'('foo'",
-        ],
     );
 }
 

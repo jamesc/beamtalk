@@ -194,60 +194,6 @@ fn a_string_receiver_and_a_declared_string_get_no_number_test() {
     }
 }
 
-/// The `let <R, State> = case <test> of ...` head of a BT-4279 fast-path
-/// bracket, or `None`.
-fn fast_path_head(out: &str) -> Option<&str> {
-    let start = out.find("let <_Synced")?;
-    Some(&out[start..out[start..].find("<_> when 'true' -> let _ = ")? + start])
-}
-
-#[test]
-fn the_fast_path_test_includes_the_right_operand() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // Unknown receiver: the number arm's fast test is
-    // `is_number(L) and is_number(R)`; it has no `String` arm (BT-5261).
-    let unknown =
-        codegen("Actor subclass: Probe\n  state: n = 0\n\n  cmp: a with: b => self.n := a < b\n");
-    let head = fast_path_head(&unknown).expect("a fast-path bracket");
-    assert!(
-        head.contains("call 'erlang':'and'(call 'erlang':'is_number'(_BinLeft")
-            && head.contains("call 'erlang':'is_number'(_BinRight")
-            && !head.contains("is_binary"),
-        "{head}"
-    );
-    // A declared `String` receiver (BT-5261): its arm's fast test is the
-    // `String` tag on both operands.
-    let string = codegen(
-        "Actor subclass: Probe\n  state: n = 0\n\n  cmp: a :: String with: b => self.n := a < b\n",
-    );
-    let head = fast_path_head(&string).expect("a fast-path bracket");
-    assert!(
-        head.contains("call 'erlang':'and'(call 'erlang':'is_record'(_BinLeft")
-            && head.contains("call 'erlang':'is_record'(_BinRight")
-            && !head.contains("is_number"),
-        "{head}"
-    );
-    assert_compiles_through_erlc("test", &string);
-    assert_compiles_through_erlc("test", &unknown);
-
-    // Proven receiver with a tested right operand: it now dispatches, so it
-    // is bracketed, and it offers the fast path `is_number(R)`.
-    let proven = codegen("Actor subclass: Probe\n  state: n = 0\n\n  cmp: b => self.n := 0 < b\n");
-    let head = fast_path_head(&proven).expect("a fast-path bracket");
-    assert!(
-        head.contains("case call 'erlang':'is_number'(_BinRight"),
-        "{head}"
-    );
-    assert!(!head.contains("is_number'(_BinLeft"), "{head}");
-    assert_compiles_through_erlc("test", &proven);
-
-    // A proven right operand: no right-operand test anywhere.
-    let bare = codegen("Actor subclass: Probe\n  state: n = 0\n\n  cmp: a => self.n := a < 3\n");
-    let head = fast_path_head(&bare).expect("a fast-path bracket");
-    assert!(!head.contains("is_number'(_BinRight"), "{head}");
-    assert!(!bare.contains(HOOK), "{bare}");
-}
-
 #[test]
 fn a_bare_comparison_is_not_bracketed() {
     // Both operands proven: the bare BIF runs no user code, no bracket.
@@ -255,41 +201,6 @@ fn a_bare_comparison_is_not_bracketed() {
     assert!(
         !out.contains("let _Synced") && !out.contains("let <_Synced"),
         "{out}"
-    );
-}
-
-/// Whether every hook call in `out` runs inside a cell bracket: the actor's
-/// `State` stored before the bracketed send, which the hook (user code) may
-/// reach back through.
-fn hook_calls_are_bracketed(out: &str) -> bool {
-    out.match_indices(HOOK).all(|(at, _)| {
-        out[..at]
-            .rfind("call 'beamtalk_actor_state':'store'(")
-            .is_some_and(|store| !out[store..at].contains("\n'"))
-    })
-}
-
-#[test]
-fn a_proven_receiver_with_a_tested_right_operand_is_bracketed() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // `0 < b` can send `b` its reflected hook, user code, so it is a
-    // `GuardedOperator` (`classify_binary`), bracketed like `a < b`.
-    let src = "Actor subclass: Probe\n  state: n = 0\n\n  cmp: b => self.n := 0 < b\n";
-    let out = codegen(src);
-    assert!(
-        out.contains(HOOK) && hook_calls_are_bracketed(&out),
-        "{out}"
-    );
-    assert_eq!(verifier_report(src, None), None);
-    // Classifying it by its receiver alone (as before ADR 0116 § Addendum)
-    // leaves the hook call outside every bracket.
-    let ignoring =
-        crate::core_erlang::fault::with(Fault::ComparisonBracketIgnoresRightOperand, || {
-            codegen(src)
-        });
-    assert!(
-        ignoring.contains(HOOK) && !hook_calls_are_bracketed(&ignoring),
-        "{ignoring}"
     );
 }
 

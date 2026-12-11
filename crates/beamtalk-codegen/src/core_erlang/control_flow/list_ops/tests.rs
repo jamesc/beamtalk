@@ -59,110 +59,6 @@ fn test_list_inject_into_non_literal_value_type_generates_wrapper() {
 }
 
 #[test]
-fn test_list_do_with_field_mutation_threads_state() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // do: with field mutation generates a state-threading foldl (not foreach)
-    let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run: items =>\n    items do: [:item | self.sum := self.sum + item]\n";
-    let code = codegen(src);
-    // Mutation-threading uses foldl to thread state
-    assert_has(
-        "do: with mutation should use lists:foldl for state threading",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_has(
-        "do: body should update 'sum' via maps:put",
-        &code,
-        &["maps':'put'('sum'"],
-    );
-}
-
-#[test]
-fn test_bt1290_local_var_captured_by_nested_timer_block() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // local var `y` assigned in do: block must be capturable by a nested block.
-    // Before the fix, `let Y = ... in <Timer_case_expr> in StateAcc` was generated,
-    // which is invalid Core Erlang (orphaned `in StateAcc` after a closed expression).
-    // After the fix, `let Y = ... in let _ = <Timer_case_expr> in StateAcc` is generated.
-    let src = concat!(
-        "Actor subclass: BugDemo\n",
-        "  tick =>\n",
-        "    #(1, 2, 3) do: [:x |\n",
-        "      y := x + 1\n",
-        "      Timer after: 0 do: [self use: y]\n",
-        "    ]\n",
-        "  use: n => nil\n"
-    );
-    let code = codegen(src);
-    // Y (CoreErlang name for y) must appear inside the nested fun's argument list
-    // (ADR 0137: the closure's self-send is a message to `Self`).
-    assert_has(
-        "Y should be captured by nested block",
-        &code,
-        &["'send'(Self, 'use:', [Y@])"],
-    );
-    // The foldl lambda must use `let _ = <Timer_expr> in StateAcc`, not bare `<Timer_expr> in StateAcc`
-    // Timer is now a direct call (no class_registry lookup), so check
-    // for the `let _ =` wrapping of the Timer class method call.
-    // (ADR 0137: the call that runs user code is bracketed, so it is bound by the
-    // bracket and the value discarded after the reload.)
-    assert!(
-        code.contains("call 'bt@stdlib@timer':'class_after:do:'")
-            && code.contains("let _Synced")
-            && code.contains("let _ = _Synced"),
-        "Last expr in do: body with plain lets must be bound, not left bare. Got:\n{code}"
-    );
-}
-
-#[test]
-fn test_bt1291_destructure_then_on_do_last_expr() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // #[...] list destructuring (has_plain_lets=true) followed by
-    // `on:Exception do:` as the last expression produces the same
-    // `<bindings> in <on_do_expr> in StateAcc` pattern as the case above.
-    let src = concat!(
-        "Actor subclass: BugDemo\n",
-        "  tick =>\n",
-        "    #() do: [:te |\n",
-        "      #[a, b] := te\n",
-        "      [a printString] on: Exception do: [:e | nil]\n",
-        "    ]\n"
-    );
-    // Must compile without panic (before the fix this generated invalid Core Erlang)
-    let code = codegen(src);
-    // The last expr must be wrapped with `let _ =` to be valid Core Erlang
-    assert_has(
-        "Last expr after destructure must use let _ = binding",
-        &code,
-        &["let _ = "],
-    );
-}
-
-#[test]
-fn test_bt1290_field_mutation_then_general_last_expr() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // same fix also applies when has_mutations=true (field write before general last expr).
-    // Before the fix: `let StateAcc1 = maps:put(...) in <external_call> in StateAcc1` — invalid.
-    // After the fix: `let StateAcc1 = maps:put(...) in let _ = <external_call> in StateAcc1`.
-    let src = concat!(
-        "Actor subclass: Ctr\n",
-        "  state: n = 0\n",
-        "  run: items =>\n",
-        "    items do: [:item | self.n := self.n + item. Timer after: 0 do: [item printString]]\n"
-    );
-    let code = codegen(src);
-    // The last expr (Timer send) must be wrapped with `let _ =`
-    // Timer is now a direct call (no class_registry lookup), so check
-    // for the `let _ =` wrapping of the Timer class method call.
-    assert!(
-        code.contains("call 'bt@stdlib@timer':'class_after:do:'")
-            && code.contains("let _Synced")
-            && code.contains("let _ = _Synced"),
-        "Last expr after field mutation must be bound, not left bare. Got:\n{code}"
-    );
-}
-
-#[test]
 fn test_list_do_multi_stmt_first_is_pure_generates_let_underscore() {
     // Multi-statement do: body where the first statement is a pure expression
     // must emit `let _ = <expr> in ...` (not bare `<expr> in ...`) — Core Erlang requires
@@ -208,49 +104,6 @@ fn test_list_collect_multi_stmt_first_is_pure_generates_let_underscore() {
 }
 
 // ── Tuple-accumulator tests ──────────────────────────────────
-
-#[test]
-fn test_do_with_local_mutation_uses_tuple_acc() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // do: with only local mutation should use tuple accumulator:
-    // - element(N, ...) inside the lambda (not maps:get per iteration)
-    // - exactly 1 maps:get outside the loop (outer method body extraction)
-    // - exactly 1 maps:put outside the loop (repack for outer method body)
-    let src = "Actor subclass: Ctr\n  state: x = 0\n\n  run: items =>\n    total := 0\n    items do: [:item | total := total + item]\n    total\n";
-    let code = codegen(src);
-    // In tuple mode: 1 maps:get (outer extraction), 1 maps:put (repack).
-    // In StateAcc mode: ≥2 maps:get, ≥2 maps:put (inside lambda + extract_suffix/pack).
-    let get_count = code.matches("maps':'get'('__local__total'").count();
-    let put_count = code.matches("maps':'put'('__local__total'").count();
-    assert_eq!(
-        get_count, 1,
-        "do: tuple mode should have exactly 1 maps:get (outer extraction). Got:\n{code}"
-    );
-    assert_eq!(
-        put_count, 1,
-        "do: tuple mode should have exactly 1 maps:put (repack after loop). Got:\n{code}"
-    );
-    // BT-4116: one threaded local in a `do:` is a bare accumulator — no tuple,
-    // so no `element` call either.
-    assert_lacks(
-        "do: with one threaded local should use a bare accumulator",
-        &code,
-        &["'erlang':'element'(1,"],
-    );
-}
-
-#[test]
-fn test_do_with_field_mutation_uses_stateacc() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // do: with field mutation must still use maps:put (no tuple acc — state effects present).
-    let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run: items =>\n    items do: [:item | self.sum := self.sum + item]\n";
-    let code = codegen(src);
-    assert_has(
-        "do: with field mutation must still use maps:put for field",
-        &code,
-        &["maps':'put'('sum'"],
-    );
-}
 
 #[test]
 fn test_inject_literal_initial_elides_acc_maybe_await() {
@@ -338,74 +191,6 @@ fn test_inject_nested_scope_no_maybe_await() {
     );
 }
 
-#[test]
-fn test_collect_with_mutation_has_list_like_result() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // collect: with mutations reconstructs the result to match the
-    // receiver via beamtalk_collection:from_list_like/2 (String → binary, Array → Array,
-    // list → list), mirroring the pure collect: path.
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items collect: [:x | self.n := self.n + 1. x]\n";
-    let code = codegen(src);
-    assert_has(
-        "BT-2342: collect: with mutations should reconstruct the result via from_list_like",
-        &code,
-        &["'beamtalk_collection':'from_list_like'("],
-    );
-}
-
-#[test]
-fn test_select_with_mutation_has_list_like_result() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // select: with mutations reconstructs the result to match the
-    // receiver via beamtalk_collection:from_list_like/2.
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items select: [:x | self.n := self.n + 1. x > 0]\n";
-    let code = codegen(src);
-    assert_has(
-        "BT-2342: select: with mutations should reconstruct the result via from_list_like",
-        &code,
-        &["'beamtalk_collection':'from_list_like'("],
-    );
-}
-
-/// BT-3779: a `^` (or any exception) out of the comparator must not skip
-/// erasing the per-call process-dictionary key — `lists:sort` runs inside a
-/// `try` whose catch arm erases the key and re-raises unchanged.
-#[test]
-fn test_sort_with_mutation_erases_key_on_every_exit() {
-    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
-    // list-op block is in place in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items sort: [:a :b | a > 2 ifTrue: [^0]. self.n := self.n + 1. a < b]\n";
-    let code = codegen(src);
-    let sort_at = code
-        .find("'lists':'sort'(")
-        .expect("sort: with mutation should use lists:sort");
-    let before = &code[..sort_at];
-    assert!(
-        before.trim_end().ends_with("try call"),
-        "lists:sort must be the body of a try. Got:\n{code}"
-    );
-    let after = &code[sort_at..];
-    let catch_at = after
-        .find(" catch <")
-        .expect("lists:sort try must have a catch arm");
-    let catch_arm = &after[catch_at..];
-    let erase_at = catch_arm
-        .find("call 'erlang':'erase'(")
-        .expect("catch arm must erase the per-call key");
-    let raise_at = catch_arm
-        .find("primop 'raw_raise'(")
-        .expect("catch arm must re-raise via raw_raise");
-    assert!(
-        erase_at < raise_at,
-        "key must be erased before re-raising. Got:\n{code}"
-    );
-    assert!(
-        catch_arm[raise_at..].contains("call 'erlang':'erase'("),
-        "normal path must also erase the key. Got:\n{code}"
-    );
-}
-
 // ── Search ops: anySatisfy:, allSatisfy:, detect:, detect:ifNone: ──────
 
 #[test]
@@ -430,70 +215,6 @@ fn test_detect_if_none_pure_dispatches_to_runtime() {
         &code,
         &["'lists':'foldl'"],
     );
-}
-
-/// BT-4679: the former `test_{any_satisfy,all_satisfy,detect,detect_if_none}_with_field_mutation_threads_state`
-/// quartet. A search op whose block mutates a field must thread the actor state, so it
-/// uses `lists:foldl` (never the short-circuiting `lists:any`/`lists:all`) with an
-/// accumulator that decides when the block is skipped (BT-3805).
-#[test]
-fn test_search_op_with_field_mutation_threads_state_table() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // (label, sent expression, must contain, must not contain)
-    let cases: [(&str, &str, &[&str], &[&str]); 4] = [
-        (
-            // Bool accumulator starting false; the fold lambda skips the block once a
-            // match decided the answer.
-            "anySatisfy:",
-            "items anySatisfy: [:item | self.count := self.count + 1. item > 0]",
-            &[
-                "'lists':'foldl'",
-                "maps':'put'('count'",
-                "case BoolAcc of <'true'> when 'true' ->",
-            ],
-            &["'lists':'any'"],
-        ),
-        (
-            // Bool accumulator starting true (all-satisfy assumption, set to false on
-            // first failure).
-            "allSatisfy:",
-            "items allSatisfy: [:item | self.count := self.count + 1. item > 0]",
-            &[
-                "'lists':'foldl'",
-                "maps':'put'('count'",
-                "case BoolAcc of <'false'> when 'true' ->",
-            ],
-            &["'lists':'all'"],
-        ),
-        (
-            // {FoundItem, FoundFlag, State...} accumulator; the lambda skips the block
-            // once FoundFlag is true.
-            "detect:",
-            "items detect: [:item | self.count := self.count + 1. item > 0]",
-            &[
-                "'lists':'foldl'",
-                "FoundFlag",
-                "maps':'put'('count'",
-                "case FoundFlag of <'true'> when 'true' ->",
-            ],
-            &[],
-        ),
-        (
-            // foldl + FoundFlag distinguishes "found nil" from "nothing matched", then
-            // the ifNone block is evaluated when unmatched.
-            "detect:ifNone:",
-            "items detect: [:item | self.count := self.count + 1. item > 0] ifNone: [42]",
-            &["'lists':'foldl'", "FoundFlag", "maps':'put'('count'"],
-            &[],
-        ),
-    ];
-    for (label, expr, has, lacks) in cases {
-        let src =
-            format!("Actor subclass: Ctr\n  state: count = 0\n\n  run: items =>\n    {expr}\n");
-        let code = codegen(&src);
-        assert_has(label, &code, has);
-        assert_lacks(label, &code, lacks);
-    }
 }
 
 /// BT-4679: the former `test_{any_satisfy,detect,all_satisfy,detect_if_none}_with_local_mutation_uses_tuple_acc`
@@ -604,162 +325,6 @@ fn test_search_op_nested_in_direct_params_loop_table() {
 }
 
 // ── transform ops: pure and mutating tables ────────────────────
-
-/// BT-4806: the former `test_{collect,inject,filter,count,flat_map,take_while,drop_while,partition,group_by,list_reject}_with_local_mutation_uses_tuple_acc`
-/// group (the `do:` sibling asserts exact `maps:get`/`maps:put` counts, so it stays its own
-/// test). A list op whose block mutates only a local variable takes the tuple-accumulator
-/// path: the local is unpacked via `element(N, AccSt)` inside the lambda rather than
-/// `maps:get`. `N` is one past the op's own accumulator slots (`AccList`, `StillTaking`,
-/// `MatchList`, ...). Rows that answer the local afterwards also assert it is repacked into
-/// `StateAcc` at fold exit (`maps:put('__local__…')`).
-#[test]
-#[allow(clippy::too_many_lines, clippy::type_complexity)] // a data table: one entry per former test
-fn test_transform_op_with_local_mutation_uses_tuple_acc_table() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // (label, mutated local, sent expression, whether the method answers the local afterwards,
-    //  must contain, must not contain)
-    let cases: [(&str, &str, &str, bool, &[&str], &[&str]); 10] = [
-        (
-            "collect:",
-            "count",
-            "items collect: [:item | count := count + 1. item * 2]",
-            false,
-            // AccList at element(1); first threaded local at element(2).
-            &["'erlang':'element'(2,"],
-            &["maps':'get'('__local__count'"],
-        ),
-        (
-            "inject:into:",
-            "count",
-            "items inject: 0 into: [:acc :item | count := count + 1. acc + item]",
-            false,
-            &["'erlang':'element'(2,"],
-            &["maps':'get'('__local__count'"],
-        ),
-        (
-            "select:",
-            "count",
-            "items select: [:item | count := count + 1. item > 0]",
-            false,
-            &["'erlang':'element'(2,"],
-            &["maps':'get'('__local__count'"],
-        ),
-        (
-            // `n` is both read inside the predicate and used after the loop, so the
-            // threading plan must carry it — guarding against a future optimisation that
-            // drops unreferenced locals. CountAcc is at position 1.
-            "count:",
-            "n",
-            "items count: [:item | n := n + 1. item > 0]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "let N@ = call 'erlang':'element'(2, ",
-                "maps':'put'('__local__n'",
-                "maps':'get'('__local__n'",
-            ],
-            &[],
-        ),
-        (
-            // Result accumulator at element(1); local at element(2).
-            "flatMap:",
-            "n",
-            "items flatMap: [:item | n := n + 1. #(item, item)]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "let N@ = call 'erlang':'element'(2, ",
-                "maps':'put'('__local__n'",
-            ],
-            &["'lists':'flatmap'"],
-        ),
-        (
-            // {AccList, StillTaking, LocalVars...}: locals start at position 3.
-            "takeWhile:",
-            "n",
-            "items takeWhile: [:item | n := n + 1. item < 10]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "StillTaking",
-                "let N@ = call 'erlang':'element'(3, ",
-                "maps':'put'('__local__n'",
-            ],
-            &[],
-        ),
-        (
-            // {AccList, StillDropping, LocalVars...}: locals start at position 3.
-            "dropWhile:",
-            "n",
-            "items dropWhile: [:item | n := n + 1. item < 3]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "StillDropping",
-                "let N@ = call 'erlang':'element'(3, ",
-                "maps':'put'('__local__n'",
-            ],
-            &[],
-        ),
-        (
-            // {MatchList, NoMatchList, LocalVars...}: locals start at position 3.
-            "partition:",
-            "n",
-            "items partition: [:item | n := n + 1. item > 3]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "MatchList",
-                "let N@ = call 'erlang':'element'(3, ",
-                "maps':'put'('__local__n'",
-            ],
-            &[],
-        ),
-        (
-            // {GroupMap, LocalVars...}: locals start at position 2.
-            "groupBy:",
-            "n",
-            "items groupBy: [:item | n := n + 1. item > 3]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "GroupMap",
-                "let N@ = call 'erlang':'element'(2, ",
-                "maps':'put'('__local__n'",
-            ],
-            &[],
-        ),
-        (
-            // {ResultList, Var1, ...}; negate=true wraps the predicate with erlang:not, and
-            // the result is rebuilt via from_list_like (String → binary, Array → Array).
-            "reject:",
-            "count",
-            "items reject: [:item | count := count + 1. item > 0]",
-            true,
-            &[
-                "'lists':'foldl'",
-                "let Count@ = call 'erlang':'element'(2, ",
-                "maps':'put'('__local__count'",
-                "call 'erlang':'not'",
-                "'beamtalk_collection':'from_list_like'(",
-            ],
-            &[],
-        ),
-    ];
-    for (label, local, expr, answers_local, has, lacks) in cases {
-        let tail = if answers_local {
-            format!("    {local}\n")
-        } else {
-            String::new()
-        };
-        let src = format!(
-            "Actor subclass: Ctr\n  state: x = 0\n\n  run: items =>\n    {local} := 0\n    {expr}\n{tail}"
-        );
-        let code = codegen(&src);
-        assert_has(label, &code, has);
-        assert_lacks(label, &code, lacks);
-    }
-}
 
 /// BT-4806: the former `test_{list_do,list_inject_into,take_while,drop_while,any_satisfy,all_satisfy,detect,count,flat_map,partition,group_by,list_select,list_reject,sort}_pure_generates_*`
 /// group (the two `multi_stmt_first_is_pure` tests inspect statement sequencing, not
@@ -890,102 +455,9 @@ fn test_transform_op_pure_generates_direct_call_table() {
     }
 }
 
-/// BT-4806: the former `test_{take_while,drop_while,partition,group_by,sort}_with_mutation_compiles`
-/// group. A field-mutating block routes these ops through the state-threading path:
-/// `lists:foldl` carrying the op's own accumulator marker, or `lists:sort` with a fresh
-/// per-invocation process-dictionary key for `sort:`.
-#[test]
-fn test_transform_op_with_field_mutation_compiles_table() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // (label, sent expression, must contain)
-    let cases: [(&str, &str, &[&str]); 5] = [
-        (
-            "takeWhile:",
-            "items takeWhile: [:x | self.n := self.n + 1. x < 10]",
-            &["'lists':'foldl'", "StillTaking"],
-        ),
-        (
-            "dropWhile:",
-            "items dropWhile: [:x | self.n := self.n + 1. x < 10]",
-            &["'lists':'foldl'", "StillDropping"],
-        ),
-        (
-            "partition:",
-            "items partition: [:x | self.n := self.n + 1. x > 0]",
-            &["'lists':'foldl'", "MatchList"],
-        ),
-        (
-            "groupBy:",
-            "items groupBy: [:x | self.n := self.n + 1. x > 0]",
-            &["'lists':'foldl'", "GroupMap"],
-        ),
-        (
-            // BT-2948: a fresh per-invocation process dictionary key.
-            "sort:",
-            "items sort: [:a :b | self.n := self.n + 1. a < b]",
-            &["'lists':'sort'", "'erlang':'make_ref'"],
-        ),
-    ];
-    for (label, expr, has) in cases {
-        let src = format!("Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    {expr}\n");
-        let code = codegen(&src);
-        assert_has(label, &code, has);
-    }
-}
-
 // ── count: ───────────────────────────────────────────────────
 
-#[test]
-fn test_count_with_field_mutation_uses_foldl() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // count: with a field mutation cannot short-circuit via filter/length; it must
-    // process every element for state threading, using lists:foldl with a count accumulator.
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items count: [:item | self.n := self.n + 1. item > 0]\n";
-    let code = codegen(src);
-    assert_has(
-        "count: with field mutation should use lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_lacks(
-        "count: with field mutation should NOT use lists:filter",
-        &code,
-        &["'lists':'filter'"],
-    );
-    assert_has(
-        "count: body should update 'n' field via maps:put",
-        &code,
-        &["maps':'put'('n'"],
-    );
-}
-
 // ── flatMap: ──────────────────────────────────────────────────────────
-
-#[test]
-fn test_flat_map_with_field_mutation_uses_foldl() {
-    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
-    // list-op block is in place in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // flatMap: with a field mutation must process every element for state threading;
-    // it uses lists:foldl with a result-list accumulator instead of lists:flatmap.
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items flatMap: [:item | self.n := self.n + 1. #(item, item)]\n";
-    let code = codegen(src);
-    assert_has(
-        "flatMap: with field mutation should use lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_lacks(
-        "flatMap: with field mutation should NOT use lists:flatmap",
-        &code,
-        &["'lists':'flatmap'"],
-    );
-    assert_has(
-        "flatMap: body should update 'n' field via maps:put",
-        &code,
-        &["maps':'put'('n'"],
-    );
-}
 
 // ── non-literal callable in simple list ops ───────────────────
 //
@@ -1404,32 +876,6 @@ fn test_non_literal_callable_in_expression_position_is_a_plain_value() {
 
 // ── reject: ───────────────────────────────────────────────────────────
 
-#[test]
-fn test_list_reject_with_field_mutation_uses_foldl() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // reject: with a field mutation cannot use the pure negating-filter path; it must
-    // thread state via lists:foldl. The negate=true flag produces `call 'erlang':'not'`
-    // around the predicate result in the filter condition (BodyKind::FoldlFilter{negate:true}).
-    let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run: items =>\n    items reject: [:item | self.n := self.n + 1. item > 0]\n";
-    let code = codegen(src);
-    assert_has(
-        "reject: with field mutation should use lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    // negate=true: the fold body uses erlang:not to invert the predicate in the case expression.
-    assert_has(
-        "reject: with field mutation should emit erlang:not for the negate=true condition",
-        &code,
-        &["call 'erlang':'not'"],
-    );
-    assert_has(
-        "reject: body should update 'n' field via maps:put",
-        &code,
-        &["maps':'put'('n'"],
-    );
-}
-
 // ── eachWithIndex: / do:separatedBy: desugar ────────────────────────
 //
 // When a block mutates actor state (field or local), `eachWithIndex:` and
@@ -1447,30 +893,6 @@ fn test_list_reject_with_field_mutation_uses_foldl() {
 // statements the method body has. This is stable for these snippets but is an
 // artifact of codegen's naming scheme, not a documented contract — if that
 // scheme changes these assertions need to change with it.
-
-#[test]
-fn test_each_with_index_field_mutation_desugars_in_actor() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // A 2-arg block that assigns a field must desugar to lists:foldl and be
-    // re-projected to the nil-with-state tuple (the actor state-thread contract).
-    let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: items =>\n    items eachWithIndex: [:item :i | self.total := self.total + (item * i)]\n";
-    let code = codegen(src);
-    assert_has(
-        "eachWithIndex: field mutation: should desugar to lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_has(
-        "eachWithIndex: field mutation: should thread the 'total' field",
-        &code,
-        &["'maps':'put'('total'"],
-    );
-    assert_has(
-        "eachWithIndex: field mutation: actor should re-project result to {'nil', NewState}",
-        &code,
-        &["{'nil', call 'erlang':'element'(2,"],
-    );
-}
 
 #[test]
 fn test_each_with_index_local_mutation_desugars_in_actor() {
@@ -1579,54 +1001,6 @@ fn test_each_with_index_value_type_reprojects_as_a_producer() {
     );
     assert_has(
         "eachWithIndex: Value type: should re-project for the producer (BT-3841)",
-        &code,
-        &["{'nil', call 'erlang':'element'(2,"],
-    );
-}
-
-#[test]
-fn test_do_separated_by_element_block_mutation_desugars_in_actor() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // When the element block mutates a field the call desugars to a
-    // lists:foldl with the "is-first" flag as accumulator, and the actor
-    // nil-with-state re-projection is emitted.
-    let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: items =>\n    items do: [:x | self.total := self.total + x] separatedBy: [nil]\n";
-    let code = codegen(src);
-    assert_has(
-        "do:separatedBy: element mutation: should desugar to lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_has(
-        "do:separatedBy: element mutation: should thread the 'total' field",
-        &code,
-        &["'maps':'put'('total'"],
-    );
-    assert_has(
-        "do:separatedBy: element mutation: actor should re-project to {'nil', NewState}",
-        &code,
-        &["{'nil', call 'erlang':'element'(2,"],
-    );
-}
-
-#[test]
-fn test_do_separated_by_separator_block_mutation_desugars_in_actor() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // Even when only the *separator* block mutates state the call must desugar.
-    let src = "Actor subclass: Ctr\n  state: count = 0\n\n  run: items =>\n    items do: [:x | x printString] separatedBy: [self.count := self.count + 1]\n";
-    let code = codegen(src);
-    assert_has(
-        "do:separatedBy: separator mutation: should desugar to lists:foldl",
-        &code,
-        &["'lists':'foldl'"],
-    );
-    assert_has(
-        "do:separatedBy: separator mutation: should thread the 'count' field",
-        &code,
-        &["'maps':'put'('count'"],
-    );
-    assert_has(
-        "do:separatedBy: separator mutation: actor should re-project to {'nil', NewState}",
         &code,
         &["{'nil', call 'erlang':'element'(2,"],
     );
@@ -2383,32 +1757,6 @@ fn test_sort_with_local_mutation_uses_process_dict() {
         "sort: local var mutation should thread '__local__n' via maps:put",
         &code,
         &["'__local__n'"],
-    );
-}
-
-#[test]
-fn test_nested_sort_with_mutations_uses_distinct_state_keys() {
-    // BT-5980: pins the threaded fold's machinery; a field write in an actor's
-    // list-op block is in place in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // a mutating sort: comparator that itself performs a nested mutating
-    // sort: must not have its process-dict state stomped by the inner call. Each
-    // `generate_list_sort_with_mutations` invocation now binds its own fresh
-    // `erlang:make_ref/0`-derived key, so the two calls never share process-dict state.
-    let src = concat!(
-        "Actor subclass: Ctr\n",
-        "  state: n = 0\n\n",
-        "  run: items =>\n",
-        "    items sort: [:a :b |\n",
-        "      self.n := self.n + 1.\n",
-        "      #(3, 1, 2) sort: [:c :d | self.n := self.n + 1. c < d].\n",
-        "      a < b]\n",
-    );
-    let code = codegen(src);
-    let make_ref_count = code.matches("'erlang':'make_ref'").count();
-    assert_eq!(
-        make_ref_count, 2,
-        "nested sort: with mutations should generate one fresh state key per call site (outer + inner). Got:\n{code}"
     );
 }
 

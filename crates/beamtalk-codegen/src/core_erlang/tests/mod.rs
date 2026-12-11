@@ -312,31 +312,6 @@ pub(crate) fn assert_selector_sent_only_by_fallback(code: &str, selector: &str) 
     }
 }
 
-thread_local! {
-    /// Set by [`pin_threaded_lowering`] on the calling test's thread.
-    pub(crate) static THREADED_LOWERING_PINNED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-/// Restores cell mode as the default lowering on drop.
-pub(crate) struct ThreadedLoweringPin;
-
-impl Drop for ThreadedLoweringPin {
-    fn drop(&mut self) {
-        THREADED_LOWERING_PINNED.with(|p| p.set(false));
-    }
-}
-
-/// ADR 0156 Phase 2 (BT-5949): for the rest of the calling test, `generate_module`
-/// lowers actor instance methods on the threaded `State`, as it did before cell mode
-/// became the default. The test pins the bracket machinery that the methods which
-/// still opt out of cell mode use; it is deleted with that machinery.
-#[must_use]
-pub(crate) fn pin_threaded_lowering() -> ThreadedLoweringPin {
-    THREADED_LOWERING_PINNED.with(|p| p.set(true));
-    ThreadedLoweringPin
-}
-
 /// Parse `src` as a Beamtalk module and run codegen, answering the codegen error's message
 /// instead of panicking (for the corpora that assert a shape is a compile error).
 pub(crate) fn compile(src: &str) -> std::result::Result<String, String> {
@@ -368,15 +343,6 @@ pub(crate) fn verifier_report(
     })
 }
 
-/// BT-5974: whether `report` is a typed statement-walker rejection: a
-/// construct the walker unpacks as a carrier lowered to a plain value
-/// (`Lowered::into_carrier`). A fault that restores a pre-fix shape there is
-/// caught at the site, before the `ThreadedIr` verifier would see the gap it
-/// leaves, so a fault-injection corpus counts it as a detection.
-pub(crate) fn typed_site_rejection(report: &str) -> bool {
-    report.contains("expected a state-threading carrier, got a plain value")
-}
-
 /// Builds a Module with a `Value subclass: Point` with x and y slots.
 pub(crate) fn make_value_subclass_point() -> Module {
     let class = ClassDefinition {
@@ -403,6 +369,7 @@ pub(crate) fn make_value_subclass_point() -> Module {
 }
 
 mod actor_cell_mode;
+mod actor_cell_mode_reduced;
 mod analysis_handoff;
 mod arm_local_slot_verifier_corpus;
 mod arm_operand_carrier_corpus;
@@ -485,7 +452,6 @@ mod shadowed_class_direct_calls;
 mod sibling_snapshot;
 mod stale_read_sites;
 mod string_symbol_comparison_right_operand;
-mod super_send_outside_producer;
 mod super_send_value_position_corpus;
 mod supervisor;
 mod synced_call_sites_corpus;

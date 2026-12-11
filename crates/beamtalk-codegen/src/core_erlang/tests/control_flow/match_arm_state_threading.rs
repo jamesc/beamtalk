@@ -47,44 +47,6 @@ fn test_match_arm_self_mutating_value_block_threads_actor_state() {
 }
 
 #[test]
-fn test_match_two_adjacent_mutating_arms_each_thread_from_the_same_base_state() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // Two DIFFERENT arms in the same match: each
-    // mutate a different field via a `[...] value` block. Since only one arm
-    // fires at runtime, each arm's `with_branch_context` call must reset to
-    // the SAME pre-match base_state — arm 2's compilation must not see any
-    // state_version advancement leaked from arm 1's compilation (they are
-    // alternatives, not a sequence). Both arms use `Pattern::Literal`
-    // (Integer), a genuine native case-literal match (unlike bare `true`/
-    // `false`, which the parser treats as `Pattern::Variable` — an
-    // unconditional catch-all binding, not a boolean literal test; only
-    // `nil` is a reserved pattern keyword per ADR 0107), so this also
-    // re-confirms the all-native fast path handles more than one mutating
-    // arm.
-    let src = "Actor subclass: TwoMutatingArms\n  state: a :: Integer = 0\n  state: b :: Integer = 0\n\n  run: choice -> Integer =>\n    choice match: [\n      1 -> [self.a := self.a + 1. self.a] value;\n      2 -> [self.b := self.b + 1. self.b] value\n    ]\n";
-    let code = codegen_named(src, "two_mutating_arms");
-
-    assert!(
-        code.contains("'maps':'put'('a'") && code.contains("'maps':'put'('b'"),
-        "both arms must thread their own field's mutation via maps:put. Got:\n{code}"
-    );
-    let run_clause = code
-        .split("<'run:'>")
-        .nth(1)
-        .expect("handle_call must have a run: clause")
-        .split("<OtherSelector>")
-        .next()
-        .expect("run: clause must be followed by the OtherSelector fallback");
-    assert!(
-        run_clause.contains("'erlang':'element'(2, "),
-        "run:'s match: result must be unpacked via erlang:element/2 before \
-         the gen_server reply, regardless of which arm fired. Got clause:\n{run_clause}"
-    );
-
-    assert_compiles_through_erlc("two_mutating_arms", &code);
-}
-
-#[test]
 fn test_match_arm_cascade_tier2_value_call_compiles_without_double_wrapping() {
     // A match: arm body that is a `Cascade`
     // (`blk value: a; value: b`) on a Tier 2 local var is a third
@@ -119,138 +81,6 @@ fn test_match_arm_cascade_tier2_value_call_compiles_without_double_wrapping() {
     );
 
     assert_compiles_through_erlc("ctr", &code);
-}
-
-#[test]
-fn test_match_arm_nested_if_true_mutation_without_value_wrapper_threads_actor_state() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // generalization: the same bug also reproduces when an arm
-    // body is itself a nested control-flow-with-mutations construct — here
-    // `flag ifTrue: [self.count := ...]` — directly, with no `[...] value`
-    // wrapper around it. `ifTrue:`/`ifFalse:` already compile such a body to
-    // a correctly state-threaded `{Value, NewState}` tuple on their own; the
-    // bug was that `match:` didn't know to route that tuple through the
-    // gen_server reply's unwrap machinery, since `Expression::Match` was
-    // invisible to `control_flow_has_mutations`.
-    let src = "Actor subclass: Registry\n  state: count :: Integer\n\n  initialize -> Nil =>\n    self.count := 0\n    nil\n\n  bumpMatch: flag -> Integer =>\n    nil match: [\n      nil -> flag ifTrue: [self.count := self.count + 1] ifFalse: [self.count := self.count - 1];\n      x :: Integer -> x\n    ]\n";
-    let code = codegen_named(src, "registry");
-
-    assert!(
-        code.contains("'maps':'put'('count'"),
-        "Nested ifTrue:/ifFalse: mutation inside a match: arm must thread state via maps:put. Got:\n{code}"
-    );
-    let bump_match_clause = code
-        .split("<'bumpMatch:'>")
-        .nth(1)
-        .expect("handle_call must have a bumpMatch: clause")
-        .split("<OtherSelector>")
-        .next()
-        .expect("bumpMatch: clause must be followed by the OtherSelector fallback");
-    // The bug leaked the match:'s raw {Value, NewState} tuple as the reply
-    // itself (`{'reply', {_Val, _State}, State}`, a tuple nested inside the
-    // reply). The fix unwraps it via `erlang:element/2` first, so the reply
-    // wraps two bare variables. (Ignore the unrelated `bad_arity` fallback
-    // clause, which legitimately contains a literal `{'reply', {'error', ...`.)
-    assert!(
-        bump_match_clause.contains("'erlang':'element'(2, "),
-        "bumpMatch:'s match: result must be unpacked via erlang:element/2 \
-         before the gen_server reply. Got clause:\n{bump_match_clause}"
-    );
-    let reply_re =
-        regex::Regex::new(r"\{'reply', (_?[A-Za-z][A-Za-z0-9_@]*), (_?[A-Za-z][A-Za-z0-9_@]*)\}")
-            .unwrap();
-    assert!(
-        reply_re.is_match(bump_match_clause),
-        "bumpMatch:'s state-threading tuple must be unwrapped into plain \
-         Result/State vars before the gen_server reply, not leaked as the \
-         reply value itself (e.g. `{{'reply', {{Val, State}}, State}}`). Got clause:\n{bump_match_clause}"
-    );
-
-    assert_compiles_through_erlc("registry", &code);
-}
-
-#[test]
-fn test_match_two_adjacent_nested_if_true_mutation_arms_thread_from_the_same_base_state() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // The `control_flow_has_mutations` pass-through
-    // branch of `generate_match_arm_body` (a nested `ifTrue:`/`ifFalse:` arm
-    // body with no `[...] value` wrapper) is separately verified by
-    // `test_match_two_adjacent_mutating_arms_each_thread_from_the_same_base_state`
-    // ONLY for the block-literal `with_branch_context` branch — this pins
-    // the SAME two-adjacent-mutating-arms property for the OTHER branch: two
-    // sibling arms that are each themselves a nested ifTrue:/ifFalse:
-    // mutation, no [...] value wrapper on either. `ifTrue:ifFalse:`'s own
-    // codegen (`generate_if_true_if_false_with_mutations`) wraps its
-    // branches in `with_branch_context` and never advances the outer
-    // `state_version` counter itself, so arm 2's `expression_doc` call must
-    // see the exact same pre-match `base_state` arm 1's did.
-    let src = "Actor subclass: TwoIfTrueArms\n  state: a :: Integer = 0\n  state: b :: Integer = 0\n\n  run: choice -> Integer =>\n    choice match: [\n      1 -> true ifTrue: [self.a := self.a + 1] ifFalse: [self.a := self.a - 1];\n      2 -> true ifTrue: [self.b := self.b + 1] ifFalse: [self.b := self.b - 1]\n    ]\n";
-    let code = codegen_named(src, "two_if_true_arms");
-
-    assert!(
-        code.contains("'maps':'put'('a'") && code.contains("'maps':'put'('b'"),
-        "both arms must thread their own field's mutation via maps:put. Got:\n{code}"
-    );
-    let run_clause = code
-        .split("<'run:'>")
-        .nth(1)
-        .expect("handle_call must have a run: clause")
-        .split("<OtherSelector>")
-        .next()
-        .expect("run: clause must be followed by the OtherSelector fallback");
-    assert!(
-        run_clause.contains("'erlang':'element'(2, "),
-        "run:'s match: result must be unpacked via erlang:element/2 before \
-         the gen_server reply, regardless of which arm fired. Got clause:\n{run_clause}"
-    );
-    // Also assert the reply *shape* directly (mirroring the sibling
-    // single-mutating-arm test) — element(2, ...) alone wouldn't catch a
-    // double-nested `{'reply', {Val, State}, State}` if some other part of
-    // the wrap regressed while still happening to contain that substring.
-    let reply_re =
-        regex::Regex::new(r"\{'reply', (_?[A-Za-z][A-Za-z0-9_@]*), (_?[A-Za-z][A-Za-z0-9_@]*)\}")
-            .unwrap();
-    assert!(
-        reply_re.is_match(run_clause),
-        "run:'s state-threading tuple must be unwrapped into plain \
-         Result/State vars before the gen_server reply, not leaked as the \
-         reply value itself. Got clause:\n{run_clause}"
-    );
-
-    assert_compiles_through_erlc("two_if_true_arms", &code);
-}
-
-#[test]
-fn test_match_arm_self_mutating_value_block_threads_actor_state_all_native_fast_path() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // same bug, but with every arm using a native Core Erlang
-    // pattern (`nil` and `_`, no `Pattern::Type`/`Pattern::Array`) — this
-    // routes through `generate_match`'s flat all-native fast path (the
-    // single `case` built directly in `generate_match`) rather than the
-    // recursive `generate_match_chain`, which the other regression
-    // tests exercise via their `x :: Integer` arm. Both arm-body compile
-    // call sites needed the same fix.
-    let src = "Actor subclass: Registry\n  state: count :: Integer\n\n  initialize -> Nil =>\n    self.count := 0\n    nil\n\n  bumpMatch -> Integer =>\n    nil match: [\n      nil -> [\n        self.count := self.count + 1\n        self.count\n      ] value;\n      _ -> -1\n    ]\n";
-    let code = codegen_named(src, "registry");
-
-    assert!(
-        code.contains("'maps':'put'('count'"),
-        "Self-mutating match: arm must thread state via maps:put. Got:\n{code}"
-    );
-    let bump_match_clause = code
-        .split("<'bumpMatch'>")
-        .nth(1)
-        .expect("handle_call must have a bumpMatch clause")
-        .split("<OtherSelector>")
-        .next()
-        .expect("bumpMatch clause must be followed by the OtherSelector fallback");
-    assert!(
-        bump_match_clause.contains("'erlang':'element'(2, "),
-        "bumpMatch's match: result must be unpacked via erlang:element/2 \
-         before the gen_server reply. Got clause:\n{bump_match_clause}"
-    );
-
-    assert_compiles_through_erlc("registry", &code);
 }
 
 // value-type outer-local threading for count:/detect: predicates and
@@ -402,40 +232,6 @@ fn test_actor_conditional_assign_rhs_emit_actor_threaded_assign_rhs() {
 // ── `self.field := ...` as a bare `match:` arm body ──────────────────────────
 
 #[test]
-fn test_actor_field_write_in_match_arm_threads_state() {
-    // Before the fix, nothing classified a bare `self.field := ...`
-    // arm body as needing threading, so `generate_match` left `base_state` as
-    // `None`, each arm's `State{N}` binding stayed scoped to its own `case`
-    // clause, and the trailing `self.total` read referenced it anyway —
-    // `erlc: unbound variable 'State1' in dispatch/4`. The arm now routes
-    // through the same `generate_conditional_branch_inline` branch merge an
-    // `ifTrue:` branch's field write uses.
-    let src = concat!(
-        "Actor subclass: ActorMatchArmSelfWrite\n",
-        "  state: total = 0\n\n",
-        "  computeIt: v =>\n",
-        "    v match: [\n",
-        "      1 -> self.total := self.total + 10;\n",
-        "      _ -> self.total := self.total + 1\n",
-        "    ]\n",
-        "    self.total\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt@actormatcharmselfwrite").with_actor_cell_mode(false),
-    )
-    .expect("an actor field write in a match: arm must compile");
-    assert!(
-        code.contains("let StateAcc = "),
-        "each arm must be lowered as a threaded branch seeded from the pre-match state. \
-         Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt@actormatcharmselfwrite", &code);
-}
-
-#[test]
 fn test_value_type_field_write_in_match_arm_is_compile_error() {
     // The accepted scope limit, mirroring
     // `test_value_type_field_write_in_last_position_conditional_still_rejected`
@@ -470,74 +266,6 @@ fn test_value_type_field_write_in_match_arm_is_compile_error() {
 }
 
 #[test]
-fn test_actor_field_write_in_match_chain_arm_threads_state() {
-    // The second lowering path: a `Pattern::Type` arm (`x :: Integer`)
-    // forces `generate_match_chain`'s chain-of-nested-`case`s instead of the
-    // all-native single-`case` fast path
-    // `test_actor_field_write_in_match_arm_threads_state` above covers. Both
-    // funnel every arm through `generate_match_arm_body` with the same
-    // `base_state`, so a bare `self.field := ...` arm must thread identically
-    // here — pinned so a future change to only one of the two paths can't
-    // reintroduce the `unbound variable 'State1'` crash in the other.
-    let src = concat!(
-        "Actor subclass: ActorMatchChainSelfWrite\n",
-        "  state: total = 0\n\n",
-        "  computeIt: v =>\n",
-        "    v match: [\n",
-        "      x :: Integer -> self.total := self.total + x;\n",
-        "      _ -> self.total := self.total + 1\n",
-        "    ]\n",
-        "    self.total\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt@actormatchchainselfwrite").with_actor_cell_mode(false),
-    )
-    .expect("an actor field write in a chain-lowered match: arm must compile");
-    assert!(
-        code.contains("let StateAcc = "),
-        "each chain arm must be lowered as a threaded branch seeded from the pre-match state. \
-         Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt@actormatchchainselfwrite", &code);
-}
-
-#[test]
-fn test_actor_parenthesized_field_write_in_match_arm_threads_state() {
-    // Parentheses around the arm body are pure grouping, but the
-    // detector originally matched `Expression::Assignment` directly, so
-    // `1 -> (self.total := ...)` fell through to `expression_doc` and produced
-    // the identical `erlc: unbound variable 'State1'` the unparenthesized form
-    // did. Both the threading decision and the arm lowering now strip parens
-    // first (and lower the stripped expression, so the ADR 0111 statement
-    // classifier sees a plain `Assignment` rather than a `Parenthesized`).
-    let src = concat!(
-        "Actor subclass: ActorParenMatchArmSelfWrite\n",
-        "  state: total = 0\n\n",
-        "  computeIt: v =>\n",
-        "    v match: [\n",
-        "      1 -> (self.total := self.total + 10);\n",
-        "      _ -> (self.total := self.total + 1)\n",
-        "    ]\n",
-        "    self.total\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt@actorparenmatcharmselfwrite").with_actor_cell_mode(false),
-    )
-    .expect("a parenthesized actor field write in a match: arm must compile");
-    assert!(
-        code.contains("let StateAcc = "),
-        "a parenthesized field-write arm must still be lowered as a threaded branch. Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt@actorparenmatcharmselfwrite", &code);
-}
-
-#[test]
 fn test_value_type_parenthesized_field_write_in_match_arm_is_compile_error() {
     // The value-type half of the same paren-stripping fix — the
     // rejection must not be dodgeable by wrapping the write in parentheses,
@@ -564,48 +292,6 @@ fn test_value_type_parenthesized_field_write_in_match_arm_is_compile_error() {
              write in a match: arm. Got: {other:?}"
         ),
     }
-}
-
-#[test]
-fn test_actor_field_write_wrapped_in_local_assign_in_match_arm_threads_state() {
-    // `self.field := ...` wrapped one level deeper in a LOCAL
-    // ASSIGNMENT (`r := (self.x := ...)`) inside a match: arm's `[...]
-    // value` block body — not the bare shape fixed above. The RHS's own
-    // classifier (`classify_body_expr`'s local-var-assignment branch) has
-    // to see through the `r := <expr>` wrapper to notice the field write
-    // underneath, or the field's own `State{N}` `Bind` is never produced,
-    // reproducing the same `erlc: unbound variable 'State1'` crash
-    // one nesting level down.
-    let src = concat!(
-        "Actor subclass: ActorLocalAssignWrappedFieldWriteInMatchArm\n",
-        "  state: total = 0\n\n",
-        "  computeIt: v =>\n",
-        "    v match: [\n",
-        "      1 -> [\n",
-        "        r := (self.total := self.total + 10)\n",
-        "        r\n",
-        "      ] value;\n",
-        "      _ -> [\n",
-        "        r := (self.total := self.total + 1)\n",
-        "        r\n",
-        "      ] value\n",
-        "    ]\n",
-        "    self.total\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt@actorlocalassignwrappedfieldwriteinmatcharm")
-            .with_actor_cell_mode(false),
-    )
-    .expect("a local-assign-wrapped actor field write in a match: arm must compile");
-    assert!(
-        code.contains("let StateAcc = "),
-        "a local-assign-wrapped field-write arm must still be lowered as a threaded branch. \
-         Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt@actorlocalassignwrappedfieldwriteinmatcharm", &code);
 }
 
 #[test]
@@ -779,45 +465,6 @@ fn test_match_in_private_scratch_closure_frame_compiles() {
             "fallback closure writes the field through the cell",
             &code,
             &["call 'beamtalk_actor_state':'put'(Self, 'n'"],
-        );
-    }
-}
-
-/// BT-5281: the invariant behind keeping a private-scratch `match:` tuple
-/// private: no field write is lowered on a private scratch map outside an
-/// actor closure's cell mode (`VerifyError::FieldWriteOnPrivateScratch`). A
-/// loop whose body holds a `match:` with a field-writing arm threads `State`
-/// and is verifier-clean; forced onto the direct-params shape (fault
-/// `StatelessFieldWrites`), the arm's write would be dropped with the scratch
-/// map, and the verifier reports it where it is lowered.
-#[test]
-fn test_match_arm_field_write_on_private_scratch_is_reported() {
-    use crate::core_erlang::fault::Fault;
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    for (name, body) in [
-        (
-            "to_do_nested_arm",
-            "1 to: 2 do: [:x | t := t + x. x match: [_ -> x > 0 ifTrue: [d := x. self.n := d]]]",
-        ),
-        (
-            "while_nested_arm",
-            "m := 0. [m < 2] whileTrue: [m := m + 1. t := t + m. m match: [_ -> m > 0 ifTrue: [d := m. self.n := d]]]",
-        ),
-    ] {
-        let src = format!(
-            "Actor subclass: MatchLoopWrite\n  state: n = 0\n\n  run =>\n    t := 0\n    {body}\n    #[t, self.n]\n"
-        );
-        assert_parses(&src);
-        assert_eq!(
-            verifier_report(&src, None),
-            None,
-            "{name}: clean without the fault:\n{src}"
-        );
-        let report = verifier_report(&src, Some(Fault::StatelessFieldWrites))
-            .unwrap_or_else(|| panic!("{name}: faulted compile should report:\n{src}"));
-        assert!(
-            report.contains("FieldWriteOnPrivateScratch"),
-            "{name}: expected FieldWriteOnPrivateScratch, got:\n{report}\n{src}"
         );
     }
 }

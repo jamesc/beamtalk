@@ -7,16 +7,11 @@
 //! it sits (`generate_evaluated_block_producer`): one carrier in the enclosing
 //! frame and its `State` `Bind`, answering `element(1, Carrier)`.
 //!
-//! [`ROWS`] is the BT-3982 repro table. Two proofs over it, in an actor method:
-//!
-//! 1. each row compiles through the debug `ThreadedIr` verifier and `erlc`;
-//! 2. with the producer gate disabled
-//!    ([`Fault::EvaluatedBlockNotAProducer`]), the send reaches the
-//!    legacy inline lowering, whose raw `{Value, State}` tuple became the value
-//!    (`{[:y | self.count := y] value: 5, self.count}` answered
-//!    `{{5, Counter(count: 5)}, 0}`), and every row fails with
-//!    `VerifyError::UnthreadedEvaluatedBlock`, the check that fails on the
-//!    repro before the fix.
+//! [`ROWS`] is the BT-3982 repro table: each row, in an actor method, compiles
+//! through the debug `ThreadedIr` verifier and `erlc`. (The second proof, with
+//! the producer gate disabled by `Fault::EvaluatedBlockNotAProducer`, checked
+//! `VerifyError::UnthreadedEvaluatedBlock` on the threaded actor-`State`
+//! lowering; BT-5982 deleted it with that lowering.)
 //!
 //! The runtime answers are `BUnit` tests (the value oracle):
 //! `stdlib/test/bt3982evalblock_test.bt` and the full host x position grid of
@@ -28,7 +23,6 @@ use super::{
     assert_all_compile_through_erlc, assert_compiles_through_erlc, codegen, erlc_available,
     verifier_report,
 };
-use crate::core_erlang::fault::Fault;
 
 /// The BT-3982 repro table: a row name and an actor method body.
 const ROWS: &[(&str, &str)] = &[
@@ -113,18 +107,6 @@ fn every_repro_row_compiles_through_the_verifier_and_erlc() {
         }
     }
     assert_all_compile_through_erlc(&rows);
-}
-
-#[test]
-fn the_unthreaded_evaluated_block_check_fails_every_repro_row_when_the_producer_is_off() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    for (row, body) in ROWS {
-        let src = source(body);
-        match verifier_report(&src, Some(Fault::EvaluatedBlockNotAProducer)) {
-            Some(report) if report.contains("UnthreadedEvaluatedBlock") => {}
-            other => panic!("{row}: expected UnthreadedEvaluatedBlock, got {other:?}\n{src}"),
-        }
-    }
 }
 
 /// A value-type loop body that assigns a threaded local the value of an

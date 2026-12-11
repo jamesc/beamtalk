@@ -9,7 +9,6 @@ use super::*;
 
 #[test]
 fn test_generate_empty_module() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let module = Module::new(Vec::new(), Span::new(0, 0));
     let result = generate(&module);
     assert!(result.is_ok());
@@ -19,7 +18,7 @@ fn test_generate_empty_module() {
         &code,
         &[
             "module 'bt_module'",
-            "attributes ['behaviour' = ['gen_server']]",
+            "attributes ['behaviour' = ['gen_server'], 'beamtalk_cell_mode' = ['true']]",
         ],
     );
 }

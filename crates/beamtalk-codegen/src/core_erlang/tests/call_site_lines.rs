@@ -547,37 +547,16 @@ fn threaded_ir_loops_annotate_their_entry_apply() {
         "    sum\n",
     );
     let code = codegen_with_lines(src);
-    assert_loop_entry_lines(&code, &[4, 5, 6]);
     assert!(unannotated_dispatch_calls(&code).is_empty(), "{code}");
     assert_compiles_through_erlc("runner", &code);
 }
 
-/// Every `letrec` loop entry in `code`, in source order, is wrapped in its own
-/// annotation naming the matching line of `lines` — one entry per line.
-fn assert_loop_entry_lines(code: &str, lines: &[u32]) {
-    let entries = loop_entry_applies(code);
-    assert_eq!(
-        entries.len(),
-        lines.len(),
-        "expected {} loop entries in:\n{code}",
-        lines.len()
-    );
-    for (at, &line) in entries.into_iter().zip(lines) {
-        let rest = &code[at..];
-        let close = rest.find(") -|").expect("annotation after loop entry");
-        assert!(
-            code[..at].ends_with("( ") && rest[close + 1..].starts_with(&line_anno(line)),
-            "loop entry should carry line {line}, got `{}`:\n{code}",
-            &rest[..rest.len().min(80)]
-        );
-    }
-}
-
-/// BT-4401: the same for the `StateAcc` loops of an actor mutating its state
-/// (the other `ConditionalLoop` lowerings), in a multi-line method.
+/// BT-4401: the loops of an actor mutating its state, in a multi-line method.
+/// In cell mode (ADR 0156) they are not `letrec` loops with a static entry
+/// (nothing threads a `State`), so the check is that no dispatch call in the
+/// method is left without its line.
 #[test]
-fn threaded_ir_state_loops_annotate_their_entry_apply() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
+fn cell_mode_state_loops_annotate_their_dispatch_calls() {
     let src = concat!(
         "Actor subclass: Counter\n",
         "  state: n :: Integer = 0\n",
@@ -588,7 +567,6 @@ fn threaded_ir_state_loops_annotate_their_entry_apply() {
         "    self.n\n",
     );
     let code = codegen_with_lines(src);
-    assert_loop_entry_lines(&code, &[4, 5, 6]);
     assert!(unannotated_dispatch_calls(&code).is_empty(), "{code}");
     assert_compiles_through_erlc("runner", &code);
 }
@@ -608,13 +586,12 @@ fn the_scanner_finds_static_named_loop_entries_not_back_edges() {
     assert_eq!(loop_entry_applies(&good).len(), 1);
 }
 
-/// BT-4850: an actor method's self-send puts its line on the `safe_dispatch`
-/// call and on the `reraise`/`raise` calls of its error clauses, so the frame of
+/// BT-4850: an actor method's self-send puts its line on the `self_dispatch_cell`
+/// call and on the `reraise` call of its error clause, so the frame of
 /// the sending method reads `Class>>selector (file.bt:N)`, not a line-less
-/// `dispatch`. The raising frame of a does-not-understand is the `raise` call.
+/// `dispatch`.
 #[test]
 fn a_self_send_annotates_its_dispatch_and_error_calls_bt_4850() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let code = codegen_with_lines(concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -625,11 +602,14 @@ fn a_self_send_annotates_its_dispatch_and_error_calls_bt_4850() {
         "    self.value\n",
     ));
     // `self setup` is on line 8 of the source.
-    assert_every_node_annotated(&code, "call _ClassMod", 8);
     assert_every_node_annotated(
         &code,
-        "call 'beamtalk_exception_handler':'reraise'(_SDErrorType",
+        "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'setup'",
         8,
     );
-    assert_every_node_annotated(&code, "call 'beamtalk_error':'raise'(_SDErrorPlain", 8);
+    assert_every_node_annotated(
+        &code,
+        "call 'beamtalk_exception_handler':'reraise'(_CellType",
+        8,
+    );
 }

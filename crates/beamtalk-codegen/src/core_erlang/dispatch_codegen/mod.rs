@@ -604,15 +604,12 @@ impl CoreErlangGenerator {
         // threaded send) runs the callee against the cell and leaves its
         // writes there when it raises. Away from home the runtime helper sends
         // the message as usual.
-        let call_doc = if self.actor_cell_mode
-            && self.in_method_cell_mode()
-            && receiver.is_self()
-            && self.is_class_sealed()
+        let call_doc = if self.in_method_cell_mode() && receiver.is_self() && self.is_class_sealed()
         {
             // BT-5994: a sealed actor's self-send in a method body (not a
             // closure, which may run away from home) is bound statically.
             self.cell_sealed_self_send_doc(actual_receiver, selector_atom.as_str(), seq.rest())
-        } else if self.actor_cell_mode && self.in_cell_mode_method() && receiver.is_self() {
+        } else if self.in_cell_mode_method() && receiver.is_self() {
             self.cell_self_send_doc(
                 actual_receiver,
                 selector_atom.as_str(),

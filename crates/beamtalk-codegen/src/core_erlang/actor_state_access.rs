@@ -236,7 +236,7 @@ impl CoreErlangGenerator {
     /// of the cell protocol, [`Self::synced_calls_scope`]) not already in cell
     /// mode.
     pub(in crate::core_erlang) fn actor_cell_mode_applies(&self) -> bool {
-        self.actor_cell_mode && self.synced_calls_scope() && self.actor_closure.is_none()
+        self.synced_calls_scope() && self.actor_closure.is_none()
     }
 
     /// Runs `lower` with the current method body marked as lowered in cell

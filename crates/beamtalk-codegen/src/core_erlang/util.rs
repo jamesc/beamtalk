@@ -472,12 +472,8 @@ impl CoreErlangGenerator {
     /// runtime reads it (`beamtalk_actor_send:self_dispatch/2`) so one rule,
     /// "a self-send at home keeps the cell on error", covers every spelling of
     /// the send (aliased, `perform:`, cascade) without a per-site codegen form.
-    pub(super) fn cell_mode_attr(&self) -> Document<'static> {
-        if self.actor_cell_mode {
-            docvec![", ", atom("beamtalk_cell_mode"), " = [", atom("true"), "]"]
-        } else {
-            Document::Nil
-        }
+    pub(super) fn cell_mode_attr() -> Document<'static> {
+        docvec![", ", atom("beamtalk_cell_mode"), " = [", atom("true"), "]"]
     }
 
     /// Build the `beamtalk_source` Core Erlang attribute fragment.

@@ -58,8 +58,6 @@ use super::loop_body_conditional_receiver_corpus::{
 use super::match_scrutinee_state_corpus::INLINE_HEADERS;
 use super::while_condition_binding_corpus::repl_report;
 use super::{assert_all_compile_through_erlc, assert_parses, codegen};
-#[cfg(debug_assertions)]
-use crate::core_erlang::fault::Fault;
 
 /// `match:` scrutinees whose evaluation advances `State`: BT-4000's
 /// self-send receivers, and the issue's send to a parameter (`xs first`, a
@@ -144,42 +142,6 @@ fn match_scrutinee_frame_corpus_compiles() {
         rows.len()
     );
     assert_rows_pass("match-scrutinee", &rows, method, source);
-}
-
-/// BT-5289: with the scrutinee prelude rendered into the `match:`'s tuple
-/// again ([`Fault::ReceiverPreludeInTuple`]), the verifier reports
-/// `UnboundVersion` for every row whose `match:` threads `State` (an arm that
-/// writes a field, `ARMS[2]`) as a statement of a `Letrec` loop body, a
-/// conditional arm or an `on:do:`/`ensure:` body: the frames the bug reached.
-/// The fold body and the method root (`LOOPS[5]`, `LOOPS[6]`) are verified
-/// with opaque version gaps, so the corpus run is their proof, as for
-/// BT-4000's receivers.
-#[cfg(debug_assertions)]
-#[test]
-fn match_scrutinee_frame_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut missed = Vec::new();
-    let mut checked = 0;
-    for (name, body) in rows().into_iter().filter(|(name, _)| {
-        !name.starts_with("loop5 ") && !name.starts_with("loop6 ") && name.ends_with(" arm2")
-    }) {
-        checked += 1;
-        let src = source(&method("", 0, &body));
-        let report = super::verifier_report(&src, Some(Fault::ReceiverPreludeInTuple));
-        if !report
-            .as_deref()
-            .is_some_and(|r| r.contains("UnboundVersion") || super::typed_site_rejection(r))
-        {
-            missed.push(format!("{name}: {report:?}\n{body}"));
-        }
-    }
-    assert!(checked >= 150, "only {checked} faulted rows checked");
-    assert!(
-        missed.is_empty(),
-        "{} row(s) where the verifier missed the pre-fix lowering:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
 }
 
 /// Scrutinees holding a local assignment (BT-3910's trigger of the splice,
@@ -339,49 +301,4 @@ fn match_arm_nested_return_corpus_compiles() {
         rows.len()
     );
     assert_rows_pass("match-arm nested-return", &rows, method, source);
-}
-
-/// BT-5291: with the class cached under the span alone again
-/// ([`Fault::InlinedClassScopeBlind`]), the verifier reports
-/// `UnbracketedNlrClosure` for the rows whose `^` conditional reads the arm's
-/// `k` directly: the conditional's class is first decided by the statement
-/// classifier, before the arm binds `k`.
-#[cfg(debug_assertions)]
-#[test]
-fn match_arm_nested_return_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut missed = Vec::new();
-    let mut checked = 0;
-    // The rows of the method root, whose statement classifier is the probe,
-    // over the `k`-reading return arms (not `ifNotNil:`'s `v`).
-    let root = LOOPS
-        .iter()
-        .position(|l| *l == "{S}")
-        .expect("a method-root frame");
-    let not_nil = RETURN_ARMS
-        .iter()
-        .position(|a| a.contains("ifNotNil:"))
-        .expect("an ifNotNil: arm");
-    let (root, not_nil) = (format!("loop{root} "), format!(" ret{not_nil} "));
-    for (name, body) in return_rows()
-        .into_iter()
-        .filter(|(name, _)| name.starts_with(&root) && !name.contains(&not_nil))
-    {
-        checked += 1;
-        let src = source(&method("", 0, &body));
-        let report = super::verifier_report(&src, Some(Fault::InlinedClassScopeBlind));
-        if !report
-            .as_deref()
-            .is_some_and(|r| r.contains("UnbracketedNlrClosure"))
-        {
-            missed.push(format!("{name}: {report:?}\n{body}"));
-        }
-    }
-    assert!(checked >= 50, "only {checked} faulted rows checked");
-    assert!(
-        missed.is_empty(),
-        "{} row(s) where the verifier missed the pre-fix lowering:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
 }

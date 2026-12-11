@@ -1,0 +1,42 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5999: a list op whose block writes an outer local, nested in a `do:` body,
+// in an actor method that also has a `^` in its loop (and one that writes a
+// field). The threaded actor-field lowering failed its verifier on this shape
+// until BT-5982 deleted it; in cell mode (ADR 0156) it compiles and runs. The
+// expected answers are in stdlib/test/bt5999_nested_list_op_in_do_body_test.bt.
+
+Actor subclass: Bt5999NestedListOpActor
+  state: total = 0
+
+  total => self.total
+
+  // `sum` is written by the nested `do:` block.
+  nestedDo: xs =>
+    sum := 0
+    xs do: [:x | #(1, 2, 3) do: [:y | sum := sum + (y * x)]]
+    sum
+
+  // The same with a `^` in the outer loop body.
+  nestedDoReturn: xs =>
+    sum := 0
+    xs
+      do: [:x |
+        #(1, 2, 3) do: [:y | sum := sum + (y * x)]
+        x > 5 ifTrue: [^sum]
+      ]
+    sum
+
+  // A nested `do:` writing an outer local and a field.
+  nestedDoField: xs =>
+    seen := 0
+    xs
+      do: [:x |
+        #(1, 2, 3)
+          do: [:y |
+            seen := seen + 1
+            self.total := self.total + y
+          ]
+      ]
+    #[seen, self.total]

@@ -22,7 +22,6 @@
 
 use super::assert_all_compile_through_erlc;
 use super::codegen;
-use crate::core_erlang::fault::{self, Fault};
 
 const HEADER: &str = "Actor subclass: HybridNlrProbe
   state: n = 0
@@ -47,10 +46,6 @@ const LOOPS: &[(&str, &str)] = &[
         "    #(1, 2, 3) inject: 0 into: [:a :i | BODY. a].\n",
     ),
 ];
-
-/// How many of [`LOOPS`] (the leading ones) are letrec loops, eligible for
-/// hybrid mode.
-const LETREC_LOOPS: usize = 5;
 
 /// Where the `^` sits in the body.
 const RETURNS: &[(&str, &str)] = &[
@@ -79,9 +74,6 @@ const CONDITION_RETURNS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The repro (BT-4523), which lowered hybrid before the fix.
-const REPRO: &str = "to_do / if_true / write_before";
-
 fn corpus() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (loop_name, lp) in LOOPS {
@@ -108,32 +100,6 @@ fn corpus() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The panic message of compiling `src` (a verifier finding is a debug-build
-/// panic), or `None` when it compiles.
-fn report(src: &str) -> Option<String> {
-    match std::panic::catch_unwind(|| codegen(src)) {
-        Ok(_) => None,
-        Err(payload) => Some(
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| {
-                    payload
-                        .downcast_ref::<&str>()
-                        .map(std::string::ToString::to_string)
-                })
-                .unwrap_or_else(|| "<non-string panic>".to_string()),
-        ),
-    }
-}
-
-fn with_hybrid_admits_nlr<T>(f: impl FnOnce() -> T) -> T {
-    fault::set(Fault::HybridAdmitsNlr, true);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    fault::set(Fault::HybridAdmitsNlr, false);
-    result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-}
-
 /// Every shape is verifier-clean, compiles through `erlc`, and never lowers a
 /// hybrid loop (no `_NField` parameter) around its `^`.
 #[test]
@@ -158,46 +124,4 @@ fn nlr_in_a_field_writing_loop_corpus_is_clean_in_every_mode() {
         failures.join("\n\n")
     );
     assert_all_compile_through_erlc(&rows);
-}
-
-/// With mode selection's `^` exclusion off, every shape that lowers hybrid
-/// reports `NlrThrowInHybridLoop`, the repro among them: every shape of every
-/// letrec loop, whatever the `^`'s position or the write's order; nothing
-/// reports anything else.
-#[test]
-fn hybrid_checkout_reports_nlr_in_a_hybrid_loop() {
-    // BT-5981: the corpus probes actor methods with a `^` in a loop, which now
-    // lower in cell mode, where no loop is hybrid; the fault applies to the
-    // threaded lowering.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut reported: Vec<String> = Vec::new();
-    for (name, src) in corpus() {
-        let finding = with_hybrid_admits_nlr(|| report(&src));
-        let Some(finding) = finding else {
-            // Clean under the fault too: it must not have lowered hybrid.
-            let code = with_hybrid_admits_nlr(|| codegen(&src));
-            assert!(
-                !code.contains("NField"),
-                "{name}: lowered hybrid around a `^` without a finding:\n{src}"
-            );
-            continue;
-        };
-        assert!(
-            finding.contains("NlrThrowInHybridLoop"),
-            "{name}: expected NlrThrowInHybridLoop, got:\n{finding}\n{src}"
-        );
-        reported.push(name);
-    }
-    assert!(
-        reported.iter().any(|name| name == REPRO),
-        "the repro must report under the fault (reported: {reported:?})"
-    );
-    // Every letrec shape (the first `LETREC_LOOPS` loops, and both condition
-    // cases) lowers hybrid under the fault and reports; the folds never do.
-    let expected = LETREC_LOOPS * RETURNS.len() * ORDERS.len() + CONDITION_RETURNS.len();
-    assert_eq!(
-        reported.len(),
-        expected,
-        "every letrec shape must report under the fault (reported: {reported:?})"
-    );
 }

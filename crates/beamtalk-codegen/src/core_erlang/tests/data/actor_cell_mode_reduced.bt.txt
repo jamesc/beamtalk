@@ -1,0 +1,933 @@
+//// test_collect_wrapping_if_true_with_field_mutation
+Actor subclass: Ctr
+  state: n = 0
+
+  m: list =>
+    list
+      collect: [:each |
+        each > 0 ifTrue: [self.n := self.n + 1]
+        each * 2
+      ]
+    self.n
+
+//// test_do_wrapping_if_true_with_field_mutation
+Actor subclass: Ctr
+  state: n = 0
+
+  m: list =>
+    list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]
+    self.n
+
+//// test_if_false_mutation_threads_state_in_false_arm
+Actor subclass: Ctr
+  state: n = 0
+
+  dec: flag =>
+    flag ifFalse: [self.n := self.n - 1]
+    self.n
+
+//// test_if_true_mutation_bypasses_runtime_dispatch
+Actor subclass: Ctr
+  state: n = 0
+
+  inc: flag =>
+    flag ifTrue: [self.n := self.n + 1]
+    self.n
+
+//// test_if_true_wrapping_do_with_field_mutation
+Actor subclass: Ctr
+  state: n = 0
+
+  m: flag list: list =>
+    flag ifTrue: [list do: [:each | self.n := self.n + each]]
+    self.n
+
+//// test_self_field_at_put_in_method_body
+Actor subclass: A
+  state: x = 0
+
+  m =>
+    self fieldAt: #x put: 42
+    self.x
+
+//// test_triple_nested_if_true_do_if_true_with_field_mutation
+Actor subclass: Ctr
+  state: n = 0
+
+  m: flag list: list =>
+    flag ifTrue: [list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]]
+    self.n
+
+//// test_self_field_at_put_in_conditional_branch
+Actor subclass: A
+  state: x = 0
+
+  m: flag =>
+    flag ifTrue: [self fieldAt: #x put: 42]
+    self.x
+
+//// test_times_repeat_field_plus_local_mutation_uses_full_extract
+Actor subclass: Ctr
+  state: n = 0
+
+  run =>
+    sum := 0
+    3
+      timesRepeat: [
+        sum := 1
+        self.n := sum
+      ]
+    self.n := sum
+
+//// test_to_do_field_plus_local_mutation_uses_full_extract
+Actor subclass: Ctr
+  state: n = 0
+
+  run =>
+    sum := 0
+    1
+      to: 5
+      do: [:i |
+        sum := i
+        self.n := sum
+      ]
+    self.n := sum
+
+//// test_to_by_do_field_plus_local_mutation_uses_full_extract
+Actor subclass: Ctr
+  state: n = 0
+
+  run =>
+    sum := 0
+    1
+      to: 10
+      by: 2
+      do: [:i |
+        sum := i
+        self.n := sum
+      ]
+    self.n := sum
+
+//// test_times_repeat_with_field_mutation_threads_actor_state
+Actor subclass: Ctr
+  state: n = 0
+
+  run => 3 timesRepeat: [self.n := self.n + 1]
+
+//// test_to_do_readonly_field_pre_extracted_as_direct_param
+Actor subclass: Ctr
+  state: n = 0
+  state: step = 1
+
+  run =>
+    sum := 0
+    1
+      to: 5
+      do: [:i |
+        sum := self.step
+        self.n := i
+      ]
+    sum
+
+//// test_to_do_with_field_mutation_generates_counted_loop_with_state
+Actor subclass: Ctr
+  state: sum = 0
+
+  run => 1 to: 5 do: [:i | self.sum := self.sum + i]
+
+//// test_dict_do_with_key_destructures_pair_into_key_and_value
+Actor subclass: Srv
+  state: n = 0
+
+  run: dict => dict doWithKey: [:k :v | self.n := self.n + v]
+
+//// test_dict_do_with_field_mutation_uses_maps_values_foldl
+Actor subclass: Srv
+  state: n = 0
+
+  run: dict => #{#a => 1, #b => 2} do: [:v | self.n := self.n + v]
+
+//// test_keys_and_values_do_is_alias_for_do_with_key_and_guards_the_receiver#1
+Actor subclass: Srv
+  state: n = 0
+
+  run: dict => dict keysAndValuesDo: [:k :v | self.n := self.n + v]
+
+//// test_bt3165_sibling_try_and_handler_arms_reaching_same_version_do_not_trip_nonlinear_version
+Actor subclass: Srv
+  state: count = 0
+
+  run =>
+    [
+      self.count := self.count + 1
+    ] on: Error do: [:e | self.count := self.count + 2]
+
+//// test_dict_do_with_local_mutation_uses_tuple_acc
+Actor subclass: Srv
+  state: x = 0
+
+  run: dict =>
+    total := 0
+    #{#a => 1, #b => 2} do: [:v | total := total + v]
+    total
+
+//// test_bt3165_sibling_ensure_arms_reaching_same_version_do_not_trip_nonlinear_version
+Actor subclass: Srv
+  state: count = 0
+
+  run => [self.count := self.count + 1] ensure: [self.count := self.count + 2]
+
+//// test_ensure_with_state_mutation_in_try_body_uses_threading
+Actor subclass: Srv
+  state: count = 0
+
+  run => [self.count := self.count + 1] ensure: [nil]
+
+//// test_ensure_with_state_mutation_in_cleanup_uses_threading
+Actor subclass: Srv
+  state: count = 0
+
+  run => [42] ensure: [self.count := self.count + 1]
+
+//// test_on_do_with_state_mutation_in_handler_uses_threading
+Actor subclass: Srv
+  state: count = 0
+
+  run => [42] on: Error do: [:e | self.count := self.count + 1]
+
+//// test_bt1290_field_mutation_then_general_last_expr
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      do: [:item |
+        self.n := self.n + item
+        Timer after: 0 do: [item printString]
+      ]
+
+//// test_bt1290_local_var_captured_by_nested_timer_block
+Actor subclass: BugDemo
+
+  tick =>
+    #(1, 2, 3)
+      do: [:x |
+        y := x + 1
+        Timer after: 0 do: [self use: y]
+      ]
+
+  use: n => nil
+
+//// test_bt1291_destructure_then_on_do_last_expr
+Actor subclass: BugDemo
+
+  tick =>
+    #()
+      do: [:te |
+        #[a, b] := te
+        [a printString] on: Exception do: [:e | nil]
+      ]
+
+//// test_collect_with_mutation_has_list_like_result
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      collect: [:x |
+        self.n := self.n + 1
+        x
+      ]
+
+//// test_count_with_field_mutation_uses_foldl
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      count: [:item |
+        self.n := self.n + 1
+        item > 0
+      ]
+
+//// test_do_separated_by_element_block_mutation_desugars_in_actor
+Actor subclass: Ctr
+  state: total = 0
+
+  run: items => items do: [:x | self.total := self.total + x] separatedBy: [nil]
+
+//// test_do_separated_by_separator_block_mutation_desugars_in_actor
+Actor subclass: Ctr
+  state: count = 0
+
+  run: items =>
+    items do: [:x | x printString] separatedBy: [self.count := self.count + 1]
+
+//// test_do_with_field_mutation_uses_stateacc
+Actor subclass: Ctr
+  state: sum = 0
+
+  run: items => items do: [:item | self.sum := self.sum + item]
+
+//// test_do_with_local_mutation_uses_tuple_acc
+Actor subclass: Ctr
+  state: x = 0
+
+  run: items =>
+    total := 0
+    items do: [:item | total := total + item]
+    total
+
+//// test_flat_map_with_field_mutation_uses_foldl
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      flatMap: [:item |
+        self.n := self.n + 1
+        #(item, item)
+      ]
+
+//// test_each_with_index_field_mutation_desugars_in_actor
+Actor subclass: Ctr
+  state: total = 0
+
+  run: items =>
+    items eachWithIndex: [:item :i | self.total := self.total + (item * i)]
+
+//// test_nested_sort_with_mutations_uses_distinct_state_keys
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      sort: [:a :b |
+        self.n := self.n + 1
+        #(3, 1, 2)
+          sort: [:c :d |
+            self.n := self.n + 1
+            c < d
+          ]
+        a < b
+      ]
+
+//// test_list_reject_with_field_mutation_uses_foldl
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      reject: [:item |
+        self.n := self.n + 1
+        item > 0
+      ]
+
+//// test_search_op_with_field_mutation_threads_state_table
+Actor subclass: Ctr
+  state: count = 0
+
+  run: items =>
+    items
+      anySatisfy: [:item |
+        self.count := self.count + 1
+        item > 0
+      ]
+
+//// test_sort_with_mutation_erases_key_on_every_exit
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      sort: [:a :b |
+        a > 2 ifTrue: [^0]
+        self.n := self.n + 1
+        a < b
+      ]
+
+//// test_select_with_mutation_has_list_like_result
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      select: [:x |
+        self.n := self.n + 1
+        x > 0
+      ]
+
+//// test_transform_op_with_field_mutation_compiles_table
+Actor subclass: Ctr
+  state: n = 0
+
+  run: items =>
+    items
+      takeWhile: [:x |
+        self.n := self.n + 1
+        x < 10
+      ]
+
+//// test_transform_op_with_local_mutation_uses_tuple_acc_table
+Actor subclass: Ctr
+  state: x = 0
+
+  run: items =>
+    count := 0
+    items
+      collect: [:item |
+        count := count + 1
+        item * 2
+      ]
+
+//// test_while_true_readonly_field_pre_extracted_as_direct_param
+Actor subclass: Ctr
+  state: n = 0
+  state: step = 1
+  state: go = true
+
+  run =>
+    sum := 0
+    [self.go]
+      whileTrue: [
+        sum := self.step
+        self.n := sum
+      ]
+    sum
+
+//// test_while_true_field_plus_local_mutation_uses_full_extract
+Actor subclass: Ctr
+  state: n = 0
+  state: go = true
+
+  run =>
+    sum := 0
+    [self.go]
+      whileTrue: [
+        sum := 1
+        self.n := sum
+      ]
+    sum
+
+//// test_while_true_with_field_mutation_threads_actor_state
+Actor subclass: Ctr
+  state: n = 0
+
+  run => [self.n < 10] whileTrue: [self.n := self.n + 1]
+
+//// closed_fun_state_version/sort_comparator_field_write_reads_its_own_stateacc
+Actor subclass: SortCountProbe
+  state: n = 0
+
+  probe -> Integer =>
+    #(3, 1, 2)
+      sort: [:e :f |
+        self.n := self.n + 1
+        e < f
+      ]
+    self.n
+
+//// control_flow/conditionals/test_if_false_with_field_mutation_generates_inline_case
+Actor subclass: Ctr
+  state: count = 0
+
+  decrement: flag =>
+    flag ifFalse: [self.count := self.count - 1]
+    self.count
+
+//// control_flow/conditionals/test_if_true_if_false_with_field_mutation_generates_inline_case
+Actor subclass: Ctr
+  state: count = 0
+
+  toggle: flag =>
+    flag ifTrue: [
+      self.count := self.count + 10
+    ] ifFalse: [self.count := self.count - 1]
+    self.count
+
+//// control_flow/conditionals/test_if_true_with_field_mutation_generates_inline_case
+Actor subclass: Ctr
+  state: count = 0
+
+  increment: flag =>
+    flag ifTrue: [self.count := self.count + 1]
+    self.count
+
+//// control_flow/exception_handling/test_bt4312_actor_ensure_cleanup_field_write_rides_the_return
+Actor subclass: Bt4312ActorEnsure
+  state: n = 0
+
+  early =>
+    [^1] ensure: [self.n := 9]
+    0
+
+//// control_flow/match_arm_state_threading/test_actor_field_write_in_match_arm_threads_state
+Actor subclass: ActorMatchArmSelfWrite
+  state: total = 0
+
+  computeIt: v =>
+    v match: [
+      1 -> self.total := self.total + 10;
+      _ -> self.total := self.total + 1
+    ]
+    self.total
+
+//// control_flow/match_arm_state_threading/test_actor_field_write_in_match_chain_arm_threads_state
+Actor subclass: ActorMatchChainSelfWrite
+  state: total = 0
+
+  computeIt: v =>
+    v match: [
+      x :: Integer -> self.total := self.total + x;
+      _ -> self.total := self.total + 1
+    ]
+    self.total
+
+//// control_flow/match_arm_state_threading/test_actor_field_write_wrapped_in_local_assign_in_match_arm_threads_state
+Actor subclass: ActorLocalAssignWrappedFieldWriteInMatchArm
+  state: total = 0
+
+  computeIt: v =>
+    v match: [
+      1 -> [
+        r := (self.total := self.total + 10)
+        r
+      ] value;
+      _ -> [
+        r := (self.total := self.total + 1)
+        r
+      ] value
+    ]
+    self.total
+
+//// control_flow/match_arm_state_threading/test_actor_parenthesized_field_write_in_match_arm_threads_state
+Actor subclass: ActorParenMatchArmSelfWrite
+  state: total = 0
+
+  computeIt: v =>
+    v match: [
+      1 -> (self.total := self.total + 10);
+      _ -> (self.total := self.total + 1)
+    ]
+    self.total
+
+//// control_flow/match_arm_state_threading/test_match_arm_nested_if_true_mutation_without_value_wrapper_threads_actor_state
+Actor subclass: Registry
+  state: count :: Integer
+
+  initialize -> Nil =>
+    self.count := 0
+    nil
+
+  bumpMatch: flag -> Integer =>
+    nil match: [
+      nil -> flag ifTrue: [
+        self.count := self.count + 1
+      ] ifFalse: [self.count := self.count - 1];
+      x :: Integer -> x
+    ]
+
+//// control_flow/match_arm_state_threading/test_match_arm_self_mutating_value_block_threads_actor_state_all_native_fast_path
+Actor subclass: Registry
+  state: count :: Integer
+
+  initialize -> Nil =>
+    self.count := 0
+    nil
+
+  bumpMatch -> Integer =>
+    nil match: [
+      nil -> [
+        self.count := self.count + 1
+        self.count
+      ] value;
+      _ -> -1
+    ]
+
+//// control_flow/match_arm_state_threading/test_match_two_adjacent_mutating_arms_each_thread_from_the_same_base_state
+Actor subclass: TwoMutatingArms
+  state: a :: Integer = 0
+  state: b :: Integer = 0
+
+  run: choice -> Integer =>
+    choice match: [
+      1 -> [
+        self.a := self.a + 1
+        self.a
+      ] value;
+      2 -> [
+        self.b := self.b + 1
+        self.b
+      ] value
+    ]
+
+//// control_flow/match_arm_state_threading/test_match_two_adjacent_nested_if_true_mutation_arms_thread_from_the_same_base_state
+Actor subclass: TwoIfTrueArms
+  state: a :: Integer = 0
+  state: b :: Integer = 0
+
+  run: choice -> Integer =>
+    choice match: [
+      1 -> true ifTrue: [self.a := self.a + 1] ifFalse: [self.a := self.a - 1];
+      2 -> true ifTrue: [self.b := self.b + 1] ifFalse: [self.b := self.b - 1]
+    ]
+
+//// control_flow/pure_conditionals/guarded_operator_in_actor_arm_stays_dynamic
+Actor subclass: ActorNlrComputed
+  state: x = 0
+
+  doubleIfPositive: n =>
+    n > 0 ifTrue: [^n * 2]
+    0
+
+//// control_flow/pure_conditionals/list_op_predicate_with_failing_branch_compiles#1
+Actor subclass: Probe
+  state: n = 0
+
+  run: coll c: c =>
+    coll
+      select: [:x |
+        self.n := self.n + 1
+        c ifTrue: [true] ifFalse: [3]
+      ]
+
+//// control_flow/tier2_block_values/test_immediately_invoked_literal_block_with_field_mutation_compiles
+Actor subclass: Ctr
+  state: total = 0
+
+  run: n => [self.total := self.total + n] value
+
+//// control_flow/tier2_block_values/test_immediately_invoked_literal_block_value_keyword_with_field_mutation_compiles
+Actor subclass: Ctr
+  state: total = 0
+
+  run: n => [:x | self.total := self.total + x] value: n
+
+//// gen_server/state_threading_self_dispatch/bt3396_self_dispatch_after_order_unsafe_operand_is_sequenced_behind_a_temp
+Actor subclass: MutProbe
+  state: count = 0
+
+  triggerDirectly: x =>
+    (x printString) ++ (self bumpCount) printString
+    self.count
+
+  internal bumpCount =>
+    self.count := self.count + 1
+    1
+
+//// gen_server/state_threading_self_dispatch/bt3396_self_dispatch_as_keyword_argument_in_method_body_threads_state_and_compiles_through_erlc
+Actor subclass: MutProbe
+  state: count = 0
+
+  triggerDirectly =>
+    #(10, 20, 30) at: (self bumpCount)
+    self.count
+
+  internal bumpCount =>
+    self.count := self.count + 1
+    1
+
+//// gen_server/state_threading_self_dispatch/bt3396_self_dispatch_in_field_assignment_rhs_snapshots_prior_field_read_and_compiles_through_erlc
+Actor subclass: MutProbe
+  state: count = 0
+
+  triggerDirectly =>
+    self.count := self.count + (self bumpCount)
+    self.count
+
+  internal bumpCount =>
+    self.count := self.count + 1
+    1
+
+//// gen_server/state_threading_self_dispatch/bt3396_self_dispatch_nested_in_conditional_receiver_and_threads_state_and_compiles_through_erlc
+Actor subclass: MutProbe
+  state: timestamps = 0
+
+  triggerDirectly: which =>
+    ((self recordOnce: which) and: [true]) ifTrue: [1] ifFalse: [2]
+    self.timestamps
+
+  internal recordOnce: which =>
+    self.timestamps := self.timestamps + 1
+    which
+
+//// gen_server/state_threading_self_dispatch/bt3415_binary_operand_self_send_after_raising_operand_is_sequenced_in_method_body
+Actor subclass: MutProbe
+  state: count = 0
+  state: items = #(10, 20, 30)
+
+  pick: idx => (self.items at: idx) + (self bump)
+
+  internal bump =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3415_early_return_reply_state_follows_the_prelude_when_there_is_one
+Actor subclass: MutProbe
+  state: count = 0
+  state: items = #(10, 20)
+
+  go =>
+    ^(self.items at: 1) + (self bump)
+    0
+
+  internal bump =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3415_early_return_reply_state_threads_the_conditionals_own_mutation
+Actor subclass: MutProbe
+  state: count = 0
+
+  go: i =>
+    ^1 + ((self flagTrue) ifTrue: [1] ifFalse: [2])
+    0
+
+  internal flagTrue =>
+    self.count := self.count + 1
+    true
+
+//// gen_server/state_threading_self_dispatch/bt3415_ffi_receiver_is_not_sequenced_but_its_self_send_argument_is
+Actor subclass: MutProbe
+  state: count = 0
+
+  go => Erlang lists reverse: (self bump)
+
+  goParens => (Erlang lists) reverse: (self bump)
+
+  goTwo => Erlang lists seq: 1 to: (self bump)
+
+  goNested => self record: (Erlang lists reverse: (self bump))
+
+  internal record: x => x
+
+  internal bump =>
+    self.count := self.count + 1
+    #(1, 2)
+
+//// gen_server/state_threading_self_dispatch/bt3415_self_send_argument_of_self_send_sequences_args_before_dispatch
+Actor subclass: MutProbe
+  state: count = 0
+  state: log = #()
+
+  go => self record: (self bumpCount)
+
+  internal record: n =>
+    self.log := self.log ++ #(n)
+    n
+
+  internal bumpCount =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3416_self_dispatch_in_later_interpolation_segment_now_threads_after_earlier_segment
+Actor subclass: MutProbe
+  state: count = 0
+
+  triggerDirectly: x =>
+    "{x}-{self bumpCount}"
+    self.count
+
+  internal bumpCount =>
+    self.count := self.count + 1
+    1
+
+//// gen_server/state_threading_self_dispatch/bt3416_self_send_nested_in_a_cast_sends_receiver_still_threads
+Actor subclass: MutProbe
+  state: count = 0
+
+  go =>
+    (self next) process!
+    self.count
+
+  internal next =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3416_thread_ahead_no_longer_warns_once_the_interpolation_segment_threads
+Actor subclass: MutProbe
+  state: count = 0
+  state: items = #(1)
+  state: label = ""
+
+  go =>
+    self.label := "{self.items size}-{self bump}"
+    self.count
+
+  internal bump =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3418_field_assign_rhs_in_loop_body_threads_nested_self_send
+Actor subclass: MutProbe
+  state: count = 0
+  state: items = #(1, 2)
+
+  go =>
+    self.items do: [:x | self.count := self.count + (self bump)]
+    self.count
+
+  internal bump =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/state_threading_self_dispatch/bt3418_local_assign_rhs_in_loop_body_threads_nested_self_send_with_no_warning
+Actor subclass: MutProbe
+  state: count = 0
+  state: items = #(1, 2)
+
+  go =>
+    y := 0
+    self.items do: [:x | y := 1 + (self bump)]
+    y
+
+  internal bump =>
+    self.count := self.count + 1
+    self.count
+
+//// gen_server/tier2_nested_blocks/bt3777_class_methods_computed_value_lowers_in_enclosing_method_context
+Actor subclass: P
+  state: n = 0
+
+  h0: x -> Integer => 3
+
+  probe =>
+    Object classBuilder name: #PB;
+      superclass: Object;
+      classMethods: #{#k => (#(1)
+          collect: [:e |
+            self h0: e
+            e
+          ]), #answer => [:self | self k]};
+      register
+
+//// gen_server/tier2_nested_blocks/bt3791_class_methods_state_mutating_computed_value_threads_state
+Actor subclass: P
+  state: n = 0
+
+  bump -> Integer =>
+    self.n := self.n + 1
+    self.n
+
+  probe =>
+    Object classBuilder name: #PB;
+      superclass: Object;
+      classMethods: #{#k => (self bump)};
+      addClassMethod: #j body: self.n;
+      register
+
+//// guard_returns/ffi_receiver_of_state_threading_actor_conditional_compiles
+Actor subclass: P
+  state: n = 0
+
+  m: c =>
+    (Erlang beamtalk_guard_return ifTrue: c)
+      ifTrue: [1]
+      ifFalse: [
+        self.n := 2
+        3
+      ]
+
+//// late_field_operand_order/an_eager_read_beside_one_late_read_stays_in_place
+typed Actor subclass: LateOps
+  late state: first :: Integer
+  late state: second :: Integer
+  state: count :: Integer = 0
+
+  listOfBoth -> List => #(self.first, self.second)
+
+  sendOfBoth: s :: Object => s pair: self.first with: self.second
+
+  pair: a :: Object with: b :: Object -> Object => a
+
+  selfSendOfBoth => self pair: self.first with: self.second
+
+  eagerAndLate -> List => #(self.count, self.first)
+
+//// late_field_operand_order/definitely_assigned_late_reads_get_no_temp
+typed Actor subclass: LateAssigned
+  late state: first :: Integer
+  late state: second :: Integer
+  state: count :: Integer = 0
+  state: other :: Object = 0
+
+  assignedBoth -> List =>
+    self.first := 1
+    self.second := 2
+    #(self.first, self.second)
+
+  assignedFirstOnly -> List =>
+    (self.count > 0)
+      ifTrue: [
+        self.first := 1
+        self.second := 2
+      ]
+    #(self.first, self.second)
+
+  onlyFirstAssigned -> List =>
+    self.first := 1
+    #(self.first, self.second)
+
+  clearedBeforeRead -> List =>
+    self.first := 1
+    self.second := 2
+    self clearField: #first
+    #(self.first, self.second)
+
+  clearedByBinarySelfSend -> List =>
+    self.first := 1
+    self.second := 2
+    self + 1
+    #(self.first, self.second)
+
+  + other => self clearField: #first
+
+  clearedByOtherBinary -> List =>
+    self.first := 1
+    self.second := 2
+    self.other + 1
+    #(self.first, self.second)
+
+  clearedByInterpolation -> List =>
+    self.first := 1
+    self.second := 2
+    x := "{self.other}"
+    #(self.first, self.second)
+
+  operandsReadBeforeTheSend -> List =>
+    self.first := 1
+    self.second := 2
+    #(self.first + self.second, self.second)
+
+  assignedFromParam: p :: Object -> List =>
+    self.first := p
+    self.second := 2
+    #(self.first, self.second)
+
+  clearedBySelfSend -> List =>
+    self.first := 1
+    self.second := 2
+    self stop
+    #(self.first, self.second)
+
+  stop => self clearField: #first
+
+  escapedBlock =>
+    self.first := 1
+    [self.first]
+
+  readBeforeAssign -> List =>
+    r := #(self.first, self.second)
+    self.first := 1
+    self.second := 2
+    r
+
+//// late_field_operand_order/self_send_arguments_that_may_raise_are_sequenced#0
+typed Actor subclass: SelfArgs
+  late state: first :: Integer
+  late state: second :: Integer
+  state: count :: Integer = 0
+
+  pair: a :: Object with: b :: Object -> Object => a
+
+  m => self pair: self.count / 0 with: self.count / 1

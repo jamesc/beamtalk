@@ -6,9 +6,8 @@
 //!
 //! In cell mode its fields are read and written inline on the tagged cell
 //! `{Owner, Map}`, nothing threads `State`, and it answers
-//! `{reply, Value, take()}`. `with_actor_cell_mode(false)` keeps the threaded
-//! lowering for the tests of the bracket machinery that the opt-out methods
-//! still use. These pin the shape and the one fact that crosses the
+//! `{reply, Value, take()}`. There is no other lowering (BT-5982 deleted the
+//! threaded one). These pin the shape and the one fact that crosses the
 //! Rust/Erlang boundary.
 
 use crate::core_erlang::{CodegenOptions, generate_module};
@@ -16,23 +15,16 @@ use crate::core_erlang::{CodegenOptions, generate_module};
 const SRC: &str =
     "Actor subclass: Cm\n  state: n = 0\n  bump =>\n    self.n := self.n + 1\n    self.n\n";
 
-fn core(cell_mode: bool) -> String {
+fn core() -> String {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(SRC);
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    generate_module(
-        &module,
-        CodegenOptions::new("cm").with_actor_cell_mode(cell_mode),
-    )
-    .expect("codegen")
+    generate_module(&module, CodegenOptions::new("cm")).expect("codegen")
 }
 
 /// No option set: an actor instance method lowers in cell mode.
 #[test]
 fn the_default_is_cell_mode() {
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(SRC);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(&module, CodegenOptions::new("cm")).expect("codegen");
-    assert_eq!(code, core(true));
+    let code = core();
     assert!(
         code.contains("{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}"),
         "{code}"
@@ -40,17 +32,8 @@ fn the_default_is_cell_mode() {
 }
 
 #[test]
-fn the_flag_off_threads_state_and_touches_no_cell_inline() {
-    let code = core(false);
-    assert!(
-        !code.contains("'erlang':'get'('$bt_actor_state')"),
-        "{code}"
-    );
-}
-
-#[test]
-fn the_flag_on_reads_and_writes_the_tagged_cell_inline_and_answers_the_cell() {
-    let code = core(true);
+fn reads_and_writes_the_tagged_cell_inline_and_answers_the_cell() {
+    let code = core();
     assert!(
         code.contains("call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))"),
         "{code}"
@@ -93,22 +76,18 @@ fn cell_key_matches_the_runtime_define() {
 
 const ENSURE_SRC: &str = "Actor subclass: Ce\n  state: n = 0\n  runEnsure: blk =>\n    [blk value] ensure: [self.n := 40]\n    0\n";
 
-fn ensure_core(cell_mode: bool) -> String {
+fn ensure_core() -> String {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(ENSURE_SRC);
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    generate_module(
-        &module,
-        CodegenOptions::new("ce").with_actor_cell_mode(cell_mode),
-    )
-    .expect("codegen")
+    generate_module(&module, CodegenOptions::new("ce")).expect("codegen")
 }
 
 /// BT-5977: a cell-mode `ensure:` whose cleanup writes the cell tells the
 /// test-build commit check before it re-raises, so a foreign `^` that leaves
 /// the cell ahead of the throw is not reported as a stale cell.
 #[test]
-fn the_flag_on_ensure_notes_the_unwound_throw_before_the_reraise() {
-    let code = ensure_core(true);
+fn ensure_notes_the_unwound_throw_before_the_reraise() {
+    let code = ensure_core();
     let note = code
         .find("call 'beamtalk_actor_state':'note_unwound'(")
         .unwrap_or_else(|| panic!("no note_unwound: {code}"));
@@ -119,12 +98,6 @@ fn the_flag_on_ensure_notes_the_unwound_throw_before_the_reraise() {
         !code[note..note + raise].contains("apply "),
         "note_unwound must sit directly before the re-raise, after the cleanup: {code}"
     );
-}
-
-#[test]
-fn the_flag_off_ensure_output_is_unchanged() {
-    let code = ensure_core(false);
-    assert!(!code.contains("'note_unwound'"), "{code}");
 }
 
 /// BT-5980: a nil conditional whose arm assigns a local lowers in cell mode

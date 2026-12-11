@@ -78,11 +78,6 @@ pub struct CodegenOptions {
     /// `None` = read from `BEAMTALK_CODEGEN_DIAGNOSTICS` env var at generator creation.
     /// `Some(true/false)` = override the env var (used by tests).
     pub(in crate::core_erlang) codegen_diagnostics: Option<bool>,
-    /// ADR 0156 Phase 2 (BT-5949): override for the cell-mode default. `None` =
-    /// cell mode (the default); `Some(false)` lowers actor instance methods on
-    /// the threaded `State` (used only by the tests of the bracket machinery,
-    /// which stays for the opt-out methods that still need it).
-    pub(in crate::core_erlang) actor_cell_mode: Option<bool>,
     /// Test hook: record a synthetic `ThreadedIr` verifier finding after
     /// generation (see [`Self::with_injected_verifier_violation`]).
     pub(in crate::core_erlang) inject_verifier_violation: bool,
@@ -131,7 +126,6 @@ impl CodegenOptions {
             stdlib_mode: false,
             pre_class_hierarchy: Vec::new(),
             codegen_diagnostics: None,
-            actor_cell_mode: None,
             inject_verifier_violation: false,
             beamtalk_version: None,
             otp_release: None,
@@ -178,16 +172,6 @@ impl CodegenOptions {
     #[must_use]
     pub fn with_codegen_diagnostics(mut self, enabled: bool) -> Self {
         self.codegen_diagnostics = Some(enabled);
-        self
-    }
-
-    /// ADR 0156 Phase 2 (BT-5949): choose the actor-method lowering. Cell mode
-    /// (a field read is a cell get, a write a put) is the default; `false`
-    /// keeps the threaded `State` lowering. For the tests of the bracket
-    /// machinery only: there is no user-facing switch.
-    #[must_use]
-    pub fn with_actor_cell_mode(mut self, enabled: bool) -> Self {
-        self.actor_cell_mode = Some(enabled);
         self
     }
 
