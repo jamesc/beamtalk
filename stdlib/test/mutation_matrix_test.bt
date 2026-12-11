@@ -288,7 +288,6 @@ TestCase subclass: MutationMatrixTest
   // the write survives: a statement answers the local's final value (the number
   // of block evaluations), the last expression answers the op's value. A
   // `MutationMatrixTally` counts the evaluations from outside the method too.
-
   testClassTakeWhileOuterLocalMutation =>
     tally := MutationMatrixTally spawn
     self assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
