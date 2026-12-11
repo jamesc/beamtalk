@@ -18,10 +18,8 @@
 //! checks). BT-5352 adds a prior-assignment axis (nothing, `self.first :=`,
 //! both fields assigned before the expression): a read the method definitely
 //! assigned loses its guard in a send-free `root` cell, one it did not keeps
-//! it (the temp is pinned by `late_field_operand_order.rs`). With
-//! `Fault::LateFieldReadsStable` (the pre-fix rule) every list,
-//! map, send and self-send cell holding two `late` reads outside a
-//! cell-reading scope is reported, so the grid fails on the bug.
+//! it (the temp is pinned by `late_field_operand_order.rs`). (The
+//! fault-injection proof of the pre-fix rule was retired, BT-5982.)
 
 use super::{assert_parses, verifier_report};
 

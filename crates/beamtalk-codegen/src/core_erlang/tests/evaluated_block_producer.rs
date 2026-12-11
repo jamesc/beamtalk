@@ -8,10 +8,9 @@
 //! frame and its `State` `Bind`, answering `element(1, Carrier)`.
 //!
 //! [`ROWS`] is the BT-3982 repro table: each row, in an actor method, compiles
-//! through the debug `ThreadedIr` verifier and `erlc`. (The second proof, with
-//! the producer gate disabled by `Fault::EvaluatedBlockNotAProducer`, checked
-//! `VerifyError::UnthreadedEvaluatedBlock` on the threaded actor-`State`
-//! lowering; BT-5982 deleted it with that lowering.)
+//! through the debug `ThreadedIr` verifier and `erlc`. (The second proof, which
+//! disabled the producer gate and checked `VerifyError::UnthreadedEvaluatedBlock` on the
+//! threaded actor-`State` lowering, was deleted with that lowering, BT-5982.)
 //!
 //! The runtime answers are `BUnit` tests (the value oracle):
 //! `stdlib/test/bt3982evalblock_test.bt` and the full host x position grid of

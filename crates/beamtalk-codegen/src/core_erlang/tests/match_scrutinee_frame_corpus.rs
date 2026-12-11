@@ -32,9 +32,8 @@
 //! of the same splice (a scrutinee holding a local assignment, BT-3910) in
 //! every context: actor, class, value-type and plain-object methods and the
 //! REPL.
-//! [`match_scrutinee_frame_corpus_reports_the_pre_fix_lowering`] shows the
-//! verifier catches the pre-fix lowering ([`Fault::ReceiverPreludeInTuple`])
-//! over the same rows.
+//! The fault-injection proof that the verifier catches the pre-fix lowering was
+//! retired, BT-5982.
 //!
 //! BT-5291: a `^` out of a conditional nested in such an arm
 //! (`self bump match: [k -> k > 2 ifTrue: [^ k * 10]]`) was an
@@ -48,9 +47,8 @@
 //! the send's names (`InlinedClassScope`).
 //! [`match_arm_nested_return_corpus_compiles`] proves it over scrutinee x
 //! shape x return arm x position x frame x actor context (any scrutinee: the
-//! class never depended on it), and
-//! [`match_arm_nested_return_corpus_reports_the_pre_fix_lowering`] shows the
-//! verifier catches the pre-fix cache ([`Fault::InlinedClassScopeBlind`]).
+//! class never depended on it), (the
+//! fault-injection proof against the pre-fix cache was retired, BT-5982).
 
 use super::loop_body_conditional_receiver_corpus::{
     ARMS, HELPERS, LOOPS, RECEIVERS, assert_rows_pass, phase0_rejects,

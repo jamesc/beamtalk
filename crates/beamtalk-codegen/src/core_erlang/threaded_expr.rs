@@ -512,7 +512,7 @@ impl CoreErlangGenerator {
     ) -> Result<T> {
         let sites = body
             .iter()
-            .flat_map(|stmt| self.registered_root_producer_site_exprs(stmt))
+            .flat_map(|stmt| self.root_producer_site_exprs(stmt))
             .map(Expression::span)
             .collect();
         let saved = std::mem::replace(&mut self.local_producer_sites, sites);
@@ -532,20 +532,6 @@ impl CoreErlangGenerator {
         let mut sites =
             beamtalk_core::semantic_analysis::block_facts::sequenced_operand_sites(stmt);
         Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
-        Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
-        sites
-    }
-
-    /// [`Self::root_producer_site_exprs`] as [`Self::with_local_producer_sites`]
-    /// registers them (the test-only fault `UnsequencedOperandInPlace`
-    /// withholds the BT-4310 sites).
-    fn registered_root_producer_site_exprs<'a>(&self, stmt: &'a Expression) -> Vec<&'a Expression> {
-        let mut sites =
-            beamtalk_core::semantic_analysis::block_facts::sequenced_operand_sites(stmt);
-        Self::extend_new_sites(
-            &mut sites,
-            self.registered_family_only_operand_site_exprs(stmt),
-        );
         Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
         sites
     }

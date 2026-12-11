@@ -356,9 +356,8 @@ fn cell_store_call<const N: usize>(
 }
 
 /// `call 'beamtalk_actor_state':'take'()`: the one emitter of every cell
-/// reload: the loop-exit packs
-/// BT-4121 weaves it into (a flagged stateless loop seeds its exit pack from
-/// the cell, which holds the loop's slow-path writes).
+/// take (the cell-mode reply and
+/// actor-state access).
 pub(in crate::core_erlang) fn cell_take_call() -> Document<'static> {
     actor_state_call(actor_state_helper::TAKE, [])
 }
@@ -381,7 +380,7 @@ fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
         [one] => leaf::var(ctx.resolve_prefix(one)),
         many => form::tuple(many.iter().map(|var| leaf::var(ctx.resolve_prefix(var)))),
     };
-    docvec![form::let_prefix(
+    form::let_prefix(
         leaf::var(result_var.clone()),
         form::call(
             "erlang",
@@ -393,7 +392,7 @@ fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
                 slot_doc,
             ])],
         ),
-    ),]
+    )
 }
 
 /// ADR 0131 §2's `<read>`: `maps:get(Key, element(2, CF))` for a

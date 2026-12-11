@@ -335,8 +335,8 @@ impl CoreErlangGenerator {
     /// A `^` a conditional arm lowers to `ThreadedIr`
     /// ([`ThreadedStmt::NlrThrow`](threaded_ir::ThreadedStmt::NlrThrow)):
     /// throws `value` with the arm's current `State` (`state_var`, in the
-    /// arm's threaded scope) to the method's boundary, storing it to the cell
-    /// first where the cell is live ([`Self::nlr_throw_stores_cell`]).
+    /// arm's threaded scope) to the method's boundary. It stores nothing: in
+    /// cell mode (ADR 0156) the cell is already current when a `^` starts.
     /// Answers the node and the variable its (never-produced) result binds.
     pub(in crate::core_erlang) fn nlr_throw_stmt(
         &mut self,

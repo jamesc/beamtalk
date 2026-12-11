@@ -103,9 +103,8 @@ impl CoreErlangGenerator {
             // this statement's caller unpacks: the one consumed site. Only a
             // block the actor producer does not claim reaches here in a normal
             // compile (one it claims is classified to the producer), so the
-            // registration matters only under the test fault
-            // `EvaluatedBlockNotAProducer`, which keeps such a statement on this
-            // path and must not report it.
+            // registration is a safety net for a statement that stays on this
+            // path and must not be reported.
             if let Expression::Block(block) = receiver.as_ref() {
                 self.tier2_evaluated_block_sites.insert(block.span);
                 let doc = self.lower_expression(expr).map(Lowered::into_doc);
