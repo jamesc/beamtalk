@@ -731,11 +731,9 @@ impl CoreErlangGenerator {
             VtBodyExprKind::ExceptionConstructWithThreading => {
                 // Non-last on:do:/ensure: with captured local
                 // mutations, and/or the value-type `self.field := ...`
-                // case on the same non-last path. Last position is not yet
-                // wired through the shared `ThreadedExpr` emitter
-                // (`emit_threaded_last` has no on:do:/ensure: case) — tracked
-                // as a follow-up; today's fixtures/tests only exercise this in
-                // non-last position, same as this issue's repro shapes.
+                // case on the same non-last path. Last position goes through
+                // the shared `ThreadedExpr` emitter (`emit_threaded_last`), whose
+                // exception producer (`exception_producer_locals`) lowers it.
                 if is_last {
                     self.emit_vt_last_expr(expr, index, body_parts)?;
                 } else {
