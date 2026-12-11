@@ -893,13 +893,15 @@ table (`producer_body_arg_index`) is unchanged on purpose: the Phase 0 position
 check reads it, and it still rejects a write of these ops in an assignment, `^`
 or argument position, for every kind of method. The threaded actor lowering
 carried such a write through the `State` map; there is no such map in cell mode.
-A block that writes only a field is a plain closure on the cell, so these ops
-answer as they do in non-actor code (owner decision, 2026-12-10):
+These ops answer as they do in non-actor code (owner decision, 2026-12-10):
 `takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
-answers a `Dictionary`. A block that writes an outer local still runs the
-stateful fold, which evaluates every element and answers the list pair from
-`partition:`, as in non-actor code; making the fold match is a follow-up. The threaded fold evaluated every element and
-`partition:` answered a list pair; `MutationMatrixTest` pins the new behaviour.
+answers a `Dictionary`. A block that writes only a field is a plain closure on
+the cell. A block that writes an outer local runs the stateful fold, which in a
+cell frame skips the block once `takeWhile:`/`dropWhile:` have passed their
+first false (BT-5997, `FoldOp::guard_decided`) and answers
+`beamtalk_list:partition_result/2` from `partition:`. `MutationMatrixTest` pins
+both cases. A fold outside a cell frame (a class or value-type method) is
+unchanged.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
 `[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup
