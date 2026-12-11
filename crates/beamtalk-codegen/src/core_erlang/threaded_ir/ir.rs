@@ -46,42 +46,31 @@ use beamtalk_core::source_analysis::Span;
 pub(in crate::core_erlang) enum StateAccFallbackReason {
     /// No fallback — an optimized convention was selected.
     None,
+    /// No threaded locals (nothing to optimize). Read by the verifier.
+    NoThreadedLocals,
     /// Body contains self-sends (async dispatch requires `gen_server` state).
+    /// Read by the verifier: a cell or value-type loop never carries it.
     SelfSendInBody,
-    /// Nested list op with cross-scope mutations incompatible with direct-params.
-    NestedListOpCrossScope,
-    /// Tier-2 value call on a threaded local (returns `{Result, StateAcc}` tuple).
-    Tier2ValueCallOnThreaded,
-    /// Inline conditional writes to a threaded local.
+    /// Inline conditional writes to a threaded local. Read by the verifier:
+    /// a value-type loop never carries it.
     InlineConditionalThreadedWrite,
     /// Condition block has state effects.
     ConditionStateEffects,
-    /// Control-flow sub-expression with mutations (e.g. `ifTrue:` with field writes).
+    /// Control-flow sub-expression with mutations (e.g. `ifTrue:` with field
+    /// writes). The cell-scope corpus asserts no cell loop carries it.
     ControlFlowMutations,
-    /// No threaded locals (nothing to optimize).
-    NoThreadedLocals,
-    /// `ValueType` context (no actor State to thread).
-    ValueTypeContext,
-    /// Not a letrec loop (foldl loops don't support direct-params).
-    NotLetrec,
-    /// Destructure assignment as last expression (incompatible with tuple-acc).
-    DestructureAsLastExpr,
-    /// A `^` in a body that writes fields (BT-4523): a `^` carries the whole
-    /// `State`, so the loop threads `StateAcc`.
-    NonLocalReturn,
+    /// Any other guard (nested list op, tier-2 value call, destructure as last
+    /// expression, `^` in a field-writing body, not a letrec loop, value-type
+    /// context). Nothing branches on which; the histogram lumps them.
+    Other,
 }
 
 impl std::fmt::Display for StateAccFallbackReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::None => write!(f, "none"),
+            Self::NoThreadedLocals => write!(f, "no threaded locals"),
             Self::SelfSendInBody => write!(f, "self-send in loop body"),
-            Self::NestedListOpCrossScope => {
-                write!(f, "nested list op with cross-scope mutation")
-            }
-            Self::Tier2ValueCallOnThreaded => {
-                write!(f, "tier-2 value call on threaded local")
-            }
             Self::InlineConditionalThreadedWrite => {
                 write!(f, "inline conditional writing to threaded local")
             }
@@ -89,15 +78,7 @@ impl std::fmt::Display for StateAccFallbackReason {
             Self::ControlFlowMutations => {
                 write!(f, "control-flow sub-expression with mutations")
             }
-            Self::NoThreadedLocals => write!(f, "no threaded locals"),
-            Self::ValueTypeContext => write!(f, "ValueType context"),
-            Self::NotLetrec => write!(f, "not a letrec loop"),
-            Self::DestructureAsLastExpr => {
-                write!(f, "destructure assignment as last expression")
-            }
-            Self::NonLocalReturn => {
-                write!(f, "`^` in a field-writing loop body or condition")
-            }
+            Self::Other => write!(f, "other loop guard"),
         }
     }
 }

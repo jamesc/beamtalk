@@ -100,18 +100,10 @@ fn fallback_reason_display_self_send() {
 }
 
 #[test]
-fn fallback_reason_display_nested_list_op() {
+fn fallback_reason_display_other() {
     assert_eq!(
-        StateAccFallbackReason::NestedListOpCrossScope.to_string(),
-        "nested list op with cross-scope mutation"
-    );
-}
-
-#[test]
-fn fallback_reason_display_tier2_value_call() {
-    assert_eq!(
-        StateAccFallbackReason::Tier2ValueCallOnThreaded.to_string(),
-        "tier-2 value call on threaded local"
+        StateAccFallbackReason::Other.to_string(),
+        "other loop guard"
     );
 }
 
@@ -121,15 +113,11 @@ fn fallback_reason_display_all_variants() {
     let variants = [
         StateAccFallbackReason::None,
         StateAccFallbackReason::SelfSendInBody,
-        StateAccFallbackReason::NestedListOpCrossScope,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded,
         StateAccFallbackReason::InlineConditionalThreadedWrite,
         StateAccFallbackReason::ConditionStateEffects,
         StateAccFallbackReason::ControlFlowMutations,
         StateAccFallbackReason::NoThreadedLocals,
-        StateAccFallbackReason::ValueTypeContext,
-        StateAccFallbackReason::NotLetrec,
-        StateAccFallbackReason::DestructureAsLastExpr,
+        StateAccFallbackReason::Other,
     ];
     for v in &variants {
         assert!(!v.to_string().is_empty(), "variant {v:?} has empty display");
@@ -567,7 +555,7 @@ fn fallback_reason_not_letrec() {
         &analysis,
         &effects,
     );
-    assert!(matches!(reason, StateAccFallbackReason::NotLetrec));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
@@ -601,10 +589,7 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
         &analysis,
         &effects,
     );
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded
-    ));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
@@ -620,7 +605,7 @@ fn fallback_reason_value_type_context() {
         &analysis,
         &effects,
     );
-    assert!(matches!(reason, StateAccFallbackReason::ValueTypeContext));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 // ─── diagnose_guard_failure tests ───────────────────────────────────────────
@@ -631,10 +616,7 @@ fn diagnose_nested_list_op() {
     let mut effects = clean_effects();
     effects.has_non_tuple_safe_list_op = true;
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    ));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
@@ -643,10 +625,7 @@ fn diagnose_tier2_threaded_assign() {
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded
-    ));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
@@ -691,10 +670,7 @@ fn diagnose_destructure_as_last_expr() {
     let mut effects = clean_effects();
     effects.last_is_destructure = true;
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::DestructureAsLastExpr
-    ));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
@@ -715,10 +691,7 @@ fn diagnose_guard_priority_order() {
     effects.cond_has_state_effects = true;
     // nested_list_op has highest priority in diagnose_guard_failure
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    ));
+    assert!(matches!(reason, StateAccFallbackReason::Other));
 }
 
 #[test]
