@@ -585,28 +585,30 @@ Value subclass: MutationMatrixValue
 
   takeWhileInTryDo: items tally: tally =>
     n := 0
-    Result tryDo: [
-      items
-        takeWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
-    ]
+    Result
+      tryDo: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
     n
 
   takeWhileInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        Result tryDo: [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ]
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
       ]
     n
 
@@ -639,28 +641,30 @@ Value subclass: MutationMatrixValue
 
   dropWhileInTryDo: items tally: tally =>
     n := 0
-    Result tryDo: [
-      items
-        dropWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
-    ]
+    Result
+      tryDo: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
+      ]
     n
 
   dropWhileInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        Result tryDo: [
-          items
-            dropWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ]
+        Result
+          tryDo: [
+            items
+              dropWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
       ]
     n
 
@@ -693,28 +697,30 @@ Value subclass: MutationMatrixValue
 
   partitionInTryDo: items tally: tally =>
     n := 0
-    Result tryDo: [
-      items
-        partition: [:x |
-          n := n + 1
-          tally bump
-          x > 0
-        ]
-    ]
+    Result
+      tryDo: [
+        items
+          partition: [:x |
+            n := n + 1
+            tally bump
+            x > 0
+          ]
+      ]
     n
 
   partitionInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        Result tryDo: [
-          items
-            partition: [:x |
-              n := n + 1
-              tally bump
-              x > 0
-            ]
-        ]
+        Result
+          tryDo: [
+            items
+              partition: [:x |
+                n := n + 1
+                tally bump
+                x > 0
+              ]
+          ]
       ]
     n
 
@@ -747,28 +753,30 @@ Value subclass: MutationMatrixValue
 
   flatMapInTryDo: items tally: tally =>
     n := 0
-    Result tryDo: [
-      items
-        flatMap: [:x |
-          n := n + 1
-          tally bump
-          #(x, x)
-        ]
-    ]
+    Result
+      tryDo: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            tally bump
+            #(x, x)
+          ]
+      ]
     n
 
   flatMapInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        Result tryDo: [
-          items
-            flatMap: [:x |
-              n := n + 1
-              tally bump
-              #(x, x)
-            ]
-        ]
+        Result
+          tryDo: [
+            items
+              flatMap: [:x |
+                n := n + 1
+                tally bump
+                #(x, x)
+              ]
+          ]
       ]
     n
 
@@ -801,27 +809,29 @@ Value subclass: MutationMatrixValue
 
   sortInTryDo: items tally: tally =>
     n := 0
-    Result tryDo: [
-      items
-        sort: [:a :b |
-          n := n + 1
-          tally bump
-          a < b
-        ]
-    ]
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
     n
 
   sortInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        Result tryDo: [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ]
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
       ]
     n
