@@ -440,6 +440,16 @@ impl CoreErlangGenerator {
             return Ok(field_val_var);
         }
 
+        // C3 — a stored-block `value` call as the RHS threaded the call's
+        // `NewState`; that lowering is gone (ADR 0156). Unless the value is a
+        // local-threading producer (C2 below threads it ahead), it is an error.
+        if self.is_tier2_value_call(value) && self.local_producer_locals(value).is_none() {
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a stored-block `value` call as an assigned value",
+                span,
+            ));
+        }
+
         // C3b — RHS is itself control-flow-with-mutations (a
         // mutating list-op like `collect:`/`do:`/`select:` whose block —
         // or whose own receiver — needs state threading, or a nested

@@ -11,7 +11,7 @@
 
 use super::send_arg_list_doc;
 use crate::core_erlang::sentinel_tags;
-use crate::core_erlang::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -301,10 +301,10 @@ impl CoreErlangGenerator {
             // `self` is an actor closure. The threaded self-dispatch this
             // reached is gone, so a self-send here is an error, not a send
             // that silently drops the callee's `State`.
-            return Err(CodeGenError::Internal(format!(
-                "self-send `{}` reached the non-cell actor self-dispatch",
-                selector.name()
-            )));
+            return Err(Self::non_cell_threaded_lowering_error(
+                &format!("the `self` send `{}`", selector.name()),
+                receiver.span(),
+            ));
         }
         Ok(None)
     }

@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: an evaluated literal block that writes a field, in a top-level block
+// (a Tier 2 `value` call; see legacy_block_self_send).
+run := [[self.n := self.n + 1] value]

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: a stored-block `value` call that writes a field, in a top-level block
+// (see legacy_block_self_send).
+inc := [self.n := self.n + 1]
+run := [inc value]

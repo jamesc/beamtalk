@@ -825,12 +825,23 @@ impl CoreErlangGenerator {
                 pred_var: pred_var.as_ref(),
             };
             // This ladder is deliberately not `classify_body_expr`: a loop or fold
-            // body has no `BodyExprKind` sub-classification by
+            // body tests `is_actor_self_send` (every self-send, not only a
+            // dispatching one) and has no `BodyExprKind` sub-classification by
             // right-hand side, because its locals thread through the loop's
             // accumulator rather than through the state map a method body
             // re-extracts from.
             if self.is_field_assignment(expr) {
                 self.lower_foldl_field_assignment(cx, &mut flags, &mut stmts)?;
+            } else if self.is_actor_self_send(expr) {
+                return Err(Self::non_cell_threaded_lowering_error(
+                    "a `self` send in a loop body",
+                    span,
+                ));
+            } else if self.is_tier2_value_call(expr) {
+                return Err(Self::non_cell_threaded_lowering_error(
+                    "a stored-block `value` call in a loop body",
+                    span,
+                ));
             } else if Self::is_local_var_assignment(expr) {
                 self.lower_foldl_local_var_assignment(cx, &mut flags, &mut stmts)?;
             } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {

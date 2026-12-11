@@ -1575,6 +1575,7 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
         in_cell_closure: false,
         class_method_selectors: &empty,
         class_name: "C".to_string(),
+        self_var_bound: false,
     };
     let class_ref = |name: &str, package: Option<&str>| Expression::ClassReference {
         name: Identifier::new(name, s()),

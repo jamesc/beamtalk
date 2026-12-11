@@ -48,20 +48,39 @@ pub(crate) fn extract_package_from_module_name(module_name: &str) -> Option<Stri
 pub(in crate::core_erlang) enum BodyExprKind {
     /// `^ value` — early return from method.
     EarlyReturn,
+    /// `self fieldAt: name put: val` — reflective field mutation.
+    SelfFieldAtPut,
+    /// `self clearField: name` — reflective field un-assign (ADR 0124 §1/B4).
+    SelfClearField,
     /// `self.field := value` — direct field assignment.
     FieldAssignment,
     /// `self.field := expr` where the RHS is control flow with mutations.
-    /// Its threaded lowering is gone (ADR 0156: cell mode lowers it); see
-    /// [`CoreErlangGenerator::classify_body_expr`].
     FieldAssignmentControlFlow,
+    /// `self fieldAt: name put: expr` where the RHS is control flow with field mutations.
+    SelfFieldAtPutControlFlow,
+    /// `{a, b} := expr` where the RHS is control flow with field mutations.
+    DestructureAssignmentControlFlow,
+    /// `var := expr` where the RHS is a Tier 2 `value:` call.
+    LocalAssignTier2,
     /// `var := expr` where the RHS is control flow with field mutations.
     LocalAssignControlFlow,
+    /// `var := self method` — local assignment where RHS is a dispatching self-send.
+    LocalAssignSelfSend,
     /// `var := expr` — simple local assignment.
     LocalAssignPure,
     /// `{a, b} := expr` — destructure assignment.
     DestructureAssignment,
+    /// `super method` — super message send.
+    SuperSend,
+    /// `self error: "..."` in an instance method — never returns (BT-4075:
+    /// only for a receiver known to be an instance).
+    ErrorSend,
+    /// Tier 2 `value:` call — returns `{Result, NewState}`.
+    Tier2ValueCall,
     /// Control flow with field mutations — returns `{Result, State}`.
     ControlFlowWithMutations,
+    /// `self userMethod` — dispatching self-send via `safe_dispatch`.
+    DispatchingSelfSend,
     /// Regular expression with no special state-threading needs.
     Pure,
 }
@@ -408,6 +427,27 @@ impl CoreErlangGenerator {
 
     // ── Unified method body state-threading ──────────────────
 
+    /// The error for a statement whose threaded (non-cell) actor lowering is
+    /// gone (ADR 0156: an actor instance method lowers in cell mode, which
+    /// threads no `State`). A top-level `name := [block]` is the one place a
+    /// body still lowers outside cell mode, and semantic analysis rejects a
+    /// `self` or `super` send there ("self can only be used inside a method
+    /// body"), so only a module handed to `generate_module` *without* analysis
+    /// reaches this. Raising a user-facing error keeps that input from
+    /// silently miscompiling.
+    pub(in crate::core_erlang) fn non_cell_threaded_lowering_error(
+        what: &str,
+        span: Span,
+    ) -> CodeGenError {
+        CodeGenError::UnsupportedFeature {
+            feature: format!(
+                "{what} in a top-level block: it has no lowering outside an actor method \
+                 (semantic analysis rejects `self` and `super` there before codegen)"
+            ),
+            span: Some(span),
+        }
+    }
+
     /// Classify a body expression for state-threading dispatch.
     ///
     /// The order of checks matters: more specific patterns (e.g. field assignment)
@@ -424,6 +464,32 @@ impl CoreErlangGenerator {
             return BodyExprKind::EarlyReturn;
         }
 
+        // self fieldAt: name put: val — sub-classify by RHS for control flow with mutations
+        if self.is_self_field_at_put(expr) {
+            if let Expression::MessageSend { arguments, .. } = expr {
+                // BT-4310: a value holding a loop or fold that threads only
+                // `State` at an operand is sequenced ahead of the put
+                // (`thread_send_arguments`) by the `SelfFieldAtPut` lowering;
+                // the control-flow one would read it as a raw tuple.
+                if arguments.len() >= 2
+                    && self.control_flow_has_mutations(&arguments[1])
+                    && self.family_only_operand_site_exprs(expr).is_empty()
+                {
+                    return BodyExprKind::SelfFieldAtPutControlFlow;
+                }
+            }
+            return BodyExprKind::SelfFieldAtPut;
+        }
+
+        // self clearField: name — a write (ADR 0124 §1/B4), but its one
+        // argument is the field NAME, not a value expression that could
+        // itself embed control flow with mutations (unlike `fieldAt:put:`'s
+        // second argument), so there is no `...ControlFlow` sub-classification
+        // needed here.
+        if self.is_self_clear_field(expr) {
+            return BodyExprKind::SelfClearField;
+        }
+
         // self.field := value — sub-classify by RHS for control flow with mutations
         if self.is_field_assignment(expr) {
             if let Expression::Assignment { value, .. } = expr
@@ -436,22 +502,62 @@ impl CoreErlangGenerator {
 
         // var := expr — sub-classify by RHS
         if Self::is_local_var_assignment(expr) {
-            if let Expression::Assignment { value, .. } = expr
-                && self.control_flow_has_mutations(value)
-            {
-                return BodyExprKind::LocalAssignControlFlow;
+            if let Expression::Assignment { value, .. } = expr {
+                if self.is_tier2_value_call(value) {
+                    return BodyExprKind::LocalAssignTier2;
+                }
+                if self.control_flow_has_mutations(value) {
+                    return BodyExprKind::LocalAssignControlFlow;
+                }
+                // Var := self method — self-send as assignment RHS
+                if self.is_dispatching_actor_self_send(value) {
+                    return BodyExprKind::LocalAssignSelfSend;
+                }
             }
             return BodyExprKind::LocalAssignPure;
         }
 
-        // {a, b} := expr
-        if matches!(expr, Expression::DestructureAssignment { .. }) {
+        // {a, b} := expr — sub-classify by RHS for control flow with mutations
+        if let Expression::DestructureAssignment { value, .. } = expr {
+            if self.control_flow_has_mutations(value) {
+                return BodyExprKind::DestructureAssignmentControlFlow;
+            }
             return BodyExprKind::DestructureAssignment;
+        }
+
+        // super send
+        if Self::is_super_message_send(expr) {
+            return BodyExprKind::SuperSend;
+        }
+
+        // self error: "..." — never returns. Only when the receiver is known to
+        // be an instance (BT-4075): any other receiver may be a class object
+        // whose class-side `error:` answers a value, so it is a `Pure` send
+        // that replies with its result.
+        if Self::is_error_message_send(expr)
+            && matches!(
+                expr,
+                Expression::MessageSend { receiver, .. }
+                    if self.error_signal_receiver_kind(receiver)
+                        == crate::core_erlang::intrinsics::ErrorSignalReceiver::Instance
+            )
+        {
+            return BodyExprKind::ErrorSend;
+        }
+
+        // Tier 2 value: call
+        if self.is_tier2_value_call(expr) {
+            return BodyExprKind::Tier2ValueCall;
         }
 
         // Control flow with field mutations
         if self.control_flow_has_mutations(expr) {
             return BodyExprKind::ControlFlowWithMutations;
+        }
+
+        // Dispatching self-send
+        if self.is_dispatching_actor_self_send(expr) {
+            return BodyExprKind::DispatchingSelfSend;
         }
 
         BodyExprKind::Pure
@@ -600,11 +706,6 @@ impl CoreErlangGenerator {
                 BodyExprKind::FieldAssignment => {
                     self.lower_stmt_field_assignment(cx, &mut StmtTail::Reply, &mut stmts)
                 }
-                BodyExprKind::FieldAssignmentControlFlow => Err(CodeGenError::Internal(
-                    "a `self.field :=` whose value is control flow with mutations is lowered \
-                     only in cell mode"
-                        .to_string(),
-                )),
                 BodyExprKind::LocalAssignControlFlow => {
                     self.lower_reply_local_assign_control_flow(cx, &mut stmts)
                 }
@@ -615,10 +716,41 @@ impl CoreErlangGenerator {
                 BodyExprKind::ControlFlowWithMutations => {
                     self.lower_reply_control_flow_with_mutations(cx, &mut stmts)
                 }
-                BodyExprKind::EarlyReturn => Err(CodeGenError::Internal(
-                    "a root `^` in a non-cell actor method body has no lowering".to_string(),
-                )),
                 BodyExprKind::Pure => self.lower_reply_pure(cx, &mut stmts),
+                // The rest threaded `State` through a producer that is gone.
+                BodyExprKind::EarlyReturn => {
+                    Err(Self::non_cell_threaded_lowering_error("a `^` return", span))
+                }
+                BodyExprKind::SelfFieldAtPut => Err(Self::non_cell_threaded_lowering_error(
+                    "`self fieldAt:put:`",
+                    span,
+                )),
+                BodyExprKind::SelfClearField => Err(Self::non_cell_threaded_lowering_error(
+                    "`self clearField:`",
+                    span,
+                )),
+                BodyExprKind::FieldAssignmentControlFlow
+                | BodyExprKind::SelfFieldAtPutControlFlow
+                | BodyExprKind::DestructureAssignmentControlFlow => {
+                    Err(Self::non_cell_threaded_lowering_error(
+                        "a field or destructuring write whose value is control flow with mutations",
+                        span,
+                    ))
+                }
+                BodyExprKind::LocalAssignTier2 | BodyExprKind::Tier2ValueCall => Err(
+                    Self::non_cell_threaded_lowering_error("a stored-block `value` call", span),
+                ),
+                BodyExprKind::LocalAssignSelfSend | BodyExprKind::DispatchingSelfSend => Err(
+                    Self::non_cell_threaded_lowering_error("a `self` send", span),
+                ),
+                BodyExprKind::SuperSend => Err(Self::non_cell_threaded_lowering_error(
+                    "a `super` send",
+                    span,
+                )),
+                BodyExprKind::ErrorSend => Err(Self::non_cell_threaded_lowering_error(
+                    "`self error:`",
+                    span,
+                )),
             }?;
         }
 

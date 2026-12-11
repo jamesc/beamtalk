@@ -265,17 +265,11 @@ impl CoreErlangGenerator {
                         &mut stmts,
                     )?;
                 }
-                // C6 — `self.f := <control-flow-with-mutations>`: lowered only in
-                // cell mode now.
-                BodyExprKind::FieldAssignmentControlFlow => {
-                    return Err(CodeGenError::Internal(
-                        "a `self.field :=` whose value is control flow with mutations is \
-                         lowered only in cell mode"
-                            .to_string(),
-                    ));
-                }
                 // C2/C3/C4
-                BodyExprKind::LocalAssignPure | BodyExprKind::LocalAssignControlFlow => {
+                BodyExprKind::LocalAssignPure
+                | BodyExprKind::LocalAssignTier2
+                | BodyExprKind::LocalAssignControlFlow
+                | BodyExprKind::LocalAssignSelfSend => {
                     self.lower_arm_local_assign(cx, &mut last_result, &mut stmts)?;
                 }
                 // C5 — exempt from Bind modeling: no state version is
@@ -288,6 +282,41 @@ impl CoreErlangGenerator {
                         },
                         &mut stmts,
                     )?;
+                }
+                // The kinds below threaded `State` through a producer that is
+                // gone (ADR 0156: an actor method lowers in cell mode). See
+                // `non_cell_threaded_lowering_error`.
+                BodyExprKind::FieldAssignmentControlFlow
+                | BodyExprKind::SelfFieldAtPutControlFlow
+                | BodyExprKind::DestructureAssignmentControlFlow => {
+                    return Err(Self::non_cell_threaded_lowering_error(
+                        "a field or destructuring write whose value is control flow with mutations",
+                        span,
+                    ));
+                }
+                BodyExprKind::SelfFieldAtPut => {
+                    return Err(Self::non_cell_threaded_lowering_error(
+                        "`self fieldAt:put:`",
+                        span,
+                    ));
+                }
+                BodyExprKind::SelfClearField => {
+                    return Err(Self::non_cell_threaded_lowering_error(
+                        "`self clearField:`",
+                        span,
+                    ));
+                }
+                BodyExprKind::Tier2ValueCall => {
+                    return Err(Self::non_cell_threaded_lowering_error(
+                        "a stored-block `value` call",
+                        span,
+                    ));
+                }
+                BodyExprKind::DispatchingSelfSend => {
+                    return Err(Self::non_cell_threaded_lowering_error(
+                        "a `self` send",
+                        span,
+                    ));
                 }
                 // ADR 0131 Phase 3: a loop or fold that is itself the statement of
                 // a `BranchArm` frame is a local-threading producer there. Its
@@ -374,6 +403,20 @@ impl CoreErlangGenerator {
             frame,
             ..
         } = cx;
+        // `^ self otherMethod` threaded the call's `NewState` into the throw; that
+        // producer is gone (ADR 0156), so it is an error, not a `Pure` fall-through.
+        if !self.threads_no_actor_state()
+            && matches!(
+                self.classify_body_expr(value),
+                BodyExprKind::DispatchingSelfSend
+            )
+        {
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a `^` return of a `self` send",
+                span,
+            ));
+        }
+
         // BT-3495: `^ (self.field := ...)` — the RHS is itself
         // a field write, at any parenthesization depth (the
         // same "value-carrying parent" shape BT-3493 fixed for

@@ -10,7 +10,7 @@ use super::threaded_expr::ProducerTail;
 use super::threaded_ir::{
     FrameId, RenderCtx, ThreadedStmt, ThreadedValue, ValueRef, render, render_value,
 };
-use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
+use super::{CodeGenContext, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -230,9 +230,9 @@ impl CoreErlangGenerator {
         // a producer reached outside cell mode is an error, not a silent
         // fall-through to a lowering that would drop its `State` rebind.
         if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
-            return Err(CodeGenError::Internal(
-                "an actor self-send or `super` send producer is lowered only in cell mode"
-                    .to_string(),
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a `self` or `super` send",
+                span,
             ));
         }
 
@@ -593,8 +593,9 @@ impl CoreErlangGenerator {
         };
         // ADR 0156: the per-message dispatch this threaded is gone with the
         // non-cell actor lowering; the probe still matches the shape.
-        Err(CodeGenError::Internal(
-            "a cascade of self-sends is lowered only in cell mode".to_string(),
+        Err(Self::non_cell_threaded_lowering_error(
+            "a cascade of `self` sends",
+            receiver.span(),
         ))
     }
 
