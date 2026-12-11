@@ -936,7 +936,28 @@ pub fn conditional_arms_lower_as_producer(
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
 ) -> bool {
-    arms_lower_as_producer(arms, kind, bound_outside, false)
+    arms_lower_as_producer(arms, kind, bound_outside, false, &|_| false)
+}
+
+/// BT-6020: [`conditional_arms_lower_as_producer`] for a caller that lowers
+/// some arm statements as producers itself. `statement_producer` answers, for
+/// an arm statement (paren-unwrapped), whether the caller lowers it as a
+/// local-threading producer even though it is no loop, fold, conditional,
+/// exception or `match:` producer by this module's rules: codegen passes its
+/// list-op-statement recogniser (`flatMap:`, `takeWhile:`, `dropWhile:`,
+/// `partition:`, `sort:` in a class or value-type method), which
+/// [`producer_body_arg_index`](crate::state_threading_selectors::producer_body_arg_index)
+/// does not list. The Phase 0 position check calls
+/// [`conditional_arms_lower_as_producer`] (nothing is a producer beyond the
+/// table), so its decisions and diagnostics are unchanged.
+#[must_use]
+pub fn conditional_arms_lower_as_producer_with(
+    arms: &[&Block],
+    kind: RootMethodKind,
+    bound_outside: &dyn Fn(&str) -> bool,
+    statement_producer: &dyn Fn(&Expression) -> bool,
+) -> bool {
+    arms_lower_as_producer(arms, kind, bound_outside, false, statement_producer)
 }
 
 /// ADR 0131 Phase 3b (BT-3817): whether the protected body and handler or
@@ -952,7 +973,7 @@ pub fn exception_arms_lower_as_producer(
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
 ) -> bool {
-    arms_lower_as_producer(arms, kind, bound_outside, true)
+    arms_lower_as_producer(arms, kind, bound_outside, true, &|_| false)
 }
 
 /// The one rule behind [`conditional_arms_lower_as_producer`] and
@@ -963,6 +984,7 @@ fn arms_lower_as_producer(
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
     field_writes_carried: bool,
+    statement_producer: &dyn Fn(&Expression) -> bool,
 ) -> bool {
     if kind == RootMethodKind::Actor {
         return true;
@@ -981,7 +1003,13 @@ fn arms_lower_as_producer(
     let arm_bound = |name: &str| bound_outside(name) || assigned.contains(name);
     for arm in arms {
         for stmt in &arm.body {
-            if !arm_statement_lowers(&stmt.expression, kind, &arm_bound, field_writes_carried) {
+            if !arm_statement_lowers(
+                &stmt.expression,
+                kind,
+                &arm_bound,
+                field_writes_carried,
+                statement_producer,
+            ) {
                 return false;
             }
         }
@@ -995,6 +1023,7 @@ fn arm_statement_lowers(
     kind: RootMethodKind,
     arm_bound: &dyn Fn(&str) -> bool,
     field_writes_carried: bool,
+    statement_producer: &dyn Fn(&Expression) -> bool,
 ) -> bool {
     let ctx = LoopBodyContext::new(stmt, false, false, false).in_arm();
     let sites: std::collections::HashSet<Span> = loop_body_producer_sites(stmt)
@@ -1015,6 +1044,13 @@ fn arm_statement_lowers(
             producers.push(e.span());
         }
     });
+    // BT-6020: the statement itself, when the caller lowers it as a producer
+    // ([`conditional_arms_lower_as_producer_with`]). Only the statement: a
+    // construct nested deeper is judged by the rules above.
+    let top = stmt.unwrap_parens();
+    if statement_producer(top) {
+        producers.push(top.span());
+    }
     let inside_producer = |span: Span| {
         producers
             .iter()
@@ -1292,7 +1328,7 @@ pub fn match_arms_lower_as_producer(
     // An arm binds its pattern variables for itself, on top of the names the
     // scope holds: they are the block's parameters, so the shared rule sees
     // them as the arm's own.
-    arms_lower_as_producer(&refs, kind, bound_outside, false)
+    arms_lower_as_producer(&refs, kind, bound_outside, false, &|_| false)
 }
 
 /// BT-3947 (closes BT-3875): the threaded set of a `match:` that codegen lowers
