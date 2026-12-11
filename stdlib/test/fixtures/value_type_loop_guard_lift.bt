@@ -1,0 +1,100 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6015: a loop in a value-type method whose body sends to `self`, or writes
+// a threaded local inside an inline conditional, carries only its threaded
+// locals (direct params or a tuple accumulator), never a `StateAcc` map. The
+// answers are asserted in stdlib/test/value_type_loop_guard_lift_test.bt; the
+// compile-side proof is `value_type_loop_guard_lift_corpus` in beamtalk-codegen.
+// Items are #(1, 2, 3) and `weigh: x` answers `x + base`.
+
+Value subclass: ValueTypeLoopGuardLift
+  field: base = 1
+
+  weigh: x => x + self.base
+
+  sendDo =>
+    acc := 0
+    #(1, 2, 3) do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  sendToDo =>
+    acc := 0
+    1 to: 3 do: [:x | acc := acc + (self weigh: x)]
+    acc
+
+  sendTimes =>
+    acc := 0
+    3 timesRepeat: [acc := acc + (self weigh: 1)]
+    acc
+
+  sendWhile =>
+    acc := 0
+    i := 0
+    [i < 3]
+      whileTrue: [
+        acc := acc + (self weigh: i)
+        i := i + 1
+      ]
+    acc
+
+  sendCollect =>
+    acc := 0
+    ys := #(1, 2, 3)
+      collect: [:x |
+        acc := acc + (self weigh: x)
+        x
+      ]
+    #[acc, ys]
+
+  sendInject =>
+    acc := 0
+    sum := #(1, 2, 3)
+      inject: 0
+      into: [:a :x |
+        acc := acc + 1
+        a + (self weigh: x)
+      ]
+    #[acc, sum]
+
+  condWriteDo =>
+    acc := 0
+    #(1, 2, 3) do: [:x | x > 1 ifTrue: [acc := acc + x]]
+    acc
+
+  condWriteTwoArms =>
+    acc := 0
+    #(1, 2, 3) do: [:x |
+      x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]
+    ]
+    acc
+
+  condWriteInject =>
+    acc := 0
+    sum := #(1, 2, 3)
+      inject: 0
+      into: [:a :x |
+        x > 1 ifTrue: [acc := acc + 1]
+        a + x
+      ]
+    #[acc, sum]
+
+  condWriteWithSend =>
+    acc := 0
+    #(1, 2, 3) do: [:x | x > 1 ifTrue: [acc := acc + (self weigh: x)]]
+    acc
+
+  sendEarlyReturn =>
+    acc := 0
+    #(1, 2, 3)
+      do: [:x |
+        acc := acc + (self weigh: x)
+        acc > 4 ifTrue: [^acc]
+      ]
+    -1
+
+  /// A nested counted loop keeps its own `StateAcc` (bt2363); it must still answer.
+  nestedCounted =>
+    total := 0
+    3 timesRepeat: [2 timesRepeat: [total := total + (self weigh: 0)]]
+    total

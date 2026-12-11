@@ -48,8 +48,9 @@ fn class_method_rejects_locals_less_state_acc_loop() {
 }
 
 /// BT-6013: a cell scope never sends a loop to `StateAcc` for a self-send in its
-/// body (`LoopGuards`), so that label is a guard that was not lifted. A value
-/// type keeps the guard (BT-6015), so it is not rejected there.
+/// body (`LoopGuards`), so that label is a guard that was not lifted. BT-6015:
+/// a value type lifts the self-send and inline-conditional-write guards too, so
+/// both labels are rejected there as well.
 #[test]
 fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
     let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
@@ -60,12 +61,19 @@ fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
             at: span(),
         }]
     );
-    assert!(!verify_in_scope(&ir, ScopeKind::ValueType).contains(
-        &VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
-            at: span(),
-        }
-    ));
+    for reason in [
+        StateAccFallbackReason::SelfSendInBody,
+        StateAccFallbackReason::InlineConditionalThreadedWrite,
+    ] {
+        assert!(
+            verify_in_scope(&locals_less_state_acc_loop(reason), ScopeKind::ValueType).contains(
+                &VerifyError::ActorStateInClassMethod {
+                    defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+                    at: span(),
+                }
+            )
+        );
+    }
 }
 
 #[test]

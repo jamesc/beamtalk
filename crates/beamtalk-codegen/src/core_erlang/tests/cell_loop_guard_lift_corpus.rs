@@ -328,21 +328,50 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
 /// Proof 4: the guards that stay, stay.
 #[test]
 fn value_type_and_condition_guards_stay() {
-    // A value type keeps the self-send guard (BT-6015).
-    let mut value_state_acc = 0;
+    // BT-6015: a value-type self-send loop is no longer `StateAcc` for the
+    // self-send (that guard was lifted). The value-type field-write guard
+    // and the nested-counted-loop guard stay.
+    let mut value_loops = 0;
     for cell in cells(&[Scope::ValueType]) {
         if cell.effect == Effect::SelfSend {
             let src = module(cell.scope, &cell.method);
             let found = modes(&src, None);
             assert!(
-                found.iter().any(|(_, m)| m == "StateAcc:SelfSendInBody"),
+                found.iter().all(|(_, m)| m != "StateAcc:SelfSendInBody"),
                 "{found:?}\n{}",
                 cell.method
             );
-            value_state_acc += 1;
+            value_loops += 1;
         }
     }
-    assert!(value_state_acc > 5);
+    assert!(value_loops > 5);
+
+    // A value-type field write in a loop still sends it to `StateAcc`.
+    let src = module(
+        Scope::ValueType,
+        "  run =>\n    acc := 0\n    #(1, 2, 3) do: [:x | acc := acc + x. self.total := self.total + x]\n    acc\n",
+    );
+    super::assert_parses(&src);
+    assert_eq!(verifier_report(&src, None), None);
+    let found = modes(&src, None);
+    assert!(
+        found.iter().any(|(_, m)| m.starts_with("StateAcc")),
+        "{found:?}"
+    );
+
+    // A nested counted loop mutating an outer local still sends the outer
+    // loop to `StateAcc` in a value type (bt2363).
+    let src = module(
+        Scope::ValueType,
+        "  run =>\n    total := 0\n    3 timesRepeat: [2 timesRepeat: [total := total + 1]]\n    total\n",
+    );
+    super::assert_parses(&src);
+    assert_eq!(verifier_report(&src, None), None);
+    let found = modes(&src, None);
+    assert!(
+        found.iter().any(|(_, m)| m.starts_with("StateAcc")),
+        "{found:?}"
+    );
 
     // A condition with state effects stays on `StateAcc` in a cell scope.
     let src = module(
