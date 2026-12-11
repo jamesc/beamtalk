@@ -1013,8 +1013,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: self fragLastEnsureLocalAndField equals: 1
 
   // BT-3484: the TestCase-context (value-type) analogue of the two
-  // `testStateFieldIfTrueNonLastReadWrite*Actor` cells above. Before BT-3484 this shape could not be checked in
-  // at all — the branch's `Self1` binding was scoped inside the `case` arm's
+  // `testStateFieldIfTrueNonLastReadWrite*Actor` cells above. Before BT-3484
+  // this shape could not be checked in at all — the branch's `Self1` binding was scoped inside the `case` arm's
   // own inner `let`, so the post-conditional read of it was an erlc
   // `unbound variable 'Self1'` compile failure for the whole file. The
   // conditional's branch-merge tuple now carries `Self` out of the taken

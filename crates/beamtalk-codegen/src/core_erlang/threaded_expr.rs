@@ -177,8 +177,11 @@ impl CoreErlangGenerator {
     ///
     /// * loops / foldl list-ops yielding `{Value, StateAcc}` — element 1 is unwrapped
     ///   (loops put `'nil'` there; foldl list-ops put the collected/folded value);
-    /// * read+write conditionals — inlined as a `case` binding the branch's logical
-    ///   value, avoiding the 0-arg dispatch crash on a stateful arity-1 block.
+    /// * read+write conditionals and `on:do:`/`ensure:` — lowered by their
+    ///   producers (`conditional_producer_locals`, `exception_producer_locals`),
+    ///   which avoids the 0-arg dispatch crash on a stateful arity-1 block. A
+    ///   literal-arm one no producer lowered is an internal error (BT-6012), not
+    ///   a fall-back to the generic path.
     ///
     /// The threaded locals do not escape in last position, so tuple element 2 is
     /// discarded. Redundant parentheses (`^(items collect: …)`) are peeled so
