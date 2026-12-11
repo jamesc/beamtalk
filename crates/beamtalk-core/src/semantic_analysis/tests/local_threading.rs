@@ -863,6 +863,65 @@ fn operand_position_is_an_error_naming_construct_and_position() {
     );
 }
 
+/// BT-5996 (BT-5972 follow-up): a threading construct as the receiver of a
+/// dictionary fold or a counted loop, or as the limit or step of a counted
+/// loop, is rejected here, in every method context. Codegen therefore never
+/// sees these shapes from a real program: the carrier-as-value guard in the
+/// loop lowerings is reached only by the codegen-level tests that bypass this
+/// check (`repl_local_producer.rs`).
+#[test]
+fn a_threading_receiver_of_a_dictionary_fold_or_counted_loop_is_rejected() {
+    let dict = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
+    let int = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
+    for stmt in [
+        format!("{dict} keysAndValuesDo: [:k :v | t := t + v]"),
+        format!("{dict} doWithKey: [:k :v | t := t + v]"),
+        format!("{dict} do: [:v | t := t + v]"),
+        format!("{int} timesRepeat: [t := t + 1]"),
+        format!("{int} to: 5 do: [:i | t := t + i]"),
+        format!("1 to: {int} do: [:i | t := t + i]"),
+        format!("1 to: {int} by: 2 do: [:i | t := t + i]"),
+    ] {
+        let body = format!("u := 0\n{stmt}\n#[t, u]");
+        for src in [in_class(&body), in_value(&body), in_actor(&body)] {
+            let diags = adr0131_diagnostics(&src);
+            let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+            assert_eq!(errors.len(), 1, "{src}: {diags:?}");
+            assert!(
+                errors[0].message.contains("(BT-3913)"),
+                "{src}: {:?}",
+                errors[0]
+            );
+        }
+    }
+}
+
+/// BT-5996: in an actor method the same receivers are rejected in a nested
+/// frame (a loop body) with the message they get at the top; class and
+/// value-type methods accept them there (`bt5996fold_receivers_test.bt`).
+#[test]
+fn a_threading_dictionary_fold_or_counted_loop_receiver_in_an_actor_loop_body_is_rejected() {
+    let dict = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
+    let int = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
+    for stmt in [
+        format!("#(1, 2) do: [:j | {dict} keysAndValuesDo: [:k :v | t := t + v]]"),
+        format!("#(1, 2) do: [:j | {int} timesRepeat: [t := t + 1]]"),
+    ] {
+        let src = in_actor(&format!("u := 0\n{stmt}\n#[t, u]"));
+        let diags = adr0131_diagnostics(&src);
+        let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+        assert_eq!(errors.len(), 1, "{src}: {diags:?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("as the receiver of a message in an actor method")
+                && errors[0].message.contains("(BT-3913)"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+}
+
 #[test]
 fn statement_and_producer_assign_rhs_are_accepted() {
     // o11, s3, s5, s8.
