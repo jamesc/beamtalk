@@ -1,0 +1,5 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: refusal
+---
+Codegen failed for 'legacy_block_cf_field_write': unsupported feature: a field or destructuring write whose value is control flow with mutations in a top-level block: it has no lowering outside an actor method (semantic analysis rejects `self` and `super` there before codegen) at offset 221

@@ -440,55 +440,14 @@ impl CoreErlangGenerator {
             return Ok(field_val_var);
         }
 
-        // C3 — Tier 2 block-call RHS returns {Result, NewStateAcc};
-        // the sanctioned Gensym two-hop (ADR 0111 Addendum 5's "opaque
-        // nested-construct state extraction feeding a maps:put" idiom).
-        // In every frame, a value that is itself a local-threading producer
-        // here is threaded ahead by C2 below instead, like a loop or fold
-        // (BT-3823). In a method frame that never changes the verdict: an
-        // evaluated block that is a producer there is not a Tier 2 call
-        // (`is_tier2_value_call` defers to `block_value_producer_in_frame`). In
-        // a REPL arm it routes the evaluated block to the REPL producer. Only
-        // the value itself counts: a Tier 2 call whose *operand* is a producer
-        // keeps this lowering, so the call's own `NewState` is never closed
-        // away by C2.
+        // C3 — a stored-block `value` call as the RHS threaded the call's
+        // `NewState`; that lowering is gone (ADR 0156). Unless the value is a
+        // local-threading producer (C2 below threads it ahead), it is an error.
         if self.is_tier2_value_call(value) && self.local_producer_locals(value).is_none() {
-            let t2_tuple = self.fresh_temp_var("T2");
-            let t2_state = self.fresh_temp_var("T2St");
-            let value_code = self.generate_tier2_value_call_doc(value)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(t2_tuple.clone()),
-                    " = ",
-                    value_code,
-                    " in let ",
-                    leaf::var(val_var.clone()),
-                    " = ",
-                    CarrierRef::new(t2_tuple.clone()).value(),
-                    " in ",
-                ],
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a stored-block `value` call as an assigned value",
                 span,
             ));
-            let gensym_state = VersionedVar::new(VersionPrefix::Gensym(t2_state.clone()), 1, frame);
-            stmts.push(ThreadedStmt::Bind {
-                target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
-                span,
-            });
-            self.push_local_slot_put_from(
-                stmts,
-                frame,
-                &id.name,
-                state_key,
-                &val_var,
-                gensym_state,
-                span,
-            );
-            self.bind_var(&id.name, &val_var);
-            return Ok(val_var);
         }
 
         // C3b — RHS is itself control-flow-with-mutations (a

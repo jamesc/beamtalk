@@ -833,9 +833,15 @@ impl CoreErlangGenerator {
             if self.is_field_assignment(expr) {
                 self.lower_foldl_field_assignment(cx, &mut flags, &mut stmts)?;
             } else if self.is_actor_self_send(expr) {
-                self.lower_foldl_actor_self_send(cx, &mut flags, &mut stmts)?;
+                return Err(Self::non_cell_threaded_lowering_error(
+                    "a `self` send in a loop body",
+                    span,
+                ));
             } else if self.is_tier2_value_call(expr) {
-                self.lower_foldl_tier2_value_call(cx, &mut flags, &mut stmts)?;
+                return Err(Self::non_cell_threaded_lowering_error(
+                    "a stored-block `value` call in a loop body",
+                    span,
+                ));
             } else if Self::is_local_var_assignment(expr) {
                 self.lower_foldl_local_var_assignment(cx, &mut flags, &mut stmts)?;
             } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
@@ -1189,94 +1195,6 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    fn lower_foldl_tier2_value_call(
-        &mut self,
-        cx: FoldlStmtCx<'_>,
-        flags: &mut FoldlFlags,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let FoldlStmtCx {
-            expr,
-            is_last,
-            span,
-            kind,
-            pred_var,
-            ..
-        } = cx;
-        // a bare (non-assigned) Tier 2 `value(:...)` statement
-        // (field-stored or local-var-stored block) inside a foldl-based
-        // loop body (do:/collect:/select:/etc). Before this fix, such a
-        // statement fell through to `lower_non_assign_expr`, which treats
-        // it as an ordinary expression and emits a Tier-1-only apply —
-        // crashing with badarity for a genuinely Tier 2 (state-threading)
-        // stored block. `generate_tier2_value_call_doc` always returns a
-        // {Result, NewState} tuple — unpack it and thread the state
-        // forward, mirroring the already-working `Tier2ValueCall`
-        // handling in conditionals.rs and gen_server/methods.rs.
-        //
-        // Excluded for Letrec (whileTrue:/timesRepeat:) loop bodies:
-        // this construct's repro and matrix coverage are
-        // do:/collect:/nested-do: only.
-        flags.has_mutations = true;
-        let tuple_var = self.fresh_temp_var("T2LoopTuple");
-        let expr_doc = self.generate_tier2_value_call_doc(expr)?;
-        let new_state = self.next_state_var();
-        stmts.push(ThreadedStmt::Statement(
-            docvec![
-                form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
-                form::let_prefix(
-                    leaf::var(new_state),
-                    CarrierRef::new(tuple_var.clone()).state()
-                ),
-            ],
-            span,
-        ));
-        if is_last {
-            self.lower_tier2_value_call_last_expr(stmts, kind, pred_var, &tuple_var, span);
-        }
-        Ok(())
-    }
-
-    fn lower_foldl_actor_self_send(
-        &mut self,
-        cx: FoldlStmtCx<'_>,
-        flags: &mut FoldlFlags,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let FoldlStmtCx {
-            expr,
-            is_last,
-            span,
-            frame,
-            kind,
-            pred_var,
-            ..
-        } = cx;
-        flags.has_mutations = true;
-        // Emit diagnostic for synchronous self-send in loop body.
-        self.emit_self_send_in_loop_diagnostic(expr, expr.span());
-        // BT-3809: the operands are sequenced ahead of the dispatch
-        // (the same producer `threaded_expression` and the Letrec body
-        // use), not compiled into a closed argument list.
-        let Expression::MessageSend {
-            selector,
-            arguments,
-            ..
-        } = expr
-        else {
-            return Err(CodeGenError::Internal(
-                "is_actor_self_send accepted a non-MessageSend expression".to_string(),
-            ));
-        };
-        let (prelude, dispatch_var) =
-            self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-        stmts.extend(prelude);
-        if is_last {
-            self.lower_self_send_last_expr(stmts, kind, pred_var, &dispatch_var, span);
-        }
-        Ok(())
-    }
-
     fn lower_foldl_field_assignment(
         &mut self,
         cx: FoldlStmtCx<'_>,
@@ -1389,143 +1307,6 @@ impl CoreErlangGenerator {
                         leaf::var(last_val.to_string()),
                         leaf::var(self.current_state_var())
                     ]),]),
-                    span,
-                ));
-            }
-        }
-    }
-
-    fn lower_self_send_last_expr(
-        &mut self,
-        stmts: &mut Vec<ThreadedStmt>,
-        kind: &BodyKind,
-        pred_var: Option<&String>,
-        dispatch_var: &str,
-        span: Span,
-    ) {
-        match kind {
-            BodyKind::FoldlDo => {
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(leaf::var(self.current_state_var())),
-                    span,
-                ));
-            }
-            BodyKind::FoldlCollect => {
-                let fs = self.current_state_var();
-                let ir = self.fresh_temp_var("ItemResult");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::tuple(vec![AccSlot::cons(&ir, ACC_LIST)], leaf::var(fs))
-                        .with_prelude(form::let_prefix(
-                            leaf::var(ir),
-                            form::element(1, leaf::var(dispatch_var.to_string())),
-                        )),
-                    span,
-                ));
-            }
-            BodyKind::FoldlFilter { .. }
-            | BodyKind::FoldlBoolPredicate { .. }
-            | BodyKind::FoldlDetect { .. }
-            | BodyKind::FoldlCount
-            | BodyKind::FoldlTakeWhile { .. }
-            | BodyKind::FoldlDropWhile { .. }
-            | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
-                if let Some(pv) = pred_var {
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(pv.clone()),
-                            form::element(1, leaf::var(dispatch_var.to_string()))
-                        ),],
-                        span,
-                    ));
-                }
-            }
-            BodyKind::FoldlInject => {
-                let fs = self.current_state_var();
-                let ar = self.fresh_temp_var("AccResult");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(docvec![
-                        form::let_prefix(
-                            leaf::var(ar.clone()),
-                            form::element(1, leaf::var(dispatch_var.to_string()))
-                        ),
-                        form::tuple([leaf::var(ar), leaf::var(fs)]),
-                    ]),
-                    span,
-                ));
-            }
-        }
-    }
-
-    /// emits the `is_last`-position tail for a bare Tier 2 `value(:...)`
-    /// loop-body statement, per `BodyKind`. `tuple_var` holds the full
-    /// `{Result, NewState}` tuple returned by `generate_tier2_value_call_doc`;
-    /// `self.current_state_var()` already reflects `NewState` (bound by the
-    /// caller before this is invoked). Mirrors `lower_self_send_last_expr`.
-    fn lower_tier2_value_call_last_expr(
-        &mut self,
-        stmts: &mut Vec<ThreadedStmt>,
-        kind: &BodyKind,
-        pred_var: Option<&String>,
-        tuple_var: &str,
-        span: Span,
-    ) {
-        match kind {
-            BodyKind::FoldlDo => {
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(leaf::var(self.current_state_var())),
-                    span,
-                ));
-            }
-            BodyKind::FoldlCollect => {
-                let fs = self.current_state_var();
-                let ir = self.fresh_temp_var("T2LoopVal");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::tuple(vec![AccSlot::cons(&ir, ACC_LIST)], leaf::var(fs))
-                        .with_prelude(form::let_prefix(
-                            leaf::var(ir),
-                            CarrierRef::new(tuple_var.to_string()).value(),
-                        )),
-                    span,
-                ));
-            }
-            BodyKind::FoldlFilter { .. }
-            | BodyKind::FoldlBoolPredicate { .. }
-            | BodyKind::FoldlDetect { .. }
-            | BodyKind::FoldlCount
-            | BodyKind::FoldlTakeWhile { .. }
-            | BodyKind::FoldlDropWhile { .. }
-            | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
-                if let Some(pv) = pred_var {
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(pv.clone()),
-                            CarrierRef::new(tuple_var.to_string()).value()
-                        ),],
-                        span,
-                    ));
-                }
-            }
-            BodyKind::FoldlInject => {
-                let fs = self.current_state_var();
-                let ar = self.fresh_temp_var("T2LoopVal");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(docvec![
-                        form::let_prefix(
-                            leaf::var(ar.clone()),
-                            CarrierRef::new(tuple_var.to_string()).value()
-                        ),
-                        form::tuple([leaf::var(ar), leaf::var(fs)]),
-                    ]),
                     span,
                 ));
             }
