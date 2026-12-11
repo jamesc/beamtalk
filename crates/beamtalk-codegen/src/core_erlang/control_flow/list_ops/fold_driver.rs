@@ -19,7 +19,9 @@
 //! per-op [`FoldOp`] spec supplies the label, body kind, leading accumulator
 //! slots and post-fold epilogue.
 
-use super::super::super::threaded_ir::{self, FrameId, KeyedFoldCall};
+use super::super::super::threaded_ir::{
+    self, ACC_LIST, AccSlot, FrameId, KeyedFoldCall, bool_arm_clause as bool_arm,
+};
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
@@ -27,7 +29,7 @@ use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
+use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -368,21 +370,24 @@ impl FoldOp<'_> {
             (Self::TakeWhile, true) => {
                 skip_when_decided("'false'", "StillTaking", acc_state_var, body)
             }
-            (Self::DropWhile, true) => docvec![
-                "case StillDropping of <'false'> when 'true' -> ",
-                form::call(
+            (Self::DropWhile, true) => {
+                // The keep arm of the body's own epilogue, without evaluating
+                // the block: the item consed onto slot 1, the rest unchanged.
+                let keep = form::call(
                     "erlang",
                     "setelement",
                     [
                         leaf::int_lit(1),
                         leaf::var(acc_state_var.to_string()),
-                        docvec!["[", leaf::var(item_var.to_string()), " | AccList]"],
+                        AccSlot::cons(item_var, ACC_LIST).render(),
                     ],
-                ),
-                " <_> when 'true' -> ",
-                body,
-                " end",
-            ],
+                );
+                form::case_of(
+                    Document::Str("StillDropping"),
+                    [bool_arm(false, keep), bool_arm(true, body)],
+                    Layout::Flat,
+                )
+            }
             _ => match self.decided() {
                 Some((value, var)) => skip_when_decided(value, var, acc_state_var, body),
                 None => body,
@@ -441,6 +446,7 @@ impl FoldOp<'_> {
         fold_result: &str,
         vars: &[String],
         str_check_var: &str,
+        in_cell_frame: bool,
     ) -> Epilogue<'_> {
         let element =
             |n: usize, v: &str| docvec![" = ", form::element(n, leaf::var(v.to_string())), " in "];
@@ -519,7 +525,7 @@ impl FoldOp<'_> {
                     "let ",
                     var(4),
                     " = ",
-                    if generator.in_cell_mode_method() {
+                    if in_cell_frame {
                         // BT-5997: the `Dictionary` non-actor `partition:` answers.
                         form::call("beamtalk_list", "partition_result", [var(2), var(3)])
                     } else {
@@ -910,7 +916,7 @@ impl CoreErlangGenerator {
 
             let fold_result = self.fresh_temp_var(op.fold_result_prefix());
             let vars = op.epilogue_vars(self);
-            let epilogue = op.epilogue(self, &fold_result, &vars, &str_check_var);
+            let epilogue = op.epilogue(self, &fold_result, &vars, &str_check_var, in_cell_frame);
             // Extract each updated local var from the tuple past the slots.
             let extract_doc =
                 plan.generate_tuple_extract_suffix_doc(&fold_result, slot_count + 1, self);
@@ -963,7 +969,7 @@ impl CoreErlangGenerator {
         let fold_result = self.fresh_temp_var(op.fold_result_prefix());
         let vars = op.epilogue_vars(self);
         let state_out = self.fresh_temp_var("StOut");
-        let epilogue = op.epilogue(self, &fold_result, &vars, &str_check_var);
+        let epilogue = op.epilogue(self, &fold_result, &vars, &str_check_var, in_cell_frame);
 
         let init_acc = tuple_init_doc(false, &slot_inits, leaf::var(init_state));
         let init_acc = match &slots {
