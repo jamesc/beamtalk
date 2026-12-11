@@ -1,0 +1,109 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6008: flatMap:/takeWhile:/dropWhile:/partition:/sort: whose block writes an
+// OUTER LOCAL, in VALUE-TYPE instance methods. Peer of `MutationMatrixActor` (BT-5997) and
+// `MutationMatrixClass`.
+//
+// Each op has two forms. `<op>LocalMutation:tally:` runs it as a statement and
+// answers the outer local's final value (the number of block evaluations).
+// `<op>LocalMutationResult:tally:` runs it as the last expression and answers the
+// op's value. The block also bumps `tally` (a `MutationMatrixTally`), so the test
+// can count its evaluations from outside the method.
+
+Value subclass: MutationMatrixValue
+
+  takeWhileLocalMutation: items tally: tally =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+    n
+
+  takeWhileLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+
+  dropWhileLocalMutation: items tally: tally =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+    n
+
+  dropWhileLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
+
+  partitionLocalMutation: items tally: tally =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
+    n
+
+  partitionLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
+
+  flatMapLocalMutation: items tally: tally =>
+    n := 0
+    items
+      flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
+    n
+
+  flatMapLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
+
+  sortLocalMutation: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]
+    n
+
+  sortLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]

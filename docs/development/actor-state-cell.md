@@ -896,12 +896,11 @@ carried such a write through the `State` map; there is no such map in cell mode.
 These ops answer as they do in non-actor code (owner decision, 2026-12-10):
 `takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
 answers a `Dictionary`. A block that writes only a field is a plain closure on
-the cell. A block that writes an outer local runs the stateful fold, which in a
-cell frame skips the block once `takeWhile:`/`dropWhile:` have passed their
-first false (BT-5997, `FoldOp::guard_decided`) and answers
-`beamtalk_list:partition_result/2` from `partition:`. `MutationMatrixTest` pins
-both cases. A fold outside a cell frame (a class or value-type method) is
-unchanged.
+the cell. A block that writes an outer local runs the stateful fold, which skips
+the block once `takeWhile:`/`dropWhile:` have passed their first false (BT-5997,
+`FoldOp::guard_decided`) and answers `beamtalk_list:partition_result/2` from
+`partition:`. The fold does this in every frame, so a class or value-type method
+matches (BT-6008). `MutationMatrixTest` pins both cases.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
 `[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup

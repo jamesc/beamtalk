@@ -5222,7 +5222,7 @@ fn a_write_in_an_uninlined_exception_block_is_an_escape_in_every_context() {
 
 /// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
 /// `partition:` and `sort:` are not in the producer table, and cell mode lowers
-/// them as producers at statement position only (`is_cell_list_op_statement`).
+/// them as producers at statement position only (`is_list_op_statement`).
 /// The position check must therefore keep rejecting a write of theirs in every
 /// other position, in a class, a value-type and an actor method, so no
 /// construct tuple reaches an operand.

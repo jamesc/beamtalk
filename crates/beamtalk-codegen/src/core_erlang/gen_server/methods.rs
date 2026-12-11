@@ -286,7 +286,7 @@ impl CoreErlangGenerator {
                     // producer at its site: the validator reports it and the
                     // write is dropped. (`flatMap:`, `takeWhile:`, `dropWhile:`,
                     // `partition:` and `sort:` are producers here as statements,
-                    // `is_cell_list_op_statement`, BT-5980.)
+                    // `is_list_op_statement`, BT-5980.)
                     let doc = if matches!(
                         kind,
                         super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer

@@ -137,7 +137,7 @@ const CEILINGS: &[(&str, usize)] = &[
         5,
     ),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
-    // BT-5980: `cell_list_op_statement_site` peels a method-body or block-body
+    // BT-5980: `list_op_statement_site` peels a method-body or block-body
     // statement (`(xs takeWhile: [...])` as a statement keeps its parentheses).
     ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 10),
     ("beamtalk-codegen/src/core_erlang/threaded_prelude.rs", 9),
