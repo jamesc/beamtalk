@@ -5279,6 +5279,45 @@ fn a_write_in_an_uninlined_exception_block_is_an_escape_in_every_context() {
     assert!(errors.is_empty(), "{src}: {errors:?}");
 }
 
+/// BT-6020: a list operation outside core's producer table, as a statement in
+/// a conditional arm (nested ones included), is lowered by codegen as a producer
+/// of the arm. The position check must not report it as a dropped write: its
+/// conditional is no producer by the table (the check calls
+/// `conditional_producer_writes`), but the check only reports an operand position, and
+/// an arm statement is none. Every arm kind, in a class, a value-type and an
+/// actor method.
+#[test]
+fn a_list_op_statement_in_a_conditional_arm_raises_no_position_diagnostic() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
+    ];
+    for op in ops {
+        for arm in [
+            format!("f ifTrue: [{op}]"),
+            format!("f ifFalse: [{op}]"),
+            format!("f ifTrue: [{op}] ifFalse: [{op}]"),
+            format!("f ifNil: [{op}]"),
+            format!("f ifNotNil: [:v | {op}]"),
+            format!("f ifTrue: [g ifTrue: [{op}]]"),
+        ] {
+            let body = format!("f := true\ng := true\nt := 0\n{arm}\nt");
+            for (kind, source) in [
+                ("class", in_class(&body)),
+                ("value", in_value(&body)),
+                ("actor", in_actor(&body)),
+            ] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(errors.is_empty(), "{kind}: `{arm}`: {errors:?}");
+            }
+        }
+    }
+}
+
 /// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
 /// `partition:` and `sort:` are not in the producer table, and cell mode lowers
 /// them as producers at statement position only (`is_list_op_statement`).
