@@ -305,6 +305,37 @@ Actor subclass: MutationMatrixActor
     self.log := result
     self.counter
 
+  // BT-5997: takeWhile:/dropWhile:/partition: whose block writes an OUTER LOCAL
+  // (not a field). Each answers the number of block evaluations, which is also
+  // the outer local's final value, so the test checks the short-circuit and the
+  // write together. The list op is a statement: its result is not used.
+  takeWhileLocalMutation: items =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        x < 10
+      ]
+    n
+
+  dropWhileLocalMutation: items =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        x < 10
+      ]
+    n
+
+  partitionLocalMutation: items =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        x > 0
+      ]
+    n
+
   // P3-7: groupBy: with field mutation in key block (BT-1487)
   groupByMutation: items =>
     _result := items

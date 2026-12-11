@@ -179,7 +179,7 @@ Actor subclass: ActorThreadingCorpus
             i > 1
           ]
       ]
-    n * 100 + r first size
+    n * 100 + (r at: "matching") size
 
   takeWhileNonLastReadWrite =>
     n := 0

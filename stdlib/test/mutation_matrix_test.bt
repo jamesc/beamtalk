@@ -261,6 +261,27 @@ TestCase subclass: MutationMatrixTest
     self assert: count equals: 3
     self assert: self.a getLog equals: #(30, 4)
 
+  // BT-5997: the same, where the block writes an outer local. The count of block
+  // evaluations is the local's final value: the write survives, and the fold
+  // stops at the first false (3 evaluations of #(1, 2, 30, 4), not 4).
+  testTakeWhileOuterLocalMutation =>
+    count := self.a takeWhileLocalMutation: #(1, 2, 30, 4)
+    self assert: count equals: 3
+    self assert: (self.a takeWhileLocalMutation: #(1, 2)) equals: 2
+    self assert: (self.a takeWhileLocalMutation: #(30, 1, 2)) equals: 1
+
+  testDropWhileOuterLocalMutation =>
+    count := self.a dropWhileLocalMutation: #(1, 2, 30, 4)
+    self assert: count equals: 3
+    self assert: (self.a dropWhileLocalMutation: #(1, 2)) equals: 2
+    self assert: (self.a dropWhileLocalMutation: #(30, 1, 2)) equals: 1
+
+  // partition: never stops early: every element is evaluated and counted.
+  testPartitionOuterLocalMutation =>
+    count := self.a partitionLocalMutation: #(1, -2, 3)
+    self assert: count equals: 3
+    self assert: (self.a partitionLocalMutation: #()) equals: 0
+
   // P3-7: groupBy: with field mutation in key block (BT-1487)
   testGroupByMutation =>
     count := self.a groupByMutation: #(1, -2, 3, -4)
