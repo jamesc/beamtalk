@@ -5355,6 +5355,36 @@ fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver()
     }
 }
 
+/// BT-6022: codegen's `exception_producer_locals` takes the list-op recogniser at
+/// any method-root site, but Phase 0 decides the position by core's table alone
+/// (`exception_producer_writes`). A list-op write inside an `on:do:` that is an
+/// assignment's value or a `^` value is therefore rejected here, in a class and
+/// in a value-type method, so codegen never has to lower it. Pins that the two
+/// rules cannot drift into a silent write-drop.
+#[test]
+fn a_list_op_in_an_on_do_is_rejected_as_an_assignment_value_or_return_value() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
+    ];
+    for op in ops {
+        for stmt in [
+            format!("x := [{op}] on: Error do: [:e | nil]\nt"),
+            format!("^[{op}] on: Error do: [:e | nil]"),
+        ] {
+            let body = format!("t := 0\n{stmt}");
+            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(!errors.is_empty(), "{kind}: `{stmt}` must be rejected");
+            }
+        }
+    }
+}
+
 /// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
 /// `partition:` and `sort:` are not in the producer table, and cell mode lowers
 /// them as producers at statement position only (`is_list_op_statement`).
