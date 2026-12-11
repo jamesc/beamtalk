@@ -74,8 +74,36 @@ fn dropped(module: &Module) -> Result<HashSet<Span>, String> {
             _ => None,
         })
         .chain(legacy_block_values(module))
+        .chain(actor_root_return_values(module))
         .collect();
     compiled.map(|()| spans.into_iter().filter(|s| !dead.contains(s)).collect())
+}
+
+/// The value of each root-level `^` of an actor instance method (BT-5982): an
+/// actor method lowers in cell mode (ADR 0156), whose root `^` ends the body and
+/// answers its value, so a plain local assignment there is the method's value and
+/// nothing reads that local afterwards (the statements after the `^` are dead).
+/// The class and value-type contexts still lower such a `^` as a producer, so
+/// they are not excused.
+fn actor_root_return_values(module: &Module) -> Vec<Span> {
+    module
+        .classes
+        .iter()
+        .filter(|c| c.superclass.as_ref().is_some_and(|s| s.name == "Actor"))
+        .flat_map(|c| &c.methods)
+        .flat_map(|m| &m.body)
+        .filter_map(|stmt| match &stmt.expression {
+            Expression::Return { value, .. } => match value.unwrap_parens() {
+                assignment @ Expression::Assignment { target, .. }
+                    if matches!(target.as_ref(), Expression::Identifier(_)) =>
+                {
+                    Some(assignment.span())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// The last statement of each top-level `name := [block]` of `module` (a legacy

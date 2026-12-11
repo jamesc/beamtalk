@@ -122,8 +122,12 @@ fn an_arm_local_put_its_frame_does_not_carry_is_reported_wherever_the_arm_is_low
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    // BT-5982: an actor method lowers in cell mode (ADR 0156), its arms are plain
+    // closures that write no scratch map, so only the class and value-type
+    // cases (36 of 140) lower an arm inline; the 70 actor cases take the
+    // "the fault changes nothing" branch above.
     assert!(
-        reported >= 60,
+        reported >= 36,
         "only {reported} of {} cases lower an arm inline: the corpus has thinned out",
         programs().len()
     );

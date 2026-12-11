@@ -29,17 +29,14 @@
 //!    relay, finding A) every cell that relays in a scope whose state lives
 //!    in the cell fails `RebuildsCarriedStateAtSite`, and no value-type or
 //!    class cell does.
-//! 4. With no foreign clause (`Fault::RelayForeignOnErrorPath`, every
-//!    `ensure:` before ADR 0146 R1) a cell fails
-//!    `EnsureForeignCleanupNotStored` exactly when, by the oracle
-//!    [`foreign_store_needed`], its `ensure:` sits where the actor-state cell
-//!    is live with an inlined cleanup that writes: every such foreign-throw
-//!    cell fails, so a foreign `^` there would take the error path and drop
-//!    the cleanup's writes.
+//! 4. (BT-5982) No cell stores a foreign clause: an actor method's cleanup
+//!    writes the cell in place (ADR 0156), where a foreign `^` finds it. The
+//!    fault-injection proof of the foreign clause
+//!    (`Fault::RelayForeignOnErrorPath`) went with the threaded lowering that
+//!    needed it.
 //!
 //! A fifth proof bounds code size (BT-4598): a cleanup nested `depth`
-//! `ensure:`s deep in an actor method is compiled exactly 3^depth times, the
-//! relay and the foreign clause sharing one body.
+//! `ensure:`s deep in an actor method is compiled exactly once.
 //!
 //! The REPL is a scope kind too (ADR 0146): a `^` run in place at the REPL
 //! carries the workspace bindings, which only an inlined cleanup writes. It
@@ -206,16 +203,12 @@ enum Cleanup {
 }
 
 /// An `ensure:` shape: its label, its source (`{F}` a write of the scope's
-/// field), how its cleanup runs, and whether it holds an inlined cleanup
-/// that writes the scope's state (both operands block literals, the cleanup
-/// writing directly or indirectly), the one a foreign `^` must find stored
-/// in the cell (ADR 0146 R1). A shape with two `ensure:`s is classified by
+/// field) and how its cleanup runs. A shape with two `ensure:`s is classified by
 /// the one that needs the most: a relay failure of either fails the cell.
 struct Shape {
     label: &'static str,
     ensure: &'static str,
     cleanup: Cleanup,
-    inlined_write: bool,
 }
 
 const SHAPES: &[Shape] = &[
@@ -223,55 +216,46 @@ const SHAPES: &[Shape] = &[
         label: "literal, writing",
         ensure: "[^1] ensure: [{F}]",
         cleanup: Cleanup::Inlined { writes: true },
-        inlined_write: true,
     },
     Shape {
         label: "literal, not writing",
         ensure: "[^1] ensure: [nil]",
         cleanup: Cleanup::Inlined { writes: false },
-        inlined_write: false,
     },
     Shape {
         label: "stored receiver",
         ensure: "r0 := [^1]. r0 ensure: [{F}]",
         cleanup: Cleanup::Closure,
-        inlined_write: false,
     },
     Shape {
         label: "stored cleanup",
         ensure: "c0 := [{F}]. [^1] ensure: c0",
         cleanup: Cleanup::Closure,
-        inlined_write: false,
     },
     Shape {
         label: "stored receiver and cleanup",
         ensure: "r0 := [^1]. c0 := [{F}]. r0 ensure: c0",
         cleanup: Cleanup::Closure,
-        inlined_write: false,
     },
     Shape {
         label: "stored cleanup, not writing",
         ensure: "c0 := [nil]. [^1] ensure: c0",
         cleanup: Cleanup::Closure,
-        inlined_write: false,
     },
     Shape {
         label: "literal, writing through a self-send",
         ensure: "[^1] ensure: [self bump]",
         cleanup: Cleanup::Indirect,
-        inlined_write: true,
     },
     Shape {
         label: "literal, running a stored block that writes",
         ensure: "c0 := [{F}]. [^1] ensure: [c0 value]",
         cleanup: Cleanup::Indirect,
-        inlined_write: true,
     },
     Shape {
         label: "stored cleanup inside a literal one",
         ensure: "c0 := [{F}]. [[^1] ensure: c0] ensure: [{F}]",
         cleanup: Cleanup::Closure,
-        inlined_write: true,
     },
 ];
 
@@ -322,26 +306,12 @@ fn rejected_repl_stored_receiver(cell: &Cell, why: &str) -> bool {
         && why.contains("expected a state-threading carrier, got a plain value")
 }
 
-/// ADR 0146 R1, the oracle: whether a foreign `^` crossing the cell's
-/// `ensure:` must find the cleanup's writes stored to the actor-state cell.
-/// That is where the cell is live and the cleanup is inlined and writes: an
-/// actor method's threaded body. Not an actor closure,
-/// whose state already is the cell; not a value type or class method, which
-/// have no actor state (a class method runs in its caller, ADR 0142). Who
-/// throws plays no part: an `ensure:` of an actor method's threaded body
-/// owes the clause whether or not its own scope also has a `^`, since a
-/// foreign one may cross it either way.
-fn foreign_store_needed(cell: &Cell) -> bool {
-    cell.scope == Scope::ActorMethod && cell.inlined_write
-}
-
 struct Cell {
     scope: Scope,
     thrower: Thrower,
     label: String,
     stmt: String,
     cleanup: Cleanup,
-    inlined_write: bool,
 }
 
 impl Cell {
@@ -390,7 +360,6 @@ fn cells() -> Vec<Cell> {
                         label: format!("{scope:?} x {thrower:?} x {position} x {}", shape.label),
                         stmt: template.replace("{E}", &ensure),
                         cleanup: shape.cleanup,
-                        inlined_write: shape.inlined_write,
                     });
                 }
             }
@@ -506,12 +475,17 @@ fn ensure_relay_corpus_compiles_and_relays() {
                 cell.source()
             ));
         }
-        let stores = code.contains("_EnsureForeignNlr");
-        if stores != foreign_store_needed(cell) {
+        // ADR 0156: the cell is the one home of an actor method's fields, so a
+        // cleanup's write is in the cell the moment it runs and a foreign `^`
+        // that crosses the `ensure:` finds it there: no cell stores a foreign
+        // clause (before BT-5982 every inlined cleanup that wrote in an actor
+        // method's threaded body did). The runtime answer is `ActorClosureCellTest`'s
+        // `testForeignReturnThroughAnInlinedEnsureCommitsTheCleanupsWrite` and
+        // `testForeignReturnLeavesTheCleanupsWriteInTheCell`.
+        if code.contains("_EnsureForeignNlr") {
             failures.push(format!(
-                "{}: stores a foreign `^`'s cleanup: {stores}, oracle: {}\n{}",
+                "{}: stores a foreign `^`'s cleanup\n{}",
                 cell.label,
-                foreign_store_needed(cell),
                 cell.source()
             ));
         }
@@ -663,50 +637,11 @@ fn ensure_relay_corpus_fails_when_the_relay_rebuilds_at_the_site() {
     );
 }
 
-/// Proof 4 (ADR 0146 R1): with no foreign clause (every `ensure:` before
-/// the fix), a cell fails `EnsureForeignCleanupNotStored` exactly when the
-/// oracle says a foreign `^` crossing its `ensure:` must find the cleanup's
-/// writes in the cell, and every foreign-throw cell in an actor method's
-/// threaded body whose cleanup writes is one of them.
-#[test]
-fn ensure_relay_corpus_fails_when_a_foreign_return_takes_the_error_path() {
-    let (compiled, mut failures) = compiled_cells();
-    let mut fired_foreign = 0;
-    for (cell, _) in &compiled {
-        let report = with_fault(Fault::RelayForeignOnErrorPath, || cell.compile()).err();
-        let lost = report
-            .as_deref()
-            .is_some_and(|r| r.contains("EnsureForeignCleanupNotStored") && r.contains("NoClause"));
-        let expected = foreign_store_needed(cell);
-        if cell.thrower == Thrower::OtherMethod {
-            fired_foreign += usize::from(lost);
-        }
-        if lost != expected || (!expected && report.is_some()) {
-            failures.push(format!(
-                "{}: with no foreign clause, expected EnsureForeignCleanupNotStored: {expected}, got {report:?}",
-                cell.label
-            ));
-        }
-    }
-    let foreign_writing = SHAPES.iter().filter(|shape| shape.inlined_write).count();
-    assert_eq!(
-        fired_foreign,
-        POSITIONS.len() * foreign_writing,
-        "not every foreign-throw actor-method cell whose cleanup writes fails"
-    );
-    assert!(
-        failures.is_empty(),
-        "{} cell(s) disagree:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
-}
-
 /// ADR 0146 R1 / ADR 0142: a class method that runs in its caller has no
 /// actor `State`, even in an
 /// actor class: its inlined `ensure:` emits no foreign clause and no store,
-/// whoever throws. The same `ensure:` in an instance method of the class
-/// does.
+/// whoever throws. Nor does the same `ensure:` in an instance method of the
+/// class, which writes the cell in place (ADR 0156).
 #[test]
 fn a_class_method_running_in_its_caller_stores_no_foreign_cleanup() {
     let header = "Actor subclass: Bt4534CallerClassMethod\n  state: n = 0\n\n";
@@ -722,29 +657,18 @@ fn a_class_method_running_in_its_caller_stores_no_foreign_cleanup() {
         !code.contains("_EnsureForeignNlr") && !code.contains("'beamtalk_actor_state':'store'"),
         "a class method running in its caller stores a foreign `^`'s cleanup:\n{code}"
     );
-    // The verifier owes it nothing, so the pre-fix catch is no defect there.
-    let report = with_fault(Fault::RelayForeignOnErrorPath, || {
-        compile_catching_panics(&class_only)
-    })
-    .err();
-    assert_eq!(report, None, "a class method's `ensure:` owes no store");
-    // The control: the same `ensure:` in an instance method stores, and
-    // fails without its foreign clause.
+    // The instance method of the same class stores no foreign clause either: in
+    // cell mode (ADR 0156) its cleanup writes the cell where it runs.
     let both = format!("{header}{class_methods}\n{instance_method}");
     let code = compile_catching_panics(&both).expect("compiles with the verifier on");
     assert!(
-        code.contains("_EnsureForeignNlr") && code.contains("'beamtalk_actor_state':'store'"),
-        "the instance method's `ensure:` has no foreign clause:\n{code}"
+        !code.contains("_EnsureForeignNlr"),
+        "the instance method's `ensure:` stores a foreign clause:\n{code}"
     );
-    let report = with_fault(Fault::RelayForeignOnErrorPath, || {
-        compile_catching_panics(&both)
-    })
-    .err();
     assert!(
-        report
-            .as_deref()
-            .is_some_and(|r| r.contains("EnsureForeignCleanupNotStored")),
-        "with no foreign clause, expected EnsureForeignCleanupNotStored, got {report:?}"
+        code.contains("'erlang':'put'('$bt_actor_state'")
+            || code.contains("'beamtalk_actor_state':'put'("),
+        "the instance method's cleanup writes the cell in place:\n{code}"
     );
     if erlc_available() {
         assert_compiles_through_erlc("test", &code);
@@ -873,17 +797,15 @@ fn nested_ensure_source(thrower: Thrower, depth: u32) -> String {
     )
 }
 
-/// Proof 5 (BT-4598): the size of a nested `ensure:`. Each inlined `ensure:`
-/// in an actor method's threaded body compiles its cleanup once per path that
-/// runs it: the success path, the error path, and one `$bt_nlr` clause that
-/// the scope's own throw (the relay) and a foreign one share. So a cleanup
-/// nested `depth` deep is compiled exactly 3^depth times, whoever throws.
-/// Before the relay and the foreign clause shared one body it was 4^depth
-/// (at depth 3 the method was 43 KB of Core Erlang with 64 copies of the
-/// innermost cleanup; it is 27 KB with 27); any regrowth fails here. Every depth
-/// compiles with the verifier on and, at depth 3, through `erlc`.
+/// Proof 5 (BT-4598): the size of a nested `ensure:`. In cell mode (ADR 0156) an
+/// actor method's inlined `ensure:` compiles its cleanup once, whoever throws and
+/// however deep it nests: the relay is one catch around the shared body. Before
+/// BT-5982 the threaded body compiled it once per path that runs it (success,
+/// error and one `$bt_nlr` clause), exactly 3^depth times (and 4^depth before
+/// the relay and the foreign clause shared one body); any regrowth fails here.
+/// Every depth compiles with the verifier on and, at depth 3, through `erlc`.
 #[test]
-fn ensure_relay_corpus_nested_cleanup_grows_as_three_to_the_depth() {
+fn ensure_relay_corpus_nested_cleanup_is_compiled_once_at_every_depth() {
     let mut failures = Vec::new();
     let mut erlc_rows = Vec::new();
     for &thrower in THROWERS {
@@ -897,17 +819,13 @@ fn ensure_relay_corpus_nested_cleanup_grows_as_three_to_the_depth() {
                 }
             };
             let copies = code.matches(" = 41 in ").count();
-            if copies != 3usize.pow(depth) {
+            if copies != 1 {
                 failures.push(format!(
-                    "{thrower:?}, depth {depth}: the innermost cleanup is compiled {copies} times, expected {}\n{src}",
-                    3usize.pow(depth)
+                    "{thrower:?}, depth {depth}: the innermost cleanup is compiled {copies} times, expected 1\n{src}"
                 ));
             }
-            let shared = code.contains("_EnsureNlrTok") && code.contains("_EnsureForeignNlr");
-            if thrower == Thrower::OwnScope && !shared {
-                failures.push(format!(
-                    "{thrower:?}, depth {depth}: no relay sharing a foreign clause\n{code}"
-                ));
+            if thrower == Thrower::OwnScope && !code.contains("_EnsureNlrTok") {
+                failures.push(format!("{thrower:?}, depth {depth}: no relay\n{code}"));
             }
             if depth == 3 {
                 erlc_rows.push((format!("{thrower:?}, depth {depth}"), code));

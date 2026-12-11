@@ -13,12 +13,12 @@
 //! bodies) shares, with the caller's `current_frame()`.
 //!
 //! The invariant is `VerifyError::BindFrameMismatch` (every `Bind` targets the frame that
-//! encloses it), reported by the full verifier walk and, for the `Document`-returning
-//! consumers, by `rendered_field_rebind_doc` before the rebind is flattened to text.
-//! [`hybrid_field_rebind_is_verified_in_every_loop_and_container`] proves it over loop shape
-//! x enclosing container x write shape: each program must pass the debug `ThreadedIr`
-//! verifier and compile through `erlc`, and the corpus itself must reach the hybrid rebind
-//! (checked by the `Field` parameter it renders) in every container.
+//! encloses it). [`hybrid_field_rebind_is_verified_in_every_loop_and_container`] proves it
+//! over loop shape x enclosing container x write shape: each program must pass the debug
+//! `ThreadedIr` verifier and compile through `erlc`. (BT-5982: an actor method lowers in
+//! cell mode now, so these programs no longer reach the hybrid rebind; the corpus pins that
+//! the same shapes still compile, with every case kept, and the "reaches the rebind" pin is
+//! gone with the lowering it pinned.)
 
 use super::{assert_compiles_through_erlc, codegen};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -91,14 +91,6 @@ const WRITES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `loop / container` cases that must reach the hybrid field rebind (see
-/// [`hybrid_field_rebind_is_verified_in_every_loop_and_container`]).
-const REACHES_THE_REBIND: &[&str] = &[
-    "while_true / bare",
-    "while_false / bare",
-    "while_true / block_value_body",
-];
-
 /// One family per loop of [`LOOPS`] (`per_family_tests!`, BT-3888).
 const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5];
 
@@ -106,7 +98,6 @@ const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5]
 /// container x every write: the whole proof is the per-loop tests below.
 fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &str)]) {
     let mut failures: Vec<String> = Vec::new();
-    let mut not_reached: Vec<String> = Vec::new();
     for (loop_name, lp) in loops {
         for (container_name, container) in CONTAINERS {
             let methods: Vec<(&str, String)> = WRITES
@@ -131,11 +122,7 @@ fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &
                 }))
             };
             match compiles(&src) {
-                Ok(code) => {
-                    if !code.contains("NField") {
-                        not_reached.push(format!("{loop_name} / {container_name}"));
-                    }
-                }
+                Ok(_) => {}
                 // ...and one per write only when that fails, so a failure names its case.
                 Err(_) => {
                     for (write_name, method) in &methods {
@@ -156,27 +143,6 @@ fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &
         failures.len(),
         failures.join("\n\n")
     );
-    // The corpus is only a proof if it reaches the rebind. A mutation-carrying conditional or
-    // handler forces the `StateAcc` fallback (mutually exclusive with hybrid mode), so only
-    // the hybrid loop's own body statements and plain block bodies render the `Field`
-    // parameter; pin that those do, so a change that stops reaching it fails here.
-    //
-    //
-    // A guarded operator inside a loop body forces the `StateAcc` fallback (ADR 0137,
-    // BT-4121), so the writes carrying one (`binary_operand_rhs`, `nested_rhs_then_read`)
-    // now verify through the bracket path instead of hybrid mode. The pins above stay
-    // green through the guard-free write probes, which still hybridize exactly as before.
-    for expected in REACHES_THE_REBIND {
-        let (loop_name, _) = expected.split_once(" / ").expect("`loop / container`");
-        if !loops.iter().any(|(name, _)| *name == loop_name) {
-            continue;
-        }
-        let missed = not_reached.iter().any(|name| name == expected);
-        assert!(
-            !missed,
-            "{expected} no longer reaches the hybrid field rebind (not reached: {not_reached:?})"
-        );
-    }
 }
 
 beamtalk_core::per_family_tests! {
@@ -189,17 +155,4 @@ beamtalk_core::per_family_tests! {
     hybrid_field_rebind_is_verified_in_every_to_do_container => 2,
     hybrid_field_rebind_is_verified_in_every_do_container => 3,
     hybrid_field_rebind_is_verified_in_every_inject_into_container => 4,
-}
-
-/// Every pin of [`REACHES_THE_REBIND`] names a loop of [`LOOPS`]: a pin for a
-/// loop no family holds would never be checked.
-#[test]
-fn every_reaches_the_rebind_pin_names_a_corpus_loop() {
-    for expected in REACHES_THE_REBIND {
-        let (loop_name, _) = expected.split_once(" / ").expect("`loop / container`");
-        assert!(
-            LOOPS.iter().any(|(name, _)| *name == loop_name),
-            "{expected} names no loop of LOOPS"
-        );
-    }
 }

@@ -12,12 +12,11 @@
 //! place: the consumer read the carrier tuple as the fold's value (`Tuple`
 //! where `List` was expected) and the fold's `State` was dropped with it.
 //!
-//! `VerifyError::ConstructCarrierInPlace` fails on that shape. The tests below
-//! prove it on the issue's repro (with the registration withheld,
-//! `PlainArmOpaqueProducers`), over a generated corpus of every carrier
-//! construct at every operand position of every plain-arm kind, and that the
-//! unbroken compile of the whole corpus (actor, class and value-type methods)
-//! is clean.
+//! `VerifyError::ConstructCarrierInPlace` failed on that shape. BT-5982
+//! deleted the actor-`State` lowering that built those carriers (an actor
+//! method lowers in cell mode, ADR 0156), and with it the fault-injection
+//! proofs; the tests below keep that the unbroken compile of the whole corpus
+//! (actor, class and value-type methods) is clean.
 
 use super::{codegen, verifier_report};
 use crate::core_erlang::fault::Fault;
@@ -47,46 +46,22 @@ fn clause<'a>(code: &'a str, selector: &str) -> &'a str {
     &rest[..end]
 }
 
-/// BT-5913: a carrier compiled in place at a value position is a codegen error
-/// now (`Lowered::into_value`) at the sites that read a value, and a
-/// `ConstructCarrierInPlace` verifier finding at the sites that still accept
-/// either shape; both are the fault being caught.
-fn reported_in_place(report: &str) -> bool {
-    report.contains("ConstructCarrierInPlace")
-        || report.contains(crate::core_erlang::carrier::CARRIER_IN_VALUE_POSITION)
-}
-
 #[test]
-fn the_repro_unpacks_the_fold_carrier_before_the_map_literal() {
+fn the_repro_compiles_with_no_carrier_before_the_map_literal() {
     let code = codegen(repro());
     let method = clause(&code, "inBranchMapLiteral");
-    // The fold is a producer of the arm frame: its carrier is bound, the
-    // `State` is read out of it, and the map's value is its element 1.
+    // Cell mode (ADR 0156): the fold runs against the cell and answers its
+    // value directly; there is no `{Value, State}` carrier to bind and unpack.
     assert!(
-        method.contains("let _ThreadedResult"),
-        "the fold should be lowered as a producer:\n{method}"
+        !method.contains("_ThreadedResult"),
+        "the fold should compile no carrier:\n{method}"
     );
-    assert!(
-        regex::Regex::new(r"=> call 'erlang':'element'\(1, _ThreadedResult@\d+\)")
-            .unwrap()
-            .is_match(method),
-        "the map value should be the carrier's element 1:\n{method}"
-    );
+    super::assert_compiles_through_erlc("test", &code);
 }
 
 #[test]
 fn the_unbroken_repro_passes_the_verifier() {
     assert_eq!(verifier_report(repro(), None), None);
-}
-
-#[test]
-fn withholding_the_arm_producer_sites_is_construct_carrier_in_place() {
-    let report = verifier_report(repro(), Some(Fault::PlainArmOpaqueProducers))
-        .expect("the in-place lowering is a verifier finding");
-    assert!(
-        reported_in_place(&report),
-        "expected ConstructCarrierInPlace, got: {report}"
-    );
 }
 
 /// Actor constructs that write no outer local but thread the `State` family
@@ -192,11 +167,12 @@ fn outcome(src: &str, fault: Option<Fault>) -> Outcome {
     }
 }
 
-/// Every program of the corpus compiles clean, and in an actor method every
-/// carrier construct in a plain arm is lowered as a producer (its carrier is
-/// bound and unpacked, never embedded in the operand).
+/// Every program of the corpus compiles clean. (An actor method lowers in cell
+/// mode, ADR 0156: no fold hands back a `{Value, State}` carrier there, so the
+/// former claim that every carrier construct in a plain arm is lowered as a
+/// producer has nothing left to check for the actor host.)
 #[test]
-fn every_corpus_program_compiles_clean_and_unpacks_its_carrier() {
+fn every_corpus_program_compiles_clean() {
     let mut failures = Vec::new();
     for host in [Host::Actor, Host::Class, Host::Value] {
         let mut clean = 0;
@@ -207,15 +183,6 @@ fn every_corpus_program_compiles_clean_and_unpacks_its_carrier() {
                 Outcome::Finding(report) => {
                     failures.push(format!("finding {report}\n{src}"));
                     continue;
-                }
-            }
-            if matches!(host, Host::Actor) {
-                let code = codegen(&src);
-                let go = clause(&code, "go:");
-                if !go.contains("let _ThreadedResult") {
-                    failures.push(format!(
-                        "the carrier construct should be an arm producer:\n{src}"
-                    ));
                 }
             }
         }
@@ -229,37 +196,6 @@ fn every_corpus_program_compiles_clean_and_unpacks_its_carrier() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
-    );
-}
-
-/// With the arm's producer sites withheld, every actor program reports
-/// `ConstructCarrierInPlace` and nothing else.
-#[test]
-fn the_fault_is_reported_over_the_generated_corpus() {
-    let mut reported = 0;
-    let mut missed = Vec::new();
-    for src in programs(Host::Actor) {
-        match outcome(&src, Some(Fault::PlainArmOpaqueProducers)) {
-            Outcome::Finding(report) => {
-                assert!(
-                    reported_in_place(&report),
-                    "unexpected finding {report}\n{src}"
-                );
-                reported += 1;
-            }
-            Outcome::Clean => missed.push(src),
-            Outcome::Unsupported => {}
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} programs did not report the fault:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
-    assert!(
-        reported >= 300,
-        "only {reported} programs reported the fault"
     );
 }
 
@@ -503,12 +439,10 @@ fn fold_body_method(selector: &str, outer: &str, position: &str, construct: &str
     )
 }
 
-/// One corpus cell: its `go:` method, and whether withholding the BT-4287 registration must
-/// be reported on it.
+/// One corpus cell: its `go:` method.
 struct FoldBodyCell {
     outer: usize,
     method: String,
-    must_report: bool,
 }
 
 impl FoldBodyCell {
@@ -519,27 +453,16 @@ impl FoldBodyCell {
 
 fn fold_body_cells() -> Vec<FoldBodyCell> {
     let mut out = Vec::new();
-    for (outer_index, (outer, under)) in FOLD_BODY_OUTERS.iter().enumerate() {
+    for (outer_index, (outer, _)) in FOLD_BODY_OUTERS.iter().enumerate() {
         for position in FOLD_BODY_POSITIONS {
             // A `match:` arm holds an expression, not statements or a cascade.
             if outer.contains("->") && (position.contains(". ") || position.contains(';')) {
                 continue;
             }
             for construct in FOLD_BODY_CONSTRUCTS {
-                // A cascade is not an operand site at all: its own lowering sequences its
-                // receiver (`cascade_operand_state_corpus`), so it is in the clean half only.
-                let whole_value = position.starts_with("q := {c}");
-                let cascade = position.contains(';');
-                let must_report = !cascade
-                    && match under {
-                        Under::Fold => true,
-                        Under::EnclosingFold => !whole_value,
-                        Under::NoFold | Under::Other => false,
-                    };
                 out.push(FoldBodyCell {
                     outer: outer_index,
                     method: fold_body_method("go:", outer, position, construct),
-                    must_report,
                 });
             }
         }
@@ -607,38 +530,6 @@ fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier
     super::assert_all_compile_through_erlc(&rows);
 }
 
-/// With the BT-4287 sites withheld, every cell under a fold frame reports
-/// `ConstructCarrierInPlace`, and no cell reports anything else.
-#[test]
-fn withholding_the_fold_body_family_only_sites_is_reported_over_the_corpus() {
-    let mut reported = 0;
-    let mut missed = Vec::new();
-    for cell in fold_body_cells() {
-        let src = cell.program();
-        match outcome(&src, Some(Fault::FoldOperandFamilyOnlyInPlace)) {
-            Outcome::Finding(report) => {
-                assert!(
-                    reported_in_place(&report),
-                    "unexpected finding {report}\n{src}"
-                );
-                reported += 1;
-            }
-            Outcome::Clean if cell.must_report => missed.push(src),
-            Outcome::Clean | Outcome::Unsupported => {}
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} programs did not report the fault:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
-    assert!(
-        reported >= 690,
-        "only {reported} programs reported the fault"
-    );
-}
-
 // ── Operands the sequencing rule leaves to another lowering (BT-4310) ──────────────────────
 //
 // The site walk (`operand_sites_of_statement`) stops at operands another lowering compiles
@@ -661,7 +552,6 @@ fn withholding_the_fold_body_family_only_sites_is_reported_over_the_corpus() {
 // `STATEMENT_ONLY_POSITIONS`, at the method root. A `match:` guard allows only comparisons
 // and arithmetic, so it cannot hold one at all.)
 
-use crate::core_erlang::fault::recording_producers;
 use beamtalk_core::semantic_analysis::block_facts::{
     UnsequencedOperand, operand_loop_constructs_with_holders,
 };
@@ -752,15 +642,6 @@ fn the_unsequenced_positions_cover_every_unsequenced_operand_kind() {
     assert!(missing.is_empty(), "no corpus position for {missing:?}");
 }
 
-/// The outer bodies of [`FOLD_BODY_OUTERS`] whose statement is in a real closure: a lookup
-/// handler that writes no outer local (the lookup is not inlined; `x` is the handler's own
-/// local) and a stored block.
-const CLOSURE_OUTERS: &[&str] = &[
-    "xs do: [:x | #{} at: x ifAbsent: [{s}]]",
-    "#{} at: 1 ifAbsent: [x := 1. {s}]",
-    "xs do: [:w | b := [:x | {s}]. b value: w]",
-];
-
 /// Whether the analysis rejects `src` with a local-threading error.
 fn analysis_rejects(src: &str) -> bool {
     let (module, parse_diags) = super::parse_normalised(src);
@@ -777,34 +658,12 @@ fn analysis_rejects(src: &str) -> bool {
         })
 }
 
-/// One BT-4310 cell: its program, the outer body it sits in (`None` at the method root),
-/// and the byte range of its construct in the program.
+/// One BT-4310 cell: its program and the outer body it sits in (`None` at the method root).
 struct UnsequencedCell {
     outer: Option<usize>,
     src: String,
-    construct: std::ops::Range<usize>,
     /// The index of the cell's position in [`UNSEQUENCED_POSITIONS`].
     position: usize,
-}
-
-impl UnsequencedCell {
-    /// Whether the cell's statement is in a real closure (a block that is stored, or the
-    /// handler of a lookup that is not inlined), which compiles no carrier.
-    fn in_real_closure(&self) -> bool {
-        self.outer
-            .is_some_and(|o| CLOSURE_OUTERS.contains(&FOLD_BODY_OUTERS[o].0))
-    }
-
-    /// Whether the codegen of the cell lowered its construct as a producer.
-    fn construct_is_producer(
-        &self,
-        records: &[(beamtalk_core::source_analysis::Span, Vec<String>)],
-    ) -> bool {
-        records.iter().any(|(span, _)| {
-            span.start() as usize >= self.construct.start
-                && span.end() as usize <= self.construct.end
-        })
-    }
 }
 
 fn unsequenced_cells() -> Vec<UnsequencedCell> {
@@ -827,14 +686,10 @@ fn unsequenced_cells() -> Vec<UnsequencedCell> {
                     "{FOLD_BODY_HEADER}{}",
                     fold_body_method("go:", outer, position, construct)
                 );
-                let start = src
-                    .find(construct)
-                    .expect("the construct is in the program");
                 out.push(UnsequencedCell {
                     outer: outer_index,
                     position: position_index,
                     src,
-                    construct: start..start + construct.len(),
                 });
             }
         }
@@ -859,14 +714,10 @@ fn unsequenced_cells() -> Vec<UnsequencedCell> {
                 let src = format!(
                     "{FOLD_BODY_HEADER}  go: flag =>\n    t := 0\n    xs := #(1, 2) asList\n{tail}"
                 );
-                let start = src
-                    .find(construct)
-                    .expect("the construct is in the program");
                 out.push(UnsequencedCell {
                     outer: None,
                     position: position_index,
                     src,
-                    construct: start..start + construct.len(),
                 });
             }
         }
@@ -877,14 +728,10 @@ fn unsequenced_cells() -> Vec<UnsequencedCell> {
             let src = format!(
                 "{FOLD_BODY_HEADER}  go: flag =>\n    t := 0\n    xs := #(1, 2) asList\n    {stmt}\n    #[0, t]\n"
             );
-            let start = src
-                .find(construct)
-                .expect("the construct is in the program");
             out.push(UnsequencedCell {
                 outer: None,
                 position: UNSEQUENCED_POSITIONS.len() + index,
                 src,
-                construct: start..start + construct.len(),
             });
         }
     }
@@ -904,14 +751,14 @@ impl UnsequencedCell {
     }
 }
 
-/// Every cell of part `part` is accepted, compiles clean, and lowers its construct as a
-/// producer of the frame, or (in a real closure) compiles no carrier for it; every cell of
-/// each outer body kind, as the methods of one class, compiles through `erlc`. Answers how
-/// many cells were lowered as producers.
+/// Every cell of part `part` is accepted and compiles clean, and every cell of each outer
+/// body kind, as the methods of one class, compiles through `erlc`. Answers how many cells
+/// compiled. (Before BT-5982 each cell also had to lower its construct as a producer of the
+/// frame's `{Value, State}` carrier; an actor method lowers in cell mode now, ADR 0156, and
+/// has no carrier.)
 fn check_unsequenced_partition(part: usize) -> usize {
     let mut failures = Vec::new();
     let mut lowered = 0;
-    let mut cell_frames = 0;
     let mut per_outer: std::collections::BTreeMap<Option<usize>, Vec<String>> =
         std::collections::BTreeMap::new();
     let cells: Vec<UnsequencedCell> = unsequenced_cells()
@@ -934,27 +781,10 @@ fn check_unsequenced_partition(part: usize) -> usize {
                 continue;
             }
         }
-        let (_, records) = recording_producers(|| codegen(&cell.src));
-        match (cell.construct_is_producer(&records), cell.in_real_closure()) {
-            (true, false) => lowered += 1,
-            // A real closure compiles no carrier: its fold runs against the actor-state
-            // cell (ADR 0137), so it is no producer there.
-            (false, true) => cell_frames += 1,
-            (true, true) => {
-                failures.push(format!(
-                    "a closure's construct is no producer:\n{}",
-                    cell.src
-                ));
-                continue;
-            }
-            (false, false) => {
-                failures.push(format!(
-                    "the carrier construct should be a producer:\n{}",
-                    cell.src
-                ));
-                continue;
-            }
-        }
+        // An actor method lowers in cell mode (ADR 0156): no cell compiles a
+        // carrier, in a closure or at the method root, so every accepted cell
+        // that compiles clean counts.
+        lowered += 1;
         let methods = per_outer.entry(cell.outer).or_default();
         let selector = format!("go{}:", methods.len());
         let method = cell.src[FOLD_BODY_HEADER.len()..].replacen("go:", &selector, 1);
@@ -966,10 +796,7 @@ fn check_unsequenced_partition(part: usize) -> usize {
         failures.len(),
         failures.join("\n")
     );
-    println!(
-        "{} cells: {lowered} lowered as producers, {cell_frames} compiled no carrier",
-        cells.len()
-    );
+    println!("{} cells compiled clean", cells.len());
     let rows: Vec<(String, String)> = per_outer
         .into_values()
         .enumerate()
@@ -983,131 +810,31 @@ fn check_unsequenced_partition(part: usize) -> usize {
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_0() {
+fn every_unsequenced_operand_cell_compiles_clean_part_0() {
     assert!(check_unsequenced_partition(0) >= 400);
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_1() {
+fn every_unsequenced_operand_cell_compiles_clean_part_1() {
     assert!(check_unsequenced_partition(1) >= 400);
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_2() {
+fn every_unsequenced_operand_cell_compiles_clean_part_2() {
     assert!(check_unsequenced_partition(2) >= 400);
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_3() {
+fn every_unsequenced_operand_cell_compiles_clean_part_3() {
     assert!(check_unsequenced_partition(3) >= 400);
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_4() {
+fn every_unsequenced_operand_cell_compiles_clean_part_4() {
     assert!(check_unsequenced_partition(4) >= 400);
 }
 
 #[test]
-fn every_unsequenced_operand_cell_is_lowered_as_a_producer_part_5() {
+fn every_unsequenced_operand_cell_compiles_clean_part_5() {
     assert!(check_unsequenced_partition(5) >= 400);
-}
-
-/// With the BT-4310 sites withheld, every cell of the parts `parts` whose construct the
-/// unbroken compile lowers as a producer reports `ConstructCarrierInPlace`, and no cell
-/// reports anything else. Answers how many reported.
-fn check_withholding_unsequenced_sites(parts: &[usize]) -> usize {
-    let mut reported = 0;
-    let mut missed = Vec::new();
-    for cell in unsequenced_cells()
-        .into_iter()
-        .filter(|c| parts.contains(&c.partition()))
-    {
-        let (_, records) = recording_producers(|| codegen(&cell.src));
-        let must_report = cell.construct_is_producer(&records);
-        match outcome(&cell.src, Some(Fault::UnsequencedOperandInPlace)) {
-            Outcome::Finding(report) => {
-                assert!(
-                    reported_in_place(&report),
-                    "unexpected finding {report}\n{}",
-                    cell.src
-                );
-                reported += 1;
-            }
-            Outcome::Clean if must_report => missed.push(cell.src),
-            Outcome::Clean | Outcome::Unsupported => {}
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} programs did not report the fault:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
-    reported
-}
-
-#[test]
-fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_a() {
-    let reported = check_withholding_unsequenced_sites(&[0, 1, 2]);
-    assert!(
-        reported >= 1500,
-        "only {reported} programs reported the fault"
-    );
-}
-
-#[test]
-fn withholding_the_unsequenced_operand_sites_is_reported_over_the_corpus_part_b() {
-    let reported = check_withholding_unsequenced_sites(&[3, 4, 5]);
-    assert!(
-        reported >= 1500,
-        "only {reported} programs reported the fault"
-    );
-}
-
-/// The issue's repros (measured on a BEAM before BT-4310: a crash, a wrong value, the raw
-/// carrier or dropped writes), at the method root and in a `collect:` body: lowered as a
-/// producer now, and `ConstructCarrierInPlace` with the BT-4310 sites withheld.
-#[test]
-fn the_bt4310_repros_are_producers_and_withholding_their_sites_is_reported() {
-    let fold = "(self.items inject: 0 into: [:b :y | b + self bump])";
-    let header = "Actor subclass: P\n  state: n = 0\n  state: items = #(1, 2)\n  \
-                  bump =>\n    self.n := self.n + 1\n    self.n\n  \
-                  apply: v with: blk => blk value: v\n";
-    let positions = [
-        "({f} > 3) ifTrue: [1] ifFalse: [0]",
-        "(0 < {f}) ifTrue: [1] ifFalse: [0]",
-        "({f} > 3) and: [true]",
-        "({f} > 3) or: [false]",
-        "{f} ifNil: [0] ifNotNil: [:v | v + 1]",
-        "#{3 => 30} at: {f} ifAbsent: [0]",
-        "super printString: {f}",
-        "self error: {f} printString",
-        "[:z | z + 1] value: {f}",
-        "self apply: {f} with: [:z | z]",
-        "0 max: 1; max: {f}",
-    ];
-    for position in positions {
-        let value = position.replace("{f}", fold);
-        for body in [
-            format!("    r := {value}\n    r\n"),
-            format!("    r := #(1, 2) collect: [:x | {value}]\n    r\n"),
-        ] {
-            let src = format!("{header}  go =>\n{body}");
-            let (_, records) = recording_producers(|| codegen(&src));
-            let start = src.find(fold).expect("the fold");
-            assert!(
-                records
-                    .iter()
-                    .any(|(span, _)| span.start() as usize >= start
-                        && span.end() as usize <= start + fold.len()),
-                "the fold should be a producer:\n{src}"
-            );
-            let report = verifier_report(&src, Some(Fault::UnsequencedOperandInPlace))
-                .unwrap_or_else(|| panic!("the in-place lowering should be reported:\n{src}"));
-            assert!(
-                reported_in_place(&report),
-                "expected ConstructCarrierInPlace, got {report}\n{src}"
-            );
-        }
-    }
 }

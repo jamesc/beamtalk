@@ -649,7 +649,7 @@ const STUBS: [(&str, &str); 3] = [
         "beamtalk_message_dispatch",
         "-module(beamtalk_message_dispatch).\n\
          -export([send_number_comparison/4, send/3]).\n\
-         cell() -> case get(bt_cell) of #{n := N} -> N; _ -> none end.\n\
+         cell() -> case get('$bt_actor_state') of {_, #{n := N}} -> N; _ -> none end.\n\
          note(E) -> put(bt_trace, [E | case get(bt_trace) of undefined -> []; T -> T end]).\n\
          send_number_comparison(_R, Sel, [L], _Op) -> note({hook, Sel, L, cell()}), true.\n\
          send(_L, Op, [_R]) -> note({send, Op, cell()}), false.\n",
@@ -657,9 +657,12 @@ const STUBS: [(&str, &str); 3] = [
     (
         "beamtalk_actor_state",
         "-module(beamtalk_actor_state).\n\
-         -export([store/1, take/0]).\n\
-         store(S) -> put(bt_cell, S), ok.\n\
-         take() -> get(bt_cell).\n",
+         -export([store/1, take/0, get/3, put/3]).\n\
+         store(S) -> Owner = case erlang:get('$bt_actor_state') of {O, M} when is_map(M) -> O; _ -> self() end,\n\
+             erlang:put('$bt_actor_state', {Owner, S}), ok.\n\
+         take() -> {_, S} = erlang:get('$bt_actor_state'), S.\n\
+         get(_Self, Name, _Capture) -> maps:get(Name, take()).\n\
+         put(_Self, Name, V) -> store((take())#{Name => V}).\n",
     ),
     (
         "bt_probe",
@@ -785,29 +788,5 @@ fn generated_comparisons_agree_with_the_reference_when_run() {
             .cloned()
             .collect::<Vec<_>>()
             .join("\n")
-    );
-}
-
-#[test]
-fn a_bracket_classification_that_ignores_the_right_operand_disagrees_when_run() {
-    // `5 < b` in an actor sends `b` its hook, user code that may reach the
-    // actor's cell. Classified by its receiver alone (as before the addendum),
-    // the hook runs unbracketed and sees no stored state: the actor rows with
-    // a literal receiver and an unproven right operand disagree.
-    let methods = methods();
-    let cores = crate::core_erlang::fault::with(
-        crate::core_erlang::fault::Fault::ComparisonBracketIgnoresRightOperand,
-        || compile_hosts(&methods),
-    );
-    let Some(mismatches) = disagreements(&methods, &cores) else {
-        return;
-    };
-    assert!(!mismatches.is_empty(), "the fault went unnoticed");
-    assert!(
-        mismatches
-            .iter()
-            .all(|m| m.starts_with("int-literal|") && m.contains("|Actor")),
-        "only the literal-receiver actor rows should disagree:\n{}",
-        mismatches.join("\n")
     );
 }
