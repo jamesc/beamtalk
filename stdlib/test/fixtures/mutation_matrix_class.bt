@@ -1160,3 +1160,334 @@ Object subclass: MutationMatrixClass
             x > 0
           ]
       ]
+
+  // BT-6022: the construct inside a loop or fold body.
+  class takeWhileOnDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class takeWhileOnDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+        acc + i
+      ]
+    n
+
+  class takeWhileTryDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+        acc + i
+      ]
+    n
+
+  class takeWhileOnDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        [
+          items
+            takeWhile: [:x |
+              n := n + 1
+              tally bump
+              x < 10
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class takeWhileTryDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        Result
+          tryDo: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+        acc + i
+      ]
+    n
+
+  class sortTryDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+        acc + i
+      ]
+    n
+
+  class sortOnDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n

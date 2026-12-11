@@ -982,7 +982,7 @@ pub fn exception_arms_lower_as_producer(
 /// Phase 0 position check calls [`exception_producer_writes`] (nothing is a
 /// producer beyond the table), so its decisions and diagnostics are unchanged.
 #[must_use]
-pub fn exception_arms_lower_as_producer_with(
+fn exception_arms_lower_as_producer_with(
     arms: &[&Block],
     kind: RootMethodKind,
     bound_outside: &dyn Fn(&str) -> bool,
