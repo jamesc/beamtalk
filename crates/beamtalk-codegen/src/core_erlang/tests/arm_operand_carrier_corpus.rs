@@ -179,10 +179,9 @@ fn every_corpus_program_compiles_clean() {
         for src in programs(host) {
             match outcome(&src, None) {
                 Outcome::Clean => clean += 1,
-                Outcome::Unsupported => continue,
+                Outcome::Unsupported => {}
                 Outcome::Finding(report) => {
                     failures.push(format!("finding {report}\n{src}"));
-                    continue;
                 }
             }
         }

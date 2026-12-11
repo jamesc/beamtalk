@@ -59,12 +59,10 @@ fn every_row_lowers_in_cell_mode_verifies_and_compiles_through_erlc() {
             "[{label}] module is not cell-mode shaped:\n{code}"
         );
         // (`StateAcc` stays: a loop that threads locals names its accumulator so.)
-        for gone in ["_Synced"] {
-            assert!(
-                !code.contains(gone),
-                "[{label}] cell mode must not emit the threaded lowering's `{gone}`:\n{code}"
-            );
-        }
+        assert!(
+            !code.contains("_Synced"),
+            "[{label}] cell mode must not emit the threaded lowering's `_Synced`:\n{code}"
+        );
         if writes_a_field(src) {
             assert!(
                 code.contains("call 'erlang':'put'('$bt_actor_state'")
