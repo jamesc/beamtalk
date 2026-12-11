@@ -495,7 +495,7 @@ instead.
 | `ensure_nlr_relay.rs` | 1 | 22 | `rebuild_relay_at_site_fault` |
 | `erlang_types.rs` | 10 | 38 | `new`, `name`, `from_selector`, `fmt`, `from_beamtalk_ident`, `fresh`, `fmt`, `raw`, `as_atom`, `fmt` |
 | `error.rs` | 2 | 13 | `fmt`, `span` |
-| `expr_shape.rs` | 1 | 74 | `selector_dispatches_via_self` |
+| `expr_shape.rs` | 1 | 74 | `selector_dispatches_via_self` (line 489, the free fn) |
 | `expressions.rs` | 1 | 11 | `class_side_field_write_error` |
 | `fault.rs` | 7 | 47 | `bit`, `is_active`, `set`, `with`, `drop`, `record_producer`, `recording_producers` |
 | `gen_server/dispatch.rs` | 2 | 96 | `generate_legacy_method_clause`, `build_dispatch_clause` |
@@ -533,7 +533,7 @@ instead.
 | `control_flow/list_ops/fold_driver.rs` | 1 | 3 | `from` |
 | `control_flow/local_assign.rs` | 1 | 14 | `lower_destructure_bind_from_var` |
 | `dispatch_codegen/self_dispatch.rs` | 9 | 448 | `generate_self_dispatch_error_clause`, `generate_self_dispatch`, `self_dispatch_result_value`, `generate_self_dispatch_parts`, `generate_discarding_self_dispatch`, `generate_self_dispatch_call_doc_for`, `generate_sealed_self_dispatch`, `generate_direct_sealed_call`, `safe_dispatch_call_doc` |
-| `expr_shape.rs` | 1 | 3 | `selector_dispatches_via_self` |
+| `expr_shape.rs` | 1 | 3 | `selector_dispatches_via_self` (line 746; the wrapper method that delegates to the free fn) |
 | `expressions.rs` | 1 | 8 | `generate_late_field_read` |
 | `gen_server/methods.rs` | 14 | 706 | `thread_send_arguments`, `lower_cf_field_assignment_binds`, `lower_reply_early_return`, `lower_reply_field_assignment_control_flow`, `lower_reply_self_field_at_put_control_flow`, `lower_reply_destructure_assignment_control_flow`, `lower_reply_local_assign_tier2`, `lower_reply_local_assign_self_send`, `lower_reply_super_send`, `lower_reply_error_send`, `lower_reply_tier2_value_call`, `destructure_reply_doc`, `threaded_value_reply_doc`, `emit_tuple_unpack_reply` |
 | `nlr.rs` | 1 | 24 | `nlr_throw_stmt` |
