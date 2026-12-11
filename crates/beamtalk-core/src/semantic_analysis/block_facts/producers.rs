@@ -1054,8 +1054,7 @@ fn arm_statement_lowers(
             && (operand_producer_writes(e, arm_bound).is_some()
                 || conditional_producer_writes_with(e, arm_bound, kind, statement_producer)
                     .is_some()
-                || exception_producer_writes_with(e, arm_bound, kind, statement_producer)
-                    .is_some()
+                || exception_producer_writes_with(e, arm_bound, kind, statement_producer).is_some()
                 || match_producer_writes(e, arm_bound, kind).is_some())
         {
             producers.push(e.span());
