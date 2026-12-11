@@ -802,7 +802,8 @@ impl CoreErlangGenerator {
     /// fold body (`is_loop_body_producer_site`).
     pub(super) fn conditional_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         use beamtalk_core::semantic_analysis::block_facts::{
-            conditional_arm_blocks, conditional_arms_lower_as_producer_with, literal_block_value_arm,
+            conditional_arm_blocks, conditional_arms_lower_as_producer_with,
+            literal_block_value_arm,
         };
         if self.is_repl_mode() {
             // The REPL threads its bindings map: a conditional (or an
