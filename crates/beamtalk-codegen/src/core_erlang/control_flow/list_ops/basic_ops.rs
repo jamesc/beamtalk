@@ -51,7 +51,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
     ) -> Result<ThreadedCarrier> {
-        let sequenced = self.sequence_fold_receiver(receiver)?;
+        let sequenced = self.sequence_threading_operand(receiver)?;
         let (prelude, value) = SequencedReceiver::split(sequenced);
         let carrier = self.generate_list_do_over(receiver, value, body)?;
         Ok(match prelude {

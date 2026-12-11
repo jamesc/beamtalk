@@ -1,0 +1,31 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5996 (BT-5972 follow-up): a state-threading construct as the receiver of
+// a fold, in a nested frame (a loop body, a conditional arm) or as an
+// assigned dictionary fold, is read as a value in a class method, a
+// value-type method and an actor method. The receivers of a dictionary fold
+// or counted loop that thread are rejected by the BT-3913 check instead
+// (`a_threading_receiver_of_a_dictionary_fold_or_counted_loop_is_rejected`).
+// (An actor method rejects the nested dictionary and counted-loop receivers,
+// BT-3913; its pin is the validator test.) The fixtures are fixtures/bt5996fold_receivers_{class,value,actor}.bt.
+
+TestCase subclass: Bt5996FoldReceiversTest
+
+  testNestedInToDo =>
+    self assert: #[Bt5996FoldReceiversClass nestedInToDo, (Bt5996FoldReceiversValue new) nestedInToDo, (Bt5996FoldReceiversActor spawn) nestedInToDo] equals: #[#[3, 2], #[3, 2], #[3, 2]]
+
+  testNestedInArm =>
+    self assert: #[Bt5996FoldReceiversClass nestedInArm: true, (Bt5996FoldReceiversValue new) nestedInArm: true, (Bt5996FoldReceiversActor spawn) nestedInArm: true] equals: #[#[4, 3], #[4, 3], #[4, 3]]
+
+  testNestedInArmNotTaken =>
+    self assert: #[Bt5996FoldReceiversClass nestedInArm: false, (Bt5996FoldReceiversValue new) nestedInArm: false, (Bt5996FoldReceiversActor spawn) nestedInArm: false] equals: #[#[0, 0], #[0, 0], #[0, 0]]
+
+  testDictInject =>
+    self assert: #[Bt5996FoldReceiversClass dictInject, (Bt5996FoldReceiversValue new) dictInject, (Bt5996FoldReceiversActor spawn) dictInject] equals: #[#[3, 2, 2], #[3, 2, 2], #[3, 2, 2]]
+
+  testNestedDictInDo =>
+    self assert: #[Bt5996FoldReceiversClass nestedDictInDo, (Bt5996FoldReceiversValue new) nestedDictInDo] equals: #[#[3, 2], #[3, 2]]
+
+  testNestedTimesRepeatInDo =>
+    self assert: #[Bt5996FoldReceiversClass nestedTimesRepeatInDo, (Bt5996FoldReceiversValue new) nestedTimesRepeatInDo] equals: #[#[6, 4], #[6, 4]]

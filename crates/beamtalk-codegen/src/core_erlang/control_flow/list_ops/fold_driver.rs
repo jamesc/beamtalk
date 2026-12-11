@@ -32,8 +32,9 @@ use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
 
-/// A fold receiver sequenced as a producer: its prelude (spliced ahead of the
-/// fold) and the value the fold reads (BT-5972).
+/// A fold receiver, counted-loop bound or dictionary-fold receiver sequenced
+/// as a producer: its prelude (spliced ahead of the loop) and the value the
+/// loop reads (BT-5972, BT-5996).
 pub(in crate::core_erlang::control_flow) struct SequencedReceiver {
     prelude: Document<'static>,
     value: Document<'static>,
@@ -47,6 +48,32 @@ impl SequencedReceiver {
             Some(Self { prelude, value }) => (Some(prelude), Some(value)),
             None => (None, None),
         }
+    }
+}
+
+/// The operands of a loop or fold lowered in evaluation order (BT-5996): each
+/// either sequenced as a producer (its prelude spliced ahead of the loop) or
+/// lowered as the plain expression the loop embeds in its own preamble.
+///
+/// A plain operand lowered before a sequenced one still evaluates first, so
+/// [`Self::finish`] binds it ahead of that later prelude. With no sequenced
+/// operand nothing is bound or minted and the loop's output is unchanged.
+#[derive(Default)]
+pub(in crate::core_erlang::control_flow) struct LoopOperands {
+    prelude: Vec<Document<'static>>,
+    values: Vec<Document<'static>>,
+    /// Slots of plain operands not yet bound ahead of a sequenced prelude.
+    plain: Vec<usize>,
+}
+
+impl LoopOperands {
+    /// The preludes (in evaluation order, `None` when no operand was
+    /// sequenced) and the operand values, by slot.
+    pub(in crate::core_erlang::control_flow) fn finish(
+        self,
+    ) -> (Option<Document<'static>>, Vec<Document<'static>>) {
+        let prelude = (!self.prelude.is_empty()).then_some(Document::Vec(self.prelude));
+        (prelude, self.values)
     }
 }
 
@@ -567,13 +594,20 @@ impl CoreErlangGenerator {
         Ok((plan, discard))
     }
 
-    /// BT-5972: a fold receiver that is a state-threading construct (a REPL
+    /// BT-5972: a loop operand that is a state-threading construct (a REPL
     /// `collect:` that writes a binding) answers a `{Value, State}` carrier,
-    /// not a list. Sequence it ahead of the fold as a producer prelude plus
-    /// value, so the fold reads the construct's value and starts from the
-    /// state it threads. `None` for every other receiver, which the fold
+    /// not a list. Sequence it ahead of the loop as a producer prelude plus
+    /// value, so the loop reads the construct's value and starts from the
+    /// state it threads. `None` for every other operand, which the loop
     /// lowers itself ([`Self::fold_receiver_value`]).
-    pub(in crate::core_erlang::control_flow) fn sequence_fold_receiver(
+    ///
+    /// BT-5996: the operand is a fold receiver, a dictionary-fold receiver or
+    /// a counted loop's receiver, limit or step
+    /// ([`LoopOperands`]). Only the REPL root frame is sequenced here: another
+    /// frame's prelude is spliced into that frame's own statement list, so a
+    /// carrier there stays the internal error [`Self::fold_receiver_value`]
+    /// raises.
+    pub(in crate::core_erlang::control_flow) fn sequence_threading_operand(
         &mut self,
         receiver: &Expression,
     ) -> Result<Option<SequencedReceiver>> {
@@ -588,7 +622,37 @@ impl CoreErlangGenerator {
         Ok(Some(SequencedReceiver { prelude, value }))
     }
 
-    /// The receiver's list value: the one [`Self::sequence_fold_receiver`]
+    /// Lowers one operand of a loop into `operands`, in evaluation order, and
+    /// answers its slot: sequenced as a producer when it is a state-threading
+    /// construct ([`Self::sequence_threading_operand`]), else the plain
+    /// expression. A plain operand lowered earlier is bound ahead of a later
+    /// sequenced prelude so it still evaluates first.
+    pub(in crate::core_erlang::control_flow) fn lower_loop_operand(
+        &mut self,
+        operands: &mut LoopOperands,
+        operand: &Expression,
+    ) -> Result<usize> {
+        let slot = operands.values.len();
+        if let Some(SequencedReceiver { prelude, value }) =
+            self.sequence_threading_operand(operand)?
+        {
+            for earlier in std::mem::take(&mut operands.plain) {
+                let var = self.fresh_temp_var("temp");
+                let code = std::mem::replace(&mut operands.values[earlier], leaf::var(var.clone()));
+                operands
+                    .prelude
+                    .push(docvec!["let ", leaf::var(var), " = ", code, " in "]);
+            }
+            operands.prelude.push(prelude);
+            operands.values.push(value);
+        } else {
+            operands.values.push(self.expression_doc(operand)?);
+            operands.plain.push(slot);
+        }
+        Ok(slot)
+    }
+
+    /// The receiver's list value: the one [`Self::sequence_threading_operand`]
     /// already lowered, or `receiver` lowered as a value (a construct that
     /// answered a carrier here is an internal error, never a tuple spliced
     /// where the list is expected).
@@ -707,7 +771,7 @@ impl CoreErlangGenerator {
         body: &Block,
         op: FoldOp<'_>,
     ) -> Result<ThreadedCarrier> {
-        let sequenced = self.sequence_fold_receiver(receiver)?;
+        let sequenced = self.sequence_threading_operand(receiver)?;
         let (prelude, value) = SequencedReceiver::split(sequenced);
         let carrier = self.generate_fold_over(receiver, value, body, op)?;
         Ok(match prelude {
@@ -1029,10 +1093,13 @@ impl CoreErlangGenerator {
         body: &Block,
         source: DoSource<'_>,
     ) -> Result<ThreadedCarrier> {
+        let mut operands = LoopOperands::default();
+        let sequenced = self.lower_loop_operand(&mut operands, receiver)?;
+        let (operand_prelude, mut values) = operands.finish();
+        let recv_code = std::mem::replace(&mut values[sequenced], Document::Nil);
         let (plan, discard) = self.begin_fold_plan(body, ListOpKind::Do, None, false, true)?;
 
         let dict_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
         let iter_var = self.fresh_temp_var("temp");
         let lambda_var = self.fresh_temp_var("temp");
         let (iter_doc, lambda_param, key_val) = match source {
@@ -1135,6 +1202,7 @@ impl CoreErlangGenerator {
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),
                 tail,
             ]);
+            docs.splice(0..0, operand_prelude);
             return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
@@ -1163,6 +1231,7 @@ impl CoreErlangGenerator {
             leaf::var(fold_result),
             "}",
         ]);
+        docs.splice(0..0, operand_prelude);
         Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 

@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5996 (BT-5972 follow-up): a state-threading construct as the receiver of
+// a fold, nested in a loop body or a conditional arm, or as the receiver of a
+// dictionary `inject:into:`, is read as a value. The columns are
+// bt5996fold_receivers_{class,value,actor}.bt; the expected answers are in
+// stdlib/test/bt5996fold_receivers_test.bt.
+
+Value subclass: Bt5996FoldReceiversValue
+
+  nestedInToDo =>
+    t := 0
+    u := 0
+    1 to: 2 do: [:i | (#(1) collect: [:y | u := u + y]) inject: 0 into: [:a :x | t := t + x. a + x]]
+    #[t, u]
+
+  nestedInArm: c =>
+    t := 0
+    u := 0
+    c ifTrue: [(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]]
+    #[t, u]
+
+  dictInject =>
+    t := 0
+    u := 0
+    r := (#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) inject: 0 into: [:a :v | t := t + 1. a + v]
+    #[r, t, u]
+
+  nestedDictInDo =>
+    t := 0
+    u := 0
+    #(1, 2) do: [:i | (#(1) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: i]) keysAndValuesDo: [:k :v | t := t + v]]
+    #[t, u]
+
+  nestedTimesRepeatInDo =>
+    t := 0
+    u := 0
+    #(1, 2) do: [:i | (#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) timesRepeat: [t := t + 1]]
+    #[t, u]
