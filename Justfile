@@ -1927,7 +1927,7 @@ test-perf-smoke: build-stdlib
     echo "🧪 Perf-script smoke (tiny iteration counts)..."
     cp -R "$root/runtime/perf/self_send_bench" "$tmp/bench"
     (cd "$tmp/bench" && "$root/target/debug/beamtalk" build >/dev/null)
-    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin"
+    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin -pa $root/runtime/apps/beamtalk_stdlib/ebin"
     TMPDIR="$tmp" escript "$root/runtime/perf/bench_adr0137_gates.escript" "$tmp/bench" 3 200 >/dev/null
     escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
     escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
