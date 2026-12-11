@@ -196,9 +196,13 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-core/src/semantic_analysis/validators/unguarded_late_read_validators.rs",
         1,
     ),
+    // BT-6020: `arm_statement_lowers` peels a conditional arm's statement
+    // (`f ifTrue: [(xs takeWhile: [...])]` keeps its parentheses) before it asks
+    // the caller whether it lowers that statement as a producer, as codegen's
+    // `list_op_statement_site` peels the same statement.
     (
         "beamtalk-core/src/semantic_analysis/block_facts/producers.rs",
-        13,
+        14,
     ),
     (
         "beamtalk-core/src/semantic_analysis/block_facts/sequencing.rs",

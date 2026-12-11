@@ -802,7 +802,8 @@ impl CoreErlangGenerator {
     /// fold body (`is_loop_body_producer_site`).
     pub(super) fn conditional_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         use beamtalk_core::semantic_analysis::block_facts::{
-            conditional_arm_blocks, conditional_arms_lower_as_producer, literal_block_value_arm,
+            conditional_arm_blocks, conditional_arms_lower_as_producer_with,
+            literal_block_value_arm,
         };
         if self.is_repl_mode() {
             // The REPL threads its bindings map: a conditional (or an
@@ -826,9 +827,16 @@ impl CoreErlangGenerator {
             return Some(Self::write_names(writes));
         }
         let arms = conditional_arm_blocks(expr)?;
-        if !conditional_arms_lower_as_producer(&arms, kind, &|name| {
-            self.binds_threadable_local(name)
-        }) {
+        // BT-6020: an arm statement that is a list-op statement
+        // ([`Self::is_list_op_statement`]) is a producer of the arm's frame
+        // ([`Self::list_op_statement_site`]), though core's table lists none
+        // of those ops, so the shared rule must not reject the arm for it.
+        if !conditional_arms_lower_as_producer_with(
+            &arms,
+            kind,
+            &|name| self.binds_threadable_local(name),
+            &|stmt| self.is_list_op_statement(stmt),
+        ) {
             return None;
         }
         // BT-3841: an evaluated literal block (`[...] value`, and since
