@@ -261,7 +261,7 @@ impl CoreErlangGenerator {
                 // assignment would compile to its value only (a dropped write,
                 // `UnthreadedLocalAssignment`). So it lowers as a statement of
                 // its own and the reply reads the local back.
-                let assigned_local = match value.unwrap_parens() {
+                let assigned_local = match value.as_ref() {
                     Expression::Assignment { target, .. } => match target.as_ref() {
                         Expression::Identifier(_) => Some(target.as_ref()),
                         _ => None,
@@ -269,10 +269,12 @@ impl CoreErlangGenerator {
                     _ => None,
                 };
                 if let Some(local) = assigned_local {
-                    body.push(value.unwrap_parens());
+                    // A non-last statement, so the body loop peels it as it does
+                    // every statement before the last.
+                    body.push(value.as_ref());
                     body.push(local);
                 } else {
-                    body.push(value);
+                    body.push(value.as_ref());
                 }
             }
         }
