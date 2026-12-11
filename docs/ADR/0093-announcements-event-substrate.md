@@ -800,12 +800,18 @@ time in mailbox order.
   subscription has its own process. A handler that raises is caught and logged
   (`announcement_handler_crashed`), and the next event still runs.
 - **Lifetime.** The process ends on `unsubscribe`, on subscriber death (the `DOWN`
-  prune), after the single event of a `doOnce` subscription, and on announcer
-  shutdown (`terminate/2`, or the bus `DOWN` it monitors if the bus is killed).
-  It is not linked to the bus, so a handler cannot take the bus down; the bus
-  monitors it and starts a replacement if it dies abnormally while the
-  subscription is live. After a bus restart, delivery processes are re-created
-  for the surviving rows.
+  prune), after the single event of a `doOnce` subscription, and on orderly
+  announcer shutdown (`terminate/2`). It is not linked to the bus, so a handler
+  cannot take the bus down; the bus monitors it and starts a replacement if it
+  dies abnormally while the subscription is live.
+- **A bus crash loses nothing.** Delivery processes outlive a crashed bus (the
+  delivery table survives through the heir like the others), so announcements made
+  while the bus is down, events already queued, and the one event of a `doOnce`
+  row consumed in that window are all still delivered, in order. The restarted bus
+  *adopts* the live processes (monitors them, keeps their queues) and starts a new
+  one only for a row whose process is gone. A process whose bus died and which is
+  not adopted within `announcement_orphan_grace_ms` (default 30 s) exits, so a bus
+  that never returns leaks nothing.
 - **After unsubscribe.** The handler in flight finishes (a handler may unsubscribe
   its own subscription); events queued behind it are dropped. This narrows the
   "at-most-one in-flight delivery after `unsubscribe:`" consequence for runnable
@@ -819,11 +825,15 @@ time in mailbox order.
   announcement. A bounded policy can be added later behind this one mailbox.
 - **Not changed.** `announceAndWait:` still runs each handler in its own transient
   process and gathers acks, and is not ordered against the async queue. Inert
-  handlers are unchanged. The handler now runs in the delivery process (group
-  leader and process dictionary are the bus's, not the announcing process's).
+  handlers are unchanged. The handler now runs in the delivery process, not in a fresh process: its
+  group leader is the bus's, and between events the process drops stray messages
+  and erases its process dictionary, so one event's handler leaves nothing behind
+  for the next (a handler that traps exits or changes the group leader would carry
+  that over).
 - **Degraded path.** A runnable row that has no delivery process (inserted without
   going through `subscribe/5`) is run by a one-off process, as before, so its event
-  is not lost but is unordered.
+  is not lost but is unordered. A row removed by a concurrent `unsubscribe` is not
+  run by this path.
 
 ## References
 - Related issues: BT-2396 (this ADR), BT-2193 (package — to be re-scoped),

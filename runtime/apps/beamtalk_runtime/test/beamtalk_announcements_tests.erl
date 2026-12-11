@@ -2228,8 +2228,11 @@ no_delivery_after_bus_stop() ->
             stop_idle(Sub)
     end.
 
-%% A bus that is killed (no `terminate/2`) leaves its delivery processes to notice
-%% the bus `DOWN`; a restarted bus starts fresh ones for the surviving rows.
+%% A bus crash must not lose announcements: delivery processes outlive it, events
+%% announced while the bus is down (the tables survive through the heir) still run,
+%% in order, and so does the single event of a `doOnce` row consumed in the gap. The
+%% restarted bus adopts the same processes. Runs the system namespace through
+%% `system_announce_running/2`, which (unlike `announceOn/2`) does not start a bus.
 bus_crash_restart_test_() ->
     case whereis(beamtalk_runtime_sup) of
         Sup when is_pid(Sup) ->
@@ -2243,32 +2246,137 @@ bus_crash_restart_test_() ->
                         {ok, _} = beamtalk_announcements:start_link(),
                         clear_all_subscriptions(),
                         Collector = self(),
-                        Announcer = bt6007_announcer(),
                         Sub = spawn_idle(),
-                        SubRef = bt6007_subscribe(
-                            Announcer, 'RestartEvent', Sub, fun(#{n := N}) ->
-                                Collector ! {saw, N}
-                            end
+                        {ok, SubRef} = beamtalk_announcements:subscribe(
+                            'RestartEvent',
+                            Sub,
+                            fun(#{n := N}) -> Collector ! {saw, N} end,
+                            false
+                        ),
+                        {ok, OnceRef} = beamtalk_announcements:subscribe(
+                            'RestartOnceEvent',
+                            Sub,
+                            fun(#{n := N}) -> Collector ! {once_saw, N} end,
+                            true
                         ),
                         OldPid = beamtalk_announcements:delivery_pid(SubRef),
+                        OldOncePid = beamtalk_announcements:delivery_pid(OnceRef),
                         Bus = whereis(beamtalk_announcements),
                         unlink(Bus),
                         BusMon = erlang:monitor(process, Bus),
                         exit(Bus, kill),
                         ?awaitMessage({'DOWN', BusMon, process, Bus, _}, 2000),
-                        %% The old delivery process notices the bus is gone.
-                        ok = beamtalk_test_wait:dead(OldPid),
-                        {ok, _} = beamtalk_announcements:start_link(),
-                        NewPid = beamtalk_announcements:delivery_pid(SubRef),
-                        ?assert(is_pid(NewPid)),
-                        ?assertNotEqual(OldPid, NewPid),
-                        nil = beamtalk_announcements:announceOn(
-                            Announcer, bt6007_event('RestartEvent', #{n => 1})
-                        ),
+                        %% Announced while no bus runs.
+                        ok = beamtalk_announcements:system_announce_running('RestartEvent', #{
+                            n => 1
+                        }),
+                        ok = beamtalk_announcements:system_announce_running('RestartEvent', #{
+                            n => 2
+                        }),
+                        ok = beamtalk_announcements:system_announce_running('RestartOnceEvent', #{
+                            n => 1
+                        }),
                         ?awaitMessage({saw, 1}, 5000),
+                        ?awaitMessage({saw, 2}, 5000),
+                        ?awaitMessage({once_saw, 1}, 5000),
+                        ?assert(is_process_alive(OldPid)),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        %% The restarted bus adopts the live processes.
+                        ?assertEqual(OldPid, beamtalk_announcements:delivery_pid(SubRef)),
+                        ok = beamtalk_announcements:system_announce('RestartEvent', #{n => 3}),
+                        ?awaitMessage({saw, 3}, 5000),
+                        %% The adopted process is tracked: unsubscribing ends it.
+                        ok = beamtalk_announcements:unsubscribe(SubRef),
+                        ok = beamtalk_test_wait:dead(OldPid),
+                        _ = OldOncePid,
+                        ok = beamtalk_test_wait:dead(OldOncePid),
                         stop_idle(Sub)
                     after
                         stop_heir_process(FakeSup)
                     end
                 end)}
     end.
+
+%% A delivery process whose bus died and is never replaced reaps itself after the
+%% grace period, so a bus that does not come back leaks nothing.
+orphaned_delivery_expires_test_() ->
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) ->
+            {"orphaned delivery expiry (skipped: live runtime supervises the bus)", ?_test(ok)};
+        undefined ->
+            {timeout, 30,
+                ?_test(begin
+                    FakeSup = ensure_heir_process(),
+                    ok = application:set_env(beamtalk_runtime, announcement_orphan_grace_ms, 50),
+                    try
+                        stop_existing_bus(),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        clear_all_subscriptions(),
+                        Sub = spawn_idle(),
+                        Announcer = bt6007_announcer(),
+                        SubRef = bt6007_subscribe(Announcer, 'OrphanEvent', Sub, fun(_) -> ok end),
+                        Pid = beamtalk_announcements:delivery_pid(SubRef),
+                        Bus = whereis(beamtalk_announcements),
+                        unlink(Bus),
+                        BusMon = erlang:monitor(process, Bus),
+                        exit(Bus, kill),
+                        ?awaitMessage({'DOWN', BusMon, process, Bus, _}, 2000),
+                        ok = beamtalk_test_wait:dead(Pid),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        %% The row survived; the restarted bus gives it a fresh process.
+                        NewPid = beamtalk_announcements:delivery_pid(SubRef),
+                        ?assert(is_pid(NewPid)),
+                        ?assertNotEqual(Pid, NewPid),
+                        stop_idle(Sub)
+                    after
+                        application:unset_env(beamtalk_runtime, announcement_orphan_grace_ms),
+                        stop_heir_process(FakeSup)
+                    end
+                end)}
+    end.
+
+%% One event's handler leaves nothing behind for the next: stray messages are
+%% dropped and the process dictionary is erased.
+delivery_process_is_clean_between_events_test_() ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
+        {timeout, 30,
+            ?_test(begin
+                Collector = self(),
+                Announcer = bt6007_announcer(),
+                Sub = spawn_idle(),
+                SubRef = bt6007_subscribe(
+                    Announcer,
+                    'CleanEvent',
+                    Sub,
+                    fun(#{n := N}) ->
+                        Seen = get(leftover),
+                        Queue = element(2, process_info(self(), message_queue_len)),
+                        Collector ! {clean, N, Seen, Queue},
+                        put(leftover, N),
+                        self() ! {stray_from_handler, N}
+                    end
+                ),
+                try
+                    lists:foreach(
+                        fun(N) ->
+                            nil = beamtalk_announcements:announceOn(
+                                Announcer, bt6007_event('CleanEvent', #{n => N})
+                            )
+                        end,
+                        [1, 2, 3]
+                    ),
+                    %% Each run starts with an empty dictionary, and the strays the
+                    %% handlers left in the mailbox are dropped rather than kept.
+                    ?awaitMessage({clean, 1, undefined, _}, 5000),
+                    ?awaitMessage({clean, 2, undefined, _}, 5000),
+                    ?awaitMessage({clean, 3, undefined, _}, 5000),
+                    DeliveryPid = beamtalk_announcements:delivery_pid(SubRef),
+                    ok = beamtalk_test_wait:until(fun() ->
+                        process_info(DeliveryPid, message_queue_len) =:= {message_queue_len, 0}
+                    end)
+                after
+                    beamtalk_announcements:unsubscribe(SubRef),
+                    stop_idle(Sub)
+                end
+            end)}
+    end}.
