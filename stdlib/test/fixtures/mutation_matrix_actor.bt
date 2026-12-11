@@ -765,3 +765,29 @@ Actor subclass: MutationMatrixActor
           ]
       ]
     n
+
+  takeWhileInNestedIfs: items flag: f inner: g =>
+    n := 0
+    f
+      ifTrue: [
+        g
+          ifTrue: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  // BT-6020: the baseline for the `sortIn<Arm>:flag:` methods: the same sort as a
+  // plain statement, answering the number of block evaluations.
+  sortLocalMutation: items =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        a < b
+      ]
+    n

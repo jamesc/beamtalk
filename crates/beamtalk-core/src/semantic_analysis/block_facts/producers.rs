@@ -1044,12 +1044,23 @@ fn arm_statement_lowers(
             producers.push(e.span());
         }
     });
-    // BT-6020: the statement itself, when the caller lowers it as a producer
-    // ([`conditional_arms_lower_as_producer_with`]). Only the statement: a
-    // construct nested deeper is judged by the rules above.
+    // BT-6020: the statement the caller lowers as a producer
+    // ([`conditional_arms_lower_as_producer_with`]). The statement node itself
+    // is not judged (`producer_statement`), and what its block arguments hold is
+    // its own frame's business, as for a loop or fold. Its receiver and other
+    // arguments are still judged by the rules below: they are sequenced ahead
+    // of it, not threaded by it.
     let top = stmt.unwrap_parens();
-    if statement_producer(top) {
-        producers.push(top.span());
+    let producer_statement = statement_producer(top).then(|| top.span());
+    if producer_statement.is_some()
+        && let Expression::MessageSend { arguments, .. } = top
+    {
+        producers.extend(
+            arguments
+                .iter()
+                .filter(|arg| matches!(arg, Expression::Block(_)))
+                .map(Expression::span),
+        );
     }
     let inside_producer = |span: Span| {
         producers
@@ -1066,6 +1077,7 @@ fn arm_statement_lowers(
         }
         if let Some(construct) = local_threading_construct(e)
             && !inside_producer(e.span())
+            && producer_statement != Some(e.span())
             && !construct_outer_local_writes(&construct, arm_bound).is_empty()
         {
             ok = false;

@@ -294,3 +294,47 @@ fn construct_outer_local_writes_respects_inner_bindings() {
         vec!["b", "a"]
     );
 }
+
+/// BT-6020: `conditional_arms_lower_as_producer_with` accepts an arm statement
+/// the caller lowers as a producer, and only that statement's block arguments
+/// are exempt from the rule: its receiver and other arguments are judged as
+/// before. The default entry point accepts none.
+#[test]
+fn a_caller_producer_statement_exempts_its_block_but_not_its_receiver() {
+    let is_take_while = |e: &Expression| {
+        matches!(
+            e,
+            Expression::MessageSend {
+                selector: MessageSelector::Keyword(parts),
+                arguments,
+                ..
+            } if parts.len() == 1
+                && parts[0].keyword == "takeWhile:"
+                && matches!(arguments.first(), Some(Expression::Block(_)))
+        )
+    };
+    let judge = |src: &str, with: bool| {
+        let expr = parse_first_expr(src);
+        let arms = conditional_arm_blocks(&expr).expect("a conditional");
+        let bound = |n: &str| n == "n" || n == "items" || n == "g" || n == "h";
+        if with {
+            conditional_arms_lower_as_producer_with(
+                &arms,
+                RootMethodKind::Class,
+                &bound,
+                &is_take_while,
+            )
+        } else {
+            conditional_arms_lower_as_producer(&arms, RootMethodKind::Class, &bound)
+        }
+    };
+    let stmt = "g ifTrue: [items takeWhile: [:x | n := n + 1. x < 10]]";
+    assert!(!judge(stmt, false), "the table does not list takeWhile:");
+    assert!(judge(stmt, true), "the caller lowers it as a producer");
+    // A write in a construct at its receiver is still judged (and declined):
+    // the receiver is sequenced ahead of the list op, not threaded by it.
+    let receiver = "g ifTrue: [(h ifTrue: [items takeWhile: [:x | n := n + 1. true]] \
+                    ifFalse: [items]) takeWhile: [:y | true]]";
+    assert!(!judge(receiver, false));
+    assert!(!judge(receiver, true));
+}

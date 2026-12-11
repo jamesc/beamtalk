@@ -1490,26 +1490,104 @@ TestCase subclass: MutationMatrixTest
 
   testActorSortInIfTrue =>
     n := self.a sortInIfTrue: #(3, 1, 2) flag: true
-    self assert: n > 0
+    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
     self assert: (self.a sortInIfTrue: #(3, 1, 2) flag: false) equals: 0
 
   testActorSortInIfFalse =>
     n := self.a sortInIfFalse: #(3, 1, 2) flag: false
-    self assert: n > 0
+    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
     self assert: (self.a sortInIfFalse: #(3, 1, 2) flag: true) equals: 0
 
   testActorSortInIfElse =>
     n := self.a sortInIfElse: #(3, 1, 2) flag: true
-    self assert: n > 0
+    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
     m := self.a sortInIfElse: #(3, 1, 2) flag: false
-    self assert: m > 0
+    self assert: m equals: (self.a sortLocalMutation: #(3, 1, 2))
 
   testActorSortInIfNil =>
     n := self.a sortInIfNil: #(3, 1, 2) flag: nil
-    self assert: n > 0
+    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
     self assert: (self.a sortInIfNil: #(3, 1, 2) flag: 7) equals: 0
 
   testActorSortInIfNotNil =>
     n := self.a sortInIfNotNil: #(3, 1, 2) flag: 7
-    self assert: n > 0
+    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
     self assert: (self.a sortInIfNotNil: #(3, 1, 2) flag: nil) equals: 0
+
+  // BT-6020: a list op two conditional arms deep.
+  testClassTakeWhileInNestedIfs =>
+    tally := MutationMatrixTally spawn
+    self
+      assert: (MutationMatrixClass
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: true
+        tally: tally)
+      equals: 3
+    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: false
+        tally: tally)
+      equals: 0
+    self
+      assert: (MutationMatrixClass
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: false
+        inner: true
+        tally: tally)
+      equals: 0
+    self assert: tally count equals: 3
+    tally stop
+
+  // BT-6020: a list op two conditional arms deep.
+  testValueTakeWhileInNestedIfs =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self
+      assert: (v
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: true
+        tally: tally)
+      equals: 3
+    self assert: tally count equals: 3
+    self
+      assert: (v
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: false
+        tally: tally)
+      equals: 0
+    self
+      assert: (v
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: false
+        inner: true
+        tally: tally)
+      equals: 0
+    self assert: tally count equals: 3
+    tally stop
+
+  // BT-6020: a list op two conditional arms deep.
+  testActorTakeWhileInNestedIfs =>
+    self
+      assert: (self.a
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: true)
+      equals: 3
+    self
+      assert: (self.a
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: true
+        inner: false)
+      equals: 0
+    self
+      assert: (self.a
+        takeWhileInNestedIfs: #(1, 2, 30, 4)
+        flag: false
+        inner: true)
+      equals: 0

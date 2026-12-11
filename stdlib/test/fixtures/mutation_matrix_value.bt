@@ -474,3 +474,19 @@ Value subclass: MutationMatrixValue
           ]
       ]
     n
+
+  takeWhileInNestedIfs: items flag: f inner: g tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        g
+          ifTrue: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                tally bump
+                x < 10
+              ]
+          ]
+      ]
+    n
