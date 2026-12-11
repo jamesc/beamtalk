@@ -1024,6 +1024,7 @@ lint-repo: \
     test-refresh-edge \
     test-setup-cloud \
     test-sign-macos-nested-binaries \
+    test-threading-mode-histogram \
     test-uat-dispatch-payload \
     test-version-ahead \
     test-vs-elixir-nightly \
@@ -1222,6 +1223,11 @@ test-setup-cloud:
 # including that a different relative path still shows as a difference.
 test-core-diff-normalise:
     @cd scripts/ci && python3 -m unittest -q test_core_diff_normalise
+
+# Test (BT-6010): the per-method-kind table `just verify-threaded-ir` prints
+# (scripts/ci/threading-mode-histogram.py) against a fixture census file.
+test-threading-mode-histogram:
+    @cd scripts/ci && python3 -m unittest -q test_threading_mode_histogram
 
 # Test (BT-4844): the parser and the 25% time gate of the nightly vs-elixir
 # subset (scripts/ci/vs_elixir_nightly.py).
