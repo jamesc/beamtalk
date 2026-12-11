@@ -211,8 +211,8 @@ impl LoopFamilyParam {
 ///   and a self-send rebinds nothing, so there is no family to thread.
 ///
 /// BT-6015: in a *value-type* method a loop body's self-send, control-flow
-/// mutation, conditional threaded-local write and nested counted-loop
-/// mutation are lifted too. The invariant, for a value type:
+/// mutation and conditional threaded-local write are lifted too (the nested
+/// counted-loop guard is not; see below). The invariant, for a value type:
 ///
 /// - A value type has no actor `State`. Its only family is `SelfVt`, the
 ///   immutable `Self` map, and only a *field write* rebinds it (the field-write
