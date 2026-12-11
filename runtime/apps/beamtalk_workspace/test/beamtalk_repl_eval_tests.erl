@@ -2047,9 +2047,8 @@ trace_parity_help_for_alias() ->
 %% final value (BT-5833: plain multi-statement eval used to announce none).
 trace_parity_binding_changed() ->
     ok = beamtalk_announcements:ensure_started(),
-    Collector = self(),
     {ok, SubRef} = beamtalk_announcements:subscribe(
-        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+        'BindingChanged', self(), binding_events_inert_handler, false
     ),
     Cases = [
         {"tp := 7", [{tp, 7}]},
@@ -2112,9 +2111,8 @@ early_return_result_not_tagged() ->
 %% that is not taken (a conditional arm) skips nothing.
 early_return_announces_only_ran_assignments() ->
     ok = beamtalk_announcements:ensure_started(),
-    Collector = self(),
     {ok, SubRef} = beamtalk_announcements:subscribe(
-        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+        'BindingChanged', self(), binding_events_inert_handler, false
     ),
     {ok, _, _, _, Bound} = beamtalk_repl_eval:do_eval("ery := 1. erz := 5", state0()),
     _ = collect_binding_events(),
@@ -2171,9 +2169,8 @@ early_return_does_not_await_skipped_futures() ->
 %% assignments announced (BT-5833, BT-5834).
 class_definition_trailing_statements_settled() ->
     ok = beamtalk_announcements:ensure_started(),
-    Collector = self(),
     {ok, SubRef} = beamtalk_announcements:subscribe(
-        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+        'BindingChanged', self(), binding_events_inert_handler, false
     ),
     try
         {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
@@ -2186,17 +2183,24 @@ class_definition_trailing_statements_settled() ->
     end.
 
 %% The BindingChanged events delivered so far, oldest first. Delivery is async:
-%% wait for the first, then drain what follows it.
+%% wait for the first, then drain what follows it. Subscribers use an inert
+%% handler so each event is a direct `Pid ! Msg` from the announcing process
+%% (ordered); a fun handler runs in a fresh process per delivery, so order is
+%% unspecified (ADR 0093, BT-5995).
 collect_binding_events() ->
     receive
-        {trace_parity_evt, #{name := Name, value := Value}} ->
+        {beamtalk_announcement, _SubRef, 'BindingChanged', _Handler, #{
+            name := Name, value := Value
+        }} ->
             [{Name, Value} | drain_binding_events()]
     after 2000 -> []
     end.
 
 drain_binding_events() ->
     receive
-        {trace_parity_evt, #{name := Name, value := Value}} ->
+        {beamtalk_announcement, _SubRef, 'BindingChanged', _Handler, #{
+            name := Name, value := Value
+        }} ->
             [{Name, Value} | drain_binding_events()]
     after 200 -> []
     end.
