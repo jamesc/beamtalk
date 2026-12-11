@@ -367,9 +367,7 @@ impl FoldOp<'_> {
         body: Document<'static>,
     ) -> Document<'static> {
         match self {
-            Self::TakeWhile => {
-                skip_when_decided("'false'", "StillTaking", acc_state_var, body)
-            }
+            Self::TakeWhile => skip_when_decided("'false'", "StillTaking", acc_state_var, body),
             Self::DropWhile => {
                 // The keep arm of the body's own epilogue, without evaluating
                 // the block: the item consed onto slot 1, the rest unchanged.

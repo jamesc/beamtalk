@@ -684,10 +684,7 @@ impl CoreErlangGenerator {
 
     /// [`Self::is_list_op_statement`] as a site list: `stmt` itself, when it
     /// is one.
-    pub(super) fn list_op_statement_site<'a>(
-        &self,
-        stmt: &'a Expression,
-    ) -> Vec<&'a Expression> {
+    pub(super) fn list_op_statement_site<'a>(&self, stmt: &'a Expression) -> Vec<&'a Expression> {
         let inner = stmt.unwrap_parens();
         if self.is_list_op_statement(inner) {
             vec![inner]
