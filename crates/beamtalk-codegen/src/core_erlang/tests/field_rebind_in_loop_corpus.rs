@@ -1,29 +1,21 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-3811: a hybrid-loop field rebind is lowered in the caller's frame.
+//! BT-3811: a field rebind nested in a loop body is lowered in the caller's frame.
 //!
-//! In a mixed-family hybrid loop a field written in the body is extracted to a direct fun
-//! parameter, so `self.m := (self.n := i)` rebinds two parameters instead of stepping the
-//! `State` map. `generate_field_assignment_open`'s hybrid branch lowered that rebind with a
-//! hardcoded `FrameId::ROOT` and flattened its ahead prelude (the nested `self.n := i`) to
-//! one opaque `Statement`, so `ThreadedIr::verify` could neither see the rebind nor tell
-//! which frame it belonged to. It now lowers through `lower_hybrid_field_rebind`, the one
-//! lowering `lower_field_assignment_bind` (Letrec bodies, conditional arms, stateful block
-//! bodies) shares, with the caller's `current_frame()`.
-//!
-//! The invariant is `VerifyError::BindFrameMismatch` (every `Bind` targets the frame that
-//! encloses it). [`hybrid_field_rebind_is_verified_in_every_loop_and_container`] proves it
-//! over loop shape x enclosing container x write shape: each program must pass the debug
-//! `ThreadedIr` verifier and compile through `erlc`. (BT-5982: an actor method lowers in
-//! cell mode now, so these programs no longer reach the hybrid rebind; the corpus pins that
-//! the same shapes still compile, with every case kept, and the "reaches the rebind" pin is
-//! gone with the lowering it pinned.)
+//! `self.m := (self.n := i)` in a loop body writes two fields, one nested in the other's
+//! right-hand side. The invariant is `VerifyError::BindFrameMismatch` (every `Bind` targets
+//! the frame that encloses it). [`field_rebind_is_verified_in_every_loop_and_container`]
+//! proves it over loop shape x enclosing container x write shape: each program must pass
+//! the debug `ThreadedIr` verifier and compile through `erlc`. (BT-5950: the `Hybrid` loop
+//! mode this was written against is deleted, and an actor method lowers in cell mode, so
+//! the programs no longer reach a field-parameter rebind; the corpus keeps every case and
+//! pins that the same shapes still compile.)
 
 use super::{assert_compiles_through_erlc, codegen};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-const HEADER: &str = "Actor subclass: HybridRebindProbe
+const HEADER: &str = "Actor subclass: FieldRebindProbe
   state: n = 0
   state: m = 0
   state: k = 0
@@ -38,9 +30,6 @@ const HEADER: &str = "Actor subclass: HybridRebindProbe
 
 /// A loop whose body is `BODY` and whose index is `i`, ending in the method's value.
 const LOOPS: &[(&str, &str)] = &[
-    // BT-4121: the scaffold stays operator-free (`[true]`, `i := nil`) so the guard-free
-    // write probes below keep hybrid mode. A guarded add/compare in the condition or the
-    // loop epilogue would force the `StateAcc` fallback (same rule as the bracket).
     (
         "while_true",
         "    i := 0.\n    [true] whileTrue: [BODY. i := nil].\n    self.n\n",
@@ -78,7 +67,7 @@ const CONTAINERS: &[(&str, &str)] = &[
     ("ensure_body", "[STMT] ensure: [self.k := 1]"),
 ];
 
-/// The write: a hybrid field rebind with a nested field write, self-send or read around it.
+/// The write: a field write with a nested field write, self-send or read around it.
 const WRITES: &[(&str, &str)] = &[
     ("nested_rhs", "self.m := (self.n := i)"),
     ("binary_operand_rhs", "self.m := 1 + (self.n := i)"),
@@ -94,9 +83,9 @@ const WRITES: &[(&str, &str)] = &[
 /// One family per loop of [`LOOPS`] (`per_family_tests!`, BT-3888).
 const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5];
 
-/// The hybrid field rebind proof over one family of [`LOOPS`] x every
+/// The field rebind proof over one family of [`LOOPS`] x every
 /// container x every write: the whole proof is the per-loop tests below.
-fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &str)]) {
+fn field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &str)]) {
     let mut failures: Vec<String> = Vec::new();
     for (loop_name, lp) in loops {
         for (container_name, container) in CONTAINERS {
@@ -139,7 +128,7 @@ fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &
     }
     assert!(
         failures.is_empty(),
-        "{} hybrid-rebind case(s) fail verified codegen:\n\n{}",
+        "{} field-rebind case(s) fail verified codegen:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
@@ -148,11 +137,11 @@ fn hybrid_field_rebind_is_verified_in_every_loop_and_container(loops: &[(&str, &
 beamtalk_core::per_family_tests! {
     list = LOOPS,
     families = LOOP_FAMILIES,
-    check = hybrid_field_rebind_is_verified_in_every_loop_and_container,
-    partition = the_hybrid_field_rebind_tests_cover_every_loop,
-    hybrid_field_rebind_is_verified_in_every_while_true_container => 0,
-    hybrid_field_rebind_is_verified_in_every_while_false_container => 1,
-    hybrid_field_rebind_is_verified_in_every_to_do_container => 2,
-    hybrid_field_rebind_is_verified_in_every_do_container => 3,
-    hybrid_field_rebind_is_verified_in_every_inject_into_container => 4,
+    check = field_rebind_is_verified_in_every_loop_and_container,
+    partition = the_field_rebind_tests_cover_every_loop,
+    field_rebind_is_verified_in_every_while_true_container => 0,
+    field_rebind_is_verified_in_every_while_false_container => 1,
+    field_rebind_is_verified_in_every_to_do_container => 2,
+    field_rebind_is_verified_in_every_do_container => 3,
+    field_rebind_is_verified_in_every_inject_into_container => 4,
 }

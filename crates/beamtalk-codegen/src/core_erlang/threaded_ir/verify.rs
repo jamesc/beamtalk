@@ -354,10 +354,9 @@ pub(in crate::core_erlang) enum VerifyError {
     /// A `Bind` is lowered against one frame's version history and spliced
     /// into another's, so its version step belongs to the wrong frame: the
     /// per-frame linearity and frame-flow checks are then answered against
-    /// the wrong frame (a nested hybrid-field rebind threaded ahead with a
-    /// hardcoded `FrameId::ROOT` inside a loop-body frame was invisible
-    /// because it was flattened to an opaque `Statement`). See
-    /// [`verify_bind_frames`].
+    /// the wrong frame (a nested rebind threaded ahead with a hardcoded
+    /// `FrameId::ROOT` inside a loop-body frame was invisible because it was
+    /// flattened to an opaque `Statement`).
     BindFrameMismatch {
         var: VersionedVar,
         enclosing: FrameId,
@@ -999,8 +998,7 @@ pub(in crate::core_erlang) fn verify_in_scope_after(
     errors
 }
 
-/// [`VerifyError::BindFrameMismatch`] for one `Bind` target, shared by the
-/// full walk and [`verify_bind_frames`].
+/// [`VerifyError::BindFrameMismatch`] for one `Bind` target.
 fn bind_frame_mismatch(target: &VersionedVar, enclosing: FrameId, at: Span) -> Option<VerifyError> {
     (target.frame != enclosing).then(|| VerifyError::BindFrameMismatch {
         var: target.clone(),
@@ -1009,32 +1007,12 @@ fn bind_frame_mismatch(target: &VersionedVar, enclosing: FrameId, at: Span) -> O
     })
 }
 
-/// [`VerifyError::BindFrameMismatch`] over a prelude about to be spliced into
-/// (or rendered for) a statement list at `enclosing`: every top-level `Bind`
-/// must target `enclosing`. Nested frame nodes carry their own frame and are
-/// checked by the full walk once they are part of a verified tree. Needs no
-/// version history, so a fragment can be checked in isolation where the full
-/// walk would report its caller-produced sources as unbound.
-pub(in crate::core_erlang) fn verify_bind_frames(
-    ir: &[ThreadedStmt],
-    enclosing: FrameId,
-) -> Vec<VerifyError> {
-    ir.iter()
-        .filter_map(|stmt| match stmt {
-            ThreadedStmt::Bind { target, span, .. } => {
-                bind_frame_mismatch(target, enclosing, *span)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 /// BT-3827, [`VerifyError::FoldFamilyNotCarried`] over one fold lambda body
 /// (the statement list of a `Foldl*` `Threaded` node in `frame`): when the body
 /// advances the `Self` family with a top-level `Bind` chain, its last statement
 /// must be the [`ThreadedStmt::Return`] that carries the chain's final version
-/// out through the accumulator. Needs no version history (like
-/// [`verify_bind_frames`]), so it runs on the body fragment alone.
+/// out through the accumulator. Needs no version history (it
+/// reads no `Bind` target's frame), so it runs on the body fragment alone.
 pub(in crate::core_erlang) fn verify_fold_family_carried(
     body: &[ThreadedStmt],
     frame: FrameId,

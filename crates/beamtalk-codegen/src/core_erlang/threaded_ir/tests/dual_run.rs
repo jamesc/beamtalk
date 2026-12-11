@@ -9,13 +9,13 @@ use super::*;
 
 // ── Dual-run byte-parity harness ───────────────────────────────────────
 //
-// Proves byte parity for at least direct-params and hybrid while loops
+// Proves byte parity for at least direct-params and `StateAcc` while loops
 // against the legacy path. `ThreadedStmt::Threaded` does not model a loop's
 // condition/exit-case (that stays AST-directed — ADR 0111 §Constraints,
 // "everything else in codegen stays AST-directed and unaffected"), so
 // there is no single production function today that emits *only* the
 // letrec skeleton these tests check — `while_loops.rs`'s
-// `generate_while_loop_direct`/`generate_while_loop_hybrid` interleave
+// `generate_while_loop_direct` interleaves
 // it with condition codegen. Each test below therefore hand-authors
 // that skeleton directly against a real `CoreErlangGenerator` — via the
 // SAME generator accessors `render`/`RenderCtx` themselves call
@@ -277,22 +277,21 @@ fn dual_run_conditional_loop_direct_params_condition_with_prelude() {
 
 #[test]
 #[allow(clippy::too_many_lines)] // hand-authored dual-run fixture, ADR 0111 Addendum 2 / ADR 0118 phase 3
-fn dual_run_conditional_loop_hybrid_state_prefix_matches_live_generator() {
-    // Hybrid-mode counterpart of the direct-params test above: proves
+fn dual_run_conditional_loop_stateacc_state_prefix_matches_live_generator() {
+    // `StateAcc`-mode counterpart of the direct-params test above: proves
     // BOTH that `ConditionalLoop`'s condition/case-split shape (ADR 0118
     // phase 3: `condition_value` inlined directly, no `CondFun`
-    // closure) renders correctly under Hybrid loop context, AND
+    // closure) renders correctly under loop context, AND
     // (mirroring the pre-Addendum-2 test this replaces) that a
     // `State`-prefixed `Bind` nested in the body (e.g. a nested
-    // construct's field mutation running inside the hybrid loop body)
+    // construct's field mutation running inside the loop body)
     // resolves through the REAL production accessors
-    // `current_state_var`/`next_state_var` under hybrid loop context —
+    // `current_state_var`/`next_state_var` under loop context —
     // not a hand-copy of their logic — so `RenderCtx::resolve_prefix`
     // (via the shared `render_state_prefix` helper both paths call)
     // matches live generator behavior bit-for-bit even when interleaved
     // with the condition/exit scaffolding.
-    let mut legacy_gen = CoreErlangGenerator::new("dual_run_conditional_loop_hybrid");
-    legacy_gen.loop_mode.in_hybrid_loop = true;
+    let mut legacy_gen = CoreErlangGenerator::new("dual_run_conditional_loop_stateacc");
     legacy_gen.in_loop_body = true;
     let cond_doc = docvec![
         "call 'erlang':'<'(",
@@ -320,7 +319,6 @@ fn dual_run_conditional_loop_hybrid_state_prefix_matches_live_generator() {
         leaf::var(state_source_name),
         " in ",
     ];
-    legacy_gen.loop_mode.in_hybrid_loop = false;
     legacy_gen.in_loop_body = false;
     let exit_sa = legacy_gen.fresh_temp_var("ExitSA");
     let exit_arm = docvec![
@@ -356,7 +354,7 @@ fn dual_run_conditional_loop_hybrid_state_prefix_matches_live_generator() {
     ]
     .to_pretty_string();
 
-    let mut render_gen = CoreErlangGenerator::new("dual_run_conditional_loop_hybrid");
+    let mut render_gen = CoreErlangGenerator::new("dual_run_conditional_loop_stateacc");
     let ir_cond_doc = docvec![
         "call 'erlang':'<'(",
         leaf::var("Sum@"),
@@ -408,7 +406,7 @@ fn dual_run_conditional_loop_hybrid_state_prefix_matches_live_generator() {
     ];
     let ir = vec![ThreadedStmt::ConditionalLoop {
         fn_name: "while".to_string(),
-        mode: ThreadingMode::Hybrid,
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::None),
         frame,
         threads: Vec::new(),
         counter: None,
@@ -428,20 +426,19 @@ fn dual_run_conditional_loop_hybrid_state_prefix_matches_live_generator() {
 
     assert_eq!(
         rendered_doc, legacy_doc,
-        "render(..)'s ConditionalLoop arm must reproduce the real hybrid \
+        "render(..)'s ConditionalLoop arm must reproduce the real \
          while-loop condition/case-split shape byte-for-byte, including \
          the loop-context-aware State prefix"
     );
 }
 
 #[test]
-fn render_loop_letrec_param_list_and_final_args_use_hybrid_context_even_when_nested_in_stateacc_ambient()
- {
+fn render_loop_letrec_param_list_and_final_args_use_loop_context_even_when_ambient_is_not_a_loop() {
     // Regression test for `render_loop_letrec`'s loop-context ordering:
     // the `fun (<param_list>) -> <body_doc> apply 'FnName'/N (<final_args>)`
     // declaration, its body, and its recursive tail call are all the
     // SAME `fun` block, so `param_list` and `final_args` must resolve
-    // `VersionPrefix::State` under the identical Hybrid context
+    // `VersionPrefix::State` under the identical loop context
     // `body_doc` renders under — computing either of them under the
     // pre-loop ambient context instead would name the `fun`'s declared
     // parameter differently from what the body/recursive-call actually
@@ -450,17 +447,21 @@ fn render_loop_letrec_param_list_and_final_args_use_hybrid_context_even_when_nes
     // the one place `produces` correctly resolves under ambient context
     // — it's the calling scope's own reference, not the `fun`'s.
     //
-    // Simulates a Hybrid loop nested inside an outer `StateAcc`-mode
-    // loop body (`in_loop_body = true, in_hybrid_loop = false` ambient —
-    // the exact shape that would trip this bug) to prove the `fun`
-    // declaration/body/recursive-call all agree on `State`/`State1`
-    // (the Hybrid loop's own context), while only the outer call uses
-    // `StateAcc` (the ambient it's actually invoked from).
+    // A `StateAcc`-mode loop rendered in a non-loop ambient
+    // (`in_loop_body = false`): the `fun` declaration/body/recursive call
+    // all agree on `StateAcc`/`StateAcc1`, while only the outer call uses
+    // `State` (the ambient it's actually invoked from).
     let frame = FrameId::new(1);
-    let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::Hybrid,
+    let ir = vec![ThreadedStmt::ConditionalLoop {
+        fn_name: "while".to_string(),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::None),
         frame,
         threads: Vec::new(),
+        counter: None,
+        condition: Vec::new(),
+        condition_families: Vec::new(),
+        condition_value: ValueRef::Literal("'true'"),
+        continue_arm: Document::Str("<'true'> when 'true' -> "),
         body: vec![ThreadedStmt::Bind {
             target: VersionedVar::new(VersionPrefix::State, 1, frame),
             source: VersionedVar::new(VersionPrefix::State, 0, frame),
@@ -472,26 +473,24 @@ fn render_loop_letrec_param_list_and_final_args_use_hybrid_context_even_when_nes
             span: span(),
         }],
         produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        outer_args: None,
+        exit_arm: Document::Str("<'false'> when 'true' -> 'ok' end "),
+        entry_line: None,
         span: span(),
     }];
-    let mut render_gen = CoreErlangGenerator::new("dual_run_hybrid_nested");
-    // Ambient context as if this `Threaded` node sits inside an outer
-    // StateAcc-mode loop body — the pre-existing, pre-fix bug would have
-    // computed `param_list`/`final_args` under exactly this (wrong)
-    // ambient.
-    render_gen.in_loop_body = true;
-    render_gen.loop_mode.in_hybrid_loop = false;
+    let mut render_gen = CoreErlangGenerator::new("dual_run_stateacc_nested");
+    render_gen.in_loop_body = false;
     let mut ctx = RenderCtx::new(&mut render_gen);
     let rendered = render(&ir, &mut ctx).to_pretty_string();
 
     assert_eq!(
         rendered,
-        "letrec '_Loop@1'/1 = fun (State) -> let State1 = State in \
-         apply '_Loop@1'/1 (State1) in apply '_Loop@1'/1 (StateAcc)",
+        "letrec 'while'/1 = fun (StateAcc) -> case 'true' of <'true'> when 'true' -> \
+         let StateAcc1 = StateAcc in  apply 'while'/1 (StateAcc1) \
+         <'false'> when 'true' -> 'ok' end in apply 'while'/1 (State)",
         "the fun declaration, body, and recursive tail call must all \
-         agree on State/State1 (the Hybrid loop's own context) — only \
-         the outer initial call should reference StateAcc (the outer \
-         StateAcc ambient) — got: {rendered}"
+         agree on StateAcc/StateAcc1 (the loop's own context) — only \
+         the outer initial call should reference State (the ambient) — got: {rendered}"
     );
 }
 

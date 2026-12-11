@@ -3101,7 +3101,7 @@ bt4525_unwrap_dispatch_result_rethrows_nlr_without_store_test() ->
     beamtalk_actor_state:install(Callee),
     try
         Caught =
-            try beamtalk_actor_send:unwrap_dispatch_result({error, Nlr, Entry}) of
+            try beamtalk_actor_send:unwrap_dispatch_result(helper, {error, Nlr, Entry}) of
                 Other -> {returned, Other}
             catch
                 Class:Reason -> {Class, Reason}
@@ -3112,17 +3112,19 @@ bt4525_unwrap_dispatch_result_rethrows_nlr_without_store_test() ->
         beamtalk_actor_state:uninstall(undefined)
     end.
 
-%% Control: an ordinary dispatch error still stores the state it carries and
-%% raises (the non-NLR path is unchanged).
-bt4525_unwrap_dispatch_result_error_still_stores_test() ->
+%% ADR 0156: an ordinary dispatch error raises and leaves the cell holding the
+%% callee's writes, not the entry state the answer carries (the one home of the
+%% fields never rewinds).
+bt5950_unwrap_dispatch_result_error_keeps_the_callees_writes_test() ->
     Entry = #{x => 0},
-    beamtalk_actor_state:install(#{x => 5}),
+    Callee = #{x => 5},
+    beamtalk_actor_state:install(Callee),
     try
         ?assertError(
             _,
-            beamtalk_actor_send:unwrap_dispatch_result({error, {error, boom, []}, Entry})
+            beamtalk_actor_send:unwrap_dispatch_result(helper, {error, {error, boom, []}, Entry})
         ),
-        ?assertEqual(Entry, beamtalk_actor_state:take())
+        ?assertEqual(Callee, beamtalk_actor_state:take())
     after
         beamtalk_actor_state:uninstall(undefined)
     end.

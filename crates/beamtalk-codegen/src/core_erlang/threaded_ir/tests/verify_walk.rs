@@ -515,7 +515,7 @@ fn verify_unpack_silent_inside_stateacc_mode() {
 // ── BT-3811: BindFrameMismatch ──────────────────────────────────────
 
 /// A `Bind` whose target was minted in another frame than the node enclosing
-/// it: the shape of a nested hybrid-field rebind threaded ahead with a
+/// it: the shape of a nested rebind threaded ahead with a
 /// hardcoded `FrameId::ROOT` and spliced into a loop-body frame.
 #[test]
 fn verify_flags_a_bind_whose_target_is_minted_in_another_frame() {
@@ -546,23 +546,6 @@ fn verify_flags_a_bind_whose_target_is_minted_in_another_frame() {
             enclosing: frame,
             at: span(),
         }]
-    );
-}
-
-#[test]
-fn verify_bind_frames_checks_a_fragment_against_its_callers_frame() {
-    let frame = FrameId::new(3);
-    let bind = |bind_frame| ThreadedStmt::Bind {
-        target: VersionedVar::new(VersionPrefix::Gensym("f1".to_string()), 1, bind_frame),
-        source: VersionedVar::new(VersionPrefix::Gensym("f".to_string()), 0, bind_frame),
-        op: BindOp::Direct(ValueRef::Literal("1")),
-        span: span(),
-    };
-    assert_eq!(verify_bind_frames(&[bind(frame)], frame), Vec::new());
-    assert_eq!(
-        verify_bind_frames(&[bind(FrameId::ROOT)], frame).len(),
-        1,
-        "a fragment lowered at ROOT is not in the frame of its caller"
     );
 }
 

@@ -60,9 +60,7 @@ adapt_stores_state_and_strips_it_test() ->
         ?assertEqual({reply, r}, beamtalk_actor_state:adapt({reply, r, #{a => 1}})),
         ?assertEqual(#{a => 1}, beamtalk_actor_state:take()),
         ?assertEqual(noreply, beamtalk_actor_state:adapt({noreply, #{a => 2}})),
-        ?assertEqual(#{a => 2}, beamtalk_actor_state:take()),
-        ?assertEqual({error, boom}, beamtalk_actor_state:adapt({error, boom, #{a => 3}})),
-        ?assertEqual(#{a => 3}, beamtalk_actor_state:take())
+        ?assertEqual(#{a => 2}, beamtalk_actor_state:take())
     end).
 
 %%% access at home
@@ -305,14 +303,12 @@ refresh_away_answers_the_accumulator_unchanged_test() ->
 %% and the carried state away. Whose cell it is is decided by identity (the
 %% calling process and the cell's owner), never by comparing state maps.
 commit_for_its_own_pid_and_its_own_cell_answers_the_cell_test() ->
-    with_commit_check(false, fun() ->
-        with_cell(#{n => 5, '__local__i' => 1}, fun() ->
-            %% The throw's own `__local__` keys are dead: not merged back.
-            ?assertEqual(
-                #{n => 5, '__local__i' => 1},
-                beamtalk_actor_state:commit(self_obj(), #{n => 0, '__local__j' => 2})
-            )
-        end)
+    with_cell(#{n => 5, '__local__i' => 1}, fun() ->
+        %% The throw's own `__local__` keys are dead: not merged back.
+        ?assertEqual(
+            #{n => 5, '__local__i' => 1},
+            beamtalk_actor_state:commit(self_obj(), #{n => 0, '__local__j' => 2})
+        )
     end).
 
 commit_for_its_own_pid_under_another_owners_cell_answers_the_carried_state_test() ->
@@ -343,204 +339,6 @@ commit_for_another_pid_answers_the_carried_state_test() ->
 
 commit_without_a_cell_answers_the_carried_state_test() ->
     ?assertEqual(#{n => 0}, beamtalk_actor_state:commit(self_obj(), #{n => 0})).
-
-%% Runs `Fun` with the `commit/2` test-build check on (or off), restoring
-%% what it was: the Justfile exports `BEAMTALK_CHECK_NLR_COMMIT`, so a runtime
-%% started by the test run may already have it on.
-with_commit_check(Fun) -> with_commit_check(true, Fun).
-
-with_commit_check(Enabled, Fun) ->
-    Was = persistent_term:get({beamtalk_actor_state, check_commit}, false),
-    beamtalk_actor_state:enable_commit_check(Enabled),
-    try
-        Fun()
-    after
-        beamtalk_actor_state:enable_commit_check(Was),
-        erlang:erase('$bt_nlr_commit_excused')
-    end.
-
-commit_check_passes_a_current_cell_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 5}, fun() ->
-            ?assertEqual(
-                #{n => 5}, beamtalk_actor_state:commit(self_obj(), #{n => 5, '__local__i' => 3})
-            )
-        end)
-    end).
-
-commit_check_raises_on_a_stale_cell_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 5}) end)
-            )
-        end)
-    end).
-
-commit_check_skips_a_cell_a_foreign_cleanup_put_ahead_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:store_unwound(nlr_throw(#{n => 0}), #{n => 40}),
-            ?assertEqual(#{n => 40}, beamtalk_actor_state:commit(self_obj(), #{n => 0})),
-            %% The note is spent by the commit it was left for.
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 0}) end)
-            )
-        end)
-    end).
-
-%% BT-4536: `Block>>ensure:` reached by `perform:` runs its closure cleanup,
-%% which writes the cell in place, and re-raises the throw as it came.
-commit_check_skips_a_cell_a_performed_ensure_put_ahead_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:put(self_obj(), n, 9),
-            ok = beamtalk_actor_state:note_unwound(nlr_throw(#{n => 0})),
-            ?assertEqual(#{n => 9}, beamtalk_actor_state:commit(self_obj(), #{n => 0}))
-        end)
-    end).
-
-%% A `^` through two cleanups is noted once: once its commit spends the note,
-%% nothing is left to excuse a later commit of an equal carried state.
-commit_check_note_is_deduplicated_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            Throw = nlr_throw(#{n => 0}),
-            ok = beamtalk_actor_state:store_unwound(Throw, #{n => 40}),
-            ok = beamtalk_actor_state:note_unwound(Throw),
-            ?assertEqual(#{n => 40}, beamtalk_actor_state:commit(self_obj(), #{n => 0})),
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 0}) end)
-            )
-        end)
-    end).
-
-%% BT-4459/BT-4536: this actor's block, run by another actor, carries its
-%% creation-time capture, which the cell has moved past. It reaches this
-%% process through `rethrow_from_away/1`: recognised as away by process
-%% identity, with nothing in the state map.
-commit_check_skips_a_throw_from_another_process_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 5}, fun() ->
-            Throw = nlr_throw(#{n => 0}),
-            ?assertEqual(
-                {thrown, Throw},
-                try beamtalk_actor_state:rethrow_from_away(Throw) of
-                    _ -> not_thrown
-                catch
-                    throw:Thrown -> {thrown, Thrown}
-                end
-            ),
-            ?assertEqual(#{n => 5}, beamtalk_actor_state:commit(self_obj(), #{n => 0})),
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 0}) end)
-            )
-        end)
-    end).
-
-%% The same capture thrown at home (no hop) is a stale cell: the away
-%% half of the check is decided by where the throw came from, not by its state.
-commit_check_does_not_skip_an_equal_capture_thrown_here_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 5}, fun() ->
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 0}) end)
-            )
-        end)
-    end).
-
-rethrow_from_away_with_the_check_off_notes_nothing_test() ->
-    with_commit_check(false, fun() ->
-        with_cell(#{n => 5}, fun() ->
-            Throw = nlr_throw(#{n => 0}),
-            ?assertThrow(Throw, beamtalk_actor_state:rethrow_from_away(Throw)),
-            ?assertEqual(undefined, erlang:get('$bt_nlr_commit_excused'))
-        end)
-    end).
-
-note_unwound_outside_a_callback_notes_nothing_test() ->
-    with_commit_check(fun() ->
-        ok = beamtalk_actor_state:note_unwound(nlr_throw(#{n => 0})),
-        ?assertEqual(undefined, erlang:get('$bt_nlr_commit_excused'))
-    end).
-
-note_unwound_ignores_anything_but_a_state_carrying_throw_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:note_unwound({'$bt_nlr', make_ref(), 1}),
-            ok = beamtalk_actor_state:note_unwound(an_error),
-            ?assertEqual(undefined, erlang:get('$bt_nlr_commit_excused'))
-        end)
-    end).
-
-commit_check_off_never_raises_test() ->
-    with_commit_check(false, fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ?assertEqual(#{n => 0}, beamtalk_actor_state:commit(self_obj(), #{n => 5}))
-        end)
-    end).
-
-nlr_throw(Carried) -> {'$bt_nlr', make_ref(), 1, Carried}.
-
-%% The note is the throw's own: a nested commit of another `^` (a self-send's
-%% boundary reached while the throw is in flight) neither spends it nor is
-%% excused by it.
-commit_check_note_is_spent_only_by_its_own_throw_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:store_unwound(nlr_throw(#{n => 0}), #{n => 40}),
-            %% Another throw, carrying the cell: passes, spends nothing.
-            ?assertEqual(#{n => 40}, beamtalk_actor_state:commit(self_obj(), #{n => 40})),
-            %% Another throw, stale: not excused by the first throw's note.
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 7}) end)
-            ),
-            %% The first throw's own commit is still excused.
-            ?assertEqual(#{n => 40}, beamtalk_actor_state:commit(self_obj(), #{n => 0}))
-        end)
-    end).
-
-%% A note left for a throw that never reached its boundary (it left the
-%% callback by another way) does not outlive the callback: a later callback's
-%% stale cell is still caught.
-commit_check_note_does_not_cross_callbacks_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:store_unwound(nlr_throw(#{n => 0}), #{n => 40})
-        end),
-        with_cell(#{n => 40}, fun() ->
-            ?assertEqual(
-                actor_nlr_stale_cell,
-                kind_of(fun() -> beamtalk_actor_state:commit(self_obj(), #{n => 0}) end)
-            )
-        end)
-    end).
-
-%% A nested callback (an enclosing cell installed) keeps the outer one's note.
-commit_check_note_survives_a_nested_install_test() ->
-    with_commit_check(fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:store_unwound(nlr_throw(#{n => 0}), #{n => 40}),
-            Old = beamtalk_actor_state:install(#{n => 40}),
-            ok = beamtalk_actor_state:uninstall(Old),
-            ?assertEqual(#{n => 40}, beamtalk_actor_state:commit(self_obj(), #{n => 0}))
-        end)
-    end).
-
-store_unwound_stores_like_store_test() ->
-    with_commit_check(false, fun() ->
-        with_cell(#{n => 0}, fun() ->
-            ok = beamtalk_actor_state:store_unwound(nlr_throw(#{n => 0}), #{n => 3}),
-            ?assertEqual(#{n => 3}, beamtalk_actor_state:take()),
-            ?assertEqual(undefined, erlang:get('$bt_nlr_commit_excused'))
-        end)
-    end).
 
 call_foreign_stores_the_state_and_answers_the_funs_answer_test() ->
     State = #{n => 1},

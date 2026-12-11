@@ -1,23 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-3130 (ADR 0111 Phase A3): threading-mode matrix — Hybrid cell.
+// BT-3130 (ADR 0111 Phase A3): threading-mode matrix — an actor loop whose
+// body mutates BOTH a local variable AND an actor field (no self-sends).
 //
-// `ThreadingPlan::select_hybrid_params` (control_flow/mod.rs) selects
-// full-extract direct-params + field threading (BT-1326/BT-1342) when a
-// letrec loop body has BOTH local-variable mutations AND actor field
-// mutations, but no self-sends — Actor context only (`ValueType` has no
-// actor State to thread; class methods route through the same fresh-map
-// pack prefix as ValueType — see `letrec_direct_params_value_and_class`).
-// Confirmed via `BEAMTALK_CODEGEN_DIAGNOSTICS` to emit "using hybrid".
+// BT-5950: this cell was the `Hybrid` loop mode (fields as loop parameters).
+// ADR 0156 deleted it: an actor method lowers in cell mode, so the fields live
+// in the cell and the loop threads only its locals. The fixture keeps the
+// shapes, and pins what they lower to now.
 //
-// BT-4121: a body (or condition) holding a guarded operator routes to
-// `StateAcc` instead — a hybrid loop holds fields in parameters that
-// advance past the entry `State`, so it cannot bracket the operator's slow
-// path. The `*Adding` methods below pin that fallback; the plain methods
-// stay operator-free so they still pin hybrid codegen.
+// BT-4121: a body (or condition) holding a guarded operator was routed to
+// `StateAcc` while the hybrid mode existed. The `*Adding` methods below keep
+// the operator shapes; the plain methods stay operator-free.
 
-Actor subclass: HybridCtr
+Actor subclass: FieldWriteCtr
   state: n = 0
   state: step :: Integer = 1
   state: go = true
@@ -35,8 +31,7 @@ Actor subclass: HybridCtr
     count
 
   // timesRepeat: — same shape again, plus a read-only field (`self.step`)
-  // that is never written: BT-1326 pre-extracts read-only fields as a
-  // separate direct param from mutated fields.
+  // that is never written.
   accumulateBy: times =>
     total := 0
     times timesRepeat: [total := self.step. self.n := total]

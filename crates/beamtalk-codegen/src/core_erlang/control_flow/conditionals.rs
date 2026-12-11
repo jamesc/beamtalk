@@ -802,8 +802,8 @@ impl CoreErlangGenerator {
     ///
     /// Not private: an actor instance method's root (`State` is an eligible
     /// family, [`Self::eligible_families`]: element 2 *is* the next `State`
-    /// version), the REPL (its `State` is the bindings map), a `StateAcc` or
-    /// hybrid loop or fold frame (the construct continues the frame's own
+    /// version), the REPL (its `State` is the bindings map), a `StateAcc`
+    /// loop or fold frame (the construct continues the frame's own
     /// `StateAcc`), and a registered `BranchArm` frame (it continues the arm's
     /// `StateAcc`).
     ///

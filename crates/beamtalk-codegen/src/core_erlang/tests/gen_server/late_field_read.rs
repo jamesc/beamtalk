@@ -182,7 +182,7 @@ fn late_field_read_inside_while_loop_is_not_hoisted_and_compiles() {
 /// A `late` field read inside a `whileTrue:` body whose condition is false
 /// from the very first check — the body never runs, so the guarded read
 /// inside it never executes and must not raise. Driven by a parameter
-/// rather than a mutated local counter: a plain (non-hybrid, non-
+/// rather than a mutated local counter: a plain (non-
 /// direct-params) `whileTrue:` loop that threads a mutated local alongside
 /// *any* field read — eager or `late` — hits a separate, pre-existing
 /// codegen gap (`current_state_var()` names a `StateAcc` the loop's `letrec`
@@ -212,18 +212,13 @@ fn late_field_read_inside_while_loop_that_never_runs_compiles() {
 }
 
 /// ADR 0124 §4e/B3: a `late` field that is *mutated* inside a
-/// `whileTrue:` body must never select Hybrid mode at all
-/// (`select_hybrid_params`, `plan.rs`) — unlike a `late` read, which is
-/// individually skipped by `pre_extract_hybrid_fields`'s `readonly_params`
-/// filter, a mutated field has no such per-field skip in `mutated_params`
-/// (it must stay a plain fun param for the `hybrid_mutated_fields`
-/// rebind-on-write path), so pre-extracting it would still `badkey`-crash
-/// on the loop's very first pre-extraction, before the loop's condition is
-/// even tested once. The whole loop must instead fall back to the ordinary
-/// `StateAcc` convention, where the `late` field's read and write both go
-/// through the guarded per-iteration path.
+/// `whileTrue:` body is never read with a bare `maps:get` ahead of the loop
+/// (the old `Hybrid` loop mode pre-extracted every mutated field that way, and
+/// a `late` slot's key can be absent from `State` (ADR §2), so that read would
+/// `badkey`-crash before the loop's condition is even tested once). Both its
+/// read and its write go through the ordinary guarded per-iteration path.
 #[test]
-fn late_field_mutated_inside_while_loop_does_not_select_hybrid_and_compiles() {
+fn late_field_mutated_inside_while_loop_is_guarded_and_compiles() {
     let src = concat!(
         "typed Actor subclass: CodexClient\n",
         "  late state: total :: Integer\n\n",
@@ -238,13 +233,13 @@ fn late_field_mutated_inside_while_loop_does_not_select_hybrid_and_compiles() {
     let code = codegen_named(src, "codex_client");
 
     // A `late` mutated field must never be pre-extracted with a bare
-    // maps:get ahead of the loop (Hybrid mode's pre-extraction preamble).
+    // maps:get ahead of the loop.
     assert!(
         !code.contains("call 'maps':'get'('total', "),
         "a `late` mutated field must never be pre-extracted with a bare maps:get. Got:\n{code}"
     );
     // The write must go through the guarded per-iteration maps:put path,
-    // not the Hybrid fun-param rebind.
+    // not a fun-param rebind.
     assert!(
         code.contains("call 'maps':'put'('total', "),
         "the `late` field's write must fall back to the ordinary guarded maps:put. Got:\n{code}"

@@ -158,9 +158,8 @@ pub struct CoreErlangGenerator {
     /// loop or arm the closure is *written* in). [`Self::current_frame`] answers
     /// it first; entering a branch context hides it until that context exits.
     pub(in crate::core_erlang) closure_frame: Option<super::threaded_ir::FrameId>,
-    /// The generator's loop-body context — the nine fields (hybrid/direct-params
-    /// mode flags, pre-extracted field
-    /// variable maps) that only have meaning while compiling a loop body,
+    /// The generator's loop-body context — the fields (direct-params
+    /// mode flags and side channels) that only have meaning while compiling a loop body,
     /// grouped into one `control_flow`-owned value. See [`LoopMode`].
     pub(in crate::core_erlang) loop_mode: LoopMode,
     /// Code generation context (`Actor`, `ValueType`, or `Repl`).

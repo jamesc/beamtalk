@@ -6,9 +6,7 @@ use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 
 // ─── Helper constructors ────────────────────────────────────────────────────
 
-/// Creates a bare `CoreErlangGenerator` (not inside a class method,
-/// `Actor` context) — used only to exercise `select_hybrid_params`'s
-/// `generator.in_class_method()` guard in isolation.
+/// Creates a bare `CoreErlangGenerator` (not inside a class method).
 fn plain_generator() -> CoreErlangGenerator {
     CoreErlangGenerator::new("test")
 }
@@ -46,22 +44,12 @@ fn body_with_field_writes(fields: &[&str]) -> BlockMutationAnalysis {
     a
 }
 
-/// Creates a `BlockMutationAnalysis` with both field writes and self-sends.
-fn body_with_field_writes_and_self_sends(fields: &[&str]) -> BlockMutationAnalysis {
-    let mut a = body_with_field_writes(fields);
-    a.has_self_sends = true;
-    a
-}
-
 /// Builds a minimal `ThreadingPlan` for testing computed properties.
 fn make_plan(
     threaded_locals: Vec<String>,
     key_style: KeyStyle,
     use_direct_params: bool,
     use_tuple_acc: bool,
-    use_hybrid_params: bool,
-    readonly_fields: Vec<String>,
-    mutated_fields: Vec<String>,
 ) -> ThreadingPlan {
     ThreadingPlan {
         threaded_locals,
@@ -73,10 +61,7 @@ fn make_plan(
         use_tuple_acc,
         tuple_acc_gate_slots: 0,
         fold_acc_shape: FoldAccShape::Tuple,
-        use_hybrid_params,
-        readonly_fields,
         fallback_reason: StateAccFallbackReason::None,
-        mutated_fields,
         threaded_families: ThreadedFamilies::default(),
     }
 }
@@ -137,131 +122,33 @@ fn fallback_reason_display_all_variants() {
 
 #[test]
 fn convention_label_direct_params() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        true,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, true, false);
     assert_eq!(plan.convention_label(), "direct-params");
 }
 
 #[test]
 fn convention_label_tuple_acc() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        true,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
     assert_eq!(plan.convention_label(), "tuple-acc");
 }
 
 #[test]
-fn convention_label_hybrid() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        true,
-        vec!["f".into()],
-        vec!["g".into()],
-    );
-    assert_eq!(plan.convention_label(), "hybrid");
-}
-
-#[test]
 fn convention_label_stateacc_fallback() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, false);
     assert_eq!(plan.convention_label(), "StateAcc");
-}
-
-// ─── total_extracted_params tests ───────────────────────────────────────────
-
-#[test]
-fn total_extracted_params_empty() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
-    assert_eq!(plan.total_extracted_params(), 0);
-}
-
-#[test]
-fn total_extracted_params_locals_only() {
-    let plan = make_plan(
-        vec!["a".into(), "b".into()],
-        KeyStyle::LocalPrefixed,
-        true,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
-    assert_eq!(plan.total_extracted_params(), 2);
-}
-
-#[test]
-fn total_extracted_params_locals_and_readonly_fields() {
-    let plan = make_plan(
-        vec!["a".into(), "b".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        true,
-        vec!["rf1".into(), "rf2".into(), "rf3".into()],
-        vec!["mf1".into()],
-    );
-    assert_eq!(plan.total_extracted_params(), 5);
 }
 
 // ─── state_key tests ────────────────────────────────────────────────────────
 
 #[test]
 fn state_key_local_prefixed() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec![], KeyStyle::LocalPrefixed, false, false);
     assert_eq!(plan.state_key("count"), "__local__count");
 }
 
 #[test]
 fn state_key_repl_plain() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::ReplPlain,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec![], KeyStyle::ReplPlain, false, false);
     assert_eq!(plan.state_key("count"), "count");
 }
 
@@ -456,189 +343,6 @@ fn select_tuple_acc_blocked_by_destructure() {
         &analysis,
         &effects
     ));
-}
-
-// ─── select_hybrid_params tests ─────────────────────────────────────────────
-
-#[test]
-fn select_hybrid_params_eligible() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_not_allowed() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_empty_threaded() {
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &[],
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_skipped_when_direct_params() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    // use_direct_params = true means hybrid is skipped
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        true,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_value_type() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::ValueType,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_no_field_writes() {
-    let threaded = vec!["x".to_string()];
-    let analysis = clean_body_analysis(); // no field_writes
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_self_sends() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes_and_self_sends(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_cond_state_effects() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let mut effects = clean_effects();
-    effects.cond_has_state_effects = true;
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_class_method() {
-    // ADR 0111 Addendum 9 Question 4 Part B: an otherwise-eligible
-    // body (identical to `select_hybrid_params_eligible`'s fixture) must be
-    // excluded from Hybrid mode once the generator is inside a class method,
-    // since a class method has no `State` map for Hybrid's per-field
-    // pre-extraction to amortize against (a class has no state of its own,
-    // ADR 0153).
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    let mut generator = plain_generator();
-    generator.set_in_class_method(true);
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &generator
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_nlr() {
-    // BT-4523: a `^` stores and carries a whole `State`; a hybrid loop's
-    // `State` omits the fields its parameters hold.
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let mut effects = clean_effects();
-    effects.has_nlr = true;
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-    let reason = ThreadingPlan::determine_fallback_reason(
-        false,
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        &analysis,
-        &effects,
-    );
-    assert!(matches!(reason, StateAccFallbackReason::NonLocalReturn));
 }
 
 // ─── determine_fallback_reason tests ────────────────────────────────────────
@@ -879,19 +583,9 @@ fn letrec_pure_locals_selects_direct_params() {
         &analysis,
         &effects,
     );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
-    );
 
     assert!(direct);
     assert!(!tuple);
-    assert!(!hybrid);
 }
 
 #[test]
@@ -909,41 +603,22 @@ fn foldl_pure_locals_selects_tuple_acc() {
         &analysis,
         &effects,
     );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
-    );
 
     assert!(!direct);
     assert!(tuple);
-    assert!(!hybrid);
 }
 
 #[test]
-fn letrec_field_writes_selects_hybrid() {
-    // Letrec with field writes (no self-sends) should select hybrid.
+fn letrec_field_writes_block_direct_params() {
+    // Letrec with field writes (no self-sends) cannot take direct-params; with
+    // `Hybrid` gone the loop threads `StateAcc`.
     let threaded = vec!["x".to_string()];
     let analysis = body_with_field_writes(&["counter"]);
     let effects = clean_effects();
 
     let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
-    );
 
     assert!(!direct); // field writes block direct-params
-    assert!(hybrid);
 }
 
 #[test]
@@ -961,19 +636,9 @@ fn letrec_self_sends_falls_back_to_stateacc() {
         &analysis,
         &effects,
     );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
-    );
 
     assert!(!direct);
     assert!(!tuple);
-    assert!(!hybrid);
 
     let reason = ThreadingPlan::determine_fallback_reason(
         false,
@@ -990,15 +655,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 
 fn closed_tail(discard: bool) -> String {
     let mut generator = plain_generator();
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        true,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
     plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard)
         .to_pretty_string()
 }

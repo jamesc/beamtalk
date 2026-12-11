@@ -1157,11 +1157,9 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
     case Reply of
         {error, Nlr} when ?IS_NLR(Nlr) ->
             %% A `^` out of a caller-supplied block the class process ran:
-            %% re-thrown as `class_method_result/4` would, and told to the
-            %% test-build commit check as thrown away from home, since the
-            %% block ran in another process (BT-4536). `in_caller_or/6`'s
+            %% re-thrown as `class_method_result/4` would. `in_caller_or/6`'s
             %% `^` never hopped, so it takes `class_method_result/4`'s.
-            beamtalk_actor_state:rethrow_from_away(Nlr);
+            erlang:throw(Nlr);
         _ ->
             class_method_result(ClassPid, Selector, Args, Reply)
     end.
@@ -1365,8 +1363,7 @@ metaclass_send_dispatch(Pid, Selector, Args, Self) ->
             %% `beamtalk_primitive:send/3` routes it here. A plain class literal or
             %% a single `class` send goes through `class_send/3` instead, which is
             %% why this needs its own clause rather than sharing that one.
-            %% The block was away from home in the class process (BT-4536).
-            beamtalk_actor_state:rethrow_from_away(Nlr);
+            erlang:throw(Nlr);
         Other ->
             unwrap_class_call(Other)
     end.

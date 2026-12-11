@@ -73,11 +73,22 @@ teardown(PendingTable) ->
     ).
 
 class_names() ->
-    ['BT3713AbiOldMissing', 'BT3713AbiOldZero', 'BT3713AbiCurrent', 'BT3713AbiHot', 'BT3713AbiErl'] ++
+    ['BT5950OldSuper', 'BT5950NewSub', 'BT5950NewSuper', 'BT5950OldSub'] ++
+        [
+            'BT3713AbiOldMissing',
+            'BT3713AbiOldZero',
+            'BT3713AbiCurrent',
+            'BT3713AbiHot',
+            'BT3713AbiErl'
+        ] ++
         ['BT3722AbiPending', 'BT3722AbiCollected'].
 
 modules() ->
     [
+        'bt@bt5950_old_super',
+        'bt@bt5950_new_sub',
+        'bt@bt5950_new_super',
+        'bt@bt5950_old_sub',
         'bt@bt3713_abi_old_missing',
         'bt@bt3713_abi_old_zero',
         'bt@bt3713_abi_current',
@@ -91,6 +102,9 @@ modules() ->
 %% source of the `module_abi` map entry (empty for a pre-change module).
 %% `OnLoad = true` adds the `-on_load` registration hook a compiled class has.
 compiled_class_source(Module, ClassName, AbiEntry, OnLoad) ->
+    compiled_class_source(Module, ClassName, 'Object', AbiEntry, OnLoad).
+
+compiled_class_source(Module, ClassName, Superclass, AbiEntry, OnLoad) ->
     OnLoadAttr =
         case OnLoad of
             true -> "-on_load(register_class/0).\n";
@@ -102,16 +116,16 @@ compiled_class_source(Module, ClassName, AbiEntry, OnLoad) ->
             "~s"
             "-export(['__beamtalk_meta'/0, register_class/0]).\n"
             "'__beamtalk_meta'() ->\n"
-            "    #{class => '~s', superclass => 'Object', kind => object~s}.\n"
+            "    #{class => '~s', superclass => '~s', kind => object~s}.\n"
             "register_class() ->\n"
             "    case beamtalk_class_builder:register(#{className => '~s',\n"
-            "                                         superclassRef => 'Object',\n"
+            "                                         superclassRef => '~s',\n"
             "                                         moduleName => '~s',\n"
             "                                         meta => '__beamtalk_meta'()}) of\n"
             "        {ok, _Pid} -> ok;\n"
             "        {error, _} = Err -> Err\n"
             "    end.\n",
-            [Module, OnLoadAttr, ClassName, AbiEntry, ClassName, Module]
+            [Module, OnLoadAttr, ClassName, Superclass, AbiEntry, ClassName, Superclass, Module]
         )
     ).
 
@@ -124,6 +138,13 @@ load(Module, Binary) ->
 
 old_binary(Module, ClassName, AbiEntry) ->
     compile_source(compiled_class_source(Module, ClassName, AbiEntry, true)).
+
+%% A module of a class below `Superclass`, declaring `AbiEntry`.
+subclass_binary(Module, ClassName, Superclass, AbiEntry) ->
+    compile_source(compiled_class_source(Module, ClassName, Superclass, AbiEntry, true)).
+
+current_abi_entry() ->
+    lists:flatten(io_lib:format(", module_abi => ~p", [beamtalk_module_abi:abi()])).
 
 %%====================================================================
 %% Registration (the module's -on_load hook)
@@ -153,7 +174,7 @@ registration_test_() ->
                     %% `module_abi`, and its `on:do:` calls the since-deleted
                     %% class-variable snapshot. The gate must refuse it before any
                     %% of that code can run.
-                    ?assertEqual(4, beamtalk_module_abi:abi()),
+                    ?assertEqual(5, beamtalk_module_abi:abi()),
                     Mod = 'bt@bt5163_pre_adr0153',
                     Bin = old_binary(Mod, 'BT5163PreAdr0153', ", class_var_abi => 3"),
                     ?assertMatch({error, on_load_failure}, load(Mod, Bin)),
@@ -167,7 +188,7 @@ registration_test_() ->
                     ?assertMatch(
                         #beamtalk_error{
                             kind = abi_mismatch,
-                            details = #{expected := 4, found := missing}
+                            details = #{expected := 5, found := missing}
                         },
                         Error
                     ),
@@ -229,6 +250,74 @@ registration_test_() ->
                 Bin = old_binary(Mod, 'BT3713AbiCurrent', Abi),
                 ?assertMatch({module, Mod}, load(Mod, Bin)),
                 ?assert(is_pid(beamtalk_class_registry:whereis_class('BT3713AbiCurrent')))
+            end}
+        ]
+    end}.
+
+%%====================================================================
+%% Mixed-mode cells (ADR 0156 Phase 3): an old module never meets a new one
+%%====================================================================
+
+%% Before ADR 0156 a compiled actor method threaded its own `State`; now every
+%% one stores the `State` it is given to the cell on entry and answers the
+%% cell. Old code passing `State` to new code that ignores it, or new code
+%% reading the cell after old code that never wrote it, would see a cell that
+%% is behind, silently. The gate keeps the two kinds apart in both directions:
+%% the older module is refused with `abi_mismatch` (found = 4, the previous
+%% ABI) and nothing of it registers, so no old class ever joins the chain of a
+%% new class, as its superclass or its subclass.
+mixed_mode_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(_) ->
+        [
+            {"an old superclass is refused and never joins its new subclass's chain", fun() ->
+                Super = 'bt@bt5950_old_super',
+                Sub = 'bt@bt5950_new_sub',
+                OldBin = subclass_binary(Super, 'BT5950OldSuper', 'Object', ", module_abi => 4"),
+                ?assertMatch({error, on_load_failure}, load(Super, OldBin)),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5950OldSuper')),
+                ?assertMatch(
+                    [
+                        {'BT5950OldSuper', #beamtalk_error{
+                            kind = abi_mismatch, details = #{expected := 5, found := 4}
+                        }}
+                    ],
+                    beamtalk_class_registry:drain_pending_load_errors_by_names([
+                        'BT5950OldSuper'
+                    ])
+                ),
+                %% The new subclass registers (a class does not need its superclass
+                %% registered first), but the old superclass never joins its chain:
+                %% none of its threaded-convention code can run under a new class.
+                NewBin = subclass_binary(
+                    Sub, 'BT5950NewSub', 'BT5950OldSuper', current_abi_entry()
+                ),
+                ?assertMatch({module, Sub}, load(Sub, NewBin)),
+                ?assert(is_pid(beamtalk_class_registry:whereis_class('BT5950NewSub'))),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5950OldSuper'))
+            end},
+            {"a new superclass registers and its old subclass is refused", fun() ->
+                Super = 'bt@bt5950_new_super',
+                Sub = 'bt@bt5950_old_sub',
+                NewBin = subclass_binary(Super, 'BT5950NewSuper', 'Object', current_abi_entry()),
+                ?assertMatch({module, Super}, load(Super, NewBin)),
+                ?assert(is_pid(beamtalk_class_registry:whereis_class('BT5950NewSuper'))),
+                OldBin = subclass_binary(
+                    Sub, 'BT5950OldSub', 'BT5950NewSuper', ", module_abi => 4"
+                ),
+                ?assertMatch({error, on_load_failure}, load(Sub, OldBin)),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5950OldSub')),
+                ?assertMatch(
+                    [
+                        {'BT5950OldSub', #beamtalk_error{
+                            kind = abi_mismatch, details = #{expected := 5, found := 4}
+                        }}
+                    ],
+                    beamtalk_class_registry:drain_pending_load_errors_by_names([
+                        'BT5950OldSub'
+                    ])
+                ),
+                %% The new superclass is untouched by the refused subclass.
+                ?assert(is_pid(beamtalk_class_registry:whereis_class('BT5950NewSuper')))
             end}
         ]
     end}.

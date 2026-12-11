@@ -4,7 +4,6 @@
 //! `on:do:` tier-1 try, the structural fallbacks and the threaded exception
 //! body lowering (split from `exception_handling.rs`).
 
-use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
 use super::super::threaded_expr::ProducerTail;
@@ -171,20 +170,11 @@ impl CoreErlangGenerator {
         // method's frame). The cleanup is a closure, which writes only the
         // actor-state cell, in place, and the method a `^` returns from
         // commits the cell (ADR 0146): the throw is re-raised as it came
-        // (`ensure_nlr_relay`). `note_unwound/1` tells the test-build commit
-        // check that the cell may be ahead of it now; for any other
-        // exception it does nothing.
+        // (`ensure_nlr_relay`).
         let cleanup_apply = || docvec!["apply ", leaf::var(cleanup_param.to_string()), " ()"];
         let other = form::seq(
             self.annotate_current_send_call(cleanup_apply()),
-            form::seq(
-                actor_state_call(
-                    actor_state_helper::NOTE_UNWOUND,
-                    [leaf::var(error_var.clone())],
-                ),
-                Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone()),
-                Layout::Flat,
-            ),
+            Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone()),
             Layout::Flat,
         );
         self.ensure_catch(

@@ -1231,7 +1231,7 @@ impl CoreErlangGenerator {
                 _ => None,
             })
             .unwrap_or(version_before);
-        super::render_state_prefix(self.loop_mode.in_hybrid_loop, self.in_loop_body, version)
+        super::render_state_prefix(self.in_loop_body, version)
     }
 
     /// A child the sequencing rule never compiles ahead of its parent: a
@@ -1419,30 +1419,6 @@ impl CoreErlangGenerator {
         );
         let mut ctx = RenderCtx::new(self);
         render(prelude, &mut ctx)
-    }
-
-    /// BT-3811: [`Self::threaded_prelude_doc`] for a `Document`-returning
-    /// consumer of a hybrid field rebind
-    /// ([`Self::lower_hybrid_field_rebind`]). The statements are checked
-    /// against `frame` (the caller's) before they are flattened to text,
-    /// where no later verification can see them. The caller derives `frame`
-    /// once and passes it to both the lowering and this check, so the check
-    /// guards a later edit that lowers a nested piece under another frame;
-    /// the full-walk `BindFrameMismatch` over the spliced `Vec<ThreadedStmt>`
-    /// consumers is the independent check.
-    pub(super) fn rendered_field_rebind_doc(
-        &mut self,
-        stmts: &[ThreadedStmt],
-        frame: FrameId,
-        span: Span,
-    ) -> Document<'static> {
-        let errors = super::threaded_ir::verify_bind_frames(stmts, frame);
-        self.report_threaded_ir_verify_errors(
-            &errors,
-            "hybrid field rebind lowered in a different frame than its caller's",
-            span,
-        );
-        self.threaded_prelude_doc(stmts)
     }
 
     /// ADR 0118 phase 1a: for a consumer whose existing lowering

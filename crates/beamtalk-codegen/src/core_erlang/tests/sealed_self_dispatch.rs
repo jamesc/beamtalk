@@ -31,11 +31,6 @@ fn cell_sealed_own_keyword_method_calls_standalone_fn_directly() {
         "  go => (self add: 1 to: 2) + 1\n",
     ));
     assert_has(
-        "the module is cell-mode shaped",
-        &code,
-        &["'beamtalk_cell_mode' = ['true']"],
-    );
-    assert_has(
         "arguments bound first, then passed before Self and the state taken from the cell",
         &code,
         &[

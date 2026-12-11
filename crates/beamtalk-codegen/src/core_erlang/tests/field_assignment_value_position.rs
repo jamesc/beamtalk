@@ -219,11 +219,10 @@ const SHAPES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Whole-method programs for the mixed-family hybrid loops (a field written in the loop
-/// body both directly and as a nested operand, so the loop extracts both as fun
-/// parameters), where the assignment is the loop body's own statement shape rather than an
+/// Whole-method programs for loops that write a field both directly and as a nested
+/// operand, where the assignment is the loop body's own statement shape rather than an
 /// operand of a templated position.
-const HYBRID_LOOP_METHODS: &[(&str, &str)] = &[
+const FIELD_WRITING_LOOP_METHODS: &[(&str, &str)] = &[
     (
         "while_nested_rhs",
         "    i := 0.\n    [i < 3] whileTrue: [self.m := (self.n := i). i := i + 1].\n    self.n\n",
@@ -267,8 +266,8 @@ const HYBRID_LOOP_METHODS: &[(&str, &str)] = &[
 const SHAPE_FAMILIES: &[std::ops::Range<usize>] = &[0..5, 5..11, 11..20, 20..30];
 
 /// Every position of [`POSITIONS`] in one family of [`SHAPES`]: the whole
-/// proof is the per-family tests below (and the hybrid loops,
-/// [`field_assignment_value_position_corpus_hybrid_loops`]).
+/// proof is the per-family tests below (and the field-writing loops,
+/// [`field_assignment_value_position_corpus_field_writing_loops`]).
 fn field_assignment_value_position_corpus(shapes: &[(&str, &str)]) {
     let passes = |src: &str| {
         catch_unwind(AssertUnwindSafe(|| {
@@ -326,10 +325,10 @@ beamtalk_core::per_family_tests! {
     field_assignment_value_position_corpus_iteration_and_nil_shapes => 3,
 }
 
-/// The mixed-family hybrid loops of [`HYBRID_LOOP_METHODS`], each a whole
+/// The field-writing loops of [`FIELD_WRITING_LOOP_METHODS`], each a whole
 /// method: the rest of the actor corpus above.
 #[test]
-fn field_assignment_value_position_corpus_hybrid_loops() {
+fn field_assignment_value_position_corpus_field_writing_loops() {
     let passes = |src: &str| {
         catch_unwind(AssertUnwindSafe(|| {
             assert_compiles_through_erlc("test", &codegen(src));
@@ -340,15 +339,14 @@ fn field_assignment_value_position_corpus_hybrid_loops() {
     // BT-3982: every row also with its nested field write `(self.n := X)`
     // spliced into each evaluated-block `EXPRS` form (`[:y | self.n := y]
     // value: X` and friends): the loop plan leaves evaluated blocks out of
-    // its control-flow guard, so such a body may take hybrid params and its
-    // producer lowers there.
+    // its control-flow guard, and its producer lowers in the loop body.
     let evaluated = [
         "([:y | self.n := y] value: X)",
         "[self.n := X] value",
         "([:a :b | self.n := a] value: X value: 0)",
     ];
     let mut cases: Vec<(String, String)> = Vec::new();
-    for (name, body) in HYBRID_LOOP_METHODS {
+    for (name, body) in FIELD_WRITING_LOOP_METHODS {
         cases.push(((*name).to_string(), (*body).to_string()));
         let Some(start) = body.find("(self.n := ") else {
             continue;
@@ -368,12 +366,12 @@ fn field_assignment_value_position_corpus_hybrid_loops() {
     for (name, body) in &cases {
         let src = format!("{HEADER}\n  probe =>\n{body}");
         if !passes(&src) {
-            failures.push(format!("hybrid_loop / {name}:\n{src}"));
+            failures.push(format!("field_writing_loop / {name}:\n{src}"));
         }
     }
     assert!(
         failures.is_empty(),
-        "{} hybrid-loop field-assignment case(s) fail verified codegen:\n\n{}",
+        "{} field-writing-loop field-assignment case(s) fail verified codegen:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );

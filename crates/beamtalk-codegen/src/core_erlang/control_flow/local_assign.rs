@@ -118,8 +118,8 @@ impl CoreErlangGenerator {
 
     /// ADR 0111 Addendum 15: `Bind`-producing local-var-update lowering shared
     /// by both `Letrec` (`control_flow::body::lower_letrec_body`) and `Foldl*`
-    /// (`control_flow::body::lower_foldl_body`) direct-params/tuple-acc/
-    /// hybrid-mode bodies — the sole surviving implementation of this shape
+    /// (`control_flow::body::lower_foldl_body`) direct-params/tuple-acc
+    /// bodies — the sole surviving implementation of this shape
     /// since both migrations' hand-built `Document` predecessor
     /// (`generate_direct_var_update_in_loop`) was deleted once every
     /// call site converted to this `ThreadedStmt::Bind` producer
@@ -163,9 +163,9 @@ impl CoreErlangGenerator {
         let source = self.direct_local_identity(&id.name, frame);
 
         // BT-3493: the RHS is itself a field write (`r := (self.x :=
-        // ...)`, at any parenthesization depth) — hybrid/direct-params mode
+        // ...)`, at any parenthesization depth) — direct-params mode
         // threads a field write through `lower_field_assignment_bind`'s
-        // own hybrid-mutated-field/plain dispatch (the SAME
+        // own plain dispatch (the SAME
         // producer this loop's own bare `self.field := ...` statements
         // already lower through), never through this function's generic
         // `expression_doc` compile below, which has no way to fold that
@@ -205,7 +205,7 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    /// The identity `local` has in a direct-params/tuple-acc/hybrid loop
+    /// The identity `local` has in a direct-params/tuple-acc loop
     /// body's rebind chain before its next rebind:
     /// [`VersionPrefix::Local`] at the loop's own `produces` seed until the
     /// first rebind, [`VersionPrefix::Gensym`] of the current `lookup_var`
@@ -220,7 +220,7 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// Rebinds `local` to `value` in a direct-params/tuple-acc/hybrid loop
+    /// Rebinds `local` to `value` in a direct-params/tuple-acc loop
     /// body: a fresh name in generator scope and the `Bind` from `source`
     /// (its identity before the rebind) that extends the loop's argument
     /// chain, which `final_loop_arg_identities` traces.
@@ -380,7 +380,7 @@ impl CoreErlangGenerator {
 pub(in crate::core_erlang) enum LocalWrite {
     /// The `let` alone: a block local no construct threads out.
     Plain,
-    /// A rebind in a direct-params/tuple-acc/hybrid loop's argument chain.
+    /// A rebind in a direct-params/tuple-acc loop's argument chain.
     Direct,
     /// The frame's scratch-slot `Put`.
     Slot,
