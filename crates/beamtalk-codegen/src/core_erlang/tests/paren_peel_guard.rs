@@ -149,7 +149,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("beamtalk-codegen/src/core_erlang/threading_analysis.rs", 3),
     (
         "beamtalk-codegen/src/core_erlang/value_type_codegen/body.rs",
-        9,
+        8,
     ),
     // BT-5031: two more statement peels: each statement of a value-type
     // conditional arm, and the same statement handed to the field-write guard.

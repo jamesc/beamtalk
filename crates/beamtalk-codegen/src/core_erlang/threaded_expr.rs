@@ -177,8 +177,11 @@ impl CoreErlangGenerator {
     ///
     /// * loops / foldl list-ops yielding `{Value, StateAcc}` — element 1 is unwrapped
     ///   (loops put `'nil'` there; foldl list-ops put the collected/folded value);
-    /// * read+write conditionals — inlined as a `case` binding the branch's logical
-    ///   value, avoiding the 0-arg dispatch crash on a stateful arity-1 block.
+    /// * read+write conditionals and `on:do:`/`ensure:` — lowered by their
+    ///   producers (`conditional_producer_locals`, `exception_producer_locals`),
+    ///   which avoids the 0-arg dispatch crash on a stateful arity-1 block. A
+    ///   literal-arm one no producer lowered is an internal error (BT-6012), not
+    ///   a fall-back to the generic path.
     ///
     /// The threaded locals do not escape in last position, so tuple element 2 is
     /// discarded. Redundant parentheses (`^(items collect: …)`) are peeled so
@@ -262,18 +265,19 @@ impl CoreErlangGenerator {
                 " in\n",
             ]);
             result_var
-        } else if self.is_conditional_with_vt_local_threading(expr) {
-            match self.emit_vt_conditional_case_to_var(expr, &mut parts)? {
-                Some(result_var) => result_var,
-                None => return Ok(None),
-            }
-        } else if self.is_exception_construct_with_vt_local_threading(expr) {
-            // `on:do:`/`ensure:` — the third construct family this
-            // recognizes, alongside loops/foldl-list-ops and read+write
-            // conditionals. (ADR 0122: this predicate also answers `true`
-            // for `SelfVt` family threading, folding what used to be a
-            // two-predicate OR here into one call.)
-            self.emit_vt_exception_tuple_unwrap_to_var(expr, &mut parts)?
+        } else if (Self::vt_conditional_has_literal_arms(expr)
+            && self.is_conditional_with_vt_local_threading(expr))
+            || self.is_exception_construct_with_vt_local_threading(expr)
+        {
+            // BT-6012: the producers above lower every such construct the validator
+            // accepts. Returning `None` would send the stateful block through the
+            // generic path (`True>>ifTrue:` calls it with 0 args and crashes), so a
+            // construct reaching here is a compiler bug: say so.
+            return Err(CodeGenError::Internal(format!(
+                "BT-6012: a last-position threading construct was not lowered by its \
+                 producer: {:?}",
+                expr.span()
+            )));
         } else {
             return Ok(None);
         };
