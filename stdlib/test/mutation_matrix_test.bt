@@ -2747,6 +2747,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileOnDoInDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileTryDoInDo =>
@@ -2754,6 +2755,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileTryDoInDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileOnDoInToDo =>
@@ -2761,6 +2763,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileOnDoInToDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileTryDoInToDo =>
@@ -2768,6 +2771,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileTryDoInToDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileOnDoInTimes =>
@@ -2775,6 +2779,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileOnDoInTimes: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileTryDoInTimes =>
@@ -2782,6 +2787,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileTryDoInTimes: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileOnDoInInject =>
@@ -2789,6 +2795,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileOnDoInInject: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileTryDoInInject =>
@@ -2796,6 +2803,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileTryDoInInject: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileOnDoInWhile =>
@@ -2803,6 +2811,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileOnDoInWhile: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassTakeWhileTryDoInWhile =>
@@ -2810,6 +2819,7 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass takeWhileTryDoInWhile: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testClassSortOnDoInDo =>
@@ -2888,6 +2898,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileOnDoInDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileTryDoInDo =>
@@ -2896,6 +2907,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileTryDoInDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileOnDoInToDo =>
@@ -2904,6 +2916,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileOnDoInToDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileTryDoInToDo =>
@@ -2912,6 +2925,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileTryDoInToDo: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileOnDoInTimes =>
@@ -2920,6 +2934,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileOnDoInTimes: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileTryDoInTimes =>
@@ -2928,6 +2943,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileTryDoInTimes: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileOnDoInInject =>
@@ -2936,6 +2952,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileOnDoInInject: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileTryDoInInject =>
@@ -2944,6 +2961,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileTryDoInInject: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileOnDoInWhile =>
@@ -2952,6 +2970,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileOnDoInWhile: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueTakeWhileTryDoInWhile =>
@@ -2960,6 +2979,7 @@ TestCase subclass: MutationMatrixTest
     n := v takeWhileTryDoInWhile: #(1, 2, 30, 4) tally: tally
     self assert: n equals: tally count
     self assert: n > 0 equals: true
+    self assert: n equals: 6
     tally stop
 
   testValueSortOnDoInDo =>

@@ -1056,7 +1056,7 @@ fn arm_statement_lowers(
         // receiver of a message, an assignment's value) the Phase 0 position
         // check rejects a list-op write inside it (BT-3913), so the arm must not
         // be judged a producer on its account.
-        let exception_statement_producer: &dyn Fn(&Expression) -> bool = if e.span() == top.span() {
+        let exception_statement_producer: &dyn Fn(&Expression) -> bool = if std::ptr::eq(e, top) {
             statement_producer
         } else {
             &|_| false
