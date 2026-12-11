@@ -239,7 +239,41 @@ impl CoreErlangGenerator {
                 continue;
             }
 
+            // BT-4000: `self.f := <conditional whose receiver is sequenced>` is
+            // lowered by C1, whose `lower_field_assignment_bind` threads the
+            // value ahead, so the receiver's `Bind`s are this arm's own
+            // statements rather than text inside a raw tuple. BT-3982: so is
+            // `self.f := <evaluated block that is a producer>`.
+            let kind = match kind {
+                BodyExprKind::FieldAssignmentControlFlow
+                    if matches!(expr, Expression::Assignment { value, .. }
+                        if self.is_construct_with_sequenced_operand(value)
+                            || self.evaluated_block_is_producer(value)) =>
+                {
+                    BodyExprKind::FieldAssignment
+                }
+                kind => kind,
+            };
             match kind {
+                // C1
+                BodyExprKind::FieldAssignment => {
+                    self.lower_stmt_field_assignment(
+                        cx,
+                        &mut StmtTail::Arm {
+                            last_result: &mut last_result,
+                        },
+                        &mut stmts,
+                    )?;
+                }
+                // C6 — `self.f := <control-flow-with-mutations>`: lowered only in
+                // cell mode now.
+                BodyExprKind::FieldAssignmentControlFlow => {
+                    return Err(CodeGenError::Internal(
+                        "a `self.field :=` whose value is control flow with mutations is \
+                         lowered only in cell mode"
+                            .to_string(),
+                    ));
+                }
                 // C2/C3/C4
                 BodyExprKind::LocalAssignPure | BodyExprKind::LocalAssignControlFlow => {
                     self.lower_arm_local_assign(cx, &mut last_result, &mut stmts)?;

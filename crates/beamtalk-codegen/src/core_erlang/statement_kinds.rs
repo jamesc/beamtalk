@@ -77,6 +77,20 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
+    /// `BodyExprKind::FieldAssignment`: `self.field := value` (C1).
+    pub(super) fn lower_stmt_field_assignment(
+        &mut self,
+        cx: StmtCx<'_>,
+        tail: &mut StmtTail<'_>,
+        stmts: &mut Vec<ThreadedStmt>,
+    ) -> Result<()> {
+        let val_var = self.lower_field_assignment_bind(cx.expr, cx.frame, cx.span, stmts)?;
+        if cx.is_last {
+            self.deliver_last_var(tail, val_var, cx.span, stmts)?;
+        }
+        Ok(())
+    }
+
     /// `BodyExprKind::DestructureAssignment`: `{a, b} := expr`.
     ///
     /// How the body writes the names it binds follows from the tail: the

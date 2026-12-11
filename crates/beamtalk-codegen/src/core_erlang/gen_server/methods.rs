@@ -48,6 +48,12 @@ pub(crate) fn extract_package_from_module_name(module_name: &str) -> Option<Stri
 pub(in crate::core_erlang) enum BodyExprKind {
     /// `^ value` — early return from method.
     EarlyReturn,
+    /// `self.field := value` — direct field assignment.
+    FieldAssignment,
+    /// `self.field := expr` where the RHS is control flow with mutations.
+    /// Its threaded lowering is gone (ADR 0156: cell mode lowers it); see
+    /// [`CoreErlangGenerator::classify_body_expr`].
+    FieldAssignmentControlFlow,
     /// `var := expr` where the RHS is control flow with field mutations.
     LocalAssignControlFlow,
     /// `var := expr` — simple local assignment.
@@ -418,6 +424,16 @@ impl CoreErlangGenerator {
             return BodyExprKind::EarlyReturn;
         }
 
+        // self.field := value — sub-classify by RHS for control flow with mutations
+        if self.is_field_assignment(expr) {
+            if let Expression::Assignment { value, .. } = expr
+                && self.control_flow_has_mutations(value)
+            {
+                return BodyExprKind::FieldAssignmentControlFlow;
+            }
+            return BodyExprKind::FieldAssignment;
+        }
+
         // var := expr — sub-classify by RHS
         if Self::is_local_var_assignment(expr) {
             if let Expression::Assignment { value, .. } = expr
@@ -581,6 +597,14 @@ impl CoreErlangGenerator {
             let cx = StmtCx::root(expr, span, is_last);
 
             match kind {
+                BodyExprKind::FieldAssignment => {
+                    self.lower_stmt_field_assignment(cx, &mut StmtTail::Reply, &mut stmts)
+                }
+                BodyExprKind::FieldAssignmentControlFlow => Err(CodeGenError::Internal(
+                    "a `self.field :=` whose value is control flow with mutations is lowered \
+                     only in cell mode"
+                        .to_string(),
+                )),
                 BodyExprKind::LocalAssignControlFlow => {
                     self.lower_reply_local_assign_control_flow(cx, &mut stmts)
                 }
