@@ -11,8 +11,8 @@ use super::super::exception_forms::{CatchVars, wrap_and_reraise_doc};
 use super::super::{CoreErlangGenerator, NlrBoundary};
 use super::ir::{
     AccParam, BindOp, CallSiteLine, CarrierSlot, CatchClause, CatchStep, CellBoundary,
-    EnsureCatchVars, EnsureForeignNlr, EnsureNlrRelay, FastPath, FoldAccShape, ForeignCleanupBody,
-    FrameId, KeyedFoldCall, LOOP_FN_STEM, LoopCounter, NlrCarry, NlrThrowShape, OnDoCatchVars,
+    EnsureCatchVars, EnsureForeignNlr, EnsureNlrRelay, FoldAccShape, ForeignCleanupBody, FrameId,
+    KeyedFoldCall, LOOP_FN_STEM, LoopCounter, NlrCarry, NlrThrowShape, OnDoCatchVars,
     RebindLowering, RethrowSlot, ThreadedStmt, ThreadingMode, TokenId, TryRegion, ValueRef,
     VersionPrefix, VersionedVar,
 };
@@ -319,48 +319,13 @@ pub(in crate::core_erlang) fn render(
                 docs.push(render(body, ctx));
             }
             ThreadedStmt::NlrThrow { .. } => docs.push(render_nlr_throw(stmt, ctx)),
-            ThreadedStmt::SyncedCall {
-                store,
-                call,
-                result,
-                load,
-                fast_path,
-                ..
-            } => docs.push(match (fast_path, result, load) {
-                // BT-4279: a fast path renders only when the bracket has a
-                // result and a reload; the verifier
-                // reports any other shape (`FastPathOnUnsplittableBracket`),
-                // which then renders as the plain bracket.
-                (Some(fast), Some(result), Some(load)) => {
-                    render_fast_path_synced_call(store, call, result, load, fast, ctx)
-                }
-                _ => render_synced_call(store, call, result.as_deref(), load.as_ref(), ctx),
-            }),
         }
     }
     Document::Vec(docs)
 }
 
-thread_local! {
-    /// A cell store was emitted since the last [`take_cell_store_emitted`].
-    static CELL_STORE_EMITTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether any cell store was emitted since the last call, and clears the mark.
-/// A method that stored an intermediate `State` leaves the cell older than its
-/// answer, so its reply stores the final `State` back (`with_exit_store`). The
-/// mark is set by [`cell_put_call`], the one emitter of every store, so a new
-/// store site cannot be missed. Both method-body lowering wrappers reset the
-/// mark on entry, so it never leaks from one body (or a failed lowering) into
-/// the next; bodies are never nested, so no inner lowering can consume an
-/// outer body's mark early. A stale mark only adds a harmless exit store.
-pub(in crate::core_erlang) fn take_cell_store_emitted() -> bool {
-    CELL_STORE_EMITTED.with(std::cell::Cell::take)
-}
-
 /// `call 'beamtalk_actor_state':'store'(<state>)`: the one emitter of every
-/// cell store: the [`ThreadedStmt::SyncedCall`] bracket, the `on:do:` and
-/// `ensure:` boundaries, the `^` pre-throw store and the exit store. `store/1`
+/// cell store: the `on:do:` and `ensure:` boundaries and the `^` pre-throw store. `store/1`
 /// keeps the cell's current owner so a store made while another actor's state
 /// is installed (a nested away `super_send/5`) does not claim that state for
 /// the host process.
@@ -382,92 +347,20 @@ pub(in crate::core_erlang) fn cell_put_unwound_call(
     cell_store_call(actor_state_helper::STORE_UNWOUND, [throw, state])
 }
 
-/// Every cell store, marking it for [`take_cell_store_emitted`].
+/// Every cell store.
 fn cell_store_call<const N: usize>(
     helper: Helper<N>,
     args: [Document<'static>; N],
 ) -> Document<'static> {
-    CELL_STORE_EMITTED.with(|c| c.set(true));
     actor_state_call(helper, args)
 }
 
 /// `call 'beamtalk_actor_state':'take'()`: the one emitter of every cell
-/// reload: the [`ThreadedStmt::SyncedCall`] bracket and the loop-exit packs
+/// reload: the loop-exit packs
 /// BT-4121 weaves it into (a flagged stateless loop seeds its exit pack from
 /// the cell, which holds the loop's slow-path writes).
 pub(in crate::core_erlang) fn cell_take_call() -> Document<'static> {
     actor_state_call(actor_state_helper::TAKE, [])
-}
-
-/// Renders one [`ThreadedStmt::SyncedCall`] (ADR 0137 §1): the store of
-/// `store` to the cell, the call, and (unless the call is store-only) the
-/// reload of the cell as `load`.
-fn render_synced_call(
-    store: &VersionedVar,
-    call: &Document<'static>,
-    result: Option<&str>,
-    load: Option<&VersionedVar>,
-    ctx: &RenderCtx,
-) -> Document<'static> {
-    let store_name = ctx.resolve_prefix(store);
-    let mut parts: Vec<Document<'static>> =
-        vec![form::let_discard(cell_put_call(leaf::var(store_name)))];
-    match result {
-        Some(result) => parts.push(form::let_prefix(
-            leaf::var(result.to_string()),
-            call.clone(),
-        )),
-        None => parts.push(call.clone()),
-    }
-    if let Some(load) = load {
-        let load_name = ctx.resolve_prefix(load);
-        parts.push(form::let_prefix(leaf::var(load_name), cell_take_call()));
-    }
-    Document::Vec(parts)
-}
-
-/// BT-4279: renders a [`ThreadedStmt::SyncedCall`] with a [`FastPath`]: the
-/// guard's `true` arm hands the fast value and the stored `State` through
-/// unchanged; every other arm is the bracket, store, call and reload.
-fn render_fast_path_synced_call(
-    store: &VersionedVar,
-    call: &Document<'static>,
-    result: &str,
-    load: &VersionedVar,
-    fast: &FastPath,
-    ctx: &RenderCtx,
-) -> Document<'static> {
-    let store_name = ctx.resolve_prefix(store);
-    let load_name = ctx.resolve_prefix(load);
-    let fast_arm = form::clause(
-        [leaf::atom("true")],
-        None,
-        form::values([fast.fast.clone(), leaf::var(store_name.clone())]),
-        Layout::Flat,
-    );
-    let slow_arm = form::clause(
-        [leaf::var("_")],
-        None,
-        docvec![
-            form::let_discard(cell_put_call(leaf::var(store_name))),
-            form::let_prefix(leaf::var(fast.slow_result.clone()), call.clone()),
-            form::let_prefix(leaf::var(fast.slow_state.clone()), cell_take_call()),
-            form::values([
-                leaf::var(fast.slow_result.clone()),
-                leaf::var(fast.slow_state.clone()),
-            ]),
-        ],
-        Layout::Flat,
-    );
-    docvec![
-        fast.bindings.clone(),
-        form::let_values(
-            [leaf::var(result.to_string()), leaf::var(load_name)],
-            form::case_of(fast.test.clone(), [fast_arm, slow_arm], Layout::Flat),
-            Document::Nil,
-            Layout::Flat,
-        ),
-    ]
 }
 
 /// Renders one [`ThreadedStmt::NlrThrow`]: `let R = call
@@ -1398,12 +1291,6 @@ fn final_loop_arg_identities(
                 ThreadedStmt::Bind { source, target, .. } if *source == current => {
                     Some(target.clone())
                 }
-                // ADR 0137: a bracket's reload steps the `State` chain like a `Bind`.
-                ThreadedStmt::SyncedCall {
-                    store,
-                    load: Some(load),
-                    ..
-                } if *store == current => Some(load.clone()),
                 // ADR 0131 §2: a member rebind of a `DirectParams`/`Hybrid`/
                 // `TupleAcc` frame joins the chain exactly like a `Bind`.
                 ThreadedStmt::LocalRebind {
@@ -1590,34 +1477,18 @@ fn render_bind(
     let target_name = ctx.resolve_prefix(target);
     let source_name = ctx.resolve_prefix(source);
     match op {
-        BindOp::Put { field, value } => {
-            let put = form::let_prefix(
-                leaf::var(target_name.clone()),
-                form::call(
-                    "maps",
-                    "put",
-                    [
-                        leaf::atom(field.clone()),
-                        render_value(value, ctx),
-                        leaf::var(source_name),
-                    ],
-                ),
-            );
-            // ADR 0137 §5: inside an `ensure:` protected body a field write also
-            // stores the new version to the cell (a local's scratch key is not a
-            // field).
-            if ctx.generator.ensure_write_through > 0
-                && target.prefix == VersionPrefix::State
-                && !field.starts_with(super::ir::LOCAL_STATE_KEY_PREFIX)
-            {
-                docvec![
-                    put,
-                    form::let_discard(cell_put_call(leaf::var(target_name)))
-                ]
-            } else {
-                put
-            }
-        }
+        BindOp::Put { field, value } => form::let_prefix(
+            leaf::var(target_name),
+            form::call(
+                "maps",
+                "put",
+                [
+                    leaf::atom(field.clone()),
+                    render_value(value, ctx),
+                    leaf::var(source_name),
+                ],
+            ),
+        ),
         #[cfg(test)]
         BindOp::Unpack { field } => form::let_prefix(
             leaf::var(target_name),
@@ -1627,20 +1498,7 @@ fn render_bind(
                 [leaf::atom(field.clone()), leaf::var(source_name)],
             ),
         ),
-        BindOp::Direct(value) => {
-            let bind = form::let_prefix(leaf::var(target_name.clone()), render_value(value, ctx));
-            // ADR 0137 §5: a `State` version a compiled self-send hands back inside an
-            // `ensure:` protected body is stored too, so the cleanup of a failed
-            // body sees what the send changed.
-            if ctx.generator.ensure_write_through > 0 && target.prefix == VersionPrefix::State {
-                docvec![
-                    bind,
-                    form::let_discard(cell_put_call(leaf::var(target_name)))
-                ]
-            } else {
-                bind
-            }
-        }
+        BindOp::Direct(value) => form::let_prefix(leaf::var(target_name), render_value(value, ctx)),
     }
 }
 

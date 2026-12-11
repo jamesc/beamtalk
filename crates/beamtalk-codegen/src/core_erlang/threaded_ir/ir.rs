@@ -69,9 +69,6 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     /// Guarded operator in the body or condition (BT-4121: a hybrid loop
     /// cannot bracket its slow path, so the loop threads `StateAcc`).
     GuardedOperator,
-    /// A call that may run user code in the body or condition, bracketed with
-    /// a `State` store/reload (ADR 0137, BT-4269).
-    SyncedUserCodeCall,
     /// A `^` in a body that writes fields (BT-4523): a hybrid loop holds
     /// those writes in parameters its `State` omits, and a `^` stores and
     /// carries that `State`, so the loop threads `StateAcc`.
@@ -104,9 +101,6 @@ impl std::fmt::Display for StateAccFallbackReason {
             }
             Self::GuardedOperator => {
                 write!(f, "guarded operator in loop body or condition")
-            }
-            Self::SyncedUserCodeCall => {
-                write!(f, "call that may run user code in loop body or condition")
             }
             Self::NonLocalReturn => {
                 write!(f, "`^` in a field-writing loop body or condition")
@@ -1226,62 +1220,6 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         span: Span,
     },
 
-    /// ADR 0137 §1–2 (Phase 2a, BT-4020): the bracket around a call that may
-    /// run user code in this process. Stores the threaded `State` version
-    /// `store` to the actor-state cell (`beamtalk_actor_state`'s `'$bt_actor_state'`),
-    /// makes the call, then reloads the cell as the next version `load`:
-    ///
-    /// ```erlang
-    /// let _ = call 'beamtalk_actor_state':'store'(State3) in
-    /// let R = <call> in
-    /// let State4 = call 'beamtalk_actor_state':'take'() in
-    /// ```
-    ///
-    /// The one node the send emitter builds for such a call; the generator
-    /// reports [`VerifyError::UnbracketedUserCodeSend`](super::verify::VerifyError::UnbracketedUserCodeSend)
-    /// for any call that may run user code and was not built into one.
-    ///
-    /// `load` steps the `State` family exactly like a [`Bind`](Self::Bind)
-    /// from `store`, so the verifier counts it as one. `load` is `None` for
-    /// the store-only form: a call whose callee hands the next `State` back
-    /// explicitly (a self-send passing a possible block, whose `{reply, R,
-    /// State}` pair the existing `Bind` that follows already unpacks), so
-    /// there is nothing to reload and `store` is not consumed. `result` is
-    /// the variable the call's value binds to, or `None` when `call` is
-    /// already a complete `let X = ... in` statement (the self-send form).
-    SyncedCall {
-        store: VersionedVar,
-        call: Document<'static>,
-        result: Option<String>,
-        load: Option<VersionedVar>,
-        span: Span,
-        /// BT-4194: the bracket was lowered in a frame whose `StateAcc` is a
-        /// private scratch map, not the actor's whole `State`
-        /// (`CoreErlangGenerator::in_private_scratch`). Its `store` would put
-        /// that scratch map in the cell, so the verifier reports
-        /// [`VerifyError::SyncedCallOnPrivateScratch`](super::verify::VerifyError::SyncedCallOnPrivateScratch).
-        /// A node is verified without its ancestor frames, so the fact travels
-        /// on the node. `false` for every well-formed bracket.
-        on_private_scratch: bool,
-        /// BT-4279: a guard that proves `call` runs no user code. When it
-        /// holds, the call is the [`FastPath::fast`] value with no store and
-        /// no reload (`load` is `store`); otherwise the bracket runs `call`
-        /// exactly as above. `None` for every bracket whose call has no such
-        /// guard.
-        fast_path: Option<FastPath>,
-        /// BT-4612: the `State` version a store-only bracket whose `store` is
-        /// a rendered name (a [`VersionPrefix::Gensym`]) reads, the
-        /// `^`-closure pre-store's: `store` names the variable, `reads` the
-        /// version it holds, so the verifier can see a read made before an
-        /// earlier statement of the frame stepped `State`
-        /// ([`VerifyError::StalePrestore`](super::verify::VerifyError::StalePrestore)),
-        /// the same check as a construct's `scratch_base`. `None` for every
-        /// bracket whose `store` is itself a versioned `State`, and where the
-        /// name read is not the frame's own threaded `State` (a direct-params
-        /// loop's captured entry `State`).
-        reads: Option<VersionedVar>,
-    },
-
     /// ADR 0131 §2: one conditional or handler arm, as a node. `threads` is
     /// the set the arm's closer packs into its seeded `StateAcc`'s
     /// `__local__` keys (`seed_conditional_locals`'s set). Renders `body`
@@ -1312,39 +1250,6 @@ pub(in crate::core_erlang) const STATIC_LOOP_FNS: [&str; 3] =
 /// and the bare `ConditionalLoop` shape.
 pub(in crate::core_erlang) const LOOP_FN_STEM: &str = "Loop";
 
-/// BT-4279: the fast path of a [`ThreadedStmt::SyncedCall`]: a guarded send
-/// whose guard, when it holds, proves the send runs no user code (a builtin
-/// operator on primitive operands, an auto-generated slot read of a tagged
-/// map). Rendered as
-///
-/// ```erlang
-/// <bindings>
-/// let <R, State4> = case <test> of
-///     <'true'> when 'true' -> <<fast>, State3>
-///     <_> when 'true' ->
-///         let _ = call 'beamtalk_actor_state':'store'(State3) in
-///         let Slow = <call> in
-///         let SlowState = call 'beamtalk_actor_state':'take'() in <Slow, SlowState>
-/// end in
-/// ```
-///
-/// so the store and reload run only on the arm that may run user code. The
-/// version step is the bracket's own (`store` to `load`): the fast arm hands
-/// `store` through unchanged as `load`.
-///
-/// `bindings`, `test` and `fast` run no user code by construction (the
-/// emitters build them from type tests, BIFs and `maps:get/2`); `bindings`
-/// binds the operands `test`, `fast` and the bracketed call read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::core_erlang) struct FastPath {
-    pub(in crate::core_erlang) bindings: Document<'static>,
-    pub(in crate::core_erlang) test: Document<'static>,
-    pub(in crate::core_erlang) fast: Document<'static>,
-    /// Fresh names for the slow arm's call value and reloaded state.
-    pub(in crate::core_erlang) slow_result: String,
-    pub(in crate::core_erlang) slow_state: String,
-}
-
 impl ThreadedStmt {
     /// The version step this statement performs when it is a `Bind` or a
     /// [`SyncedCall`](Self::SyncedCall) that reloads: `(target, source, span)`.
@@ -1360,55 +1265,12 @@ impl ThreadedStmt {
                 span,
                 ..
             } => Some((target, source, *span)),
-            Self::SyncedCall {
-                store,
-                load: Some(load),
-                span,
-                ..
-            } => Some((load, store, *span)),
             _ => None,
         }
     }
 }
 
 // ─── ADR 0137: user-code regions ────────────────────────────────────────────
-
-/// The kind of region a lowering was in when it emitted a call that may run
-/// user code without a [`ThreadedStmt::SyncedCall`] bracket
-/// ([`VerifyError::UnbracketedUserCodeSend`](super::verify::VerifyError::UnbracketedUserCodeSend)):
-/// the `ThreadedIr` node that owns the region is the one that has to make its
-/// statements bracketable, never the individual send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(in crate::core_erlang) enum UserCodeRegion {
-    /// The method's own flat statement sequence.
-    MethodRoot,
-    /// A conditional, `match:` or `on:do:`/`ensure:` arm (a handler or
-    /// cleanup is a `BranchArm` frame like any other arm).
-    BranchArm,
-    /// A `Letrec` loop body (`whileTrue:`, `to:do:`, `timesRepeat:`, `repeat`).
-    LetrecLoop,
-    /// A `foldl` list-op body (`do:`, `collect:`, `inject:into:`, ...).
-    FoldBody,
-    /// A Tier 2 stateful-block body.
-    Tier2Body,
-    /// Anything else (named so a count of it is visibly unexplained).
-    Other,
-}
-
-#[cfg(test)]
-impl UserCodeRegion {
-    /// The name the invariant probe groups its sites by.
-    pub(in crate::core_erlang) const fn label(self) -> &'static str {
-        match self {
-            Self::MethodRoot => "method-root",
-            Self::BranchArm => "arm",
-            Self::LetrecLoop => "loop",
-            Self::FoldBody => "fold",
-            Self::Tier2Body => "tier2-body",
-            Self::Other => "other",
-        }
-    }
-}
 
 // ─── ADR 0131: LocalRebind lowering ─────────────────────────────────────────
 //
@@ -1897,19 +1759,10 @@ pub(in crate::core_erlang) enum NlrThrowShape {
 /// How an `on:do:` catch boundary treats the actor-state cell (ADR 0137 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core_erlang) enum CellBoundary {
-    /// Method level: the method's threaded `State` (the named variable, the
-    /// version before the region) is stored to the cell on entry, so the
-    /// region's closures run against it, and stored again by the catch, so a
-    /// closure or callee in the handler sees the pre-region state.
-    PreState(ErlangVar),
     /// Where the cell is live (inside an actor closure there is no threaded
-    /// `State`; inside a stateless loop that brackets guarded operators the
-    /// threaded `State` is the stale loop entry, BT-4179): the cell is
-    /// snapshotted on entry (the named variable) and the catch restores it,
-    /// so writes made before the region survive and the region's own roll back.
-    /// A `PreState` boundary inside a loop whose checkout brackets is reported
-    /// there as `VerifyError::CatchWithoutStateRestore`
-    /// (`StateRestoreDefect::PreStateOverLiveCell`).
+    /// `State`): the cell is snapshotted on entry (the named variable) and the
+    /// catch restores it, so writes made before the region survive and the
+    /// region's own roll back.
     Snapshot(ErlangVar),
 }
 

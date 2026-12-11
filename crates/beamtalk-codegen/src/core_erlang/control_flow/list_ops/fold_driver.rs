@@ -670,21 +670,12 @@ impl CoreErlangGenerator {
         acc_var: &str,
         index_offset: usize,
     ) -> Result<TupleFoldBody> {
-        // The marker spans the body lowering (the receiver is method-level
-        // setup, already lowered). `prestore_state` is the loop-entry `State`
-        // the pre-store captures when the marker asks for the bracket.
-        let prestore_state = self.state_var_to_store();
-        self.push_guarded_op_loop(body, None);
         self.push_scope();
         self.bind_fold_params(body, params.into());
         let lowered = self.generate_foldl_loop_body(body, plan, kind, acc_var, index_offset);
         self.pop_scope();
-        // Check the marker out before propagating a lowering error so the
-        // marker stack stays balanced.
-        let marker = self.pop_guarded_op_loop();
         let (body_doc, _) = lowered?;
-        let (guarded_op_bracket, prestore) =
-            self.checkout_guarded_op_loop_docs(marker, false, body.span, &prestore_state);
+        let (guarded_op_bracket, prestore) = (false, Document::Nil);
         Ok(TupleFoldBody {
             body_doc,
             guarded_op_bracket,

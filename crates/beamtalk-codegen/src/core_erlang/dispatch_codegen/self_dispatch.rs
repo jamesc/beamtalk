@@ -563,15 +563,7 @@ impl CoreErlangGenerator {
         let (call_doc, dispatch_var) =
             self.generate_self_dispatch_call_doc_for(selector, arguments)?;
         let target_version = self.state_version();
-        // ADR 0137: a self-send that may reach `dispatch/4`'s default arm keeps its
-        // explicit `{reply, R, State}` threading and has the cell stored before it
-        // runs; built here, the one place every self-dispatch prelude is made.
-        let dispatch = self.self_dispatch_statement(
-            selector,
-            call_doc,
-            VersionedVar::new(VersionPrefix::State, source_version, frame),
-            span,
-        );
+        let dispatch = ThreadedStmt::Statement(call_doc, span);
         let prelude = vec![
             dispatch,
             ThreadedStmt::Bind {
@@ -634,7 +626,6 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
     ) -> Result<Document<'static>> {
-        self.note_self_dispatch(selector, arguments);
         // Sealed class optimization — skip safe_dispatch try/catch
         if self.is_class_sealed() {
             return self.generate_sealed_self_dispatch(selector, arguments);

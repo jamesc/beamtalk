@@ -59,11 +59,10 @@
 //! that inner state variable names do not conflict with the outer
 //! `State{N}` chain managed by the method body generator.
 
-use super::super::synced_call::ActorStateSource;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
-    self, BindOp, FrameId, RebindFrameKind, StateReadSite, ThreadedStmt, ThreadedValue,
-    ThreadingMode, ValueRef, VersionPrefix, VersionedVar,
+    self, BindOp, FrameId, RebindFrameKind, ThreadedStmt, ThreadedValue, ThreadingMode, ValueRef,
+    VersionPrefix, VersionedVar,
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
@@ -193,31 +192,15 @@ impl CoreErlangGenerator {
             FieldWriteSite::ValueType => VersionPrefix::SelfVt,
             FieldWriteSite::Actor => VersionPrefix::State,
         };
-        if site == FieldWriteSite::Actor {
-            // BT-4369: a loop that brackets admits no field write (ADR 0137 §4b).
-            self.note_field_write(field_name, span);
-        }
         let val_var = self.fresh_temp_var("Val");
         // Capture the source version BEFORE generating the value expression —
         // the RHS may itself read the field being assigned (`self.x := self.x
         // + 1`) and must see the pre-assignment snapshot.
-        let (prelude_doc, value_doc, source_version) =
-            if site == FieldWriteSite::Actor && self.is_sync_site(value.unwrap_parens()) {
-                // ADR 0137: the assigned value is a call that may run user code. It is
-                // bracketed (its prelude steps `State`), and the write goes on the
-                // version the reload produced. The prelude is rendered ahead of the
-                // `Val` binding, in the same statement sequence as the `Bind`.
-                let tv = self.threaded_expression(value, frame)?;
-                let prelude_doc = self.threaded_prelude_doc(&tv.prelude);
-                let value_doc = self.threaded_value_doc(&tv.value);
-                (prelude_doc, value_doc, self.state_version())
-            } else {
-                let source_version = match site {
-                    FieldWriteSite::ValueType => self.self_version(),
-                    FieldWriteSite::Actor => self.state_version(),
-                };
-                (Document::Nil, self.expression_doc(value)?, source_version)
-            };
+        let source_version = match site {
+            FieldWriteSite::ValueType => self.self_version(),
+            FieldWriteSite::Actor => self.state_version(),
+        };
+        let (prelude_doc, value_doc) = (Document::Nil, self.expression_doc(value)?);
         let target_version = match site {
             FieldWriteSite::ValueType => {
                 self.next_self_var();
@@ -509,8 +492,6 @@ pub(in crate::core_erlang) struct ProducerSeed {
     pub(in crate::core_erlang) doc: Document<'static>,
     /// The variable every arm's scratch map starts from.
     pub(in crate::core_erlang) base_state: String,
-    /// The `State` version `base_state` continues, when it continues one.
-    pub(in crate::core_erlang) base: Option<VersionedVar>,
 }
 
 impl CoreErlangGenerator {
@@ -567,11 +548,7 @@ impl CoreErlangGenerator {
             // a loop that brackets guarded operators) that is the cell: the
             // captured entry `State` misses the slow paths' writes.
             ScratchStart::Fresh if self.closure_scratch_continues_state(self.current_frame()) => {
-                let at = blocks.first().map_or_else(Span::default, |b| b.span);
-                match self.actor_state_source(StateReadSite::BranchScratchSeed, at) {
-                    ActorStateSource::Cell => threaded_ir::cell_take_call(),
-                    ActorStateSource::Var(var) => leaf::var(var),
-                }
+                leaf::var(self.actor_state_read_var())
             }
             ScratchStart::Fresh => Document::Str("call 'maps':'new'()"),
         };
@@ -629,58 +606,10 @@ impl CoreErlangGenerator {
         &mut self,
         blocks: &[&Block],
         scratch: ScratchStart,
-        frame: FrameId,
     ) -> ProducerSeed {
-        let continues_state = scratch == ScratchStart::Continue
-            && !self.conditional_families(frame).as_slice().is_empty();
-        let base = continues_state
-            .then(|| VersionedVar::new(VersionPrefix::State, self.state_version(), frame));
         let outer_state = self.current_state_var();
         let (doc, base_state) = self.seed_scratch_locals(blocks, scratch, &outer_state);
-        ProducerSeed {
-            doc,
-            base_state,
-            base,
-        }
-    }
-
-    /// ADR 0137: whether a local-threading producer's operand `preludes` (a
-    /// `match:` scrutinee's; a lookup's receiver and key) are spliced into
-    /// the producer's own frame, ahead of its construct tuple, so `verify()`
-    /// sees their `Bind`s — in an actor instance method, when any is
-    /// non-empty — rather than rendered inside the tuple's document. The one
-    /// placement rule for every such producer.
-    pub(in crate::core_erlang::control_flow) fn splices_operand_preludes(
-        &self,
-        preludes: &[&[ThreadedStmt]],
-    ) -> bool {
-        self.synced_calls_active() && preludes.iter().any(|p| !p.is_empty())
-    }
-
-    /// Finishes a local-threading producer whose operands spliced `head` into
-    /// its frame ([`Self::splices_operand_preludes`]): `head` runs ahead of
-    /// the construct tuple, and the tuple records the `State` version its
-    /// scratch seed read (`scratch_base`, BT-4206) so the verifier can check
-    /// it against `head`'s steps.
-    pub(in crate::core_erlang::control_flow) fn with_producer_head(
-        mut head: Vec<ThreadedStmt>,
-        scratch_base: Option<VersionedVar>,
-        mut tv: ThreadedValue,
-    ) -> ThreadedValue {
-        if let Some(ThreadedStmt::ConstructTuple {
-            scratch_base: slot, ..
-        }) = tv
-            .prelude
-            .iter_mut()
-            .find(|stmt| matches!(stmt, ThreadedStmt::ConstructTuple { .. }))
-        {
-            *slot = scratch_base;
-        }
-        if !head.is_empty() {
-            head.append(&mut tv.prelude);
-            tv.prelude = head;
-        }
-        tv
+        ProducerSeed { doc, base_state }
     }
 
     /// ADR 0118 phase 2a: compiles a

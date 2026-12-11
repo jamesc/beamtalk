@@ -29,10 +29,9 @@
 //! capture otherwise. The capture is consulted only away from home, where a
 //! read answers it and a write raises `actor_state_unreachable`.
 
-use super::CoreErlangGenerator;
 use super::erlang_types::ErlangVar;
-use super::synced_call::ActorStateSource;
-use super::threaded_ir::{CellBoundary, StateReadSite};
+use super::threaded_ir::CellBoundary;
+use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -268,22 +267,6 @@ impl CoreErlangGenerator {
         self.analysis_touches_actor_state(&self.block_profile_or_analyze(block))
     }
 
-    /// Whether `block` sends a message to `super`, nested blocks included.
-    pub(in crate::core_erlang) fn block_sends_to_super(block: &Block) -> bool {
-        let mut found = false;
-        for stmt in &block.body {
-            beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
-                if let beamtalk_core::ast::Expression::MessageSend { receiver, .. } = e {
-                    found |= matches!(
-                        receiver.unwrap_parens(),
-                        beamtalk_core::ast::Expression::Super(_)
-                    );
-                }
-            });
-        }
-        found
-    }
-
     /// Whether a block literal compiled now becomes an actor closure in cell
     /// mode: an actor instance method body (the same scope the cell bracket
     /// is built for, [`Self::synced_calls_active`]).
@@ -309,7 +292,6 @@ impl CoreErlangGenerator {
     /// source is the read choke point's ([`Self::actor_state_source`]).
     pub(in crate::core_erlang) fn with_actor_closure(
         &mut self,
-        at: Span,
         build_fun: impl FnOnce(&mut Self) -> super::Result<Document<'static>>,
     ) -> super::Result<Document<'static>> {
         if !self.cell_closures_apply() {
@@ -319,11 +301,6 @@ impl CoreErlangGenerator {
         // top-level closure: the method-level marker is not an enclosing
         // closure, and the cell it captures is current (`take()`).
         let in_method = self.in_method_cell_mode();
-        if self.actor_closure.is_none() {
-            // BT-4524: a method-level closure holding a `^` must be run by a
-            // call that stored the method's state first.
-            self.check_nlr_closure(at);
-        }
         if !in_method && let Some(outer) = self.actor_closure.clone() {
             let capture = self.fresh_temp_var("ASCapture");
             let mut inner = ActorClosure::new(capture.clone());
@@ -354,7 +331,7 @@ impl CoreErlangGenerator {
         let source = if in_method {
             ActorStateSource::Cell
         } else {
-            self.actor_state_source(StateReadSite::ClosureCapture, at)
+            ActorStateSource::Var(self.actor_state_read_var())
         };
         match source {
             ActorStateSource::Var(capture) => {
@@ -528,11 +505,6 @@ impl CoreErlangGenerator {
         boundary: &CellBoundary,
     ) -> Document<'static> {
         match boundary {
-            CellBoundary::PreState(state) => docvec![
-                "let _ = ",
-                super::threaded_ir::cell_put_call(leaf::var(state.name().to_string())),
-                " in "
-            ],
             CellBoundary::Snapshot(snapshot) => docvec![
                 "let ",
                 leaf::var(snapshot.name().to_string()),
@@ -551,9 +523,6 @@ impl CoreErlangGenerator {
         boundary: &CellBoundary,
     ) -> Document<'static> {
         match boundary {
-            CellBoundary::PreState(state) => form::do_prefix(super::threaded_ir::cell_put_call(
-                leaf::var(state.name().to_string()),
-            )),
             CellBoundary::Snapshot(snapshot) => form::do_prefix(actor_state_call(
                 actor_state_helper::RESTORE,
                 [leaf::var("Self"), leaf::var(snapshot.name().to_string())],
@@ -562,27 +531,13 @@ impl CoreErlangGenerator {
     }
 
     /// Whether code compiled right now runs against the live cell rather than
-    /// a threaded `State`: inside an actor closure (no threaded `State`), or
-    /// inside a stateless loop that brackets guarded operators (BT-4121),
-    /// whose slow paths write the cell past the loop-entry `State` — the same
-    /// fact that routes the loop's field reads and `^` state through `take()`
-    /// ([`Self::guarded_op_take_reads`]).
+    /// a threaded `State`: inside an actor closure (no threaded `State`).
     pub(in crate::core_erlang) fn cell_is_live(&self) -> bool {
-        self.in_cell_closure() || self.state_seeds_from_cell()
+        self.in_cell_closure()
     }
 
     /// The cell obligation an `on:do:` built here carries: `Snapshot` where
-    /// the cell is live ([`Self::cell_is_live`]: an actor closure, or a
-    /// bracketed stateless loop — BT-4179: the loop-entry `State` is stale
-    /// there, so storing it would drop the slow paths' writes), `PreState`
-    /// (the version in scope before the region) elsewhere in an actor
-    /// instance method, none anywhere else.
-    ///
-    /// A `PreState` boundary is noted on the innermost loop marker
-    /// ([`Self::note_threaded_state_use`]): the checkout of a loop that
-    /// brackets reports it when it stores that loop's entry `State`, a
-    /// decision reached from the loop's mode and operators rather than from
-    /// this gate.
+    /// the cell is live ([`Self::cell_is_live`]), none anywhere else.
     pub(in crate::core_erlang) fn on_do_cell_boundary(
         &self,
         ex_class_term: &str,
@@ -594,17 +549,8 @@ impl CoreErlangGenerator {
                 [ex_class_term, "CellSnap"].concat(),
             )));
         }
-        if !self.synced_calls_active() {
-            return None;
-        }
-        self.note_threaded_state_use(
-            super::synced_call::StaleStateUseKind::OnDoStore,
-            pre_region_state,
-            at,
-        );
-        Some(CellBoundary::PreState(ErlangVar::new(
-            pre_region_state.to_string(),
-        )))
+        let _ = (pre_region_state, at);
+        None
     }
 
     /// A write of field `name` inside an actor closure to the value `value_doc`
@@ -673,5 +619,60 @@ impl CoreErlangGenerator {
             " in ",
             leaf::var(val_var)
         ]
+    }
+}
+
+/// BT-4180: where an actor-state read takes the actor's state map from
+/// ([`CoreErlangGenerator::actor_state_read_source`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::core_erlang) enum ActorStateSource {
+    /// The live cell (`take()`).
+    Cell,
+    /// A variable: a threaded `State` or a hybrid loop's pre-extracted field
+    /// parameter.
+    Var(String),
+}
+
+impl CoreErlangGenerator {
+    /// Whether the code being compiled is in the scope the cell protocol covers
+    /// (an actor instance method body, closures included): the context test
+    /// behind [`Self::actor_cell_mode_applies`] (a method body) and
+    /// [`Self::cell_closures_apply`] (a closure, which reads the cell directly).
+    pub(in crate::core_erlang) fn synced_calls_scope(&self) -> bool {
+        self.context == CodeGenContext::Actor
+            && !self.in_class_method()
+            && !self.is_repl_mode()
+            // A compiled class (not a legacy workspace block body).
+            && self.class_context.is_some()
+            // Outside a method body (a `state:` default, built while the state
+            // map itself is being made) there is no `State` to store.
+            && self.current_method_selector.is_some()
+    }
+
+    /// BT-4180: the source an actor-state read of `field` takes the state map
+    /// from when it is not left to the site's own context rule: a hybrid
+    /// loop's pre-extracted field parameter. `None` leaves the source to the
+    /// site, which reads [`Self::actor_state_read_var`].
+    pub(in crate::core_erlang) fn actor_state_read_source(
+        &self,
+        field: Option<&str>,
+    ) -> Option<ActorStateSource> {
+        let field = field?;
+        if self.loop_mode.in_hybrid_loop {
+            let param = self.loop_mode.hybrid_readonly_field_params.get(field)?;
+            return Some(ActorStateSource::Var(param.clone()));
+        }
+        None
+    }
+
+    /// BT-4180: the threaded `State` variable an actor-state read reads when
+    /// [`Self::actor_state_read_source`] left it to the context.
+    pub(in crate::core_erlang) fn actor_state_read_var(&self) -> String {
+        self.current_field_read_state_var()
+    }
+
+    /// The `State` in scope for a site that stores it rather than reads from it.
+    pub(in crate::core_erlang) fn state_var_to_store(&self) -> String {
+        self.current_field_read_state_var()
     }
 }

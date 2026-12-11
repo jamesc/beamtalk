@@ -92,7 +92,6 @@ const CEILINGS: &[(&str, usize)] = &[
     // Statement, assignment-value, return-value, match-arm and construct
     // peels; `(super)` checks; cascade shared receivers
     // (`sequence_children` of a cascade receiver).
-    ("beamtalk-codegen/src/core_erlang/actor_state_access.rs", 1),
     // A binary construction segment's value (BT-4407: a nested construction
     // needs no `String` unwrap).
     ("beamtalk-codegen/src/core_erlang/binary_construction.rs", 1),
@@ -112,10 +111,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ),
     (
         "beamtalk-codegen/src/core_erlang/control_flow/conditional_arms.rs",
-        1,
-    ),
-    (
-        "beamtalk-codegen/src/core_erlang/control_flow/conditionals.rs",
         1,
     ),
     (
@@ -142,7 +137,6 @@ const CEILINGS: &[(&str, usize)] = &[
         5,
     ),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
-    ("beamtalk-codegen/src/core_erlang/synced_call.rs", 7),
     // BT-5980: `cell_list_op_statement_site` peels a method-body or block-body
     // statement (`(xs takeWhile: [...])` as a statement keeps its parentheses).
     ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 10),

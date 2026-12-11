@@ -575,8 +575,6 @@ impl CoreErlangGenerator {
         let scope = DirectParamsLoopScope {
             kind: DirectParamsKind::Direct,
             plan,
-            body,
-            condition: None,
             counter_param: frame
                 .body_param
                 .as_deref()
@@ -661,7 +659,6 @@ impl CoreErlangGenerator {
         plan: &ThreadingPlan,
     ) -> Result<Document<'static>> {
         // BT-4180: the pre-extraction reads every field from it.
-        plan.note_initial_state_read(self);
         let initial_state = plan.initial_state_var.clone();
 
         // Pre-extract ALL fields (readonly + mutated) before the letrec.
@@ -700,8 +697,6 @@ impl CoreErlangGenerator {
         let scope = DirectParamsLoopScope {
             kind: DirectParamsKind::Hybrid,
             plan,
-            body,
-            condition: None,
             counter_param: frame
                 .body_param
                 .as_deref()

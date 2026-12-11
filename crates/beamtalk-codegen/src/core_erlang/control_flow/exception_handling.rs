@@ -49,10 +49,9 @@
 //! ```
 
 use super::super::intrinsics::{validate_block_arity_exact, validate_on_do_handler};
-use super::super::synced_call::ActorStateSource;
 use super::super::threaded_ir::{
-    self, CatchClause, CatchStep, FrameId, NlrThrowShape, OnDoCatchVars, RenderCtx, StateReadSite,
-    ThreadedStmt, TryRegion, VersionPrefix, VersionedVar,
+    self, CatchClause, CatchStep, FrameId, NlrThrowShape, OnDoCatchVars, RenderCtx, ThreadedStmt,
+    TryRegion, VersionPrefix, VersionedVar,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::analysis::ThreadedFamilies;
@@ -602,17 +601,9 @@ impl CoreErlangGenerator {
         // only the operand that is itself a block literal; a closure nested in
         // a non-block operand runs as that operand is evaluated, before the
         // boundary's store, and its own call has to store.
-        let covered = |this: &Self, operand: &Expression| match operand {
-            Expression::Block(block) if this.synced_calls_active() => vec![block.span],
-            _ => Vec::new(),
-        };
-        let receiver_cover = covered(self, receiver);
-        let receiver_code =
-            self.with_nlr_closure_cover(&receiver_cover, |this| this.expression_doc(receiver))?;
+        let receiver_code = self.expression_doc(receiver)?;
         let ex_class_code = self.on_do_filter_doc(ex_class)?;
-        let handler_cover = covered(self, handler);
-        let handler_code =
-            self.with_nlr_closure_cover(&handler_cover, |this| this.expression_doc(handler))?;
+        let handler_code = self.expression_doc(handler)?;
 
         let handler_apply =
             self.make_handler_apply(handler_var.clone(), ex_obj_var, handler_takes_arg);
@@ -784,7 +775,7 @@ impl CoreErlangGenerator {
             prefix: outer_prefix,
             state: current_state,
             ..
-        } = self.exception_body_outer_state(body.span);
+        } = self.exception_body_outer_state();
         let (seed_doc, base_state) = self.seed_conditional_locals(&[body], &current_state);
         let seed_doc = docvec![outer_prefix, seed_doc];
         let families = ThreadedFamilies::default();
@@ -897,10 +888,7 @@ impl CoreErlangGenerator {
     /// brackets guarded operators) the plain closure's state is the cell,
     /// bound by the prefix (`let TakeOuter = take() in `), not the captured
     /// entry `State`. [`Document::Nil`] everywhere else.
-    pub(super) fn exception_body_outer_state(
-        &mut self,
-        at: beamtalk_core::source_analysis::Span,
-    ) -> ExceptionOuterState {
+    pub(super) fn exception_body_outer_state(&mut self) -> ExceptionOuterState {
         // ADR 0131 §2 (`MethodBody (REPL)` row): the REPL root threads its
         // bindings map, so the construct continues it (as a REPL conditional or
         // loop does) and its element 2 is the next bindings map.
@@ -910,17 +898,7 @@ impl CoreErlangGenerator {
         // ADR 0131 §2): its body has no state effect, so the scratch map is
         // private there as in a class method.
         if self.closure_scratch_continues_state(self.current_frame()) {
-            return match self.actor_state_source(StateReadSite::ExceptionBodyOuterState, at) {
-                ActorStateSource::Var(var) => ExceptionOuterState::continues(Document::Nil, var),
-                ActorStateSource::Cell => {
-                    let take_var = self.fresh_temp_var("TakeOuter");
-                    let prefix = docvec![form::let_prefix(
-                        leaf::var(take_var.clone()),
-                        threaded_ir::cell_take_call()
-                    )];
-                    ExceptionOuterState::continues(prefix, take_var)
-                }
-            };
+            return ExceptionOuterState::continues(Document::Nil, self.actor_state_read_var());
         }
         let state_chain = self
             .rebind_frames
@@ -990,7 +968,7 @@ impl CoreErlangGenerator {
             prefix: outer_prefix,
             state: current_state,
             private_scratch,
-        } = self.exception_body_outer_state(receiver_block.span);
+        } = self.exception_body_outer_state();
         // seed `__local__` keys for outer locals mutated by either the
         // try (receiver) block or the handler block — only one of the two ever
         // runs at a given call, so (mirroring `ifTrue:ifFalse:`'s two branches)

@@ -920,8 +920,6 @@ impl CoreErlangGenerator {
             ..
         } = cx;
         if let Expression::MessageSend { arguments, .. } = expr {
-            // BT-4369: a dynamic-key field write records itself for the loop checkout.
-            self.note_field_write("<dynamic>", span);
             let name_var = self.fresh_temp_var("Name");
             let name_code = self.expression_doc(&arguments[0])?;
             let tuple_var = self.fresh_temp_var("CfTuple");
@@ -1005,8 +1003,6 @@ impl CoreErlangGenerator {
             let thread_scope = self.thread_ahead(value, stmts, frame)?;
             let rhs_doc = self.expression_doc(value)?;
             self.finish_precompiled_scope(thread_scope)?;
-            // BT-4369: a field write in an arm of a loop body.
-            self.note_field_write(&field.name, span);
             let tuple_var = self.fresh_temp_var("CfTuple");
             let val_var = self.fresh_temp_var("CfVal");
             let rhs_state = self.fresh_temp_var("CfState");
