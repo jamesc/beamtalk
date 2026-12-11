@@ -12,6 +12,8 @@ root. CI-only checks live in [`ci/`](ci/); most are run through `just` recipes
 | `cloud-doctor.sh` | Health check for cloud / MITM-proxy sandboxes |
 | `setup-cloud.sh` | Setup for cloud sessions |
 | `refresh-edge.sh` | Refresh the installed edge compiler when a newer `edge` release is published |
+| `coverage-repl.sh` | Coverage of the REPL compile path with `beamtalk-compiler-port` instrumented (`just coverage-repl`, BT-6009) |
+| `coverage-fn-classify.py` | Classify `core_erlang/` functions by tests / CLI workloads / REPL coverage profiles (BT-6009) |
 | `hex-bridge-proxy.py` | HTTP-to-HTTPS bridge proxy for hex.pm in cloud environments |
 | `bench-compilation.sh` | Compilation latency benchmark (file builds and REPL expressions) |
 
