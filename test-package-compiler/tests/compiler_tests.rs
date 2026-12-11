@@ -121,14 +121,12 @@ const PARSER_DUMP_CASES: &[&str] = &[
 
 /// Cases whose source is rejected by analysis and that codegen refuses too: the
 /// codegen test pins the refusal instead of the Core Erlang, and there is no
-/// `erlc` run.
+/// `erlc` run. (The `legacy_block_*` cases left this list in BT-6023: a legacy
+/// top-level block lowers in cell mode, so codegen now generates Core for them
+/// and `erlc` compiles it; their `_semantic` snapshots still pin the analysis
+/// rejection.)
 const CODEGEN_REJECTED_CASES: &[&str] = &[
     "class_side_self_field_removed",
-    "legacy_block_cf_field_write",
-    "legacy_block_self_cascade",
-    "legacy_block_self_error",
-    "legacy_block_self_send",
-    "legacy_block_super_send",
 ];
 
 /// Parser check for a given test case.

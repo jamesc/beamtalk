@@ -433,7 +433,7 @@ module 'async_keyword_message' ['start_link'/1, 'start_link'/2, 'init'/1, 'handl
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'update'> when 'true' ->
-            let _Result = call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('object', State), 'foo:bar:', [1, {'beamtalk_string', #{#<104>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']])}#}]) in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('object', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 'foo:bar:', [1, {'beamtalk_string', #{#<104>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']])}#}]) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =

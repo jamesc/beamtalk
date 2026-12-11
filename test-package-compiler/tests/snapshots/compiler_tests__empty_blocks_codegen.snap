@@ -433,11 +433,11 @@ module 'empty_blocks' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_continu
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'empty'> when 'true' ->
-            {'reply', Self, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = Self in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'emptyWithSpace'> when 'true' ->
-            {'reply', Self, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = Self in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'emptyWithNewlines'> when 'true' ->
-            {'reply', Self, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = Self in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =

@@ -434,17 +434,17 @@ module 'blocks_no_args' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_conti
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'noArgs'> when 'true' ->
-            let _Result = 42 in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = 42 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'captureBlock'> when 'true' ->
-            let _Result = let _BinLeft@4 = call 'maps':'get'('outer', State) in let _BinRight@5 = 5 in case call 'erlang':'is_number'(_BinLeft@4) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@4, _BinRight@5) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@4, '+', [_BinRight@5]) end in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _BinLeft@4 = call 'maps':'get'('outer', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _BinRight@5 = 5 in case call 'erlang':'is_number'(_BinLeft@4) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@4, _BinRight@5) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@4, '+', [_BinRight@5]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'condition'> when 'true' ->
-            let _Result = let _BinLeft@6 = call 'maps':'get'('counter', State) in let _BinRight@7 = 0 in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@6, _BinRight@7) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '>', [_BinRight@7]) end in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _BinLeft@6 = call 'maps':'get'('counter', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _BinRight@7 = 0 in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@6, _BinRight@7) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '>', [_BinRight@7]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'block1'> when 'true' ->
-            let _Result = 1 in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = 1 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'block2'> when 'true' ->
-            let _Result = 2 in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = 2 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'block3'> when 'true' ->
-            let _Result = 3 in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = 3 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =
