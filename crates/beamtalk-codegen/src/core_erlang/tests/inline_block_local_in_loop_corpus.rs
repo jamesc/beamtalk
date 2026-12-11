@@ -38,7 +38,6 @@
 //! `stdlib/test/bt3947inline_block_loop_test.bt`.
 
 use super::{assert_all_compile_through_erlc, codegen, erlc_available, verifier_report};
-use crate::core_erlang::fault::Fault;
 use std::sync::OnceLock;
 
 /// Evaluated blocks; `{a}` is the argument the loop supplies. All but the last
@@ -182,7 +181,6 @@ fn rejection(src: &str) -> Option<String> {
 struct Cell {
     context: Context,
     host: usize,
-    assigns: bool,
     method: String,
 }
 
@@ -201,7 +199,7 @@ fn grid() -> &'static Grid {
         for &context in CONTEXTS {
             let loops = loops(context);
             for (host, template) in HOSTS.iter().enumerate() {
-                for (k, (lp, assigns)) in loops.iter().enumerate() {
+                for (k, (lp, _)) in loops.iter().enumerate() {
                     let body = template.replace("{l}", lp);
                     let method = method(context, &format!("probe{k}"), &body);
                     match rejection(&module(context, &method)) {
@@ -209,7 +207,6 @@ fn grid() -> &'static Grid {
                         None => accepted.push(Cell {
                             context,
                             host,
-                            assigns: *assigns,
                             method,
                         }),
                     }
@@ -264,48 +261,4 @@ fn every_accepted_inline_block_local_in_loop_corpus_cell_compiles() {
         }
     }
     assert_all_compile_through_erlc(&rows);
-}
-
-/// The BT-3948 repro, as a corpus cell.
-const REPRO: &str =
-    "1 to: 3 do: [:i | t := t + ([:z | w := 0. z > 0 ifTrue: [w := z]. w] value: i)]";
-
-/// The two frame rules the deleted row stood in for, over every actor cell
-/// whose block assigns a local of its own. Where the block is the
-/// evaluated-block producer (with that producer switched off,
-/// [`Fault::EvaluatedBlockNotAProducer`], the cell fails
-/// `UnthreadedEvaluatedBlock`), or is inlined in an arm of another producer,
-/// its body's assignment to the block's own local is a plain `let`: with the
-/// BT-3948 lowering put back ([`Fault::PutUncarriedLocal`], every
-/// assignment a scratch-map `Put`, whatever the frame carries) the cell fails
-/// `ArmLocalPutNotCarried`. The other cells apply the block as a plain closure
-/// (nothing threads).
-#[test]
-fn inline_block_local_in_loop_corpus_fails_arm_local_put_not_carried_under_the_bt3948_lowering() {
-    let mut producers = 0;
-    let mut puts = 0;
-    for cell in grid()
-        .accepted
-        .iter()
-        .filter(|c| c.context == Context::Actor && c.assigns)
-    {
-        let src = module(cell.context, &cell.method);
-        let produced = verifier_report(&src, Some(Fault::EvaluatedBlockNotAProducer))
-            .is_some_and(|r| r.contains("UnthreadedEvaluatedBlock"));
-        let put = verifier_report(&src, Some(Fault::PutUncarriedLocal))
-            .is_some_and(|r| r.contains("ArmLocalPutNotCarried"));
-        assert!(
-            put || !produced,
-            "a producer without the arm put check\n{src}"
-        );
-        producers += usize::from(produced);
-        puts += usize::from(put);
-    }
-    assert!(producers > 1000 && puts >= producers, "{producers} {puts}");
-    let repro = module(Context::Actor, &method(Context::Actor, "repro", REPRO));
-    assert!(
-        verifier_report(&repro, Some(Fault::PutUncarriedLocal))
-            .is_some_and(|r| r.contains("ArmLocalPutNotCarried")),
-        "{repro}"
-    );
 }

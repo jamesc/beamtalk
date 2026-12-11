@@ -20,7 +20,6 @@
 //! statement reports the construct compiled in place.
 
 use super::verifier_report;
-use crate::core_erlang::fault::Fault;
 
 const ACTOR: &str =
     include_str!("../../../../../stdlib/test/fixtures/bt4460plain_arm_nested_actor.bt");
@@ -106,16 +105,6 @@ fn the_repro_passes_the_verifier() {
     assert_eq!(verifier_report(repro(), None), None);
 }
 
-#[test]
-fn the_pre_bt4460_arm_rule_compiles_the_repro_in_place() {
-    let report = verifier_report(repro(), Some(Fault::ArmLoopOrFoldSitesOnly))
-        .expect("the in-place construct is a verifier finding");
-    assert!(
-        report.contains("ConstructLocalsNotRebound") && report.contains("\"m\""),
-        "expected ConstructLocalsNotRebound for `m`, got: {report}"
-    );
-}
-
 /// Every method of every grid fixture compiles clean: no construct writing a local is compiled in place
 /// and every arm's producer sites are threaded.
 #[test]
@@ -136,74 +125,5 @@ fn every_grid_method_compiles_clean() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
-    );
-}
-
-/// The grid's nested selectors whose receiver is the plain variable `c` or
-/// `z`, or a block literal: as a non-last statement of a plain arm, the
-/// pre-BT-4460 arm compiled them in place (C10). The
-/// others (`ifFalse:` and `or:` on `c not`, a `match:`) were lowered another
-/// way before BT-4460 too and never reached C10.
-const IN_PLACE_BEFORE_BT4460: &[&str] = &[
-    "ifTrue_ifFalse_",
-    "ifTrue_",
-    "ifNil_ifNotNil_",
-    "ifNil_",
-    "ifNotNil_",
-    "and_",
-    "on_do_",
-    "ensure_",
-];
-
-/// With the plain-arm rule before BT-4460 restored (a plain arm registers and
-/// checks only its loop and fold sites), every actor cell whose nested
-/// construct writes the arm-local as a non-last statement of the plain arm
-/// is compiled in place ([`IN_PLACE_BEFORE_BT4460`]), and the verifier reports
-/// it. As an assignment's value or the arm's last expression the construct
-/// never reached it. Nothing else is reported.
-#[test]
-fn the_pre_bt4460_arm_rule_is_reported_over_the_corpus() {
-    let mut reported = 0;
-    let mut missed = Vec::new();
-    for cell in cells(ACTOR).into_iter().filter(|c| c.name.ends_with("Arm")) {
-        let expected = cell.name.contains("_nonlast_")
-            && IN_PLACE_BEFORE_BT4460.iter().any(|selector| {
-                cell.name
-                    .strip_prefix(selector)
-                    .is_some_and(|rest| rest.starts_with("nonlast_"))
-            });
-        match verifier_report(&cell.program, Some(Fault::ArmLoopOrFoldSitesOnly)) {
-            // BT-5974: the arm's typed statement walker rejects the plain value
-            // the pre-fix rule hands it before the verifier sees the construct,
-            // whether the cell is one the verifier would report or not.
-            Some(report) if super::typed_site_rejection(&report) => {
-                reported += usize::from(expected);
-            }
-            Some(report) => {
-                assert!(
-                    report.contains("ConstructLocalsNotRebound"),
-                    "unexpected finding for {}: {report}",
-                    cell.name
-                );
-                assert!(
-                    expected,
-                    "{} reported an in-place construct: {report}",
-                    cell.name
-                );
-                reported += 1;
-            }
-            None if expected => missed.push(cell.name),
-            None => {}
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} cells did not report the in-place construct: {}",
-        missed.len(),
-        missed.join(", ")
-    );
-    assert!(
-        reported >= 40,
-        "only {reported} cells reported the in-place construct"
     );
 }

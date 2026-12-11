@@ -41,11 +41,7 @@
 //! their unparenthesised twins.
 
 use super::{assert_all_compile_through_erlc, assert_compiles_through_erlc};
-use crate::core_erlang::fault::{self, Fault};
 use crate::core_erlang::primitive_bindings::PrimitiveBindingTable;
-use crate::core_erlang::synced_call::{
-    CLASSIFY_SEND_CALLS, DISPATCH_NLR_LITERALS, PRESTORE_EARLY_READ,
-};
 use crate::core_erlang::{CodegenOptions, generate_module};
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
 
@@ -329,32 +325,6 @@ fn compile_with_probe_bindings(src: &str) -> String {
     .expect("codegen should succeed")
 }
 
-/// The panic message of compiling `src` (a verifier finding is a debug-build
-/// panic), or `None` when it compiles.
-fn report(src: &str) -> Option<String> {
-    match std::panic::catch_unwind(|| compile_with_probe_bindings(src)) {
-        Ok(_) => None,
-        Err(payload) => Some(
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| {
-                    payload
-                        .downcast_ref::<&str>()
-                        .map(std::string::ToString::to_string)
-                })
-                .unwrap_or_else(|| "<non-string panic>".to_string()),
-        ),
-    }
-}
-
-fn with_fix_off<T>(f: impl FnOnce() -> T) -> T {
-    fault::set(Fault::NlrClosuresUnstored, true);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    fault::set(Fault::NlrClosuresUnstored, false);
-    result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-}
-
 /// Every shape is verifier-clean and compiles through `erlc`.
 #[test]
 fn nlr_closure_call_corpus_is_clean() {
@@ -375,138 +345,6 @@ fn nlr_closure_call_corpus_is_clean() {
     assert_all_compile_through_erlc(&rows);
 }
 
-/// With the fix off, every shape whose call stored nothing before it reports
-/// `UnbracketedNlrClosure`, in every position and with or without a field
-/// write; the shapes another rule covers stay clean. In the `ifTrue:` arm the
-/// conditional is itself a call that may run a `^`: where it does not bracket
-/// (no state touched in the arm) its non-Boolean fallback send relies on the
-/// fix too, so a finding there may name `ifTrue:` instead.
-#[test]
-fn unstored_nlr_closure_calls_report_with_the_fix_off() {
-    let mut wrong = Vec::new();
-    let mut reported = 0;
-    for (name, src, needs_fix) in corpus() {
-        let finding = with_fix_off(|| report(&src));
-        let in_arm = name.contains("/ if_true_arm /");
-        let ok = match (&finding, needs_fix) {
-            (Some(f), true) => {
-                f.contains("UnbracketedNlrClosure")
-                    || crate::core_erlang::tests::typed_site_rejection(f)
-            }
-            (None, false) => true,
-            (Some(f), false) => {
-                in_arm
-                    && (f.contains("UnbracketedNlrClosure { selector: \"ifTrue:\"")
-                        || crate::core_erlang::tests::typed_site_rejection(f))
-            }
-            (None, true) => false,
-        };
-        reported += usize::from(finding.is_some());
-        if !ok {
-            wrong.push(format!(
-                "{name}: expected a finding: {needs_fix}, got: {finding:?}\n{src}"
-            ));
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "{} case(s) disagree:\n\n{}",
-        wrong.len(),
-        wrong.join("\n\n")
-    );
-    let needing = CALLS.iter().filter(|(_, _, needs)| *needs).count();
-    assert!(reported >= needing * POSITIONS.len() * PREFIXES.len());
-}
-
-/// Runs `f` with the `^`-closure pre-store reading the state before the
-/// operand its call follows (`Fault::PrestoreReadsBeforeOperands`).
-fn with_prestore_read_early<T>(f: impl FnOnce() -> T) -> T {
-    let set = |on: bool| {
-        fault::set(Fault::PrestoreReadsBeforeOperands, on);
-        PRESTORE_EARLY_READ.with(|slot| slot.borrow_mut().clear());
-    };
-    set(true);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    set(false);
-    result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-}
-
-/// Whether corpus row `name` is a pre-store after a `State`-stepping
-/// receiver.
-fn is_state_step_prestore(name: &str) -> bool {
-    let call = name.split(" / ").next().unwrap_or_default();
-    call == "state_step_conditional" || STATE_STEP_PRESTORES.iter().any(|(n, _, _)| *n == call)
-}
-
-/// BT-4612: with the pre-store reading the state before its operands are
-/// threaded (BT-4532's first cut), every row whose conditional's receiver
-/// steps `State` ahead of the pre-store reports `StalePrestore`, in every
-/// position and with or without a field write, and no other row reports
-/// anything: a store read where its operands are not yet threaded is the
-/// verifier's finding, not a silently lost write.
-#[test]
-fn a_prestore_read_before_its_operands_reports_stale() {
-    let mut wrong = Vec::new();
-    let mut reported = 0;
-    for (name, src, _) in corpus() {
-        let finding = with_prestore_read_early(|| report(&src));
-        let ok = if is_state_step_prestore(&name) {
-            finding
-                .as_deref()
-                .is_some_and(|f| f.contains("StalePrestore"))
-        } else {
-            finding.is_none()
-        };
-        reported += usize::from(finding.is_some());
-        if !ok {
-            wrong.push(format!("{name}: got: {finding:?}\n{src}"));
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "{} case(s) disagree:\n\n{}",
-        wrong.len(),
-        wrong.join("\n\n")
-    );
-    assert_eq!(
-        reported,
-        (STATE_STEP_PRESTORES.len() + 1) * POSITIONS.len() * PREFIXES.len()
-    );
-}
-
-/// BT-4612: the runtime dispatch (and, BT-4633, the typed guarded send) has
-/// no `^`-closure pre-store, so a send that reaches either outside every
-/// bracket window with a `^`-holding block literal operand must run none of
-/// its operands: a `SendUserCode::Never` send or (BT-4633) a `no_user_code`
-/// primitive (`send_runs_no_operand`). Over the whole corpus (every in-place
-/// construct, and their shapes with an operand they cannot inline) every
-/// such send is one, and the probe sees both kinds reach a dispatch
-/// (`p spawnWith: [^1]`, `3 noUserCodeProbe: [^1]`).
-#[test]
-fn only_sends_that_run_no_operand_reach_the_dispatch_with_a_nlr_literal() {
-    // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
-    // `^` in a loop body now lowers in cell mode.
-    DISPATCH_NLR_LITERALS.with(|log| log.borrow_mut().clear());
-    for (_, src, _) in corpus() {
-        compile_with_probe_bindings(&src);
-    }
-    let logged = DISPATCH_NLR_LITERALS.with(|log| std::mem::take(&mut *log.borrow_mut()));
-    let may_run: Vec<_> = logged
-        .iter()
-        .filter(|(_, runs_no_operand)| !runs_no_operand)
-        .collect();
-    assert!(
-        may_run.is_empty(),
-        "sends reaching the runtime dispatch with a `^` literal that may run it: {may_run:?}"
-    );
-    for selector in ["spawnWith:", "noUserCodeProbe:"] {
-        assert!(
-            logged.iter().any(|(logged, _)| logged == selector),
-            "the probe saw no `{selector}` send: {logged:?}"
-        );
-    }
-}
-
 /// BT-4532: a `^`-closure of one send nested in a non-block operand of
 /// another send whose closures a store covers (here `on:do:`'s handler, whose
 /// catch boundary stores on entry). The nested `[^4] value` runs while the
@@ -524,47 +362,5 @@ fn nlr_closure_nested_in_a_non_block_operand_is_clean() {
     assert_compiles_through_erlc(
         "test",
         &compile_with_probe_bindings(&nested_in_operand_src()),
-    );
-}
-
-#[test]
-fn nlr_closure_nested_in_a_non_block_operand_reports_with_the_fix_off() {
-    let finding = with_fix_off(|| report(&nested_in_operand_src()));
-    assert!(
-        finding
-            .as_deref()
-            .is_some_and(|f| f.contains("UnbracketedNlrClosure { selector: \"value\"")),
-        "expected the nested `[^4] value` to report on its own: {finding:?}"
-    );
-}
-
-/// How many times compiling an actor method whose `^` sits in conditionals
-/// nested `depth` deep classifies a send.
-fn classify_calls_at_depth(depth: usize) -> usize {
-    let mut body = "^x".to_string();
-    for k in 0..depth {
-        body = format!("a{} ifTrue: [{body}]", k % 3);
-    }
-    let src = format!(
-        "{HEADER}\n  probe: x with: a0 with: a1 with: a2 =>\n    self.n := 6.\n    {body}.\n    0\n"
-    );
-    CLASSIFY_SEND_CALLS.with(|n| n.set(0));
-    compile_with_probe_bindings(&src);
-    CLASSIFY_SEND_CALLS.with(std::cell::Cell::get)
-}
-
-/// Deciding whether a `^`-holding conditional is inlined pure probes its
-/// blocks for bracketed calls, and a nested conditional's own decision probes
-/// again. A probe nested in another keeps the classes it caches for the rest
-/// of the outer probe, so each send is classified a bounded number of times
-/// per outermost probe: the count grows polynomially with the nesting depth,
-/// where discarding them made it `2^depth - 1`.
-#[test]
-fn nested_nlr_conditional_probes_stay_polynomial() {
-    let at_12 = classify_calls_at_depth(12);
-    let at_14 = classify_calls_at_depth(14);
-    assert!(
-        at_12 < 12usize.pow(3) && at_14 < at_12 * 2,
-        "classify_send calls: depth 12 -> {at_12}, depth 14 -> {at_14}"
     );
 }

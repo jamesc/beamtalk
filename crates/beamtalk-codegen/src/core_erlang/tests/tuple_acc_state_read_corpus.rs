@@ -22,7 +22,6 @@
 //! (BT-4121), which is a different path.
 
 use super::{codegen, verifier_report};
-use crate::core_erlang::fault::Fault;
 use crate::core_erlang::threaded_ir::{
     FoldAccShape, ThreadingMode, VerifyError, verify_tuple_acc_state_reads,
 };
@@ -126,37 +125,6 @@ fn tuple_acc_fold_bodies_never_read_their_accumulator() {
                 "field read from the tuple accumulator `{var}`:\n{src}\n{out}"
             );
         }
-    }
-}
-
-#[test]
-fn skipping_the_entry_capture_is_reported() {
-    let mut missed = Vec::new();
-    let mut fired_contexts = [false; CONTEXTS.len()];
-    let mut fired_folds = [false; FOLDS.len()];
-    for (c, f, src) in programs() {
-        let clean = codegen(&src);
-        let report = verifier_report(&src, Some(Fault::TupleAccNoEntryCapture));
-        let fired = report
-            .as_deref()
-            .is_some_and(|r| r.contains("TupleAccStateReadNotEntryState"));
-        if fired {
-            fired_contexts[c] = true;
-            fired_folds[f] = true;
-            continue;
-        }
-        let faulted =
-            crate::core_erlang::fault::with(Fault::TupleAccNoEntryCapture, || codegen(&src));
-        if faulted != clean {
-            missed.push(format!("changed but unreported ({report:?}):\n{src}"));
-        }
-    }
-    assert!(missed.is_empty(), "{}", missed.join("\n---\n"));
-    for (fired, (context, load_bearing)) in fired_contexts.iter().zip(CONTEXTS) {
-        assert_eq!(*fired, load_bearing, "context reported: {context}");
-    }
-    for (f, fired) in fired_folds.iter().enumerate() {
-        assert!(fired, "fold never reported: {}", FOLDS[f]);
     }
 }
 

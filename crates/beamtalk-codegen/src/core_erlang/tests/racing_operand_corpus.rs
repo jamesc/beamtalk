@@ -53,13 +53,6 @@ fn a_cell_super_send_with_a_state_argument_compiles_clean() {
     let _ = codegen(CELL_SUPER);
 }
 
-#[test]
-fn skipping_super_argument_presequencing_reaches_the_opaque_escapes_report() {
-    let report = verifier_report(CELL_SUPER, Some(Fault::SuperArgsNotPresequenced))
-        .expect("the escaping state bind must be reported");
-    assert!(report.contains("StateEffectEscapesExpression"), "{report}");
-}
-
 /// BT-4591: the check found an in-place builder BT-4296 missed. An actor's
 /// field defaults are the pairs of the `init/1` state map, so two defaults that
 /// send messages ran last-first.

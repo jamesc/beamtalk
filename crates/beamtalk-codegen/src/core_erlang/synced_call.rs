@@ -44,8 +44,8 @@ mod probe;
 #[cfg(any(test, feature = "test"))]
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(in crate::core_erlang) use probe::{
-    CLASSIFY_SEND_CALLS, DISPATCH_NLR_LITERALS, GapSite, PRESTORE_EARLY_READ, SITE_LOG, SiteRecord,
-    capture_site, count_only,
+    CLASSIFY_SEND_CALLS, GapSite, PRESTORE_EARLY_READ, SITE_LOG, SiteRecord, capture_site,
+    count_only,
 };
 
 use super::threaded_ir::{

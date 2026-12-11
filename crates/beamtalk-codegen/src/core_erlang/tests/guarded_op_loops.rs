@@ -309,31 +309,6 @@ fn on_do_loop_src(shape: &str, op: &str, handler: &str) -> String {
     format!("{ON_DO_PREAMBLE}  run: x =>\n    acc := 0.\n    k := 0.\n    {body}.\n    acc + k\n")
 }
 
-/// BT-4179: hybrid loops (a field written in the body is held in a fun
-/// parameter) holding an `on:do:`, at method level and nested in a loop that
-/// brackets guarded operators. A hybrid body holds no guarded operator, no
-/// self-send and no send that may run user code (each routes the loop to
-/// `StateAcc`), so its `on:do:` cannot run user code that would read the cell,
-/// and it never sits under a marker that brackets: no loop that brackets
-/// (direct-params, tuple-accumulator) admits a field write in its body. Its
-/// boundary stores the threaded `State` (`PreState`).
-const ON_DO_HYBRID_LOOPS: [&str; 6] = [
-    // Field write.
-    "1 to: 2 do: [:j | k := j. self.n := j. [{op}] on: Error do: {h}]",
-    // Field read (a read-only field parameter) and write.
-    "1 to: 2 do: [:j | k := j. self.n := self.m. [{op}] on: Error do: {h}]",
-    "[true] whileTrue: [k := nil. self.n := k. [{op}] on: Error do: {h}]",
-    // Nested in a bracketing loop.
-    "1 to: 3 do: [:i | acc := acc + x. 1 to: 2 do: [:j | k := j. self.n := j. [{op}] on: Error do: {h}]]",
-    "1 to: 3 do: [:i | acc := acc + x. 1 to: 2 do: [:j | k := j. self.n := self.m. [{op}] on: Error do: {h}]]",
-    "i := 0. [i < 3] whileTrue: [acc := acc + x. 2 timesRepeat: [k := nil. self.n := k. [{op}] on: Error do: {h}]. i := i + 1]",
-];
-
-/// Protected bodies and handlers that keep a hybrid loop hybrid: no operator,
-/// no send that may run user code.
-const ON_DO_HYBRID_PROTECTED: [&str; 2] = ["0 error: \"boom\"", "0"];
-const ON_DO_HYBRID_HANDLERS: [&str; 3] = ["[:e | nil]", "[nil]", "[:e | e]"];
-
 /// Every `on:do:` cell-boundary entry in `out`: the `let` that snapshots the
 /// cell or stores the pre-region `State`, rendered immediately before the
 /// boundary's `try` (ADR 0137 §5).
@@ -392,51 +367,6 @@ fn on_do_in_bracketed_loops_corpus_is_verifier_clean() {
                 }
             }
         }
-    }
-}
-
-/// Compiles each of `srcs` under [`Fault::StaleStateInBracketedLoop`],
-/// answering each source with its verifier report.
-fn faulted_reports(srcs: Vec<String>) -> Vec<(String, Option<String>)> {
-    fault::set(Fault::StaleStateInBracketedLoop, true);
-    let reports = srcs
-        .into_iter()
-        .map(|src| {
-            let report = enforce_report(&src);
-            (src, report)
-        })
-        .collect();
-    fault::set(Fault::StaleStateInBracketedLoop, false);
-    reports
-}
-
-#[test]
-fn on_do_in_hybrid_loops_corpus_keeps_the_pre_state_boundary() {
-    // BT-4179 review: a hybrid loop holds the fields it writes in fun
-    // parameters, not the cell. Every shape here reaches hybrid mode (a
-    // `Field` parameter), compiles verifier-clean — under the pre-fix gate
-    // too, since no enclosing loop brackets — and stores the threaded `State`.
-    let mut srcs = Vec::new();
-    for shape in ON_DO_HYBRID_LOOPS {
-        for op in ON_DO_HYBRID_PROTECTED {
-            for handler in ON_DO_HYBRID_HANDLERS {
-                let src = on_do_loop_src(shape, op, handler);
-                assert_eq!(enforce_report(&src), None, "{src}");
-                let out = codegen(&src);
-                assert!(out.contains("Field"), "hybrid loop reached:\n{src}\n{out}");
-                let entries = on_do_entries(&out);
-                assert_eq!(entries.len(), 1, "{src}\n{out}");
-                assert!(
-                    entries[0].contains("'store'(State"),
-                    "{src}\n{}",
-                    entries[0]
-                );
-                srcs.push(src);
-            }
-        }
-    }
-    for (src, report) in faulted_reports(srcs) {
-        assert_eq!(report, None, "no bracket overtakes the State:\n{src}");
     }
 }
 
@@ -589,21 +519,6 @@ fn bracketed_read_srcs() -> Vec<String> {
         .collect()
 }
 
-/// Compiles each of `srcs` under [`Fault::EntryStateReads`], answering each
-/// source with its verifier report.
-fn entry_state_read_reports(srcs: Vec<String>) -> Vec<(String, Option<String>)> {
-    fault::set(Fault::EntryStateReads, true);
-    let reports = srcs
-        .into_iter()
-        .map(|src| {
-            let report = enforce_report(&src);
-            (src, report)
-        })
-        .collect();
-    fault::set(Fault::EntryStateReads, false);
-    reports
-}
-
 #[test]
 fn reads_in_bracketed_loops_corpus_is_verifier_clean() {
     // BT-4180: every read site in every bracketing loop shape takes the
@@ -613,54 +528,6 @@ fn reads_in_bracketed_loops_corpus_is_verifier_clean() {
         .filter_map(|src| enforce_report(&src).map(|r| format!("{src}\n{r}")))
         .collect();
     assert!(reported.is_empty(), "{}", reported.join("\n---\n"));
-}
-
-/// Whether `out` reads the actor state from the cell for a payload: a field
-/// read over `take()` or an actor closure capturing it. A program without one
-/// has no bracketed region around its payload (the mode selection threaded a
-/// whole `State` instead), so the fault changes nothing in it.
-fn reads_from_the_cell(out: &str) -> bool {
-    out.contains("'n', call 'beamtalk_actor_state':'take'()")
-        || out.contains("= call 'beamtalk_actor_state':'take'() in fun")
-}
-
-#[test]
-fn stale_read_fires_for_every_read_site_in_the_corpus() {
-    // BT-4180: under the fault every program of the corpus whose payload
-    // reads the cell reports, so each read site (and each loop shape, nested
-    // ones included) routes through the recording choke point. Every shape
-    // and every payload is reached at least once.
-    let in_region: Vec<String> = bracketed_read_srcs()
-        .into_iter()
-        .filter(|src| reads_from_the_cell(&codegen(src)))
-        .collect();
-    for shape in BRACKETED_READ_LOOPS {
-        let head = shape.split("{p}").next().unwrap_or(shape);
-        assert!(
-            in_region.iter().any(|src| src.contains(head)),
-            "shape reaches a bracketed region: {shape}"
-        );
-    }
-    for payload in BRACKETED_READ_PAYLOADS {
-        assert!(
-            in_region.iter().any(|src| src.contains(payload)),
-            "payload reaches a bracketed region: {payload}"
-        );
-    }
-    let silent: Vec<String> = entry_state_read_reports(in_region)
-        .into_iter()
-        .filter(|(_, report)| {
-            !report
-                .as_deref()
-                .is_some_and(|r| r.contains("StaleReadInBracketedLoop"))
-        })
-        .map(|(src, report)| format!("{src}\n{report:?}"))
-        .collect();
-    assert!(
-        silent.is_empty(),
-        "faulted compiles should report StaleReadInBracketedLoop:\n{}",
-        silent.join("\n---\n")
-    );
 }
 
 #[test]

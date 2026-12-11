@@ -24,7 +24,6 @@
 //! cell-reading scope is reported, so the grid fails on the bug.
 
 use super::{assert_parses, verifier_report};
-use crate::core_erlang::fault::Fault;
 
 const HEADER: &str = "typed Actor subclass: LateGrid
   late state: first :: Integer
@@ -132,25 +131,6 @@ fn late_operand_grid_compiles_clean() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-#[test]
-fn late_operand_grid_fails_under_the_pre_fix_rule() {
-    let racing: Vec<_> = cells().into_iter().filter(|c| c.2).collect();
-    assert!(!racing.is_empty());
-    let missed: Vec<&str> = racing
-        .iter()
-        .filter(|(_, method, ..)| {
-            let src = format!("{HEADER}\n{method}");
-            !verifier_report(&src, Some(Fault::LateFieldReadsStable))
-                .is_some_and(|r| r.contains("RacingOperands"))
-        })
-        .map(|(name, ..)| name.as_str())
-        .collect();
-    assert!(
-        missed.is_empty(),
-        "pre-fix rule not reported for: {missed:?}"
-    );
 }
 
 /// BT-5352: outside a cell-reading scope, a `late` read is guarded

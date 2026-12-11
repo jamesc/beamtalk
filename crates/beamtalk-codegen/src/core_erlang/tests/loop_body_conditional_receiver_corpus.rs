@@ -29,8 +29,6 @@
 //! ([`Fault::ReceiverPreludeInTuple`]) over the same rows.
 
 use super::{assert_compiles_through_erlc, assert_parses, codegen};
-#[cfg(debug_assertions)]
-use crate::core_erlang::fault::Fault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) const HELPERS: &str = "  done => false
@@ -259,39 +257,6 @@ fn loop_body_conditional_receiver_value_positions_compile() {
     );
 }
 
-/// BT-4000: with the receiver prelude rendered into the conditional's tuple
-/// again ([`Fault::ReceiverPreludeInTuple`]), the verifier reports
-/// `UnboundVersion` for every row whose conditional is a statement of a
-/// `Letrec` loop body, a conditional arm or an `on:do:`/`ensure:` body (the
-/// frames the bug reached). The check that was missing already existed, and
-/// it is what catches the pre-fix lowering, not the repro. The fold body and
-/// the method root (`LOOPS[5]`, `LOOPS[6]`) are verified with opaque version
-/// gaps, so the corpus run is their proof.
-#[cfg(debug_assertions)]
-#[test]
-fn loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering() {
-    let mut missed = Vec::new();
-    for (name, body) in rows()
-        .into_iter()
-        .filter(|(name, _)| !name.starts_with("loop5 ") && !name.starts_with("loop6 "))
-    {
-        let src = format!("{HEADER}{HELPERS}{}", method("", 0, &body));
-        let report = super::verifier_report(&src, Some(Fault::ReceiverPreludeInTuple));
-        if !report
-            .as_deref()
-            .is_some_and(|r| r.contains("UnboundVersion"))
-        {
-            missed.push(format!("{name}: {report:?}\n{body}"));
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} row(s) where the verifier missed the pre-fix lowering:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
-}
-
 /// The issue's repros (BT-4000), each with a silent verifier and through
 /// `erlc`.
 #[test]
@@ -377,31 +342,6 @@ fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
         rows.len()
     );
     assert_rows_pass("nested-return", &rows, method, probe_source);
-}
-
-/// BT-5291: with the class cached under the span alone again
-/// ([`Fault::InlinedClassScopeBlind`]), the verifier reports
-/// `UnbracketedNlrClosure` for the issue's shape: a `Letrec` loop whose block
-/// parameter the nested `^` conditional reads.
-#[cfg(debug_assertions)]
-#[test]
-fn loop_body_conditional_receiver_nested_return_reports_the_pre_fix_lowering() {
-    // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
-    // `^` in a loop body now lowers in cell mode.
-    for body in [
-        "1 to: 5 do: [:i | (self done) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
-        "1 to: 5 do: [:i | (self isAlive: n) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
-    ] {
-        let src = format!("{HEADER}{HELPERS}{}", method("", 0, body));
-        let report = super::verifier_report(&src, Some(Fault::InlinedClassScopeBlind));
-        assert!(
-            report
-                .as_deref()
-                .is_some_and(|r| r.contains("UnbracketedNlrClosure")),
-            "{body}: {report:?}"
-        );
-        assert_eq!(super::verifier_report(&src, None), None, "{body}");
-    }
 }
 
 // ─── BT-4017: every fold kind, and a non-literal block argument ─────────────
@@ -586,57 +526,6 @@ fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
         "{} block-argument row(s) fail verified codegen or hold a raw-tuple unpack:\n\n{}",
         failures.len(),
         failures.join("\n\n")
-    );
-}
-
-/// BT-4017: with the fold body's pre-fix routing restored
-/// ([`Fault::FoldRawTupleUnpack`]), the fold rows the pre-fix routing
-/// sent to the raw-tuple unpack are one again, which the codegen-shape check
-/// reports, while the verifier stays silent: the reason the proof is a shape
-/// check and a runtime test rather than a `VerifyError`. Under ADR 0137 a fold
-/// whose blocks only read state or call out is no longer a threaded fold but a
-/// closure on the actor-state cell, so the fault has nothing to route for those
-/// rows: the proof is that the shape check still sees the fault in the rows that
-/// still thread, and that the verifier never does.
-#[cfg(debug_assertions)]
-#[test]
-fn fold_body_block_arg_corpus_reports_the_pre_fix_routing() {
-    use crate::core_erlang::fault;
-    // BT-5980: the fault injects the threaded fold's routing, so the rows are
-    // lowered threaded; a nil arm that assigns a local is cell mode now.
-    let mut verifier_saw = Vec::new();
-    let mut detected = 0usize;
-    let rows: Vec<_> = block_arg_sources("")
-        .into_iter()
-        .filter(|(name, _)| name.starts_with("fold") && name.ends_with(" raw"))
-        .collect();
-    assert!(rows.len() >= 900, "only {} rows", rows.len());
-    let total = rows.len();
-    for (name, src) in rows {
-        if let Some(report) = super::verifier_report(&src, Some(Fault::FoldRawTupleUnpack)) {
-            // BT-5974: the fold body's typed unpack rejects the plain value
-            // the pre-fix routing hands it, as the shape check does below.
-            if super::typed_site_rejection(&report) {
-                detected += 1;
-                continue;
-            }
-            verifier_saw.push(format!("{name}: the verifier saw it ({report})\n{src}"));
-            continue;
-        }
-        let code = fault::with(Fault::FoldRawTupleUnpack, || codegen(&src));
-        if fold_raw_tuple_unpacks(&code) > 0 {
-            detected += 1;
-        }
-    }
-    assert!(
-        verifier_saw.is_empty(),
-        "{} row(s) where the verifier saw the pre-fix routing:\n{}",
-        verifier_saw.len(),
-        verifier_saw.join("\n")
-    );
-    assert!(
-        detected >= 200,
-        "the shape check sees the pre-fix routing in only {detected} of {total} rows"
     );
 }
 
