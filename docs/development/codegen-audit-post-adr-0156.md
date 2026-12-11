@@ -213,22 +213,23 @@ sites are: `InlineConditionalThreadedWrite` 59, `NoThreadedLocals` 54, `ControlF
 
 Checked on `6ebaa89` (BT-5997 merged).
 
-- **The stateful fold and the early-exit now share one mechanism, in cell frames only.**
+- **The stateful fold and the early-exit now share one mechanism, in every frame (BT-6008).**
   `fold_driver.rs` wraps the fold lambda in `skip_when_decided` for `anySatisfy:`,
   `allSatisfy:`, `detect:` and `detect:ifNone:` (`FoldOp::decided`), and since #6257 also for
-  `takeWhile:` (cell frame, `StillTaking`) and, with an inline `case`, `dropWhile:`
+  `takeWhile:` (`StillTaking`) and, with an inline `case`, `dropWhile:`
   (`StillDropping`). The gate is a leading `TupleAcc` slot (`ListOpKind::TwoSlot`), the same
   slot the epilogue reads. So the gate slots and the early-stop lowering are already one
   shape.
-- **What still differs.** Class and value-type folds still evaluate every element and answer
-  a list pair for `partition:` (#6257 says so). The epilogue therefore keeps its own
-  `StillTaking`/`StillDropping` `case` (`fold_epilogue.rs`, about 46 lines) and the list-pair
-  `partition:` branch (about 8 lines), gated by `in_cell_frame`, in addition to the new guard.
-- **Sharing opportunity.** Once class and value-type folds take the same decision as actors
-  (an owner decision, as the PR says), the epilogue `case` in `takeWhile:`/`dropWhile:` is
+- **What differed, and no longer does (BT-6008).** Class and value-type folds used to evaluate
+  every element and answer a list pair for `partition:`, gated by `in_cell_frame`. The gate is
+  gone: every frame takes the early-exit guard and `beamtalk_list:partition_result/2`. The
+  epilogue still keeps its own `StillTaking`/`StillDropping` `case` (`fold_epilogue.rs`, about
+  46 lines) in addition to the guard.
+- **Sharing opportunity.** Now that class and value-type folds take the same decision as actors
+  (BT-6008), the epilogue `case` in `takeWhile:`/`dropWhile:` is
   redundant and `guard_decided` can be driven by one per-op spec (decided value, decided slot,
-  skip arm), replacing `decided()` plus the two special arms. Estimate: about 45 lines net, and
-  `in_cell_frame` leaves `epilogue`'s signature. That is
+  skip arm), replacing `decided()` plus the two special arms. Estimate: about 45 lines net
+  (`in_cell_frame` already left `epilogue`'s signature in BT-6008). That is
   [C6](#candidates). Nothing here changes the `TupleAcc` gate-slot counts or
   `EarlyExitGateSlotMismatch`.
 - BT-5997 does not change any of the plan-level counts in this report.

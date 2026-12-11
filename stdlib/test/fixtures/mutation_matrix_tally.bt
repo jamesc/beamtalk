@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6008: counts the evaluations of a block from outside its method, for the
+// `MutationMatrixClass` / `MutationMatrixValue` fixtures. A class or value-type
+// method cannot read back an outer local written by `takeWhile:`, `dropWhile:` or
+// `partition:` (see those fixtures), so the block bumps this actor instead.
+
+Actor subclass: MutationMatrixTally
+  state: count = 0
+
+  bump => self.count := self.count + 1
+
+  count => self.count

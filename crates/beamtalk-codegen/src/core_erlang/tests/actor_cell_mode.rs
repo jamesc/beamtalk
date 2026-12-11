@@ -191,6 +191,92 @@ fn an_outer_local_list_op_in_cell_mode_stops_at_the_first_false_and_partition_an
     );
 }
 
+/// BT-6008: in a class method and a value-type method the stateful fold of
+/// `takeWhile:`/`dropWhile:` also skips the block once the flag is false, and
+/// `partition:` answers the `Dictionary`, not a list pair. Compiles through `erlc`.
+#[test]
+fn an_outer_local_list_op_in_class_and_value_methods_stops_at_the_first_false_and_partition_answers_a_dictionary()
+ {
+    let lower = |header: &str, method: &str, selector: &str| {
+        let src = format!(
+            "{header}\n  {method} items =>\n    n := 0\n    items {selector} [:i | n := n + 1. i < 9]\n    n\n"
+        );
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(&module, CodegenOptions::new("lo")).expect("codegen");
+        crate::core_erlang::tests::assert_compiles_through_erlc("lo", &code);
+        code
+    };
+    for (kind, header, method) in [
+        ("class method", "Object subclass: Lo", "class run:"),
+        ("value-type method", "Value subclass: Lo", "run:"),
+    ] {
+        let take = lower(header, method, "takeWhile:");
+        assert!(
+            take.contains("case StillTaking of <'false'> when 'true' ->"),
+            "{kind}: takeWhile: skips the block once it has stopped: {take}"
+        );
+        let drop = lower(header, method, "dropWhile:");
+        assert!(
+            drop.contains("case StillDropping of <'false'> when 'true' ->")
+                && drop.contains("'setelement'(1,"),
+            "{kind}: dropWhile: keeps the item without evaluating the block: {drop}"
+        );
+        let partition = lower(header, method, "partition:");
+        assert!(
+            partition.contains("call 'beamtalk_list':'partition_result'("),
+            "{kind}: partition: answers a Dictionary: {partition}"
+        );
+    }
+}
+
+/// BT-6008: every list op outside core's producer table, written as a statement
+/// in a class or value-type method, compiles through `erlc` in each position it
+/// can take: a statement, the last expression, a `do:` and a `to:do:` body and a
+/// conditional arm. (A `ThreadedIr` invariant violation panics in codegen, so a
+/// shape the lowering mishandles fails here, not in a user's build.)
+#[test]
+fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
+    let ops = [
+        "flatMap: [:i | n := n + 1. #(i)]",
+        "takeWhile: [:i | n := n + 1. i < 9]",
+        "dropWhile: [:i | n := n + 1. i < 9]",
+        "partition: [:i | n := n + 1. i < 9]",
+        "sort: [:a :b | n := n + 1. a < b]",
+    ];
+    let positions = [
+        ("statement", "    #(3, 1, 2) OP\n    n\n"),
+        ("last", "    #(3, 1, 2) OP\n"),
+        ("do_body", "    #(1, 2) do: [:k | #(3, 1, 2) OP]\n    n\n"),
+        (
+            "to_do_body",
+            "    1 to: 2 do: [:k | #(3, 1, 2) OP]\n    n\n",
+        ),
+        ("arm", "    flag ifTrue: [#(3, 1, 2) OP]\n    n\n"),
+        ("closure", "    [:k | #(3, 1, 2) OP. n] value: 1\n"),
+        ("closure_local", "    [m := 0. #(3, 1, 2) OPM. m] value\n"),
+    ];
+    for (kind, header, method) in [
+        ("class", "Object subclass: Lo", "class run: flag =>"),
+        ("value", "Value subclass: Lo", "run: flag =>"),
+    ] {
+        for op in ops {
+            for (position, body) in positions {
+                let src = format!(
+                    "{header}\n  {method}\n    n := 0\n{}",
+                    body.replace("OPM", &op.replace("n := n", "m := m"))
+                        .replace("OP", op)
+                );
+                let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+                let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+                let code = generate_module(&module, CodegenOptions::new("lo"))
+                    .unwrap_or_else(|e| panic!("{kind} {position} `{op}`: {e:?}\n{src}"));
+                crate::core_erlang::tests::assert_compiles_through_erlc("lo", &code);
+            }
+        }
+    }
+}
+
 /// BT-5980: a list-op statement nested in a loop body (`do:`) or a nil arm hands
 /// its write to the enclosing construct: the module is cell mode, compiles
 /// through `erlc`, and the list op rebinds `n` from its own construct tuple.

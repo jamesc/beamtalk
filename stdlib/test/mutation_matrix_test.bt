@@ -282,6 +282,137 @@ TestCase subclass: MutationMatrixTest
     self assert: count equals: 3
     self assert: (self.a partitionLocalMutation: #()) equals: 0
 
+  // BT-6008: the same in class and value-type methods. Whether or not the block
+  // writes an outer local, takeWhile:/dropWhile: stop at the first false (3
+  // evaluations of #(1, 2, 30, 4), not 4), partition: answers a Dictionary, and
+  // the write survives: a statement answers the local's final value (the number
+  // of block evaluations), the last expression answers the op's value. A
+  // `MutationMatrixTally` counts the evaluations from outside the method too.
+  testClassTakeWhileOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    self assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (MutationMatrixClass takeWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally) equals: #(1, 2)
+    self assert: tally count equals: 6
+    self assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2) tally: tally) equals: 2
+    self assert: tally count equals: 8
+    self assert: (MutationMatrixClass takeWhileLocalMutationResult: #(1, 2) tally: tally) equals: #(1, 2)
+    self assert: tally count equals: 10
+    self assert: (MutationMatrixClass takeWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
+    self assert: tally count equals: 11
+    self assert: (MutationMatrixClass takeWhileLocalMutationResult: #(30, 1, 2) tally: tally) equals: #()
+    self assert: tally count equals: 12
+    tally stop
+
+  testClassDropWhileOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    self assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (MutationMatrixClass dropWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally) equals: #(30, 4)
+    self assert: tally count equals: 6
+    self assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2) tally: tally) equals: 2
+    self assert: tally count equals: 8
+    self assert: (MutationMatrixClass dropWhileLocalMutationResult: #(1, 2) tally: tally) equals: #()
+    self assert: tally count equals: 10
+    self assert: (MutationMatrixClass dropWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
+    self assert: tally count equals: 11
+    self assert: (MutationMatrixClass dropWhileLocalMutationResult: #(30, 1, 2) tally: tally) equals: #(30, 1, 2)
+    self assert: tally count equals: 12
+    tally stop
+
+  testClassPartitionOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    self assert: (MutationMatrixClass partitionLocalMutation: #(1, -2, 3) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    r := MutationMatrixClass partitionLocalMutationResult: #(1, -2, 3) tally: tally
+    self assert: (r at: "matching") equals: #(1, 3)
+    self assert: (r at: "nonMatching") equals: #(-2)
+    self assert: tally count equals: 6
+    self assert: (MutationMatrixClass partitionLocalMutation: #() tally: tally) equals: 0
+    self assert: tally count equals: 6
+    tally stop
+
+  testClassFlatMapOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    self assert: (MutationMatrixClass flatMapLocalMutation: #(1, 2, 3) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (MutationMatrixClass flatMapLocalMutationResult: #(1, 2, 3) tally: tally) equals: #(1, 1, 2, 2, 3, 3)
+    self assert: tally count equals: 6
+    tally stop
+
+  testClassSortOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    n := MutationMatrixClass sortLocalMutation: #(3, 1, 2) tally: tally
+    self assert: n > 0
+    self assert: tally count equals: n
+    self assert: (MutationMatrixClass sortLocalMutationResult: #(3, 1, 2) tally: tally) equals: #(1, 2, 3)
+    tally stop
+
+  testValueTypeTakeWhileOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self assert: (v takeWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (v takeWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally) equals: #(1, 2)
+    self assert: tally count equals: 6
+    self assert: (v takeWhileLocalMutation: #(1, 2) tally: tally) equals: 2
+    self assert: tally count equals: 8
+    self assert: (v takeWhileLocalMutationResult: #(1, 2) tally: tally) equals: #(1, 2)
+    self assert: tally count equals: 10
+    self assert: (v takeWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
+    self assert: tally count equals: 11
+    self assert: (v takeWhileLocalMutationResult: #(30, 1, 2) tally: tally) equals: #()
+    self assert: tally count equals: 12
+    tally stop
+
+  testValueTypeDropWhileOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self assert: (v dropWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (v dropWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally) equals: #(30, 4)
+    self assert: tally count equals: 6
+    self assert: (v dropWhileLocalMutation: #(1, 2) tally: tally) equals: 2
+    self assert: tally count equals: 8
+    self assert: (v dropWhileLocalMutationResult: #(1, 2) tally: tally) equals: #()
+    self assert: tally count equals: 10
+    self assert: (v dropWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
+    self assert: tally count equals: 11
+    self assert: (v dropWhileLocalMutationResult: #(30, 1, 2) tally: tally) equals: #(30, 1, 2)
+    self assert: tally count equals: 12
+    tally stop
+
+  testValueTypePartitionOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self assert: (v partitionLocalMutation: #(1, -2, 3) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    r := v partitionLocalMutationResult: #(1, -2, 3) tally: tally
+    self assert: (r at: "matching") equals: #(1, 3)
+    self assert: (r at: "nonMatching") equals: #(-2)
+    self assert: tally count equals: 6
+    self assert: (v partitionLocalMutation: #() tally: tally) equals: 0
+    self assert: tally count equals: 6
+    tally stop
+
+  testValueTypeFlatMapOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    self assert: (v flatMapLocalMutation: #(1, 2, 3) tally: tally) equals: 3
+    self assert: tally count equals: 3
+    self assert: (v flatMapLocalMutationResult: #(1, 2, 3) tally: tally) equals: #(1, 1, 2, 2, 3, 3)
+    self assert: tally count equals: 6
+    tally stop
+
+  testValueTypeSortOuterLocalMutation =>
+    tally := MutationMatrixTally spawn
+    v := MutationMatrixValue new
+    n := v sortLocalMutation: #(3, 1, 2) tally: tally
+    self assert: n > 0
+    self assert: tally count equals: n
+    self assert: (v sortLocalMutationResult: #(3, 1, 2) tally: tally) equals: #(1, 2, 3)
+    tally stop
+
   // P3-7: groupBy: with field mutation in key block (BT-1487)
   testGroupByMutation =>
     count := self.a groupByMutation: #(1, -2, 3, -4)

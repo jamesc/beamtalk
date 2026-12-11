@@ -885,9 +885,10 @@ BT-5982.
 **List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
 `dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of
 them whose block writes an outer local is a local-threading producer in a cell
-frame (a cell-mode method body, or a closure in one): its fold packs the locals
+frame (a cell-mode method body, or a closure in one) and, since BT-6008, in a
+class or value-type method: its fold packs the locals
 it writes into the construct tuple and the statement rebinds them
-(`is_cell_list_op_statement`, which `construct_tuple_locals`,
+(`is_list_op_statement`, which `construct_tuple_locals`,
 `producer_locals_at_site` and the site registration read). Core's producer
 table (`producer_body_arg_index`) is unchanged on purpose: the Phase 0 position
 check reads it, and it still rejects a write of these ops in an assignment, `^`
@@ -896,12 +897,11 @@ carried such a write through the `State` map; there is no such map in cell mode.
 These ops answer as they do in non-actor code (owner decision, 2026-12-10):
 `takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
 answers a `Dictionary`. A block that writes only a field is a plain closure on
-the cell. A block that writes an outer local runs the stateful fold, which in a
-cell frame skips the block once `takeWhile:`/`dropWhile:` have passed their
-first false (BT-5997, `FoldOp::guard_decided`) and answers
-`beamtalk_list:partition_result/2` from `partition:`. `MutationMatrixTest` pins
-both cases. A fold outside a cell frame (a class or value-type method) is
-unchanged.
+the cell. A block that writes an outer local runs the stateful fold, which skips
+the block once `takeWhile:`/`dropWhile:` have passed their first false (BT-5997,
+`FoldOp::guard_decided`) and answers `beamtalk_list:partition_result/2` from
+`partition:`. The fold does this in every frame, so a class or value-type method
+matches (BT-6008). `MutationMatrixTest` pins both cases.
 
 **`^` through a cell-mode `ensure:` (BT-5977).** A cell-mode method's
 `[blk value] ensure: [self.n := 40]` is a plain `try`/`catch` whose cleanup

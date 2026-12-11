@@ -532,7 +532,7 @@ impl CoreErlangGenerator {
         let mut sites =
             beamtalk_core::semantic_analysis::block_facts::sequenced_operand_sites(stmt);
         Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
-        Self::extend_new_sites(&mut sites, self.cell_list_op_statement_site(stmt));
+        Self::extend_new_sites(&mut sites, self.list_op_statement_site(stmt));
         sites
     }
 
@@ -644,21 +644,26 @@ impl CoreErlangGenerator {
         result
     }
 
-    /// BT-5980 (ADR 0156 Phase 2c): whether `expr` (paren-unwrapped) is a send of
-    /// `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:` or `sort:` with a
-    /// literal block, in a cell frame (a cell-mode method body or a closure in
-    /// one). Core's producer table
+    /// BT-5980 (ADR 0156 Phase 2c), BT-6008: whether `expr` (paren-unwrapped) is
+    /// a send of `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:` or `sort:`
+    /// with a literal block, in a method frame that lowers it as a producer: a
+    /// cell-mode method body (or a closure in one), a class method or a
+    /// value-type method. Core's producer table
     /// ([`beamtalk_core::state_threading_selectors::producer_body_arg_index`])
     /// does not list these, and the Phase 0 position check reads that table, so
     /// it keeps rejecting their writes in an assignment, `^` or argument
-    /// position. As a statement, the threaded actor lowering carried the write
-    /// through the `State` map; in cell mode there is no such map, so the
-    /// statement is a producer here and its locals are rebound from the
-    /// construct tuple, as for `collect:` or `inject:into:`.
-    pub(super) fn is_cell_list_op_statement(&self, expr: &Expression) -> bool {
+    /// position. As a statement (the last one included) the write would
+    /// otherwise be dropped (`ThreadedConstructNotAProducer`) and, in last
+    /// position, the fold's `{Value, StateAcc}` tuple would be the method's
+    /// answer; here the statement is a producer and its locals are rebound
+    /// from the construct tuple, as for `collect:` or `inject:into:`.
+    pub(super) fn is_list_op_statement(&self, expr: &Expression) -> bool {
         // (`in_cell_mode_method`, not `in_cell_closure`: a closure in a method
         // lowered threaded is an actor closure too.)
-        if !self.in_cell_mode_method() {
+        if !(self.in_cell_mode_method()
+            || self.in_class_method()
+            || self.context == super::CodeGenContext::ValueType)
+        {
             return false;
         }
         let Expression::MessageSend {
@@ -677,14 +682,11 @@ impl CoreErlangGenerator {
         ) && matches!(arguments.first(), Some(Expression::Block(_)))
     }
 
-    /// [`Self::is_cell_list_op_statement`] as a site list: `stmt` itself, when it
+    /// [`Self::is_list_op_statement`] as a site list: `stmt` itself, when it
     /// is one.
-    pub(super) fn cell_list_op_statement_site<'a>(
-        &self,
-        stmt: &'a Expression,
-    ) -> Vec<&'a Expression> {
+    pub(super) fn list_op_statement_site<'a>(&self, stmt: &'a Expression) -> Vec<&'a Expression> {
         let inner = stmt.unwrap_parens();
-        if self.is_cell_list_op_statement(inner) {
+        if self.is_list_op_statement(inner) {
             vec![inner]
         } else {
             Vec::new()
@@ -745,9 +747,9 @@ impl CoreErlangGenerator {
             return Some(locals);
         }
         // BT-5980 (ADR 0156 Phase 2c): a list operation outside core's producer
-        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell
-        // frame and writes an outer local.
-        if self.is_cell_list_op_statement(inner) {
+        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell,
+        // class or value-type frame and writes an outer local.
+        if self.is_list_op_statement(inner) {
             let set = self.threaded_locals_of(inner)?;
             return (set.lowered == set.names).then_some(set.lowered);
         }
@@ -1008,9 +1010,10 @@ impl CoreErlangGenerator {
     /// `on:do:`/`ensure:`), whose element 2 is the next `State`.
     pub(super) fn construct_tuple_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         // BT-5980: a list operation outside core's producer table, as a
-        // statement in a cell frame ([`Self::is_cell_list_op_statement`]): its
+        // statement in a cell, class or value-type frame
+        // ([`Self::is_list_op_statement`]): its
         // fold packs the locals it writes, whatever the table says.
-        if self.is_cell_list_op_statement(expr) {
+        if self.is_list_op_statement(expr) {
             return self
                 .threaded_locals_of(expr)
                 .map(|set| set.lowered)
