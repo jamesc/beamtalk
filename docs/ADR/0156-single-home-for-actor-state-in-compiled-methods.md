@@ -3,8 +3,8 @@
 ## Status
 
 Implemented (2026-12-11), all phases under epic BT-5945. Accepted (2026-12-09): Option 1 (cell only), with the conditions in
-[Owner decisions](#owner-decisions). Option 2 with strict (syntactic) regions is
-the recorded fallback if condition C3 fails.
+[Owner decisions](#owner-decisions). Option 2 with strict (syntactic) regions was
+the recorded fallback had condition C3 failed; see [C3 re-run](#c3-re-run-bt-5947).
 
 Amends [ADR 0137](0137-actor-closures-see-live-state.md) (which chose the current
 split) and [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md)
