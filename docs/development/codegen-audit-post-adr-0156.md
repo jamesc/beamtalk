@@ -220,12 +220,13 @@ Checked on `6ebaa89` (BT-5997 merged).
   (`StillDropping`). The gate is a leading `TupleAcc` slot (`ListOpKind::TwoSlot`), the same
   slot the epilogue reads. So the gate slots and the early-stop lowering are already one
   shape.
-- **What still differs.** Class and value-type folds still evaluate every element and answer
-  a list pair for `partition:` (#6257 says so). The epilogue therefore keeps its own
-  `StillTaking`/`StillDropping` `case` (`fold_epilogue.rs`, about 46 lines) and the list-pair
-  `partition:` branch (about 8 lines), gated by `in_cell_frame`, in addition to the new guard.
-- **Sharing opportunity.** Once class and value-type folds take the same decision as actors
-  (an owner decision, as the PR says), the epilogue `case` in `takeWhile:`/`dropWhile:` is
+- **What differed, and no longer does (BT-6008).** Class and value-type folds used to evaluate
+  every element and answer a list pair for `partition:`, gated by `in_cell_frame`. The gate is
+  gone: every frame takes the early-exit guard and `beamtalk_list:partition_result/2`. The
+  epilogue still keeps its own `StillTaking`/`StillDropping` `case` (`fold_epilogue.rs`, about
+  46 lines) in addition to the guard.
+- **Sharing opportunity.** Now that class and value-type folds take the same decision as actors
+  (BT-6008), the epilogue `case` in `takeWhile:`/`dropWhile:` is
   redundant and `guard_decided` can be driven by one per-op spec (decided value, decided slot,
   skip arm), replacing `decided()` plus the two special arms. Estimate: about 45 lines net, and
   `in_cell_frame` leaves `epilogue`'s signature. That is

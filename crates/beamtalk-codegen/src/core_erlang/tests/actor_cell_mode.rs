@@ -253,6 +253,8 @@ fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
             "    1 to: 2 do: [:k | #(3, 1, 2) OP]\n    n\n",
         ),
         ("arm", "    flag ifTrue: [#(3, 1, 2) OP]\n    n\n"),
+        ("closure", "    [:k | #(3, 1, 2) OP. n] value: 1\n"),
+        ("closure_local", "    [m := 0. #(3, 1, 2) OPM. m] value\n"),
     ];
     for (kind, header, method) in [
         ("class", "Object subclass: Lo", "class run: flag =>"),
@@ -262,7 +264,7 @@ fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
             for (position, body) in positions {
                 let src = format!(
                     "{header}\n  {method}\n    n := 0\n{}",
-                    body.replace("OP", op)
+                    body.replace("OPM", &op.replace('n', "m")).replace("OP", op)
                 );
                 let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
                 let (module, _) = beamtalk_core::source_analysis::parse(tokens);
