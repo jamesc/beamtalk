@@ -262,6 +262,19 @@ impl CoreErlangGenerator {
                 " in\n",
             ]);
             result_var
+        } else if Self::vt_conditional_has_literal_arms(expr)
+            && self.is_conditional_with_vt_local_threading(expr)
+            || self.is_exception_construct_with_vt_local_threading(expr)
+        {
+            // BT-6012: the producers above lower every such construct the validator
+            // accepts. Returning `None` would send the stateful block through the
+            // generic path (`True>>ifTrue:` calls it with 0 args and crashes), so a
+            // construct reaching here is a compiler bug: say so.
+            return Err(CodeGenError::Internal(format!(
+                "BT-6012: a last-position threading construct was not lowered by its \
+                 producer: {:?}",
+                expr.span()
+            )));
         } else {
             return Ok(None);
         };

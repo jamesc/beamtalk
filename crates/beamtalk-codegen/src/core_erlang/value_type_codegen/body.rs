@@ -686,15 +686,11 @@ impl CoreErlangGenerator {
                 }
             }
             VtBodyExprKind::ConditionalWithLocalThreading => {
-                // Non-last conditional with captured local mutations.
-                // In last position the block is stateful (it reads+writes an outer
-                // local), so the normal dispatch (`True>>ifTrue:`) would call the block with
-                // 0 args and crash. Inline the conditional as a `case` returning the branch's
-                // logical value instead — the threaded locals don't need to escape in last
-                // position — route through the shared `emit_vt_last_expr` like the loop
-                // / foldl-list-op last branches — it dispatches the conditional through the same
-                // unified `emit_threaded_last` emitter, so the dedicated `emit_vt_conditional_last`
-                // wrapper is redundant.
+                // A conditional with captured local mutations. In last position the
+                // block is stateful (it reads+writes an outer local), so the normal
+                // dispatch (`True>>ifTrue:`) would call it with 0 args and crash: route
+                // through the shared `emit_vt_last_expr`, whose `emit_threaded_last`
+                // lowers it through the conditional producer.
                 if is_last {
                     self.emit_vt_last_expr(expr, index, body_parts)?;
                 } else {

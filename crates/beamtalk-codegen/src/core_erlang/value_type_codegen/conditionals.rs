@@ -85,7 +85,7 @@ impl CoreErlangGenerator {
     /// BT-3821: whether `expr` is a value-type `ifTrue:`/`ifFalse:`/
     /// `ifTrue:ifFalse:` whose every branch argument is a literal block
     /// (the shape [`Self::lower_vt_conditional`] inlines), whatever its arms do.
-    fn vt_conditional_has_literal_arms(expr: &Expression) -> bool {
+    pub(in crate::core_erlang) fn vt_conditional_has_literal_arms(expr: &Expression) -> bool {
         let Expression::MessageSend {
             selector: MessageSelector::Keyword(parts),
             arguments,
@@ -310,6 +310,20 @@ impl CoreErlangGenerator {
         .into_iter()
         .collect();
         let families = ThreadedFamilies::from_matches(&mutated_families);
+        // BT-6012: a conditional that threads only locals (no `Self` family, no value
+        // slot) is a local-threading producer's (`lower_local_threading_producer`);
+        // the validator rejects what the producer declines. This lowering's merge
+        // (`vt_conditional_threaded_merge`) reads `element(N, CondResult)`, while
+        // `finish_vt_conditional_branch` answers a lone local bare, so such a
+        // conditional reaching here would miscompile (`badarg`, or a wrong value when
+        // the local holds a tuple). Fail loudly instead.
+        if families.as_slice().is_empty() && !capture_value {
+            return Err(CodeGenError::Internal(
+                "BT-6012: a local-only value-type conditional reached the family-threading \
+                 lowering; the conditional producer should have lowered it"
+                    .to_string(),
+            ));
+        }
         // BT-4244: a non-Boolean receiver sends the message (the shared
         // fallback), answering the locals and `Self` unchanged.
         let provable = self.condition_is_provably_boolean(receiver);
