@@ -351,10 +351,42 @@ impl FoldOp<'_> {
     }
 
     /// Wraps the lowered fold body in the early-exit guard when the op has one.
-    fn guard_decided(&self, acc_state_var: &str, body: Document<'static>) -> Document<'static> {
-        match self.decided() {
-            Some((value, var)) => skip_when_decided(value, var, acc_state_var, body),
-            None => body,
+    ///
+    /// BT-5997: in a cell frame (`cell`), `takeWhile:` and `dropWhile:` stop
+    /// running the block at the first false too, as they do in non-actor code
+    /// whose block writes no outer local: once `StillTaking` / `StillDropping`
+    /// is false the lambda skips the block. `takeWhile:` hands the accumulator
+    /// back unchanged; `dropWhile:` keeps the item without evaluating it.
+    fn guard_decided(
+        &self,
+        acc_state_var: &str,
+        item_var: &str,
+        cell: bool,
+        body: Document<'static>,
+    ) -> Document<'static> {
+        match (self, cell) {
+            (Self::TakeWhile, true) => {
+                skip_when_decided("'false'", "StillTaking", acc_state_var, body)
+            }
+            (Self::DropWhile, true) => docvec![
+                "case StillDropping of <'false'> when 'true' -> ",
+                form::call(
+                    "erlang",
+                    "setelement",
+                    [
+                        leaf::int_lit(1),
+                        leaf::var(acc_state_var.to_string()),
+                        docvec!["[", leaf::var(item_var.to_string()), " | AccList]"],
+                    ],
+                ),
+                " <_> when 'true' -> ",
+                body,
+                " end",
+            ],
+            _ => match self.decided() {
+                Some((value, var)) => skip_when_decided(value, var, acc_state_var, body),
+                None => body,
+            },
         }
     }
 
@@ -486,11 +518,14 @@ impl FoldOp<'_> {
                     reversed(3, 1),
                     "let ",
                     var(4),
-                    " = [",
-                    var(2),
-                    " | [",
-                    var(3),
-                    " | []]] in "
+                    " = ",
+                    if generator.in_cell_mode_method() {
+                        // BT-5997: the `Dictionary` non-actor `partition:` answers.
+                        form::call("beamtalk_list", "partition_result", [var(2), var(3)])
+                    } else {
+                        docvec!["[", var(2), " | [", var(3), " | []]]"]
+                    },
+                    " in "
                 ],
                 result: var(4),
             },
@@ -725,6 +760,9 @@ impl CoreErlangGenerator {
         op: FoldOp<'_>,
     ) -> Result<ThreadedCarrier> {
         let label = op.label();
+        // BT-5997: a cell frame's takeWhile:/dropWhile: stop at the first false
+        // and its partition: answers a `Dictionary`, as in non-actor code.
+        let cell = self.in_cell_mode_method();
         let (plan, _) = self.begin_fold_plan(
             body,
             op.list_kind(),
@@ -868,7 +906,7 @@ impl CoreErlangGenerator {
                 &acc_state_var,
                 slot_count,
             )?;
-            docs.push(op.guard_decided(&acc_state_var, lowered.body_doc));
+            docs.push(op.guard_decided(&acc_state_var, &item_var, cell, lowered.body_doc));
 
             let fold_result = self.fresh_temp_var(op.fold_result_prefix());
             let vars = op.epilogue_vars(self);
@@ -920,7 +958,7 @@ impl CoreErlangGenerator {
         ]);
         let body_doc =
             self.lower_map_fold_body(body, &plan, &body_kind, params, &acc_state_var, slot_count)?;
-        docs.push(op.guard_decided(&acc_state_var, body_doc));
+        docs.push(op.guard_decided(&acc_state_var, &item_var, cell, body_doc));
 
         let fold_result = self.fresh_temp_var(op.fold_result_prefix());
         let vars = op.epilogue_vars(self);

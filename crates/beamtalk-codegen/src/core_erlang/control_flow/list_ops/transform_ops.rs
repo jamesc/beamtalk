@@ -316,8 +316,10 @@ impl CoreErlangGenerator {
     /// Generates code for `list takeWhile:` with mutation analysis.
     ///
     /// Without mutations: falls through to `lists:takewhile/2`.
-    /// With mutations: uses `lists:foldl` processing ALL elements, tracking
-    /// a `StillTaking` flag that flips to false on first predicate failure.
+    /// With mutations: uses `lists:foldl`, tracking a `StillTaking` flag that
+    /// flips to false on first predicate failure. In a cell frame the lambda
+    /// skips the block once the flag is false (BT-5997); elsewhere it still
+    /// evaluates every element.
     pub(in crate::core_erlang) fn generate_list_take_while(
         &mut self,
         receiver: &Expression,
@@ -361,8 +363,8 @@ impl CoreErlangGenerator {
     /// Generates stateful `takeWhile:` using `lists:foldl` with state threading.
     ///
     /// Accumulator is `{ResultList, StillTaking, StateVars...}`.
-    /// All elements are processed. Once predicate returns false, `StillTaking` flips
-    /// to false and all subsequent elements are excluded regardless of predicate.
+    /// Once predicate returns false, `StillTaking` flips to false and all
+    /// subsequent elements are excluded; in a cell frame they are not evaluated.
     pub(in crate::core_erlang) fn generate_list_take_while_with_mutations(
         &mut self,
         receiver: &Expression,
