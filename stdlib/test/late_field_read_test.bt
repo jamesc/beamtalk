@@ -71,8 +71,8 @@ TestCase subclass: LateFieldReadTest
     self assert: result equals: nil
 
   testLateFieldMutatedInsideLoopDoesNotCrashAndAnswersFinalValue =>
-    // A `late` field mutated inside a `whileTrue:` body must not select
-    // Hybrid mode's pre-extraction (ADR §4e/B3) — it must run to
+    // A `late` field mutated inside a `whileTrue:` body must not be read
+    // ahead of the loop (the deleted Hybrid mode did; ADR §4e/B3) — it must run to
     // completion and answer the final assigned value, not badkey-crash on
     // the first iteration.
     a := LateFieldReadActor spawn

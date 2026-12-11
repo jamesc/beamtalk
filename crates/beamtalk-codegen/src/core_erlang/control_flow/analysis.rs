@@ -238,7 +238,7 @@ impl CoreErlangGenerator {
 
     /// Emits a codegen diagnostic for the calling convention chosen for a loop.
     ///
-    /// Reports which optimization mode was selected (direct-params, tuple-acc, hybrid,
+    /// Reports which optimization mode was selected (direct-params, tuple-acc,
     /// or `StateAcc` fallback with reason). Also emits a large-arity warning when >8 params
     /// are extracted. Gated by `BEAMTALK_CODEGEN_DIAGNOSTICS=1`.
     pub(in crate::core_erlang) fn emit_loop_convention_diagnostic(
@@ -253,7 +253,6 @@ impl CoreErlangGenerator {
             .span_to_line(span)
             .map_or(String::new(), |l| format!(" at line {l}"));
         let n_locals = plan.threaded_locals.len();
-        let n_readonly = plan.readonly_fields.len();
         let convention = plan.convention_label();
 
         if matches!(plan.fallback_reason, StateAccFallbackReason::None) {
@@ -264,9 +263,6 @@ impl CoreErlangGenerator {
                 }
                 "tuple-acc" => {
                     format!("{n_locals} locals in tuple accumulator")
-                }
-                "hybrid" => {
-                    format!("{n_locals} locals + {n_readonly} read-only fields as direct params")
                 }
                 _ => String::new(),
             };
@@ -284,8 +280,8 @@ impl CoreErlangGenerator {
         }
 
         // Large extracted arity diagnostic (>8 direct fun params)
-        let total = plan.total_extracted_params();
-        if total > 8 && (plan.use_direct_params || plan.use_hybrid_params) {
+        let total = n_locals;
+        if total > 8 && plan.use_direct_params {
             self.emit_codegen_diagnostic(
                 format!("Loop{line_info}: {total} extracted params"),
                 span,

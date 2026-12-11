@@ -23,12 +23,11 @@ use std::io::Write;
 pub(in crate::core_erlang) const CENSUS_ENV: &str = "BEAMTALK_THREADING_MODE_CENSUS";
 
 /// The mode as one whitespace-free token: `DirectParams`, `TupleAcc`,
-/// `Hybrid`, or `StateAcc:<fallback reason>`.
+/// or `StateAcc:<fallback reason>`.
 fn mode_label(mode: &ThreadingMode) -> String {
     match mode {
         ThreadingMode::DirectParams => "DirectParams".to_string(),
         ThreadingMode::TupleAcc(..) => "TupleAcc".to_string(),
-        ThreadingMode::Hybrid => "Hybrid".to_string(),
         ThreadingMode::StateAcc(reason) => {
             let reason = match reason {
                 StateAccFallbackReason::None => "None".to_string(),

@@ -48,7 +48,6 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
 | `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
-| `BEAMTALK_CHECK_NLR_COMMIT` | Passed through to the workspace node when set; switches on a check in `beamtalk_actor_state:commit/2` used by the project's own test tooling. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |

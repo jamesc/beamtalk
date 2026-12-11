@@ -4,32 +4,20 @@
 //! BT-4523 (ADR 0146 P0): a `^` in a loop body stores and carries a state that
 //! includes every field the loop wrote so far, in every loop mode.
 //!
-//! A hybrid-params loop keeps each field it writes in a fun parameter
-//! (`_NField`), so the `State` in scope is the loop-entry map. A `^` in its
-//! body stored that map to the cell and carried it in the throw:
-//! `1 to: 5 do: [:i | self.n := i. k := i. i == 3 ifTrue: [^k]]` answered 3 and
-//! left `n` at 0. Mode selection now keeps a body that holds a `^` out of
-//! hybrid mode (`BodyEffects::has_nlr`), so it threads `StateAcc`; the other
-//! modes already carry every write (`StateAcc` threads the whole `State`;
-//! direct-params and tuple-accumulator bodies write no field).
-//!
-//! The check is independent of that gate: every hybrid lowering reports a `^`
-//! whose carried state was read while its loop marker was innermost
-//! (`VerifyError::NlrThrowInHybridLoop`, `checkout_hybrid_loop`). The corpus
-//! is loop shape x `^` position x field write before/after the `^`: clean and
-//! `erlc`-valid with the gate on, (the proof with the
-//! gate off was retired with the threaded lowering, BT-5982).
+//! `1 to: 5 do: [:i | self.n := i. k := i. i == 3 ifTrue: [^k]]` answers 3 and
+//! leaves `n` at 3. The corpus is loop shape x `^` position x field write
+//! before/after the `^`: every case is verifier-clean and `erlc`-valid.
+//! (BT-5950: the `Hybrid` loop mode that this was once the gate against is
+//! deleted.)
 
 use super::assert_all_compile_through_erlc;
 use super::codegen;
 
-const HEADER: &str = "Actor subclass: HybridNlrProbe
+const HEADER: &str = "Actor subclass: NlrFieldWriteProbe
   state: n = 0
 ";
 
-/// The loops, with body `BODY` and an index (or local) `i`. Guard-free (`==`
-/// is a bare BIF), so a field write and a threaded local alone keep the
-/// letrec loops eligible for hybrid mode.
+/// The loops, with body `BODY` and an index (or local) `i`.
 const LOOPS: &[(&str, &str)] = &[
     ("to_do", "    1 to: 5 do: [:i | BODY].\n"),
     ("to_by_do", "    1 to: 5 by: 2 do: [:i | BODY].\n"),
@@ -39,7 +27,7 @@ const LOOPS: &[(&str, &str)] = &[
         "while_false",
         "    i := 3.\n    [false] whileFalse: [BODY].\n",
     ),
-    // Fold modes (never hybrid): the invariant holds there too.
+    // Fold modes: the invariant holds there too.
     ("do", "    #(1, 2, 3) do: [:i | BODY].\n"),
     (
         "inject_into",
@@ -100,8 +88,7 @@ fn corpus() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every shape is verifier-clean, compiles through `erlc`, and never lowers a
-/// hybrid loop (no `_NField` parameter) around its `^`.
+/// Every shape is verifier-clean and compiles through `erlc`.
 #[test]
 fn nlr_in_a_field_writing_loop_corpus_is_clean_in_every_mode() {
     let mut failures = Vec::new();
@@ -109,9 +96,6 @@ fn nlr_in_a_field_writing_loop_corpus_is_clean_in_every_mode() {
     for (name, src) in corpus() {
         match std::panic::catch_unwind(|| codegen(&src)) {
             Ok(code) => {
-                if code.contains("NField") {
-                    failures.push(format!("{name}: lowered hybrid around a `^`:\n{src}"));
-                }
                 rows.push((name, code));
             }
             Err(_) => failures.push(format!("{name}: fails verified codegen:\n{src}")),

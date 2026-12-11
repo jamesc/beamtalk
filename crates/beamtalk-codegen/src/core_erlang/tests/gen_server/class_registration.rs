@@ -18,7 +18,7 @@ fn test_generate_empty_module() {
         &code,
         &[
             "module 'bt_module'",
-            "attributes ['behaviour' = ['gen_server'], 'beamtalk_cell_mode' = ['true']]",
+            "attributes ['behaviour' = ['gen_server']]",
         ],
     );
 }

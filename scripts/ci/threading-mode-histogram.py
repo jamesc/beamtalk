@@ -37,7 +37,7 @@ def main(argv):
         by_ctx_mode[(ctx, base)] += 1
         if base == "StateAcc":
             reasons[(ctx, mode.split(":", 1)[1])] += 1
-    modes = ["DirectParams", "TupleAcc", "Hybrid", "StateAcc"]
+    modes = ["DirectParams", "TupleAcc", "StateAcc"]
     print(f"ThreadingMode histogram: {len(nodes)} distinct Threaded/ConditionalLoop nodes")
     print(f"  {'':<10}" + "".join(f"{m:>14}" for m in modes) + f"{'total':>9}")
     for ctx in ("Actor", "NonActor"):

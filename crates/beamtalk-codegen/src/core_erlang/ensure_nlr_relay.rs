@@ -47,7 +47,7 @@
 //!   from the same cell refresh, so the two share one compiled body (BT-4598,
 //!   [`ForeignCleanupBody::SharedWithRelay`]): one `$bt_nlr` clause runs the
 //!   cleanup, then the scope's own throw stores and resumes with the
-//!   cleanup's `StateAcc` and any other is stored with `store_unwound/2` and
+//!   cleanup's `StateAcc` and any other is stored with `store/1` and
 //!   re-raised. The own throw keeps its resumed state even though an actor
 //!   method's boundary commits the cell (ADR 0146, BT-4535): away from home
 //!   (an away `super_send/5`) that commit answers the carried state.
@@ -58,9 +58,7 @@
 //!   the throw carries (ADR 0146): the catch is plain, the cleanup and then
 //!   the re-raise of the throw as it came (BT-4536). Away from home there is
 //!   no cell of the actor's for a closure to write, and the REPL's bindings
-//!   and a value type's `Self` no closure writes. The one thing the catch
-//!   adds is `beamtalk_actor_state:note_unwound/1`, which tells the
-//!   test-build commit check that the cell may now be ahead of the throw.
+//!   and a value type's `Self` no closure writes.
 //!   (BT-4429 and BT-4448 relayed every throw here with the cell over the
 //!   carried state, deciding whose cell it was by an owner stamp in the
 //!   state map; ADR 0146 decides it once, at the commit, by identity.)

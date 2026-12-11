@@ -9,41 +9,17 @@
 //! namespace.
 
 /// Generator state that only has meaning while compiling a loop body:
-/// hybrid/direct-params mode flags, the side channels a loop body hands its
-/// caller, and the pre-extracted actor-field variable maps a hybrid/full-extract loop
-/// substitutes for `maps:get` reads.
+/// direct-params mode flags and the side channels a loop body hands its
+/// caller.
 #[derive(Debug, Default)]
 pub(in crate::core_erlang) struct LoopMode {
-    /// Whether we're inside a hybrid-params loop body.
-    ///
-    /// When `true`, `current_state_var()` and `next_state_var()` use `State*` naming
-    /// instead of `StateAcc*`, even when `in_loop_body` is also true.
-    /// Set by `generate_counted_stateful_loop_hybrid` and `generate_while_loop_hybrid`.
-    pub(in crate::core_erlang) in_hybrid_loop: bool,
-    /// When `true`, the generator is inside a direct-params (or hybrid) counted
+    /// When `true`, the generator is inside a direct-params counted
     /// loop body, where there is no `StateAcc` variable in scope. A nested
     /// construct that threads locals is a local-threading producer there (ADR
     /// 0131) and clears this flag while it lowers
     /// (`with_cleared_direct_params_loop`); other statement lowerings read it to
     /// decide how to emit a closed or open value.
     pub(in crate::core_erlang) in_direct_params_loop: bool,
-    /// Map of actor field name → Core Erlang variable name for fields
-    /// that have been pre-extracted before a hybrid/full-extract letrec loop.
-    ///
-    /// When non-empty, `generate_field_access` substitutes the variable name directly
-    /// instead of emitting `call 'maps':'get'('field', State)`, eliminating per-iteration
-    /// map reads for fields during the loop body.
-    /// Contains both read-only fields and mutated fields.
-    /// Cleared after the loop body is generated.
-    pub(in crate::core_erlang) hybrid_readonly_field_params:
-        std::collections::HashMap<String, String>,
-    /// Set of actor field names that are mutated inside the current
-    /// full-extract loop body. When a field write targets one of these fields,
-    /// `generate_field_assignment_open` emits a simple variable rebinding instead
-    /// of `maps:put` on State, and updates `hybrid_readonly_field_params` with the
-    /// new variable name so subsequent reads see the updated value.
-    /// Empty when not in full-extract mode.
-    pub(in crate::core_erlang) hybrid_mutated_fields: std::collections::HashSet<String>,
     /// ADR 0118 phase 5b: narrow side-channel — set deep inside
     /// `generate_expression` (`generate_list_do_with_mutations`/
     /// `generate_dict_do_with_mutations`) exactly when a mutation-threaded
@@ -57,7 +33,7 @@ pub(in crate::core_erlang) struct LoopMode {
     /// Reset to `false` by `threaded_expression` before each compile it
     /// wraps this way; never read or written anywhere else.
     pub(in crate::core_erlang) direct_params_do_open_chain: bool,
-    /// BT-3562: for a non-hybrid direct-params `whileTrue:`/`whileFalse:`/
+    /// BT-3562: for a direct-params `whileTrue:`/`whileFalse:`/
     /// counted loop (locals-only threading — no `StateAcc` accumulator
     /// parameter is ever bound in its `letrec` fun), the enclosing state
     /// variable name exactly as [`super::super::generator::CoreErlangGenerator::current_state_var`]
@@ -84,8 +60,6 @@ pub(in crate::core_erlang) struct LoopMode {
     /// lambda's accumulator is a tuple of locals), and its body writes no
     /// field (`ThreadingPlan::select_tuple_acc`), so
     /// `generate_foldl_loop_body` captures the fold's entry state here too.
-    /// A hybrid loop body or condition binds its own `State` and clears the
-    /// capture while it lowers.
     pub(in crate::core_erlang) direct_params_outer_state_var: Option<String>,
     /// BT-4178: one log per tuple-accumulator fold body being lowered,
     /// innermost last: every name

@@ -11,8 +11,7 @@
 //! ## The condition-dispatch `case` carries an explicit wildcard clause
 //!
 //! Every condition-dispatch `case` this file generates (`generate_while_simple`,
-//! `generate_while_loop_with_mutations`, `generate_while_loop_direct`,
-//! `generate_while_loop_hybrid`) matches `<'true'>`/`<'false'>` and ends with
+//! `generate_while_loop_with_mutations`, `generate_while_loop_direct`) matches `<'true'>`/`<'false'>` and ends with
 //! [`super::super::CoreErlangGenerator::case_clause_fallback`] (BT-4202).
 //! The scrutinee can be an inlined pure conditional with a branch that is
 //! provably neither boolean, so a boolean-only `case` without a catch-all is
@@ -33,7 +32,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
-use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
+use super::loop_scope::DirectParamsLoopScope;
 use super::{LocalWrite, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
@@ -41,15 +40,6 @@ use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
-
-/// Result of pre-extracting hybrid loop fields: pre-extraction docs, readonly params, mutated params.
-///
-/// Each param is a `(field_name, core_erlang_var)` pair.
-type HybridFieldExtraction = (
-    Vec<Document<'static>>,
-    Vec<(String, String)>,
-    Vec<(String, String)>,
-);
 
 /// Validates that both blocks of a `whileTrue:`/`whileFalse:` loop take no
 /// arguments: the condition (receiver) and the body (argument). The loop
@@ -312,11 +302,6 @@ impl CoreErlangGenerator {
                 .generate_while_loop_direct(condition, body, &plan, negate)
                 .map(ThreadedCarrier::new);
         }
-        if plan.use_hybrid_params {
-            return self
-                .generate_while_loop_hybrid(condition, body, &plan, negate)
-                .map(ThreadedCarrier::new);
-        }
 
         let cond_var = self.fresh_temp_var("CondFun");
         // ADR 0118 phase 3: whether the condition itself has state
@@ -328,8 +313,6 @@ impl CoreErlangGenerator {
         // would run against a stale cell with nowhere to load back (this
         // loop threads `StateAcc` past it); the stateful condition joins
         // the `StateAcc` threading, so its operators bracket normally.
-        // (Direct loops cover their conditions through the loop-level
-        // bracket instead, and hybrid loops with one route here.)
         // Actor methods only: where the cell protocol is off (REPL, class
         // and value-type methods) no bracket applies, so the condition
         // keeps the pre-BT-4121 answer — in particular the BT-4015
@@ -1069,7 +1052,6 @@ impl CoreErlangGenerator {
         // BT-3562: the shared bracket captures the pre-loop `State` name for
         // a bare mid-body field read (see `loop_scope`'s module docs).
         let scope = DirectParamsLoopScope {
-            kind: DirectParamsKind::Direct,
             plan,
             counter_param: None,
         };
@@ -1159,338 +1141,6 @@ impl CoreErlangGenerator {
         );
         let mut ctx = threaded_ir::RenderCtx::new(self);
         Ok(threaded_ir::render(&ir, &mut ctx))
-    }
-
-    /// Full-extract variant of `generate_while_loop_with_mutations`.
-    ///
-    /// Uses `fun (Var1, ..., VarN, RField1, ..., MField1, ...)` — locals, read-only fields,
-    /// AND mutated fields as direct fun parameters. No `State` parameter.
-    ///
-    /// Field reads resolve to direct parameters. Field writes become simple variable
-    /// rebindings (no `maps:put` per iteration). At loop exit, mutated fields are repacked
-    /// into the initial State map.
-    ///
-    /// ADR 0111 Addendum 15: lowers to one `ThreadedStmt::ConditionalLoop`
-    /// node — `produces` is locals (`VersionPrefix::Local`) then readonly
-    /// then mutated fields (`VersionPrefix::Gensym` of each field's
-    /// pre-extracted param name, matching `build_hybrid_param_list`'s own
-    /// ordering); `body` comes from [`Self::generate_letrec_hybrid_body_ir`].
-    #[allow(clippy::too_many_lines)] // hybrid state-threading codegen
-    fn generate_while_loop_hybrid(
-        &mut self,
-        condition: &Expression,
-        body: &Block,
-        plan: &ThreadingPlan,
-        negate: bool,
-    ) -> Result<Document<'static>> {
-        // BT-4180: the pre-extraction reads every field from it.
-        let initial_state = plan.initial_state_var.clone();
-
-        // Pre-extract ALL fields (readonly + mutated) before the letrec.
-        let (pre_extract_docs, readonly_params, mutated_params) =
-            self.pre_extract_hybrid_fields(plan, &initial_state, ("", " "));
-
-        let local_param_names: Vec<String> = plan
-            .threaded_locals
-            .iter()
-            .map(|v| CoreErlangGenerator::to_core_erlang_var(v))
-            .collect();
-        let readonly_param_names: Vec<String> =
-            readonly_params.iter().map(|(_, v)| v.clone()).collect();
-        let mutated_param_names: Vec<String> =
-            mutated_params.iter().map(|(_, v)| v.clone()).collect();
-
-        let param_list_doc = || {
-            Self::build_hybrid_param_list(
-                &local_param_names,
-                &readonly_param_names,
-                &mutated_param_names,
-            )
-        };
-
-        let cond_var = self.fresh_temp_var("CondFun");
-
-        let all_field_params = Self::build_field_params_map(&readonly_params, &mutated_params);
-
-        // Captured BEFORE `push_scope`/`generate_unpack_at_iteration_start`
-        // rebind each threaded local to its generic fun-parameter name —
-        // see `ThreadingPlan::initial_direct_args`'s doc comment for why the
-        // OUTER call's own argument can differ from that generic name (e.g.
-        // a method parameter's own gensym'd `Args`-pattern binding). The
-        // readonly/mutated field params need no such correction — their
-        // fun-parameter name IS the pre-extracted temp var already, both
-        // inside the loop and at the outer call site.
-        let initial_local_args = plan.initial_direct_args(self);
-
-        let case_arm = if negate {
-            "<'false'> when 'true' -> "
-        } else {
-            "<'true'> when 'true' -> "
-        };
-        let exit_atom = if negate {
-            "<'true'> when 'true' -> "
-        } else {
-            "<'false'> when 'true' -> "
-        };
-
-        // A hybrid loop cannot bracket (its parameters advance past the entry
-        // `State`): the shared bracket's checkout only reports loud.
-        let scope = DirectParamsLoopScope {
-            kind: DirectParamsKind::Hybrid,
-            plan,
-            counter_param: None,
-        };
-        let outcome = self.with_direct_params_loop_scope(
-            &scope,
-            |this| {
-                let cond_entry_self = this.self_version();
-                let cond_writes = this.loop_condition_written_locals(condition);
-                let (cond_body_doc, cond_exit_self) =
-                    this.generate_hybrid_condition(condition, plan, &all_field_params)?;
-                let condition_families =
-                    Self::condition_families(cond_entry_self, cond_exit_self, cond_writes);
-                let condition_stmt = ThreadedStmt::Statement(
-                    docvec![
-                        "let ",
-                        leaf::var(cond_var.clone()),
-                        " = fun (",
-                        param_list_doc(),
-                        ") -> ",
-                        cond_body_doc,
-                        " in ",
-                    ],
-                    condition.span(),
-                );
-                // BT-4366: the condition apply carries the send's line itself.
-                let condition_value = ValueRef::Doc(this.annotate_current_send_call(docvec![
-                    "apply ",
-                    leaf::var(cond_var.clone()),
-                    " (",
-                    param_list_doc(),
-                    ")",
-                ]));
-                let (body_stmts, frame) =
-                    this.generate_letrec_hybrid_body_ir(body, plan, &all_field_params)?;
-                Ok((
-                    condition_stmt,
-                    condition_families,
-                    condition_value,
-                    body_stmts,
-                    frame,
-                ))
-            },
-            |this| {
-                let exit_stateacc = plan.generate_exit_stateacc_full_extract(
-                    &local_param_names,
-                    &mutated_param_names,
-                    &initial_state,
-                    this,
-                );
-                docvec![
-                    exit_atom,
-                    exit_stateacc,
-                    this.case_clause_fallback("_CondBad"),
-                    " end "
-                ]
-            },
-        )?;
-        let (condition_stmt, condition_families, condition_value, body_stmts, frame) =
-            outcome.lowered;
-        let exit_arm = outcome.exit_stateacc;
-
-        let produces: Vec<VersionedVar> =
-            plan.threaded_locals
-                .iter()
-                .map(|name| VersionedVar::new(VersionPrefix::Local(name.clone()), 0, frame))
-                .chain(readonly_params.iter().map(|(_, var)| {
-                    VersionedVar::new(VersionPrefix::Gensym(var.clone()), 0, frame)
-                }))
-                .chain(mutated_params.iter().map(|(_, var)| {
-                    VersionedVar::new(VersionPrefix::Gensym(var.clone()), 0, frame)
-                }))
-                .collect();
-
-        let ir = vec![ThreadedStmt::ConditionalLoop {
-            fn_name: threaded_ir::WHILE_LOOP_FN.to_string(),
-            mode: plan.threading_mode(),
-            frame,
-            threads: plan.threaded_locals.clone(),
-            counter: None,
-            condition: vec![condition_stmt],
-            condition_families,
-            condition_value,
-            continue_arm: Document::Str(case_arm),
-            body: body_stmts,
-            produces,
-            outer_args: Some(
-                initial_local_args
-                    .into_iter()
-                    .chain(readonly_param_names.clone())
-                    .chain(mutated_param_names.clone())
-                    .map(leaf::var)
-                    .collect(),
-            ),
-            exit_arm,
-            entry_line: self.current_send_call_site_line(),
-            span: body.span,
-        }];
-        let errors = self.verify_threaded_ir(&ir);
-        self.report_threaded_ir_verify_errors(&errors, "while hybrid ConditionalLoop", body.span);
-        let rendered = {
-            let mut ctx = threaded_ir::RenderCtx::new(self);
-            threaded_ir::render(&ir, &mut ctx)
-        };
-
-        let mut docs: Vec<Document<'static>> = Vec::new();
-        docs.extend(pre_extract_docs);
-        docs.push(rendered);
-
-        Ok(Document::Vec(docs))
-    }
-
-    /// Pre-extracts all fields (readonly + mutated) from the state map into local variables.
-    ///
-    /// Returns the pre-extraction docs, readonly params (field, var) pairs, and mutated params.
-    /// The `let_wrap` pair controls formatting before `let` and after `in`.
-    pub(super) fn pre_extract_hybrid_fields(
-        &mut self,
-        plan: &ThreadingPlan,
-        initial_state: &str,
-        let_wrap: (&'static str, &'static str),
-    ) -> HybridFieldExtraction {
-        let (prefix, suffix) = let_wrap;
-        let mut pre_extract_docs: Vec<Document<'static>> = Vec::new();
-
-        let extract_field =
-            |docs: &mut Vec<Document<'static>>, codegen: &mut Self, field: &str| -> String {
-                let var_name = codegen.fresh_temp_var(&format!(
-                    "{}Field",
-                    CoreErlangGenerator::to_core_erlang_var(field)
-                ));
-                docs.push(docvec![
-                    prefix,
-                    "let ",
-                    leaf::var(var_name.clone()),
-                    " = call 'maps':'get'(",
-                    leaf::atom(field.to_string()),
-                    ", ",
-                    leaf::var(initial_state.to_string()),
-                    ") in",
-                    suffix,
-                ]);
-                var_name
-            };
-
-        // ADR 0124 §4b/B3: a `late` slot's key may be absent from `State`
-        // (its unassigned representation, ADR §2) — pre-extracting it here
-        // with a bare `maps:get` would `badkey`-crash before the loop even
-        // runs, turning "raises when read inside the body" into "raises
-        // even if the body never runs". A `late` readonly field is skipped
-        // here so it's simply missing from `readonly_params`/
-        // `hybrid_readonly_field_params`; `generate_field_access`'s fast
-        // path then never matches it, and every read falls through to the
-        // ordinary per-iteration guarded `maps:find` read instead — exactly
-        // as if this loop weren't hybrid for that one field.
-        let class_name = self.class_name();
-        let eager_readonly_fields: Vec<String> = plan
-            .readonly_fields
-            .iter()
-            .filter(|field| !self.is_late_state_field(&class_name, field))
-            .cloned()
-            .collect();
-        let readonly_params: Vec<(String, String)> = eager_readonly_fields
-            .iter()
-            .map(|field| {
-                let var_name = extract_field(&mut pre_extract_docs, self, field);
-                (field.clone(), var_name)
-            })
-            .collect();
-
-        // Mutated fields are a write-path concern (state-threaded
-        // accumulator seeding), out of B3's read-only scope (ADR §3: "None
-        // of the following applies to late slot reads: ... loop-hoisting
-        // interference") — `late` write/`clearField:` hoisting is B4/B6
-        // territory, not addressed here.
-        let mutated_params: Vec<(String, String)> = plan
-            .mutated_fields
-            .iter()
-            .map(|field| {
-                let var_name = extract_field(&mut pre_extract_docs, self, field);
-                (field.clone(), var_name)
-            })
-            .collect();
-
-        (pre_extract_docs, readonly_params, mutated_params)
-    }
-
-    /// Builds a combined field params map from readonly and mutated params.
-    fn build_field_params_map(
-        readonly_params: &[(String, String)],
-        mutated_params: &[(String, String)],
-    ) -> std::collections::HashMap<String, String> {
-        let mut all_field_params: std::collections::HashMap<String, String> =
-            readonly_params.iter().cloned().collect();
-        for (field, var) in mutated_params {
-            all_field_params.insert(field.clone(), var.clone());
-        }
-        all_field_params
-    }
-
-    /// Builds the param list document for hybrid mode: `(Var1, ..., VarN, RField1, ..., MField1, ...)`.
-    fn build_hybrid_param_list(
-        local_param_names: &[String],
-        readonly_param_names: &[String],
-        mutated_param_names: &[String],
-    ) -> Document<'static> {
-        join(
-            local_param_names
-                .iter()
-                .map(|v| leaf::var(v.clone()))
-                .chain(readonly_param_names.iter().map(|v| leaf::var(v.clone())))
-                .chain(mutated_param_names.iter().map(|v| leaf::var(v.clone()))),
-            &Document::Str(", "),
-        )
-    }
-
-    /// Generates the condition expression within hybrid loop context.
-    ///
-    /// Sets up hybrid field params, generates the condition, and restores state on exit.
-    fn generate_hybrid_condition(
-        &mut self,
-        condition: &Expression,
-        plan: &ThreadingPlan,
-        all_field_params: &std::collections::HashMap<String, String>,
-    ) -> Result<(Document<'static>, usize)> {
-        let prev_readonly_field_params = std::mem::replace(
-            &mut self.loop_mode.hybrid_readonly_field_params,
-            all_field_params.clone(),
-        );
-        let prev_mutated_fields = std::mem::replace(
-            &mut self.loop_mode.hybrid_mutated_fields,
-            plan.mutated_fields.iter().cloned().collect(),
-        );
-        let cond_result = self.with_loop_condition_context(false, |this, frame| {
-            let prev_hybrid = this.loop_mode.in_hybrid_loop;
-            this.loop_mode.in_hybrid_loop = true;
-            // The hybrid condition binds its own `State` (see
-            // `generate_letrec_hybrid_body_ir`).
-            let prev_outer_state = this.loop_mode.direct_params_outer_state_var.take();
-            let result =
-                this.with_rebind_frame(ThreadingPlan::closure_rebind_frame(frame), |this| {
-                    if let Expression::Block(cond_block) = condition {
-                        this.generate_block_body(cond_block)
-                    } else {
-                        this.generate_expression(condition)
-                    }
-                });
-            this.loop_mode.direct_params_outer_state_var = prev_outer_state;
-            this.loop_mode.in_hybrid_loop = prev_hybrid;
-            result
-        });
-
-        self.loop_mode.hybrid_readonly_field_params = prev_readonly_field_params;
-        self.loop_mode.hybrid_mutated_fields = prev_mutated_fields;
-        cond_result
     }
 
     /// Generates the fallback method body for `whileTrue`/`whileFalse`

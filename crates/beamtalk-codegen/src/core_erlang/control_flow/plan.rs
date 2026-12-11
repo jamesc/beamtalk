@@ -80,7 +80,7 @@ impl ListOpKind {
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each bool is an independent, mutually-orthogonal threading-mode flag \
-              (direct-params / tuple-acc / hybrid-params / class-vars), not encodable \
+              (direct-params / tuple-acc / class-vars), not encodable \
               as a single state machine — mirrors CoreErlangGenerator's own allow"
 )]
 pub(in crate::core_erlang) struct ThreadingPlan {
@@ -123,36 +123,8 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     /// BT-4116: `Bare` iff the fold is a plain `do:` (no gate slots) threading
     /// exactly one local; see [`FoldAccShape`]. Only meaningful with `use_tuple_acc`.
     pub fold_acc_shape: FoldAccShape,
-    /// When `true`, use full-extract direct-params for letrec loops.
-    ///
-    /// Set when the loop body has BOTH local variable mutations AND actor field mutations
-    /// (but no self-sends). The loop fun signature becomes
-    /// `fun(I, Local1, ..., RField1, ..., MField1, ...)` with locals, read-only fields,
-    /// and mutated fields all as direct parameters. No `State` parameter.
-    ///
-    /// Eliminates ALL per-iteration `maps:get`/`maps:put` — field writes become simple
-    /// variable rebindings, repacked into the state map only at loop exit.
-    /// Mutually exclusive with `use_direct_params`.
-    pub use_hybrid_params: bool,
-    /// Actor fields that are read but never written in the loop body.
-    ///
-    /// In hybrid mode, read-only fields are pre-extracted before the letrec with a single
-    /// `maps:get` and passed as direct fun parameters — eliminating per-iteration
-    /// `maps:get` calls for fields that never change during the loop.
-    ///
-    /// Empty when `use_hybrid_params` is false (sorted for deterministic codegen).
-    pub readonly_fields: Vec<String>,
     /// Why `StateAcc` fallback was chosen (if no optimized mode was selected).
     pub fallback_reason: StateAccFallbackReason,
-    /// Actor fields that are written (mutated) inside the loop body.
-    ///
-    /// In full-extract mode, mutated fields are pre-extracted before the letrec via
-    /// `maps:get` and passed as direct fun parameters. Inside the loop, field writes
-    /// become simple variable rebindings instead of `maps:put` on State. At loop exit,
-    /// mutated fields are repacked into the initial State map via `maps:put`.
-    ///
-    /// Empty when `use_hybrid_params` is false (sorted for deterministic codegen).
-    pub mutated_fields: Vec<String>,
     /// ADR 0122 Decision 2/3: the storage families
     /// ([`VersionPrefix::SelfVt`]) this loop body threads through its own
     /// extra, explicit trailing slot — never folded into `StateAcc`'s own
@@ -169,7 +141,7 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     /// tuple (`Self` is the value-type instance map itself; folding the
     /// loop's `__local__` keys into it would pollute the returned value
     /// object). Any body shape that populates this also always has
-    /// `use_direct_params`/`use_tuple_acc`/`use_hybrid_params` all `false`,
+    /// `use_direct_params`/`use_tuple_acc` both `false`,
     /// so only the `StateAcc` base-path loop generators (`while_loops.rs`,
     /// `counted_loops.rs`) ever consult it. A `Foldl*` plan is populated only
     /// by [`Self::with_value_self_slot`] (BT-3827: `do:`/`collect:`/
@@ -251,9 +223,7 @@ struct BodyEffects {
     /// Last expression in body is a `DestructureAssignment`.
     last_is_destructure: bool,
     /// BT-4523: the body or condition holds a `^` (nested blocks included,
-    /// `facts::block_has_nlr`). A hybrid loop keeps the fields it
-    /// writes in parameters, so its `State` omits them; a `^` stores and
-    /// carries a `State`, so such a body is never hybrid.
+    /// `facts::block_has_nlr`).
     has_nlr: bool,
 }
 
@@ -381,15 +351,14 @@ impl BodyEffects {
         //
         // A producer at one of the statement's `loop_body_producer_sites` is
         // control flow with mutations like the statement itself: its carrier
-        // threads the `State` (or a hybrid body's pre-extracted field
-        // parameters, which it cannot reach).
+        // threads the `State`.
         //
         // BT-3982: not an evaluated literal block (`is_inlined_evaluated_block`,
         // frame-independent), which `control_flow_has_mutations` claims where
         // its producer applies: the body's mode is chosen as it was when every
-        // such block was a Tier 2 inline call (a hybrid body keeps its field
-        // parameters, a direct-params or tuple-acc body its private scratch
-        // map), and its producer lowers in whichever mode that is.
+        // such block was a Tier 2 inline call (a direct-params or tuple-acc
+        // body keeps its private scratch map), and its producer lowers in
+        // whichever mode that is.
         let has_cf_mutations = body.body.iter().any(|s| {
             Self::statement_and_producer_sites(generator, &s.expression)
                 .into_iter()
@@ -531,7 +500,7 @@ impl ThreadingPlan {
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
         // `current_state_var()` — when this plan is built for a loop nested
-        // inside an outer non-hybrid direct-params loop, `in_loop_body` is
+        // inside an outer direct-params loop, `in_loop_body` is
         // already `true` here, so the raw accessor would derive a bogus
         // `StateAcc*` name for `initial_state_var` (used by
         // `generate_exit_stateacc`'s exit-arm rebuild, among others)
@@ -579,41 +548,8 @@ impl ThreadingPlan {
         // `threaded_ir::verify_nested_list_op_stateacc_compat`, and their
         // hand-built-IR unit tests remain as regression pins.
 
-        // Hybrid direct-params + State threading for letrec loops.
-        // ADR 0111 Addendum 9, Question 4 Part B: also excluded for
-        // any class-method loop/fold body — a class method has no instance
-        // `State` map to amortize `Hybrid`'s pre-extraction against, and
-        // `field_writes` inside a class method was, by construction, 100%
-        // class-var names (a class method has no `self.field` instance
-        // field at all; ADR 0153 has since removed class variables), so
-        // `Hybrid`'s pre-extraction was latently reachable
-        // there for exactly the wrong-pre-extraction shape this addendum
-        // found — see `select_hybrid_params`'s own doc comment.
-        let use_hybrid_params = Self::select_hybrid_params(
-            allow_direct_params,
-            &threaded_locals,
-            context,
-            use_direct_params,
-            &body_analysis,
-            &effects,
-            generator,
-        );
-
-        // In hybrid mode, collect fields that are read but never written.
-        let readonly_fields = if use_hybrid_params {
-            let mut fields: Vec<String> = body_analysis
-                .field_reads
-                .difference(&body_analysis.field_writes)
-                .cloned()
-                .collect();
-            fields.sort(); // deterministic codegen
-            fields
-        } else {
-            vec![]
-        };
-
         // Determine fallback reason when no optimized convention was selected.
-        let optimized_selected = use_direct_params || use_tuple_acc || use_hybrid_params;
+        let optimized_selected = use_direct_params || use_tuple_acc;
         let any_optimization_allowed = allow_direct_params || allow_tuple_acc;
         let fallback_reason = Self::determine_fallback_reason(
             optimized_selected,
@@ -623,15 +559,6 @@ impl ThreadingPlan {
             &body_analysis,
             &effects,
         );
-
-        // In hybrid mode, collect fields that are written (mutated).
-        let mutated_fields = if use_hybrid_params {
-            let mut fields: Vec<String> = body_analysis.field_writes.iter().cloned().collect();
-            fields.sort(); // deterministic codegen
-            fields
-        } else {
-            vec![]
-        };
 
         // the mode's canonical gate-slot count, declared here at
         // lowering time from the caller's `ListOpKind` — independent of
@@ -681,10 +608,7 @@ impl ThreadingPlan {
             use_tuple_acc,
             tuple_acc_gate_slots,
             fold_acc_shape,
-            use_hybrid_params,
-            readonly_fields,
             fallback_reason,
-            mutated_fields,
             threaded_families,
         }
     }
@@ -694,15 +618,13 @@ impl ThreadingPlan {
     /// `mode` (ADR 0131 §2's "frame mode"), so the `ConditionalLoop`/
     /// `Threaded` node and the frame a nested local-threading producer
     /// lowers its `LocalRebind`s by ([`Self::rebind_frame`]) cannot
-    /// disagree. Exactly one of `use_tuple_acc` (a fold), `use_direct_params`
-    /// and `use_hybrid_params` (a letrec loop) is ever set.
+    /// disagree. At most one of `use_tuple_acc` (a fold) and
+    /// `use_direct_params` (a letrec loop) is ever set.
     pub(in crate::core_erlang) fn threading_mode(&self) -> ThreadingMode {
         if self.use_tuple_acc {
             ThreadingMode::TupleAcc(self.tuple_acc_gate_slots, self.fold_acc_shape)
         } else if self.use_direct_params {
             ThreadingMode::DirectParams
-        } else if self.use_hybrid_params {
-            ThreadingMode::Hybrid
         } else {
             ThreadingMode::StateAcc(self.fallback_reason.clone())
         }
@@ -929,82 +851,6 @@ impl ThreadingPlan {
             && !effects.last_is_destructure
     }
 
-    /// Select hybrid direct-params + State threading for letrec loops.
-    ///
-    /// Eligible when body has field mutations but NOT self-sends, and no guards
-    /// (tier-2 assignments, control-flow mutations, conditional writes, nested list ops)
-    /// prevent it. Actor context only (`ValueType` has no actor State to thread).
-    ///
-    /// ADR 0111 Addendum 9, Question 4 Part B: also excluded for ANY
-    /// class-method loop/fold body (`generator.in_class_method()`), not just
-    /// `ValueType` ones. A class method has no instance `self.field` at all —
-    /// `field_writes` inside a class-method body was, by construction, 100%
-    /// class-var names (ADR 0153 has since removed class variables) — and
-    /// Hybrid mode's entire premise (amortizing the
-    /// actor `State` map's per-iteration `maps:get`/`maps:put` cost by
-    /// pre-extracting mutated fields as direct fun params) has no `State` to
-    /// amortize against inside a class method. Before this guard, an `Actor`
-    /// subclass's class-method loop body mutating only a class var could
-    /// latently select Hybrid mode (its own `CodeGenContext::Actor` check
-    /// alone doesn't distinguish "instance method on an Actor class" from
-    /// "class method on an Actor class"). A class has no state of its own
-    /// (ADR 0153), so mode selection must never route a class-method body
-    /// into Hybrid.
-    ///
-    /// ADR 0124 §4e/B3 (`control_flow/loop_mode.rs` hoisting note): also
-    /// excluded when any mutated field is a `late` slot. Hybrid mode
-    /// pre-extracts every `field_writes` entry with an unconditional
-    /// `maps:get` before the loop body runs at all (`pre_extract_hybrid_fields`'s
-    /// `mutated_params`, which — unlike `readonly_params` — has no per-field
-    /// `late` skip, since a mutated field must stay a plain fun param for the
-    /// `hybrid_mutated_fields` rebind-on-write path to work); a `late` slot's
-    /// key can be absent from `State` (ADR §2), so that `maps:get` would
-    /// `badkey`-crash before the loop's own guarded per-iteration read/write
-    /// ever gets a chance to run — even for a loop whose body never actually
-    /// mutates the field on a given pass. Falling back to `StateAcc` mode
-    /// keeps every read/write through the ordinary guarded per-iteration
-    /// `generate_field_access`/`generate_field_assignment_open` path instead.
-    fn select_hybrid_params(
-        allow_direct_params: bool,
-        threaded_locals: &[String],
-        context: CodeGenContext,
-        use_direct_params: bool,
-        body_analysis: &block_analysis::BlockMutationAnalysis,
-        effects: &BodyEffects,
-        generator: &CoreErlangGenerator,
-    ) -> bool {
-        if !allow_direct_params
-            || threaded_locals.is_empty()
-            || use_direct_params
-            || !matches!(context, CodeGenContext::Actor)
-            || generator.threads_no_actor_state()
-        {
-            return false;
-        }
-        let class_name = generator.class_name();
-        if body_analysis
-            .field_writes
-            .iter()
-            .any(|field| generator.is_late_state_field(&class_name, field))
-        {
-            return false;
-        }
-        !body_analysis.field_writes.is_empty()
-            && !body_analysis.has_self_sends
-            && !effects.cond_has_state_effects
-            && !effects.has_tier2_threaded_assign
-            && !effects.has_cf_mutations
-            && !effects.has_conditional_threaded_writes
-            && !effects.has_non_tuple_safe_list_op
-            // BT-4121: a guarded operator's slow path can touch this actor's
-            // fields, which a hybrid loop holds in parameters that advance
-            // past the entry `State` — unbracketable, so thread instead.
-            // BT-4523: a `^` stores and carries a whole `State` (ADR 0146
-            // P0); a hybrid loop's `State` omits the fields its parameters
-            // hold, so the throw would drop every write the loop made.
-            && !effects.has_nlr
-    }
-
     /// Determine why `StateAcc` fallback was chosen (if no optimized mode was selected).
     ///
     /// `optimized_selected` is true when any optimized convention was chosen.
@@ -1030,8 +876,8 @@ impl ThreadingPlan {
             return StateAccFallbackReason::SelfSendInBody;
         }
         if !body_analysis.field_writes.is_empty() {
-            // Field writes present (self-sends already excluded above) but not eligible
-            // for hybrid — check specific guards.
+            // Field writes present (self-sends already excluded above) — check
+            // the specific guards.
             return Self::diagnose_guard_failure(body_analysis, effects);
         }
         if matches!(context, CodeGenContext::ValueType) {
@@ -1057,8 +903,6 @@ impl ThreadingPlan {
         } else if effects.has_conditional_threaded_writes {
             StateAccFallbackReason::InlineConditionalThreadedWrite
         } else if effects.has_nlr && !body_analysis.field_writes.is_empty() {
-            // BT-4523: a hybrid body with a `^` threads `StateAcc` (the
-            // throw stores and carries a whole `State`).
             StateAccFallbackReason::NonLocalReturn
         } else if effects.last_is_destructure {
             StateAccFallbackReason::DestructureAsLastExpr
@@ -1075,16 +919,9 @@ impl ThreadingPlan {
             "direct-params"
         } else if self.use_tuple_acc {
             "tuple-acc"
-        } else if self.use_hybrid_params {
-            "hybrid"
         } else {
             "StateAcc"
         }
-    }
-
-    /// Returns the total number of extracted parameters (locals + readonly fields).
-    pub fn total_extracted_params(&self) -> usize {
-        self.threaded_locals.len() + self.readonly_fields.len()
     }
 
     /// Returns the state-map key for a threaded local variable.
@@ -1152,7 +989,7 @@ impl ThreadingPlan {
         &self,
         generator: &mut CoreErlangGenerator,
     ) -> (Document<'static>, String) {
-        if self.use_direct_params || self.use_hybrid_params {
+        if self.use_direct_params {
             return (Document::Nil, self.initial_state_var.clone());
         }
         let mut pack_docs: Vec<Document<'static>> = Vec::new();
@@ -1222,7 +1059,7 @@ impl ThreadingPlan {
         let mut docs = Vec::new();
         for var_name in locals {
             let core_var = generator.rebind_local_name(var_name, RebindNaming::Canonical);
-            if !self.use_direct_params && !self.use_hybrid_params {
+            if !self.use_direct_params {
                 docs.push(docvec![
                     CoreErlangGenerator::state_get_let_doc(
                         core_var,
@@ -1281,7 +1118,7 @@ impl ThreadingPlan {
     /// parameter unpacked from `Args` under a gensym'd pattern name like
     /// `_startFlag1`, never the generic `to_core_erlang_var` spelling
     /// (`StartFlag`) a plain `:=`-declared local would get. Needed for a
-    /// `DirectParams`/`Hybrid`-mode loop's OUTER initial `apply` argument
+    /// `DirectParams`-mode loop's OUTER initial `apply` argument
     /// list: `param_list`/`body`/`final_args` all correctly use the generic
     /// spelling (the fun's own parameter, always freshly bound to that
     /// name), but the value actually LIVE at the call site is whatever this
@@ -1354,70 +1191,6 @@ impl ThreadingPlan {
             current = next_var;
         }
         docs.push(docvec!["{'nil', ", leaf::var(current), "}",]);
-        Document::Vec(docs)
-    }
-
-    /// Generates the exit `{'nil', ExitSA}` expression for the false arm of a
-    /// full-extract loop (no State parameter).
-    ///
-    /// In full-extract mode, ALL fields (both read-only and mutated) are direct params,
-    /// and there is no `State` fun parameter. At loop exit, mutated fields are packed
-    /// back into the initial state map (from the enclosing scope), then locals are packed.
-    ///
-    /// `local_param_names` — Core Erlang names of each threaded local in the current iteration.
-    /// `mutated_field_param_names` — Core Erlang names of each mutated field param in the
-    ///   current iteration (the fun parameter names, which may have been rebound by writes).
-    /// `initial_state` — the State variable from the enclosing scope (before the letrec).
-    pub fn generate_exit_stateacc_full_extract(
-        &self,
-        local_param_names: &[String],
-        mutated_field_param_names: &[String],
-        initial_state: &str,
-        generator: &mut CoreErlangGenerator,
-    ) -> Document<'static> {
-        let mut docs: Vec<Document<'static>> = Vec::new();
-        let mut current = initial_state.to_string();
-
-        // First, repack mutated fields into the state map.
-        for (field_name, param) in self
-            .mutated_fields
-            .iter()
-            .zip(mutated_field_param_names.iter())
-        {
-            let next_var = generator.fresh_temp_var("ExitSA");
-            docs.push(docvec![
-                "let ",
-                leaf::var(next_var.clone()),
-                " = call 'maps':'put'(",
-                leaf::atom(field_name.clone()),
-                ", ",
-                leaf::var(param.clone()),
-                ", ",
-                leaf::var(current),
-                ") in ",
-            ]);
-            current = next_var;
-        }
-
-        // Then, pack locals into the state map.
-        for (var_name, param) in self.threaded_locals.iter().zip(local_param_names.iter()) {
-            let key = self.state_key(var_name);
-            let next_var = generator.fresh_temp_var("ExitSA");
-            docs.push(docvec![
-                "let ",
-                leaf::var(next_var.clone()),
-                " = call 'maps':'put'(",
-                leaf::atom(key),
-                ", ",
-                leaf::var(param.clone()),
-                ", ",
-                leaf::var(current),
-                ") in ",
-            ]);
-            current = next_var;
-        }
-
-        docs.push(docvec!["{'nil', ", leaf::var(current), "}"]);
         Document::Vec(docs)
     }
 

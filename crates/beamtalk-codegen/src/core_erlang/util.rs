@@ -467,15 +467,6 @@ impl CoreErlangGenerator {
         module.classes.iter().find(|c| c.name.name == current_name)
     }
 
-    /// ADR 0156 Phase 1 (BT-5975): the `beamtalk_cell_mode` module attribute,
-    /// present only when the module compiled with the cell-mode flag. The
-    /// runtime reads it (`beamtalk_actor_send:self_dispatch/2`) so one rule,
-    /// "a self-send at home keeps the cell on error", covers every spelling of
-    /// the send (aliased, `perform:`, cascade) without a per-site codegen form.
-    pub(super) fn cell_mode_attr() -> Document<'static> {
-        docvec![", ", atom("beamtalk_cell_mode"), " = [", atom("true"), "]"]
-    }
-
     /// Build the `beamtalk_source` Core Erlang attribute fragment.
     ///
     /// Returns `, 'beamtalk_source' = ["<path>"]` when `source_path` is set

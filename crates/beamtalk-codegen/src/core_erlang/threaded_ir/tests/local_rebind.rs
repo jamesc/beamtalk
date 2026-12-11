@@ -93,16 +93,6 @@ fn rebind_shape_table_covers_every_frame_mode_and_membership() {
             RebindShape::Let,
         ),
         (
-            RebindFrameKind::Loop(ThreadingMode::Hybrid),
-            true,
-            RebindShape::LoopParam,
-        ),
-        (
-            RebindFrameKind::Loop(ThreadingMode::Hybrid),
-            false,
-            RebindShape::Let,
-        ),
-        (
             RebindFrameKind::Loop(ThreadingMode::TupleAcc(1, FoldAccShape::Tuple)),
             true,
             RebindShape::LoopParam,
@@ -292,7 +282,7 @@ fn state_acc_member_puts_its_local_key_and_non_member_is_a_plain_let() {
     assert_eq!(verify(&ir), Vec::new());
 }
 
-// ── DirectParams / Hybrid loops ──────────────────────────────────────────
+// ── DirectParams loops ──────────────────────────────────────────
 
 fn while_loop(mode: ThreadingMode, frame: FrameId, body: Vec<ThreadedStmt>) -> ThreadedStmt {
     ThreadedStmt::ConditionalLoop {
@@ -324,41 +314,40 @@ fn flat_slot(local: &str, pos: usize, value_var: &str) -> ThreadedLocalSlot {
 
 #[test]
 fn direct_params_member_joins_the_loop_argument_chain() {
-    for mode in [ThreadingMode::DirectParams, ThreadingMode::Hybrid] {
-        let frame = FrameId::new(1);
-        let enclosing = frame_of(&while_loop(mode.clone(), frame, Vec::new()));
-        let prelude = build_local_threading_prelude(
-            &enclosing,
-            CARRIER,
-            tuple_doc(),
-            &[flat_slot("t", 2, "_T7")],
-            Vec::new(),
-            span(),
-            mint(frame, "__local__t"),
-        );
-        assert!(matches!(
-            prelude[1],
-            ThreadedStmt::LocalRebind {
-                lowering: RebindLowering::LoopParam { .. },
-                ..
-            }
-        ));
-        let ir = vec![while_loop(mode.clone(), frame, prelude)];
-        let rendered = render_str(&ir);
-        assert!(
-            rendered.contains(
-                "let _CF3 = call 'm':'construct'(T) in  \
-                 let _T7 = call 'erlang':'element'(2, _CF3) in "
-            ),
-            "{mode:?}: the rebind is a Gensym Bind reading the flat slot: {rendered}"
-        );
-        assert!(
-            rendered.contains("apply 'while'/1 (_T7)"),
-            "{mode:?}: the recursive call must carry the rebind's identity \
-             (final_loop_arg_identities): {rendered}"
-        );
-        assert_eq!(verify(&ir), Vec::new(), "{mode:?}");
-    }
+    let mode = ThreadingMode::DirectParams;
+    let frame = FrameId::new(1);
+    let enclosing = frame_of(&while_loop(mode.clone(), frame, Vec::new()));
+    let prelude = build_local_threading_prelude(
+        &enclosing,
+        CARRIER,
+        tuple_doc(),
+        &[flat_slot("t", 2, "_T7")],
+        Vec::new(),
+        span(),
+        mint(frame, "__local__t"),
+    );
+    assert!(matches!(
+        prelude[1],
+        ThreadedStmt::LocalRebind {
+            lowering: RebindLowering::LoopParam { .. },
+            ..
+        }
+    ));
+    let ir = vec![while_loop(mode.clone(), frame, prelude)];
+    let rendered = render_str(&ir);
+    assert!(
+        rendered.contains(
+            "let _CF3 = call 'm':'construct'(T) in  \
+             let _T7 = call 'erlang':'element'(2, _CF3) in "
+        ),
+        "{mode:?}: the rebind is a Gensym Bind reading the flat slot: {rendered}"
+    );
+    assert!(
+        rendered.contains("apply 'while'/1 (_T7)"),
+        "{mode:?}: the recursive call must carry the rebind's identity \
+         (final_loop_arg_identities): {rendered}"
+    );
+    assert_eq!(verify(&ir), Vec::new(), "{mode:?}");
 }
 
 #[test]
@@ -1117,7 +1106,6 @@ fn every_table_cell_lowered_by_its_frame_verifies_clean() {
         build_branch_arm(frame, threads(&["t"]), Vec::new()),
         state_acc_node(frame, Vec::new()),
         while_loop(ThreadingMode::DirectParams, frame, Vec::new()),
-        while_loop(ThreadingMode::Hybrid, frame, Vec::new()),
     ];
     for node in nodes {
         for name in ["t", "tmp"] {

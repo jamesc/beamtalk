@@ -9,10 +9,13 @@
 %% 0142. ADR 0153 removed class variables, deleting the runtime modules that
 %% modules of those generations call, so the number moved to 4 under a new key:
 %% a module that declares no `module_abi` is refused with a clear message.
+%% ADR 0156 moved it to 5: every compiled actor method is a cell-mode method
+%% (stores its `State` argument to the cell on entry, answers the cell), so a
+%% module of ABI 4, which threads `State`, is refused rather than mixed in.
 
 -ifndef(BEAMTALK_MODULE_ABI_HRL).
 -define(BEAMTALK_MODULE_ABI_HRL, true).
 
--define(BT_MODULE_ABI, 4).
+-define(BT_MODULE_ABI, 5).
 
 -endif.

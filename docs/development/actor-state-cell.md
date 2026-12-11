@@ -17,6 +17,13 @@ Tracking: BT-4006 (epic), BT-4009 (Phase 2), BT-4010, BT-4020.
 > measurements, and are not a description of the code. In cell mode a method
 > stores its state in the cell on entry and takes it back out for the reply, so
 > there is no bracket to build or verify.
+>
+> **Status (ADR 0156, BT-5950).** The `Hybrid` loop mode (fields as loop
+> parameters), the test-build NLR commit check (`BEAMTALK_CHECK_NLR_COMMIT`,
+> `note_unwound/1`) and the `lower_hybrid_field_rebind` lowering are deleted too;
+> the passages below that describe them are history. `module_abi` is 5: a module
+> of the threaded convention is refused at load, so cell-mode and threaded
+> classes never share a hierarchy.
 
 ## Background
 
@@ -500,23 +507,14 @@ actor keeps that method's inlined cleanup's writes (ADR 0146 R1). An actor a
 exits by the throw. `VerifyError::ActorNlrCommitBypassesCell` rejects an actor
 NLR boundary that commits the carried copy.
 
-This relies on the cell being current whenever a `^` starts: every call that
-may run a closure holding a `^` is entered with the method's state stored
-(`UnbracketedNlrClosure`), and a `^` stores before it throws. A test-build
-check asserts it directly at the commit: with `BEAMTALK_CHECK_NLR_COMMIT` set
-(the `Justfile` exports it, so BUnit, the stdlib corpus and the REPL and e2e
-suites run with it), a `^` thrown at home must reach its boundary carrying
-fields equal to the cell, unless a cleanup put the cell ahead on the way or
-the throw was made away from home. Both are noted for that throw only (keyed on
-its carried state, noted once however many times it is noted, and spent by its
-commit), never written into the state map. A cleanup notes it through
-`note_unwound/1`: an inlined `ensure:`'s foreign clause (`store_unwound/2`) and
-the `Block>>ensure:` fallback reached with `perform:`. An away throw is
-recognised by process identity: it reached this process from the one it was
-thrown in (`rethrow_from_away/1`, at the actor and class-process call
-boundaries that relay a `^` back) or left an away `super_send/5`, which runs
-under another actor's cell. Anything else raises `actor_nlr_stale_cell`: a
-lowering let a `^` start without storing the method's state.
+The cell is the one home of the actor's fields (ADR 0156), so a `^` that
+reaches its method commits the cell as it stands: nothing is compared with the
+copy the throw carries. (BT-5950 deleted the test-build check that did,
+`BEAMTALK_CHECK_NLR_COMMIT` / `actor_nlr_stale_cell`, with `note_unwound/1`,
+`store_unwound/2` and `rethrow_from_away/1`, which only fed it. An `ensure:`
+cleanup that writes the cell while a foreign `^` unwinds stores with `store/1`
+and re-raises the throw as it came; a `^` relayed back from another process is
+re-thrown plain.)
 
 `Block>>ensure:` reached dynamically (`perform:`) is a plain catch: its closure
 cleanup writes the cell in place and the `^` is re-raised as it came, since the
@@ -799,20 +797,18 @@ and 9 under a temporary compile flag while both lowerings existed; they now
 assert 9 only, and the CHANGELOG lists the change. `lexical` and `viaDoBlock`
 already answered 7 and 9.
 
-**One rule for every spelling (BT-5975).** A self-send at home keeps the
+**One rule for every spelling (BT-5975, BT-5950).** A self-send at home keeps the
 callee's partial writes in the cell when it raises, whatever the send is
 spelled: a plain `self foo`, an aliased `other := self. other foo`, the inner
-send of `self perform: #foo`, or a cascade to `self`. Codegen emits
-`beamtalk_cell_mode = [true]` on every module it compiles, and
-`beamtalk_actor_send:self_dispatch/2` (the runtime path of every non-plain
-spelling) reads it to choose `keep_cell` over `rewind`. A module built by an
-older compiler carries no attribute and rewinds as before. The pins are
-`testEnsureViaSelfSendCleanup`, `testEnsureViaAliasedSelfSendCleanup`,
-`testEnsureViaPerformSelfSendCleanup` and `testEnsureViaCascadeSelfSendCleanup`
-(all 9). The attribute is the receiver's leaf class module's, not the sending
-method's. Every module a current compiler writes carries it, so the
-cell-mode/threaded hierarchy mix this limited exists only across a stale
-build, which the build stamps (compiler version and dirty tag) rebuild.
+send of `self perform: #foo`, or a cascade to `self`. While both lowerings
+existed, codegen marked every cell-mode module with a `beamtalk_cell_mode`
+attribute and `beamtalk_actor_send:self_dispatch/2` read it to choose between
+keeping the cell and rewinding it to the callee's entry state. BT-5950 deleted
+the attribute, the `rewind` mode and `adapt/1`'s error clause: `module_abi` 5
+refuses a module of the threaded convention, so every loadable module keeps the
+cell. The pins are `testEnsureViaSelfSendCleanup`,
+`testEnsureViaAliasedSelfSendCleanup`, `testEnsureViaPerformSelfSendCleanup` and
+`testEnsureViaCascadeSelfSendCleanup` (all 9).
 
 **Methods that no longer keep the threaded lowering (BT-5977, BT-5949, BT-5979, BT-5980, BT-5981).**
 Cell mode is the default and no method opts out of it any more
@@ -861,9 +857,8 @@ stateful fold, which evaluates every element and answers the list pair from
 writes the cell in place. When a `^` of another method of this actor (from a
 block it passed in) unwinds through it, the cell is ahead of the state the
 throw carries, and the method that answers it commits the cell (ADR 0146). The
-catch calls `beamtalk_actor_state:note_unwound/1` before the re-raise, as the
-inlined threaded catch and `Block>>ensure:`'s fallback do, so the test-build
-commit check (`actor_nlr_stale_cell`) does not mistake it for a stale cell.
+catch re-raises the throw as it came after the cleanup (BT-5950 deleted the
+`note_unwound/1` call this catch once made to tell a test-build commit check).
 Pinned by `testForeignReturnThroughAnInlinedEnsureCommitsTheCleanupsWrite` and
 `testOwnAndForeignReturnsThroughOneEnsureKeepTheCleanupsWrite`, unchanged: the
 answer (n is 40, then 20) is the same in both modes.

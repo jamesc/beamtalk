@@ -238,7 +238,6 @@ impl CoreErlangGenerator {
         let source_path_attr = self.source_path_attr();
         // Build 'file' attribute so BEAM stacktraces show the .bt source file.
         let file_attr = self.file_attr();
-        let cell_mode_attr = Self::cell_mode_attr();
 
         // Module exports and attributes. The module skeleton itself, including
         // the predefined module_info/0,1, is `module_shell::core_module`'s.
@@ -259,7 +258,6 @@ impl CoreErlangGenerator {
                     beamtalk_class_attr,
                     file_attr,
                     source_path_attr,
-                    cell_mode_attr,
                     alias_type_suffix,
                     spec_suffix,
                 ],
@@ -276,7 +274,6 @@ impl CoreErlangGenerator {
                     "'behaviour' = ['gen_server']",
                     file_attr,
                     source_path_attr,
-                    cell_mode_attr,
                     alias_type_suffix,
                     spec_suffix,
                 ],

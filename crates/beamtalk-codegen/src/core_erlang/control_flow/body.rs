@@ -406,45 +406,6 @@ impl CoreErlangGenerator {
         })
     }
 
-    /// The `ThreadedStmt`-producing counterpart of the pre-migration hybrid
-    /// body wrappers (ADR 0111 Addendum 15): sets up the same
-    /// `in_hybrid_loop`/`in_direct_params_loop`/`hybrid_readonly_field_params`/
-    /// `hybrid_mutated_fields` state around [`Self::generate_letrec_body_ir`],
-    /// then restores it — mirroring those functions' save/restore discipline
-    /// exactly. Unlike them, this has no `final_mutated_field_args` output:
-    /// `render`'s `final_loop_arg_identities` reconstructs each hybrid
-    /// field's final identity from its own `Bind` chain, so the caller no
-    /// longer needs to capture it here.
-    pub(super) fn generate_letrec_hybrid_body_ir(
-        &mut self,
-        body: &Block,
-        plan: &ThreadingPlan,
-        all_field_params: &std::collections::HashMap<String, String>,
-    ) -> Result<(Vec<ThreadedStmt>, FrameId)> {
-        let prev_hybrid = self.loop_mode.in_hybrid_loop;
-        let prev_direct_params_loop = self.loop_mode.in_direct_params_loop;
-        let prev_readonly_field_params = std::mem::replace(
-            &mut self.loop_mode.hybrid_readonly_field_params,
-            all_field_params.clone(),
-        );
-        let prev_mutated_fields = std::mem::replace(
-            &mut self.loop_mode.hybrid_mutated_fields,
-            plan.mutated_fields.iter().cloned().collect(),
-        );
-        self.loop_mode.in_hybrid_loop = true;
-        self.loop_mode.in_direct_params_loop = true;
-        // A hybrid body binds its own `State`: an enclosing frame's captured
-        // entry state does not name it (`LoopMode::direct_params_outer_state_var`).
-        let prev_outer_state = self.loop_mode.direct_params_outer_state_var.take();
-        let result = self.generate_letrec_body_ir(body, plan);
-        self.loop_mode.direct_params_outer_state_var = prev_outer_state;
-        self.loop_mode.hybrid_readonly_field_params = prev_readonly_field_params;
-        self.loop_mode.hybrid_mutated_fields = prev_mutated_fields;
-        self.loop_mode.in_hybrid_loop = prev_hybrid;
-        self.loop_mode.in_direct_params_loop = prev_direct_params_loop;
-        result
-    }
-
     /// ADR 0111 Addendum 15: rebases the loop body's own value-type `Self`
     /// `Bind` chain onto its `produces` seed identity.
     ///
@@ -460,7 +421,7 @@ impl CoreErlangGenerator {
     /// `0`, i.e. bare `Self`) disagree with every in-body reference to the
     /// SAME incoming value (rendered at the real, nonzero version) — an
     /// unbound-variable defect `just verify-threaded-ir` caught empirically.
-    /// The fix mirrors hybrid fields' own seeding (`VersionPrefix::Gensym`
+    /// The fix seeds with a `VersionPrefix::Gensym`
     /// of the pre-minted name, version-independent by construction): the
     /// caller seeds `produces` with `Gensym(self_param_name)@0`, and this
     /// rewrites the loop body's OWN first `Self` `Bind` so its `source`
@@ -492,7 +453,7 @@ impl CoreErlangGenerator {
     /// [`Self::lower_foldl_body`]'s (now Foldl-only)
     /// per-statement dispatch, covering exactly the statement shapes reachable
     /// for `BodyKind::Letrec` there: field assignment, actor
-    /// self-send, local-var assignment (plain-let / direct-params-or-hybrid /
+    /// self-send, local-var assignment (plain-let / direct-params /
     /// `StateAcc`), destructure assignment, and the generic fallback. Tier 2
     /// value calls and inline-conditional-with-mutations statements are
     /// excluded — this function has no dispatch branch for either; both are
@@ -607,7 +568,7 @@ impl CoreErlangGenerator {
             } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
                 // BT-4439: each name is written as
                 // `lower_letrec_local_var_assignment` writes `name := ...`.
-                let write_of = self.loop_body_local_write(plan, plan.use_hybrid_params);
+                let write_of = self.loop_body_local_write(plan, false);
                 let _ = self
                     .lower_destructure_bind(pattern, value, frame, span, &mut stmts, &write_of)?;
             } else {
@@ -628,7 +589,7 @@ impl CoreErlangGenerator {
     /// `Bind`-producing lowering of a Letrec body's local-var assignment
     /// (ADR 0111 Addendum 15): a block-local not in `threaded_locals` stays a
     /// plain opaque `let` (via [`Self::try_generate_block_local_plain_let`]);
-    /// direct-params/hybrid mode reuses
+    /// direct-params mode reuses
     /// [`Self::lower_direct_var_update_in_loop_bind`]; the `StateAcc`
     /// fallback reuses [`Self::lower_local_var_assignment_bind`] verbatim.
     fn lower_letrec_local_var_assignment(
@@ -646,7 +607,7 @@ impl CoreErlangGenerator {
             stmts.extend(let_stmts);
             return Ok(());
         }
-        if plan.use_direct_params || plan.use_hybrid_params {
+        if plan.use_direct_params {
             self.lower_direct_var_update_in_loop_bind(expr, frame, span, stmts)?;
         } else {
             let _ = self.lower_local_var_assignment_bind(expr, frame, span, stmts)?;
@@ -1123,8 +1084,7 @@ impl CoreErlangGenerator {
         flags.has_plain_lets = true;
         // BT-4439: each name is written as the local-var assignment
         // branch above writes `name := ...`.
-        let write_of =
-            self.loop_body_local_write(plan, plan.use_tuple_acc || plan.use_hybrid_params);
+        let write_of = self.loop_body_local_write(plan, plan.use_tuple_acc);
         let (rhs_var, wrote) =
             self.lower_destructure_bind(pattern, value, frame, span, stmts, &write_of)?;
         flags.has_mutations |= wrote;
@@ -1170,11 +1130,11 @@ impl CoreErlangGenerator {
                 flags.has_mutations = true;
             }
             stmts.extend(let_stmts);
-        } else if plan.use_direct_params || plan.use_tuple_acc || plan.use_hybrid_params {
-            // Direct-params, tuple-acc, or
-            // hybrid mode. ADR 0111 Addendum 15: reuses the SAME
+        } else if plan.use_direct_params || plan.use_tuple_acc {
+            // Direct-params or tuple-acc
+            // mode. ADR 0111 Addendum 15: reuses the SAME
             // `Bind` producer `lower_letrec_local_var_assignment`'s
-            // own direct-params/hybrid branch calls
+            // own direct-params branch calls
             // (`lower_direct_var_update_in_loop_bind`, documented as
             // byte-identical to `generate_direct_var_update_in_loop`'s
             // hand-rolled `Document`). That producer binds the local

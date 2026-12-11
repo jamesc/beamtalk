@@ -14,7 +14,7 @@
 //!   `CloseContext` (test-only).
 //!
 //! `VersionPrefix::Local`, `ThreadingMode::DirectParams`,
-//! `ThreadingMode::Hybrid`, [`LoopCounter`], and `ThreadedStmt::ConditionalLoop`
+//! [`LoopCounter`], and `ThreadedStmt::ConditionalLoop`
 //! got their first production constructors from ADR 0111 § Addendum 15's
 //! Letrec migration (`while_loops.rs`/`counted_loops.rs` lowering onto
 //! `ConditionalLoop`); the Foldl migration (the same addendum's next issue)
@@ -66,9 +66,8 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     NotLetrec,
     /// Destructure assignment as last expression (incompatible with tuple-acc).
     DestructureAsLastExpr,
-    /// A `^` in a body that writes fields (BT-4523): a hybrid loop holds
-    /// those writes in parameters its `State` omits, and a `^` stores and
-    /// carries that `State`, so the loop threads `StateAcc`.
+    /// A `^` in a body that writes fields (BT-4523): a `^` carries the whole
+    /// `State`, so the loop threads `StateAcc`.
     NonLocalReturn,
 }
 
@@ -155,7 +154,7 @@ impl FrameId {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(in crate::core_erlang) enum VersionPrefix {
     /// Actor/instance state (`State`, `State1`, … — rendered as `StateAcc{N}`
-    /// inside non-hybrid loop bodies, `with_branch_context` conditional
+    /// inside loop bodies, `with_branch_context` conditional
     /// branches, and `on:do:`/`ensure:` bodies; that rendering
     /// choice is a function of generator context and stays outside the IR,
     /// decided at Document-construction time).
@@ -163,7 +162,7 @@ pub(in crate::core_erlang) enum VersionPrefix {
     /// Value-type fields (`Self`, `Self1`, …).
     SelfVt,
     /// A directly-named loop-threaded local (`Sum`, `Count`, …) as produced
-    /// by `ThreadingPlan::threaded_locals` in direct-params / hybrid mode.
+    /// by `ThreadingPlan::threaded_locals` in direct-params mode.
     /// See module docs §Deviations for why this exists beyond the ADR's
     /// three-prefix sketch.
     Local(String),
@@ -439,9 +438,6 @@ pub(in crate::core_erlang) enum ThreadingMode {
     /// canonical per-op table this classification is independently
     /// cross-checked against.
     TupleAcc(usize, FoldAccShape),
-    /// `fun (Var1, ..., VarN, RField1, ..., MField1, ...)` — locals plus
-    /// pre-extracted read-only/mutated fields as direct params.
-    Hybrid,
     /// Fallback: threading rides a `StateAcc` map, unpacked at iteration
     /// start. `reason` records why an optimized mode was not selected
     /// (diagnostics).
@@ -728,8 +724,8 @@ pub(in crate::core_erlang) enum ThreadedStmt {
     /// (<final_args>) <exit_arm> in apply 'fn_name'/N (<outer_args>)`.
     /// Unlike bare [`Threaded`](Self::Threaded)
     /// (which has no slot for a condition or exit arm — the unconditional
-    /// tail-recursion skeleton [`Threaded`](Self::Threaded)'s `DirectParams`/`Hybrid`
-    /// modes render), this variant is the REAL shape every while/counted
+    /// tail-recursion skeleton [`Threaded`](Self::Threaded)'s `DirectParams`
+    /// mode renders), this variant is the REAL shape every while/counted
     /// loop call site emits: a condition test gates a two-arm `case`, one
     /// arm continuing the recursion, the other exiting.
     ///
@@ -833,7 +829,7 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         /// for a `VersionPrefix::Local` entry). The value actually LIVE at
         /// the call site, immediately before the loop, does not always match
         /// that spelling:
-        /// - a `VersionPrefix::Local` entry (`DirectParams`/`Hybrid` mode's
+        /// - a `VersionPrefix::Local` entry (`DirectParams` mode's
         ///   threaded locals) is a METHOD PARAMETER's Core Erlang binding
         ///   whenever the local was never reassigned by a plain `:=` before
         ///   the loop — bound to a gensym'd pattern name (e.g. `_startFlag1`
@@ -1331,7 +1327,7 @@ impl RebindShape {
     /// | `MethodBody` (non-REPL: `threads` empty) | n/a | `Let` |
     /// | `MethodBody` (REPL) | `MapPut` (bindings map) | n/a |
     /// | `StateAcc(_)` loop / handler body | `MapPut` (`__local__t`) | `Let` |
-    /// | `DirectParams` / `Hybrid` / `TupleAcc(g)` | `LoopParam` | `Let` |
+    /// | `DirectParams` / `TupleAcc(g)` | `LoopParam` | `Let` |
     /// | `BranchArm` | `MapPut` (the arm's seeded `StateAcc`) | `Let` |
     ///
     /// A non-member is never forced into the frame's parameter list or map:
@@ -1345,9 +1341,9 @@ impl RebindShape {
             RebindFrameKind::MethodBody
             | RebindFrameKind::BranchArm
             | RebindFrameKind::Loop(ThreadingMode::StateAcc(_)) => Self::MapPut,
-            RebindFrameKind::Loop(
-                ThreadingMode::DirectParams | ThreadingMode::Hybrid | ThreadingMode::TupleAcc(..),
-            ) => Self::LoopParam,
+            RebindFrameKind::Loop(ThreadingMode::DirectParams | ThreadingMode::TupleAcc(..)) => {
+                Self::LoopParam
+            }
         }
     }
 }
@@ -1723,7 +1719,7 @@ pub(in crate::core_erlang) enum ForeignCleanupBody {
     /// cleanup 4^depth times. One `$bt_nlr` clause instead runs the relay's
     /// seed and cleanup, then branches on the token: the scope's own throw
     /// stores and resumes with the relay's [`RethrowSlot::Version`]; any
-    /// other stores this clause's `store` (`store_unwound/2`) and is
+    /// other stores this clause's `store` (`store/1`) and is
     /// re-raised as it came.
     /// [`VerifyError::EnsureForeignCleanupNotStored`](super::verify::VerifyError::EnsureForeignCleanupNotStored)
     /// (`SharedWithoutCellRelay`) when there is no such relay to share.

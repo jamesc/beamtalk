@@ -18,7 +18,6 @@
 //! [`super::patterns`]. Message sending is handled by
 //! [`super::dispatch_codegen`].
 
-use super::actor_state_access::ActorStateSource;
 use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
 use super::threaded_ir::{self, ThreadedStmt, ValueRef};
@@ -387,20 +386,6 @@ impl CoreErlangGenerator {
                 if let Some(var_name) = self.lookup_var(id.name.as_str()).cloned() {
                     Ok(docvec![leaf::var(var_name)])
                 } else {
-                    // BT-4121: inside a stateless loop that brackets its
-                    // guarded operators, the entry `State` is stale for
-                    // the slow paths' writes — read the live cell. Checked
-                    // before the hybrid params below (like the `self.field`
-                    // path): a bracketing loop's parameters are stale too.
-                    // In hybrid mode, a read-only field accessed implicitly
-                    // (bare name without self. prefix) reads its
-                    // pre-extracted parameter. BT-4180: both decided (and
-                    // recorded) by the read choke point.
-                    if let Some(ActorStateSource::Var(param_var)) =
-                        self.actor_state_read_source(Some(id.name.as_str()))
-                    {
-                        return Ok(leaf::var(param_var));
-                    }
                     // Field access from state/self
                     // Context determines which variable to use
                     let state_var = match self.context {
@@ -410,7 +395,7 @@ impl CoreErlangGenerator {
                         }
                         super::CodeGenContext::Actor | super::CodeGenContext::Repl => {
                             // `current_field_read_state_var` already applies
-                            // the StateAcc-in-loop-body/hybrid-State*/BT-3562
+                            // the StateAcc-in-loop-body/BT-3562
                             // direct-params-capture rules — see its own doc
                             // comment (AGENTS.md: no duplicate "mirrors" of
                             // that same rule here).
@@ -427,10 +412,9 @@ impl CoreErlangGenerator {
                     // classes -> undefined_variable. Actor/ValueType field access is
                     // unchanged (the field must exist in State/Self).
                     //
-                    // This applies in loop/hybrid-loop bodies too: `state_var`
+                    // This applies in loop bodies too: `state_var`
                     // above already resolves to the context-appropriate map
-                    // (`StateAcc`/`StateAccN` for plain loops, `StateN` for hybrid
-                    // loops), and a free workspace global referenced inside a
+                    // (`StateAcc`/`StateAccN` for plain loops), and a free workspace global referenced inside a
                     // `do:`/`collect:` block must resolve lazily rather than crash
                     // with `badkey`. Captured locals (the loop accumulator and any
                     // `__local__*` keys) are unpacked into bound vars at the loop
@@ -730,24 +714,9 @@ impl CoreErlangGenerator {
             // cannot raise, so it is read bare like an eager field.
             let is_late = self.is_late_state_field(&class_name, field.name.as_str())
                 && !self.definitely_assigned_reads.contains(&field.span);
-            // BT-4121: inside a stateless loop that brackets its guarded
-            // operators, the entry `State` is stale for the slow paths'
-            // writes — read the live cell instead. (Never in hybrid
-            // mode: the mode selection routes those loops to `StateAcc`.)
-            // In hybrid mode, read-only fields are pre-extracted before the letrec:
-            // use the direct parameter variable instead of generating maps:get every
-            // iteration. A `late` field is never pre-extracted this way (loop_mode.rs
-            // withholds it from `hybrid_readonly_field_params`, ADR 0124 §4b), so this
-            // never fires for one — the guarded read below runs instead, per-iteration.
-            // BT-4180: both decided (and recorded) by the read choke point.
-            if let Some(ActorStateSource::Var(param_var)) =
-                self.actor_state_read_source(Some(field.name.as_str()))
-            {
-                return Ok(leaf::var(param_var));
-            }
             // Use appropriate variable based on context. Actor uses
             // `current_field_read_state_var` (not `current_state_var`
-            // directly) so a bare field read inside a non-hybrid
+            // directly) so a bare field read inside a
             // direct-params loop resolves to the captured pre-loop state
             // variable instead of an unbound `StateAcc` (BT-3562) — see
             // that accessor's own doc comment.

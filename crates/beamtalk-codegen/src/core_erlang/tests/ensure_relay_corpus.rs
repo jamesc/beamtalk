@@ -679,8 +679,8 @@ fn a_class_method_running_in_its_caller_stores_no_foreign_cleanup() {
 /// compiles to the structural fallback in the Block method, where every `^`
 /// is foreign. Its closure cleanup writes the actor-state cell in place and
 /// the method the `^` returns from commits the cell (ADR 0146), so the real
-/// stdlib `Block`'s catch is plain: the cleanup, `note_unwound/1` for the
-/// test-build commit check, and the re-raise of the throw as it came. No
+/// stdlib `Block`'s catch is plain: the cleanup and the re-raise of the throw as
+/// it came. No
 /// relay, no cell snapshot, no `refresh_carried/2`; through `erlc`.
 ///
 /// Before BT-4536 the fallback relayed every throw with the cell over the
@@ -709,8 +709,8 @@ fn block_ensure_fallback_re_raises_a_foreign_throw_after_its_cleanup() {
         );
     }
     assert!(
-        code.contains("call 'beamtalk_actor_state':'note_unwound'("),
-        "Block>>ensure: does not tell the commit check its cleanup ran:\n{code}"
+        !code.contains("'note_unwound'("),
+        "Block>>ensure: still notes its cleanup for a commit check that is gone:\n{code}"
     );
     if erlc_available() {
         assert_compiles_through_erlc("test", &code);

@@ -55,7 +55,7 @@ fn every_row_lowers_in_cell_mode_verifies_and_compiles_through_erlc() {
         let code = generate_module(&module, CodegenOptions::new("cm_row"))
             .unwrap_or_else(|e| panic!("[{label}] codegen failed: {e:?}\n{src}"));
         assert!(
-            code.contains("'beamtalk_cell_mode' = ['true']"),
+            code.contains("call 'beamtalk_actor_state':'take'()"),
             "[{label}] module is not cell-mode shaped:\n{code}"
         );
         // (`StateAcc` stays: a loop that threads locals names its accumulator so.)

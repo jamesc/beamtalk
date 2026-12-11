@@ -133,8 +133,6 @@ pub(in crate::core_erlang) mod actor_state_helper {
     pub const CAPTURE: Helper<2> = Helper::new("capture");
     pub const VIEW: Helper<2> = Helper::new("view");
     pub const COMMIT: Helper<2> = Helper::new("commit");
-    pub const STORE_UNWOUND: Helper<2> = Helper::new("store_unwound");
-    pub const NOTE_UNWOUND: Helper<1> = Helper::new("note_unwound");
     pub const GET: Helper<3> = Helper::new("get");
     pub const PUT: Helper<3> = Helper::new("put");
     pub const HAS: Helper<2> = Helper::new("has");
@@ -156,8 +154,6 @@ pub(in crate::core_erlang) mod actor_state_helper {
         CAPTURE.entry(),
         VIEW.entry(),
         COMMIT.entry(),
-        STORE_UNWOUND.entry(),
-        NOTE_UNWOUND.entry(),
         GET.entry(),
         PUT.entry(),
         HAS.entry(),
@@ -614,14 +610,12 @@ impl CoreErlangGenerator {
     }
 }
 
-/// BT-4180: where an actor-state read takes the actor's state map from
-/// ([`CoreErlangGenerator::actor_state_read_source`]).
+/// Where a closure's creation-time capture comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core_erlang) enum ActorStateSource {
     /// The live cell (`take()`).
     Cell,
-    /// A variable: a threaded `State` or a hybrid loop's pre-extracted field
-    /// parameter.
+    /// A variable: the threaded `State` in scope.
     Var(String),
 }
 
@@ -641,24 +635,7 @@ impl CoreErlangGenerator {
             && self.current_method_selector.is_some()
     }
 
-    /// BT-4180: the source an actor-state read of `field` takes the state map
-    /// from when it is not left to the site's own context rule: a hybrid
-    /// loop's pre-extracted field parameter. `None` leaves the source to the
-    /// site, which reads [`Self::actor_state_read_var`].
-    pub(in crate::core_erlang) fn actor_state_read_source(
-        &self,
-        field: Option<&str>,
-    ) -> Option<ActorStateSource> {
-        let field = field?;
-        if self.loop_mode.in_hybrid_loop {
-            let param = self.loop_mode.hybrid_readonly_field_params.get(field)?;
-            return Some(ActorStateSource::Var(param.clone()));
-        }
-        None
-    }
-
-    /// BT-4180: the threaded `State` variable an actor-state read reads when
-    /// [`Self::actor_state_read_source`] left it to the context.
+    /// BT-4180: the threaded `State` variable an actor-state read reads.
     pub(in crate::core_erlang) fn actor_state_read_var(&self) -> String {
         self.current_field_read_state_var()
     }
