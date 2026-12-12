@@ -381,6 +381,13 @@ enum Command {
         #[arg(long)]
         raw_mfa: bool,
 
+        /// Profile the run and report the methods that cost the most (the
+        /// slowest by total time, with call counts and times). Counts actor
+        /// sends of the `BUnit` run; native `EUnit` modules are not profiled. In
+        /// `--format json` the report is the document's `profile`.
+        #[arg(long)]
+        profile: bool,
+
         /// Output format: `json` prints one JSON document (per-test results
         /// and a summary) on stdout; the human report moves to stderr
         #[arg(long, default_value = "text")]
@@ -836,8 +843,9 @@ fn dispatch_command(command: Command) -> Result<()> {
             jobs,
             quiet,
             raw_mfa,
+            profile,
             format,
-        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
+        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, profile, format),
         Command::Generate { action } => commands::generate::cli::run(action),
         Command::Deps { action } => commands::deps::cli::run(action),
         Command::Version { args } => commands::version::run(&args),

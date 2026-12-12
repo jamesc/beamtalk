@@ -968,24 +968,41 @@ impl ReplClient {
     /// Uses the extended test timeout (default 120 s, configurable via
     /// `BEAMTALK_MCP_TEST_TIMEOUT`) since test suites can take much longer than
     /// the default 30 s I/O timeout.
-    pub async fn test_class(&self, class: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(&RequestBuilder::test_class(class), test_io_timeout())
+    ///
+    /// With `profile` the reply's results also carry a `profile` report of the
+    /// methods the run spent its time in (BT-6061).
+    pub async fn test_class(&self, class: &str, profile: bool) -> Result<ReplResponse, String> {
+        self.send_test(RequestBuilder::test_class(class), profile)
             .await
     }
 
     /// Send a test operation scoped to a specific source file path.
     ///
     /// Uses [`send_once_with_timeout`] (no retry) — see [`test_class`] for rationale.
-    pub async fn test_file(&self, file: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(&RequestBuilder::test_file(file), test_io_timeout())
+    pub async fn test_file(&self, file: &str, profile: bool) -> Result<ReplResponse, String> {
+        self.send_test(RequestBuilder::test_file(file), profile)
             .await
     }
 
     /// Send a test-all operation to run all `BUnit` tests.
     ///
     /// Uses [`send_once_with_timeout`] (no retry) — see [`test_class`] for rationale.
-    pub async fn test_all(&self) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(&RequestBuilder::test_all(), test_io_timeout())
+    pub async fn test_all(&self, profile: bool) -> Result<ReplResponse, String> {
+        self.send_test(RequestBuilder::test_all(), profile).await
+    }
+
+    /// Send a `test` / `test-all` request once, marked profiled when asked.
+    async fn send_test(
+        &self,
+        request: serde_json::Value,
+        profile: bool,
+    ) -> Result<ReplResponse, String> {
+        let request = if profile {
+            RequestBuilder::profiled(request)
+        } else {
+            request
+        };
+        self.send_once_with_timeout(&request, test_io_timeout())
             .await
     }
 
@@ -1012,6 +1029,16 @@ impl ReplClient {
     /// Send a disable-stats operation (BT-5984).
     pub async fn disable_stats(&self) -> Result<ReplResponse, String> {
         self.send(&RequestBuilder::disable_stats()).await
+    }
+
+    /// Send a `profile` operation (BT-6061): evaluate `code` under
+    /// `Tracing profile:` and report its slowest methods.
+    ///
+    /// Runs the code, so it is sent once, never retried, and with the test
+    /// timeout: a profiled expression can take as long as a test run.
+    pub async fn profile(&self, code: &str, top: Option<u32>) -> Result<ReplResponse, String> {
+        self.send_once_with_timeout(&RequestBuilder::profile(code, top), test_io_timeout())
+            .await
     }
 
     /// Send a get-traces operation with optional filtering (ADR 0069).
@@ -2443,7 +2470,7 @@ mod tests {
 
         let tests = {
             let client = Arc::clone(&client);
-            tokio::spawn(async move { client.test_all().await })
+            tokio::spawn(async move { client.test_all(false).await })
         };
         node.wait_for_op("test-all").await;
         client.interrupt().await.expect("interrupt");
@@ -2474,7 +2501,7 @@ mod tests {
 
         let tests = {
             let client = Arc::clone(&client);
-            tokio::spawn(async move { client.test_all().await })
+            tokio::spawn(async move { client.test_all(false).await })
         };
         node.wait_for_op("test-all").await;
         tests.abort();
@@ -2603,7 +2630,7 @@ mod tests {
             load_resp.error
         );
 
-        let resp = client.test_all().await.unwrap();
+        let resp = client.test_all(false).await.unwrap();
         assert!(
             !resp.is_error(),
             "test-all should succeed: {:?}",
@@ -2619,6 +2646,84 @@ mod tests {
             resp.status,
             resp.results
         );
+        client.close().await;
+        Ok(())
+    }
+
+    /// BT-6061: a profiled test run carries the `profile` report.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_test_class_profiled() -> Result<(), Box<dyn std::error::Error>> {
+        let (port, cookie) = test_port_and_cookie()?;
+        let client = ReplClient::connect(port, &cookie, None).await?;
+        let load_resp = client
+            .evaluate_with_options("Workspace load: \"stdlib/test/arithmetic_test.bt\"", false)
+            .await
+            .unwrap();
+        assert!(!load_resp.is_error(), "load: {:?}", load_resp.error);
+
+        let resp = client.test_class("ArithmeticTest", true).await.unwrap();
+        assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);
+        let results = resp.results.expect("results");
+        let profile = &results["profile"];
+        assert!(profile["wall_ms"].as_f64().is_some(), "{results}");
+        assert!(profile["methods"].is_array(), "{results}");
+
+        // Not asked for: no profile.
+        let plain = client.test_class("ArithmeticTest", false).await.unwrap();
+        assert!(plain.results.expect("results").get("profile").is_none());
+        client.close().await;
+        Ok(())
+    }
+
+    /// BT-6061: the `profile` op runs `Tracing profile:` and answers
+    /// `{value, wall_ms, methods}`; stats go back as they were.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_profile_op() -> Result<(), Box<dyn std::error::Error>> {
+        let (port, cookie) = test_port_and_cookie()?;
+        let client = ReplClient::connect(port, &cookie, None).await?;
+        let load = client
+            .evaluate_with_options(
+                "Workspace load: \"examples/getting-started/src/counter.bt\"",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(!load.is_error(), "load should succeed: {:?}", load.error);
+        let _ = client.disable_stats().await.unwrap();
+
+        let resp = client
+            .profile("Counter spawn increment", Some(3))
+            .await
+            .unwrap();
+        assert!(!resp.is_error(), "profile should succeed: {:?}", resp.error);
+        let report = resp.value.expect("value");
+        assert_eq!(report["value"], 1, "{report}");
+        assert!(report["wall_ms"].as_f64().is_some(), "{report}");
+        let methods = report["methods"].as_array().expect("methods");
+        assert!(methods.len() <= 3, "{report}");
+        let increment = methods
+            .iter()
+            .find(|m| m["selector"] == "increment")
+            .unwrap_or_else(|| panic!("no increment row in {report}"));
+        assert_eq!(increment["class"], "Counter");
+        assert_eq!(increment["calls"], 1);
+        assert_eq!(increment["errors"], 0);
+
+        // The stats are off again after the run.
+        let stats = client.actor_stats(None).await.unwrap();
+        assert!(
+            stats
+                .warnings
+                .as_ref()
+                .is_some_and(|w| w.iter().any(|m| m.starts_with("stats are off"))),
+            "stats should be off after a profile: {stats:?}"
+        );
+
+        // A syntax error in the code is an error, not a report.
+        let bad = client.profile("Counter spawn nope", None).await.unwrap();
+        assert!(bad.is_error(), "{bad:?}");
         client.close().await;
         Ok(())
     }
@@ -2641,7 +2746,7 @@ mod tests {
         );
 
         // Run tests for the loaded class — must succeed and return structured results
-        let resp = client.test_class("ArithmeticTest").await.unwrap();
+        let resp = client.test_class("ArithmeticTest", false).await.unwrap();
         assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);
         assert!(resp.results.is_some(), "should return test results");
         assert!(

@@ -2273,6 +2273,31 @@ handle_test_all_returns_response_test() ->
     ?assert(is_map(Decoded)),
     ?assert(maps:is_key(<<"status">>, Decoded)).
 
+handle_test_profile_must_be_a_boolean_test() ->
+    %% BT-6061: `profile` is true or false; anything else is an invalid_argument
+    %% error, and no run starts.
+    Msg = beamtalk_test_repl:make_msg(<<"test-all">>, <<"tp-1">>, undefined),
+    Decoded = json:decode(
+        beamtalk_repl_ops_dev:handle(<<"test-all">>, #{<<"profile">> => <<"yes">>}, Msg, self())
+    ),
+    ?assertNot(maps:is_key(<<"results">>, Decoded)),
+    ?assertMatch(<<_/binary>>, maps:get(<<"error">>, Decoded)),
+    ?assertNotEqual(nomatch, binary:match(maps:get(<<"error">>, Decoded), <<"'profile' must be">>)).
+
+handle_test_profile_passes_an_error_through_test() ->
+    %% BT-6061: a profiled run that fails to start answers the error as it is.
+    Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"tp-2">>, undefined),
+    Decoded = json:decode(
+        beamtalk_repl_ops_dev:handle(
+            <<"test">>,
+            #{<<"file">> => <<"test/no_such_test_xyz99999.bt">>, <<"profile">> => true},
+            Msg,
+            self()
+        )
+    ),
+    ?assertNot(maps:is_key(<<"results">>, Decoded)),
+    ?assert(maps:is_key(<<"error">>, Decoded)).
+
 handle_test_missing_file_is_an_error_test() ->
     %% BT-5412: a test file that does not exist is an error naming the file,
     %% never a green run of zero tests.

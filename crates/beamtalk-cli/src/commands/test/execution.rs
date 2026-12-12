@@ -34,6 +34,18 @@ pub(super) struct BunitResult {
     pub(super) failed: usize,
     /// Per-test result details (name, status, optional error).
     pub(super) tests: Vec<TestResultDetail>,
+    /// What the run cost, for `beamtalk test --profile` (BT-6061).
+    pub(super) profile: Option<RunProfile>,
+}
+
+/// The report of a profiled run (BT-6061), as the runtime renders it: the
+/// JSON document (`beamtalk_tracing:profile_json/1`) and its text table
+/// (`beamtalk_tracing:profile_text/1`). Neither is built here, so the CLI
+/// cannot differ from the REPL and MCP.
+#[derive(Debug)]
+pub(super) struct RunProfile {
+    pub(super) json: serde_json::Value,
+    pub(super) text: String,
 }
 
 #[derive(Debug)]
@@ -226,7 +238,9 @@ fn build_beam_test_command(
 /// Extracts the JSON line from stdout (skipping Erlang error/info reports),
 /// deserializes the summary fields (`total`, `passed`, `failed`, `skipped`,
 /// `duration`) and the `tests` array into structured results.
-fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
+/// With `profiled` the run's `profile` is also read from the result, and its
+/// text table from the lines after [`PROFILE_TEXT_MARKER`] (BT-6061).
+fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result<BunitResult> {
     // Extract JSON from stdout -- skip any Erlang error/info reports that may precede it.
     // The JSON line starts with `{"` (a JSON object key). Using `{"` instead of just `{`
     // avoids matching Erlang error tuples like `{error, {beamtalk_error,...}}` which also
@@ -283,13 +297,31 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
         })
         .collect();
 
+    let profile = if profiled {
+        let json = result_json
+            .get("profile")
+            .cloned()
+            .ok_or_else(|| miette::miette!("No 'profile' in the BUnit result of a profiled run"))?;
+        let text = stdout
+            .split_once(PROFILE_TEXT_MARKER)
+            .map(|(_, rest)| rest.trim_matches('\n').to_string())
+            .ok_or_else(|| miette::miette!("No profile text from the BUnit runner"))?;
+        Some(RunProfile { json, text })
+    } else {
+        None
+    };
+
     Ok(BunitResult {
         total,
         passed,
         failed,
         tests,
+        profile,
     })
 }
+
+/// The line before the profile's text table in the runner's stdout (BT-6061).
+const PROFILE_TEXT_MARKER: &str = "@@beamtalk-profile@@";
 
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
@@ -364,6 +396,26 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
     // up by `just coverage-all`'s wildcard merge.
     let (cover_preamble, cover_epilogue) = bunit_cover_fragments(&beam_paths, &runtime_dir);
 
+    // BT-6061: `--profile` runs the same call under a profile window. The
+    // runtime renders the table text; this prints it after a marker line.
+    let jobs = pipeline.jobs;
+    let (run_expr, profile_text_cmd) = if pipeline.profile {
+        (
+            format!(
+                "beamtalk_test_runner:profile_run(fun() -> \
+                 beamtalk_test_runner:run_classes(TestClasses, {jobs}) end)"
+            ),
+            format!(
+                "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n\", \
+                 [beamtalk_tracing:profile_text(maps:get(profile, Result))]), "
+            ),
+        )
+    } else {
+        (
+            format!("beamtalk_test_runner:run_classes(TestClasses, {jobs})"),
+            String::new(),
+        )
+    };
     // `beamtalk test` runs no workspace supervisor, so nothing registers the
     // workspace callback. Register `beamtalk_workspace_callback_impl` when its code is loadable so
     // the runtime's pure classification/compile calls answer as they did before they
@@ -379,13 +431,13 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
          {hex_deps_start_cmd}\
          {load_cmd}\
          {class_list_cmd}\
-         Result = beamtalk_test_runner:run_classes(TestClasses, {jobs}), \
+         Result = {run_expr}, \
          JSON = beamtalk_test_runner:result_to_json(Result), \
          io:format(\"~s~n\", [JSON]), \
+         {profile_text_cmd}\
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:result_has_passed(Result) of true -> 0; _ -> 1 end).",
-        jobs = pipeline.jobs,
-        raw_mfa = pipeline.raw_mfa
+        raw_mfa = pipeline.raw_mfa,
     );
 
     let mut cmd = build_beam_test_command(pipeline, &pa_args, &eval_cmd);
@@ -401,7 +453,7 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
     debug!("BUnit stdout: {}", stdout);
     debug!("BUnit stderr: {}", stderr);
 
-    parse_bunit_result_json(&stdout, &stderr)
+    parse_bunit_result_json(&stdout, &stderr, pipeline.profile)
 }
 
 /// Parse `EUnit`'s summary line from verbose output to extract test counts.
@@ -755,7 +807,7 @@ mod tests {
     #[test]
     fn test_parse_bunit_result_json_with_class_field() {
         let json = r#"{"total":3,"passed":2,"failed":1,"skipped":0,"duration":0.5,"tests":[{"name":"testAdd","class":"MathTest","status":"pass"},{"name":"testSub","class":"MathTest","status":"fail","error":"expected 1 got 2"},{"name":"testConcat","class":"StringTest","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "").unwrap();
+        let result = parse_bunit_result_json(json, "", false).unwrap();
         assert_eq!(result.total, 3);
         assert_eq!(result.passed, 2);
         assert_eq!(result.failed, 1);
@@ -772,7 +824,7 @@ mod tests {
     fn test_parse_bunit_result_json_without_class_field() {
         // Older runners may omit the class field — name-only fallback
         let json = r#"{"total":1,"passed":1,"failed":0,"skipped":0,"duration":0.1,"tests":[{"name":"testFoo","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "").unwrap();
+        let result = parse_bunit_result_json(json, "", false).unwrap();
         assert_eq!(result.tests[0].class, None);
         assert_eq!(result.tests[0].name, "testFoo");
     }

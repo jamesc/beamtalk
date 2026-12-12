@@ -920,6 +920,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "list_changes",
         "dirty_methods",
         "precheck_method",
+        "profile",
         "recheck_image",
     ];
     for name in expected {
