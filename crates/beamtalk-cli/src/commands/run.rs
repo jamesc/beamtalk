@@ -63,6 +63,7 @@ pub fn run(
     connect: bool,
     workspace: Option<&str>,
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<()> {
     info!("Starting run command");
 
@@ -129,7 +130,16 @@ pub fn run(
         }
         (class_name, Some(sel)) => {
             // Script mode: beamtalk run ClassName selector [args...]
-            run_script(env, &project_root, &pkg, class_name, sel, args, raw_mfa)
+            run_script(
+                env,
+                &project_root,
+                &pkg,
+                class_name,
+                sel,
+                args,
+                raw_mfa,
+                optimize,
+            )
         }
         (class_name, None) if class_name != "." => {
             // Got class name but no selector
@@ -247,11 +257,13 @@ fn prepare_eval_environment(
     selector: &str,
     args: &[String],
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<Vec<OsString>> {
     eprintln!("Building...");
+    // Script/eval mode stays on the fast dev profile unless `--optimize` (BT-6099).
     super::build::build(
         project_root.as_str(),
-        &beamtalk_core::CompilerOptions::default(),
+        &optimize.apply(beamtalk_core::CompilerOptions::default()),
         false,
     )?;
 
@@ -308,6 +320,10 @@ fn prepare_eval_environment(
 /// Starts a fresh run-mode workspace (no REPL server, not registered in
 /// `~/.beamtalk/workspaces/`), bootstraps all project classes, dispatches the
 /// class message, and exits when it returns.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and the run flags travel as explicit arguments (BT-6056, BT-6099)"
+)]
 fn run_script(
     env: &Env,
     project_root: &Utf8PathBuf,
@@ -316,6 +332,7 @@ fn run_script(
     selector: &str,
     program_args: &[String],
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<()> {
     let is_keyword = validate_class_and_selector(class_name, selector)?;
 
@@ -343,6 +360,7 @@ fn run_script(
         selector,
         program_args,
         raw_mfa,
+        optimize,
     )?;
 
     eprintln!("\nRunning {class_name}>>{selector}...");
@@ -663,10 +681,15 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
+    // A service is long-running: build time matters least and run-time speed
+    // most, so it defaults to the optimised BEAM profile (BT-6099).
     eprintln!("Building...");
     super::build::build(
         project_root.as_str(),
-        &beamtalk_core::CompilerOptions::default(),
+        &beamtalk_core::CompilerOptions {
+            optimize_beam: true,
+            ..Default::default()
+        },
         false,
     )?;
 
@@ -975,7 +998,17 @@ mod tests {
         fs::write(src_path.join("main.bt"), "main := [42].").unwrap();
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, ".", None, &[], false, None, false)
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1001,7 +1034,17 @@ mod tests {
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
         let result = with_cwd(temp.path(), || {
-            run(paths, env, ".", None, &[], true, None, false)
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                true,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1026,7 +1069,17 @@ mod tests {
         );
         let args = vec!["Alice".to_string()];
         let result = with_cwd(temp.path(), || {
-            run(paths, env, "Greeter", Some("run"), &args, true, None, false)
+            run(
+                paths,
+                env,
+                "Greeter",
+                Some("run"),
+                &args,
+                true,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1059,6 +1112,7 @@ mod tests {
                 false,
                 Some("ws"),
                 false,
+                crate::commands::OptimizeFlag::default(),
             )
         });
         assert!(result.is_err());
@@ -1082,7 +1136,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, ".", None, &[], false, None, false)
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1105,7 +1169,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, "Main", None, &[], false, None, false)
+            run(
+                paths,
+                env,
+                "Main",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1128,7 +1202,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, "main", Some("run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "main",
+                Some("run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1161,6 +1245,7 @@ mod tests {
                 false,
                 None,
                 false,
+                crate::commands::OptimizeFlag::default(),
             )
         });
         assert!(result.is_err());
@@ -1184,7 +1269,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, "Main", Some("Run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "Main",
+                Some("Run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1211,7 +1306,17 @@ mod tests {
         .unwrap();
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, "Main", Some("run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "Main",
+                Some("run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
     }
@@ -1232,7 +1337,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run(paths, env, ".", None, &[], false, None, false)
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());

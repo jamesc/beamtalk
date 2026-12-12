@@ -390,6 +390,12 @@ print_env(Rounds) ->
         erlang:system_info(schedulers_online)
     ]),
     io:format("# load average: ~s~n", [string:trim(os:cmd("uptime"))]),
+    io:format("# beamtalk BEAM profile: ~s~n", [
+        case os:getenv("VS_BENCH_BT_PROFILE") of
+            false -> "unknown (not built by run.sh)";
+            Profile -> Profile
+        end
+    ]),
     io:format("# rounds ~p~n", [Rounds]).
 
 run_rounds(Rows, Fx, Rounds) ->
