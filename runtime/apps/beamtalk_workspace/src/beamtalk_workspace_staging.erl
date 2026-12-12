@@ -282,7 +282,7 @@ terminate(_Reason, _State) ->
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case filelib:ensure_path(Dir) =:= ok andalso in_project(Root, Dir, Path) of
+            case in_project(Root, Path) andalso filelib:ensure_path(Dir) =:= ok of
                 true -> filename:join(Dir, filename:basename(Path));
                 false -> Path
             end;
@@ -298,12 +298,13 @@ staging_name(Path) ->
 %% must not send the staging file into `src/`, where a hard kill (Windows
 %% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878). A marker,
 %% not an inode: OTP reports inode 0 on Windows. The target's directory must be
-%% on the staging directory's device, or the commit could not be one rename.
--spec in_project(string(), string(), string()) -> boolean().
-in_project(Root, Dir, Path) ->
+%% on the project's device (the staging directory was checked against it at start),
+%% or the commit could not be one rename.
+-spec in_project(string(), string()) -> boolean().
+in_project(Root, Path) ->
     beamtalk_workspace_file:path_inside(Root, Path) orelse
         (not lists:member("..", filename:split(Path)) andalso
-            same_device(filename:dirname(Path), Dir) andalso
+            same_device(filename:dirname(Path), Root) andalso
             marked_project(Root, filename:dirname(Path))).
 
 %% `has_marker_above/2` after making sure the marker exists. `_build` is not
@@ -324,12 +325,27 @@ marked_project(Root, Dir) ->
 
 -spec ensure_marker(string(), binary()) -> ok.
 ensure_marker(Root, Token) ->
-    case file:read_file(marker_file(Root)) of
+    Marker = marker_file(Root),
+    case file:read_file(Marker) of
         {ok, Token} ->
             ok;
         _ ->
-            _ = file:write_file(marker_file(Root), Token),
-            ok
+            %% Stages run in their callers, so another may be reading the marker
+            %% now: write a temp file and rename it over, never truncate in place.
+            Tmp = Marker ++ "." ++ integer_to_list(erlang:unique_integer([positive])) ++ ".tmp",
+            _ = filelib:ensure_path(filename:dirname(Marker)),
+            case file:write_file(Tmp, Token) of
+                ok ->
+                    case file:rename(Tmp, Marker) of
+                        ok ->
+                            ok;
+                        {error, _} ->
+                            _ = file:delete(Tmp),
+                            ok
+                    end;
+                {error, _} ->
+                    ok
+            end
     end.
 
 %% The file in `<root>/_build/` that proves a directory is this workspace's
