@@ -9,7 +9,7 @@ This file holds the measurements behind [ADR 0159](0159-how-tests-are-built-spli
 - **Slowest tests** come from one local run on a 4-core, 15 GB Linux machine on OTP 28. CI runners are also 4 vCPU. One run only, so treat small differences as noise.
   - Rust: `NEXTEST_PROFILE=coverage just test-rust`, read from the JUnit file.
   - EUnit: `rebar3 eunit --cover=false -v`, both invocations `just test-runtime` makes.
-  - BUnit: the runner reports no per-test time. A temporary local probe around `beamtalk_test_case:run_test_method/5` wrote one line per test. The probe was not committed.
+  - BUnit: the runner reports no per-test time. A temporary local probe around `beamtalk_test_case:run_test_method/5` wrote one line per test; it is not in the repository.
 - **OTP history** compares the matrix legs of every failed `ci.yml` run on `main` since 2026-09-12.
 
 ## 1. CI baseline
