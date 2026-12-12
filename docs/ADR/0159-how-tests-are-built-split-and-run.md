@@ -3,7 +3,7 @@
 ## Status
 Proposed (2026-12-12)
 
-This is a draft for the owner to review. Eight of its decisions change required checks, or what a green pull request or a green `main` means. Those are the owner's to make. They are marked **Owner's call** where they appear and are collected in [Decisions reserved to the owner](#decisions-reserved-to-the-owner). The ADR gives a recommendation and the trade-off for each. Nothing here is settled until the owner says so.
+Eight of its decisions change required checks, or what a green pull request or a green `main` means. The owner answered all eight on 2026-12-12. The answers were relayed to the drafting session, and are recorded in [Owner decisions](#owner-decisions-2026-12-12). The text below states them as decided. One sub-point is still open: where the corpus tier runs now that there is no merge queue. It is marked **Needs the owner's confirmation**. The status stays Proposed until the owner merges this ADR.
 
 The measurements are in the companion file, [ADR 0159 Evidence](0159-test-build-split-run-evidence.md). Section numbers below such as "Evidence 1.3" point into it.
 
@@ -35,7 +35,7 @@ The cause is how the tests are run, not how many there are. BT-6067 counted exac
 
 - **A pull request already runs one OTP version.** `test-beam`, `test-runtime` and `test-dialyzer` run only the newest OTP in the window on a pull request (BT-4209). The "126 runner-minutes" in BT-6067 is a push to `main`, not a pull request. The full window runs after merge.
 - **A wait helper already exists.** `beamtalk_test_wait` (BT-4677) polls every 5 ms with a budget in milliseconds, and is called 489 times. 71 `timer:sleep` calls remain, each with the `%% sleep: <why>` note the banned-pattern lint requires. So question 4 is about the remaining waits and a time limit, not a new helper.
-- **No merge-queue run exists.** `docs/development/testing-strategy.md` § Merge queue says `main` is merged through a queue that runs the full OTP window and, when the path gate matches, the corpus tier. The GitHub API lists no `merge_group` run of `ci.yml` or of `claude-review-queue.yml`, at any date. Branch protection requires `ci-ok` and `Claude BeamTalk Review`. If the queue is off, a pull request merges on one OTP version and without the corpus tier, and both are first checked on `main`. This ADR does not decide whether the queue should be on. It records the gap, because it changes what "green" means today (see [Decisions reserved to the owner](#decisions-reserved-to-the-owner), item 2).
+- **There is no merge queue.** `docs/development/testing-strategy.md` § Merge queue says `main` is merged through a queue that runs the full OTP window and, when the path gate matches, the corpus tier. `ci.yml` has a `merge_group` trigger, a `test-corpus` job for it, and a gate script (`scripts/ci/corpus-gate.sh`, BT-5915) wired to it. None of that has ever run. The GitHub API lists no `merge_group` run of `ci.yml` or of `claude-review-queue.yml`, at any date. The repository's only ruleset is disabled and has no merge-queue rule. Branch protection requires `ci-ok` and `Claude BeamTalk Review`. The owner has confirmed there is no queue and there will not be one for now. So today a pull request merges on one OTP version and without the corpus tier, and both are first checked on `main`. The design below assumes no queue.
 
 ### What already exists, so this ADR does not duplicate it
 
@@ -77,15 +77,17 @@ All are under epic BT-6046 unless noted.
 
 The short form:
 
-1. Split first, with each shard building for itself. Then build once and download, if a proof step shows it works and what it saves. **Owner's call** on wall-clock against runner-minutes.
-2. A pull request keeps one OTP version. The full window moves from every merge to nightly. **Owner's call.**
+1. Split first, with each shard building for itself. Then build once and download, if a proof step shows it works and what it saves.
+2. A pull request and a push to `main` run one OTP version. The full window runs nightly.
 3. EUnit runs as several node groups in parallel, on one runner.
-4. `beamtalk_test_wait` is the only way to wait. Every layer gets a per-test budget, which is reported, and each framework gets one hard timeout. **Owner's call** on the timeout failing pull requests.
+4. `beamtalk_test_wait` is the only way to wait. Every layer gets a per-test budget, which is reported, and each framework gets one hard timeout that fails the pull request.
 5. The Rust fast tier runs as nextest partitions.
 6. Each layer has a stated purpose, a default use and a cost.
 7. Selection stays at the job level. No per-test selection.
 8. `just ci` reads the same table as CI.
-9. A pull request should take 14 minutes and 78 runner-minutes. A scheduled check holds the line. **Owner's call** on whether it blocks.
+9. A pull request should take 14 minutes and 78 runner-minutes. A scheduled check reports against that; it does not block.
+
+And one consequence of there being no merge queue: the corpus tier needs a stated home. See [The corpus tier without a merge queue](#the-corpus-tier-without-a-merge-queue).
 
 The sections below give each decision, the alternatives and the reason.
 
@@ -107,7 +109,7 @@ The sections below give each decision, the alternatives and the reason.
 
 Step A cuts the wait almost in half. It costs about 10 more runner-minutes, because each new shard repeats the 4.3 minute build. Step B takes about 20 runner-minutes back, and gives up about a minute of wall-clock, because every test job now waits for the build job. Each step can be judged on its own numbers. If the proof step finds that step B saves less than it costs in machinery, the design stops at step A.
 
-**Owner's call.** Which matters more, wall-clock or runner-minutes? If wall-clock, step A alone may be enough. If runner-minutes, step B is the point. The recommendation is both, in order.
+**Decided by the owner:** both, in this order. Split first, then the proof step, then build-once.
 
 **What step B publishes.** Three artifacts with `actions/upload-artifact`, each a tar archive. A tar archive is needed because the action keeps neither symlinks nor file modes, and `runtime/_build` holds relative symlinks.
 
@@ -171,16 +173,25 @@ test-rust:
 
 **Decision, unchanged part.** A pull request runs the BEAM suites (`test-beam`, `test-runtime`, `test-dialyzer`) on the newest OTP in the support window, and every other job on the OTP in `.tool-versions`. This is today's rule (BT-4209). Between them a pull request touches both versions of a two-version window.
 
-**Recommendation. Owner's call.** Move the rest of the window from every push to `main` to once a night, plus any pull request that changes `otp-support.toml`, `.tool-versions` or `runtime/rebar.config*`.
+**Decision (owner, 2026-12-12).** A push to `main` runs one OTP version, the same as a pull request. The full window runs once a night. It also runs on any pull request that changes `otp-support.toml`, `.tool-versions` or `runtime/rebar.config*`.
 
-| | Today | Recommended |
+| | Today | Decided |
 |---|---|---|
 | Pull request | Newest OTP for the BEAM suites | Same |
 | Push to `main` | Every OTP in the window | Same as a pull request, every path gate true |
 | Nightly | Does not cover the older OTP on Linux | Every OTP in the window |
 | Cost of the extra leg | About 33 runner-minutes per merge today, about 17 once jobs stop building (decision 1, step B). About 20 merges a day | The same, once a night |
 
-**What ADR 0125 requires.** ADR 0125 § 3.1 makes the CI matrix one of the three consumers of `otp-support.toml`, and § 3.3 relies on Dialyzer running on every supported major "before a release claims both". It does not say how often the matrix runs. The recommendation keeps the matrix and the drift test. It adds one rule so § 3.3 still holds: a release is cut only from a commit whose full-window run is green, and `release.yml` runs the window itself if no such run exists. The edge channel is different. `edge.yml` publishes every merge and says it needs no test matrix because "every push to `main` already passed ci.yml". Under this recommendation an edge build has passed the newer OTP only. `edge.yml`'s comment and the channel's description must say so.
+**What each channel promises after this.**
+
+| Channel | Has passed |
+|---|---|
+| A merged pull request, and `main` at any commit | The BEAM suites on the newest OTP in the window; every other suite on the `.tool-versions` OTP |
+| An edge build (`edge.yml`, every merge) | The same as `main`. **It has not been tested on the older OTP.** A user on the older OTP may be the first to run it there |
+| A nightly build | The full window, for the commit the nightly ran on |
+| A release | The full window, for the release commit |
+
+**What ADR 0125 requires.** ADR 0125 § 3.1 makes the CI matrix one of the three consumers of `otp-support.toml`, and § 3.3 relies on Dialyzer running on every supported major "before a release claims both". It does not say how often the matrix runs. This decision keeps the matrix and the drift test. It adds one rule so § 3.3 still holds: a release is cut only from a commit whose full-window run is green, and `release.yml` runs the window itself if no such run exists. `edge.yml` says today that it needs no test matrix because "every push to `main` already passed ci.yml". That sentence stays true, but it now means one OTP version. `edge.yml`'s comment and the edge channel's description are changed to say what the table above says.
 
 **Reason.** The count asked for in BT-6067: in three months the second leg caught **zero** defects that exist on one OTP version only (Evidence 3). It did turn `main` red 23 times for flaky tests, and five more times for a failed toolchain install.
 
@@ -190,7 +201,7 @@ test-rust:
 
 - *Keep the full window on every push to `main`.* The safest reading of "`main` is the safety net". Costs about 650 runner-minutes a day today, and about 340 after step B, for a check that has not fired in three months.
 - *Run the full window on every pull request.* Rejected: it adds about 20 runner-minutes to every pull request and BT-4209 removed it for that reason.
-- *Run the full window only in the merge queue.* Depends on item 2 of the reserved decisions. If the queue is turned on, this is a reasonable middle.
+- *Run the full window only in a merge queue.* Not available: there is no queue.
 
 ### 3. EUnit
 
@@ -262,7 +273,7 @@ The last row is the largest single saving in EUnit. Eighteen tests wait 5 to 10 
 - **EUnit:** the default 5 second timeout stays the rule. A raised `{timeout, N, ...}` needs an entry in an allowlist, with a one-line reason. There are 347 today; they all start on the list. The list may grow through review: a test that boots a peer node needs 15 seconds and cannot be split below 5.
 - **BUnit:** a per-test timeout in the runner. It has none today.
 
-**Owner's call.** Turning on the nextest and BUnit timeouts means a pull request can fail because a test is slow, not because it is wrong. Recommended: yes, because a hung test today is found only when the whole job's timeout expires.
+**Decided by the owner:** yes. A test that runs past its framework's timeout fails the pull request. That means a pull request can fail because a test is slow, not because it is wrong. The reason to accept that: a hung test today is found only when the whole job's timeout expires.
 
 **Alternatives.**
 
@@ -382,9 +393,10 @@ corpus            build         2        run-test-corpus           (path-gated)
 | Runner-minutes, median | 86.9 | about 97 | **78** | 67 |
 
 - **Step A** and **step B** are the two steps of decision 1, with decisions 3 and 5. Neither changes what a pull request checks.
-- **The optional cuts** are what the owner may or may not approve: `test-install` off the pull request (BT-6049, 9.9 runner-minutes) and the timeout-path work of decision 4 (about 2).
+- **The optional cuts** are not decided here: `test-install` off the pull request, which the owner left to BT-6049 (9.9 runner-minutes), and the timeout-path work of decision 4 (about 2).
 - The targets sit a little above the estimates below, on purpose. The estimates are sums of medians from one sample.
-- A push to `main` should cost no more than a pull request with every path gate true, plus the corpus tier: about **120 runner-minutes**, against 166 today. That assumes the recommendation in decision 2.
+- A push to `main` should cost no more than a pull request with every path gate true, plus the corpus tier: about **120 runner-minutes**, against 166 today. That includes decision 2 (one OTP on `main`) and the corpus tier staying on `main`.
+- The owner's answers did not change any number in the table below. The one thing that would is the open corpus question: running the corpus tier on pull requests adds about 25 runner-minutes to the median (see the next section).
 
 **Where the numbers come from.** Estimates built from the measured parts (Evidence 1.2 and 1.3). They are not measurements.
 
@@ -424,12 +436,47 @@ slowest job: test-rust (2/3)  9.8 min  (budget 6.0)
 error: PR wall-clock median is 11% over target. Slowest tests: see the job summary of run 49912345678.
 ```
 
-**Owner's call.** Recommended: the budget check reports and files an issue; it is not a required check. A timing check that blocks merges would block them on runner weather. The tighter job timeouts do change what fails a pull request, and are listed below for that reason.
+**Decided by the owner:** the budget check is report-only. It files an issue through `ci-triage.yml` and is not a required check; a timing check that blocks merges would block them on runner weather. Job timeouts at twice the job's budget are approved, with the build job excepted. They do change what fails a pull request.
 
 **Alternatives.**
 
 - *A required check on each pull request's own duration.* Rejected: one run is too noisy. Queue wait alone ranged from 0 to 12 minutes on `main`.
 - *No check, review by eye.* Rejected: that is how the suite reached 23 minutes.
+
+### The corpus tier without a merge queue
+
+**Needs the owner's confirmation.** Everything else in this ADR is decided. This is not.
+
+**What exists.** BT-5915 built a gate (`scripts/ci/corpus-gate.sh`) and a `test-corpus` job in `ci.yml` so that a merge-queue entry would run the corpus tier when its combined change could affect it. There is no queue, so that job has never run. What does run:
+
+| Where | When | Count, last three months |
+|---|---|---|
+| `corpus.yml` on a push to `main` | Every merge | 1,310 runs, 36 runner-minutes each. 6 failed, on four separate days |
+| `corpus.yml` on a pull request | Only with the `ci:corpus` label | In the last month: 336 runs, 7 failed |
+| `ci.yml` `test-corpus` | Merge queue only | 0 |
+| `just ci-changed` locally | When the gate matches | not counted |
+
+So the tier is checked before merge only when someone adds the label or runs it locally. It broke `main` on four days in three months.
+
+**The two options.**
+
+| | A. Path gate on pull requests | B. Push to `main`, plus the label (today, made explicit) |
+|---|---|---|
+| What it does | `changes` runs `corpus-gate.sh` on the pull request's diff; `test-corpus` runs when it matches and feeds `ci-ok` | `corpus.yml` keeps running on every merge. The label stays for an early run. The dead `merge_group` job is removed |
+| Catches a corpus break | Before merge | After merge, unless labelled |
+| Runner-minutes | About 25 more per pull-request run: 36 on the roughly 70% the gate matches (the figure in `testing-strategy.md`; not re-measured). With about 2.7 pull-request runs per merge, about 68 more per merge. The run on `main` is on top unless it is dropped | None added |
+| Wall-clock | Corpus shard 1 takes 20 minutes, so it would be the longest job. Needs four shards to stay under the 14 minute target | None |
+| Target for runner-minutes | 78 becomes about 103 | 78 |
+| Keeps BT-5915's purpose | Yes | No. Its gate stays in use only in `just ci-changed` |
+
+**Recommendation: B.** The owner suggested A, and asked to be told if the cost argues otherwise. It does. A would spend about 68 runner-minutes on every merge to prevent a red `main` that happened on four days in three months. At about 20 merges a day that is roughly 30,000 runner-minutes for each day of red `main` avoided. The label is already used often (336 runs last month) and caught 7 failures before merge.
+
+**What would make A right.**
+
+- If a red `main` costs more than this arithmetic allows for. It blocks every open pull request and takes a person to triage. That is a cost the owner can weigh and this ADR cannot.
+- If the gate were narrower. It matches about 70% of pull requests because it fails closed on all of `stdlib/`, `examples/` and three crates. The six failures on `main` were not analysed for which paths caused them. If they came from a small set of paths, a narrow gate on pull requests could catch most of them for a fraction of the cost. That analysis is small and is listed in the implementation table.
+
+Under either option, the `merge_group` trigger, the queue-only `test-corpus` job and the queue section of `testing-strategy.md` describe something that does not exist, and are removed or rewritten (implementation phase 10).
 
 ## Prior Art
 
@@ -461,7 +508,9 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 
 **Someone running tests locally.** `just ci` means what CI means. `just test-runtime` gets faster without a new command. Recipes keep their names; each gains a run-only form.
 
-**The owner.** Fewer runner-minutes per pull request and per merge. A daily number that says whether the suite is drifting. Eight decisions to make, listed below. Fewer red-`main` issues from the second OTP leg if that recommendation is taken, and a day's delay on a kind of failure that has not happened in three months.
+**The owner.** Fewer runner-minutes per pull request and per merge. A daily number that says whether the suite is drifting. Fewer red-`main` issues from the second OTP leg, and a day's delay on a kind of failure that has not happened in three months. One confirmation still to give, on the corpus tier.
+
+**Someone using an edge build on the older OTP.** The build has not been tested there. Before this ADR it had.
 
 **Someone on Windows or macOS.** No change to what runs. A platform with several jobs builds once.
 
@@ -477,7 +526,7 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 
 - **BEAM developer:** "A support window is a promise. If OTP 28 breaks, I want to know which merge did it, not which of twenty."
 - **Owner:** "The second leg found three real races. It is the cheapest stress test we have."
-- **Answer.** Zero version-specific failures in three months is the count the issue asked for. But the second argument is real, and it is why this is the owner's call. A nightly failure across 20 merges is bisected by re-running the leg on a few commits.
+- **Answer.** Zero version-specific failures in three months is the count the issue asked for. The second argument is real, and the owner weighed it and chose nightly. A nightly failure across 20 merges is bisected by re-running the leg on a few commits.
 
 ### One CI job per EUnit shard
 
@@ -541,7 +590,8 @@ Each of the nine decisions could be an issue of its own. Rejected: they interact
 - Every test recipe needs a run-only form. That is a wide, mechanical change to the Justfile.
 - Three callers keep the one-node EUnit run (Windows, coverage, the paths subset), so two ways to run EUnit remain.
 - A pull request no longer compiles the runtime and the stdlib with the newest OTP. The nightly window run does.
-- If the OTP recommendation is taken, a version-specific break is found the next morning, not on the merge, and someone bisects it by hand. An edge build has then passed one OTP version only.
+- A version-specific break is found the next morning, not on the merge, and someone bisects it by hand. An edge build has passed one OTP version only.
+- With no merge queue, two pull requests that are each green can still break `main` together. `main`'s own run is the only check on that, as it is today.
 
 ### Neutral
 
@@ -556,17 +606,19 @@ High-level order. `/plan-adr` will cut the issues after the owner decides.
 
 | Phase | Work | Size | Depends on | Changes what a pull request checks |
 |---|---|---|---|---|
-| 0 | Owner decisions (below) | | | |
+| 0 | Owner decisions: done, except the corpus tier | | | |
 | 1 | **Step A.** Rust in three building `slice:` shards; split the 182 s test; integration in two jobs; one run with `--test-threads 8` to settle the shard count. Measure ten runs | M | | No |
 | 2 | EUnit node groups: the mode in `eunit-isolation.escript`, reading the one generated module set; shadow runs; then `just test-runtime` | M | BT-6052; the gate in decision 3 | No |
 | 3 | **Proof step for step B.** In a scratch workflow on a branch: build, pack, upload; then, with no cargo or rebar3 build, run one Rust partition, BUnit, EUnit and one integration suite from the download. Check the points listed in decision 1. Record upload and download time and the runner-minutes saved | S | Phase 1 | No |
 | 4 | The shard table and run-only recipes | L | BT-6047, BT-6048, phase 3 | No |
 | 5 | **Step B.** `build` job and artifacts; every consumer downloads; build-tied checks and doctests move to `build`. Measure ten runs | M | Phase 4 | No |
-| 6 | Framework timeouts: nextest on Linux, the EUnit `{timeout}` allowlist, a BUnit per-test timeout. Slowest-test summaries for EUnit and BUnit | M | Owner decision 3 | Yes |
+| 6 | Framework timeouts: nextest on Linux, the EUnit `{timeout}` allowlist, a BUnit per-test timeout. Slowest-test summaries for EUnit and BUnit | M | | Yes (decided) |
 | 7 | Timeout-path tests take a short timeout; remaining sleeps reviewed | M | | No |
 | 8 | Budget check and tighter job timeouts | S | BT-6054; phase 1 or 5 measured | Timeouts: yes |
-| 9 | OTP window to nightly; the release rule and the edge wording of decision 2 | S | Owner decision 1 | Changes `main`, not the pull request |
-| 10 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands. Re-check its Merge queue and test-order isolation sections against the workflows while there: both have drifted (`random` is blocking in `nightly.yml`; the queue table and the text above it disagree about the corpus tier) | S | Each phase | No |
+| 9 | OTP window to nightly; the release rule; `edge.yml`'s comment and the edge channel's description say what an edge build has passed | S | | Changes `main`, not the pull request (decided) |
+| 10 | **Remove the merge queue that does not exist.** Rewrite `testing-strategy.md` § Merge queue and the queue paragraphs of § Opt-in CI checks; fix `AGENTS.md` § Opt-in CI labels, which says the queue runs the corpus tier; remove the `merge_group` trigger and the queue-only `test-corpus` job from `ci.yml`, `claude-review-queue.yml`, and `scripts/ci/test_merge_queue.py`, or keep them behind a note if a queue is planned. Place the corpus tier as confirmed | M | The owner's confirmation on the corpus tier | Only if option A is chosen |
+| 11 | Read the six corpus failures on `main` and list the paths that caused them, to see whether a narrow pull-request gate is possible | S | | No |
+| 12 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands for each phase. Its test-order isolation section has also drifted: `random` is blocking in `nightly.yml` | S | Each phase | No |
 
 Phase 3 exists because step B rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, or that the saving is small, the design stops at step A and phases 4 and 5 are dropped.
 
@@ -583,23 +635,35 @@ Affected: `.github/workflows/ci.yml`, `ci-platforms.yml`, `nightly.yml`, `corpus
 1. **How fast is EUnit in node groups on a CI runner?** One local run of the per-module form took 238 seconds against 681. The node-group form has not been run, and nothing was run on a CI runner.
 2. **Does a re-run of all jobs need `overwrite: true` on the uploads?** Artifact names are unique per run attempt or they are not; phase 3 checks.
 3. **How long do upload and download of about 650 MB take on a runner?** Estimated at about two minutes in total across the build job and a consumer. Phase 3 measures it.
-4. **Can the corpus tier use the archive?** In `ci.yml` (merge queue) yes. `corpus.yml` is a separate workflow and would need its own build job.
+4. **Can the corpus tier use the archive?** Only if it runs inside `ci.yml`. `corpus.yml` is a separate workflow and would need its own build job.
 5. **Does BUnit's compile time (224 of 245 seconds) deserve its own issue?** It is the largest part of `test-beam` and is outside this ADR's nine questions.
 
-## Decisions reserved to the owner
+## Owner decisions (2026-12-12)
 
-Each of these changes a required check, or what a green pull request or a green `main` means.
+Each of these changes a required check, or what a green pull request or a green `main` means. The owner answered them on 2026-12-12. The answers reached this ADR through the session that coordinates the work, not from the owner directly; merging this ADR confirms them.
 
-| # | Decision | Recommendation | Trade-off |
+| # | Question | Decision | What it costs |
 |---|---|---|---|
-| 1 | Does every push to `main` run every OTP in the window, or does the window run nightly? | Nightly, plus pull requests that touch the OTP window files | Saves about 650 runner-minutes a day today, about 340 after step B. Zero version-specific failures in three months. Loses a second scheduling run per merge, which found three real races. An edge build has then passed one OTP only |
-| 2 | Is the merge queue on? The docs say yes; the API shows no queue run | Decide, then make the docs and the settings agree | With no queue, the corpus tier and the older OTP are first checked after merge. With a queue, each merge waits for one more full run |
-| 3 | May a test that runs past the framework timeout (120 s in nextest, a new per-test timeout in BUnit) fail a pull request? | Yes | Catches hangs by name. A slow but correct test can block a merge |
-| 4 | Do test jobs get timeouts of twice their budget? | Yes | A job that doubles in length fails instead of drifting. A slow runner can fail a healthy run |
-| 5 | Is the budget check required, or report-only? | Report-only; it files an issue through `ci-triage.yml` | Report-only can be ignored. Required would block merges on runner speed |
-| 6 | Do `test-install` and `test-cluster` leave the pull request? | BT-6049 decides. The "optional cuts" column of the target assumes yes for `test-install` | Saves 10 to 16 runner-minutes a pull request. A broken install is found after merge |
-| 7 | Wall-clock or runner-minutes first? Step A alone gives about 12.5 minutes at about 97 runner-minutes. Step B gives about 13.5 minutes at about 75 | Both, in order, with the proof step between | Step B adds artifacts, run-only recipes and a job in front of every test job |
-| 8 | May a check move from an in-repo test to UAT, which blocks promotion and not merge? | Only case by case, under BT-6049, with the covering UAT test named | Each move takes a failure from before merge to after |
+| 1 | Does every push to `main` run every OTP in the window? | **No. Nightly.** A push to `main` runs one OTP. Pull requests that touch the OTP window files run the window | Loses a second scheduling run per merge, which found three real races. A version-specific break is found the next day. An edge build has passed one OTP only |
+| 2 | Is there a merge queue? | **No, and not for now.** The ADR assumes none. The docs and the `merge_group` handling that describe one are fixed (phase 10) | Two green pull requests can break `main` together. The corpus tier needs a home: see below |
+| 3 | May a test that runs past the framework timeout (120 s in nextest, a new per-test timeout in BUnit) fail a pull request? | **Yes** | A slow but correct test can block a merge |
+| 4 | Do test jobs get timeouts of twice their budget? | **Yes, except the build job** | A slow runner can fail a healthy run |
+| 5 | Is the budget check required, or report-only? | **Report-only**, filed through `ci-triage.yml` | It can be ignored |
+| 6 | Do `test-install` and `test-cluster` leave the pull request? | **Left to BT-6049** | The "optional cuts" column of the target stays open |
+| 7 | Wall-clock or runner-minutes first? | **Both, in order:** split, then the proof step, then build-once | About 10 more runner-minutes per pull request between the two steps |
+| 8 | May a check move from an in-repo test to UAT, which blocks promotion and not merge? | **Case by case, under BT-6049** | Each move takes a failure from before merge to after |
+
+### Still needs the owner's confirmation
+
+| Question | Owner's suggestion | This ADR's recommendation |
+|---|---|---|
+| With no queue, where does the corpus tier run? | Apply BT-5915's path gate on pull requests, to catch a break before merge | Keep it on a push to `main` with the `ci:corpus` label for early runs. The pull-request gate costs about 68 runner-minutes per merge to prevent a red `main` that happened on four days in three months. Details and what would change the answer: [The corpus tier without a merge queue](#the-corpus-tier-without-a-merge-queue) |
+
+### Still open, by measurement and not by decision
+
+1. Is the Rust run limited by CPU? One run with `--test-threads 8` (phase 1).
+2. How fast are EUnit node groups on a CI runner? The shadow runs (phase 2).
+3. Can every suite run from a downloaded tree, and what does that save? The proof step (phase 3).
 
 Not an owner decision, but visible in settings: the list of jobs `ci-ok` needs grows with the shards and, after step B, the build job. Branch protection does not change, because `ci-ok` is the only CI check it names.
 
