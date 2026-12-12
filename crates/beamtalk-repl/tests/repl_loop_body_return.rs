@@ -33,16 +33,13 @@
 //! (`Fault::RelayNoRelay`) every such row, and no other,
 //! fails with `VerifyError::EnsureCleanupLostOnNlr`.
 
-use crate::common::erlc_batched;
+use crate::common::{erlc_batched, generate_expressions, panic_message};
 use beamtalk_codegen::core_erlang::fault::{Fault, with as with_fault};
 use beamtalk_core::ast::Expression;
 use beamtalk_core::semantic_analysis::{AnalysisContext, analyse_full};
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 use beamtalk_core::test_helpers::test_support::erlang_available;
-use beamtalk_repl::codegen::{
-    generate_repl_expressions, generate_repl_expressions_surfacing_verifier,
-    generate_repl_expressions_traced,
-};
+use beamtalk_repl::codegen::generate_repl_expressions_surfacing_verifier;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -605,29 +602,12 @@ fn parse_input(src: &str) -> Result<Vec<Expression>, String> {
         .collect())
 }
 
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_default()
-}
-
-/// Generates `src` as eval (`trace: false`) or trace module `module`. A
-/// verifier finding (a debug panic) or a codegen error is an `Err`.
-fn generate(src: &str, module: &str, trace: bool) -> Result<String, String> {
+/// Generates `src` as eval (`trace: false`) or trace module `module`. Unlike
+/// `common::generate` it reports a Phase 0 rejection as `Err("rejected: ..")`
+/// (not `Ok(None)`) and asserts on parse diagnostics (see `parse_input`).
+fn generate_or_reject(src: &str, module: &str, trace: bool) -> Result<String, String> {
     let expressions = parse_input(src).map_err(|e| format!("rejected: {e}"))?;
-    match catch_unwind(AssertUnwindSafe(|| {
-        if trace {
-            generate_repl_expressions_traced(&expressions, src, module, HashMap::new())
-        } else {
-            generate_repl_expressions(&expressions, module)
-        }
-    })) {
-        Ok(Ok(code)) => Ok(code),
-        Ok(Err(e)) => Err(format!("codegen: {e:?}")),
-        Err(payload) => Err(format!("panic: {}", panic_message(payload.as_ref()))),
-    }
+    generate_expressions(&expressions, src, module, trace)
 }
 
 /// The `ThreadedIr` verifier's findings on `src`, in a debug build (where a
@@ -776,7 +756,7 @@ fn compile_proofs(rows: &[(&Row, bool)], prefix: &str) -> Vec<String> {
     for (i, (row, throws)) in rows.iter().enumerate() {
         for trace in [false, true] {
             let module = format!("{prefix}_c{}_{i}", u8::from(trace));
-            match generate(&row.source, &module, trace) {
+            match generate_or_reject(&row.source, &module, trace) {
                 Ok(code) if !throws && code.contains("'$bt_nlr'") => failures.push(format!(
                     "{} (trace: {trace}): a final root `^` compiled to a throw",
                     row.name
@@ -812,7 +792,7 @@ fn run_proofs(rows: &[(&Row, bool)], prefix: &str) -> Vec<String> {
     for (i, (row, _)) in rows.iter().enumerate() {
         for trace in [false, true] {
             let module = format!("{prefix}_r{}_{i}", u8::from(trace));
-            let code = generate(&row.source, &module, trace)
+            let code = generate_or_reject(&row.source, &module, trace)
                 .unwrap_or_else(|e| panic!("{}: {e}", row.name));
             modules.push((module, code));
         }
@@ -986,7 +966,8 @@ fn a_closure_cleanup_never_writes_the_bindings_a_return_carries() {
         "b := [^5]. b ensure: [nil]. x := 2",
         "b := [^5]. [b value] ensure: [w := 9]. x := 2",
     ] {
-        let code = generate(src, "bt4312_closure", false).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let code = generate_or_reject(src, "bt4312_closure", false)
+            .unwrap_or_else(|e| panic!("{src}: {e}"));
         assert!(
             !code.contains("'$bt_nlr'"),
             "{src}: a stored block's `^` compiled to a throw:\n{code}"
@@ -1041,7 +1022,8 @@ fn a_return_in_a_loop_held_by_a_closure_never_throws_to_the_eval() {
         "w := 0\n#(1, 2) do: [:x | w := w + x. b := [:y | ^y + 1]]",
         "#(1, 2) collect: [:x | [:y | ^y]]",
     ] {
-        let code = generate(src, "bt4288_closure", false).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let code = generate_or_reject(src, "bt4288_closure", false)
+            .unwrap_or_else(|e| panic!("{src}: {e}"));
         assert!(
             !code.contains("'$bt_nlr'"),
             "{src}: a closure's `^` compiled to a throw:\n{code}"

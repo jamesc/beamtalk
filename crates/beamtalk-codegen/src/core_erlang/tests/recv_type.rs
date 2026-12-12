@@ -12,12 +12,11 @@
 //! local, alias-typed local, `Meta{C}` (class-object) receiver, self-send,
 //! FFI receiver — at both instance and class side.
 
+use super::codegen_with_full_analysis_strict_parse;
 use beamtalk_core::semantic_analysis::type_checker::{
     FunctionSignature, NativeTypeRegistry, ParamType,
 };
-use beamtalk_core::semantic_analysis::{
-    AnalysisContext, InferredType, TypeProvenance, analyse_full,
-};
+use beamtalk_core::semantic_analysis::{InferredType, TypeProvenance};
 use beamtalk_core::test_helpers::test_support::parse_ok;
 
 /// Self-sufficient codegen (no pre-run analysis) — exercises the
@@ -36,19 +35,6 @@ fn codegen_with_native_registry(src: &str, registry: NativeTypeRegistry) -> Stri
         &module,
         crate::core_erlang::CodegenOptions::new("test")
             .with_native_type_registry(Some(std::sync::Arc::new(registry))),
-    )
-    .expect("codegen should succeed")
-}
-
-/// `analyse_full` + `CodegenOptions::with_analysis` — the only path that
-/// resolves protocols/aliases declared in the same module (the self-sufficient
-/// path's plain `check_module` has no protocol/alias registry at all).
-fn codegen_with_full_analysis(src: &str) -> String {
-    let module = parse_ok(src);
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
     )
     .expect("codegen should succeed")
 }
@@ -289,7 +275,7 @@ fn native_type_typed_local_receiver_coarsens_to_dynamic() {
 
 #[test]
 fn alias_typed_local_receiver_coarsens_to_dynamic() {
-    let code = codegen_with_full_analysis(concat!(
+    let code = codegen_with_full_analysis_strict_parse(concat!(
         "Object subclass: Widget\n",
         "  ping => 1\n\n",
         "type WidgetAlias = Widget\n\n",
@@ -309,7 +295,7 @@ fn alias_typed_local_receiver_coarsens_to_dynamic() {
 
 #[test]
 fn protocol_typed_local_receiver_resolves_to_protocol_name() {
-    let code = codegen_with_full_analysis(concat!(
+    let code = codegen_with_full_analysis_strict_parse(concat!(
         "Protocol define: Greetable\n",
         "  greet -> String\n\n",
         "Object subclass: Widget\n",

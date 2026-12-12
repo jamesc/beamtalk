@@ -109,6 +109,29 @@ pub mod test_support {
         parse_rejecting("parse_ok", source, |d| d.severity != Severity::Lint)
     }
 
+    /// Parses `source` and returns the [`Module`] AST, panicking on **any**
+    /// diagnostic (Lint included).
+    ///
+    /// Strictness: stricter than [`parse_ok`], which accepts Lints. For
+    /// fixtures that must parse completely clean.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` produces any diagnostic.
+    pub fn parse_clean(source: &str) -> Module {
+        parse_rejecting("parse_clean", source, |_| true)
+    }
+
+    /// Parses `source` and returns the [`Module`] AST together with every
+    /// parse diagnostic, asserting nothing. For tests that inspect the
+    /// diagnostics themselves; [`parse_source`] is the variant that discards
+    /// them.
+    pub fn parse_with_diagnostics(
+        source: &str,
+    ) -> (Module, Vec<crate::source_analysis::Diagnostic>) {
+        parse(lex_with_eof(source))
+    }
+
     /// `value`'s `Debug` form with every span erased, so two trees that
     /// differ only in source positions compare equal. Shares the
     /// formatter's round-trip span eraser (BT-5183).
