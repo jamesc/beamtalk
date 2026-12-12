@@ -158,9 +158,8 @@ pub struct CoreErlangGenerator {
     /// loop or arm the closure is *written* in). [`Self::current_frame`] answers
     /// it first; entering a branch context hides it until that context exits.
     pub(in crate::core_erlang) closure_frame: Option<super::threaded_ir::FrameId>,
-    /// The generator's loop-body context — the nine fields (hybrid/direct-params
-    /// mode flags, pre-extracted field
-    /// variable maps) that only have meaning while compiling a loop body,
+    /// The generator's loop-body context — the fields (direct-params
+    /// mode flags and side channels) that only have meaning while compiling a loop body,
     /// grouped into one `control_flow`-owned value. See [`LoopMode`].
     pub(in crate::core_erlang) loop_mode: LoopMode,
     /// Code generation context (`Actor`, `ValueType`, or `Repl`).
@@ -176,17 +175,11 @@ pub struct CoreErlangGenerator {
     pub(in crate::core_erlang) block_depth: usize,
     /// ADR 0137 Phase 2a (BT-4020): the cell bracket's mode and bookkeeping
     /// (`synced_call.rs`). Inert outside an actor instance method.
-    pub(in crate::core_erlang) synced: super::synced_call::SyncedCallState,
     /// ADR 0137 Phase 2b: the innermost enclosing actor closure being lowered
     /// (`None` at method level). Inside one, field access and self-sends go
     /// through the actor-state cell (`actor_state_access.rs`), not a threaded
     /// `State`.
     pub(in crate::core_erlang) actor_closure: Option<super::actor_state_access::ActorClosure>,
-    /// ADR 0137 §5: how many `ensure:` protected bodies enclose the code being
-    /// lowered in an actor instance method. While non-zero, every field write
-    /// also stores the new `State` to the cell (write-through), so the cleanup
-    /// an error runs sees the writes the body made before it failed.
-    pub(in crate::core_erlang) ensure_write_through: usize,
     /// Original source text for extracting method source.
     pub(in crate::core_erlang) source_text: Option<String>,
     /// Source identity of each provision-bearing protocol (ADR 0127 §3);
@@ -361,13 +354,6 @@ pub struct CoreErlangGenerator {
     /// When true, emits `Diagnostic::hint` for calling convention choices, dynamic dispatch
     /// fallbacks, non-local returns, and other codegen decisions.
     pub(in crate::core_erlang) codegen_diagnostics_enabled: bool,
-    /// ADR 0156 Phase 2 (BT-5949): whether actor instance method bodies lower
-    /// in cell mode. The production entry points (`generate_module` and its
-    /// variants) turn it on unless `CodegenOptions::with_actor_cell_mode(false)`
-    /// says otherwise; the bare `CoreErlangGenerator::new` that the unit tests
-    /// of the bracket machinery drive directly keeps the threaded lowering. Both
-    /// go with that machinery.
-    pub(in crate::core_erlang) actor_cell_mode: bool,
     /// Whether `StateAcc` fallback should be promoted to warning (`BEAMTALK_WARN_STATEACC=1`).
     pub(in crate::core_erlang) warn_stateacc: bool,
     /// Selector name of the method currently being compiled.
@@ -424,6 +410,11 @@ pub struct CoreErlangGenerator {
     pub(in crate::core_erlang) repl_context: Option<ReplContext>,
     /// Class/actor-specific codegen state. `Some` when compiling a class.
     pub(in crate::core_erlang) class_context: Option<ClassContext>,
+    /// BT-6037: `true` while a legacy top-level `name := [block]` clause body
+    /// lowers (`generate_legacy_method_clause`). Such a clause lowers in cell
+    /// mode like an actor instance method (BT-6023), so it is in
+    /// `synced_calls_scope` whether or not a `class_context` exists.
+    pub(in crate::core_erlang) in_legacy_clause: bool,
     /// Value-type-specific codegen state. `Some` when compiling value types.
     pub(in crate::core_erlang) value_type_context: Option<ValueTypeContext>,
     /// Snapshot of the class hierarchy for this generation (ADR 0078).
@@ -655,9 +646,7 @@ impl CoreErlangGenerator {
             loop_mode: LoopMode::new(),
             context: CodeGenContext::Actor, // Default to Actor for backward compatibility
             block_depth: 0,
-            synced: super::synced_call::SyncedCallState::new(),
             actor_closure: None,
-            ensure_write_through: 0,
             source_text: None,
             protocol_sources: std::collections::HashMap::new(),
             local_protocol_names: std::collections::HashSet::new(),
@@ -683,7 +672,6 @@ impl CoreErlangGenerator {
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
             codegen_diagnostics_enabled: std::env::var("BEAMTALK_CODEGEN_DIAGNOSTICS")
                 .is_ok_and(|v| v == "1"),
-            actor_cell_mode: false,
             warn_stateacc: std::env::var("BEAMTALK_WARN_STATEACC").is_ok_and(|v| v == "1"),
             current_method_selector: None,
             definitely_assigned_reads: std::collections::HashSet::new(),
@@ -697,6 +685,7 @@ impl CoreErlangGenerator {
             own_class_new1_routing: super::class_meta::ClassNew1Routing::ClassProcess,
             repl_context: Some(ReplContext::new()),
             class_context: Some(ClassContext::new()),
+            in_legacy_clause: false,
             value_type_context: Some(ValueTypeContext::new()),
             class_hierarchy: None,
             protocol_registry: None,

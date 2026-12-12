@@ -1,0 +1,70 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5996 (BT-5972 follow-up): a state-threading construct as the receiver of
+// a fold, a dictionary fold or a counted loop, or as the limit or step of a
+// counted loop, is rejected with the BT-3913 diagnostic in the live REPL. No
+// carrier reaches a loop, and none of these statements runs, so the bindings
+// stay as they were. The codegen layer's own handling of the same shapes (the
+// producer prelude) is pinned in crates/beamtalk-repl/tests/repl_local_producer.rs.
+
+t := 0
+// => 0
+
+u := 0
+// => 0
+
+// ---------------------------------------------------------------------------
+// Dictionary folds with a threading receiver
+// ---------------------------------------------------------------------------
+
+(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) keysAndValuesDo: [:k :v | t := t + v]
+// => ERROR: not threaded back (BT-3913)
+
+(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) doWithKey: [:k :v | t := t + k + v]
+// => ERROR: not threaded back (BT-3913)
+
+(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) do: [:v | t := t + v]
+// => ERROR: not threaded back (BT-3913)
+
+(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x]) inject: 0 into: [:a :v | t := t + 1. a + v]
+// => ERROR: not threaded back (BT-3913)
+
+// ---------------------------------------------------------------------------
+// Counted loops with a threading receiver, limit or step
+// ---------------------------------------------------------------------------
+
+(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) timesRepeat: [t := t + 1]
+// => ERROR: not threaded back (BT-3913)
+
+(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) to: 5 do: [:i | t := t + i]
+// => ERROR: not threaded back (BT-3913)
+
+1 to: (#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) do: [:i | t := t + i]
+// => ERROR: not threaded back (BT-3913)
+
+1 to: (#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) by: 2 do: [:i | t := t + i]
+// => ERROR: not threaded back (BT-3913)
+
+// ---------------------------------------------------------------------------
+// A threading receiver in a nested (non-root) frame
+// ---------------------------------------------------------------------------
+
+true ifTrue: [(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]]
+// => ERROR: not threaded back (BT-3913)
+
+[(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]] value
+// => ERROR: not threaded back (BT-3913)
+
+#(1, 2) do: [:i | (#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x]) timesRepeat: [t := t + 1]]
+// => ERROR: not threaded back (BT-3913)
+
+// ---------------------------------------------------------------------------
+// The bare fold of BT-5972
+// ---------------------------------------------------------------------------
+
+(#(1, 2) collect: [:y | u := u + y]) inject: 0 into: [:a :x | t := t + 1. a + x]
+// => ERROR: not threaded back (BT-3913)
+
+#[t, u]
+// => #[0, 0]

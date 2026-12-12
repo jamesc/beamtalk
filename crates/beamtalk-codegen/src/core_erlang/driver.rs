@@ -332,23 +332,7 @@ fn configured_generator(
     if let Some(enabled) = options.codegen_diagnostics {
         generator.codegen_diagnostics_enabled = enabled;
     }
-    // ADR 0156 Phase 2: cell mode is the default lowering; a test may turn it off.
-    generator.actor_cell_mode = options
-        .actor_cell_mode
-        .unwrap_or(!tests_pin_threaded_lowering());
     generator
-}
-
-/// Whether the current test thread asked for the threaded lowering by default
-/// (`tests::pin_threaded_lowering`). Always false outside tests.
-#[cfg(test)]
-fn tests_pin_threaded_lowering() -> bool {
-    super::tests::THREADED_LOWERING_PINNED.with(std::cell::Cell::get)
-}
-
-#[cfg(not(test))]
-fn tests_pin_threaded_lowering() -> bool {
-    false
 }
 
 /// What the analysis phase hands the rest of generation.
@@ -579,7 +563,6 @@ fn finish_generation(
         )));
     }
 
-    generator.finish_synced_calls(module_span);
     generator.inject_synthetic_verifier_violation(inject_verifier_violation, module_span);
     let code = doc.to_pretty_string();
     // BT-4591: left-to-right operand evaluation is a checked invariant on the

@@ -181,18 +181,18 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beamtalk-build"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-cerl-doc",
 ]
 
 [[package]]
 name = "beamtalk-cerl-doc"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "beamtalk-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "assert_cmd",
  "base64",
@@ -226,7 +226,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test",
- "sha2",
  "signal-hook",
  "similar 3.2.1",
  "tar",
@@ -242,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-codegen"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-cerl-doc",
  "beamtalk-core",
@@ -257,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-compiler-port"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-codegen",
@@ -280,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-cerl-doc",
@@ -306,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-desktop-broker"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64",
  "beamtalk-process",
@@ -327,14 +326,14 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-desktop-shell"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-desktop-broker",
 ]
 
 [[package]]
 name = "beamtalk-env"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dirs",
  "tempfile",
@@ -342,14 +341,14 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-etf"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "eetf",
 ]
 
 [[package]]
 name = "beamtalk-examples"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-env",
  "serde",
@@ -358,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-exec"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-etf",
@@ -373,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-language-service"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-project",
@@ -388,14 +387,14 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-lint"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
 ]
 
 [[package]]
 name = "beamtalk-lsp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
@@ -424,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-mcp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
@@ -442,7 +441,6 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -452,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-package"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
@@ -473,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-parity-tests"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-repl-protocol",
@@ -486,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-process"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -495,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-project"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
@@ -509,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-repl"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-cerl-doc",
  "beamtalk-codegen",
@@ -521,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-repl-protocol"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-workspace",
@@ -538,14 +536,14 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-surface-drift"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "beamtalk-workspace"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-env",
  "beamtalk-process",
@@ -645,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "build-corpus"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-examples",

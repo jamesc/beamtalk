@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: a `self` send in a top-level block. Semantic analysis rejects it
+// (`self` outside a method body); `generate_module` without analysis refuses
+// it with a user-facing error rather than lowering it.
+ping := [self pong]

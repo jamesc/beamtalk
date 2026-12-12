@@ -11,8 +11,8 @@ use super::super::exception_forms::{CatchVars, wrap_and_reraise_doc};
 use super::super::{CoreErlangGenerator, NlrBoundary};
 use super::ir::{
     AccParam, BindOp, CallSiteLine, CarrierSlot, CatchClause, CatchStep, CellBoundary,
-    EnsureCatchVars, EnsureForeignNlr, EnsureNlrRelay, FastPath, FoldAccShape, ForeignCleanupBody,
-    FrameId, KeyedFoldCall, LOOP_FN_STEM, LoopCounter, NlrCarry, NlrThrowShape, OnDoCatchVars,
+    EnsureCatchVars, EnsureForeignNlr, EnsureNlrRelay, FoldAccShape, ForeignCleanupBody, FrameId,
+    KeyedFoldCall, LOOP_FN_STEM, LoopCounter, NlrCarry, NlrThrowShape, OnDoCatchVars,
     RebindLowering, RethrowSlot, ThreadedStmt, ThreadingMode, TokenId, TryRegion, ValueRef,
     VersionPrefix, VersionedVar,
 };
@@ -25,16 +25,14 @@ use beamtalk_cerl_doc::{Document, join, leaf};
 
 /// Loop-context flags captured/restored around rendering a nested
 /// [`ThreadedStmt::Threaded`] body — see [`RenderCtx::with_loop_context`].
-/// Mirrors `CoreErlangGenerator::in_loop_body`/`in_hybrid_loop` exactly (a
-/// third, boolean-pair copy would be a duplication AGENTS.md's
-/// no-duplicate-implementations rule forbids; this type only names the pair
-/// [`RenderCtx`] threads, it never becomes a second source of truth for
-/// their values — [`RenderCtx::with_loop_context`] always reads/writes them
-/// through the wrapped generator).
+/// Mirrors `CoreErlangGenerator::in_loop_body` exactly (a second copy would
+/// be a duplication AGENTS.md's no-duplicate-implementations rule forbids;
+/// this type only names the flag [`RenderCtx`] threads, it never becomes a
+/// second source of truth for its value — [`RenderCtx::with_loop_context`]
+/// always reads/writes it through the wrapped generator).
 #[derive(Debug, Clone, Copy)]
 struct LoopContextFlags {
     in_loop_body: bool,
-    in_hybrid_loop: bool,
 }
 
 /// A narrow, purpose-built borrow of [`CoreErlangGenerator`]'s
@@ -75,7 +73,7 @@ impl<'g> RenderCtx<'g> {
     }
 
     /// Resolves `var`'s render-time name, honoring loop context for
-    /// `VersionPrefix::State` (`StateN` vs `StateAccN`) exactly as
+    /// `VersionPrefix::Bindings` (`StateN` vs `StateAccN`) exactly as
     /// [`CoreErlangGenerator::current_state_var`]/`next_state_var` do — both
     /// paths call the same [`super::super::render_state_prefix`] helper, so this
     /// can never independently drift from live-generator rendering. Every
@@ -83,22 +81,20 @@ impl<'g> RenderCtx<'g> {
     /// [`VersionedVar::render_name`] unchanged.
     fn resolve_prefix(&self, var: &VersionedVar) -> String {
         match &var.prefix {
-            VersionPrefix::State => super::super::render_state_prefix(
-                self.generator.loop_mode.in_hybrid_loop,
-                self.generator.in_loop_body,
-                var.version,
-            ),
+            VersionPrefix::Bindings => {
+                super::super::render_state_prefix(self.generator.in_loop_body, var.version)
+            }
             VersionPrefix::SelfVt | VersionPrefix::Local(_) | VersionPrefix::Gensym(_) => {
                 var.render_name()
             }
         }
     }
 
-    /// Runs `f` with `in_loop_body`/`in_hybrid_loop` set to `flags`,
+    /// Runs `f` with `in_loop_body` set to `flags`,
     /// unconditionally restoring the previous values afterward — the
     /// render-time counterpart of
     /// [`CoreErlangGenerator::enter_branch_context`]'s save/restore
-    /// discipline, narrowed to just the two loop-context flags
+    /// discipline, narrowed to just the loop-context flag
     /// [`Self::resolve_prefix`] reads (ADR 0111 §Addendum: "loop-context
     /// `StateAcc`/`State` prefix selection... decided at render time").
     ///
@@ -117,9 +113,8 @@ impl<'g> RenderCtx<'g> {
     }
 }
 
-/// RAII guard restoring [`CoreErlangGenerator::in_loop_body`]/
-/// `in_hybrid_loop` to their pre-[`RenderCtx::with_loop_context`] values on
-/// drop — including on unwind, mirroring [`BranchContextGuard`]'s
+/// RAII guard restoring [`CoreErlangGenerator::in_loop_body`] to its
+/// pre-[`RenderCtx::with_loop_context`] value on drop — including on unwind, mirroring [`BranchContextGuard`]'s
 /// panic-safety discipline (this module's render path is currently
 /// infallible, but a guard costs nothing extra and keeps the two save/
 /// restore mechanisms in this file at parity instead of one silently being
@@ -133,10 +128,8 @@ impl<'a, 'g> LoopContextGuard<'a, 'g> {
     fn enter(ctx: &'a mut RenderCtx<'g>, flags: LoopContextFlags) -> Self {
         let saved = LoopContextFlags {
             in_loop_body: ctx.generator.in_loop_body,
-            in_hybrid_loop: ctx.generator.loop_mode.in_hybrid_loop,
         };
         ctx.generator.in_loop_body = flags.in_loop_body;
-        ctx.generator.loop_mode.in_hybrid_loop = flags.in_hybrid_loop;
         Self { ctx, saved }
     }
 }
@@ -144,7 +137,6 @@ impl<'a, 'g> LoopContextGuard<'a, 'g> {
 impl Drop for LoopContextGuard<'_, '_> {
     fn drop(&mut self) {
         self.ctx.generator.in_loop_body = self.saved.in_loop_body;
-        self.ctx.generator.loop_mode.in_hybrid_loop = self.saved.in_hybrid_loop;
     }
 }
 
@@ -153,7 +145,7 @@ impl Drop for LoopContextGuard<'_, '_> {
 /// Renders `ir` to a [`Document`], full-fidelity for `Bind`, `Return`,
 /// `TupleAccUnpack`, `NlrCatch`, and `Threaded` under every
 /// [`ThreadingMode`] — real `letrec`/try-catch scaffolding for
-/// `DirectParams`/`Hybrid`, and (ADR 0111 Addendum 15's Foldl migration) a
+/// `DirectParams`, and (ADR 0111 Addendum 15's Foldl migration) a
 /// real merged unpack+body+epilogue sequence for `TupleAcc`/`StateAcc`, not
 /// an earlier partial skeleton. See the module docs §Status for the full
 /// per-shape history.
@@ -319,48 +311,13 @@ pub(in crate::core_erlang) fn render(
                 docs.push(render(body, ctx));
             }
             ThreadedStmt::NlrThrow { .. } => docs.push(render_nlr_throw(stmt, ctx)),
-            ThreadedStmt::SyncedCall {
-                store,
-                call,
-                result,
-                load,
-                fast_path,
-                ..
-            } => docs.push(match (fast_path, result, load) {
-                // BT-4279: a fast path renders only when the bracket has a
-                // result and a reload; the verifier
-                // reports any other shape (`FastPathOnUnsplittableBracket`),
-                // which then renders as the plain bracket.
-                (Some(fast), Some(result), Some(load)) => {
-                    render_fast_path_synced_call(store, call, result, load, fast, ctx)
-                }
-                _ => render_synced_call(store, call, result.as_deref(), load.as_ref(), ctx),
-            }),
         }
     }
     Document::Vec(docs)
 }
 
-thread_local! {
-    /// A cell store was emitted since the last [`take_cell_store_emitted`].
-    static CELL_STORE_EMITTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether any cell store was emitted since the last call, and clears the mark.
-/// A method that stored an intermediate `State` leaves the cell older than its
-/// answer, so its reply stores the final `State` back (`with_exit_store`). The
-/// mark is set by [`cell_put_call`], the one emitter of every store, so a new
-/// store site cannot be missed. Both method-body lowering wrappers reset the
-/// mark on entry, so it never leaks from one body (or a failed lowering) into
-/// the next; bodies are never nested, so no inner lowering can consume an
-/// outer body's mark early. A stale mark only adds a harmless exit store.
-pub(in crate::core_erlang) fn take_cell_store_emitted() -> bool {
-    CELL_STORE_EMITTED.with(std::cell::Cell::take)
-}
-
 /// `call 'beamtalk_actor_state':'store'(<state>)`: the one emitter of every
-/// cell store: the [`ThreadedStmt::SyncedCall`] bracket, the `on:do:` and
-/// `ensure:` boundaries, the `^` pre-throw store and the exit store. `store/1`
+/// cell store: the `on:do:` and `ensure:` boundaries and the `^` pre-throw store. `store/1`
 /// keeps the cell's current owner so a store made while another actor's state
 /// is installed (a nested away `super_send/5`) does not claim that state for
 /// the host process.
@@ -368,119 +325,30 @@ pub(in crate::core_erlang) fn cell_put_call(state: Document<'static>) -> Documen
     cell_store_call(actor_state_helper::STORE, [state])
 }
 
-/// ADR 0146 R1 / BT-4535: `call 'beamtalk_actor_state':'store_unwound'(<throw>,
-/// <state>)`, the store of an `ensure:` foreign clause ([`EnsureForeignNlr`]):
-/// the cleanup's writes, made while `throw` (a `^` of another scope) unwinds
-/// through it. That throw is re-raised as it came, so the cell is now ahead
-/// of the state it carries, which `store_unwound/2` tells the test-build
-/// check in `beamtalk_actor_state:commit/2` for that throw only. Otherwise a
-/// [`cell_put_call`].
-pub(in crate::core_erlang) fn cell_put_unwound_call(
-    throw: Document<'static>,
-    state: Document<'static>,
-) -> Document<'static> {
-    cell_store_call(actor_state_helper::STORE_UNWOUND, [throw, state])
-}
-
-/// Every cell store, marking it for [`take_cell_store_emitted`].
+/// Every cell store.
 fn cell_store_call<const N: usize>(
     helper: Helper<N>,
     args: [Document<'static>; N],
 ) -> Document<'static> {
-    CELL_STORE_EMITTED.with(|c| c.set(true));
     actor_state_call(helper, args)
 }
 
 /// `call 'beamtalk_actor_state':'take'()`: the one emitter of every cell
-/// reload: the [`ThreadedStmt::SyncedCall`] bracket and the loop-exit packs
-/// BT-4121 weaves it into (a flagged stateless loop seeds its exit pack from
-/// the cell, which holds the loop's slow-path writes).
+/// take (the cell-mode reply and
+/// actor-state access).
 pub(in crate::core_erlang) fn cell_take_call() -> Document<'static> {
     actor_state_call(actor_state_helper::TAKE, [])
 }
 
-/// Renders one [`ThreadedStmt::SyncedCall`] (ADR 0137 §1): the store of
-/// `store` to the cell, the call, and (unless the call is store-only) the
-/// reload of the cell as `load`.
-fn render_synced_call(
-    store: &VersionedVar,
-    call: &Document<'static>,
-    result: Option<&str>,
-    load: Option<&VersionedVar>,
-    ctx: &RenderCtx,
-) -> Document<'static> {
-    let store_name = ctx.resolve_prefix(store);
-    let mut parts: Vec<Document<'static>> =
-        vec![form::let_discard(cell_put_call(leaf::var(store_name)))];
-    match result {
-        Some(result) => parts.push(form::let_prefix(
-            leaf::var(result.to_string()),
-            call.clone(),
-        )),
-        None => parts.push(call.clone()),
-    }
-    if let Some(load) = load {
-        let load_name = ctx.resolve_prefix(load);
-        parts.push(form::let_prefix(leaf::var(load_name), cell_take_call()));
-    }
-    Document::Vec(parts)
-}
-
-/// BT-4279: renders a [`ThreadedStmt::SyncedCall`] with a [`FastPath`]: the
-/// guard's `true` arm hands the fast value and the stored `State` through
-/// unchanged; every other arm is the bracket, store, call and reload.
-fn render_fast_path_synced_call(
-    store: &VersionedVar,
-    call: &Document<'static>,
-    result: &str,
-    load: &VersionedVar,
-    fast: &FastPath,
-    ctx: &RenderCtx,
-) -> Document<'static> {
-    let store_name = ctx.resolve_prefix(store);
-    let load_name = ctx.resolve_prefix(load);
-    let fast_arm = form::clause(
-        [leaf::atom("true")],
-        None,
-        form::values([fast.fast.clone(), leaf::var(store_name.clone())]),
-        Layout::Flat,
-    );
-    let slow_arm = form::clause(
-        [leaf::var("_")],
-        None,
-        docvec![
-            form::let_discard(cell_put_call(leaf::var(store_name))),
-            form::let_prefix(leaf::var(fast.slow_result.clone()), call.clone()),
-            form::let_prefix(leaf::var(fast.slow_state.clone()), cell_take_call()),
-            form::values([
-                leaf::var(fast.slow_result.clone()),
-                leaf::var(fast.slow_state.clone()),
-            ]),
-        ],
-        Layout::Flat,
-    );
-    docvec![
-        fast.bindings.clone(),
-        form::let_values(
-            [leaf::var(result.to_string()), leaf::var(load_name)],
-            form::case_of(fast.test.clone(), [fast_arm, slow_arm], Layout::Flat),
-            Document::Nil,
-            Layout::Flat,
-        ),
-    ]
-}
-
 /// Renders one [`ThreadedStmt::NlrThrow`]: `let R = call
 /// 'erlang':'throw'({'$bt_nlr', Tok, Val, Slot}) in`, where `Slot` is the one
-/// slot version bare, or every slot version as a tuple in order; with
-/// `cell_store`, after `let _ = beamtalk_actor_state:store(Slot) in`.
+/// slot version bare, or every slot version as a tuple in order.
 fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
     let ThreadedStmt::NlrThrow {
         token,
         value,
         slot,
         result_var,
-        cell_store,
         ..
     } = stmt
     else {
@@ -490,28 +358,19 @@ fn render_nlr_throw(stmt: &ThreadedStmt, ctx: &RenderCtx) -> Document<'static> {
         [one] => leaf::var(ctx.resolve_prefix(one)),
         many => form::tuple(many.iter().map(|var| leaf::var(ctx.resolve_prefix(var)))),
     };
-    // ADR 0137 §5 / ADR 0146: the cell is current whenever a `^` starts.
-    let store = if *cell_store {
-        form::let_discard(cell_put_call(slot_doc.clone()))
-    } else {
-        Document::Nil
-    };
-    docvec![
-        store,
-        form::let_prefix(
-            leaf::var(result_var.clone()),
-            form::call(
-                "erlang",
-                "throw",
-                [form::tuple([
-                    leaf::atom(sentinel_tags::NLR),
-                    leaf::var(token.name().to_string()),
-                    render_value(value, ctx),
-                    slot_doc,
-                ])],
-            ),
+    form::let_prefix(
+        leaf::var(result_var.clone()),
+        form::call(
+            "erlang",
+            "throw",
+            [form::tuple([
+                leaf::atom(sentinel_tags::NLR),
+                leaf::var(token.name().to_string()),
+                render_value(value, ctx),
+                slot_doc,
+            ])],
         ),
-    ]
+    )
 }
 
 /// ADR 0131 §2's `<read>`: `maps:get(Key, element(2, CF))` for a
@@ -544,7 +403,7 @@ fn render_carrier_read(
 /// ([`super::ir::RebindShape::for_frame`]):
 /// - [`RebindLowering::Let`] (every non-member; a non-REPL `MethodBody`):
 ///   `let V = <read> in`;
-/// - [`RebindLowering::LoopParam`] (`DirectParams`/`Hybrid`/`TupleAcc`
+/// - [`RebindLowering::LoopParam`] (`DirectParams`/`TupleAcc`
 ///   member): the `Gensym` `Bind` `let V = <read> in`, whose identity
 ///   [`final_loop_arg_identities`] carries into the loop's recursive call;
 /// - [`RebindLowering::MapPut`] (`StateAcc` loop/handler, `BranchArm`, REPL
@@ -807,15 +666,14 @@ fn foreign_clause_head(vars: &EnsureCatchVars) -> Document<'static> {
 }
 
 /// The end of a foreign clause, once the cleanup has run: the store of its
-/// final `StateAcc` (`store_unwound/2`, so the test-build commit check knows
-/// the cell is ahead of that throw), then the re-raise of the throw as it
-/// came.
+/// final `StateAcc` (the cell is now ahead of the state the throw carries,
+/// and the method that answers the throw commits the cell, ADR 0146), then
+/// the re-raise of the throw as it came.
 fn foreign_reraise(vars: &EnsureCatchVars, foreign: &EnsureForeignNlr) -> Document<'static> {
     let store = match foreign.store {
-        Some(version) => form::let_discard(cell_put_unwound_call(
-            leaf::var(vars.foreign_nlr_var.clone()),
-            leaf::var(super::super::util::versioned_var("StateAcc", version)),
-        )),
+        Some(version) => form::let_discard(cell_put_call(leaf::var(
+            super::super::util::versioned_var("StateAcc", version),
+        ))),
         None => Document::Nil,
     };
     docvec![
@@ -1027,9 +885,9 @@ fn render_catch_step(vars: &OnDoCatchVars, step: &CatchStep) -> Document<'static
 }
 
 /// Full-fidelity rendering of a [`ThreadedStmt::Threaded`] node: real
-/// `letrec` scaffolding for [`ThreadingMode::DirectParams`]/
-/// [`ThreadingMode::Hybrid`] (the while-loop family modes a
-/// dual-run harness proves parity for — see `render_tests` below);
+/// `letrec` scaffolding for [`ThreadingMode::DirectParams`] (the while-loop
+/// family mode a dual-run harness proves parity for — see `render_tests`
+/// below);
 /// `TupleAcc`/`StateAcc` flatten `body` (`render`'s straight-line
 /// concatenation) — ADR 0111 Addendum 15's Foldl migration is what makes
 /// this full-fidelity: the caller (`control_flow::body::generate_foldl_loop_body`)
@@ -1050,24 +908,6 @@ fn render_threaded(
             let fn_name = ctx.fresh_temp_var(LOOP_FN_STEM);
             render_loop_skeleton(
                 &fn_name, frame, None, body, produces, None, ctx, None, None, None,
-            )
-        }
-        ThreadingMode::Hybrid => {
-            let fn_name = ctx.fresh_temp_var(LOOP_FN_STEM);
-            render_loop_skeleton(
-                &fn_name,
-                frame,
-                None,
-                body,
-                produces,
-                None,
-                ctx,
-                Some(LoopContextFlags {
-                    in_loop_body: true,
-                    in_hybrid_loop: true,
-                }),
-                None,
-                None,
             )
         }
         ThreadingMode::TupleAcc(..) | ThreadingMode::StateAcc(_) => render(body, ctx),
@@ -1096,11 +936,10 @@ struct ConditionalLoopHeader<'a> {
 /// Builds `letrec 'FnName'/arity = fun (Param1, .., ParamN) -> <body> apply
 /// 'FnName'/arity (<produces>) in apply 'FnName'/arity (<OuterArg1, ..,
 /// OuterArgN>)` — the shared skeleton behind [`ThreadingMode::DirectParams`]
-/// (`loop_context: None`) and [`ThreadingMode::Hybrid`] (`loop_context:
-/// Some(..)`, flipping `in_loop_body`/`in_hybrid_loop` for the `fun`
-/// declaration/body/recursive-call render so any `VersionPrefix::State`
-/// reference among them resolves the same way `generate_hybrid_loop_body`
-/// makes it resolve live: `State`/`StateN`, not `StateAcc`/`StateAccN`).
+/// (`loop_context: None`) and the `StateAcc` conditional loop
+/// (`loop_context: Some(..)`, flipping `in_loop_body` for the `fun`
+/// declaration/body/recursive-call render so any `VersionPrefix::Bindings`
+/// reference among them resolves `StateAcc`/`StateAccN`).
 ///
 /// `produces`' own (post-body) versions render as the `fun`'s declared
 /// parameters AND the recursive self-call's arguments — both textually
@@ -1112,7 +951,7 @@ struct ConditionalLoopHeader<'a> {
 /// For a `Local`-prefixed var these two resolutions coincide
 /// ([`VersionedVar::render_name`] names it purely from `(name, version)`,
 /// context-independent — the common case, matching how the real
-/// direct-params/hybrid generators reuse `to_core_erlang_var`-derived names
+/// direct-params generators reuse `to_core_erlang_var`-derived names
 /// on both sides, `while_loops.rs`'s `initial_direct_args`/
 /// `param_list_doc`); for a `State`-prefixed var nested inside a
 /// differently-flagged ambient loop, they do NOT (the `fun`'s formal
@@ -1145,7 +984,7 @@ struct ConditionalLoopHeader<'a> {
 /// For a `Local`-prefixed var these two resolutions coincide
 /// ([`VersionedVar::render_name`] names it purely from `(name, version)`,
 /// context-independent — the common case, matching how the real
-/// direct-params/hybrid generators reuse `to_core_erlang_var`-derived names
+/// direct-params generators reuse `to_core_erlang_var`-derived names
 /// on both sides, `while_loops.rs`'s `initial_direct_args`/
 /// `param_list_doc`); for a `State`-prefixed var nested inside a
 /// differently-flagged ambient loop, they do NOT (the `fun`'s formal
@@ -1218,7 +1057,7 @@ fn render_loop_skeleton(
     // `body_doc`, so all three must resolve `produces`' prefixes under the
     // identical loop-context flags — computing any of them under the
     // pre-loop ambient context instead would pick a different
-    // `State`/`StateAcc` prefix than `body_doc` bound whenever a Hybrid loop
+    // `State`/`StateAcc` prefix than `body_doc` bound whenever a loop
     // is nested inside a differently-flagged ambient context (e.g. inside a
     // `StateAcc`-mode loop), producing a reference to an unbound Core Erlang
     // variable — the `fun`'s own declared parameter name must match every
@@ -1398,13 +1237,7 @@ fn final_loop_arg_identities(
                 ThreadedStmt::Bind { source, target, .. } if *source == current => {
                     Some(target.clone())
                 }
-                // ADR 0137: a bracket's reload steps the `State` chain like a `Bind`.
-                ThreadedStmt::SyncedCall {
-                    store,
-                    load: Some(load),
-                    ..
-                } if *store == current => Some(load.clone()),
-                // ADR 0131 §2: a member rebind of a `DirectParams`/`Hybrid`/
+                // ADR 0131 §2: a member rebind of a `DirectParams`/
                 // `TupleAcc` frame joins the chain exactly like a `Bind`.
                 ThreadedStmt::LocalRebind {
                     lowering: RebindLowering::LoopParam { source, target },
@@ -1448,24 +1281,15 @@ fn render_conditional_loop(
     ctx: &mut RenderCtx,
 ) -> Document<'static> {
     let loop_context = match mode {
-        ThreadingMode::Hybrid => Some(LoopContextFlags {
-            in_loop_body: true,
-            in_hybrid_loop: true,
-        }),
         // ADR 0111 Addendum 15: a `StateAcc`-mode loop's param_list/body_doc/
-        // final_args must resolve `VersionPrefix::State` under LOOP context
+        // final_args must resolve `VersionPrefix::Bindings` under LOOP context
         // (`StateAcc`/`StateAccN`, matching the fun's own literal `StateAcc`
-        // parameter every real `StateAcc`-mode call site declares) — the
-        // same reasoning `Hybrid` above already documents, minus
-        // `in_hybrid_loop` (a `StateAcc`-mode loop is not a `Hybrid` one).
+        // parameter every real `StateAcc`-mode call site declares).
         // `outer_args` is always overridden wholesale by
         // `outer_args_override` for every real lowering (this toggle never
         // affects it) — see
         // [`ThreadedStmt::ConditionalLoop::outer_args`]'s doc comment.
-        ThreadingMode::StateAcc(_) => Some(LoopContextFlags {
-            in_loop_body: true,
-            in_hybrid_loop: false,
-        }),
+        ThreadingMode::StateAcc(_) => Some(LoopContextFlags { in_loop_body: true }),
         ThreadingMode::DirectParams | ThreadingMode::TupleAcc(..) => None,
     };
     render_loop_skeleton(
@@ -1590,34 +1414,18 @@ fn render_bind(
     let target_name = ctx.resolve_prefix(target);
     let source_name = ctx.resolve_prefix(source);
     match op {
-        BindOp::Put { field, value } => {
-            let put = form::let_prefix(
-                leaf::var(target_name.clone()),
-                form::call(
-                    "maps",
-                    "put",
-                    [
-                        leaf::atom(field.clone()),
-                        render_value(value, ctx),
-                        leaf::var(source_name),
-                    ],
-                ),
-            );
-            // ADR 0137 §5: inside an `ensure:` protected body a field write also
-            // stores the new version to the cell (a local's scratch key is not a
-            // field).
-            if ctx.generator.ensure_write_through > 0
-                && target.prefix == VersionPrefix::State
-                && !field.starts_with(super::ir::LOCAL_STATE_KEY_PREFIX)
-            {
-                docvec![
-                    put,
-                    form::let_discard(cell_put_call(leaf::var(target_name)))
-                ]
-            } else {
-                put
-            }
-        }
+        BindOp::Put { field, value } => form::let_prefix(
+            leaf::var(target_name),
+            form::call(
+                "maps",
+                "put",
+                [
+                    leaf::atom(field.clone()),
+                    render_value(value, ctx),
+                    leaf::var(source_name),
+                ],
+            ),
+        ),
         #[cfg(test)]
         BindOp::Unpack { field } => form::let_prefix(
             leaf::var(target_name),
@@ -1627,20 +1435,7 @@ fn render_bind(
                 [leaf::atom(field.clone()), leaf::var(source_name)],
             ),
         ),
-        BindOp::Direct(value) => {
-            let bind = form::let_prefix(leaf::var(target_name.clone()), render_value(value, ctx));
-            // ADR 0137 §5: a `State` version a compiled self-send hands back inside an
-            // `ensure:` protected body is stored too, so the cleanup of a failed
-            // body sees what the send changed.
-            if ctx.generator.ensure_write_through > 0 && target.prefix == VersionPrefix::State {
-                docvec![
-                    bind,
-                    form::let_discard(cell_put_call(leaf::var(target_name)))
-                ]
-            } else {
-                bind
-            }
-        }
+        BindOp::Direct(value) => form::let_prefix(leaf::var(target_name), render_value(value, ctx)),
     }
 }
 

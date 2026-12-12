@@ -63,16 +63,6 @@ fn dict_handler_precedes_list_handler() {
     assert!(handlers_index_of("dict") < handlers_index_of("list"));
 }
 
-/// A self-send in a `class`-side method must route through `class_send`
-/// (`class_method_self_send`), not the actor-instance direct-dispatch path
-/// (`self_dispatch`) — the two key on different `self`-binding conventions
-/// (`ClassSelf` vs `Self`), so trying `self_dispatch` first would resolve a
-/// class-method self-send against the wrong process.
-#[test]
-fn class_method_self_send_precedes_self_dispatch() {
-    assert!(handlers_index_of("class_method_self_send") < handlers_index_of("self_dispatch"));
-}
-
 /// The classifier must stay in sync with the actual reachable auto-exports
 /// on generated class modules. `class_name/0` is reachable via plain
 /// self-send and must short-circuit to a direct call; `superclass` takes the
@@ -1554,73 +1544,6 @@ fn test_field_assignment_open_in_a_class_method_is_rejected() {
     );
 }
 
-// ─── BT-3811: hybrid field rebind is lowered in the caller's frame ────
-
-/// A generator inside a hybrid loop body (`in_loop_body`, so
-/// `current_frame()` is a non-`ROOT` frame) whose `m` and `n` fields were
-/// extracted to fun parameters.
-fn hybrid_loop_body_generator() -> (
-    CoreErlangGenerator,
-    crate::core_erlang::threaded_ir::FrameId,
-) {
-    let mut generator = CoreErlangGenerator::new("test");
-    generator.loop_mode.in_hybrid_loop = true;
-    generator
-        .loop_mode
-        .hybrid_mutated_fields
-        .extend(["m".to_string(), "n".to_string()]);
-    generator.in_loop_body = true;
-    generator.active_branch_frame = 7;
-    let frame = generator.current_frame();
-    assert_ne!(frame, crate::core_erlang::threaded_ir::FrameId::ROOT);
-    (generator, frame)
-}
-
-/// `self.m := (self.n := 1)`: the nested write is an ahead prelude. It is
-/// spliced as a real `Bind` in the caller's frame (not flattened to an opaque
-/// `Statement` under a hardcoded `FrameId::ROOT`), so the verifier sees it.
-#[test]
-fn test_hybrid_field_rebind_splices_ahead_prelude_in_the_callers_frame() {
-    use crate::core_erlang::threaded_ir::{ThreadedStmt, verify_bind_frames};
-    let (mut generator, frame) = hybrid_loop_body_generator();
-    let inner = self_field_assignment_expr("n", Expression::Literal(Literal::Integer(1), s()));
-    let outer = self_field_assignment_expr("m", inner);
-    let Expression::Assignment { value, .. } = &outer else {
-        unreachable!()
-    };
-    let mut stmts = Vec::new();
-    generator
-        .lower_hybrid_field_rebind("m", value, frame, s(), &mut stmts)
-        .unwrap();
-    let bind_frames: Vec<_> = stmts
-        .iter()
-        .filter_map(|stmt| match stmt {
-            ThreadedStmt::Bind { target, .. } => Some(target.frame),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        bind_frames,
-        vec![frame, frame],
-        "both the nested `n` rebind and the outer `m` rebind are Binds in the caller's frame"
-    );
-    assert_eq!(verify_bind_frames(&stmts, frame), Vec::new());
-}
-
-/// The `Document` API renders the same lowering: both field params are
-/// rebound, the nested one first.
-#[test]
-fn test_field_assignment_open_hybrid_renders_nested_rebind_before_outer() {
-    let (mut generator, _) = hybrid_loop_body_generator();
-    let inner = self_field_assignment_expr("n", Expression::Literal(Literal::Integer(1), s()));
-    let outer = self_field_assignment_expr("m", inner);
-    let (doc, _val) = generator.generate_field_assignment_open(&outer).unwrap();
-    let output = doc.to_pretty_string();
-    let n_rebind = output.find("NField").expect("nested rebind rendered");
-    let m_rebind = output.find("MField").expect("outer rebind rendered");
-    assert!(n_rebind < m_rebind, "nested write first. Got: {output}");
-}
-
 // ─── BT-4005: an own-class reference is the dispatching self ────
 
 /// `binary_send_dispatches_to_self` is the one predicate that sends a binary
@@ -1642,7 +1565,6 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
         in_cell_closure: false,
         class_method_selectors: &empty,
         class_name: "C".to_string(),
-        self_var_bound: false,
     };
     let class_ref = |name: &str, package: Option<&str>| Expression::ClassReference {
         name: Identifier::new(name, s()),

@@ -9,20 +9,15 @@
 //!
 //! Proved over a generated corpus, not the repro: every fold kind x every
 //! read form x every enclosing context compiles with a silent verifier and
-//! never reads a field from a fold's tuple accumulator. With the fold's entry
-//! capture skipped ([`Fault::TupleAccNoEntryCapture`]) every
-//! program whose code the fault changes must be reported as
-//! `TupleAccStateReadNotEntryState` (a program it leaves unchanged holds no
-//! tuple-acc fold, or one whose entry state is already the name the loop
-//! context derives), every fold kind must be reported at least once, and
-//! each context exactly as its flag says.
+//! never reads a field from a fold's tuple accumulator. (The fault-injection
+//! proof that skipped the fold's entry capture, and the per-fold-kind and per-context
+//! reporting it asserted, was retired with the fault, BT-5982.)
 //!
 //! Folds and contexts avoid guarded operators (`a + e` over untyped
 //! locals): a loop that brackets one reads fields through the cell
 //! (BT-4121), which is a different path.
 
 use super::{codegen, verifier_report};
-use crate::core_erlang::fault::Fault;
 use crate::core_erlang::threaded_ir::{
     FoldAccShape, ThreadingMode, VerifyError, verify_tuple_acc_state_reads,
 };
@@ -126,38 +121,6 @@ fn tuple_acc_fold_bodies_never_read_their_accumulator() {
                 "field read from the tuple accumulator `{var}`:\n{src}\n{out}"
             );
         }
-    }
-}
-
-#[test]
-fn skipping_the_entry_capture_is_reported() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut missed = Vec::new();
-    let mut fired_contexts = [false; CONTEXTS.len()];
-    let mut fired_folds = [false; FOLDS.len()];
-    for (c, f, src) in programs() {
-        let clean = codegen(&src);
-        let report = verifier_report(&src, Some(Fault::TupleAccNoEntryCapture));
-        let fired = report
-            .as_deref()
-            .is_some_and(|r| r.contains("TupleAccStateReadNotEntryState"));
-        if fired {
-            fired_contexts[c] = true;
-            fired_folds[f] = true;
-            continue;
-        }
-        let faulted =
-            crate::core_erlang::fault::with(Fault::TupleAccNoEntryCapture, || codegen(&src));
-        if faulted != clean {
-            missed.push(format!("changed but unreported ({report:?}):\n{src}"));
-        }
-    }
-    assert!(missed.is_empty(), "{}", missed.join("\n---\n"));
-    for (fired, (context, load_bearing)) in fired_contexts.iter().zip(CONTEXTS) {
-        assert_eq!(*fired, load_bearing, "context reported: {context}");
-    }
-    for (f, fired) in fired_folds.iter().enumerate() {
-        assert!(fired, "fold never reported: {}", FOLDS[f]);
     }
 }
 

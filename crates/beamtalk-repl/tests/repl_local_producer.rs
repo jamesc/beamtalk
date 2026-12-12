@@ -568,3 +568,87 @@ fn a_bare_fold_statement_reads_its_threading_receiver_as_a_value() {
         }
     }
 }
+
+const DICT_RECEIVER: &str = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
+const INT_OPERAND: &str = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
+
+/// BT-5996: a threading operand of a dictionary `keysAndValuesDo:` /
+/// `doWithKey:` or of a counted loop (receiver, limit or step) at the REPL root
+/// is the clean internal error BT-5972 added, never its `{Value, Bindings}`
+/// carrier used as the value. Unreachable from user code: the BT-3913 check
+/// rejects these shapes (the validator test and
+/// `bt5996_fold_receivers.btscript` pin the message). Supporting them would be
+/// a language change (accepting outer-local writes in a loop operand).
+#[test]
+fn a_threading_dictionary_or_counted_loop_operand_is_an_internal_error_unreachable_from_user_code()
+{
+    for shape in [
+        format!("{DICT_RECEIVER} keysAndValuesDo: [:k :v | t := t + v]"),
+        format!("{DICT_RECEIVER} doWithKey: [:k :v | t := t + k + v]"),
+        format!("{INT_OPERAND} timesRepeat: [t := t + 1]"),
+        format!("{INT_OPERAND} to: 5 do: [:i | t := t + i]"),
+        format!("{INT_OPERAND} to: 5 by: 2 do: [:i | t := t + i]"),
+        format!("1 to: {INT_OPERAND} do: [:i | t := t + i]"),
+        format!("1 to: {INT_OPERAND} by: 2 do: [:i | t := t + i]"),
+        format!("1 to: 5 by: {INT_OPERAND} do: [:i | t := t + i]"),
+    ] {
+        let src = format!("t := 0\nu := 0\n{shape}\n#[t, u]");
+        let error = generate_repl_expressions(&statements(&src), "repl_producer")
+            .expect_err(&format!("{src}: a carrier must not be used as the value"));
+        assert!(
+            format!("{error:?}").contains("answered a carrier where a value is read"),
+            "{src}: {error:?}"
+        );
+    }
+}
+
+/// BT-5996: the dictionary folds the list-fold driver lowers read a threading
+/// receiver as a value, as the list folds do (BT-5972), and a threading
+/// receiver sequenced by an enclosing loop body's frame is read as one too.
+#[test]
+fn a_threading_dictionary_receiver_of_a_list_fold_driver_op_is_read_as_a_value() {
+    for (i, shape) in [
+        format!("{DICT_RECEIVER} do: [:v | t := t + v]"),
+        format!("{DICT_RECEIVER} inject: 0 into: [:a :v | t := t + 1. a + v]"),
+        format!("#(1, 2) do: [:i | {DICT_RECEIVER} keysAndValuesDo: [:k :v | t := t + v]]"),
+        format!("#(1, 2) do: [:i | {INT_OPERAND} timesRepeat: [t := t + 1]]"),
+        format!("#(1, 2) do: [:i | 1 to: {INT_OPERAND} do: [:j | t := t + j]]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let src = format!("t := 0\nu := 0\n{shape}\n#[t, u]");
+        for (entry, code) in both_outputs(&format!("dict_operand_{i}"), &src, true) {
+            assert!(
+                code.contains("'erlang':'element'(1, _ThreadedResult"),
+                "{entry}: the fold does not read its receiver's value from the carrier\n{src}\n{code}"
+            );
+        }
+    }
+}
+
+/// BT-5996: a threading fold receiver in a REPL frame other than the root (an
+/// inlined conditional arm, an evaluated block) is not sequenced: another
+/// frame's prelude is spliced into that frame's own statement list, not
+/// rendered ahead of the fold. The carrier reaching the fold is the internal
+/// error BT-5972 added, never a tuple used as the list. Unreachable from user
+/// code: the validator rejects these shapes (BT-3913; the REPL case file
+/// `bt5996_fold_receivers.btscript` pins the message). Supporting them would
+/// be a language change (accepting outer-local writes in a fold receiver).
+#[test]
+fn a_threading_fold_receiver_in_a_non_root_repl_frame_is_an_internal_error_unreachable_from_user_code()
+ {
+    for shape in [
+        "true ifTrue: [(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]]",
+        "[(#(1, 2) collect: [:y | u := u + y]) do: [:x | t := t + x]] value",
+    ] {
+        let src = format!("t := 0\nu := 0\n{shape}\n#[t, u]");
+        let expressions = statements(&src);
+        let error = generate_repl_expressions(&expressions, "repl_producer")
+            .expect_err(&format!("{src}: a carrier must not be used as the list"));
+        assert!(
+            format!("{error:?}").contains("answered a carrier where a value is read"),
+            "{src}: {error:?}"
+        );
+    }
+}

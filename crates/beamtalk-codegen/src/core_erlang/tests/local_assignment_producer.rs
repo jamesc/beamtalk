@@ -95,13 +95,15 @@ fn sources(body: &str) -> [(&'static str, String); 3] {
 
 #[test]
 fn every_repro_row_compiles_through_the_verifier_and_erlc() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     let mut rows = Vec::new();
     for (row, body) in ROWS {
         for (context, src) in sources(body) {
             let code = codegen(&src);
+            // An actor method lowers in cell mode (ADR 0156): its locals are
+            // not a `LocalRebind` carrier, so only class and value-type
+            // bodies carry `_Assigned`.
             assert!(
-                code.contains("_Assigned"),
+                context == "actor" || code.contains("_Assigned"),
                 "{row} ({context}): no producer carrier in\n{code}"
             );
             rows.push((format!("{row} ({context})"), code));
@@ -112,9 +114,13 @@ fn every_repro_row_compiles_through_the_verifier_and_erlc() {
 
 #[test]
 fn the_unthreaded_assignment_check_fails_every_repro_row_when_the_producer_is_off() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     for (row, body) in ROWS {
-        for (context, src) in sources(body) {
+        // Class and value-type bodies only: an actor method lowers in cell
+        // mode (ADR 0156), where the producer gate is not the local threading.
+        for (context, src) in sources(body)
+            .into_iter()
+            .filter(|(context, _)| *context != "actor")
+        {
             match verifier_report(&src, Some(Fault::NotAProducer)) {
                 Some(report) if report.contains("UnthreadedLocalAssignment") => {}
                 other => panic!(

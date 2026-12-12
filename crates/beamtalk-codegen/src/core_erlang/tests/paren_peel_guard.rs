@@ -92,7 +92,6 @@ const CEILINGS: &[(&str, usize)] = &[
     // Statement, assignment-value, return-value, match-arm and construct
     // peels; `(super)` checks; cascade shared receivers
     // (`sequence_children` of a cascade receiver).
-    ("beamtalk-codegen/src/core_erlang/actor_state_access.rs", 1),
     // A binary construction segment's value (BT-4407: a nested construction
     // needs no `String` unwrap).
     ("beamtalk-codegen/src/core_erlang/binary_construction.rs", 1),
@@ -115,10 +114,6 @@ const CEILINGS: &[(&str, usize)] = &[
         1,
     ),
     (
-        "beamtalk-codegen/src/core_erlang/control_flow/conditionals.rs",
-        1,
-    ),
-    (
         "beamtalk-codegen/src/core_erlang/control_flow/inline_control_flow.rs",
         2,
     ),
@@ -134,7 +129,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ),
     ("beamtalk-codegen/src/core_erlang/expr_shape.rs", 2),
     ("beamtalk-codegen/src/core_erlang/field_types.rs", 1),
-    ("beamtalk-codegen/src/core_erlang/gen_server/methods.rs", 5),
+    ("beamtalk-codegen/src/core_erlang/gen_server/methods.rs", 2),
     ("beamtalk-codegen/src/core_erlang/generator/accessors.rs", 2),
     ("beamtalk-codegen/src/core_erlang/mod.rs", 1),
     (
@@ -142,10 +137,9 @@ const CEILINGS: &[(&str, usize)] = &[
         5,
     ),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
-    ("beamtalk-codegen/src/core_erlang/synced_call.rs", 7),
-    // BT-5980: `cell_list_op_statement_site` peels a method-body or block-body
+    // BT-5980: `list_op_statement_site` peels a method-body or block-body
     // statement (`(xs takeWhile: [...])` as a statement keeps its parentheses).
-    ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 10),
+    ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_prelude.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 1),
     (
@@ -155,7 +149,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("beamtalk-codegen/src/core_erlang/threading_analysis.rs", 3),
     (
         "beamtalk-codegen/src/core_erlang/value_type_codegen/body.rs",
-        9,
+        8,
     ),
     // BT-5031: two more statement peels: each statement of a value-type
     // conditional arm, and the same statement handed to the field-write guard.
@@ -202,9 +196,13 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-core/src/semantic_analysis/validators/unguarded_late_read_validators.rs",
         1,
     ),
+    // BT-6020: `arm_statement_lowers` peels a conditional arm's statement
+    // (`f ifTrue: [(xs takeWhile: [...])]` keeps its parentheses) before it asks
+    // the caller whether it lowers that statement as a producer, as codegen's
+    // `list_op_statement_site` peels the same statement.
     (
         "beamtalk-core/src/semantic_analysis/block_facts/producers.rs",
-        13,
+        14,
     ),
     (
         "beamtalk-core/src/semantic_analysis/block_facts/sequencing.rs",

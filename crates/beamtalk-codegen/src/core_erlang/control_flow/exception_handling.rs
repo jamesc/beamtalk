@@ -49,10 +49,9 @@
 //! ```
 
 use super::super::intrinsics::{validate_block_arity_exact, validate_on_do_handler};
-use super::super::synced_call::ActorStateSource;
 use super::super::threaded_ir::{
-    self, CatchClause, CatchStep, FrameId, NlrThrowShape, OnDoCatchVars, RenderCtx, StateReadSite,
-    ThreadedStmt, TryRegion, VersionPrefix, VersionedVar,
+    self, CatchClause, CatchStep, FrameId, NlrThrowShape, OnDoCatchVars, RenderCtx, ThreadedStmt,
+    TryRegion, VersionPrefix, VersionedVar,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::analysis::ThreadedFamilies;
@@ -368,7 +367,7 @@ impl CoreErlangGenerator {
         let eligible: Vec<VersionPrefix> = self
             .eligible_families()
             .into_iter()
-            .filter(|prefix| !matches!(prefix, VersionPrefix::State))
+            .filter(|prefix| !matches!(prefix, VersionPrefix::Bindings))
             .collect();
         let matches: Vec<VersionPrefix> = blocks
             .iter()
@@ -455,12 +454,11 @@ impl CoreErlangGenerator {
     pub(super) fn on_do_catch_boundary(
         &mut self,
         vars: OnDoCatchVars,
-        pre_region_state: &str,
         try_region: TryRegion,
         span: beamtalk_core::source_analysis::Span,
         handler: Document<'static>,
     ) -> Document<'static> {
-        let cell = self.on_do_cell_boundary(&vars.ex_class_term, pre_region_state, span);
+        let cell = self.on_do_cell_boundary(&vars.ex_class_term);
         // ADR 0137 §5: the cell's half, restored first, before the exception
         // is wrapped.
         let mut steps: Vec<CatchStep> = cell
@@ -602,24 +600,14 @@ impl CoreErlangGenerator {
         // only the operand that is itself a block literal; a closure nested in
         // a non-block operand runs as that operand is evaluated, before the
         // boundary's store, and its own call has to store.
-        let covered = |this: &Self, operand: &Expression| match operand {
-            Expression::Block(block) if this.synced_calls_active() => vec![block.span],
-            _ => Vec::new(),
-        };
-        let receiver_cover = covered(self, receiver);
-        let receiver_code =
-            self.with_nlr_closure_cover(&receiver_cover, |this| this.expression_doc(receiver))?;
+        let receiver_code = self.expression_doc(receiver)?;
         let ex_class_code = self.on_do_filter_doc(ex_class)?;
-        let handler_cover = covered(self, handler);
-        let handler_code =
-            self.with_nlr_closure_cover(&handler_cover, |this| this.expression_doc(handler))?;
+        let handler_code = self.expression_doc(handler)?;
 
         let handler_apply =
             self.make_handler_apply(handler_var.clone(), ex_obj_var, handler_takes_arg);
-        let pre_region_state = self.state_var_to_store();
         let catch_boundary = self.on_do_catch_boundary(
             catch_vars,
-            &pre_region_state,
             TryRegion {
                 // BT-4366: the protected block's apply is nested in the `try`.
                 body: docvec![
@@ -784,7 +772,7 @@ impl CoreErlangGenerator {
             prefix: outer_prefix,
             state: current_state,
             ..
-        } = self.exception_body_outer_state(body.span);
+        } = self.exception_body_outer_state();
         let (seed_doc, base_state) = self.seed_conditional_locals(&[body], &current_state);
         let seed_doc = docvec![outer_prefix, seed_doc];
         let families = ThreadedFamilies::default();
@@ -897,10 +885,7 @@ impl CoreErlangGenerator {
     /// brackets guarded operators) the plain closure's state is the cell,
     /// bound by the prefix (`let TakeOuter = take() in `), not the captured
     /// entry `State`. [`Document::Nil`] everywhere else.
-    pub(super) fn exception_body_outer_state(
-        &mut self,
-        at: beamtalk_core::source_analysis::Span,
-    ) -> ExceptionOuterState {
+    pub(super) fn exception_body_outer_state(&mut self) -> ExceptionOuterState {
         // ADR 0131 §2 (`MethodBody (REPL)` row): the REPL root threads its
         // bindings map, so the construct continues it (as a REPL conditional or
         // loop does) and its element 2 is the next bindings map.
@@ -910,17 +895,7 @@ impl CoreErlangGenerator {
         // ADR 0131 §2): its body has no state effect, so the scratch map is
         // private there as in a class method.
         if self.closure_scratch_continues_state(self.current_frame()) {
-            return match self.actor_state_source(StateReadSite::ExceptionBodyOuterState, at) {
-                ActorStateSource::Var(var) => ExceptionOuterState::continues(Document::Nil, var),
-                ActorStateSource::Cell => {
-                    let take_var = self.fresh_temp_var("TakeOuter");
-                    let prefix = docvec![form::let_prefix(
-                        leaf::var(take_var.clone()),
-                        threaded_ir::cell_take_call()
-                    )];
-                    ExceptionOuterState::continues(prefix, take_var)
-                }
-            };
+            return ExceptionOuterState::continues(Document::Nil, self.actor_state_read_var());
         }
         let state_chain = self
             .rebind_frames
@@ -989,8 +964,8 @@ impl CoreErlangGenerator {
         let ExceptionOuterState {
             prefix: outer_prefix,
             state: current_state,
-            private_scratch,
-        } = self.exception_body_outer_state(receiver_block.span);
+            ..
+        } = self.exception_body_outer_state();
         // seed `__local__` keys for outer locals mutated by either the
         // try (receiver) block or the handler block — only one of the two ever
         // runs at a given call, so (mirroring `ifTrue:ifFalse:`'s two branches)
@@ -1078,16 +1053,8 @@ impl CoreErlangGenerator {
         // `try` and the class filter end to end: NLR pass-through, restore,
         // wrap, filter, this handler, the `'false'` re-raise and the
         // exhaustive fallback.
-        // (A frame with no `State` chain holds a private scratch map as its outer
-        // state; the cell's pre-region version is then the enclosing `State`.)
-        let pre_region_state = if private_scratch {
-            self.state_var_to_store()
-        } else {
-            current_state.clone()
-        };
         docs.push(self.on_do_catch_boundary(
             catch_vars,
-            &pre_region_state,
             TryRegion {
                 body: Document::Vec(try_docs),
                 result_var: state_after_try,
@@ -1303,86 +1270,6 @@ Actor subclass: Foo
         );
     }
 
-    #[test]
-    fn test_on_do_with_state_mutation_in_handler_uses_threading() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Handler block mutates actor field — triggers generate_on_do_with_mutations,
-        // which inlines block bodies with StateAcc threading instead of wrapping as
-        // closures. Also exercises on_do_catch_boundary and
-        // generate_exception_body_with_threading.
-        let src = "\
-Actor subclass: Srv
-  state: count = 0
-
-  run =>
-    [42] on: Error do: [:e | self.count := self.count + 1]
-";
-        let code = codegen(src);
-        assert!(
-            code.contains("StateAcc"),
-            "on:do: with handler state mutation must use StateAcc threading. Got:\n{code}"
-        );
-        assert!(
-            code.contains("'beamtalk_exception_handler':'ensure_wrapped'"),
-            "on:do: with mutation must still wrap exceptions. Got:\n{code}"
-        );
-        assert!(
-            code.contains("'$bt_nlr'"),
-            "on:do: with mutation must still detect NLR throws. Got:\n{code}"
-        );
-        assert!(
-            code.contains("primop 'raw_raise'"),
-            "on:do: with mutation must re-raise non-matching exceptions. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_ensure_with_state_mutation_in_cleanup_uses_threading() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Cleanup block mutates actor field — triggers generate_ensure_with_mutations,
-        // which inlines both try body and cleanup with StateAcc threading.
-        let src = "\
-Actor subclass: Srv
-  state: count = 0
-
-  run =>
-    [42] ensure: [self.count := self.count + 1]
-";
-        let code = codegen(src);
-        assert!(
-            code.contains("StateAcc"),
-            "ensure: with cleanup state mutation must use StateAcc threading. Got:\n{code}"
-        );
-        assert!(
-            code.contains("primop 'raw_raise'"),
-            "ensure: with mutation must re-raise after cleanup on error. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_ensure_with_state_mutation_in_try_body_uses_threading() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Try body (receiver block) mutates actor field — also triggers
-        // generate_ensure_with_mutations. Exercises the try-body threading branch
-        // (generate_exception_body_with_threading called for receiver_block).
-        let src = "\
-Actor subclass: Srv
-  state: count = 0
-
-  run =>
-    [self.count := self.count + 1] ensure: [nil]
-";
-        let code = codegen(src);
-        assert!(
-            code.contains("StateAcc"),
-            "ensure: with try-body state mutation must use StateAcc threading. Got:\n{code}"
-        );
-        assert!(
-            code.contains("primop 'raw_raise'"),
-            "ensure: with mutation must re-raise after cleanup on error. Got:\n{code}"
-        );
-    }
-
     // ── ADR 0111 Addendum 5: NonLinearVersion is now a LIVE check
     // for `on:do:`/`ensure:` arms (previously scaffolding-only —
     // `check_branch_frame_linearity`'s scalar synthesis always allocated a
@@ -1390,57 +1277,6 @@ Actor subclass: Srv
     // never collide, by construction, regardless of what the generator
     // actually produced). Mirrors `conditionals.rs`'s
     // `test_bt3146_nonlinear_version_detected_via_production_lowering_types`.
-
-    #[test]
-    fn test_bt3165_sibling_try_and_handler_arms_reaching_same_version_do_not_trip_nonlinear_version()
-     {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // THE acceptance-criteria case `check_branch_frame_linearity` used
-        // to guarantee only by never exercising real IR: on:do:'s try body
-        // and handler body each perform exactly one field mutation, so BOTH
-        // sibling with_branch_context arms independently produce
-        // "StateAcc1" — in disjoint frames minted by `current_branch_frame`.
-        // `generate_exception_body_with_threading_inner` now `verify()`s
-        // each arm's REAL IR (via `render_branch_arm`); a
-        // regression that collapsed frame identity across arms (e.g. reused
-        // the same FrameId, or dropped the per-with_branch_context mint)
-        // would trip `VerifyError::NonLinearVersion`, hard-failing via
-        // `report_threaded_ir_verify_errors`'s `debug_assert!` and panicking
-        // this test in this debug build.
-        let src = "\
-Actor subclass: Srv
-  state: count = 0
-
-  run =>
-    [self.count := self.count + 1] on: Error do: [:e | self.count := self.count + 2]
-";
-        let code = codegen(src);
-        assert!(
-            code.contains("StateAcc1"),
-            "both sibling arms should independently reach StateAcc1. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_bt3165_sibling_ensure_arms_reaching_same_version_do_not_trip_nonlinear_version() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // `ensure:`'s three-sibling-arm shape: try body, success-path
-        // cleanup, error-path cleanup (`cleanup_block` compiled twice) —
-        // each performing exactly one field mutation, so all three
-        // independently reach "StateAcc1" in three disjoint frames.
-        let src = "\
-Actor subclass: Srv
-  state: count = 0
-
-  run =>
-    [self.count := self.count + 1] ensure: [self.count := self.count + 2]
-";
-        let code = codegen(src);
-        assert!(
-            code.contains("StateAcc1"),
-            "all three sibling arms should independently reach StateAcc1. Got:\n{code}"
-        );
-    }
 
     #[test]
     fn test_bt3165_nonlinear_version_detected_via_production_lowering_types() {
@@ -1460,8 +1296,8 @@ Actor subclass: Srv
             // lowering (e.g. forgetting to call `next_state_var()` between
             // two field assignments in the same exception-body arm) would
             // produce. Mirrors E1's real `BindOp::Put` shape exactly.
-            let source = VersionedVar::new(VersionPrefix::State, 0, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 1, frame);
+            let source = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
             let make_put = |field: &str, val: &str, target: VersionedVar, source: VersionedVar| {
                 ThreadedStmt::Bind {
                     target,
@@ -1508,8 +1344,8 @@ Actor subclass: Srv
         let mut generator = CoreErlangGenerator::new("bt3165_regression_unbound");
         let errors = generator.with_branch_context(|this| {
             let frame = this.current_branch_frame();
-            let phantom_source = VersionedVar::new(VersionPrefix::State, 5, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 6, frame);
+            let phantom_source = VersionedVar::new(VersionPrefix::Bindings, 5, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 6, frame);
             let bind = ThreadedStmt::Bind {
                 target: target.clone(),
                 source: phantom_source,

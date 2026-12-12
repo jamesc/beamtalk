@@ -42,7 +42,7 @@ Client and node must be built from the same checkout: `beamtalk_version` (exact,
 
 **Why the build version, not a contract hash (BT-4329).** The lock exists so a client never runs a different compiler from the node's: the CLI compiles locally, and MCP's offline lint uses its own linked `beamtalk-core`. A protocol-contract hash (op set plus wire shapes) would let a binary with a different compiler attach whenever the wire happens to be unchanged — exactly the drift BT-4327 closed. A hash alongside the version would add nothing, since the exact version is already the stricter check. Running nodes being invalidated by unrelated commits is the intended cost. The one client that compiles nothing, the VS Code extension, already gets a protocol-only gate (below).
 
-**Display vs. identity (BT-4812).** `beamtalk --version` and the REPL banner print `BEAMTALK_BUILD_ID` (`0.7.0-edge+<sha> (<date>)`, `.dirty` marker, channel), which is for people. The lock compares `BEAMTALK_VERSION` only, so the date, channel and `.dirty` never affect whether a client may attach.
+**Display vs. identity (BT-4812).** `beamtalk --version` and the REPL banner print `BEAMTALK_BUILD_ID` (`0.8.0-edge+<sha> (<date>)`, `.dirty` marker, channel), which is for people. The lock compares `BEAMTALK_VERSION` only, so the date, channel and `.dirty` never affect whether a client may attach.
 
 **Known limitation: dirty trees (BT-4329).** Neither side carries a `-dirty` suffix: both derivations report the clean `HEAD` sha. Cargo reruns `beamtalk-build`'s build script only when its `rerun-if-changed` paths (`HEAD`, refs, `packed-refs`) change, so a dirty flag on the Rust side would be frozen at whatever the last build-script run saw, while `scripts/version.escript` computes its own at Erlang build time — the two would disagree when nothing really differs. Tracking the working tree would rerun the build script on every build, the rebuild storm BT-3879 removed. A client and node built from different uncommitted edits of the same commit therefore pass the lock. The fix is to restart the workspace after `just build`, which rebuilds both sides together.
 
@@ -408,7 +408,7 @@ Opt-in (`request_jobs` in `auth`, see above); ADR 0157 Part B. A connection that
 - **Duplicate ids (W10).** A request whose `id` equals a live job's is refused with a `duplicate_request_id` error (`details.id`); the running job is untouched.
 - **Immediate `interrupt` and `cancel-tests` (W9).** On an opted-in connection they are answered in the socket process, never behind a running job.
 - **`cancel-tests` is an alias of `interrupt` for a run id (W4, BT-5934).** A `test`, `test-all` or `load-tests` request with a `run` param is also registered under that `run` id, so `cancel-tests {run}` and `interrupt {target: run}` both find it. `cancel-tests` interrupts the job as `interrupt` does, so the stopped test request answers `interrupted` with the job rule's message (`Interrupted`) and not the run's own (`Test run stopped`, which a connection that did not opt in still gets). The `cancel-tests` reply is unchanged: `stopped` counts run processes, `stop_not_recorded` as before. The stop is still recorded first, because a `cancel-tests` from another connection can beat the request, and a connection that did not opt in has no job to find.
-- **Connection close.** A job dies with its connection. An install job it was waiting on does not.
+- **Connection close.** A job dies with its connection, except a `flush` job (BT-6001): it writes files, so a client that disconnects mid-flush does not cancel it. An explicit `interrupt {target}` still stops it. An install job a job was waiting on does not die with the connection either.
 - **Streaming.** `eval` and `run-entry` keep their streaming and `pending_eval` rule (one at a time per connection, `eval_busy` otherwise, W5 unchanged); their `out` frames already carry the request `id`. No other op streams, so W2 needs no new frame today.
 - **Discovery.** `describe` carries `capabilities: {"request_jobs": true}` (W8).
 
@@ -879,7 +879,7 @@ Returns the list of supported operations with their parameters, protocol version
     "describe": {"params": []},
     "health": {"params": []}
   },
-  "versions": {"protocol": "2.0", "beamtalk": "0.7.0"},
+  "versions": {"protocol": "2.0", "beamtalk": "0.8.0"},
   "capabilities": {"request_jobs": true},
   "status": ["done"]
 }

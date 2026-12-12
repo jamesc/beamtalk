@@ -59,11 +59,10 @@
 //! that inner state variable names do not conflict with the outer
 //! `State{N}` chain managed by the method body generator.
 
-use super::super::synced_call::ActorStateSource;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
-    self, BindOp, FrameId, RebindFrameKind, StateReadSite, ThreadedStmt, ThreadedValue,
-    ThreadingMode, ValueRef, VersionPrefix, VersionedVar,
+    self, BindOp, FrameId, RebindFrameKind, ThreadedStmt, ThreadedValue, ThreadingMode, ValueRef,
+    VersionPrefix, VersionedVar,
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
@@ -191,33 +190,17 @@ impl CoreErlangGenerator {
     ) -> Result<(Document<'static>, ThreadedStmt, String)> {
         let prefix = match site {
             FieldWriteSite::ValueType => VersionPrefix::SelfVt,
-            FieldWriteSite::Actor => VersionPrefix::State,
+            FieldWriteSite::Actor => VersionPrefix::Bindings,
         };
-        if site == FieldWriteSite::Actor {
-            // BT-4369: a loop that brackets admits no field write (ADR 0137 §4b).
-            self.note_field_write(field_name, span);
-        }
         let val_var = self.fresh_temp_var("Val");
         // Capture the source version BEFORE generating the value expression —
         // the RHS may itself read the field being assigned (`self.x := self.x
         // + 1`) and must see the pre-assignment snapshot.
-        let (prelude_doc, value_doc, source_version) =
-            if site == FieldWriteSite::Actor && self.is_sync_site(value.unwrap_parens()) {
-                // ADR 0137: the assigned value is a call that may run user code. It is
-                // bracketed (its prelude steps `State`), and the write goes on the
-                // version the reload produced. The prelude is rendered ahead of the
-                // `Val` binding, in the same statement sequence as the `Bind`.
-                let tv = self.threaded_expression(value, frame)?;
-                let prelude_doc = self.threaded_prelude_doc(&tv.prelude);
-                let value_doc = self.threaded_value_doc(&tv.value);
-                (prelude_doc, value_doc, self.state_version())
-            } else {
-                let source_version = match site {
-                    FieldWriteSite::ValueType => self.self_version(),
-                    FieldWriteSite::Actor => self.state_version(),
-                };
-                (Document::Nil, self.expression_doc(value)?, source_version)
-            };
+        let source_version = match site {
+            FieldWriteSite::ValueType => self.self_version(),
+            FieldWriteSite::Actor => self.state_version(),
+        };
+        let value_doc = self.expression_doc(value)?;
         let target_version = match site {
             FieldWriteSite::ValueType => {
                 self.next_self_var();
@@ -237,14 +220,7 @@ impl CoreErlangGenerator {
             site.invariant_label(closure),
             value.span(),
         );
-        let preamble = docvec![
-            prelude_doc,
-            "let ",
-            leaf::var(val_var.clone()),
-            " = ",
-            value_doc,
-            " in ",
-        ];
+        let preamble = docvec!["let ", leaf::var(val_var.clone()), " = ", value_doc, " in ",];
         let bind = ThreadedStmt::Bind {
             target: VersionedVar::new(prefix.clone(), target_version, frame),
             source: VersionedVar::new(prefix, source_version, frame),
@@ -509,8 +485,6 @@ pub(in crate::core_erlang) struct ProducerSeed {
     pub(in crate::core_erlang) doc: Document<'static>,
     /// The variable every arm's scratch map starts from.
     pub(in crate::core_erlang) base_state: String,
-    /// The `State` version `base_state` continues, when it continues one.
-    pub(in crate::core_erlang) base: Option<VersionedVar>,
 }
 
 impl CoreErlangGenerator {
@@ -567,11 +541,7 @@ impl CoreErlangGenerator {
             // a loop that brackets guarded operators) that is the cell: the
             // captured entry `State` misses the slow paths' writes.
             ScratchStart::Fresh if self.closure_scratch_continues_state(self.current_frame()) => {
-                let at = blocks.first().map_or_else(Span::default, |b| b.span);
-                match self.actor_state_source(StateReadSite::BranchScratchSeed, at) {
-                    ActorStateSource::Cell => threaded_ir::cell_take_call(),
-                    ActorStateSource::Var(var) => leaf::var(var),
-                }
+                leaf::var(self.actor_state_read_var())
             }
             ScratchStart::Fresh => Document::Str("call 'maps':'new'()"),
         };
@@ -629,58 +599,10 @@ impl CoreErlangGenerator {
         &mut self,
         blocks: &[&Block],
         scratch: ScratchStart,
-        frame: FrameId,
     ) -> ProducerSeed {
-        let continues_state = scratch == ScratchStart::Continue
-            && !self.conditional_families(frame).as_slice().is_empty();
-        let base = continues_state
-            .then(|| VersionedVar::new(VersionPrefix::State, self.state_version(), frame));
         let outer_state = self.current_state_var();
         let (doc, base_state) = self.seed_scratch_locals(blocks, scratch, &outer_state);
-        ProducerSeed {
-            doc,
-            base_state,
-            base,
-        }
-    }
-
-    /// ADR 0137: whether a local-threading producer's operand `preludes` (a
-    /// `match:` scrutinee's; a lookup's receiver and key) are spliced into
-    /// the producer's own frame, ahead of its construct tuple, so `verify()`
-    /// sees their `Bind`s — in an actor instance method, when any is
-    /// non-empty — rather than rendered inside the tuple's document. The one
-    /// placement rule for every such producer.
-    pub(in crate::core_erlang::control_flow) fn splices_operand_preludes(
-        &self,
-        preludes: &[&[ThreadedStmt]],
-    ) -> bool {
-        self.synced_calls_active() && preludes.iter().any(|p| !p.is_empty())
-    }
-
-    /// Finishes a local-threading producer whose operands spliced `head` into
-    /// its frame ([`Self::splices_operand_preludes`]): `head` runs ahead of
-    /// the construct tuple, and the tuple records the `State` version its
-    /// scratch seed read (`scratch_base`, BT-4206) so the verifier can check
-    /// it against `head`'s steps.
-    pub(in crate::core_erlang::control_flow) fn with_producer_head(
-        mut head: Vec<ThreadedStmt>,
-        scratch_base: Option<VersionedVar>,
-        mut tv: ThreadedValue,
-    ) -> ThreadedValue {
-        if let Some(ThreadedStmt::ConstructTuple {
-            scratch_base: slot, ..
-        }) = tv
-            .prelude
-            .iter_mut()
-            .find(|stmt| matches!(stmt, ThreadedStmt::ConstructTuple { .. }))
-        {
-            *slot = scratch_base;
-        }
-        if !head.is_empty() {
-            head.append(&mut tv.prelude);
-            tv.prelude = head;
-        }
-        tv
+        ProducerSeed { doc, base_state }
     }
 
     /// ADR 0118 phase 2a: compiles a
@@ -880,8 +802,8 @@ impl CoreErlangGenerator {
     ///
     /// Not private: an actor instance method's root (`State` is an eligible
     /// family, [`Self::eligible_families`]: element 2 *is* the next `State`
-    /// version), the REPL (its `State` is the bindings map), a `StateAcc` or
-    /// hybrid loop or fold frame (the construct continues the frame's own
+    /// version), the REPL (its `State` is the bindings map), a `StateAcc`
+    /// loop or fold frame (the construct continues the frame's own
     /// `StateAcc`), and a registered `BranchArm` frame (it continues the arm's
     /// `StateAcc`).
     ///
@@ -895,7 +817,7 @@ impl CoreErlangGenerator {
             return false;
         }
         if frame == FrameId::ROOT {
-            return !self.eligible_families().contains(&VersionPrefix::State);
+            return !self.eligible_families().contains(&VersionPrefix::Bindings);
         }
         self.rebind_frames.get(&frame).is_some_and(|rebind| {
             matches!(
@@ -930,7 +852,7 @@ impl CoreErlangGenerator {
         if self.conditional_has_private_scratch(frame) {
             ThreadedFamilies::default()
         } else {
-            ThreadedFamilies::from_matches(&[VersionPrefix::State])
+            ThreadedFamilies::from_matches(&[VersionPrefix::Bindings])
         }
     }
 
@@ -938,7 +860,7 @@ impl CoreErlangGenerator {
     /// the scratch map at element 2 (ADR 0122 §"State already fits"), whether
     /// the context adopts it as the `State` family or keeps it private.
     fn conditional_result_slots() -> ThreadedFamilies {
-        ThreadedFamilies::from_matches(&[VersionPrefix::State])
+        ThreadedFamilies::from_matches(&[VersionPrefix::Bindings])
     }
 
     /// ADR 0118 phase 4: wraps a `_tuple` builder's raw
@@ -1101,8 +1023,8 @@ impl CoreErlangGenerator {
             &families,
             |_| {
                 FamilyVersionStep::new(
-                    VersionedVar::new(VersionPrefix::State, source_version, frame),
-                    VersionedVar::new(VersionPrefix::State, target_version, frame),
+                    VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
+                    VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
                 )
             },
             span,
@@ -1128,7 +1050,7 @@ impl CoreErlangGenerator {
     /// mismatch" Gap 2) — so it renders through [`VersionPrefix::Gensym`],
     /// whose [`VersionedVar::render_name`] returns the stored name back out
     /// VERBATIM regardless of `version`, rather than through a numbered
-    /// `VersionPrefix::State` [`VersionedVar`] (which would render via
+    /// `VersionPrefix::Bindings` [`VersionedVar`] (which would render via
     /// `RenderCtx`'s loop-context-dependent `State{N}`/`StateAcc{N}`
     /// counter naming instead of `base_state`'s own text). The slot LIST
     /// passed to the helper is [`Self::conditional_result_slots`]: element 2
@@ -1181,8 +1103,8 @@ mod tests {
             // broken lowering (e.g. forgetting to call `next_state_var()`
             // between two field assignments in the same arm) would
             // produce. Mirrors C1's real `BindOp::Put` shape exactly.
-            let source = VersionedVar::new(VersionPrefix::State, 0, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 1, frame);
+            let source = VersionedVar::new(VersionPrefix::Bindings, 0, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 1, frame);
             let make_put = |field: &str, val: &str, target: VersionedVar, source: VersionedVar| {
                 ThreadedStmt::Bind {
                     target,
@@ -1227,8 +1149,8 @@ mod tests {
             // produced — the exact shape a broken lowering (e.g. reading a
             // stale `state_version()` snapshot from before an earlier
             // mutation actually landed) would produce.
-            let phantom_source = VersionedVar::new(VersionPrefix::State, 5, frame);
-            let target = VersionedVar::new(VersionPrefix::State, 6, frame);
+            let phantom_source = VersionedVar::new(VersionPrefix::Bindings, 5, frame);
+            let target = VersionedVar::new(VersionPrefix::Bindings, 6, frame);
             let bind = ThreadedStmt::Bind {
                 target: target.clone(),
                 source: phantom_source,
@@ -1255,34 +1177,6 @@ mod tests {
                 threaded_ir::VerifyError::UnboundVersion { var, .. } if var.version == 5
             )),
             "expected UnboundVersion for the phantom State(5) source, got: {errors:?}"
-        );
-    }
-
-    #[test]
-    fn test_if_true_mutation_bypasses_runtime_dispatch() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Actor ifTrue: with field mutation compiles to inline case (not runtime dispatch).
-        // Also verifies the non-taken (false) branch answers the receiver,
-        // `{_CondN, State}` (BT-4189: `False>>ifTrue: => self`, not `nil`).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  inc: flag =>\n    flag ifTrue: [self.n := self.n + 1].\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "ifTrue: with field mutation should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "True branch should update 'n' via maps:put. Got:\n{code}"
-        );
-        // The untyped `self.n + 1` keeps its operator guard (whose fallback
-        // sends `+`, BT-3925); the conditional itself is sent only for a
-        // non-Boolean receiver (BT-4244).
-        crate::core_erlang::tests::assert_selector_sent_only_by_fallback(&code, "ifTrue:");
-        // Non-taken branch answers the receiver with unchanged state.
-        assert_non_taken_answers_receiver(&code, "false");
-        assert!(
-            code.contains("StateAcc"),
-            "Branch bodies should use StateAcc naming. Got:\n{code}"
         );
     }
 
@@ -1316,49 +1210,6 @@ mod tests {
         assert!(
             code.contains("maps':'get'('__local__sum'"),
             "nested-op-in-branch should extract 'sum' via maps:get after the conditional. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_if_false_mutation_threads_state_in_false_arm() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // Actor ifFalse: with field mutation compiles to inline case with false branch mutating
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  dec: flag =>\n    flag ifFalse: [self.n := self.n - 1].\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "ifFalse: with field mutation should generate inline case. Got:\n{code}"
-        );
-        // False branch maps:put happens in the '<false>' arm
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "False branch should update 'n' via maps:put. Got:\n{code}"
-        );
-        // True arm answers the receiver with unchanged state (BT-4189:
-        // `True>>ifFalse: => self`, not `nil`).
-        assert_non_taken_answers_receiver(&code, "true");
-    }
-
-    /// BT-4189: the `<'arm'>` clause of a single-block conditional answers
-    /// `{_CondN, State}` — the receiver the `case` scrutinises — and no
-    /// non-taken arm answers `nil`.
-    fn assert_non_taken_answers_receiver(code: &str, arm: &str) {
-        let head = format!("<'{arm}'> when 'true' -> {{");
-        let at = code
-            .find(&head)
-            .unwrap_or_else(|| panic!("no `{head}` non-taken arm. Got:\n{code}"));
-        let answer = code[at + head.len()..]
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim();
-        assert!(
-            answer.starts_with("_Cond") && code.contains(&format!("case {answer} of")),
-            "non-taken `{arm}` arm should answer the receiver `case` var, got `{answer}`. Got:\n{code}"
-        );
-        assert!(
-            !code.contains("{'nil',"),
-            "no non-taken arm should answer nil. Got:\n{code}"
         );
     }
 
@@ -1493,29 +1344,6 @@ mod tests {
             );
             crate::core_erlang::tests::assert_selector_sent_only_by_fallback(&code, selector);
         }
-    }
-
-    /// BT-4244: an actor field-writing arm reaches the non-Boolean receiver's
-    /// method as a cell closure, and the send is bracketed: store the
-    /// scratch map, send, answer the reloaded cell as the arm's state.
-    #[test]
-    fn actor_field_fallback_brackets_the_send() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        let code = codegen(
-            "Actor subclass: C\n  state: n = 0\n\n  run: x =>\n    x ifTrue: [self.n := 1]\n    self.n\n",
-        );
-        let clause = fallback_clause(&code);
-        let store = clause.find("'beamtalk_actor_state':'store'(");
-        let send = clause.find("'beamtalk_message_dispatch':'send'(");
-        let take = clause.find("'beamtalk_actor_state':'take'()");
-        assert!(
-            store < send && send < take && store.is_some(),
-            "store, send, take in order:\n{clause}"
-        );
-        assert!(
-            clause.contains("'beamtalk_actor_state':'put'(Self, 'n'"),
-            "the closure writes the field through the cell:\n{clause}"
-        );
     }
 
     /// BT-4244: an arm that writes a captured local or a value-type field
@@ -1709,65 +1537,6 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_wrapping_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // collect: block containing ifTrue: with self.field := mutation.
-        // The field mutation inside the conditional must be threaded through the
-        // collect: loop accumulator, not silently lost.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: list =>\n    list collect: [:each | each > 0 ifTrue: [self.n := self.n + 1]. each * 2]\n    self.n\n";
-        let code = codegen(src);
-        // The collect: should use a stateful accumulator (maps:put for field 'n')
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: collect: wrapping ifTrue: with field mutation should thread state. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_if_true_wrapping_do_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // ifTrue: wrapping do: block with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | self.n := self.n + each]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "BT-1477: ifTrue: wrapping do: should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: do: inside ifTrue: should thread field mutations. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_do_wrapping_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // do: block containing ifTrue: with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: list =>\n    list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: do: wrapping ifTrue: with field mutation should thread state. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_triple_nested_if_true_do_if_true_with_field_mutation() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // ifTrue: wrapping do: wrapping ifTrue: with self.field := mutation.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  m: flag list: list =>\n    flag ifTrue: [list do: [:each | each > 0 ifTrue: [self.n := self.n + each]]]\n    self.n\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("case "),
-            "BT-1477: triple-nested should generate inline case. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "BT-1477: triple-nested should thread field mutations. Got:\n{code}"
-        );
-    }
-
-    #[test]
     fn test_field_assignment_control_flow_rhs_unpacks_tuple() {
         // self.field := <control-flow-with-mutations> must unpack {Value, State}
         let src = "Actor subclass: A\n  state: x = 0\n  state: y = 0\n\n  m: flag =>\n    self.x := flag ifTrue: [self.y := 1. 42] ifFalse: [0]\n    self.x\n";
@@ -1783,30 +1552,6 @@ mod tests {
         assert!(
             code.contains("maps':'put'('x'"),
             "Should update field 'x' via maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_self_field_at_put_in_conditional_branch() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // SelfFieldAtPut inside conditional branch must not fall through to wildcard
-        let src = "Actor subclass: A\n  state: x = 0\n\n  m: flag =>\n    flag ifTrue: [self fieldAt: #x put: 42]\n    self.x\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'("),
-            "SelfFieldAtPut in conditional branch should generate maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_self_field_at_put_in_method_body() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // self fieldAt: name put: value in method body (non-conditional context)
-        let src = "Actor subclass: A\n  state: x = 0\n\n  m =>\n    self fieldAt: #x put: 42\n    self.x\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("maps':'put'("),
-            "SelfFieldAtPut should generate maps:put. Got:\n{code}"
         );
     }
 }

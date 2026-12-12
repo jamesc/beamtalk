@@ -3,6 +3,10 @@
 ## Status
 Implemented (2026-06-08)
 
+> **Amended by BT-6007 (2026-12-11).** A runnable (block / `when:send:to:`) handler now runs in a per-subscription delivery process, so a subscription's handlers run in announcement order: *ordered per subscription, isolated across subscriptions*. This replaces "no cross-event ordering guarantee" for one announcing process. See the Amendments section and Consequences.
+
+> **Amended by BT-6021 (2026-12-12).** A subscription made inside a block handler is owned by that subscription's delivery process and lives as long as the outer subscription (kept by owner decision). See the Amendments section.
+
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** `ActorSpawned` / `ActorStopped` are unchanged. They are now the only incremental feed of actor starts and stops: the former `actor_spawned_hook` / `actor_spawn_callback` and the actor list server `beamtalk_repl_actors` are deleted, and `beamtalk_workspace_meta` learns of actors by subscribing to `ActorSpawned`.
 
 ## Context
@@ -638,10 +642,16 @@ exists to stop.
 - Two buses coexist (`telemetry` + Announcements); the "measure vs react" line
   must be taught or people will reach for the wrong one. (Mitigated by §4 + the
   package bridge.)
-- **No cross-event ordering guarantee** across different announcing processes
-  (each fans out from its own process); within a single `announce:` order is
-  per-subscription. Consumers needing causal order (e.g. `ActorSpawned` before a
-  dependent event) must not assume it — documented, not engineered, in v1.
+- **Ordered per subscription, isolated across subscriptions** (Amendment BT-6007).
+  A subscription's handlers run one at a time, in the order the announcements
+  reached it: everything one announcing process announces arrives in the order it
+  was announced (Erlang's per-sender signal order). Announcements from *different*
+  announcing processes have no order relative to each other beyond arrival at the
+  subscription, and there is no order *across* subscriptions (each runs
+  independently). Consumers needing causal order between two different publishers
+  (e.g. `ActorSpawned` before a dependent event from elsewhere) must not assume it.
+  The price is an unbounded per-subscription queue: a handler that cannot keep up
+  backlogs in memory (see the amendment).
 - MRO matching costs an ETS-metadata walk per announce (~ depth × ~150 ns + fan-
   out send cost — the ns figure is an order-of-magnitude estimate, to be
   confirmed by the Phase-1 EUnit benchmark). Fine for discrete events at
@@ -768,6 +778,127 @@ falls out as just the atom-keyed namespace; `system_announce/2` publishes there.
 announcer, like `Announcer` carries its ref) so `default` (system bus) and
 `of: anAnnouncer` (that announcer) report different subscription sets — realising
 the §7 design that was vestigial under the shared bus.
+
+### BT-6007 — block handlers run in order per subscription
+
+**Context.** The async path ran each *runnable* handler (a block, or the
+`when:send:to:` tuple) in a freshly spawned process per announcement. Two
+announcements made in order by one process could therefore run their handler in
+the reverse order, and a handler that keeps "the latest value" silently kept a
+stale one. Inert handlers (a plain pid or term, delivered as a mailbox message)
+were already ordered. BT-5995 found this through a flaky REPL test. The decision
+of 2026-12-11 (owner): deliver in order per subscription, as Pharo does, since
+block handlers are the path user code takes.
+
+**Decision.** Each subscription with a runnable handler owns one long-lived
+*delivery process*, started by the bus when the subscription is made and recorded
+in a third ETS table (`SubRef -> Pid`). `announce:` / `system_announce/2` still run
+caller-side off ETS reads; for a runnable handler the announcing process now only
+sends `{deliver, ...}` to that delivery process, which runs the handlers one at a
+time in mailbox order.
+
+- **Isolation is unchanged where it matters.** The publisher never waits. A slow
+  or wedged handler delays only its own subscription's later events; every other
+  subscription has its own process. A handler that raises is caught and logged
+  (`announcement_handler_crashed`), and the next event still runs.
+- **Lifetime.** The process ends on `unsubscribe`, on subscriber death (the `DOWN`
+  prune), after the single event of a `doOnce` subscription, and on orderly
+  announcer shutdown (`terminate/2`). It is not linked to the bus, so a handler
+  cannot take the bus down; the bus monitors it and starts a replacement if it
+  dies abnormally while the subscription is live.
+- **A bus crash loses nothing within a grace period.** Delivery processes outlive
+  a crashed bus (the delivery table survives through the heir like the others), so
+  announcements made while the bus is down, events already queued, and the one
+  event of a `doOnce` row consumed in that window are all still delivered, in
+  order. The restarted bus *adopts* the live processes (monitors them, keeps their
+  queues) and starts a new one only for a row whose process is gone. A process
+  whose bus died and which is not adopted within `announcement_orphan_grace_ms`
+  (default 30 s) removes its table entry and exits, so a bus that never returns
+  leaks nothing; announcements after that point use the degraded one-off path
+  below (delivered, but unordered). Events already in the mailbox when the process
+  expires are run before it exits. One announcer that read the table entry just
+  before expiry and sends after the drain can still lose its event: closing that
+  window needs a per-event acknowledgement, which a bus down for the whole grace
+  period does not warrant (BT-6021). A recorded process whose subscription row is
+  gone (a crash between the row's removal and the process being stopped) is told
+  to exit instead of adopted, unless it is a `doOnce` (consumed or not: only the
+  process knows, so an unsubscribed `doOnce` whose stop a crash lost stays idle until
+  its subscriber dies).
+- **A handler that links or traps exits** carries that over to later events, and a
+  linked process that crashes kills the delivery process: its queued events are
+  lost, and the bus starts a replacement (logged as `announcement_delivery_died`).
+- **After unsubscribe.** The handler in flight finishes (a handler may unsubscribe
+  its own subscription); events queued behind it are dropped. This narrows the
+  "at-most-one in-flight delivery after `unsubscribe:`" consequence for runnable
+  handlers rather than widening it.
+- **Overflow: unbounded.** The delivery mailbox is unbounded, as an inert
+  subscriber's mailbox always was. The alternatives each break a stated
+  requirement: dropping loses announcements silently (and breaks ordered,
+  complete delivery), and blocking makes the publisher wait. A handler that cannot
+  keep up backlogs in memory until it catches up or the subscription ends. This is
+  no worse than spawn-per-event, where a slow handler accumulated one process per
+  announcement. A bounded policy can be added later behind this one mailbox.
+- **Not changed.** `announceAndWait:` still runs each handler in its own transient
+  process and gathers acks, and is not ordered against the async queue. Inert
+  handlers are unchanged. The handler now runs in the delivery process, not in a
+  fresh one. Each event runs with the *announcing* process's group leader (sent with the event),
+  exactly as when the announcer spawned the handler, so output a block prints still
+  lands where the announcer's output lands (a REPL eval's capture). Between events
+  the process drops stray messages and erases its process dictionary, so one
+  event's handler leaves nothing behind for the next (a handler that traps exits
+  would carry that over).
+- **Shutdown.** `gen_server:stop` (`terminate/2`) ends every delivery process. The
+  bus does not trap exits, so a supervisor's `shutdown` kills it without
+  `terminate/2`; the processes are then orphans and exit after the grace period. A
+  `doOnce` process also monitors its subscriber, so an announcer killed between
+  consuming the row and handing over the event cannot leave one behind.
+- **Hot reload.** The loop recurses through `?MODULE:`, so a long-lived process
+  follows a reload instead of being purged with the old code.
+- **Degraded path.** A runnable row that has no delivery process (inserted without
+  going through `subscribe/5`) is run by a one-off process, as before, so its event
+  is not lost but is unordered. A row removed by a concurrent `unsubscribe` is not
+  run by this path.
+
+### BT-6021 — a subscription made in a block handler lives as long as the outer one
+
+**Context.** Since BT-6007 each subscription with a block handler has one
+long-lived delivery process, and that process runs the handler. A subscription the
+handler makes while it runs uses `self()` as its subscriber, so it is owned by the
+delivery process. Before BT-6007 the handler ran in a short-lived process, and the
+inner subscription was pruned when it exited, i.e. when the handler returned. A
+review of BT-6007 noticed the change; it was neither documented nor tested.
+
+**Decision (owner, 2026-12-12): keep it.** A subscription made inside a block
+handler is owned by the outer subscription's delivery process. It:
+
+- survives the handler call and receives later announcements;
+- ends when the outer subscription ends: on `unsubscribe`, on the outer
+  subscriber's death, and when the outer is a `doOnce` subscription, after its one
+  event (the delivery process exits, and the bus prunes the inner row on its
+  `DOWN`);
+- ends early if the outer subscription's delivery *process* is replaced while the
+  outer subscription stays live: a handler that links to a crashing process kills
+  it (the bus starts a replacement and prunes the inner row, whose subscriber is
+  the dead pid), and so does a bus outage longer than `announcement_orphan_grace_ms`.
+  "As long as the outer subscription" holds for ordinary operation, not across
+  those two events;
+- is not tied to the outer subscriber directly, so a handler that wants an inner
+  subscription to outlive the outer one must subscribe it from a process of its
+  own (for example an actor it owns), not from the handler's process.
+
+The alternative, tying such subscriptions to the original subscriber, was
+rejected: it would need the handler to run with a subscriber identity other than
+`self()`, which no other code path has. Because the delivery process is
+long-lived, a handler that subscribes on **every** event adds a subscription per
+event for the life of the outer one; guard the inner subscription (subscribe once,
+or unsubscribe it) as with any subscription made in a loop. Pinned by
+`nested_subscription_test_` in `beamtalk_announcements_tests`.
+
+**Also fixed under BT-6021** (narrow races left open on BT-6007): a restarted bus
+no longer adopts a delivery process whose row is gone; the guarded delete of a
+process's own table entry is one helper (`forget_entry/2`), so an orphan that
+outlives the heir'd table exits quietly; the orphan-expiry drain window is
+documented above as a bounded residual, not closed.
 
 ## References
 - Related issues: BT-2396 (this ADR), BT-2193 (package — to be re-scoped),

@@ -243,11 +243,14 @@ in_dispatch(State, Fun) ->
     end.
 
 %% The method may have written the cell (a self-send); the cell is the truth.
+with_state({error, Reason, State}) ->
+    %% An error answer stores nothing (ADR 0156): the callback answers the
+    %% state it was called with.
+    {error, Reason, State};
 with_state(Result) ->
     case beamtalk_actor_state:adapt(Result) of
         {reply, Value} -> {reply, Value, beamtalk_actor_state:take()};
-        noreply -> {noreply, beamtalk_actor_state:take()};
-        {error, Reason} -> {error, Reason, beamtalk_actor_state:take()}
+        noreply -> {noreply, beamtalk_actor_state:take()}
     end.
 
 dispatch(Selector, Args, State) ->

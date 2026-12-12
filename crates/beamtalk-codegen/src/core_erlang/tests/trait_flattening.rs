@@ -78,7 +78,7 @@ fn self_sufficient_codegen_emits_a_flattened_provision_for_an_actor_user() {
 /// class kinds. A trivial one-line provision (this file's other tests)
 /// can't exercise that ordering bug; a mutating loop can.
 #[test]
-fn self_sufficient_codegen_threads_state_correctly_inside_a_flattened_provision_loop() {
+fn self_sufficient_codegen_writes_the_cell_correctly_inside_a_flattened_provision_loop() {
     let src = concat!(
         "Protocol define: Bumpable\n",
         "  bumpBy: n => n timesRepeat: [self.count := self.count + 1]\n\n",
@@ -87,30 +87,19 @@ fn self_sufficient_codegen_threads_state_correctly_inside_a_flattened_provision_
         "  state: count = 0\n",
     );
     let module = parse_ok(src);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("widget").with_actor_cell_mode(false),
-    )
-    .expect("codegen should succeed for a flattened provision with a stateful loop");
+    let code = generate_module(&module, CodegenOptions::new("widget"))
+        .expect("codegen should succeed for a flattened provision with a stateful loop");
     assert!(
         code.contains("bumpBy"),
         "expected the flattened `bumpBy:` provision in generated code, got:\n{code}"
     );
-    // The loop's `self.count := self.count + 1` must actually thread state
-    // back out of the block (ADR 0111/0118) — not just parse/compile.
-    // Empirically confirmed regression fingerprint (reverting this fix's
-    // reordering and diffing the generated Core Erlang for this exact
-    // fixture): with facts computed on the *unflattened* module, this
-    // `timesRepeat:` loop's `{Result, NewState}` return tuple is never
-    // unpacked at all — the reply keeps using the actor's *original*
-    // `State`, silently discarding the loop's `self.count` mutation on
-    // every call. `'element'(2, …)` extracting the loop's returned state
-    // is the fixed version's distinguishing feature; the buggy ordering
-    // produces zero occurrences of it for this fixture.
+    // The loop's `self.count := self.count + 1` must actually write the cell
+    // (ADR 0156) — not just parse/compile. With facts computed on the
+    // *unflattened* module the provision's body had no `SemanticFacts`
+    // entry, and the loop's field write was silently dropped.
     assert!(
-        code.contains("'element'(2,"),
-        "expected the loop's returned {{Result, NewState}} tuple to be \
-         unpacked (state threaded back to the reply), got:\n{code}"
+        code.contains("call 'beamtalk_actor_state':'put'(Self, 'count'"),
+        "expected the loop's `self.count` write to be stored to the actor-state cell, got:\n{code}"
     );
 }
 
@@ -527,11 +516,8 @@ fn subclass_override_of_a_flattened_provision_is_reached_from_inherited_self_sen
         "  describe -> String => \"overridden\"\n",
     );
     let module = parse_ok(src);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("override").with_actor_cell_mode(false),
-    )
-    .expect("codegen should succeed");
+    let code =
+        generate_module(&module, CodegenOptions::new("override")).expect("codegen should succeed");
 
     // `Override` must define its own `describe/1` (the flattened
     // `announce` stays inherited from `Base` — Beamtalk classes don't
@@ -546,9 +532,9 @@ fn subclass_override_of_a_flattened_provision_is_reached_from_inherited_self_sen
         "expected Base's flattened announce/1 (self describe) in generated code, got:\n{code}"
     );
     assert!(
-        code.contains("call 'maps':'get'('__class_mod__', "),
+        code.contains("call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'describe', [])"),
         "flattened announce's `self describe` must dispatch on the instance's class module \
-         so a subclass override is reached, got:\n{code}"
+         (the run-time helper resolves it) so a subclass override is reached, got:\n{code}"
     );
 }
 

@@ -453,3 +453,85 @@ fn range_format_doc_commented_method_keeps_comments_in_unit() {
         "b formatted: {out}"
     );
 }
+
+// ── Range formatting: construct kinds and degenerate ranges ───────────────
+
+/// Source that is already canonical yields no edits and nothing unapplied,
+/// whatever the range.
+#[test]
+fn range_format_already_formatted_source_yields_no_edits() {
+    let canonical = format_source(TWO_CLASSES).expect("valid source");
+    let edits = range_format::format_range_edits(&canonical, 0, canonical.len()).unwrap();
+    assert_eq!(edits, range_format::RangeEdits::default());
+}
+
+/// A caret in the blank line between two constructs touches neither, so
+/// nothing is formatted even though the document as a whole needs it.
+#[test]
+fn range_format_caret_between_constructs_formats_nothing() {
+    let gap = TWO_CLASSES.find("\n\n").unwrap() + 1;
+    let edits = range_format::format_range_edits(TWO_CLASSES, gap, gap).unwrap();
+    assert_eq!(edits, range_format::RangeEdits::default());
+}
+
+/// A reversed range (end before start) selects the same constructs as the
+/// forward range.
+#[test]
+fn range_format_reversed_range_matches_forward_range() {
+    let start = TWO_CLASSES.find("two").unwrap();
+    let forward = range_format::format_range_edits(TWO_CLASSES, start, start + 3).unwrap();
+    let reversed = range_format::format_range_edits(TWO_CLASSES, start + 3, start).unwrap();
+    assert!(
+        !forward.edits.is_empty(),
+        "selected construct needs formatting"
+    );
+    assert_eq!(forward, reversed);
+}
+
+/// Standalone method definitions (`Foo >> sel => …`) are separate constructs.
+#[test]
+fn range_format_standalone_method_leaves_sibling_untouched() {
+    let src = "Foo >> a   =>   1\n\nFoo >> b   =>   2\n";
+    let start = src.find("b   =>").unwrap();
+    let edits = range_format::format_range_edits(src, start, start + 1)
+        .unwrap()
+        .edits;
+    assert!(!edits.is_empty(), "selected method needs formatting");
+    let out = apply_byte_edits(src, &edits);
+    assert!(out.contains("Foo >> a   =>   1"), "a unchanged: {out}");
+    assert!(!out.contains("Foo >> b   =>   2"), "b formatted: {out}");
+}
+
+/// Top-level script expressions are separate constructs.
+#[test]
+fn range_format_script_expression_leaves_sibling_untouched() {
+    let src = "x   :=   1\n\ny   :=   2\n";
+    let start = src.find("y   :=").unwrap();
+    let edits = range_format::format_range_edits(src, start, start + 1)
+        .unwrap()
+        .edits;
+    assert!(!edits.is_empty(), "selected expression needs formatting");
+    let out = apply_byte_edits(src, &edits);
+    assert!(out.starts_with("x   :=   1\n"), "x unchanged: {out}");
+    assert!(!out.contains("y   :=   2"), "y formatted: {out}");
+}
+
+/// Type aliases are separate constructs.
+#[test]
+fn range_format_type_alias_leaves_sibling_untouched() {
+    let src = "type  AliasA  =  Integer\n\ntype  AliasB  =  String\n";
+    let start = src.find("AliasB").unwrap();
+    let edits = range_format::format_range_edits(src, start, start + 1)
+        .unwrap()
+        .edits;
+    assert!(!edits.is_empty(), "selected alias needs formatting");
+    let out = apply_byte_edits(src, &edits);
+    assert!(
+        out.starts_with("type  AliasA  =  Integer\n"),
+        "A unchanged: {out}"
+    );
+    assert!(
+        !out.contains("type  AliasB  =  String"),
+        "B formatted: {out}"
+    );
+}

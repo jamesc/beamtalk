@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: `self error:` in a top-level block (see legacy_block_self_send).
+fail := [self error: "boom"]

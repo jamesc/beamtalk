@@ -154,7 +154,7 @@ migration: of 318 snapshots, only 1 contained a `letrec` loop, 1 `$bt_nlr`,
 corpus over the state-threading matrix:
 
 ```
-{DirectParams, TupleAcc, Hybrid, StateAcc-fallback}
+{DirectParams, TupleAcc, StateAcc-fallback}
   × {Actor, ValueType, ClassMethod}
   × {NLR present/absent}
   × {class-var mutated/not}
@@ -174,7 +174,7 @@ against `crates/beamtalk-core/src/codegen/core_erlang/control_flow/mod.rs`'s
 | DirectParams × Actor | `while_true_simple` (pre-existing) |
 | DirectParams × ValueType | `letrec_direct_params_value_and_class` |
 | DirectParams × ClassMethod | `letrec_direct_params_value_and_class` |
-| Hybrid × Actor | `letrec_hybrid_actor` |
+| Actor loop writing a field and a local (the deleted `Hybrid` cell, BT-5950) | `letrec_field_write_actor` |
 | TupleAcc × Actor | `foldl_tuple_acc_actor` (incl. early-exit ops: `detect:`, `anySatisfy:`, `takeWhile:`) |
 | StateAcc-fallback × Actor (letrec) | `letrec_stateacc_fallbacks` (self-send, condition-state-effects, control-flow-mutations, nested-list-op-cross-scope reasons) |
 | StateAcc-fallback × Actor (foldl) | `foldl_stateacc_fallbacks` (control-flow-mutations, destructure-as-last-expr reasons) |
@@ -200,10 +200,6 @@ against `crates/beamtalk-core/src/codegen/core_erlang/control_flow/mod.rs`'s
   `false` there. Confirmed via diagnostic
   `"StateAcc fallback — not a letrec loop"`. See
   `foldl_value_type_and_class_method`.
-- **Hybrid × ValueType / ClassMethod** — `ThreadingPlan::select_hybrid_params`
-  requires `context == CodeGenContext::Actor` (`control_flow/mod.rs:473-495`);
-  value types have no actor `State` to extract fields from, and class
-  methods route through the same fresh-map compat shim as ValueType.
 - **Class-var mutation inside a conditional branch arm** (e.g.
   `flag ifTrue: [self.classVar := ...]` inside a `class` method) — attempted
   and confirmed **unsupported by the current compiler**: it raises a

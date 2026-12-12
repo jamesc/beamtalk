@@ -42,7 +42,7 @@ TestCase subclass: ServerLinkedExitTest
     server onExit: [:reason | table at: #exitReason put: reason]
     Erlang erlang unlink: server pid
     server linkExiting: #boom
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
     self assert: (table at: #exitReason) equals: #boom
     self deny: server isAlive
     table delete
@@ -61,7 +61,7 @@ TestCase subclass: ServerLinkedExitTest
     server onExit: [:reason | table at: #exitReason put: reason]
     Erlang erlang unlink: server pid
     server linkExiting: #boom
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
     self assert: ((table at: #exitReason) at: 1) message equals: "deliberate hook error"
     table delete

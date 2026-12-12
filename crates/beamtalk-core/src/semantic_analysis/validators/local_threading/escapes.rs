@@ -62,6 +62,10 @@ pub(super) enum Escape {
     /// literal: the loop runs its condition as a closure in every context
     /// (BT-4062, `block_facts::while_body_block`).
     ConditionBodyNotLiteral(EcoString),
+    /// The comparator of `sort:` (BT-6034): `lists:sort/2` chooses the order
+    /// and number of comparisons and needs a plain boolean back, so a write
+    /// to a captured local cannot be threaded and would be order-dependent.
+    SortComparator(EcoString),
 }
 
 impl Escape {
@@ -103,6 +107,11 @@ impl Escape {
             Self::ConditionBodyNotLiteral(selector) => format!(
                 "used as the condition of a `{selector}` whose body is not a block literal, \
                  which the compiler runs as a closure and does not thread it through"
+            ),
+            Self::SortComparator(selector) => format!(
+                "used as the comparator of `{selector}`, which may not assign a captured \
+                 variable: the sort decides the order and number of comparisons, so the \
+                 result would depend on an unspecified call order"
             ),
             Self::ExceptionNotInlined(selector) => format!(
                 "of an `{selector}` whose blocks are not all written in place, which the compiler \
@@ -155,6 +164,11 @@ impl Escape {
             Self::ConditionBodyNotLiteral(selector) => format!(
                 "write the loop body directly, wrapping a block value in a literal \
                  (`[...] {selector} [body value]`), or assign `{name}` in a literal loop body"
+            ),
+            Self::SortComparator(selector) => format!(
+                "keep the `{selector}` comparator free of assignments: compute `{name}` outside \
+                 the sort (`items {selector} [:a :b | a < b]`, then `{name} := ...`), or fold with \
+                 `inject:into:` or a loop"
             ),
             Self::ExceptionNotInlined(selector) => format!(
                 "write both blocks of the `{selector}` directly, wrapping a block value in a \

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: a field write whose value is control flow that writes a field, in a
+// top-level block (see legacy_block_self_send).
+flag := true
+bump := [self.a := flag ifTrue: [self.b := 1. 2] ifFalse: [3]]

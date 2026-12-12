@@ -50,7 +50,7 @@ use beamtalk_core::source_analysis::Span;
 /// decide whether a bare field-write arm threads). Adding `SelfVt` support
 /// later is the one-line change ADR 0122's Implementation 9 "Out of Scope"
 /// note describes — extend this list, nothing else.
-const MATCH_ARM_FAMILIES: &[VersionPrefix] = &[VersionPrefix::State];
+const MATCH_ARM_FAMILIES: &[VersionPrefix] = &[VersionPrefix::Bindings];
 
 /// How the arms of one `match:` thread state: every arm hands back
 /// `{Value, StateAcc}` rooted at `base_state`. `arm` is set when the `match:` is a

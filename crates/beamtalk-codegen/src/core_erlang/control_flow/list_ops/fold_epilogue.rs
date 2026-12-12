@@ -53,8 +53,7 @@ impl BodyKind {
             | Self::FoldlTakeWhile { .. }
             | Self::FoldlDropWhile { .. }
             | Self::FoldlPartition { .. }
-            | Self::FoldlGroupBy { .. }
-            | Self::FoldlSort { .. } => true,
+            | Self::FoldlGroupBy { .. } => true,
         }
     }
 
@@ -83,8 +82,7 @@ impl BodyKind {
             | Self::FoldlTakeWhile { .. }
             | Self::FoldlDropWhile { .. }
             | Self::FoldlPartition { .. }
-            | Self::FoldlGroupBy { .. }
-            | Self::FoldlSort { .. } => None,
+            | Self::FoldlGroupBy { .. } => None,
         }
     }
 
@@ -129,9 +127,6 @@ impl BodyKind {
             }
             Self::FoldlGroupBy { item_var } => {
                 generator.lower_foldl_epilogue_group_by(item_var, cx, stmts);
-            }
-            Self::FoldlSort { state_key_var } => {
-                generator.lower_foldl_epilogue_sort(state_key_var, cx, stmts);
             }
             // These bind no predicate variable, so they have no epilogue.
             Self::FoldlDo | Self::FoldlCollect | Self::FoldlInject => {}
@@ -499,40 +494,6 @@ impl CoreErlangGenerator {
         stmts.push(Self::fold_accumulator(
             carry,
             FoldAccValue::opaque(value),
-            cx.span,
-        ));
-    }
-
-    // FoldlSort — write the comparator's final state back to its
-    // process-dictionary key, then answer the predicate to `lists:sort/2`.
-    // Always map mode (the generator builds the plan without a tuple
-    // accumulator), so the final state is a `StateAcc{N}`.
-    fn lower_foldl_epilogue_sort(
-        &mut self,
-        state_key_var: &str,
-        cx: EpilogueCx<'_>,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) {
-        let final_state = if cx.has_mutations {
-            self.current_state_var()
-        } else {
-            "StateAcc".to_string()
-        };
-        // The lambda answers the predicate; the `StateAcc{N}` leaves it
-        // through the process dictionary (`erlang:put`), and that map is
-        // what the tag records as carried.
-        stmts.push(Self::fold_accumulator(
-            FoldCarry::StateMap,
-            FoldAccValue::opaque(form::let_in(
-                leaf::var("_"),
-                form::call(
-                    "erlang",
-                    "put",
-                    [leaf::var(state_key_var.to_string()), leaf::var(final_state)],
-                ),
-                leaf::var(cx.pv.to_string()),
-                Layout::Flat,
-            )),
             cx.span,
         ));
     }

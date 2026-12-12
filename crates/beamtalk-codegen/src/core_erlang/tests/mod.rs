@@ -237,6 +237,28 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
     .expect("codegen should succeed")
 }
 
+/// BT-6034: parses `src` and runs codegen, answering the error it refuses with
+/// (`None` if it compiles). The refusal tests of a `sort:` comparator that
+/// writes an outer local, which semantic analysis rejects before codegen.
+pub(crate) fn codegen_error(src: &str) -> Option<crate::core_erlang::CodeGenError> {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    crate::core_erlang::generate_module(&module, crate::core_erlang::CodegenOptions::new("test"))
+        .err()
+}
+
+/// BT-6034: asserts codegen refuses `src` because a `sort:` comparator assigns a
+/// captured variable (never lowering it, never dropping the write).
+pub(crate) fn assert_sort_comparator_write_refused(label: &str, src: &str) {
+    match codegen_error(src) {
+        Some(crate::core_erlang::CodeGenError::UnsupportedFeature { feature, .. }) => assert!(
+            feature.contains("`sort:` comparator that assigns a captured variable"),
+            "[{label}] wrong refusal: {feature}"
+        ),
+        other => panic!("[{label}] expected the sort: comparator refusal, got {other:?}:\n{src}"),
+    }
+}
+
 /// Asserts that `src` parses with no diagnostics at all.
 ///
 /// [`codegen_named`] discards parse diagnostics and emits whatever survived
@@ -312,31 +334,6 @@ pub(crate) fn assert_selector_sent_only_by_fallback(code: &str, selector: &str) 
     }
 }
 
-thread_local! {
-    /// Set by [`pin_threaded_lowering`] on the calling test's thread.
-    pub(crate) static THREADED_LOWERING_PINNED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-/// Restores cell mode as the default lowering on drop.
-pub(crate) struct ThreadedLoweringPin;
-
-impl Drop for ThreadedLoweringPin {
-    fn drop(&mut self) {
-        THREADED_LOWERING_PINNED.with(|p| p.set(false));
-    }
-}
-
-/// ADR 0156 Phase 2 (BT-5949): for the rest of the calling test, `generate_module`
-/// lowers actor instance methods on the threaded `State`, as it did before cell mode
-/// became the default. The test pins the bracket machinery that the methods which
-/// still opt out of cell mode use; it is deleted with that machinery.
-#[must_use]
-pub(crate) fn pin_threaded_lowering() -> ThreadedLoweringPin {
-    THREADED_LOWERING_PINNED.with(|p| p.set(true));
-    ThreadedLoweringPin
-}
-
 /// Parse `src` as a Beamtalk module and run codegen, answering the codegen error's message
 /// instead of panicking (for the corpora that assert a shape is a compile error).
 pub(crate) fn compile(src: &str) -> std::result::Result<String, String> {
@@ -368,15 +365,6 @@ pub(crate) fn verifier_report(
     })
 }
 
-/// BT-5974: whether `report` is a typed statement-walker rejection: a
-/// construct the walker unpacks as a carrier lowered to a plain value
-/// (`Lowered::into_carrier`). A fault that restores a pre-fix shape there is
-/// caught at the site, before the `ThreadedIr` verifier would see the gap it
-/// leaves, so a fault-injection corpus counts it as a detection.
-pub(crate) fn typed_site_rejection(report: &str) -> bool {
-    report.contains("expected a state-threading carrier, got a plain value")
-}
-
 /// Builds a Module with a `Value subclass: Point` with x and y slots.
 pub(crate) fn make_value_subclass_point() -> Module {
     let class = ClassDefinition {
@@ -403,6 +391,7 @@ pub(crate) fn make_value_subclass_point() -> Module {
 }
 
 mod actor_cell_mode;
+mod actor_cell_mode_reduced;
 mod analysis_handoff;
 mod arm_local_slot_verifier_corpus;
 mod arm_operand_carrier_corpus;
@@ -411,6 +400,7 @@ mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
 mod cascade_operand_state_corpus;
+mod cell_loop_guard_lift_corpus;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
@@ -432,15 +422,12 @@ mod ffi_conditional_selector_corpus;
 mod ffi_delegate_direct_call;
 mod ffi_direct_call;
 mod field_assignment_value_position;
-mod field_write_sites;
+mod field_rebind_in_loop_corpus;
 mod fold_acc_shape_agreement;
 mod fold_locals_carried_corpus;
 mod fresh_temp_namespace;
 mod gen_server;
 mod guard_returns;
-mod guarded_op_loops;
-mod hybrid_field_rebind_corpus;
-mod hybrid_loop_nlr_corpus;
 mod inline_block_local_in_loop_corpus;
 mod keyed_fold_corpus;
 mod late_field_operand_order;
@@ -456,13 +443,16 @@ mod local_producer_agreement_repl;
 mod local_rebind_verifier_corpus;
 mod loop_body_conditional_receiver_corpus;
 mod loop_body_self_send_operand_corpus;
+mod loop_cell_mode;
 mod match_fallthrough_goto;
 mod match_fallthrough_sharing;
 mod match_scrutinee_frame_corpus;
 mod match_scrutinee_state_corpus;
 mod module_info;
+mod nested_counted_loop_lift_corpus;
 mod nlr;
 mod nlr_closure_call_corpus;
+mod nlr_in_field_writing_loop_corpus;
 mod number_comparison_right_operand;
 mod number_comparison_right_operand_corpus;
 mod on_do_emission;
@@ -483,13 +473,9 @@ mod return_threading_construct;
 mod sealed_self_dispatch;
 mod shadowed_class_direct_calls;
 mod sibling_snapshot;
-mod stale_read_sites;
 mod string_symbol_comparison_right_operand;
-mod super_send_outside_producer;
 mod super_send_value_position_corpus;
 mod supervisor;
-mod synced_call_sites_corpus;
-mod synced_calls;
 mod threaded_locals;
 mod threaded_locals_agreement;
 mod tier2_dead_corpus;
@@ -502,6 +488,7 @@ mod value_inherited_target;
 mod value_position_assignment_agreement;
 mod value_type_conditional_family_verifier_corpus;
 mod value_type_fold_family_corpus;
+mod value_type_loop_guard_lift_corpus;
 mod verifier_surfacing;
 mod while_condition_binding_corpus;
 mod while_condition_carrier_corpus;
@@ -521,3 +508,5 @@ fn erlc_rejected_rows_names_exactly_the_bad_rows() {
     assert_eq!(rejected, vec![1, 3]);
     assert!(erlc_rejected_rows(&[("a", good), ("c", good)]).is_ok());
 }
+
+mod generated_sources;

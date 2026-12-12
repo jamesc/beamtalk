@@ -13,23 +13,17 @@
 //! (`VerifyError::StaleConstructSeed`, BT-4206). Everywhere else the prelude is
 //! rendered inside the tuple, ahead of the seed (the inline path).
 //!
-//! [`a_producer_match_seeds_its_arms_from_the_state_after_the_scrutinee`]
+//! [`a_producer_match_in_an_actor_has_no_state_seed_to_read_stale`]
 //! checks the generated output over scrutinee x arm x position in an actor
-//! instance method; [`the_verifier_reports_a_seed_read_before_the_scrutinee`]
-//! shows the verifier catches the pre-fix ordering
-//! ([`Fault::SeedBeforeScrutinee`]) on every row; and
+//! instance method (BT-5982: cell mode threads no `State`, so there is no seed to
+//! be stale; the verifier proof of the pre-fix ordering went with the threaded
+//! lowering); and
 //! [`inline_path_producer_matches_compile`] /
 //! [`repl_producer_matches_verify`] cover the inline path: class methods,
 //! value-type and plain-object methods, and the REPL.
 
 use super::while_condition_binding_corpus::repl_report;
 use super::{assert_all_compile_through_erlc, codegen};
-// Only the `#[cfg(debug_assertions)]` verifier test uses these (the verifier
-// itself is a debug-build check), so gate the imports the same way.
-#[cfg(debug_assertions)]
-use super::verifier_report;
-#[cfg(debug_assertions)]
-use crate::core_erlang::fault::Fault;
 
 /// Scrutinees whose evaluation steps the actor `State` (a self-send that
 /// writes a field, alone and as an operand).
@@ -249,15 +243,48 @@ fn check_seeds(src: &str, out: &str) -> usize {
     seeds
 }
 
+/// How many scratch seeds of `out` start from an actor `State` version (`State`,
+/// `State1`, ...), as opposed to a local scratch accumulator (`StateAcc`) or a
+/// fresh map.
+fn actor_state_seeds(out: &str) -> usize {
+    out.match_indices("let _SeededState")
+        .filter(|&(at, _)| {
+            let line = &out[at..];
+            let Some(close) = line.find(" in ") else {
+                return false;
+            };
+            let base = line[..close]
+                .rsplit(", ")
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(')')
+                .trim();
+            base.strip_prefix("State")
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+        })
+        .count()
+}
+
+/// In an actor instance method (cell mode, ADR 0156) no actor `State` is threaded,
+/// so a producer `match:`'s scratch seed holds only the arms' locals and can
+/// never read a stale `State` version: the scrutinee x arm x position grid
+/// compiles through the verifier and `erlc` with no `State`-based seed at all.
+/// (The run-time answer, the arms seeing the scrutinee's writes, is
+/// `stdlib/test/match_scrutinee_state_test.bt`.)
 #[test]
-fn a_producer_match_seeds_its_arms_from_the_state_after_the_scrutinee() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut seeded = 0;
-    for src in actor_programs() {
+fn a_producer_match_in_an_actor_has_no_state_seed_to_read_stale() {
+    let mut rows = Vec::new();
+    for (i, src) in actor_programs().into_iter().enumerate() {
         let out = codegen(&src);
-        seeded += check_seeds(&src, &out);
+        assert_eq!(
+            actor_state_seeds(&out),
+            0,
+            "an actor method threads no `State`, so no seed reads one\n{src}\n{out}"
+        );
+        rows.push((format!("actor_match_{i}"), out));
     }
-    assert!(seeded > 20, "only {seeded} seeds compared");
+    assert!(rows.len() >= 100, "only {} programs compiled", rows.len());
+    assert_all_compile_through_erlc(&rows);
 }
 
 /// The oracle sees only bindings in scope: a `State` bound in another
@@ -282,36 +309,6 @@ fn newest_state_before_is_scoped_to_the_enclosing_function_and_open_clauses() {
     assert_eq!(
         newest_state_before(out, first_fn).as_deref(),
         Some("State9")
-    );
-}
-
-/// BT-4206: with the scratch seed read before the scrutinee compiles (the
-/// pre-BT-4196 ordering, [`Fault::SeedBeforeScrutinee`]) every
-/// actor row reports `StaleConstructSeed`: the verifier, not the output scan,
-/// catches a seed that skips the scrutinee's `State` step.
-#[cfg(debug_assertions)]
-#[test]
-fn the_verifier_reports_a_seed_read_before_the_scrutinee() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let programs = actor_programs();
-    for src in &programs {
-        assert_eq!(verifier_report(src, None), None, "control:\n{src}");
-    }
-    let missed: Vec<String> = programs
-        .iter()
-        .filter_map(|src| {
-            let report = verifier_report(src, Some(Fault::SeedBeforeScrutinee));
-            (!report
-                .as_deref()
-                .is_some_and(|r| r.contains("StaleConstructSeed")))
-            .then(|| format!("{src}\n=> {report:?}"))
-        })
-        .collect();
-    assert!(
-        missed.is_empty(),
-        "{} row(s) where the verifier missed the stale seed:\n{}",
-        missed.len(),
-        missed.join("\n\n")
     );
 }
 

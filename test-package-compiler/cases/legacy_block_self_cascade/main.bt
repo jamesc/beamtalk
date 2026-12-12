@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6011: a cascade of `self` sends in a top-level block (see legacy_block_self_send).
+both := [self record: 1; record: 2]

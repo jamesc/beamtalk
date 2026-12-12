@@ -40,7 +40,15 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// those conventions call, so the number moved to `4` under a new key and a
 /// module built by an older compiler (no `module_abi`) is refused with a clear
 /// message instead of failing with `undef`.
-pub(super) const MODULE_ABI: i64 = 4;
+///
+/// `5` is ADR 0156's single home for actor state. A compiled actor method
+/// stores the `State` it is given to the actor-state cell on entry and answers
+/// the cell on exit; no compiled code threads a state of its own. A module of
+/// ABI `4` threads `State` and relies on the callee answering the state it
+/// threaded: an old caller that passes `State` to a new callee, or a new
+/// caller that reads the cell after an old callee, would see a cell that is
+/// behind, silently. The gate refuses the older module at load instead.
+pub(super) const MODULE_ABI: i64 = 5;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
@@ -78,8 +86,9 @@ pub(crate) struct MetaProvenance<'a> {
     /// `withAll:`); emitted as `'overrides_species_construction' => 'true'`
     /// (omitted when `false`). Read only for the species-dependent selectors.
     pub overrides_species_construction: bool,
-    /// BT-4280: the class's compiled instance methods thread actor `State`
-    /// (`ClassHierarchy::threads_actor_state`); emitted as
+    /// BT-4280: the class's compiled instance methods are cell-mode actor
+    /// methods that store their `State` argument to the cell on entry and answer
+    /// the cell (ADR 0156; `ClassHierarchy::threads_actor_state`); emitted as
     /// `'threads_actor_state' => 'true'` (omitted when `false`, which the
     /// runtime reads the same as a module compiled before the flag existed).
     /// `beamtalk_dispatch:inherited_target/2` reads it to let a subclass's

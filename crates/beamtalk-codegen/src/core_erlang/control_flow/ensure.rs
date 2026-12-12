@@ -7,8 +7,8 @@
 use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::threaded_ir::{
-    self, EnsureCleanup, EnsureForeignNlr, EnsureNlrRelay, ForeignCleanupBody, NlrCarry,
-    RethrowSlot, VersionPrefix,
+    EnsureCleanup, EnsureForeignNlr, EnsureNlrRelay, ForeignCleanupBody, NlrCarry, RethrowSlot,
+    VersionPrefix,
 };
 use super::super::{CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
@@ -91,27 +91,6 @@ impl CoreErlangGenerator {
             " ()"
         ]);
         let reraise = Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone());
-        // Cell mode (ADR 0156): the cleanup writes the cell in place, so a `^`
-        // of another method of this actor that unwinds through this catch
-        // leaves the cell ahead of the state it carries, and the method that
-        // answers it commits the cell (ADR 0146). `note_unwound/1` tells the
-        // test-build commit check, as the structural fallback's catch does
-        // (BT-4536); it does nothing for any other exception. Gated on cell mode
-        // so default-mode output stays unchanged (BT-5977); a threaded method
-        // whose `ensure:` does not inline (a non-literal receiver) shares this
-        // path and is not covered here.
-        let reraise = if writes_cell && self.in_cell_mode_method() {
-            form::seq(
-                actor_state_call(
-                    actor_state_helper::NOTE_UNWOUND,
-                    [leaf::var(error_var.clone())],
-                ),
-                reraise,
-                Layout::Flat,
-            )
-        } else {
-            reraise
-        };
         let other = form::seq(cleanup_apply, reraise, Layout::Flat);
         let catch = self.ensure_catch(
             EnsureCatchTriple {
@@ -120,7 +99,7 @@ impl CoreErlangGenerator {
                 stack_var,
                 carried_var: None,
             },
-            (carry, false, self.synced_calls_active()),
+            (carry, false, false),
             EnsureCleanup::Closure { writes_cell },
             (relay, None),
             other,
@@ -288,7 +267,7 @@ impl CoreErlangGenerator {
             prefix: outer_prefix,
             state: current_state,
             private_scratch,
-        } = self.exception_body_outer_state(receiver_block.span);
+        } = self.exception_body_outer_state();
         // seed `__local__` keys for outer locals mutated by the try
         // (receiver) block or the cleanup block — mirrors `on:do:`'s seeding
         // (see `generate_on_do_with_mutations`) so a local written only
@@ -313,22 +292,13 @@ impl CoreErlangGenerator {
         // ADR 0137 §5: entering the `ensure:` stores the current `State` to the
         // cell, so a closure the protected body runs reads it, and the cleanup an
         // error runs starts from it.
-        let cell_boundary = self.synced_calls_active() && !private_scratch;
-        let entry_store = if cell_boundary {
-            form::let_discard(threaded_ir::cell_put_call(leaf::var("StateAcc")))
-        } else {
-            Document::Nil
-        };
         let mut docs: Vec<Document<'static>> = vec![docvec![
             seed_doc,
             form::let_prefix(leaf::var("StateAcc"), leaf::var(base_state)),
-            entry_store,
             "try ",
         ]];
 
-        // Generate try body with state threading; every field write in it also
-        // stores to the cell (write-through).
-        self.ensure_write_through += usize::from(cell_boundary);
+        // Generate try body with state threading.
         let try_arm = self.push_exception_arm(
             &mut docs,
             receiver_block,
@@ -336,7 +306,6 @@ impl CoreErlangGenerator {
             outer_version,
             arm.as_ref(),
         );
-        self.ensure_write_through -= usize::from(cell_boundary);
         let (try_result_var, try_final, try_slot) = try_arm?;
         // Return {Result, State[, Family]} from try body
         docs.push(self.close_exception_result_tuple(
@@ -381,7 +350,7 @@ impl CoreErlangGenerator {
             cleanup_block,
             &families,
             arm.as_ref(),
-            (cell_boundary, private_scratch),
+            (false, private_scratch),
             outer_version,
             receiver_block.span,
         )?;

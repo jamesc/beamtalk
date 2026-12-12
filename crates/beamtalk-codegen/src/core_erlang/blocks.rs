@@ -153,7 +153,7 @@ impl CoreErlangGenerator {
     /// Field writes (`self.x := ...`) in an actor closure go through the
     /// actor-state cell (ADR 0137); self-sends in one are ordinary messages.
     pub(super) fn generate_block(&mut self, block: &Block) -> Result<Document<'static>> {
-        self.with_actor_closure(block.span, |this| this.generate_block_fun(block))
+        self.with_actor_closure(|this| this.generate_block_fun(block))
     }
 
     /// The `fun` of [`Self::generate_block`], a plain `fun` or the unrun closure of a writing block.

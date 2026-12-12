@@ -107,7 +107,10 @@ typed Object subclass: Announcer
   // === Announcing ===
 
   /// Announce an event asynchronously (fire-and-forget). Delivers to every
-  /// subscriber of the event's class or any ancestor (MRO matching).
+  /// subscriber of the event's class or any ancestor (MRO matching). Each
+  /// subscription's block runs one announcement at a time, in the order the
+  /// announcements were made by one sender; a slow block delays only its own
+  /// subscription's later announcements, never the sender or other subscriptions.
   ///
   /// ## Examples
   /// ```beamtalk

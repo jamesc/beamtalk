@@ -144,7 +144,7 @@ impl CoreErlangGenerator {
             && !self.in_class_method()
             && !self.in_cell_closure()
         {
-            eligible.push(VersionPrefix::State);
+            eligible.push(VersionPrefix::Bindings);
         }
         if matches!(self.context, CodeGenContext::ValueType) && !self.in_class_method() {
             eligible.push(VersionPrefix::SelfVt);
@@ -179,7 +179,7 @@ impl CoreErlangGenerator {
         expr: &Expression,
     ) -> bool {
         match prefix {
-            VersionPrefix::State => true,
+            VersionPrefix::Bindings => true,
             VersionPrefix::SelfVt => {
                 !self.in_class_method()
                     && matches!(self.context, CodeGenContext::ValueType)
@@ -220,7 +220,7 @@ impl CoreErlangGenerator {
             .filter(|prefix| {
                 // `State` needs no body walk at all — see
                 // `Self::is_family_mutation`'s doc comment.
-                matches!(prefix, VersionPrefix::State)
+                matches!(prefix, VersionPrefix::Bindings)
                     || body.body.iter().any(|stmt| {
                         let mut hit = false;
                         beamtalk_core::ast_walker::walk_expression(&stmt.expression, &mut |e| {
@@ -238,7 +238,7 @@ impl CoreErlangGenerator {
 
     /// Emits a codegen diagnostic for the calling convention chosen for a loop.
     ///
-    /// Reports which optimization mode was selected (direct-params, tuple-acc, hybrid,
+    /// Reports which optimization mode was selected (direct-params, tuple-acc,
     /// or `StateAcc` fallback with reason). Also emits a large-arity warning when >8 params
     /// are extracted. Gated by `BEAMTALK_CODEGEN_DIAGNOSTICS=1`.
     pub(in crate::core_erlang) fn emit_loop_convention_diagnostic(
@@ -253,7 +253,6 @@ impl CoreErlangGenerator {
             .span_to_line(span)
             .map_or(String::new(), |l| format!(" at line {l}"));
         let n_locals = plan.threaded_locals.len();
-        let n_readonly = plan.readonly_fields.len();
         let convention = plan.convention_label();
 
         if matches!(plan.fallback_reason, StateAccFallbackReason::None) {
@@ -264,9 +263,6 @@ impl CoreErlangGenerator {
                 }
                 "tuple-acc" => {
                     format!("{n_locals} locals in tuple accumulator")
-                }
-                "hybrid" => {
-                    format!("{n_locals} locals + {n_readonly} read-only fields as direct params")
                 }
                 _ => String::new(),
             };
@@ -284,8 +280,8 @@ impl CoreErlangGenerator {
         }
 
         // Large extracted arity diagnostic (>8 direct fun params)
-        let total = plan.total_extracted_params();
-        if total > 8 && (plan.use_direct_params || plan.use_hybrid_params) {
+        let total = n_locals;
+        if total > 8 && plan.use_direct_params {
             self.emit_codegen_diagnostic(
                 format!("Loop{line_info}: {total} extracted params"),
                 span,
@@ -1077,6 +1073,18 @@ impl CoreErlangGenerator {
         expr: &Expression,
         threaded_locals: &[String],
     ) -> bool {
+        self.nested_counted_loop_body(expr, threaded_locals)
+            .is_some()
+    }
+
+    /// BT-6032: the body block of the nested counted loop
+    /// [`Self::expr_has_nested_counted_loop_threading`] finds in `expr`, with
+    /// the locals that loop itself threads.
+    pub(super) fn nested_counted_loop_body<'a>(
+        &self,
+        expr: &'a Expression,
+        threaded_locals: &[String],
+    ) -> Option<(&'a beamtalk_core::ast::Block, Vec<String>)> {
         use beamtalk_core::ast::MessageSelector;
 
         let inner = match expr.unwrap_parens() {
@@ -1089,7 +1097,7 @@ impl CoreErlangGenerator {
             ..
         } = inner
         else {
-            return false;
+            return None;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         let body_block = match Self::block_arg_for_selector(&sel, arguments) {
@@ -1098,14 +1106,17 @@ impl CoreErlangGenerator {
             {
                 block
             }
-            _ => return false,
+            _ => return None,
         };
 
         // The inner counted loop threads back exactly the outer locals its own body
         // mutates (read+write or write-only). If any of those overlap the threaded set
         // the outer loop must thread, the inner tuple must be unpacked into StateAcc.
         let inner_threaded = self.loop_threaded_locals(body_block, None);
-        inner_threaded.iter().any(|v| threaded_locals.contains(v))
+        inner_threaded
+            .iter()
+            .any(|v| threaded_locals.contains(v))
+            .then_some((body_block, inner_threaded))
     }
 
     /// Returns `true` if `expr` is a list op (do:, collect:, select:, reject:,

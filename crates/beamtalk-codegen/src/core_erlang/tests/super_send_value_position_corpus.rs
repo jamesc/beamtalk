@@ -20,7 +20,6 @@
 //! every root-form cell when the producer is switched off.
 
 use super::{assert_compiles_through_erlc, codegen};
-use crate::core_erlang::fault::{self, Fault};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const HEADER: &str = "Actor subclass: SuperValueProbe
@@ -138,23 +137,5 @@ fn super_send_value_position_corpus_threads_state() {
         "{} super-send case(s) fail verified codegen:\n\n{}",
         failures.len(),
         failures.join("\n\n")
-    );
-}
-
-#[test]
-fn the_super_send_corpus_fails_without_the_producer() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let escaped: Vec<String> = cases()
-        .iter()
-        .filter(|(_, _, root_form)| *root_form)
-        .filter(|(_, body, _)| {
-            !fault::with(Fault::SuperSendNotAProducer, || failure(body))
-                .is_some_and(|f| f.contains("StateEffectEscapesExpression"))
-        })
-        .map(|(name, _, _)| name.clone())
-        .collect();
-    assert!(
-        escaped.is_empty(),
-        "cells not reported without the super producer: {escaped:?}"
     );
 }
