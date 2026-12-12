@@ -212,11 +212,10 @@ pub(in crate::core_erlang) enum VerifyError {
     /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
     /// to unpack into.
     ///
-    /// `#[cfg(test)]`: this variant's sole constructor
-    /// ([`verify_nested_list_op_stateacc_compat`]) is itself test-only —
-    /// see that function's doc comment for why production never reaches
-    /// it structurally.
-    #[cfg(test)]
+    /// BT-6033: checked on every `Threaded` fold in any scope (the guard that
+    /// used to make it unreachable, `list_op_needs_stateacc_fallback`, is
+    /// retired, so this is what rejects a fold left on a `StateAcc` map under
+    /// a `DirectParams` loop).
     NestedStateAccFallbackUnderDirectParams { at: Span },
 
     /// ADR 0118 §Decision 5: a [`ThreadedValue`] whose prelude
@@ -1905,6 +1904,29 @@ impl VerifyWalk<'_> {
         }
     }
 
+    /// BT-6033, invariant class 3: a fold that fell back to a `StateAcc` map
+    /// for a real reason (a guard, not "no threaded locals") nested in a
+    /// `DirectParams` loop has no `StateAcc` for its `{value, StateAcc}` result
+    /// to unpack into.
+    fn check_nested_state_acc_under_direct_params(&mut self, mode: &ThreadingMode, at: Span) {
+        let real_fallback = match mode {
+            ThreadingMode::StateAcc(reason) => !matches!(
+                reason,
+                StateAccFallbackReason::None | StateAccFallbackReason::NoThreadedLocals
+            ),
+            _ => false,
+        };
+        if real_fallback
+            && self
+                .mode_stack
+                .iter()
+                .any(|m| matches!(m, ThreadingMode::DirectParams))
+        {
+            self.errors
+                .push(VerifyError::NestedStateAccFallbackUnderDirectParams { at });
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // ADR 0118 phase 3 (BT-3419) split the Threaded/ConditionalLoop arm in two
     fn walk_stmt(&mut self, stmt: &ThreadedStmt) {
         match stmt {
@@ -1948,6 +1970,7 @@ impl VerifyWalk<'_> {
                 ..
             } => {
                 self.check_class_method_mode(mode, produces, body, *span);
+                self.check_nested_state_acc_under_direct_params(mode, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
                 self.in_frame(stmt, |this| this.walk(body));

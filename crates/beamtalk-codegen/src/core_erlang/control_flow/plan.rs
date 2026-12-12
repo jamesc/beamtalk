@@ -232,8 +232,9 @@ impl LoopFamilyParam {
 /// it rebinds a local, never a field or the cell, so the loop carries exactly
 /// its threaded locals.
 ///
-/// BT-6033: nor does a nested list op whose block mutates an outer local (it
-/// is a tuple-acc fold, its locals rebound through this loop's frame), nor a
+/// BT-6033: nor does a nested list op whose block mutates an outer local (in a
+/// cell scope or a value type it is a tuple-acc fold, its locals rebound
+/// through this loop's frame; a REPL loop is never direct-params), nor a
 /// fold body ending in a destructure (its locals ride the tuple accumulator
 /// like a trailing `name := value`). The verifier rejects a `StateAcc` loop
 /// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
@@ -653,10 +654,12 @@ impl ThreadingPlan {
         // statement has its mode's shape (`FoldAccShapeMismatch`).
 
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
-        // A nested list op is always tuple-acc / direct-params, so no inner
-        // fold falls back to a `StateAcc` map under an enclosing
-        // direct-params loop. `VerifyError::NestedStateAccFallbackUnderDirectParams`
-        // and its hand-built-IR unit tests remain as regression pins.
+        // In a cell scope or a value type a nested list op is a tuple-acc
+        // fold; a REPL input's loops never thread locals (`NoThreadedLocals`,
+        // so never direct-params). Nothing else is left to guard, and
+        // `VerifyError::NestedStateAccFallbackUnderDirectParams` now rejects,
+        // in every scope, a fold on a `StateAcc` map under a direct-params
+        // loop (BT-6033 made it a production check).
 
         // Determine fallback reason when no optimized convention was selected.
         let optimized_selected = use_direct_params || use_tuple_acc;

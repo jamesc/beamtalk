@@ -612,3 +612,45 @@ fn pre_fix_list_op_mirror_is_rejected_by_the_verifier() {
         "{destructure_rejected} destructure-last cells rejected"
     );
 }
+
+/// Proof 4 (BT-6033, REPL): a REPL input's loops thread bindings, not
+/// locals, so none is ever `DirectParams` and a nested fold can never sit under
+/// one; and neither retired label appears. Every nested-list-op effect of the
+/// grid and every destructure-last form is compiled as a REPL input (verifier
+/// on); the answers are `tests/repl-protocol/cases/bt6033_nested_list_ops.btscript`.
+#[test]
+fn repl_loops_are_never_direct_params_over_a_nested_fold() {
+    let mut inputs: Vec<String> = Vec::new();
+    for lp in LOOPS {
+        for (kind, text) in EFFECTS {
+            if *kind == Effect::NestedListOp {
+                let body = lp.replace("{s}", text);
+                inputs.push(format!("acc := 0.\n{body}.\nacc\n"));
+            }
+        }
+    }
+    for form in DESTRUCTURE_LAST {
+        for lead in DESTRUCTURE_LEADS {
+            let body = form.replace("{s}", lead);
+            inputs.push(format!("acc := 0.\n{body}.\nacc\n"));
+        }
+    }
+    let mut loops = 0;
+    for src in &inputs {
+        let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(src));
+        if let Err(e) = result {
+            // A form the REPL itself rejects (parse) is not a counterexample.
+            assert!(e.starts_with("parse error"), "{src}: {e}");
+            continue;
+        }
+        for line in &lines {
+            loops += 1;
+            let mode = line.split("mode=").nth(1).unwrap_or("").trim();
+            assert!(
+                !mode.starts_with("DirectParams") && !is_lifted_reason(mode),
+                "{src}: {line}"
+            );
+        }
+    }
+    assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
+}

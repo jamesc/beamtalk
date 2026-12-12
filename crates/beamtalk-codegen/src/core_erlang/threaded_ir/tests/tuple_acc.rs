@@ -39,9 +39,9 @@ fn verify_tuple_acc_unpack_invariant(
 /// Compares `direct_params_selected` against whether a nested list op needs a
 /// `StateAcc` fallback.
 ///
-/// No production call site. BT-6033 retired the mirror that computed
-/// `inner_needs_stateacc_fallback`: every nested list op lowers in tuple-acc,
-/// so the case no longer arises. Kept as a regression pin.
+/// BT-6033 retired the mirror that computed `inner_needs_stateacc_fallback`;
+/// the production check is now `VerifyWalk::check_nested_state_acc_under_direct_params`
+/// (`class_method_scope.rs` pins it over hand-built IR). Kept as a regression pin.
 fn verify_nested_list_op_stateacc_compat(
     direct_params_selected: bool,
     inner_needs_stateacc_fallback: bool,
