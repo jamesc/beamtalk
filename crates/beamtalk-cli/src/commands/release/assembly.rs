@@ -1553,6 +1553,8 @@ pub(crate) fn resolve_long_path(path: &Utf8Path) -> Result<Utf8PathBuf> {
 mod tests {
     use super::super::closure::StagedApp;
     use super::*;
+    // Every use is in a `#[cfg(unix)]` test, so Windows would flag it unused.
+    #[cfg(unix)]
     use crate::commands::test_support::flat_report;
     use std::fs;
     use tempfile::TempDir;
