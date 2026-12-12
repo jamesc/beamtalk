@@ -16,7 +16,8 @@ via atomics:add/3, CAS loops, and ets:insert_new/2 on a key miss.
 
 Storage layout (BT-4103):
 - beamtalk_agg_class_stats (ETS set): {Class, Selector} → {Key, CounterRef,
-  SlotBase}. The always-on aggregates, bounded by classes × selectors. Rows
+  SlotBase}. The opt-in aggregates (written only while stats are on,
+  `enable_stats/0`; BT-5984), bounded by classes × selectors. Rows
   are never deleted once created; `clear/0` zeroes their slots in place and
   readers skip zero-call rows.
 - beamtalk_agg_pid (ETS set): {Pid, Selector} → {Key, CounterRef, SlotBase,
@@ -42,7 +43,7 @@ rows pin their birth array, so retained arrays total at most ~2× peak.
 No monitors, no retirement (BT-4103): per-pid rows used to be folded into a
 per-class rollup on each actor's `DOWN` (BT-4066), which monitored every actor
 and put ~2 messages per short-lived actor through this gen_server. Now the
-class table carries the always-on totals directly — it needs no per-actor
+class table carries the opt-in totals directly — it needs no per-actor
 machinery at all — and the enabled-only pid table is swept for dead pids by
 the periodic sweep timer (off the dispatch path), with no monitors armed. An
 actor's `monitored_by` is never touched by the trace store. Sweeping claims
@@ -66,8 +67,8 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
 
 -include_lib("kernel/include/logger.hrl").
 
-%% The always-on aggregate runs in the sender of every actor send: inline its
-%% helpers so a sample costs the ETS read and the atomics ops, not a chain of
+%% While stats are on (BT-5984) the aggregate runs in the sender of every actor
+%% send: inline its helpers so a sample costs the ETS read and the atomics ops, not a chain of
 %% local calls (BT-4265).
 -compile(
     {inline, [
@@ -343,7 +344,7 @@ record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class) ->
     end.
 
 do_record_dispatch(Pid, Selector, Duration, Outcome, _Mode, Class) ->
-    %% Always-on aggregates, keyed by {Class, Selector} only: no per-pid ETS
+    %% Opt-in aggregates (stats on, BT-5984), keyed by {Class, Selector} only: no per-pid ETS
     %% write, no message to the gen_server, no monitor (BT-4103).
     maybe_add_sample(ensure_class_slot(Class, Selector), Duration, Outcome),
     %% Per-actor detail only while tracing is enabled, and only for local
@@ -477,8 +478,8 @@ export_traces(_) ->
     {error, badarg}.
 
 -doc """
-Get aggregate stats: per-{Class, Selector} entries always, plus per-actor
-entries while tracing is enabled.
+Get aggregate stats: per-{Class, Selector} entries while stats are on
+(`enable_stats/0`), plus per-actor entries while tracing is enabled.
 """.
 -spec get_stats() -> map().
 get_stats() ->
@@ -571,7 +572,8 @@ telemetry_attached() ->
 %%====================================================================
 
 -doc """
-Record one completed actor send: the always-on aggregate and, while
+Record one completed actor send: the class aggregate (while stats are on,
+BT-5984) and, while
 tracing is enabled, a trace event. Called directly by
 `beamtalk_telemetry:dispatch_span/5` (BT-4113; it used to be the
 `[beamtalk, actor, dispatch, stop]` telemetry handler, which forced those
@@ -638,8 +640,8 @@ record_dispatch_exception(_Metadata, _Duration) ->
     ok.
 
 -doc """
-Record one actor `start` or `stop` (BT-4997): the always-on `{Class, Action}`
-aggregate and, while tracing is enabled, a trace event with `mode => lifecycle`
+Record one actor `start` or `stop` (BT-4997): the `{Class, Action}`
+aggregate (while stats are on, BT-5984) and, while tracing is enabled, a trace event with `mode => lifecycle`
 and duration 0 (lifecycle events are instantaneous). Called directly by
 `beamtalk_actor:lifecycle_started/1` / `lifecycle_stopped/2`, in the actor's
 own process, so the start/stop telemetry events can stay off when nobody
@@ -881,6 +883,9 @@ code_change(OldVsn, State, Extra) ->
     lists:foreach(fun beamtalk_telemetry:detach_handler/1, retired_telemetry_handler_ids()),
     ok = beamtalk_telemetry:refresh_dispatch_events(),
     ok = beamtalk_telemetry:refresh_lifecycle_events(),
+    %% BT-6091: a release with always-on aggregates never wrote the stats flag.
+    %% Derive it, so the upgraded store is in a defined state.
+    init_stats_flag(),
     beamtalk_hot_reload:code_change(OldVsn, upgrade_state(State), Extra).
 
 -doc """
@@ -1011,20 +1016,30 @@ fresh_counters() ->
     atomics:put(Allocator, 1, 1),
     persistent_term:put(?PT_COUNTERS, {Ref, ?INITIAL_COUNTER_SIZE, Allocator}).
 
--doc "Initialise persistent_term defaults.".
-init_persistent_terms() ->
-    %% BT-5984: stats are off unless the app env turns them on at boot. The
-    %% env only decides the first boot: a flag already set (persistent_term
-    %% outlives a crashed store) keeps the choice made at run time, so a
-    %% restart never undoes a `disableStats` or an `enableStats`.
+-doc """
+Define the stats flag when nothing has set it (BT-5984, BT-6091). A flag
+already set (persistent_term outlives a crashed store) keeps the choice made
+at run time, so a restart never undoes a `disableStats` or an `enableStats`.
+Otherwise it follows the app env `{beamtalk_runtime, tracing_stats, true}`
+(off by default), except that tracing on implies stats on: a release that
+predates the flag had the aggregates always on, so an upgrade with tracing
+enabled keeps them.
+""".
+init_stats_flag() ->
     case persistent_term:get(?PT_STATS, undefined) of
         undefined ->
             persistent_term:put(
-                ?PT_STATS, application:get_env(beamtalk_runtime, tracing_stats, false) =:= true
+                ?PT_STATS,
+                is_enabled() orelse
+                    application:get_env(beamtalk_runtime, tracing_stats, false) =:= true
             );
         _Set ->
             ok
-    end,
+    end.
+
+-doc "Initialise persistent_term defaults.".
+init_persistent_terms() ->
+    init_stats_flag(),
     try persistent_term:get(?PT_ENABLED) of
         _ -> ok
     catch
@@ -1043,10 +1058,10 @@ init_persistent_terms() ->
 %%====================================================================
 
 -doc """
-Get or allocate atomics slots for a {Class, Selector} pair (the always-on
-aggregates). Called from the write path (calling process), not the gen_server.
+Get or allocate atomics slots for a {Class, Selector} pair (the opt-in
+aggregates, BT-5984). Called from the write path (calling process), not the gen_server.
 Class rows are sticky — never deleted, never released — so their slots come
-from the bump allocator only and the free list stays off the always-on path.
+from the bump allocator only and the free list stays off the aggregate path.
 """.
 -spec ensure_class_slot(atom(), atom()) ->
     {atomics:atomics_ref(), non_neg_integer()} | dummy.
@@ -1811,7 +1826,7 @@ sanitize_value(V) ->
 Get aggregate stats, optionally filtered by Pid.
 
 Unfiltered, the map holds one `<<"class:Class">>` entry per {Class, Selector}
-seen (the always-on aggregates), plus — only while tracing is enabled — one
+seen (the opt-in aggregates, written while stats are on), plus — only while tracing is enabled — one
 entry per pid with per-actor detail. Filtered by pid, it holds that actor's
 entry while tracing is enabled and `#{}` otherwise. Rows whose slots were
 zeroed by `clear/0` but kept (class rows are never deleted) read as zero
@@ -1935,7 +1950,7 @@ read_counter_stats(AtomicsRef, SlotBase) ->
 
 -doc """
 Collect all method stats as a flat list for sorting: one entry per
-{Class, Selector} (the always-on aggregates), with no pid — a class entry
+{Class, Selector} (the opt-in aggregates), with no pid — a class entry
 covers every actor of that class. Zero-call rows (cleared but kept) are
 skipped.
 """.
