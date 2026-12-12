@@ -39,6 +39,7 @@ just test-stdlib # Compiled language feature tests (~14s)
 just test-bunit  # BUnit TestCase tests
 just verify-threaded-ir  # ThreadedIr verify() over full stdlib + bootstrap-test corpus
 just test-repl-protocol  # REPL TCP-protocol tests (~50s)
+# CI runs the integration suites as two jobs: test-integration-a (REPL protocol, MCP) and test-integration-b (workspace integration, parity, learning guide); both required via ci-ok. `just ci` runs them all.
 just fmt         # Format all code
 just clippy      # Lints (warnings = errors)
 just dialyzer    # Erlang type checking
