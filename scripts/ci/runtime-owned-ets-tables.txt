@@ -10,6 +10,7 @@ beamtalk_agg_free_slots
 beamtalk_agg_pid
 beamtalk_agg_pid_keys
 beamtalk_announcement_by_class
+beamtalk_announcement_delivery
 beamtalk_announcement_subs
 beamtalk_backing_module_index
 beamtalk_class_derived_cache
