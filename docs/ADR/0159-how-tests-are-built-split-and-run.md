@@ -461,7 +461,7 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 
 **Someone running tests locally.** `just ci` means what CI means. `just test-runtime` gets faster without a new command. Recipes keep their names; each gains a run-only form.
 
-**The owner.** Fewer runner-minutes per pull request and per merge. A daily number that says whether the suite is drifting. Six decisions to make, listed below. Fewer red-`main` issues from the second OTP leg if that recommendation is taken, and a day's delay on a kind of failure that has not happened in three months.
+**The owner.** Fewer runner-minutes per pull request and per merge. A daily number that says whether the suite is drifting. Eight decisions to make, listed below. Fewer red-`main` issues from the second OTP leg if that recommendation is taken, and a day's delay on a kind of failure that has not happened in three months.
 
 **Someone on Windows or macOS.** No change to what runs. A platform with several jobs builds once.
 
@@ -518,7 +518,7 @@ Run only lint and unit tests before merge, and everything else on `main`. Reject
 
 ### Do the small fixes one at a time, without a design
 
-Each of the eight items could be an issue of its own. Rejected: they interact. Sharding without build-once multiplies builds, which is why the two are costed together and sequenced. EUnit groups without BT-6052 multiply flakes. A budget without a baseline is a guess.
+Each of the nine decisions could be an issue of its own. Rejected: they interact. Sharding without build-once multiplies builds, which is why the two are costed together and sequenced. EUnit groups without BT-6052 multiply flakes. A budget without a baseline is a guess.
 
 ## Consequences
 
