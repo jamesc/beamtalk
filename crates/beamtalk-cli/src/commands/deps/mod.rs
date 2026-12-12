@@ -99,7 +99,11 @@ pub fn ensure_deps_resolved(
 /// (`dependency_compile_options` clones them from the downstream build), and so
 /// belong in each dependency's provenance stamp (BT-5133).
 pub(crate) fn dep_stamp_flags(options: &beamtalk_core::CompilerOptions) -> String {
-    crate::commands::build_stamp::build_flags(options.stdlib_mode, options.allow_primitives)
+    crate::commands::build_stamp::build_flags(
+        options.stdlib_mode,
+        options.allow_primitives,
+        options.optimize_beam,
+    )
 }
 
 /// Remove stale dependency directories from `_build/deps/`.

@@ -18,6 +18,9 @@ Also supports spec reading for ADR 0075 (Erlang FFI Type Definitions).
 Protocol:
   INPUT:  Erlang term on stdin, one of:
     {OutputDir, [CoreFile1, CoreFile2, ...]}  — compile Core Erlang
+    {OutputDir, [CoreFile1, ...], [no_ssa_opt]} — same, with extra `compile'
+        options from the closed set in `allowed_extra_opts/0' (BT-5993: the
+        dev profile skips the SSA optimiser, about half of the BEAM compile)
     {read_specs, [BeamFile1, BeamFile2, ...]} — read specs from .beam files
   OUTPUT (compile):
     "beamtalk-compile-module:<module_name>" for each compiled module
@@ -35,8 +38,11 @@ Protocol:
 -ifdef(TEST).
 -export([
     compile_core_erlang/1,
+    compile_core_erlang/2,
     compile_core_file/2,
+    compile_core_file/3,
     compile_modules/2,
+    compile_modules/3,
     handle_read_specs/1
 ]).
 -endif.
@@ -61,21 +67,9 @@ compile_loop() ->
                         {ok, {read_specs, BeamFiles}} ->
                             handle_read_specs(BeamFiles);
                         {ok, {OutDir, CoreFiles}} ->
-                            case compile_modules(OutDir, CoreFiles) of
-                                {ok, ModuleNames} ->
-                                    lists:foreach(
-                                        fun(ModuleName) ->
-                                            io:put_chars(
-                                                "beamtalk-compile-module:" ++
-                                                    atom_to_list(ModuleName) ++ "\n"
-                                            )
-                                        end,
-                                        ModuleNames
-                                    ),
-                                    io:put_chars("beamtalk-compile-result-ok\n");
-                                error ->
-                                    io:put_chars("beamtalk-compile-result-error\n")
-                            end;
+                            handle_compile(OutDir, CoreFiles, []);
+                        {ok, {OutDir, CoreFiles, ExtraOpts}} ->
+                            handle_compile(OutDir, CoreFiles, ExtraOpts);
                         {error, _} ->
                             io:put_chars(standard_error, "Error: Invalid input format\n"),
                             io:put_chars("beamtalk-compile-result-error\n")
@@ -86,6 +80,26 @@ compile_loop() ->
             end,
             compile_loop()
     end.
+
+%% Handle {OutDir, CoreFiles[, ExtraOpts]}: compile and report one line per module.
+handle_compile(OutDir, CoreFiles, ExtraOpts) ->
+    case compile_modules(OutDir, CoreFiles, ExtraOpts) of
+        {ok, ModuleNames} ->
+            lists:foreach(
+                fun(ModuleName) ->
+                    io:put_chars("beamtalk-compile-module:" ++ atom_to_list(ModuleName) ++ "\n")
+                end,
+                ModuleNames
+            ),
+            io:put_chars("beamtalk-compile-result-ok\n");
+        error ->
+            io:put_chars("beamtalk-compile-result-error\n")
+    end.
+
+%% The `compile' options a caller may add to the fixed set (BT-5993). A closed
+%% list, so a malformed request cannot smuggle in `outdir', `report' or a parse
+%% transform; anything else is rejected before any module compiles.
+allowed_extra_opts() -> [no_ssa_opt].
 
 %% Handle {read_specs, BeamFiles} command via beamtalk_spec_reader.
 %%
@@ -133,10 +147,27 @@ handle_read_specs(BeamFiles) ->
             io:put_chars("beamtalk-specs-result-error\n")
     end.
 
+-ifdef(TEST).
 compile_modules(OutDir, CoreFiles) ->
+    compile_modules(OutDir, CoreFiles, []).
+-endif.
+
+compile_modules(OutDir, CoreFiles, ExtraOpts) ->
+    case lists:all(fun(O) -> lists:member(O, allowed_extra_opts()) end, ExtraOpts) of
+        true ->
+            compile_modules_checked(OutDir, CoreFiles, ExtraOpts);
+        false ->
+            io:put_chars(
+                standard_error,
+                io_lib:format("Error: unsupported compile options ~p~n", [ExtraOpts])
+            ),
+            error
+    end.
+
+compile_modules_checked(OutDir, CoreFiles, ExtraOpts) ->
     case filelib:ensure_dir(filename:join(OutDir, "dummy")) of
         ok ->
-            Workers = start_compiler_workers(OutDir),
+            Workers = start_compiler_workers(OutDir, ExtraOpts),
             ok = producer_loop(CoreFiles, Workers),
             collect_results(length(CoreFiles), {true, []});
         {error, Reason} ->
@@ -173,36 +204,41 @@ producer_loop([CoreFile | CoreFiles], Workers) ->
             producer_loop(CoreFiles, Workers)
     end.
 
-start_compiler_workers(OutDir) ->
+start_compiler_workers(OutDir, ExtraOpts) ->
     Parent = self(),
     NumSchedulers = erlang:system_info(schedulers),
     SpawnWorker = fun(_) ->
-        erlang:spawn_link(fun() -> worker_loop(Parent, OutDir) end)
+        erlang:spawn_link(fun() -> worker_loop(Parent, OutDir, ExtraOpts) end)
     end,
     Workers = [SpawnWorker(I) || I <- lists:seq(1, NumSchedulers)],
     length(Workers).
 
-worker_loop(Parent, OutDir) ->
+worker_loop(Parent, OutDir, ExtraOpts) ->
     erlang:send(Parent, {work_please, self()}),
     receive
         {module, CoreFile} ->
-            case compile_core_file(CoreFile, OutDir) of
+            case compile_core_file(CoreFile, OutDir, ExtraOpts) of
                 {ok, ModuleName} ->
                     erlang:send(Parent, {compiled, ModuleName}),
-                    worker_loop(Parent, OutDir);
+                    worker_loop(Parent, OutDir, ExtraOpts);
                 error ->
                     erlang:send(Parent, failed),
-                    worker_loop(Parent, OutDir)
+                    worker_loop(Parent, OutDir, ExtraOpts)
             end
     end.
 
 %% Compile a single .core file using in-memory compilation.
 %% Reads the file, compiles via core_scan/core_parse/compile:forms,
 %% and writes the resulting .beam file to OutDir.
+-ifdef(TEST).
 compile_core_file(CoreFile, OutDir) ->
+    compile_core_file(CoreFile, OutDir, []).
+-endif.
+
+compile_core_file(CoreFile, OutDir, ExtraOpts) ->
     case file:read_file(CoreFile) of
         {ok, CoreErlangBin} ->
-            case compile_core_erlang(CoreErlangBin) of
+            case compile_core_erlang(CoreErlangBin, ExtraOpts) of
                 {ok, ModuleName, BeamBinary} ->
                     BeamFile = filename:join(
                         OutDir,
@@ -248,15 +284,22 @@ compile_core_file(CoreFile, OutDir) ->
 %%
 %% Includes `debug_info' so hot code reload works on the resulting BEAM
 %% module.
+-ifdef(TEST).
 -spec compile_core_erlang(binary()) ->
     {ok, atom(), binary()} | {error, term()}.
 compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
+    compile_core_erlang(CoreErlangBin, []).
+-endif.
+
+-spec compile_core_erlang(binary(), [atom()]) ->
+    {ok, atom(), binary()} | {error, term()}.
+compile_core_erlang(CoreErlangBin, ExtraOpts) when is_binary(CoreErlangBin) ->
     CoreErlangStr = binary_to_list(CoreErlangBin),
     case core_scan:string(CoreErlangStr) of
         {ok, Tokens, _} ->
             case core_parse:parse(Tokens) of
                 {ok, CoreModule} ->
-                    compile_core_forms(CoreModule);
+                    compile_core_forms(CoreModule, ExtraOpts);
                 {error, ParseError} ->
                     {error, {core_parse_error, ParseError}}
             end;
@@ -285,7 +328,7 @@ compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
 %% parser. `compile_core_erlang/1''s `{ok, atom(), binary()} | {error, term()}'
 %% return contract is unchanged — warnings are a side effect (printed), not
 %% a return value, matching every existing caller/test's 3-tuple match.
-compile_core_forms(CoreModule) ->
+compile_core_forms(CoreModule, ExtraOpts) ->
     case
         compile:forms(
             CoreModule,
@@ -296,6 +339,7 @@ compile_core_forms(CoreModule) ->
                 return_warnings,
                 debug_info,
                 clint
+                | ExtraOpts
             ]
         )
     of
