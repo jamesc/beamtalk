@@ -15,6 +15,7 @@
 //! Part of ADR 0014 (Beamtalk Test Framework), Phase 2.
 
 use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext};
+use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -839,7 +840,12 @@ impl TestPipeline {
 /// `jobs` controls test class concurrency: `0` = auto (scheduler count),
 /// `1` = sequential, `N` = up to N concurrent classes.
 #[instrument(skip_all)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env travels as an explicit argument (BT-6056)"
+)]
 pub fn run_tests(
+    env: &Env,
     path: &str,
     warnings: super::WarningFlags,
     jobs: usize,
@@ -929,7 +935,7 @@ pub fn run_tests(
         return Ok(());
     }
 
-    let results = execute_tests(&pipeline)?;
+    let results = execute_tests(env, &pipeline)?;
     report_results(&pipeline, &results, start_time, quiet)
 }
 
