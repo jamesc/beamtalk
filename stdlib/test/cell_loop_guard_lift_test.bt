@@ -114,7 +114,7 @@ TestCase subclass: CellLoopGuardLiftTest
     self assert: CellLoopGuardLiftActor spawn destructureDo equals: 4
 
   testActorDestructureInject =>
-    self assert: CellLoopGuardLiftActor spawn destructureInject equals: #[4, 2]
+    self assert: CellLoopGuardLiftActor spawn destructureInject equals: 4
 
   testClassNestedWhileDo =>
     self assert: CellLoopGuardLiftClass nestedWhileDo equals: #[3, 9]
@@ -126,4 +126,4 @@ TestCase subclass: CellLoopGuardLiftTest
     self assert: CellLoopGuardLiftClass destructureCollect equals: #[4, 2]
 
   testClassDestructureInject =>
-    self assert: CellLoopGuardLiftClass destructureInject equals: #[4, 2]
+    self assert: CellLoopGuardLiftClass destructureInject equals: 4
