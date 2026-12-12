@@ -353,10 +353,13 @@ async fn launch_workspace(
             // The launcher is best-effort cleaned up; the detached node (if any) is
             // independent and unaffected. Its exit status, when it already has one,
             // says why no workspace was reported.
-            let status = match child.try_wait() {
-                Ok(Some(status)) => format!(" (exit status: {status})"),
-                _ => String::new(),
-            };
+            // stdout reaches EOF a moment before the exit is reaped, so wait
+            // (briefly) rather than ask once: `try_wait` can still say "running".
+            let status =
+                match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+                    Ok(Ok(status)) => format!(" (exit status: {status})"),
+                    _ => String::new(),
+                };
             let _ = child.start_kill();
             return Err(format!("{e}{status}").into());
         }
