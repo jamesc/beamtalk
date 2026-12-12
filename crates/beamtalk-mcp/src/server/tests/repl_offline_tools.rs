@@ -362,6 +362,75 @@ async fn actor_stats_says_so_when_stats_are_off() {
     assert!(text.contains("enable-stats"), "{text}");
 }
 
+/// BT-6061: the `profile` tool sends `code` and `top` to the `profile` op and
+/// returns `{value, wall_ms, methods}` as structured content and as text.
+#[tokio::test]
+async fn profile_sends_code_and_returns_the_report() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req| {
+        assert_eq!(req["op"], "profile");
+        assert_eq!(req["code"], "Counter spawn increment");
+        assert_eq!(req["top"], 2);
+        serde_json::json!({
+            "value": {
+                "value": 1,
+                "wall_ms": 0.25,
+                "methods": [
+                    {"class": "Counter", "selector": "increment", "calls": 1,
+                     "total_us": 40, "mean_us": 40.0, "errors": 0}
+                ]
+            }
+        })
+    }))
+    .await;
+    let result = mcp
+        .profile(Parameters(ProfileParams {
+            code: "Counter spawn increment".to_string(),
+            top: Some(2),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    let report = result
+        .structured_content
+        .as_ref()
+        .expect("structuredContent");
+    assert_eq!(report["value"], 1);
+    assert_eq!(report["wall_ms"], 0.25);
+    assert_eq!(report["methods"][0]["class"], "Counter");
+    assert_eq!(report["methods"][0]["total_us"], 40);
+    let text: serde_json::Value =
+        serde_json::from_str(&call_text(&result)).expect("the text is the JSON document");
+    assert_eq!(&text, report, "text and structuredContent agree");
+}
+
+#[tokio::test]
+async fn profile_reports_an_error_in_the_code() {
+    let (_fake, mcp) = fake_mcp(respond_error("Counter does not understand #nope")).await;
+    let result = mcp
+        .profile(Parameters(ProfileParams {
+            code: "Counter nope".to_string(),
+            top: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(call_text(&result).contains("does not understand"));
+}
+
+#[tokio::test]
+async fn profile_rejects_a_reply_that_is_not_a_report() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({"value": 3}))).await;
+    let result = mcp
+        .profile(Parameters(ProfileParams {
+            code: "1 + 2".to_string(),
+            top: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(call_text(&result).contains("unexpected profile"));
+}
+
 #[tokio::test]
 async fn actor_stats_error() {
     let (_fake, mcp) = fake_mcp(respond_error("no such actor")).await;

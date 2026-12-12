@@ -400,7 +400,9 @@ Encode a test results response.
 
 Uses `["done", "test-error"]` status when any tests failed, `["done"]`
 otherwise. The `results` field contains a JSON map with `passed`,
-`failed`, `total`, `duration`, and `tests` keys.
+`failed`, `total`, `duration`, and `tests` keys, and a `profile` key (the
+`beamtalk_tracing:profile_json/1` document) when the run was profiled
+(BT-6061).
 """.
 -spec encode_test_results(map(), protocol_msg()) -> binary().
 encode_test_results(
@@ -412,7 +414,7 @@ encode_test_results(
         skipped := Skipped,
         duration := Duration,
         tests := Tests
-    },
+    } = Result,
     Msg
 ) ->
     Status =
@@ -420,7 +422,7 @@ encode_test_results(
             true -> [<<"done">>, <<"test-error">>];
             false -> [<<"done">>]
         end,
-    ResultMap = #{
+    ResultMap0 = #{
         <<"passed">> => Passed,
         <<"failed">> => Failed,
         <<"skipped">> => Skipped,
@@ -428,6 +430,14 @@ encode_test_results(
         <<"duration">> => Duration,
         <<"tests">> => [encode_test_entry(T) || T <- Tests]
     },
+    %% BT-6061: a profiled run carries its report, encoded as everywhere else.
+    ResultMap =
+        case Result of
+            #{profile := Report} ->
+                ResultMap0#{<<"profile">> => beamtalk_tracing:profile_json(Report)};
+            _ ->
+                ResultMap0
+        end,
     Base = base_response(Msg),
     iolist_to_binary(json:encode(Base#{<<"status">> => Status, <<"results">> => ResultMap})).
 

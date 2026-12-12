@@ -59,6 +59,14 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     hotMethods/1,
     errorMethods/1,
     bottlenecks/1,
+    %% Profiling one run (BT-6061)
+    profile/1,
+    profile/2,
+    run_profiled/2,
+    profile_json/1,
+    profile_text/1,
+    profileText/1,
+    default_profile_top/0,
     %% Live health
     healthFor/1,
     systemHealth/0,
@@ -307,6 +315,214 @@ bottlenecks(Limit) ->
     positive_integer_error(
         'bottlenecks:', Limit, <<"Pass a positive integer, e.g. Tracing bottlenecks: 5">>
     ).
+
+%%====================================================================
+%% Profiling (BT-6061)
+%%====================================================================
+
+%% Rows `Tracing profile:` reports when the caller names no count.
+-define(DEFAULT_PROFILE_TOP, 10).
+
+-doc "How many rows a profile report holds when the caller names no count.".
+-spec default_profile_top() -> pos_integer().
+default_profile_top() ->
+    ?DEFAULT_PROFILE_TOP.
+
+-doc """
+Profile one run, with the default row count (`default_profile_top/0`).
+FFI: (Erlang beamtalk_tracing) profile: block
+""".
+-spec profile(term()) -> map().
+profile(Block) ->
+    profile(Block, ?DEFAULT_PROFILE_TOP).
+
+-doc """
+Profile one run: turn the per-class stats on for the duration of `Block`, run it,
+put the stats flag back (also when it raises, which then re-raises), and answer
+a report of the slowest methods.
+
+The one runtime entry point behind `Tracing profile:`/`profile:top:`, the MCP
+`profile` tool, the REPL `profile` op, and the test runs of the MCP `run-tests`
+tool and `beamtalk test --profile` (`run_profiled/2`), so they cannot drift.
+
+The result is `#{value => Value, wall_ms => Float, methods => [Row]}`. A row is
+`#{class, selector, calls, total_us, mean_us, errors}` (`class` a binary here,
+a Beamtalk String from `profile/2`), at most `Top` of them,
+ordered by total time then call count. `errors` counts errors and timeouts.
+Only what ran during the block is counted: the report is the difference between
+the counters before and after, so earlier activity is left out and an already
+enabled stats window is not reset.
+FFI: (Erlang beamtalk_tracing) profile: block top: n
+""".
+-spec profile(term(), term()) -> map().
+profile(Block, Top) when is_function(Block, 0), is_integer(Top), Top > 0 ->
+    %% The class names go out as Beamtalk Strings; `run_profiled/2` keeps them
+    %% raw binaries for the JSON surfaces.
+    #{methods := Rows} = Report = run_profiled(Block, Top),
+    Report#{
+        methods := [
+            Row#{class := beamtalk_primitive:string_from_binary(maps:get(class, Row))}
+         || Row <- Rows
+        ]
+    };
+profile(Block, _Top) when not is_function(Block, 0) ->
+    beamtalk_error:raise_type_error(
+        'Tracing',
+        'profile:',
+        <<"Pass a zero-argument block, e.g. Tracing profile: [Counter spawn]">>,
+        #{got => Block}
+    );
+profile(_Block, Top) ->
+    positive_integer_error(
+        'profile:top:', Top, <<"Pass a positive integer, e.g. Tracing profile: [...] top: 5">>
+    ).
+
+-doc """
+Run `Fun` under a profile window and answer the report (see `profile/2`).
+Unlike `profile/2` the value is whatever `Fun` answers, of any kind; `Top` is
+the row cap. A raise in `Fun` closes the window, then propagates unchanged.
+When the trace store is not running `Fun` still runs and the report has no
+rows.
+""".
+-spec run_profiled(fun(() -> term()), pos_integer()) -> map().
+run_profiled(Fun, Top) ->
+    Window = call_trace_store_default(fun beamtalk_trace_store:profile_begin/0, unavailable),
+    T0 = erlang:monotonic_time(microsecond),
+    Outcome =
+        try
+            {ok, Fun()}
+        catch
+            Class:Reason:Stack -> {raise, Class, Reason, Stack}
+        end,
+    WallUs = erlang:monotonic_time(microsecond) - T0,
+    Rows =
+        case Window of
+            {Token, Baseline} ->
+                call_trace_store_default(
+                    fun() -> beamtalk_trace_store:profile_end(Token, Baseline) end, []
+                );
+            unavailable ->
+                []
+        end,
+    case Outcome of
+        {ok, Value} ->
+            #{
+                value => Value,
+                wall_ms => WallUs / 1000,
+                methods => profile_methods(Rows, Top)
+            };
+        {raise, C, R, St} ->
+            erlang:raise(C, R, St)
+    end.
+
+-doc """
+The report as JSON-ready data with binary keys, `value` left out:
+`#{<<"wall_ms">>, <<"methods">> => [#{<<"class">>, <<"selector">>, <<"calls">>,
+<<"total_us">>, <<"mean_us">>, <<"errors">>}]}`. The one encoding of a report
+for the MCP `profile` tool, the test runs of the MCP `test` tool and
+`beamtalk test --profile`. Rows' `class` may be a binary or a Beamtalk String.
+""".
+-spec profile_json(map()) -> map().
+profile_json(#{wall_ms := WallMs, methods := Rows}) ->
+    #{
+        <<"wall_ms">> => WallMs,
+        <<"methods">> => [
+            #{
+                <<"class">> => profile_class(Class),
+                <<"selector">> => atom_to_binary(Selector, utf8),
+                <<"calls">> => Calls,
+                <<"total_us">> => TotalUs,
+                <<"mean_us">> => MeanUs,
+                <<"errors">> => Errors
+            }
+         || #{
+                class := Class,
+                selector := Selector,
+                calls := Calls,
+                total_us := TotalUs,
+                mean_us := MeanUs,
+                errors := Errors
+            } <- Rows
+        ]
+    }.
+
+-doc """
+The report as text, the one rendering of it: a wall-time line (with the value
+when the report has one), then one row per method, most expensive first.
+
+    Profile: 1.234 ms wall, value 3
+      method                 calls  total us  mean us  errors
+      Counter>>increment         3        30   10.000       0
+
+Rows' `class` may be a binary or a Beamtalk String. Used by the REPL print of a
+`TracingProfile` and by `beamtalk test --profile`.
+""".
+-spec profile_text(map()) -> binary().
+profile_text(#{wall_ms := WallMs, methods := Rows} = Report) ->
+    Head = unicode:characters_to_binary(
+        io_lib:format("Profile: ~.3f ms wall", [WallMs * 1.0]) ++
+            case Report of
+                #{value := Value} ->
+                    io_lib:format(", value ~ts", [beamtalk_primitive:print_string(Value)]);
+                _ ->
+                    ""
+            end
+    ),
+    case Rows of
+        [] ->
+            <<Head/binary, "\n  (no actor methods ran)">>;
+        _ ->
+            Names = [profile_method_name(Row) || Row <- Rows],
+            Width = lists:max([30 | [string:length(N) + 2 || N <- Names]]),
+            Header = io_lib:format("  ~-*ts~8ts~12ts~12ts~8ts", [
+                Width, "method", "calls", "total us", "mean us", "errors"
+            ]),
+            Lines = [
+                io_lib:format("  ~-*ts~8B~12B~12.3f~8B", [
+                    Width, Name, Calls, TotalUs, MeanUs * 1.0, Errors
+                ])
+             || {Name, #{calls := Calls, total_us := TotalUs, mean_us := MeanUs, errors := Errors}} <-
+                    lists:zip(Names, Rows)
+            ],
+            unicode:characters_to_binary(lists:join("\n", [Head, Header | Lines]))
+    end.
+
+-doc "`profile_text/1` as a Beamtalk String. FFI: (Erlang beamtalk_tracing) profileText: report".
+-spec profileText(map()) -> {beamtalk_string, binary()}.
+profileText(Report) ->
+    beamtalk_primitive:string_from_binary(profile_text(Report)).
+
+profile_method_name(#{class := Class, selector := Selector}) ->
+    <<(profile_class(Class))/binary, ">>", (atom_to_binary(Selector, utf8))/binary>>.
+
+-spec profile_class(binary() | {beamtalk_string, binary()}) -> binary().
+profile_class({beamtalk_string, Bin}) -> Bin;
+profile_class(Bin) when is_binary(Bin) -> Bin.
+
+-doc "The report rows: top `Top` by total time, then call count, then name.".
+-spec profile_methods([map()], pos_integer()) -> [map()].
+profile_methods(Rows, Top) ->
+    Sorted = lists:sort(
+        fun(A, B) ->
+            profile_sort_key(A) =< profile_sort_key(B)
+        end,
+        Rows
+    ),
+    [profile_row(Row) || Row <- lists:sublist(Sorted, Top)].
+
+profile_sort_key(#{total_ns := Total, calls := Calls, class := Class, selector := Selector}) ->
+    {-Total, -Calls, Class, Selector}.
+
+profile_row(#{class := Class, selector := Selector, calls := Calls, errors := Errors} = Row) ->
+    TotalNs = maps:get(total_ns, Row),
+    #{
+        class => Class,
+        selector => Selector,
+        calls => Calls,
+        total_us => TotalNs div 1000,
+        mean_us => round(TotalNs / Calls) / 1000,
+        errors => Errors
+    }.
 
 %%====================================================================
 %% Live process health

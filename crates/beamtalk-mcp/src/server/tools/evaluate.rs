@@ -442,7 +442,7 @@ impl BeamtalkMcp {
 
     /// Run `BUnit` tests.
     #[tool(
-        description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts.",
+        description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts. Pass profile=true to also get a 'profile' (wall time and the methods that cost the most, with call counts and times): the way to find out why tests are slow.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
     )]
@@ -463,9 +463,9 @@ impl BeamtalkMcp {
             None => None,
         };
         let response = match (&params.class, &file) {
-            (Some(class), _) => self.client.test_class(class).await,
-            (_, Some(file)) => self.client.test_file(file).await,
-            _ => self.client.test_all().await,
+            (Some(class), _) => self.client.test_class(class, params.profile).await,
+            (_, Some(file)) => self.client.test_file(file, params.profile).await,
+            _ => self.client.test_all(params.profile).await,
         }
         .internal_err()?;
 

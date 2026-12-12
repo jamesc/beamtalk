@@ -179,6 +179,48 @@ sysHealth isEmpty
 // => false
 
 // ===========================================================================
+// PROFILE (BT-6061): Tracing profile: [ ... ]
+// ===========================================================================
+
+// Stats are on here, so the profile leaves them on and counts only the block.
+profile := Tracing profile: [c increment]
+// => _
+
+profile value > 0
+// => true
+
+((profile methods first) at: #selector) == #increment
+// => true
+
+(profile methods first) at: #class
+// => "Counter"
+
+(profile methods first) at: #calls
+// => 1
+
+(profile methods first) at: #errors
+// => 0
+
+profile printString includesSubstring: "Counter>>increment"
+// => true
+
+Tracing isStatsEnabled
+// => true
+
+// With stats off, a profile turns them on for the block only.
+Tracing disableStats
+// => nil
+
+(Tracing profile: [c increment. c increment] top: 1) methods size
+// => 1
+
+Tracing isStatsEnabled
+// => false
+
+Tracing enableStats
+// => nil
+
+// ===========================================================================
 // CLEANUP
 // ===========================================================================
 

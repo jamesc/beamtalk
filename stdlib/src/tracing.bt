@@ -29,6 +29,11 @@
 /// The trace store never monitors actors, so their `monitored_by` is
 /// unaffected by tracing.
 ///
+/// The quickest way to find out what is slow is to profile one piece of code:
+/// `Tracing profile: [ ... ]` turns the stats on for that block only, runs it,
+/// puts them back as they were, and answers a `TracingProfile` with the
+/// block's value, its wall time and the methods that cost the most.
+///
 /// Tracing observes actor dispatch. To emit or attach to your own
 /// application events on the `telemetry` bus, use `Telemetry`.
 ///
@@ -38,6 +43,10 @@
 /// Tracing setContext: #{#workflowId => "wf-123"}
 /// // => nil
 /// Tracing context
+/// // => _
+///
+/// // Find what is slow: profile one block
+/// Tracing profile: [Counter spawn increment]
 /// // => _
 ///
 /// // Per-class aggregates are opt-in
@@ -178,6 +187,46 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// // => nil
   /// ```
   class clear -> Nil => self delegate
+
+  // === Profiling ===
+
+  /// Profile one block: turn the per-class stats on for the duration of
+  /// `block`, run it, put the stats back as they were (also when the block
+  /// raises, which then re-raises), and answer a `TracingProfile` with the
+  /// block's value, its wall time and the 10 methods that cost the most. The
+  /// first thing to reach for when asking "what is slow?".
+  ///
+  /// Only what ran during the block is counted: earlier activity is left out
+  /// and stats that were already on stay on, with their numbers untouched.
+  /// Profiles that overlap each see everything that ran on the node during
+  /// their own window. The table counts actor sends, as `stats` does.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// profile := Tracing profile: [Counter spawn increment]
+  /// profile wallMs   // => _
+  /// profile methods  // => _
+  /// ```
+  class profile: block :: Block -> TracingProfile =>
+    report := (Erlang beamtalk_tracing) profile: block
+    TracingProfile
+      value: (report at: #value)
+      wallMs: (report at: #wall_ms)
+      methods: (report at: #methods)
+
+  /// Like `profile:`, with the `n` most expensive methods in the report
+  /// instead of 10.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Tracing profile: [Counter spawn increment] top: 3) methods size <= 3  // => true
+  /// ```
+  class profile: block :: Block top: n :: Integer -> TracingProfile =>
+    report := (Erlang beamtalk_tracing) profile: block top: n
+    TracingProfile
+      value: (report at: #value)
+      wallMs: (report at: #wall_ms)
+      methods: (report at: #methods)
 
   // === Trace event queries ===
 
