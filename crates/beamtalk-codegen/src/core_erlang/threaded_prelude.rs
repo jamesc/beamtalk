@@ -139,6 +139,20 @@ impl CoreErlangGenerator {
             });
         }
 
+        // BT-6036: the producer for a dispatching actor self-send (and for a
+        // state-threading `super` send) was deleted with the non-cell actor
+        // lowering (ADR 0156, BT-6014): an actor instance method lowers in cell
+        // mode, where `in_actor_instance_context` is false. The probes still
+        // answer `true` for a bare generator in that context, so refuse here:
+        // compiling the send through the generic path would fail at run time
+        // with `calling_self`.
+        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
+            return Err(super::CodeGenError::Internal(format!(
+                "a self or super send needing a State-threading prelude has no lowering \
+                 outside cell mode (span {span:?})"
+            )));
+        }
+
         // BT-3910 (ADR 0131 §1): a local assignment in value position is a
         // producer: one `LocalRebind` of the enclosing frame, answering the
         // assigned value.

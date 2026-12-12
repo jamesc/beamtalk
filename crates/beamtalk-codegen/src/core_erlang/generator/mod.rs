@@ -410,6 +410,11 @@ pub struct CoreErlangGenerator {
     pub(in crate::core_erlang) repl_context: Option<ReplContext>,
     /// Class/actor-specific codegen state. `Some` when compiling a class.
     pub(in crate::core_erlang) class_context: Option<ClassContext>,
+    /// BT-6037: `true` while a legacy top-level `name := [block]` clause body
+    /// lowers (`generate_legacy_method_clause`). Such a clause lowers in cell
+    /// mode like an actor instance method (BT-6023), so it is in
+    /// `synced_calls_scope` whether or not a `class_context` exists.
+    pub(in crate::core_erlang) in_legacy_clause: bool,
     /// Value-type-specific codegen state. `Some` when compiling value types.
     pub(in crate::core_erlang) value_type_context: Option<ValueTypeContext>,
     /// Snapshot of the class hierarchy for this generation (ADR 0078).
@@ -680,6 +685,7 @@ impl CoreErlangGenerator {
             own_class_new1_routing: super::class_meta::ClassNew1Routing::ClassProcess,
             repl_context: Some(ReplContext::new()),
             class_context: Some(ClassContext::new()),
+            in_legacy_clause: false,
             value_type_context: Some(ValueTypeContext::new()),
             class_hierarchy: None,
             protocol_registry: None,

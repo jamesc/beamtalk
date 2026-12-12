@@ -427,6 +427,7 @@ mod match_fallthrough_sharing;
 mod match_scrutinee_frame_corpus;
 mod match_scrutinee_state_corpus;
 mod module_info;
+mod nested_counted_loop_lift_corpus;
 mod nlr;
 mod nlr_closure_call_corpus;
 mod nlr_in_field_writing_loop_corpus;

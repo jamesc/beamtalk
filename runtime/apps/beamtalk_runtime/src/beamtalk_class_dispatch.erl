@@ -471,7 +471,9 @@ module) and `put_process_bound_selectors/2`.
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
-    beamtalk_class_derived_cache:fetch(
+    %% BT-5987: `fetch_cold/2` keeps this send path's read budget at the
+    %% generation plus the definer's flag (BT-5267).
+    beamtalk_class_derived_cache:fetch_cold(
         {ClassPid, Selector},
         fun() -> compute_class_method_owner(ClassPid, Selector) end
     ).

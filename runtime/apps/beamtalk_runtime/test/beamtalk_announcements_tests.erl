@@ -2448,6 +2448,205 @@ orphaned_delivery_expires_test_() ->
                 end)}
     end.
 
+%% A subscription a block handler makes while it runs is owned by the delivery
+%% process running the handler (ADR 0093, BT-6021). It outlives the handler call,
+%% keeps receiving later announcements, and ends with the outer subscription: when
+%% that is unsubscribed, and when its subscriber dies.
+nested_subscription_test_() ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
+        [
+            {"a subscription made in a handler survives the handler and keeps receiving",
+                {timeout, 30, ?_test(nested_subscription_survives_handler())}},
+            {"a nested subscription ends when the outer subscription is unsubscribed",
+                {timeout, 30, ?_test(nested_subscription_ends_on_unsubscribe())}},
+            {"a nested subscription ends when the outer subscriber dies",
+                {timeout, 30, ?_test(nested_subscription_ends_on_subscriber_death())}}
+        ]
+    end}.
+
+%% Subscribes `Outer`'s inner subscription from inside the handler on the first
+%% event only (the process dictionary is erased between events, so the event's `n`
+%% decides). Returns `{Announcer, Sub, OuterRef, InnerRef, OuterPid}`.
+nested_setup() ->
+    Collector = self(),
+    Announcer = bt6007_announcer(),
+    #{ref := Ref} = Announcer,
+    Sub = spawn_idle(),
+    OuterRef = bt6007_subscribe(
+        Announcer,
+        'NestedOuterEvent',
+        Sub,
+        fun(#{n := N}) ->
+            case N of
+                1 ->
+                    {ok, Inner} = beamtalk_announcements:subscribe(
+                        Ref,
+                        'NestedInnerEvent',
+                        self(),
+                        fun(#{n := M}) -> Collector ! {inner_saw, M} end,
+                        false
+                    ),
+                    Collector ! {inner_subscribed, Inner};
+                _ ->
+                    ok
+            end,
+            Collector ! {outer_done, N}
+        end
+    ),
+    nil = beamtalk_announcements:announceOn(Announcer, bt6007_event('NestedOuterEvent', #{n => 1})),
+    InnerRef =
+        receive
+            {inner_subscribed, R} -> R
+        after 5000 -> error(nested_inner_never_subscribed)
+        end,
+    ?awaitMessage({outer_done, 1}, 5000),
+    {Announcer, Sub, OuterRef, InnerRef, beamtalk_announcements:delivery_pid(OuterRef)}.
+
+nested_subscription_survives_handler() ->
+    {Announcer, Sub, OuterRef, InnerRef, OuterPid} = nested_setup(),
+    try
+        %% Per-subscription order: the second outer event runs only after the first
+        %% handler (the one that subscribed) has returned.
+        nil = beamtalk_announcements:announceOn(
+            Announcer, bt6007_event('NestedOuterEvent', #{n => 2})
+        ),
+        ?awaitMessage({outer_done, 2}, 5000),
+        ?assert(is_process_alive(OuterPid)),
+        ?assert(ets:member(beamtalk_announcement_subs, InnerRef)),
+        lists:foreach(
+            fun(N) ->
+                nil = beamtalk_announcements:announceOn(
+                    Announcer, bt6007_event('NestedInnerEvent', #{n => N})
+                )
+            end,
+            [1, 2]
+        ),
+        ?awaitMessage({inner_saw, 1}, 5000),
+        ?awaitMessage({inner_saw, 2}, 5000)
+    after
+        beamtalk_announcements:unsubscribe(OuterRef),
+        stop_idle(Sub)
+    end.
+
+nested_subscription_ends_on_unsubscribe() ->
+    {_Announcer, Sub, OuterRef, InnerRef, OuterPid} = nested_setup(),
+    InnerPid = beamtalk_announcements:delivery_pid(InnerRef),
+    ?assert(is_pid(InnerPid)),
+    try
+        ok = beamtalk_announcements:unsubscribe(OuterRef),
+        ok = beamtalk_test_wait:dead(OuterPid),
+        nested_await_gone(InnerRef, InnerPid)
+    after
+        stop_idle(Sub)
+    end.
+
+nested_subscription_ends_on_subscriber_death() ->
+    {_Announcer, Sub, _OuterRef, InnerRef, OuterPid} = nested_setup(),
+    InnerPid = beamtalk_announcements:delivery_pid(InnerRef),
+    ?assert(is_pid(InnerPid)),
+    beamtalk_test_proc:kill_and_wait(Sub),
+    ok = beamtalk_test_wait:dead(OuterPid),
+    nested_await_gone(InnerRef, InnerPid).
+
+%% The inner row, its delivery entry and its delivery process are all gone.
+nested_await_gone(InnerRef, InnerPid) ->
+    ok = beamtalk_test_wait:until(fun() ->
+        not ets:member(beamtalk_announcement_subs, InnerRef)
+    end),
+    ok = beamtalk_test_wait:dead(InnerPid),
+    ?assertEqual(undefined, beamtalk_announcements:delivery_pid(InnerRef)).
+
+%% BT-6021 race: a live delivery process whose subscription row is gone (a crash
+%% between the row's removal and `stop_delivery/1`, or between the entry's insert
+%% and the row's) must not be adopted by the restarted bus: nothing could ever end
+%% it. A consumed `doOnce` is the exception, as it still has one event to run.
+adopt_without_row_test_() ->
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) ->
+            {"adopt without a row (skipped: live runtime supervises the bus)", ?_test(ok)};
+        undefined ->
+            {timeout, 30,
+                ?_test(begin
+                    FakeSup = ensure_heir_process(),
+                    try
+                        stop_existing_bus(),
+                        {ok, _} = beamtalk_announcements:start_link(),
+                        clear_all_subscriptions(),
+                        Announcer = bt6007_announcer(),
+                        #{ref := Ref} = Announcer,
+                        Sub = spawn_idle(),
+                        Plain = bt6007_subscribe(Announcer, 'AdoptEvent', Sub, fun(_) -> ok end),
+                        {ok, Once} = beamtalk_announcements:subscribe(
+                            Ref, 'AdoptOnceEvent', Sub, fun(_) -> ok end, true
+                        ),
+                        PlainPid = beamtalk_announcements:delivery_pid(Plain),
+                        OncePid = beamtalk_announcements:delivery_pid(Once),
+                        Bus = whereis(beamtalk_announcements),
+                        unlink(Bus),
+                        BusMon = erlang:monitor(process, Bus),
+                        exit(Bus, kill),
+                        ?awaitMessage({'DOWN', BusMon, process, Bus, _}, 2000),
+                        %% What each crash window leaves: the plain row gone, the
+                        %% `doOnce` row consumed. Both entries remain.
+                        lists:foreach(
+                            fun({SubRef, Class}) ->
+                                [{SubRef, Ref, Class, Sub, _, _}] =
+                                    ets:take(beamtalk_announcement_subs, SubRef),
+                                true = ets:delete(
+                                    beamtalk_announcement_by_class, {Ref, Class, SubRef}
+                                )
+                            end,
+                            [{Plain, 'AdoptEvent'}, {Once, 'AdoptOnceEvent'}]
+                        ),
+                        {ok, _NewBus} = beamtalk_announcements:start_link(),
+                        ok = beamtalk_test_wait:dead(PlainPid),
+                        ?assertEqual(undefined, beamtalk_announcements:delivery_pid(Plain)),
+                        ?assert(is_process_alive(OncePid)),
+                        ?assertEqual(OncePid, beamtalk_announcements:delivery_pid(Once)),
+                        %% The bus tracks only the consumed `doOnce`.
+                        ok = beamtalk_test_wait:until(fun() ->
+                            beamtalk_announcements:tracked_deliveries() =:= [Once]
+                        end),
+                        stop_idle(Sub)
+                    after
+                        stop_heir_process(FakeSup)
+                    end
+                end)}
+    end.
+
+%% BT-6021 race: a delivery process ending after the heir'd table is gone
+%% (application stop) exits quietly, not with a `badarg` crash report.
+delivery_exit_without_table_test_() ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
+        {timeout, 30,
+            ?_test(begin
+                Sub = spawn_idle(),
+                SubRef = make_ref(),
+                Bus = whereis(beamtalk_announcements),
+                {Pid, MonRef} = spawn_monitor(fun() ->
+                    SubMon = erlang:monitor(process, Sub),
+                    beamtalk_announcements:delivery_loop(
+                        SubRef, {bus, erlang:monitor(process, Bus)}, SubMon
+                    )
+                end),
+                true = ets:insert(beamtalk_announcement_delivery, {SubRef, Pid}),
+                Table = beamtalk_announcement_delivery,
+                Hidden = beamtalk_announcement_delivery_hidden,
+                Hidden = ets:rename(Table, Hidden),
+                try
+                    beamtalk_test_proc:kill_and_wait(Sub),
+                    receive
+                        {'DOWN', MonRef, process, Pid, Reason} ->
+                            ?assertEqual(normal, Reason)
+                    after 5000 -> error(delivery_process_did_not_exit)
+                    end
+                after
+                    Table = ets:rename(Hidden, Table),
+                    ets:delete(Table, SubRef)
+                end
+            end)}
+    end}.
+
 %% One event's handler leaves nothing behind for the next: stray messages are
 %% dropped and the process dictionary is erased.
 delivery_process_is_clean_between_events_test_() ->

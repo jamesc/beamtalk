@@ -85,6 +85,9 @@ const POSITIONS: &[&str] = &[
     // The value of `^`, bare and as an operand, and of a non-local return
     // from a block.
     "^@A",
+    // BT-6037: the parenthesised root `^ (t := e)` binds like the bare form.
+    "^(@A)",
+    "^((@A))",
     "^(@A) + 1",
     "x := [:k | ^@A] value: 1",
 ];
