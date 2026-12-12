@@ -349,3 +349,54 @@ fn a_sort_statement_writing_an_outer_local_is_refused_in_every_scope_and_positio
         }
     }
 }
+
+/// BT-6034 review: the refusal gate must be the validator's rule (a write to a
+/// captured local or REPL binding), not the broader threading gate. In the REPL a
+/// comparator's OWN block local counts as a write for that gate, so
+/// `sort: [:a :b | d := a - b. d < 0]` must still compile; the comparator that
+/// assigns a REPL binding is semantic analysis' error.
+#[test]
+fn a_repl_sort_comparator_assigning_only_its_own_local_compiles() {
+    use super::ensure_relay_corpus::compile_repl;
+    for src in [
+        "#(2, 1) sort: [:a :b | d := a - b. d < 0]",
+        "#(2, 1) sort: [:a :b | a < b]",
+        "t := 3. #(2, 1) sort: [:a :b | a < t]",
+    ] {
+        let code = compile_repl(src).unwrap_or_else(|e| panic!("`{src}` must compile: {e}"));
+        assert!(code.contains("'sort_with'"), "`{src}`: {code}");
+    }
+    // A write to a REPL binding is semantic analysis' error (the session's known
+    // variables; `a_sort_comparator_assigning_an_outer_local_is_rejected_in_every_context_and_position`
+    // covers the REPL root). Were it to reach codegen, the comparator is a plain
+    // closure that raises `stateful_block_dispatch` when called, never a silent drop.
+    let code = compile_repl("n := 0. #(2, 1) sort: [:a :b | n := n + 1. a < b]")
+        .expect("codegen does not refuse a REPL-binding write");
+    assert!(code.contains("'stateful_block_dispatch'"), "{code}");
+}
+
+/// BT-6034 review: the accepted side of the contract at codegen level, in an
+/// actor (a field read and a self-send in the comparator), a class method and a
+/// value type (a comparator with its own block local, reading a captured local).
+#[test]
+fn a_sort_comparator_that_assigns_no_outer_local_compiles_in_every_scope() {
+    for (label, src) in [
+        (
+            "actor",
+            "Actor subclass: Lo\n  state: k = 3\n  cmp: a with: b => a < b\n  run =>\n    #(3, 1, 2) sort: [:a :b | self.k > 2. self cmp: a with: b]\n",
+        ),
+        (
+            "class",
+            "Object subclass: Lo\n  class run =>\n    t := 3\n    #(3, 1, 2) sort: [:a :b | d := a - b. d < t]\n",
+        ),
+        (
+            "value",
+            "Value subclass: Lo\n  run =>\n    t := 3\n    #(3, 1, 2) sort: [:a :b | d := a - b. d < t]\n",
+        ),
+    ] {
+        assert!(
+            crate::core_erlang::tests::codegen_error(src).is_none(),
+            "{label}: must compile:\n{src}"
+        );
+    }
+}

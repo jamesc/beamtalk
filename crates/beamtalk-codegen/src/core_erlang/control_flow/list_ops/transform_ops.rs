@@ -572,12 +572,28 @@ impl CoreErlangGenerator {
             for expr in super::super::super::util::collect_body_exprs(&body_block.body) {
                 self.reject_unthreadable_value_self_field_write(expr, false)?;
             }
-            return Err(CodeGenError::UnsupportedFeature {
-                feature: "a `sort:` comparator that assigns a captured variable (the sort \
-                          decides the comparison order, so the write would be order-dependent)"
-                    .into(),
-                span: Some(body_block.span),
-            });
+            // Only a write to a variable bound outside the comparator is the
+            // refused shape (the validator's rule). `block_needs_mutation_threading`
+            // is the wider threading gate: in the REPL it also holds for a
+            // comparator that only assigns its own block locals, which stays a
+            // plain `sort_with`. (Names are judged against the codegen scope, not
+            // `binds_threadable_local`, which counts every REPL name as a binding;
+            // a REPL-binding write is semantic analysis' error, with the session's
+            // known variables.)
+            let writes_outer_local =
+                !beamtalk_core::semantic_analysis::block_facts::threaded_block_writes(
+                    &[body_block],
+                    &|name| self.lookup_var(name).is_some(),
+                )
+                .is_empty();
+            if writes_outer_local {
+                return Err(CodeGenError::UnsupportedFeature {
+                    feature: "a `sort:` comparator that assigns a captured variable (the sort \
+                              decides the comparison order, so the write would be order-dependent)"
+                        .into(),
+                    span: Some(body_block.span),
+                });
+            }
         }
 
         // No mutations: use beamtalk_list:sort_with
