@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6034 (owner-approved contract change): the actor outer-local corpus column of the `sort:`
+// comparators that write an OUTER LOCAL, moved here from `actor_threading_corpus.bt`, where
+// they compiled and threaded the write through the process dictionary
+// (`generate_list_sort_with_mutations`, now deleted). `lists:sort/2` chooses the
+// order and number of comparisons, so such a write is order-dependent: every
+// method below is now a compile error ("`n` is assigned in a block used as the
+// comparator of `sort:`"), reported at the assignment.
+// Inert: the runner discovers only `.bt`;
+// `adr0133_rejected_fixtures_report_the_escaping_assignment` and
+// `bt6034_sort_comparator_fixtures_name_the_comparator` (beamtalk-core) are the
+// assertions. Each method has exactly one writing comparator.
+
+Actor subclass: Bt6034SortComparatorActorCorpus
+
+  sortInNilArm: c =>
+    n := 0
+    c
+      ifNotNil: [:_x |
+        #(3, 1, 2)
+          sort: [:a :b |
+            n := n + 1
+            a <= b
+          ]
+      ]
+    n > 0
+
+  // sort: comparator runs an algorithm-dependent number of times, so thread a
+  // write-only flag (set to a constant) rather than a counter for a deterministic
+  // result: at least one comparison runs for a 3-element list.
+  sortNonLastWriteOnly =>
+    touched := 0
+    @expect discarded_update
+    #(3, 1, 2)
+      sort: [:a :b |
+        touched := 1
+        a <= b
+      ]
+    touched

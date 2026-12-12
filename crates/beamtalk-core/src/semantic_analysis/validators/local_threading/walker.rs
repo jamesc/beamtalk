@@ -1306,6 +1306,14 @@ impl<'d> Walker<'d> {
             ))
         };
         for (index, arg) in arguments.iter().enumerate() {
+            if let Expression::Block(block) = arg
+                && construct_send
+                && sel == crate::construct_descriptors::Construct::Sort.selector()
+            {
+                // BT-6034: a `sort:` comparator may not assign a captured local.
+                self.report_literal(block, &Escape::SortComparator(sel.clone()));
+                continue;
+            }
             if matches!(arg, Expression::Block(_))
                 && (construct_send || handler_indices.contains(&index))
             {

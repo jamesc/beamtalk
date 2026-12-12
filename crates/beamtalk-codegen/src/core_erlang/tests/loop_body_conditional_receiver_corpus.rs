@@ -653,6 +653,32 @@ fn scope_rows() -> Vec<(String, String)> {
     out
 }
 
+/// BT-6034: the fold-corpus row of the `sort:` comparator is `FOLDS`' last
+/// entry (`fold{N}`), and a row of it whose statement assigns the outer local
+/// `n` (`ARMS[1]`) is a compile error, an owner-approved contract change: the
+/// comparator order is `lists:sort/2`'s, so the write is order-dependent.
+fn is_sort_outer_write_row(name: &str, body: &str) -> bool {
+    name.starts_with(&format!("fold{} ", FOLDS.len() - 1)) && body.contains("n := n - 1")
+}
+
+/// BT-6034: `(sort: rows assigning `n`, field-write rows)` of the scope corpus; a row
+/// that is both counts as a sort row only.
+fn scope_row_counts(rows: &[(String, String)]) -> (usize, usize) {
+    let sort_write_rows = rows
+        .iter()
+        .filter(|(name, body)| is_sort_outer_write_row(name, body))
+        .count();
+    let field_write_rows = rows
+        .iter()
+        .filter(|(name, body)| body.contains("self.f :=") && !is_sort_outer_write_row(name, body))
+        .count();
+    assert!(
+        sort_write_rows >= 20,
+        "only {sort_write_rows} sort: rows write `n`"
+    );
+    (sort_write_rows, field_write_rows)
+}
+
 fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
     let side = if ctx.class_side { "class " } else { "" };
     format!(
@@ -669,10 +695,7 @@ fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
 #[test]
 fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
     let rows = scope_rows();
-    let field_write_rows = rows
-        .iter()
-        .filter(|(_, body)| body.contains("self.f :="))
-        .count();
+    let (sort_write_rows, field_write_rows) = scope_row_counts(&rows);
     // Guard against the corpus thinning out: exact per-context accounting
     // below only proves the rows that exist, so pin a floor on the row set
     // and on the rows every context must compile (1938 / 1235 today).
@@ -692,6 +715,7 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
     for ctx in SCOPE_CONTEXTS {
         let mut compiled = Vec::new();
         let mut rejected = 0usize;
+        let mut sort_rejected = 0usize;
         for (i, (name, body)) in rows.iter().enumerate() {
             let m = scope_method(ctx, i, body);
             let src = format!("{}{}{m}", ctx.header, ctx.helpers);
@@ -702,6 +726,16 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
                 // are immutable; a `TestCase` field write in a nested block
                 // has no channel back). (No context is class-side: a class
                 // has no slots, ADR 0153.)
+                // BT-6034: a `sort:` comparator that assigns the outer local.
+                Ok(ScopeCodegen::Rejected) if is_sort_outer_write_row(name, body) => {
+                    sort_rejected += 1;
+                }
+                Ok(ScopeCodegen::Compiles(_)) if is_sort_outer_write_row(name, body) => {
+                    failures.push(format!(
+                        "{} / {name}: a sort: comparator assigning `n` compiled\n{src}",
+                        ctx.name
+                    ));
+                }
                 Ok(ScopeCodegen::Rejected) if !ctx.class_side && body.contains("self.f :=") => {
                     rejected += 1;
                 }
@@ -719,7 +753,7 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
             }
         }
         counts.push(format!(
-            "{}: {} compile, {rejected} rejected",
+            "{}: {} compile, {rejected} rejected, {sort_rejected} sort: rejected",
             ctx.name,
             compiled.len()
         ));
@@ -727,14 +761,22 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
         // rejected field-write rows, and an instance context rejects all of
         // them (none slips through to compile), a class-side context none.
         let expected_rejected = if ctx.class_side { 0 } else { field_write_rows };
-        if compiled.len() + rejected != rows.len() || rejected != expected_rejected {
+        if sort_rejected != sort_write_rows {
             failures.push(format!(
-                "{}: {} compile + {rejected} rejected of {} rows; expected {} compile + \
-                 {expected_rejected} rejected",
+                "{}: {sort_rejected} sort: rows rejected; expected {sort_write_rows}",
+                ctx.name
+            ));
+        }
+        if compiled.len() + rejected + sort_rejected != rows.len() || rejected != expected_rejected
+        {
+            failures.push(format!(
+                "{}: {} compile + {rejected} rejected + {sort_rejected} sort: rejected of {} \
+                 rows; expected {} compile + {expected_rejected} rejected + {sort_write_rows} \
+                 sort: rejected",
                 ctx.name,
                 compiled.len(),
                 rows.len(),
-                rows.len() - expected_rejected
+                rows.len() - expected_rejected - sort_write_rows
             ));
         }
         let methods: String = compiled.iter().map(|(_, m, _)| m.as_str()).collect();

@@ -973,8 +973,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     // predicate-based selectors — bind predicate result
                     if let Some(pv) = pred_var {
                         let result_var = self.fresh_temp_var("CondVal");
@@ -1278,8 +1277,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1343,8 +1341,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     if let Some(pv) = pred_var {
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
@@ -1397,8 +1394,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![
@@ -1464,8 +1460,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1667,8 +1662,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if is_last {
                     if let Some(pv) = pred_var {
                         // This is the exact shape a `select:` predicate
