@@ -3,7 +3,7 @@
 ## Status
 Proposed (2026-12-12)
 
-This is a draft for the owner to review. Six of its decisions change required checks, or what a green pull request or a green `main` means. Those are the owner's to make. They are marked **Owner's call** where they appear and are collected in [Decisions reserved to the owner](#decisions-reserved-to-the-owner). The ADR gives a recommendation and the trade-off for each. Nothing here is settled until the owner says so.
+This is a draft for the owner to review. Eight of its decisions change required checks, or what a green pull request or a green `main` means. Those are the owner's to make. They are marked **Owner's call** where they appear and are collected in [Decisions reserved to the owner](#decisions-reserved-to-the-owner). The ADR gives a recommendation and the trade-off for each. Nothing here is settled until the owner says so.
 
 The measurements are in the companion file, [ADR 0159 Evidence](0159-test-build-split-run-evidence.md). Section numbers below such as "Evidence 1.3" point into it.
 
@@ -15,7 +15,7 @@ The test suites are slow. BT-6067 asked why, and asked for a design before more 
 
 A pull request that touches code takes a median of **23.1 minutes** of wall-clock and **86.9 runner-minutes** (20 recent runs). A push to `main` takes 26.1 minutes and 130 runner-minutes, plus 36 more for the corpus tier, about **166 runner-minutes per merge** (Evidence 1.1). `main` took about 20 merges a day over the last three months.
 
-The cause is how the tests are run, not how many there are. Exact duplicate tests are about 126 of 33,000.
+The cause is how the tests are run, not how many there are. BT-6067 counted exact duplicate tests at about 126 of 33,000; that count was not repeated here.
 
 ### What the measurements show
 
@@ -48,7 +48,7 @@ The cause is how the tests are run, not how many there are. Exact duplicate test
 | A runner that starts EUnit modules in fresh nodes, several at a time | `scripts/ci/eunit-isolation.escript` (BT-4934) | Question 3 |
 | The shared waiter | `beamtalk_test_wait` (BT-4677) | Question 4 |
 | A report of the slowest nextest binaries and tests | `scripts/ci/nextest_slowest.py` (BT-5771) | Question 9 |
-| Allowlists that may only shrink | `scripts/ci/banned-patterns-allowlist.txt` | Question 4 |
+| Allowlists with a reason per entry | `scripts/ci/banned-patterns-allowlist.txt` | Question 4 (raised EUnit timeouts) |
 | Concurrent test classes | `beamtalk test --jobs` | The model for EUnit |
 | The external acceptance gate | ADR 0154, beamtalk-uat | The top layer in question 6 |
 
@@ -77,28 +77,47 @@ All are under epic BT-6046 unless noted.
 
 The short form:
 
-1. One job builds. Test jobs download what it built.
+1. Split first, with each shard building for itself. Then build once and download, if a proof step shows it works and what it saves. **Owner's call** on wall-clock against runner-minutes.
 2. A pull request keeps one OTP version. The full window moves from every merge to nightly. **Owner's call.**
 3. EUnit runs as several node groups in parallel, on one runner.
-4. `beamtalk_test_wait` is the only way to wait. Every layer gets a per-test budget and a hard limit. **Owner's call** on the limit failing pull requests.
-5. The Rust fast tier runs as nextest partitions of one archive.
+4. `beamtalk_test_wait` is the only way to wait. Every layer gets a per-test budget, which is reported, and each framework gets one hard timeout. **Owner's call** on the timeout failing pull requests.
+5. The Rust fast tier runs as nextest partitions.
 6. Each layer has a stated purpose, a default use and a cost.
 7. Selection stays at the job level. No per-test selection.
 8. `just ci` reads the same table as CI.
-9. A pull request should take 14 minutes and 75 runner-minutes. A scheduled check holds the line. **Owner's call** on whether it blocks.
+9. A pull request should take 14 minutes and 78 runner-minutes. A scheduled check holds the line. **Owner's call** on whether it blocks.
 
 The sections below give each decision, the alternatives and the reason.
 
 ### 1. Build once
 
-**Decision.** One job per operating system builds the Rust binaries, the test binaries, the runtime and the stdlib. Every other job in that workflow run downloads the result and runs tests. It does not build.
+**Decision.** In two steps, in this order.
 
-The build job publishes two artifacts with `actions/upload-artifact`:
+**Step A: split, and let each shard build.** The Rust run and the integration job are split into shards (decisions 5 and 8). EUnit runs in node groups (decision 3). Every job still runs `just build` from the shared Rust cache, as today. Nothing else about the workflow changes.
 
-| Artifact | Contents | Size (Evidence 2.4) | Depends on OTP |
+**Step B: build once.** One job per operating system builds. The other jobs download what it built and do not build. Step B lands only after a proof step (Implementation, phase 3) shows that the test jobs can run from a downloaded tree, and measures what it saves.
+
+**Why this order.** The two steps buy different things.
+
+| | Wall-clock | Runner-minutes | Risk |
 |---|---|---|---|
-| `rust-tests` | The nextest archive: every test binary, plus the `beamtalk`, `beamtalk-compiler-port`, `beamtalk-exec`, `beamtalk-lsp` and `beamtalk-mcp` binaries the integration tests run | 357 MB | No |
-| `beam-otp<N>` | `runtime/_build`, the stdlib `ebin`, the example corpus | 29 MB | Yes |
+| Today | 23.1 min | 86.9 | |
+| After step A (estimate) | about 12.5 min | about 97 | Low: more copies of jobs that exist |
+| After step B (estimate) | about 13.5 min | about 75 | Higher: artifacts, run-only recipes, a job in front of everything |
+
+Step A cuts the wait almost in half. It costs about 10 more runner-minutes, because each new shard repeats the 4.3 minute build. Step B takes about 20 runner-minutes back, and gives up about a minute of wall-clock, because every test job now waits for the build job. Each step can be judged on its own numbers. If the proof step finds that step B saves less than it costs in machinery, the design stops at step A.
+
+**Owner's call.** Which matters more, wall-clock or runner-minutes? If wall-clock, step A alone may be enough. If runner-minutes, step B is the point. The recommendation is both, in order.
+
+**What step B publishes.** Three artifacts with `actions/upload-artifact`, each a tar archive. A tar archive is needed because the action keeps neither symlinks nor file modes, and `runtime/_build` holds relative symlinks.
+
+| Artifact | Contents | Size | Used by |
+|---|---|---|---|
+| `rust-tests` | The nextest archive: every test binary, and the binaries the integration tests run | 357 MB (Evidence 2.4) | Rust shards, integration jobs |
+| `bins` | `beamtalk`, `beamtalk-compiler-port`, `beamtalk-exec`, `beamtalk-lsp`, `beamtalk-mcp` from a plain `cargo build --bins` | about 270 MB before compression | EUnit, BUnit, examples, cluster |
+| `beam` | `runtime/_build`, the stdlib `ebin`, the example corpus | 29 MB | Every job that starts a BEAM node |
+
+`bins` is separate from `rust-tests` for a reason. The archive's binaries are built the way `--all-targets` builds them, with the dev-dependency `test` features on (the leak BT-4749 guards against). `just test-bunit` and `just build-stdlib` use `cargo run --bin beamtalk` today, which builds without those features. BUnit must keep testing the binary that ships.
 
 ```yaml
 # Sketch only. The implementation issue writes the real workflow.
@@ -106,40 +125,47 @@ build:
   steps:
     - uses: ./.github/actions/setup-beamtalk     # restores main's shared Rust cache
     - run: just build
+    - run: just verify-generated-builtins check-cli-reference   # checks tied to the build, see below
+    - run: cargo test --doc                                     # doctests need the full target dir
     - run: cargo nextest archive --lib --bins --tests --examples --archive-file rust-tests.tar.zst
-    - uses: actions/upload-artifact   # rust-tests, compression-level 0, retention 1 day
-    - uses: actions/upload-artifact   # beam-otp28
+    - uses: actions/upload-artifact   # rust-tests, bins, beam: retention 3 days
 
 test-rust:
   needs: build
   strategy: { matrix: { shard: [1, 2, 3] } }
   steps:
     - uses: actions/checkout          # nextest needs the same revision's sources
-    - uses: actions/download-artifact # rust-tests, beam-otp28
+    - uses: actions/download-artifact
     - run: just run-test-rust --archive rust-tests.tar.zst --partition slice:${{ matrix.shard }}/3
 ```
 
 **The key.** There is none. An artifact belongs to its workflow run, and a run is one commit. Nothing can be stale and nothing is shared between pull requests. The shared Rust cache stays as it is, as the build job's input: saved from `main` only, restored by pull requests.
 
-**Recipes split into build and run.** Today a test recipe depends on `build-stdlib` and calls `cargo run`, so it cannot run against a downloaded tree without cargo rebuilding. Each test recipe gets a run-only form that takes the built tree as given. `just test-x` stays as "build, then run" for local use. BT-6047 and BT-6048 own the recipe changes.
+**One `beam` artifact, built on the bottom of the window.** ADR 0125 § 3.1 already settles this for releases: the toolchain's artifacts are built on `min-major`, which is the `.tool-versions` pin, because a `.beam` file loads on the release that built it and on later ones. "Per-major artifacts are unnecessary." The build job follows the same rule. A leg on a newer OTP runs the min-major `.beam` files on its own OTP. It compiles only what belongs to the leg: the EUnit test profile and the Dialyzer PLT. That is the combination that ships (built on 28, run on 29), and no pull request tests it today. What it no longer tests on a pull request is compiling the runtime and the stdlib *with* the newer OTP. The nightly window run (decision 2) keeps doing that with a native build.
 
-**A leg on another OTP version** downloads `rust-tests` and builds only the BEAM part itself with the downloaded `beamtalk` binary. That is the runtime compile and the stdlib build, about 1.5 minutes, not the 4.3 minute full build.
+**What must be true for a job to run from a download.** These are the things the proof step checks. Each was found by reading the recipes, not by running them.
 
-**Windows and macOS.** The same shape, inside `ci-platforms.yml` and `nightly.yml`: where a platform has more than one job, one of them builds and the others download. Artifacts are never shared across operating systems. A platform with one job does not change. Runners of one operating system check out to the same path, so the archive needs no path remapping; `--workspace-remap` is the fallback if that stops being true.
+- **Run-only recipes.** Today a test recipe depends on `build-stdlib` and calls `cargo run`. Each gets a run-only form that takes the built tree as given and never calls `cargo build`, `build-stdlib` or `rebar3 compile`. Both `rebar3` and the stdlib build decide staleness by file time, and a downloaded tree has fresh times, so a run-only recipe that called them would rebuild. `just test-x` stays as "build, then run" for local use. BT-6047 and BT-6048 own the recipe changes.
+- **Binaries at their built paths.** Tests find binaries through paths fixed at compile time (`env!("CARGO_BIN_EXE_...")`), and the runtime looks for `target/debug/beamtalk-compiler-port`. So the archive is extracted into the checkout (`--extract-to`), not into a temporary directory, and `bins` is unpacked to `target/debug/`.
+- **Suites that are not nextest runs.** `test-repl-protocol`, `test-parity` and `test-integration` are `cargo test ... -- --ignored`, two of them with `--test-threads=1`, and the parity tests share one workspace per process. nextest runs each test in its own process, which would boot a workspace per test. Their run-only forms run the archived test binary directly with the same libtest flags.
+- **Doctests.** nextest cannot run them, and `cargo test --doc` needs the full target directory. They run in the build job.
+- **Checks tied to the build.** `verify-generated-builtins` diffs files that `build-stdlib` rewrites in place. In a job that only downloads, those files equal `HEAD` and the check passes without checking. It moves to the build job, with `check-cli-reference` and the build half of `dialyzer-specs`.
+
+**Windows and macOS.** Step A is how macOS already runs (two shards, each builds). Step B applies there the same way: where a platform has more than one job, one builds and the others download. Artifacts are never shared across operating systems. A platform with one job does not change.
 
 **What keeps its own build, on purpose.**
 
-- `test-install` builds from a clean checkout with no cache. That is its point (BT-4119).
+- `test-install` builds the runtime from a clean checkout with no `runtime/_build` cache. That is its point (BT-4119).
 - `lint` compiles for clippy, which is a different cargo invocation.
 - `check-release-build` uses the release profile.
 
-**What this buys.** Build-once does not shorten wall-clock by itself: today every job builds in parallel. It removes about 10 to 20 runner-minutes from a pull request (the repeated builds, less the one build job and the downloads), and it makes shards cheap. A shard that downloads costs about a minute of overhead. A shard that builds costs about five. Decisions 3 and 5 depend on that.
-
 **Alternatives.**
 
-- *Keep one build per job, shared cache only (today).* Rejected: it is where 17 to 26 runner-minutes go, and it makes every extra shard cost a build.
+- *Keep one build per job for good (stop at step A).* A real option, and the fallback if the proof step fails. It keeps every job independent. It costs about 20 runner-minutes on each pull request and five minutes for each shard added later.
+- *Go straight to build-once.* Rejected: it puts the riskiest change first and hides which change bought what.
 - *A compiler cache (sccache) in every job.* Rejected: the shared Rust cache already covers the dependencies. The 3.0 minutes that remain compile the workspace's own crates, which change on every pull request, so a compiler cache would miss them too. It also does nothing for the stdlib build.
 - *Publish through `actions/cache` keyed on the commit.* Rejected: a cache saved from a pull request is scoped to that pull request and counts against the repository's 10 GB cap. BT-4609 already had to stop per-PR cache saves for that reason.
+- *A `beam` artifact per OTP version.* Rejected: ADR 0125 already rules it unnecessary, and every OTP-sensitive job on a pull request runs the newer OTP, so none of them could have used the one the build job made.
 
 ### 2. OTP matrix
 
@@ -152,17 +178,17 @@ test-rust:
 | Pull request | Newest OTP for the BEAM suites | Same |
 | Push to `main` | Every OTP in the window | Same as a pull request, every path gate true |
 | Nightly | Does not cover the older OTP on Linux | Every OTP in the window |
-| Cost of the extra leg | About 33 runner-minutes per merge, about 20 merges a day | About 33 runner-minutes a night |
+| Cost of the extra leg | About 33 runner-minutes per merge today, about 17 once jobs stop building (decision 1, step B). About 20 merges a day | The same, once a night |
 
-**What ADR 0125 requires.** ADR 0125 § 3.1 makes the CI matrix one of the three consumers of `otp-support.toml`, and § 3.3 relies on Dialyzer running on every supported major "before a release claims both". It does not say how often the matrix runs. The recommendation keeps the matrix and the drift test. It adds one rule so § 3.3 still holds: a release is cut only from a commit whose full-window run is green, and `release.yml` runs the window itself if no such run exists.
+**What ADR 0125 requires.** ADR 0125 § 3.1 makes the CI matrix one of the three consumers of `otp-support.toml`, and § 3.3 relies on Dialyzer running on every supported major "before a release claims both". It does not say how often the matrix runs. The recommendation keeps the matrix and the drift test. It adds one rule so § 3.3 still holds: a release is cut only from a commit whose full-window run is green, and `release.yml` runs the window itself if no such run exists. The edge channel is different. `edge.yml` publishes every merge and says it needs no test matrix because "every push to `main` already passed ci.yml". Under this recommendation an edge build has passed the newer OTP only. `edge.yml`'s comment and the channel's description must say so.
 
 **Reason.** The count asked for in BT-6067: in three months the second leg caught **zero** defects that exist on one OTP version only (Evidence 3). It did turn `main` red 23 times for flaky tests, and five more times for a failed toolchain install.
 
-**The trade-off.** Three of those 23 were real races in the runtime (BT-6005, BT-4095, BT-3820). They are not version-specific, but a second leg is a second run under different scheduling, and that is what exposed them. Dropping the leg from `main` loses that second run on every merge. Two things replace part of it: the nightly window run, and running EUnit in a second order before merge (BT-6051, made cheap by decision 3). A version-specific break would be found within a day instead of within the hour. Both are after merge, as today.
+**The trade-off.** Three of those 23 were real races in the runtime (BT-6005, BT-4095, BT-3820). They are not version-specific, but a second leg is a second run under different scheduling, and that is what exposed them. Dropping the leg from `main` loses that second run on every merge. Two things replace part of it: the nightly window run, and running EUnit in a second order before merge (BT-6051, made cheap by decision 3). A version-specific break would be found within a day instead of within the hour. Both are after merge, as today. A nightly failure has up to a day of merges behind it. `ci-triage.yml` files the issue but re-runs nothing, so whoever picks the issue up finds the merge by re-running the leg on a few commits.
 
 **Alternatives.**
 
-- *Keep the full window on every push to `main`.* The safest reading of "`main` is the safety net". Costs about 650 runner-minutes a day for a check that has not fired in three months.
+- *Keep the full window on every push to `main`.* The safest reading of "`main` is the safety net". Costs about 650 runner-minutes a day today, and about 340 after step B, for a check that has not fired in three months.
 - *Run the full window on every pull request.* Rejected: it adds about 20 runner-minutes to every pull request and BT-4209 removed it for that reason.
 - *Run the full window only in the merge queue.* Depends on item 2 of the reserved decisions. If the queue is turned on, this is a reasonable middle.
 
@@ -170,16 +196,18 @@ test-rust:
 
 **Decision.** EUnit runs as several node groups at once, on one runner. Each group is a fresh `erl` node that runs a fixed list of test modules. The groups are started by the node runner inside `eunit-isolation.escript`, so `rebar3` starts once, not once per group. The script can already run a list of modules in one fresh node (`forward --order`) and several nodes at a time (`alone --jobs N`). Running several module lists at a time is a new mode of the same script, not a second runner.
 
-- **The split** is round-robin over the sorted list of test modules. There is no timing file to keep up to date.
+- **The split** is by a hash of the module name, modulo the number of groups. There is no timing file to keep up to date, and adding a test module does not move any other module to a different group.
+- **The set of modules** is the one `rebar.config.script` already computes for `rebar3 eunit` (`eunit_tests`, with its `EunitApps` and `EunitExcluded`). The script discovers modules its own way today, with its own copy of the discovery pattern, and its app list leaves out `beamtalk_test_support`. The two sets differ: 14,354 cases in the `rebar3` run against 14,463 in the `alone` run (Evidence 2.2). The node-group mode reads the one generated set, so no module is dropped or added by the switch.
 - **The number of groups** is the number of cores (four on a CI runner).
-- **`just test-runtime` and CI use the same runner.** There is no second, serial way to run EUnit.
+- **`just test-runtime` on Linux and macOS, and Linux CI, use this runner.** Three callers keep `rebar3 eunit` in one node, and that is deliberate: the Windows recipe (the script is Unix-only), `coverage-runtime` (cover needs one node) and `test-runtime-paths` (six modules). They read the same module set.
+- **Each node gets its own working directory** for the files the test `sys.config` writes by relative path, such as `beamtalk_test_warnings.log`. CI uploads them all on failure.
 
 **What must be true of the tests first.**
 
 | Condition | State today | Enforced by |
 |---|---|---|
 | A module passes without state another module left behind | The nightly `alone` mode checks this. It failed on 4 of the last 14 nights, and `reverse` on 2 (Evidence 2.2), so this does not hold yet | `just test-isolation alone` |
-| Two nodes on one machine do not collide: no fixed TCP port, no fixed node name, no shared file | The nightly `alone` mode already runs four nodes at a time | The same run |
+| Two nodes on one machine do not collide: no fixed TCP port, no fixed node name, no shared file | Partly shown. The nightly `alone` mode runs four nodes at a time, but mostly neighbours in sorted order. The distribution tests use unique node names and a private epmd. The warnings log is a shared file today (fixed above) | A shadow run of the node-group mode itself |
 | A test stops what it starts | 96 hand-written "start if not running" blocks leave this open | BT-6052 |
 
 **Which of the related issues is a precondition.**
@@ -188,11 +216,11 @@ test-rust:
 - **BT-6051 is not.** It gets easier: with node groups, a second order is a flag on the same runner, not a separate six-minute job.
 - **BT-6066 is not.** It is about how tests reach into the runtime, not about how they run.
 
-The gate to switch over: `alone` and `reverse` clean on `main` for seven nights in a row, and BT-6052 merged.
+The gate to switch over: BT-6052 merged; `alone`, `reverse` and `random` clean on `main` for seven nights in a row; and the node-group mode itself run in shadow (nightly, or as a step that cannot fail the pull request) for at least twenty runs with no failure the serial run does not also show.
 
 **Reason.** EUnit's time is mostly not CPU. 31% is fixtures and 17% is `rebar3` starting twice (Evidence 2.2). Running the suite in parallel nodes removes the second start and overlaps the waiting. BUnit already runs its classes concurrently and finishes 10,896 tests in 21 seconds.
 
-**Expected result.** One experiment for this ADR: `just test-isolation alone --jobs 4`, which is every module in its own node, four at a time, ran all 325 modules in **238 seconds** with no failure, on the machine where the serial run took 681 seconds (Evidence 2.2). That is the costly end of this design, with 325 node starts. Four node groups start four nodes, so they should do at least as well. The target is EUnit in under four minutes. The implementation issue records before and after.
+**Expected result.** One experiment for this ADR: `just test-isolation alone --jobs 4`, which is every module in its own node, four at a time, ran all 325 modules in **238 seconds** with no failure, on the machine where the serial run took 681 seconds (Evidence 2.2). That is one local run. It is not a promise. Four fixed groups start 4 nodes, not 325, which helps; but `alone` hands modules to whichever node is free, and fixed groups wait for the slowest group, which hurts. On CI the nightly `alone` step, build included, takes 8.0 to 14.8 minutes. The estimate used in decision 9 is four to six minutes of EUnit on a runner. The shadow run gives the real number.
 
 **Alternatives.**
 
@@ -201,7 +229,7 @@ The gate to switch over: `alone` and `reverse` clean on `main` for seven nights 
 - *One node per module (`alone`) as the normal run.* Rejected as the default: about 320 node starts. It stays as the nightly isolation check.
 - *Move to Common Test.* Rejected: a rewrite of about 320 test modules for a gain the existing runner already gives.
 
-### 4. Waiting, and a time limit per test
+### 4. Waiting, and time per test
 
 **Decision on waiting.** `beamtalk_test_wait` is the one way an Erlang test waits. No new helper.
 
@@ -216,53 +244,55 @@ The gate to switch over: `alone` and `reverse` clean on `main` for seven nights 
 
 The last row is the largest single saving in EUnit. Eighteen tests wait 5 to 10 real seconds each for a default timeout, two minutes in all (Evidence 2.2). Where the code under test cannot take a timeout as an argument, that is a small production change and is worth making.
 
-**Decision on a time limit.** Each layer has a **budget** (what a test should cost; reported) and a **limit** (what fails the run).
+**Decision on time.** Two separate things: a budget, which is reported, and a timeout, which fails.
 
-| Layer | Budget per test | Limit per test | Over the budget today |
-|---|---|---|---|
-| Rust, in-process | 1 s | 60 s | 395 tests of 14,092 take 1 s or more, most of them subprocess tests |
-| Rust, starts `erlc`, a BEAM node or the `beamtalk` binary | 10 s | 120 s | 40 tests take 10 s or more; one takes 182 s |
-| EUnit | 1 s | 5 s (EUnit's own default) | 71 tests take 1 s or more; 18 take 5 s or more |
-| BUnit | 0.5 s | 5 s | 16 tests take 0.5 s or more; 3 take 5 s or more |
-| EUnit module, tests and fixtures | 10 s | 30 s | 14 modules take 10 s or more; 2 take 30 s or more |
+**Budgets are for reading.** Each test job prints its slowest tests in the job summary. `nextest_slowest.py` does this for the platform jobs already; EUnit and BUnit get the same. A test over budget is visible to the author and the reviewer. It does not fail the run.
 
-**How the limit is enforced.** By the test framework's own timeout, not by a script that reads timings afterwards. Timing on shared runners is noisy, so each limit is several times its budget.
+| Layer | Budget per test | Over the budget today |
+|---|---|---|
+| Rust, in-process | 1 s | 395 tests of 14,092 take 1 s or more, most of them subprocess tests |
+| Rust, starts `erlc`, a BEAM node or the `beamtalk` binary | 10 s | 40 tests take 10 s or more; one takes 182 s |
+| EUnit | 1 s | 71 tests take 1 s or more; 18 take 5 s or more |
+| BUnit | 0.5 s | 16 tests take 0.5 s or more; 3 take 5 s or more |
+| EUnit module, tests and fixtures | 10 s | 14 modules take 10 s or more; 2 take 30 s or more |
 
-- nextest: a `slow-timeout` with `terminate-after` on Linux in `.config/nextest.toml`. A test over the limit is a named `TIMEOUT` failure. The file already does this for macOS and Windows.
-- EUnit: the default 5 second timeout is the limit. A raised `{timeout, N, ...}` above it needs an entry in an allowlist that may only shrink. There are 347 raised timeouts today; they all start on the list.
-- BUnit: a per-test timeout in the runner. It has none today.
-- A test that is over its limit today goes on that layer's allowlist with its own limit. The list only shrinks. This is the pattern `banned-patterns-allowlist.txt` already uses.
+**Timeouts are the framework's own, one per framework.** Timing on shared runners is noisy, so each is far above its budget and there are few of them.
 
-**How the budget is reported.** Each test job prints its slowest tests in the job summary. `nextest_slowest.py` does this for the platform jobs already. A test over budget is visible to the author and the reviewer. It does not fail the run.
+- **nextest:** one `slow-timeout` with `terminate-after` for Linux in `.config/nextest.toml`, at 120 seconds. A test over it is a named `TIMEOUT` failure. The file already has this for macOS and Windows. The 182-second test is split first (decision 5). There is one value, not one per kind of Rust test: the two kinds cannot be told apart without a hand-kept list.
+- **EUnit:** the default 5 second timeout stays the rule. A raised `{timeout, N, ...}` needs an entry in an allowlist, with a one-line reason. There are 347 today; they all start on the list. The list may grow through review: a test that boots a peer node needs 15 seconds and cannot be split below 5.
+- **BUnit:** a per-test timeout in the runner. It has none today.
 
-**Owner's call.** Turning on the limits means a pull request can fail because a test is slow, not because it is wrong. Recommended: yes, with the allowlists, because a hung test today is found only when the job's own timeout expires.
+**Owner's call.** Turning on the nextest and BUnit timeouts means a pull request can fail because a test is slow, not because it is wrong. Recommended: yes, because a hung test today is found only when the whole job's timeout expires.
 
 **Alternatives.**
 
 - *A script that fails the run when a test exceeds its budget.* Rejected: runner speed varies by a factor of two between runs of the same commit (the nextest run ranged from 11.9 to 18.7 minutes). A tight timing check would be flaky.
 - *Explicit sync points in production code instead of polling.* Rejected as a rule: it adds test-only hooks to the runtime. `beamtalk_test_wait:sync/1` already gives a sync point for any OTP process without one. A real sync point is still right where the code has a natural one.
-- *No limit, only the report.* Possible. It keeps a slow test from failing a pull request, and gives up catching hangs by name.
+- *A limit per layer with allowlists that may only shrink.* An earlier draft had this. Rejected: EUnit has no module-level timeout to enforce one with, some tests are slow by nature, and it is several files to keep for what one timeout per framework already catches.
+- *No timeout, only the report.* Possible. It keeps a slow test from failing a pull request, and gives up catching hangs by name.
 
 ### 5. Rust
 
 **Measured first, as asked.** Of the 19.2 minute step: build 4.8 minutes, nextest run 14.3 minutes, doctests 0.1. The hermetic-home step adds 2.2 minutes, 1.7 of them a recompile (Evidence 1.3).
 
-**Decision.** The fast tier runs as nextest partitions of the one archive from decision 1. Three partitions to start.
+**Decision.** The fast tier runs as nextest partitions. Three to start. In step A of decision 1 each partition builds; in step B they share the archive.
 
-- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The recipes use `count:i/N` today, which nextest documents as deprecated and which buckets per binary.
+- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job is not partitioned at all.
 - **The proof that the shards cover every test once** is `check-rust-platform-partition`, generalised to any filterset. It runs in one shard.
-- **Doctests** run in shard 1, as the platform shards already do.
-- **The hermetic-home check** runs from the archive in one shard, so it does not recompile.
+- **Doctests** run in shard 1 while shards build (step A), and in the build job once they do not (step B).
+- **The hermetic-home check** runs in one shard. In step B it runs from the archive, so it does not recompile.
 - **The 182-second test** (`the_construct_matrix_compiles_through_erlc`) is split per construct family, as BT-3888 did for the corpus tier. One test must not set the floor for a shard.
 - **The number of shards** is whatever keeps a shard's test time under five minutes. It is one number in the shard table (decision 8).
 
-**Reason.** The run is CPU-bound: 3,097 seconds of test time in 778 seconds on four cores. So more runners give a nearly linear speed-up, and from an archive each extra runner costs about a minute. Three shards bring 14.3 minutes to about 5.
+**Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners gives each a third of the work, about 5 minutes instead of 14.3.
+
+**Not yet known.** Whether the four slots were limited by CPU. 40% of the time is subprocess tests that start a BEAM node and wait. If they mostly wait, more test threads on one runner could buy part of the gain for free. The implementation issue runs the suite once with `--test-threads 8` before fixing the shard count.
 
 **Alternatives.**
 
 - *Split by crate.* Rejected: two binaries hold 67% of the time. A by-crate split needs a hand-kept list to stay balanced, and that list goes stale.
 - *Split fast unit tests from tests that start `erlc` or a BEAM node.* Rejected as the CI split: the in-process tests are a small share (the 6,086 `beamtalk-core` tests take 94 seconds), so one shard would be idle and the other unchanged. It is the right split for the edit loop, and `just test-rust-crate` already serves that.
-- *Use nextest test groups to cap the heavy tests.* Not needed: the run already uses all four cores without thrashing.
+- *More test threads on one runner, with nextest test groups to cap the heavy tests.* Not rejected: it is the measurement above. If it works it lowers the shard count.
 
 **Not decided here.** The 28 `cli_release` tests are 15% of Rust test time and drive a full release as a subprocess. Whether they stay in-repo is BT-6049's question. If they go, two shards are enough.
 
@@ -288,7 +318,7 @@ The last row is the largest single saving in EUnit. Eighteen tests wait 5 to 10 
 - **Default down.** If a behaviour can be checked at a cheaper layer, check it there. A CLI subprocess test costs about 1,000 BUnit tests.
 - **A layer's cost is its budget in decision 4.** A test that needs more belongs one layer up, or needs splitting.
 - **Each behaviour has one home layer.** Other layers may pass through it; they do not assert it again.
-- **Full-environment behaviour belongs in UAT** (ADR 0154), not in a subprocess test in this repository. BT-6049 applies this to the existing suites.
+- **Full-environment behaviour belongs in UAT** (ADR 0154), not in a subprocess test in this repository, *once BT-6049 has named the UAT test that covers it*. UAT blocks promotion, not merge, so moving a check there moves it from before merge to after. That is a change to what a green pull request means, and BT-6049 lists each such move for the owner. Until then the in-repo test stays.
 
 **What is left to BT-6068.** Which overlaps between two layers are intended, and which are repetition. BT-6068 measures that and will propose a rule per layer pair (for example: EUnit tests an Erlang function's edge cases, BUnit tests the language-level contract once). Those rules will be added to this table by amendment. This ADR does not guess them.
 
@@ -305,7 +335,7 @@ The last row is the largest single saving in EUnit. Eighteen tests wait 5 to 10 
 - The gain is small. 7 of the last 50 commits touched only `runtime/`, and 11 touched only `crates/` (Evidence 4). Skipping the Rust shards for the first group would save about 2.5 runner-minutes averaged over all pull requests.
 - A gate that skips too much has already turned `main` red (BT-4931: a `runtime/`-only change skipped the learning-guide step).
 
-After decisions 1, 3 and 5, a pull request's wall-clock is the build plus the longest shard. Selection cannot shorten that. It can only save runner-minutes.
+After decisions 1, 3 and 5, a pull request's wall-clock is the build plus the longest shard's tests. Selection cannot shorten that. It can only save runner-minutes.
 
 **When to look again.** When BT-6068 has per-layer coverage. With it, a gate could be derived from what a suite really reaches, not from a hand-written path list.
 
@@ -335,7 +365,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 - **`just ci-changed`** applies the same path gates as the `changes` job, from the same list.
 - **A check in `lint`** fails when `ci.yml` calls a recipe that is not in the table and not on an explicit CI-only list. That check is BT-6047's.
 
-**Target.** On a 4-core machine with a warm build, `just ci-changed` for a change to one crate finishes in 20 minutes. Today the four largest parts alone, run one after another, take 37 minutes cold: build 8.4, Rust 13.1, EUnit 11.4, BUnit 4.1 (Evidence 2.4). The whole of `just ci` was not timed for this ADR; BT-6047 records it before and after.
+**Target.** On a 4-core machine with a warm build, `just ci-changed` finishes in 20 minutes when the corpus gate does not match. When it matches (a change to a compiler crate), the corpus tier adds its own 10 minutes or so; it is CPU-bound like the Rust tier and cannot overlap it. Today the four largest parts alone, run one after another, take 37 minutes cold: build 8.4, Rust 13.1, EUnit 11.4, BUnit 4.1 (Evidence 2.4). The whole of `just ci` was not timed for this ADR; BT-6047 records it before and after.
 
 **What local does not do.** It does not download artifacts, and it does not shard Rust across processes: nextest already uses every core.
 
@@ -345,36 +375,42 @@ corpus            build         2        run-test-corpus           (path-gated)
 
 **Target.** For a pull request that touches code, on Linux:
 
-| | Today (median of 20) | Target, stage 1 | Target, stage 2 |
-|---|---|---|---|
-| Wall-clock, median | 23.1 min | **14 min** | 12 min |
-| Wall-clock, 90th percentile | about 28 min | 18 min | 15 min |
-| Runner-minutes, median | 86.9 | **75** | 65 |
+| | Today (median of 20) | After step A | After step B: **the target** | With the optional cuts |
+|---|---|---|---|---|
+| Wall-clock, median | 23.1 min | about 12.5 | **14 min** | 13 min |
+| Wall-clock, 90th percentile | about 28 min | | 19 min | 17 min |
+| Runner-minutes, median | 86.9 | about 97 | **78** | 67 |
 
-- **Stage 1** is decisions 1, 3 and 5 (phases 1 to 5 below): build once, EUnit node groups, Rust partitions. It needs no change to what a pull request checks.
-- **Stage 2** adds what the owner may or may not approve: `test-install` off the pull request (BT-6049, 9.9 runner-minutes), and the wait and timeout work of decision 4.
-- A push to `main` should cost no more than a pull request with every path gate true, plus the corpus tier: about **115 runner-minutes**, against 166 today. That figure assumes the recommendation in decision 2.
+- **Step A** and **step B** are the two steps of decision 1, with decisions 3 and 5. Neither changes what a pull request checks.
+- **The optional cuts** are what the owner may or may not approve: `test-install` off the pull request (BT-6049, 9.9 runner-minutes) and the timeout-path work of decision 4 (about 2).
+- The targets sit a little above the estimates below, on purpose. The estimates are sums of medians from one sample.
+- A push to `main` should cost no more than a pull request with every path gate true, plus the corpus tier: about **120 runner-minutes**, against 166 today. That assumes the recommendation in decision 2.
 
-**Where the stage 1 numbers come from.** They are estimates from the measured parts, not measurements.
+**Where the numbers come from.** Estimates built from the measured parts (Evidence 1.2 and 1.3). They are not measurements.
 
-| Job | Today | Stage 1 estimate | Why |
-|---|---|---|---|
-| `build` | none | 6 | 4.8 build and test compile, 1 to pack and upload |
-| Rust shards | 22.4 | 3 × 6 | 14.3 split in three, plus setup and download |
-| EUnit | 16.0 | 7.5 | no full build; node groups (4 min of tests, measured locally in the per-module form) |
-| `test-beam` | 9.5 | 7.5 | no full build; BEAM part rebuilt on the newest OTP |
-| Integration, two jobs | 14.6 | 2 × 6.5 | no build; split so neither is the longest job |
-| `lint`, `test-install`, the gated jobs | 22 | 22 | unchanged |
-| **Runner-minutes** | **86.9** | **about 72** | |
-| **Wall-clock** | **23.1** | **about 13.5** | build, then the longest consumer |
+| Job | Today | Step A | Step B | How |
+|---|---|---|---|---|
+| `build` | none | none | 6.5 | 4.8 build and test compile, doctests, about 1.5 to pack and upload |
+| Rust shards | 22.4 | 3 × 10.2 + 2.2 | 3 × 6 + 0.5 | 14.3 of tests in three; each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
+| EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests; full build (A) or download and test-profile compile (B) |
+| `test-beam` | 9.5 | 9.5 | 6 | no build in B |
+| Integration, two jobs | 14.6 | 2 × 9.5 | 2 × 6.5 | split so neither is the longest job; each builds in A |
+| `lint` | 6.1 | 6.1 | 6.1 | unchanged |
+| `test-install` | 9.9 | 9.9 | 9.9 | unchanged |
+| Path-gated jobs, weighted by how often they run | 6.9 | 6.9 | 5.4 | `check-release-build`, `test-cluster`, `test-dialyzer`, `test-desktop`, `core-diff-modes` |
+| `otp-matrix`, `changes`, `docs-checks`, `ci-ok` | 2.4 | 2.4 | 2.4 | unchanged |
+| **Runner-minutes** | **86.9** | **about 97** | **about 75** | |
+| **Wall-clock** | **23.1** | **about 12.5** | **about 13.5** | A: the longest shard. B: the build, then the longest consumer |
 
-The first implementation issue re-measures over ten runs and corrects the targets if the estimates are off.
+The per-job column for today adds up to the measured median only roughly; job medians do not sum to a run median.
+
+After each step, the implementation issue measures ten runs and corrects this table and the targets. The 90th percentile is the least certain number here: wall-clock becomes the slowest of about ten parallel jobs, and the nextest run alone varied from 11.9 to 18.7 minutes between runs of similar commits.
 
 **The check that holds it.**
 
 1. **A scheduled budget check.** Once a day a job in `nightly.yml` reads the last 20 successful pull-request runs from the GitHub API, the same way Evidence 1 was produced. It prints the table to the job summary. It fails when the median wall-clock or the median runner-minutes is more than 10% over target. A failure is triaged by `ci-triage.yml`, which already watches the Nightly workflow.
-2. **Job timeouts at twice the job's budget.** Today the test jobs have timeouts of 20 to 45 minutes against run times of 10 to 22. A job that doubles fails by name instead of drifting.
-3. **The per-test limits of decision 4.**
+2. **Job timeouts at twice the job's budget.** Today the test jobs have timeouts of 20 to 45 minutes against run times of 10 to 22. A job that doubles fails by name instead of drifting. The `build` job is the exception: a change to `Cargo.toml` misses the Rust cache and builds cold, so its timeout stays generous.
+3. **The framework timeouts of decision 4.**
 
 The script lives in the tool BT-6054 creates, next to `ci_ok`. The targets are two numbers in one checked-in file, changed by pull request.
 
@@ -383,7 +419,7 @@ $ just ci-budget
 PR runs: 20 (2026-12-20 .. 2026-12-21)
                      median   target   status
 wall-clock (min)       15.6     14.0   OVER (+11%)
-runner-minutes         73.2     75.0   ok
+runner-minutes         73.2     78.0   ok
 slowest job: test-rust (2/3)  9.8 min  (budget 6.0)
 error: PR wall-clock median is 11% over target. Slowest tests: see the job summary of run 49912345678.
 ```
@@ -419,7 +455,7 @@ Sources are listed under [References](#references).
 
 The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are users of the language. This ADR changes nothing they see. The people it affects are these.
 
-**A contributor, or an agent session, with an open pull request.** Feedback in about 14 minutes instead of 23. A failed shard names its tests. A slow test shows in the job summary before it becomes a habit. One new thing to learn: a test over its layer's limit fails as a timeout.
+**A contributor, or an agent session, with an open pull request.** Feedback in 13 to 14 minutes instead of 23. A failed shard names its tests. A slow test shows in the job summary before it becomes a habit. One new thing to learn: a test that runs past the framework timeout fails as a timeout. One new annoyance after step B: re-running a failed job more than three days later fails at the download, and the whole run must be re-run.
 
 **Someone writing a new test.** One table says where it goes and what it may cost. BUnit is the default. A test of a timeout passes a short timeout in. A wait uses `beamtalk_test_wait`.
 
@@ -433,9 +469,9 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 
 ### Keep one build per job
 
-- **Contributor:** "Each job stands alone. I can re-run one failed job without waiting for a build job, and a broken artifact upload cannot fail seven jobs at once."
-- **Owner:** "It is the simplest graph. A build job is a single point of failure in front of everything."
-- **Answer.** Both are true. The cost is 17 to 26 runner-minutes on every pull request, and five minutes for every shard added later. A re-run of one job re-downloads; it does not rebuild.
+- **Contributor:** "Each job stands alone. I can re-run one failed job at any time, and a broken artifact upload cannot fail ten jobs at once."
+- **Owner:** "It is the simplest graph and the fastest wall-clock. Three building Rust shards finish in about 10 minutes. A build job is a single point of failure in front of everything, and it needs run-only recipes, three artifacts and special handling for doctests and the integration suites."
+- **Answer.** This argument is strong enough that the design now does it first (decision 1, step A). Step B is then a separate choice: about 20 runner-minutes saved on every pull request, and a shard added later costs a minute instead of five, against the machinery listed. The proof step decides with numbers.
 
 ### Keep the full OTP window on every merge
 
@@ -451,7 +487,7 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 ### No time limits, only reports
 
 - **Someone writing a test:** "A slow test is still a correct test. Failing my pull request for speed is a new way to be blocked by something unrelated to my change."
-- **Answer.** The limits are several times the budgets, and existing slow tests are on an allowlist. What a limit catches is a hang, which today costs the whole job's timeout to discover.
+- **Answer.** This also moved the design. Budgets are now reports only. What fails is one generous timeout per framework, and what it catches is a hang, which today costs the whole job's timeout to discover.
 
 ### Finer selection
 
@@ -460,9 +496,9 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 
 ### Tension points
 
-- Wall-clock and runner-minutes pull apart. Building in every shard is the fastest wall-clock and the most runner-minutes. Building once is slower by the length of the build job and far cheaper. This ADR picks build-once.
+- Wall-clock and runner-minutes pull apart. Building in every shard is the fastest wall-clock and the most runner-minutes. Building once is slower by about a minute and about 20 runner-minutes cheaper. This ADR does the first, then the second, and lets the owner stop between them.
 - "`main` is the safety net" and "`main` costs 166 runner-minutes a merge" cannot both be left alone.
-- A strict budget and a noisy runner fleet do not mix. The budget check reports; the limits are loose.
+- A strict budget and a noisy runner fleet do not mix. The budget check reports; the timeouts are loose.
 
 ## Alternatives Considered
 
@@ -482,26 +518,30 @@ Run only lint and unit tests before merge, and everything else on `main`. Reject
 
 ### Do the small fixes one at a time, without a design
 
-Each of the eight items could be an issue of its own. Rejected: they interact. Sharding without build-once multiplies builds. EUnit groups without BT-6052 multiply flakes. A budget without a baseline is a guess.
+Each of the eight items could be an issue of its own. Rejected: they interact. Sharding without build-once multiplies builds, which is why the two are costed together and sequenced. EUnit groups without BT-6052 multiply flakes. A budget without a baseline is a guess.
 
 ## Consequences
 
 ### Positive
 
-- A pull request's wall-clock falls from about 23 minutes to about 14, and its runner-minutes from 87 to about 72, with no change to what it checks.
-- Adding a shard costs a minute, so the suite can grow without the longest job growing.
+- A pull request's wall-clock falls from about 23 minutes to 13 or 14, with no change to what it checks. After step B its runner-minutes fall from 87 to about 75.
+- After step B, adding a shard costs a minute, so the suite can grow without the longest job growing.
 - EUnit runs the way BUnit already does, and a second test order before merge becomes cheap.
+- A pull request tests the combination that ships: `.beam` files built on the oldest supported OTP, run on the newest.
 - There is one table for what CI runs and one for what each layer is for.
 - Test time has a number, a target and a check.
 
 ### Negative
 
-- The `build` job is a single point of failure in front of every test job. A flaky upload or download fails the run.
-- Every test job waits for the build. A job that today starts at once starts about six minutes later.
-- More jobs per run. Billed minutes round each job up, and a burst of pull requests waits longer for runners.
+- Step A raises runner-minutes by about 10 until step B lands.
+- After step B the `build` job is a single point of failure in front of every test job. A flaky upload or download fails the run. When `build` fails, every consumer is skipped and `ci_ok.py` lists each one, so the verdict is red and noisy.
+- After step B every test job waits for the build. A job that today starts at once starts about six minutes later. `test-rust` can no longer run when `changes` fails, as it deliberately does today, unless `build` takes over that rule.
+- Artifacts expire. "Re-run failed jobs" after the retention period fails at the download. About 650 MB per run is held for three days, which counts against artifact storage on a private repository.
+- More jobs per run. Billed minutes round each job up, a burst of pull requests waits longer for runners, and the 90th percentile of wall-clock is the slowest of more jobs.
 - Every test recipe needs a run-only form. That is a wide, mechanical change to the Justfile.
-- Per-test limits and allowlists are more files to keep.
-- If the OTP recommendation is taken, a version-specific break is found the next morning, not on the merge.
+- Three callers keep the one-node EUnit run (Windows, coverage, the paths subset), so two ways to run EUnit remain.
+- A pull request no longer compiles the runtime and the stdlib with the newest OTP. The nightly window run does.
+- If the OTP recommendation is taken, a version-specific break is found the next morning, not on the merge, and someone bisects it by hand. An edge build has then passed one OTP version only.
 
 ### Neutral
 
@@ -517,32 +557,32 @@ High-level order. `/plan-adr` will cut the issues after the owner decides.
 | Phase | Work | Size | Depends on | Changes what a pull request checks |
 |---|---|---|---|---|
 | 0 | Owner decisions (below) | | | |
-| 1 | **Proof step.** In a scratch workflow on a branch: build, archive, upload; one job downloads and runs one Rust partition and the BUnit suite with no cargo build. Record upload and download time and anything the archive lacks | S | | No |
-| 2 | The shard table and run-only recipes | L | BT-6047, BT-6048, phase 1 | No |
-| 3 | `build` job and artifacts; every consumer downloads | M | Phase 2 | No |
-| 4 | Rust partitions from the archive; split the 182 s test; hermetic check from the archive | M | Phase 3 | No |
-| 5 | EUnit node groups as `just test-runtime` | M | BT-6052; seven clean nights of `alone` and `reverse` | No |
-| 6 | Limits: nextest timeouts on Linux, the EUnit timeout allowlist, a BUnit per-test timeout | M | Owner decision 3 | Yes |
+| 1 | **Step A.** Rust in three building `slice:` shards; split the 182 s test; integration in two jobs; one run with `--test-threads 8` to settle the shard count. Measure ten runs | M | | No |
+| 2 | EUnit node groups: the mode in `eunit-isolation.escript`, reading the one generated module set; shadow runs; then `just test-runtime` | M | BT-6052; the gate in decision 3 | No |
+| 3 | **Proof step for step B.** In a scratch workflow on a branch: build, pack, upload; then, with no cargo or rebar3 build, run one Rust partition, BUnit, EUnit and one integration suite from the download. Check the points listed in decision 1. Record upload and download time and the runner-minutes saved | S | Phase 1 | No |
+| 4 | The shard table and run-only recipes | L | BT-6047, BT-6048, phase 3 | No |
+| 5 | **Step B.** `build` job and artifacts; every consumer downloads; build-tied checks and doctests move to `build`. Measure ten runs | M | Phase 4 | No |
+| 6 | Framework timeouts: nextest on Linux, the EUnit `{timeout}` allowlist, a BUnit per-test timeout. Slowest-test summaries for EUnit and BUnit | M | Owner decision 3 | Yes |
 | 7 | Timeout-path tests take a short timeout; remaining sleeps reviewed | M | | No |
-| 8 | Budget check and tighter job timeouts | S | BT-6054; ten runs measured after phase 4 | Timeouts: yes |
-| 9 | OTP window to nightly, and the release rule of decision 2 | S | Owner decision 1 | Changes `main`, not the pull request |
-| 10 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands | S | Each phase | No |
+| 8 | Budget check and tighter job timeouts | S | BT-6054; phase 1 or 5 measured | Timeouts: yes |
+| 9 | OTP window to nightly; the release rule and the edge wording of decision 2 | S | Owner decision 1 | Changes `main`, not the pull request |
+| 10 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands. Re-check its Merge queue and test-order isolation sections against the workflows while there: both have drifted (`random` is blocking in `nightly.yml`; the queue table and the text above it disagree about the corpus tier) | S | Each phase | No |
 
-Phase 1 exists because the whole design rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, phases 2 to 4 change before any workflow does.
+Phase 3 exists because step B rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, or that the saving is small, the design stops at step A and phases 4 and 5 are dropped.
 
-Phase 5 does not depend on phases 1 to 4. It can land first.
+Phases 1 and 2 do not depend on each other. Phase 2 can land first.
 
 Tests of the CI machinery that each phase must keep green or extend: `scripts/ci/test_ci_ok.py` (every job is a `needs` of `ci-ok` and is gated), `scripts/ci/test_merge_queue.py`, `scripts/ci/test_ci_platforms.py` (the shard set), `just check-rust-platform-partition` (shards cover every test once), `just test-workflow-paths` and `just test-cache-keys`.
 
 Affected: `.github/workflows/ci.yml`, `ci-platforms.yml`, `nightly.yml`, `corpus.yml`; `.github/actions/setup-beamtalk`; `Justfile`; `.config/nextest.toml`; `scripts/ci/ci_ok.py` and its tests; `scripts/ci/eunit-isolation.escript`; `runtime/rebar.config.script`; `runtime/apps/beamtalk_stdlib/src/beamtalk_test_case.erl` (per-test timeout); `docs/development/testing-strategy.md`.
 
-**Single sources this design routes through, not around.** The shard table (new, one file, read by CI and by `just ci`). The path-gate list in the `changes` job. `ci_ok.py` for required jobs. The EUnit node runner in `eunit-isolation.escript`. `beamtalk_test_wait`. `nextest_slowest.py`. No rule here is written twice; where CI and the Justfile both need one, they read the table.
+**Single sources this design routes through, not around.** The shard table (new, one file, read by CI and by `just ci`). The path-gate list in the `changes` job. `ci_ok.py` for required jobs. The EUnit module set generated by `rebar.config.script` (today the isolation script has its own copy of the discovery pattern; phase 2 removes it). The EUnit node runner in `eunit-isolation.escript`. `beamtalk_test_wait`. `nextest_slowest.py`. ADR 0125's min-major rule for what a build is built on. No rule here is written twice; where CI and the Justfile both need one, they read the table.
 
 ### Open questions for the implementation issues
 
 1. **How fast is EUnit in node groups on a CI runner?** One local run of the per-module form took 238 seconds against 681. The node-group form has not been run, and nothing was run on a CI runner.
-2. **Does `cargo run --bin beamtalk` inside test recipes have to go?** The run-only forms need a path to a prebuilt binary. The archive holds it; the recipes need a variable for it.
-3. **How long do upload and download of 357 MB take on a runner?** Estimated at about a minute in total. Phase 1 measures it.
+2. **Does a re-run of all jobs need `overwrite: true` on the uploads?** Artifact names are unique per run attempt or they are not; phase 3 checks.
+3. **How long do upload and download of about 650 MB take on a runner?** Estimated at about two minutes in total across the build job and a consumer. Phase 3 measures it.
 4. **Can the corpus tier use the archive?** In `ci.yml` (merge queue) yes. `corpus.yml` is a separate workflow and would need its own build job.
 5. **Does BUnit's compile time (224 of 245 seconds) deserve its own issue?** It is the largest part of `test-beam` and is outside this ADR's nine questions.
 
@@ -552,14 +592,16 @@ Each of these changes a required check, or what a green pull request or a green 
 
 | # | Decision | Recommendation | Trade-off |
 |---|---|---|---|
-| 1 | Does every push to `main` run every OTP in the window, or does the window run nightly? | Nightly, plus pull requests that touch the OTP window files | Saves about 650 runner-minutes a day. Zero version-specific failures in three months. Loses a second scheduling run per merge, which found three real races |
+| 1 | Does every push to `main` run every OTP in the window, or does the window run nightly? | Nightly, plus pull requests that touch the OTP window files | Saves about 650 runner-minutes a day today, about 340 after step B. Zero version-specific failures in three months. Loses a second scheduling run per merge, which found three real races. An edge build has then passed one OTP only |
 | 2 | Is the merge queue on? The docs say yes; the API shows no queue run | Decide, then make the docs and the settings agree | With no queue, the corpus tier and the older OTP are first checked after merge. With a queue, each merge waits for one more full run |
-| 3 | May a test that exceeds its layer's time limit fail a pull request? | Yes, with a shrinking allowlist for today's slow tests | Catches hangs by name. A slow but correct test can block a merge |
+| 3 | May a test that runs past the framework timeout (120 s in nextest, a new per-test timeout in BUnit) fail a pull request? | Yes | Catches hangs by name. A slow but correct test can block a merge |
 | 4 | Do test jobs get timeouts of twice their budget? | Yes | A job that doubles in length fails instead of drifting. A slow runner can fail a healthy run |
 | 5 | Is the budget check required, or report-only? | Report-only; it files an issue through `ci-triage.yml` | Report-only can be ignored. Required would block merges on runner speed |
-| 6 | Do `test-install` and `test-cluster` leave the pull request? | BT-6049 decides. Stage 2 of the target assumes yes | Saves 10 to 16 runner-minutes a pull request. A broken install is found after merge |
+| 6 | Do `test-install` and `test-cluster` leave the pull request? | BT-6049 decides. The "optional cuts" column of the target assumes yes for `test-install` | Saves 10 to 16 runner-minutes a pull request. A broken install is found after merge |
+| 7 | Wall-clock or runner-minutes first? Step A alone gives about 12.5 minutes at about 97 runner-minutes. Step B gives about 13.5 minutes at about 75 | Both, in order, with the proof step between | Step B adds artifacts, run-only recipes and a job in front of every test job |
+| 8 | May a check move from an in-repo test to UAT, which blocks promotion and not merge? | Only case by case, under BT-6049, with the covering UAT test named | Each move takes a failure from before merge to after |
 
-Not an owner decision, but visible in settings: the list of jobs `ci-ok` needs grows with the build job and the shards. Branch protection does not change, because `ci-ok` is the only CI check it names.
+Not an owner decision, but visible in settings: the list of jobs `ci-ok` needs grows with the shards and, after step B, the build job. Branch protection does not change, because `ci-ok` is the only CI check it names.
 
 ## Migration Path
 
@@ -567,8 +609,8 @@ Nothing changes for users of the language. For contributors:
 
 - Recipe names stay. `just test-runtime`, `just test-rust` and `just ci` keep working at every phase.
 - Each phase lands behind `ci-ok` and records wall-clock and runner-minutes before and after in its pull request.
-- A test that is over a new limit on the day the limit lands is on the allowlist that day. No test is changed or skipped to make a phase pass.
-- Phase 4 can be reverted by pointing `just test-runtime` back at the single-node run.
+- The 347 raised EUnit timeouts are on the allowlist the day it lands. A Rust test over 120 seconds is split before the nextest timeout lands. No test is skipped to make a phase pass.
+- Phase 2 can be reverted by pointing `just test-runtime` back at the single-node run, which the Windows and coverage recipes keep.
 
 ## References
 
