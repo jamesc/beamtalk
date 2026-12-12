@@ -37,6 +37,18 @@
 %%    `ets:` call must appear in `runtime-owned-ets-tables.txt`, so the list cannot
 %%    silently go stale. (Tables whose name only reaches `ets:new/2` through a variable
 %%    are not seen; add them by hand.)
+%%
+%% 4. A test sleeps only to prove that something does NOT happen (BT-6081, ADR 0159
+%%    decision 4). A `timer:sleep/1` call, or a `receive after N -> ok end` that is only a
+%%    wait (no message clause), needs a `%% sleep: <why>` note on the same line
+%%    or in the comment block directly above it. Anything else that waits for a
+%%    condition uses `beamtalk_test_wait` (`until`, `value`, `sync`, `dead`, `class`);
+%%    a test of a timeout path passes a short timeout into the code under test.
+%%    A `receive` with a message clause is flagged only when its `after N` clause
+%%    answers just `ok` (a wait to show no such message arrives); one whose `after`
+%%    raises or returns something else is a bounded wait for a message, not a sleep.
+%%    Existing un-noted sites are counted per file as kind `sleep` in
+%%    `test-hygiene-allowlist.txt`; that list only shrinks, like the others.
 
 -mode(compile).
 
@@ -55,7 +67,7 @@ main(_) ->
     ],
     {Owned, Known} = read_tables(),
     Allow = read_allowlist(),
-    Hits = lists:append([scan(F, Owned) || F <- lists:sort(TestFiles)]),
+    Hits = lists:append([scan(F, Owned) ++ sleeps(F) || F <- lists:sort(TestFiles)]),
     Errors =
         server_errors(Hits) ++
             allowlist_errors(Hits, Allow) ++
@@ -101,10 +113,8 @@ allowlist_errors(Hits, Allow) ->
                 Actual > Allowed ->
                     [
                         io_lib:format(
-                            "~s: ~b ~s site(s), allowlist has ~b: ~s. Reach the runtime "
-                            "through its public API (or a test_support helper) instead, "
-                            "or sort it under BT-6066",
-                            [F, Actual, Kind, Allowed, describe(Kind)]
+                            "~s: ~b ~s site(s), allowlist has ~b: ~s. ~s",
+                            [F, Actual, Kind, Allowed, describe(Kind), advice(Kind)]
                         )
                         | [
                             io_lib:format("  ~s:~b: ~s", [F2, L, D])
@@ -126,6 +136,15 @@ allowlist_errors(Hits, Allow) ->
      || K <- Keys
     ]).
 
+advice(sleep) ->
+    "Wait with beamtalk_test_wait (until/value/sync/dead/class), pass a short timeout "
+    "into the code under test, or, if the sleep proves something does not happen, "
+    "say why in a `%% sleep: <why>` note on the line or the comment block above it";
+advice(_) ->
+    "Reach the runtime through its public API (or a test_support helper) instead, "
+    "or sort it under BT-6066".
+
+describe(sleep) -> "timer:sleep or bare `receive after` without a `%% sleep:` note";
 describe(replace_state) -> "sys:replace_state";
 describe(ets_write) -> "ets:insert/delete on a runtime-owned table".
 
@@ -153,7 +172,7 @@ read_tables() ->
     ],
     {Owned, Known}.
 
-%% Lines: `<kind>\t<path>\t<count>\t<reason>`; kind is replace-state or ets-write.
+%% Lines: `<kind>\t<path>\t<count>\t<reason>`; kind is replace-state, ets-write or sleep.
 read_allowlist() ->
     lists:foldl(
         fun(L, Acc) ->
@@ -177,7 +196,8 @@ read_allowlist() ->
     ).
 
 kind("replace-state") -> replace_state;
-kind("ets-write") -> ets_write.
+kind("ets-write") -> ets_write;
+kind("sleep") -> sleep.
 
 read_lines(File) ->
     {ok, Bin} = file:read_file(File),
@@ -374,3 +394,74 @@ calls_start_link(Name, Tree) ->
             fun(C) -> calls_start_link(Name, C) end,
             [C || G <- erl_syntax:subtrees(Tree), C <- G]
         ).
+
+%% Sites that sleep without a `%% sleep: <why>` note: {sleep, File, Line, Text}.
+sleeps(File) ->
+    Notes = sleep_comment_lines(File),
+    Forms = parse(File),
+    [
+        {sleep, File, L, What}
+     || {L, What} <- lists:append([sleep_sites(F) || F <- Forms]),
+        not noted(L, Notes)
+    ].
+
+sleep_sites(Tree) ->
+    Here =
+        case erl_syntax:type(Tree) of
+            application ->
+                case remote_call(Tree) of
+                    {timer, sleep, [_]} -> [{erl_syntax:get_pos(Tree), "timer:sleep"}];
+                    _ -> []
+                end;
+            receive_expr ->
+                case receive_sleep(Tree) of
+                    true -> [{erl_syntax:get_pos(Tree), "receive after"}];
+                    false -> []
+                end;
+            _ ->
+                []
+        end,
+    Here ++ lists:append([sleep_sites(C) || G <- erl_syntax:subtrees(Tree), C <- G]).
+
+%% Comment lines of the file: #{Line => IsSleepNote}.
+sleep_comment_lines(File) ->
+    maps:from_list([
+        {L, is_sleep_note(Text)}
+     || {L0, _Col, _Ind, Lines} <- erl_comment_scan:file(File),
+        {L, Text} <- lists:zip(lists:seq(L0, L0 + length(Lines) - 1), Lines)
+    ]).
+
+is_sleep_note(Text) ->
+    case string:trim(string:trim(Text, leading, "%")) of
+        "sleep:" ++ _ -> true;
+        _ -> false
+    end.
+
+%% The note is on the site's own line, or in the unbroken comment block above it.
+noted(Line, Notes) ->
+    maps:get(Line, Notes, false) orelse above(Line - 1, Notes).
+
+above(Line, Notes) ->
+    case maps:find(Line, Notes) of
+        {ok, true} -> true;
+        {ok, false} -> above(Line - 1, Notes);
+        error -> false
+    end.
+
+%% A `receive` whose `after N -> ok` clause (N not 0) is the whole point of the wait:
+%% either it has no message clause (a plain sleep), or it has one and the timeout
+%% answers `ok` (a wait to show that no such message arrives). A timeout that raises
+%% or returns something else is a bounded wait for a message, not a sleep.
+receive_sleep(Tree) ->
+    case erl_syntax:receive_expr_timeout(Tree) of
+        none ->
+            false;
+        T ->
+            not is_zero(T) andalso
+                lists:all(fun is_ok_atom/1, erl_syntax:receive_expr_action(Tree)) andalso
+                erl_syntax:receive_expr_action(Tree) =/= []
+    end.
+
+is_zero(T) -> erl_syntax:type(T) =:= integer andalso erl_syntax:integer_value(T) =:= 0.
+
+is_ok_atom(T) -> is_atom_named(T, ok).

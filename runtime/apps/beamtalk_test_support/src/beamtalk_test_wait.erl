@@ -88,6 +88,7 @@ poll(Step, Deadline, IntervalMs) ->
                 true ->
                     error({wait_timeout, {predicate, Last}});
                 false ->
+                    %% sleep: the poll interval of the one waiter; every other test polls through here
                     timer:sleep(min(IntervalMs, Deadline - Now)),
                     poll(Step, Deadline, IntervalMs)
             end

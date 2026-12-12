@@ -1172,10 +1172,14 @@ timed_out_round_retried(Peer, PeerNode) ->
     {Next, _} = bump_local_shape_version(Peer, PeerNode, Class, 'ShapeSkewMatchCart'),
     ok = peer_call(Peer, fake_class_shape_entry_slow_once, []),
     try
-        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
-        beamtalk_test_wait:until(
-            fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
-        )
+        %% BT-6081: a short remote-call timeout on this node (the peer's first
+        %% answer takes longer than it), set only for the round under test.
+        beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 1000, fun() ->
+            beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+            beamtalk_test_wait:until(
+                fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
+            )
+        end)
     after
         ok = peer_call(Peer, unfake_class_shape_entry, [])
     end.
@@ -1222,7 +1226,7 @@ hello_check_clears_class_gone_on_peer(Peer, PeerNode) ->
 -doc """
 Make the next `beamtalk_release_shapes:class_shape_entry/1` call on the
 calling node (the peer, via `peer_call/3`) answer only after the
-remote-call timeout, and every later one at once.
+(shortened) remote-call timeout, and every later one at once.
 """.
 -spec fake_class_shape_entry_slow_once() -> ok.
 fake_class_shape_entry_slow_once() ->
@@ -1231,8 +1235,8 @@ fake_class_shape_entry_slow_once() ->
     ok = meck:expect(beamtalk_release_shapes, class_shape_entry, fun(C) ->
         case atomics:compare_exchange(Slow, 1, 0, 1) of
             ok ->
-                %% sleep: outlast the caller's 5 s remote-call timeout once.
-                timer:sleep(6000);
+                %% sleep: outlast the caller's shortened (1 s) remote-call timeout once.
+                timer:sleep(2500);
             _Already ->
                 ok
         end,

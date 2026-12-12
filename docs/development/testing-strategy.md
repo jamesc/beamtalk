@@ -625,10 +625,30 @@ shared helpers:
   exclusive control of a server the live runtime supervises.
 - Do not reach into runtime internals from a test: `sys:replace_state`, or
   `ets:insert/delete` on a runtime-owned table (listed in
-  `scripts/ci/runtime-owned-ets-tables.txt`). `just lint-test-hygiene` enforces this and
-  the `ensure_server` rule; existing sites are counted in
+  `scripts/ci/runtime-owned-ets-tables.txt`). `just lint-test-hygiene` enforces this, the
+  `ensure_server` rule and the `%% sleep:` note rule below; existing sites are counted in
   `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks. `sys:get_state` as a sync
   barrier is fine.
+- **Waiting (ADR 0159 decision 4).** `beamtalk_test_wait` is the one way a test waits:
+  `until/1,2,3` and `value/2` for a condition, `sync/1` for a process to drain its
+  mailbox, `dead/1,2` for a process to die, `class/1,2` for a class to register. Extend
+  it rather than adding a helper. To prove that something does **not** happen, wait a
+  short fixed time and say so: a `timer:sleep/1`, or a `receive ... after N -> ok` that
+  is only a wait, needs a `%% sleep: <why>` note on its line or in the comment block
+  directly above. `just lint-test-hygiene` fails on one without it; the sites that
+  predate the rule are counted per file as `sleep` in
+  `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks. A `receive` that waits for
+  a message and raises on timeout is not a sleep.
+- **Testing a timeout path.** Never wait out a production default (5 s or more of real
+  time per test). Pass a short timeout into the code under test, with a slow stand-in that
+  outlasts it. Where the code takes it as an argument, pass it (`resolve_completion_type/2`,
+  `trigger_code_change/4` with `#{change_wait_ms => N}`). Where the timeout is deep in the
+  runtime, it reads an application variable that defaults to the production value
+  (`initialize_timeout_ms`, `remote_call_timeout_ms`, ...), and the test sets it for the
+  call under test with `beamtalk_test_boot:with_app_env/4`, which restores it. Do not add
+  an `application:get_env` to a per-message path (a plain sync send) for this; the spawn
+  and remote-call paths above do one per call, which their own cost dwarfs. A converted test must still check the
+  same outcome and fail when the timeout path is broken.
 - `beamtalk_test_class:ensure_fixture_loaded/2` (replaces a stray class of the
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`
   (stop actors a suite spawned through the evaluator), `beamtalk_test_proc`.

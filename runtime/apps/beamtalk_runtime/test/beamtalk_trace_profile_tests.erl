@@ -147,8 +147,8 @@ rows_are_ordered() ->
         fun() ->
             send(quick),
             send(quick),
-            %% sleep: gives this method a measurably larger total time than the others
             beamtalk_telemetry:dispatch_span(self(), ?CLASS, slow, sync, fun() ->
+                %% sleep: gives this method a measurably larger total time than the others
                 timer:sleep(20),
                 {done, ok}
             end),

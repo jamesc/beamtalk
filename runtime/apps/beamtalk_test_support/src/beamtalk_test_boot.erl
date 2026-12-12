@@ -46,6 +46,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     ensure_server/2,
     ensure_server/3,
     stop_server/1,
+    with_app_env/4,
     skip_if_runtime_supervised/2,
     load_runtime_modules/0,
     workspace/1,
@@ -431,6 +432,26 @@ ensure_server(Name, Args, Opts) ->
             end;
         Pid ->
             {running, Pid}
+    end.
+
+-doc """
+Run `Fun` with application variable `Key` of `App` set to `Value`, then put the
+variable back as it was (set again, or unset if it was not set), even if `Fun`
+raises. For a test of a timeout path: set the code under test's timeout knob to
+a few hundred milliseconds instead of waiting out the production default
+(BT-6081).
+""".
+-spec with_app_env(atom(), atom(), term(), fun(() -> T)) -> T.
+with_app_env(App, Key, Value, Fun) when is_function(Fun, 0) ->
+    Old = application:get_env(App, Key),
+    ok = application:set_env(App, Key, Value),
+    try
+        Fun()
+    after
+        case Old of
+            {ok, Prev} -> ok = application:set_env(App, Key, Prev);
+            undefined -> ok = application:unset_env(App, Key)
+        end
     end.
 
 -doc """

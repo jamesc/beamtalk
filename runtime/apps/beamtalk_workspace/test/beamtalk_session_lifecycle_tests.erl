@@ -274,7 +274,16 @@ attach_to_busy_shell_answers_timeout_not_gone(_) ->
             Client = new_client(),
             %% Suspended: alive but unable to answer the attach call.
             ok = sys:suspend(Session),
-            ?assertEqual(timeout, beamtalk_repl_shell:attach(Session, Client)),
+            %% BT-6081: a short control timeout instead of the 5 s default.
+            ?assertEqual(
+                timeout,
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_workspace,
+                    shell_control_timeout_ms,
+                    200,
+                    fun() -> beamtalk_repl_shell:attach(Session, Client) end
+                )
+            ),
             ok = sys:resume(Session),
             disconnect(Client)
         end}}.

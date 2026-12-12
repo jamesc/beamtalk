@@ -458,7 +458,13 @@ close_against_a_busy_joined_shell_does_not_stop_it(_) ->
             {ok, 2} = beamtalk_repl_shell:join(S, B),
             Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-1">>, undefined),
             ok = sys:suspend(S),
-            Result = beamtalk_repl_ops_session:handle_term(<<"close">>, #{}, Msg, S),
+            %% BT-6081: a short control timeout instead of the 5 s default.
+            Result = beamtalk_test_boot:with_app_env(
+                beamtalk_workspace,
+                shell_control_timeout_ms,
+                200,
+                fun() -> beamtalk_repl_ops_session:handle_term(<<"close">>, #{}, Msg, S) end
+            ),
             ok = sys:resume(S),
             ?assertMatch({error, #beamtalk_error{kind = session_unavailable}}, Result),
             ?assert(is_process_alive(S)),
