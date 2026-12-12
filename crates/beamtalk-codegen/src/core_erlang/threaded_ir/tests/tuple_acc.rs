@@ -35,18 +35,13 @@ fn verify_tuple_acc_unpack_invariant(
     verify(std::slice::from_ref(&stmt))
 }
 
-/// Invariant class 3: the recursive inter-construct `StateAcc`-fallback
-/// invariant `list_op_needs_stateacc_fallback_recursive` encodes. Compares
-/// `direct_params_selected` against `BodyEffects::has_non_tuple_safe_list_op`
-/// (an independently computed recursive scan of the loop body for nested
-/// list ops that need a `StateAcc` fallback).
+/// Invariant class 3: the inter-construct `StateAcc`-fallback invariant.
+/// Compares `direct_params_selected` against whether a nested list op needs a
+/// `StateAcc` fallback.
 ///
-/// No production call site — `select_direct_params`'s own
-/// `!effects.has_non_tuple_safe_list_op` conjunct already makes
-/// `direct_params_selected && inner_needs_stateacc_fallback` unconditionally
-/// unreachable by inspection of that one function (`control_flow/mod.rs`) —
-/// see the module docs for the full
-/// rationale, shared verbatim. Kept as a regression pin.
+/// No production call site. BT-6033 retired the mirror that computed
+/// `inner_needs_stateacc_fallback`: every nested list op lowers in tuple-acc,
+/// so the case no longer arises. Kept as a regression pin.
 fn verify_nested_list_op_stateacc_compat(
     direct_params_selected: bool,
     inner_needs_stateacc_fallback: bool,
@@ -281,9 +276,8 @@ fn verify_nested_list_op_stateacc_compat_silent_when_no_nested_fallback() {
 
 #[test]
 fn verify_nested_list_op_stateacc_compat_fires_when_both_true() {
-    // Simulates the regression `select_direct_params`'s own
-    // `!effects.has_non_tuple_safe_list_op` guard prevents today: a
-    // DirectParams loop containing a nested list op whose inner block
+    // Simulates the regression the retired list-op mirror used to prevent
+    // (BT-6033): a DirectParams loop containing a nested list op whose inner block
     // needs a StateAcc fallback — DirectParams has no StateAcc map for
     // that inner `{value, StateAcc}` result to unpack into.
     let errors = verify_nested_list_op_stateacc_compat(true, true, span());

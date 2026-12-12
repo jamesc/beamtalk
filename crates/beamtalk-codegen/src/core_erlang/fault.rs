@@ -211,6 +211,12 @@ mod registry {
         /// `plan.rs`; `StateAccLoopForLiftedGuard`). The nested counted-loop
         /// guard was never lifted.
         KeepValueTypeLoopGuards,
+        /// BT-6033: put the retired list-op fallback mirror back, so a loop
+        /// whose body holds a nested list op with a cross-scope mutation, or a
+        /// fold whose body ends in a destructure, is sent to `StateAcc`
+        /// (`NestedListOpCrossScope` / `DestructureAsLastExpr`;
+        /// `StateAccLoopForLiftedGuard`).
+        KeepListOpFallbackMirror,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).

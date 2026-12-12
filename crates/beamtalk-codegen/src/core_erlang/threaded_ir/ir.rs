@@ -59,8 +59,14 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     /// Control-flow sub-expression with mutations (e.g. `ifTrue:` with field
     /// writes). The cell-scope corpus asserts no cell loop carries it.
     ControlFlowMutations,
-    /// Any other guard (nested list op, tier-2 value call, destructure as last
-    /// expression, `^` in a field-writing body, not a letrec loop, value-type
+    /// BT-6033: a nested list op whose block mutates an outer local. Retired:
+    /// only `Fault::KeepListOpFallbackMirror` produces it, and the verifier
+    /// rejects it (`StateAccLoopForLiftedGuard`).
+    NestedListOpCrossScope,
+    /// BT-6033: a destructure assignment as the last expression of a fold
+    /// body. Retired like [`Self::NestedListOpCrossScope`].
+    DestructureAsLastExpr,
+    /// Any other guard (tier-2 value call, `^` in a field-writing body, not a letrec loop, value-type
     /// context). Nothing branches on which, so the census lumps them under
     /// `Other`; the detail only keeps the `--warn-stateacc` text actionable.
     Other(&'static str),
@@ -78,6 +84,12 @@ impl std::fmt::Display for StateAccFallbackReason {
             Self::ConditionStateEffects => write!(f, "condition has state effects"),
             Self::ControlFlowMutations => {
                 write!(f, "control-flow sub-expression with mutations")
+            }
+            Self::NestedListOpCrossScope => {
+                write!(f, "nested list op with cross-scope mutation")
+            }
+            Self::DestructureAsLastExpr => {
+                write!(f, "destructure assignment as last expression")
             }
             Self::Other(detail) => write!(f, "{detail}"),
         }

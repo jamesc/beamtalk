@@ -201,16 +201,16 @@ pub(in crate::core_erlang) enum VerifyError {
         at: Span,
     },
 
-    /// Invariant class 3: the recursive inter-construct fallback
-    /// invariant `list_op_needs_stateacc_fallback_recursive` encodes
-    /// (`control_flow/mod.rs`), pinned structurally. A nested list-op whose
+    /// Invariant class 3: a nested list-op that falls back to a
+    /// `StateAcc`-map accumulator is incompatible with an enclosing
+    /// `DirectParams` loop, pinned structurally (BT-6033 retired the
+    /// `list_op_needs_stateacc_fallback` mirror: every nested list op is
+    /// tuple-acc, so the situation no longer arises). A nested list-op whose
     /// own inner block cannot use tuple-acc (so it falls back to a
     /// `StateAcc`-map accumulator to thread its cross-scope mutation) is
     /// incompatible with an *enclosing* `DirectParams` loop: `DirectParams`
     /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
-    /// to unpack into. Fires if `select_direct_params`'s
-    /// `!effects.has_non_tuple_safe_list_op` guard is ever dropped or
-    /// reordered past the point where `DirectParams` is selected.
+    /// to unpack into.
     ///
     /// `#[cfg(test)]`: this variant's sole constructor
     /// ([`verify_nested_list_op_stateacc_compat`]) is itself test-only —
@@ -1887,7 +1887,17 @@ impl VerifyWalk<'_> {
             ),
             ScopeKind::Instance | ScopeKind::Repl => false,
         };
-        if lifted_reason {
+        // BT-6033: no scope sends a loop to `StateAcc` for a nested list op
+        // with a cross-scope mutation or a destructure as the last expression:
+        // the inner fold carries its locals in a tuple.
+        let retired_reason = matches!(
+            mode,
+            ThreadingMode::StateAcc(
+                StateAccFallbackReason::NestedListOpCrossScope
+                    | StateAccFallbackReason::DestructureAsLastExpr
+            )
+        );
+        if lifted_reason || retired_reason {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
                 at,

@@ -677,7 +677,6 @@ impl CoreErlangGenerator {
     /// loop/fold body block" call site in this module
     /// ([`Self::nested_loop_or_fold_body`],
     /// [`Self::collect_list_op_cross_scope_mutations`],
-    /// [`Self::list_op_needs_stateacc_fallback`],
     /// [`Self::expr_has_nested_counted_loop_threading`]) — before this, each
     /// independently re-matched selector strings against
     /// `arguments.first()`/`arguments.last()`/`arguments[N]`, and could
@@ -690,12 +689,11 @@ impl CoreErlangGenerator {
     /// `anySatisfy:`/`allSatisfy:`/`inject:into:`/`detect:`/`count:`/
     /// `takeWhile:`/`dropWhile:`/`partition:`/`groupBy:`) — matching
     /// [`Self::nested_loop_or_fold_body`]'s coverage, the most
-    /// complete of the four (it alone also includes the predicate-based
+    /// complete of the three (it alone also includes the predicate-based
     /// shapes). `detect:ifNone:` is intentionally excluded: its second
     /// (`ifNone:`) block argument is a separate, not-yet-analyzed risk
     /// surface no call site here attempts to cover.
     ///
-    /// [`Self::list_op_needs_stateacc_fallback`]/
     /// [`Self::collect_list_op_cross_scope_mutations`]/
     /// [`Self::expr_has_nested_counted_loop_threading`] each cover only a
     /// narrower subset of this table (their own deliberate optimization
@@ -1104,127 +1102,17 @@ impl CoreErlangGenerator {
         inner_threaded.iter().any(|v| threaded_locals.contains(v))
     }
 
-    /// Returns `true` if `expr` is a list op (do:, collect:, select:, reject:,
-    /// anySatisfy:, allSatisfy:, inject:into:) whose block captures and mutates outer-scope locals but whose inner
-    /// block is NOT eligible for tuple-acc optimization.
-    ///
-    /// When this returns `true`, the list op would fall back to map-accumulator mode which
-    /// references `StateAcc` — incompatible with direct-params loops. The outer loop must
-    /// fall back to `StateAcc` mode.
-    fn list_op_needs_stateacc_fallback(
+    /// BT-6033, `Fault::KeepListOpFallbackMirror` only: whether `expr` (through
+    /// an assignment's value) is a list op whose block captures and mutates an
+    /// outer local. The pre-BT-6033 mirror sent every such enclosing loop to
+    /// `StateAcc`; the verifier now rejects that label (`StateAccLoopForLiftedGuard`).
+    pub(super) fn fault_nested_list_op_cross_scope(
         expr: &Expression,
         facts: &beamtalk_core::semantic_analysis::SemanticFacts,
     ) -> bool {
         use beamtalk_core::ast::MessageSelector;
-        let Expression::MessageSend {
-            selector: MessageSelector::Keyword(parts),
-            arguments,
-            ..
-        } = expr
-        else {
-            return false;
-        };
-        let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-
-        // Identify list ops and their body block argument
-        let body_block = match Self::block_arg_for_selector(&sel, arguments) {
-            Some(block)
-                if matches!(
-                    Construct::from_selector(&sel),
-                    Some(
-                        Construct::Do
-                            | Construct::Collect
-                            | Construct::Select
-                            | Construct::Reject
-                            | Construct::AnySatisfy
-                            | Construct::AllSatisfy
-                            | Construct::InjectInto
-                    )
-                ) =>
-            {
-                block
-            }
-            _ => return false,
-        };
-
-        let analysis = facts
-            .block_profile(body_block.id)
-            .cloned()
-            .unwrap_or_else(|| block_analysis::analyze_block(body_block));
-
-        // Check if inner block captures and mutates outer-scope locals
-        let block_params: std::collections::HashSet<String> = body_block
-            .parameters
-            .iter()
-            .map(|p| p.name.to_string())
-            .collect();
-        let has_cross_scope_mutations = analysis
-            .captured_reads
-            .intersection(&analysis.local_writes)
-            .any(|v| !block_params.contains(v.as_str()));
-
-        if !has_cross_scope_mutations {
-            return false;
-        }
-
-        // Inner block has cross-scope mutations. Check if tuple-acc would be blocked.
-        // These mirror the guards in ThreadingPlan::new_impl for use_tuple_acc.
-        if analysis.has_state_effects() {
-            // Field mutations — outer direct-params is already blocked by has_state_effects
-            // propagation through analyze_block's nested Block handling. But be safe.
-            return true;
-        }
-
-        // Check for conditional writes to threaded locals within the inner block body
-        let inner_threaded: Vec<String> = analysis
-            .captured_reads
-            .intersection(&analysis.local_writes)
-            .filter(|v| !block_params.contains(v.as_str()))
-            .cloned()
-            .collect();
-        for stmt in &body_block.body {
-            if Self::inline_conditional_writes_threaded(&stmt.expression, &inner_threaded, facts) {
-                return true;
-            }
-        }
-
-        // Check for destructure as last expression
-        if body_block
-            .body
-            .last()
-            .is_some_and(|s| matches!(s.expression, Expression::DestructureAssignment { .. }))
-        {
-            return true;
-        }
-
-        false
-    }
-
-    /// ADR 0131 Phase 2b/2c: whether `expr` (through an assignment's value and
-    /// parentheses) is a list op over a literal block that captures and
-    /// mutates an outer local, is not a local-threading producer
-    /// (`producer_body_arg_index` does not list it), and lowers in
-    /// map-accumulator mode, which references `StateAcc` — so, like
-    /// [`Self::list_op_needs_stateacc_fallback`] for the shapes it covers, it
-    /// disqualifies the enclosing loop from direct-params.
-    ///
-    /// Answers `false` outside the `ValueType` codegen context: that is the
-    /// only context with no tuple-accumulator mode (`select_tuple_acc`); an
-    /// actor or class-method body does not take this fallback. Today only
-    /// `anySatisfy:`/`allSatisfy:` qualify: `do:` joined the producer table in
-    /// BT-3796, and the other list ops (`collect:`, `select:`, `reject:`,
-    /// `inject:into:`, …) were producers already — in a direct-params body
-    /// their tuple is rebound through the loop's argument chain.
-    pub(in crate::core_erlang) fn nested_non_producer_map_acc_list_op(
-        &self,
-        expr: &Expression,
-    ) -> bool {
-        use beamtalk_core::ast::MessageSelector;
-        if !matches!(self.context, super::super::CodeGenContext::ValueType) {
-            return false;
-        }
-        let inner = match expr.unwrap_parens() {
-            Expression::Assignment { value, .. } => value.unwrap_parens(),
+        let inner = match expr {
+            Expression::Assignment { value, .. } => value.as_ref(),
             other => other,
         };
         let Expression::MessageSend {
@@ -1236,36 +1124,30 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        if !matches!(
-            Construct::from_selector(&sel),
-            Some(Construct::AnySatisfy | Construct::AllSatisfy)
-        ) || beamtalk_core::state_threading_selectors::producer_body_arg_index(
-            &sel,
-            arguments.len(),
-        )
-        .is_some()
-        {
-            return false;
-        }
-        let Some(body_block) = Self::block_arg_for_selector(&sel, arguments) else {
+        let Some(block) = Self::block_arg_for_selector(&sel, arguments) else {
             return false;
         };
-        !self.loop_threaded_locals(body_block, None).is_empty()
-    }
-
-    /// Recursive wrapper for `list_op_needs_stateacc_fallback` that also
-    /// looks inside Assignment values. Without this, `result := items collect: [...]`
-    /// inside a counted loop body would not be detected by the top-level scan.
-    pub(super) fn list_op_needs_stateacc_fallback_recursive(
-        expr: &Expression,
-        facts: &beamtalk_core::semantic_analysis::SemanticFacts,
-    ) -> bool {
-        match expr {
-            Expression::Assignment { value, .. } => {
-                Self::list_op_needs_stateacc_fallback_recursive(value, facts)
-            }
-            Expression::MessageSend { .. } => Self::list_op_needs_stateacc_fallback(expr, facts),
-            _ => false,
+        if !matches!(
+            Construct::from_selector(&sel),
+            Some(
+                Construct::Do
+                    | Construct::Collect
+                    | Construct::Select
+                    | Construct::Reject
+                    | Construct::AnySatisfy
+                    | Construct::AllSatisfy
+                    | Construct::InjectInto
+            )
+        ) {
+            return false;
         }
+        let analysis = facts
+            .block_profile(block.id)
+            .cloned()
+            .unwrap_or_else(|| block_analysis::analyze_block(block));
+        analysis
+            .captured_reads
+            .intersection(&analysis.local_writes)
+            .any(|v| !block.parameters.iter().any(|p| p.name.as_str() == v.as_str()))
     }
 }

@@ -1,6 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+//! BT-6033: a nested list op whose block mutates an outer local, and a fold
+//! body that ends in a destructure, do not send the loop to `StateAcc` either.
+//!
+//! **Invariant.** A nested list op is a tuple-acc fold in the enclosing loop's
+//! frame (ADR 0131 Phase 2b/2c): its locals are rebound through the enclosing
+//! loop's own argument chain, so the enclosing loop needs no `StateAcc` map to
+//! unpack it into. A destructure as the last expression binds locals exactly as
+//! `name := value` does, so a tuple accumulator carries them and the tail
+//! repacks as for a trailing assignment. `Effect::NestedListOp` and
+//! `DESTRUCTURE_LAST` cover them; `Fault::KeepListOpFallbackMirror` puts the
+//! retired `list_op_needs_stateacc_fallback` mirror back, and the verifier then
+//! rejects the loops (`NestedListOpCrossScope` / `DestructureAsLastExpr`).
+//!
 //! BT-6031: an inline conditional that writes a threaded local
 //! (`x > m ifTrue: [m := x]`) is lifted on the same argument: it rebinds a
 //! local, which a tuple accumulator carries. `Effect::CondWrite` cells cover it.
@@ -76,6 +89,8 @@ enum Effect {
     CfMutation,
     /// BT-6031: an inline conditional that writes only a threaded local.
     CondWrite,
+    /// BT-6033: a nested list op whose block mutates an outer local.
+    NestedListOp,
     All,
     Plain,
 }
@@ -108,6 +123,34 @@ const EFFECTS: &[(Effect, &str)] = &[
     (
         Effect::CondWrite,
         "acc := acc + 1. x > 2 ifTrue: [acc := acc * 2]",
+    ),
+    (
+        Effect::NestedListOp,
+        "acc := acc + x. #(1, 2) do: [:y | acc := acc + y]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) collect: [:y | acc := acc + y. y]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | y > acc ifTrue: [acc := y]]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | acc := acc + (self weigh: y)]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | acc := acc + y. #(_a, _b) := #(y, acc)]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) anySatisfy: [:y | acc := acc + y. y > 5]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) inject: 0 into: [:a :y | acc := acc + y. a + y]",
     ),
     (
         Effect::All,
@@ -221,6 +264,8 @@ fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
 
 fn is_lifted_reason(mode: &str) -> bool {
     mode == "StateAcc:SelfSendInBody"
+        || mode == "StateAcc:NestedListOpCrossScope"
+        || mode == "StateAcc:DestructureAsLastExpr"
         || mode == "StateAcc:ControlFlowMutations"
         || mode == "StateAcc:InlineConditionalThreadedWrite"
 }
@@ -432,5 +477,138 @@ fn value_type_and_condition_guards_stay() {
             .iter()
             .any(|(_, m)| m == "StateAcc:ConditionStateEffects"),
         "{found:?}"
+    );
+}
+
+/// BT-6033 family E: fold forms whose body *ends* in a destructure, so the
+/// destructure is the value the fold gathers (`{s}` is the leading effect).
+const DESTRUCTURE_LAST: &[&str] = &[
+    "#(1, 3) do: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) collect: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) inject: 0 into: [:a :x | {s}. #(_p, _q) := #(x, a)]",
+    "#(1, 3) select: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) detect: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) reject: [:x | {s}. #(_a, _b) := #(x, acc)]",
+];
+
+/// The leading effects of a destructure-last body; each writes `acc`.
+const DESTRUCTURE_LEADS: &[&str] = &[
+    "acc := acc + x",
+    "acc := acc + (self weigh: x)",
+    "x > acc ifTrue: [acc := x]",
+];
+
+fn destructure_cells(scopes: &[Scope]) -> Vec<Cell> {
+    let mut out = Vec::new();
+    for &scope in scopes {
+        for (f, form) in DESTRUCTURE_LAST.iter().enumerate() {
+            for (e, lead) in DESTRUCTURE_LEADS.iter().enumerate() {
+                out.push(Cell {
+                    scope,
+                    effect: Effect::NestedListOp,
+                    method: method(scope, &format!("destr{f}x{e}"), form, lead),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Proof 1 (BT-6033 E): every destructure-last cell compiles through the
+/// verifier and `erlc`, in every scope (a value type included).
+#[test]
+fn destructure_last_grid_compiles_through_verifier_and_erlc() {
+    let scopes = [
+        Scope::ActorMethod,
+        Scope::ActorClosure,
+        Scope::ClassMethod,
+        Scope::ValueType,
+    ];
+    let all = destructure_cells(&scopes);
+    let mut rows = Vec::new();
+    for scope in scopes {
+        let methods: String = all
+            .iter()
+            .filter(|c| c.scope == scope)
+            .map(|c| c.method.as_str())
+            .collect();
+        let src = module(scope, &methods);
+        super::assert_parses(&src);
+        assert_eq!(verifier_report(&src, None), None, "{scope:?}");
+        if erlc_available() {
+            rows.push((format!("{scope:?}"), codegen(&src)));
+        }
+    }
+    assert_all_compile_through_erlc(&rows);
+}
+
+/// Proof 2 (BT-6033 E): no destructure-last fold is `StateAcc` in any scope.
+#[test]
+fn destructure_last_folds_are_not_state_acc() {
+    let mut folds = 0;
+    for cell in destructure_cells(&[
+        Scope::ActorMethod,
+        Scope::ActorClosure,
+        Scope::ClassMethod,
+        Scope::ValueType,
+    ]) {
+        let src = module(cell.scope, &cell.method);
+        let found = modes(&src, None);
+        assert!(
+            found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+            "{:?}: {found:?}\n{}",
+            cell.scope,
+            cell.method
+        );
+        folds += found.len();
+    }
+    assert!(folds > 100, "{folds} folds seen: the grid is vacuous");
+}
+
+/// Proof 3 (BT-6033 C and E): with the retired mirror put back
+/// (`KeepListOpFallbackMirror`) the verifier rejects the loops it sends to
+/// `StateAcc` (`StateAccLoopForLiftedGuard`): the check that fails on the repro
+/// before the change. Both families are counted, so the proof is not vacuous.
+#[test]
+fn pre_fix_list_op_mirror_is_rejected_by_the_verifier() {
+    let mut nested_rejected = 0;
+    for cell in cells(CELL_SCOPES)
+        .into_iter()
+        .filter(|c| c.effect == Effect::NestedListOp)
+    {
+        let src = module(cell.scope, &cell.method);
+        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
+            assert!(
+                report.contains("StateAccLoopForLiftedGuard"),
+                "{:?}: {report}\n{}",
+                cell.scope,
+                cell.method
+            );
+            nested_rejected += 1;
+        }
+        // And off the fault the loop is not rejected and not `StateAcc`.
+        assert_eq!(verifier_report(&src, None), None);
+    }
+    assert!(
+        nested_rejected > 20,
+        "{nested_rejected} nested-list-op cells rejected"
+    );
+
+    let mut destructure_rejected = 0;
+    for cell in destructure_cells(CELL_SCOPES) {
+        let src = module(cell.scope, &cell.method);
+        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
+            assert!(
+                report.contains("StateAccLoopForLiftedGuard"),
+                "{:?}: {report}\n{}",
+                cell.scope,
+                cell.method
+            );
+            destructure_rejected += 1;
+        }
+    }
+    assert!(
+        destructure_rejected > 20,
+        "{destructure_rejected} destructure-last cells rejected"
     );
 }
