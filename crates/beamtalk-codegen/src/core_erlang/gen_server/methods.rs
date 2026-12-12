@@ -236,12 +236,11 @@ impl CoreErlangGenerator {
                 // assignment must bind. Lowered as the last statement the
                 // assignment would compile to its value only (a dropped write,
                 // `UnthreadedLocalAssignment`). So it lowers as a statement of
-                // its own and the reply reads the local back. A parenthesised
-                // `^ (t := e)` is not looked through (a new `unwrap_parens` would
-                // raise the paren-peel ceiling): it keeps the value-only lowering,
-                // which answers the right value, and `Bt6023RootAssignTest
-                // testActorParenthesisedRoot` pins that.
-                let assigned_local = match value.as_ref() {
+                // its own and the reply reads the local back. BT-6037: a
+                // parenthesised `^ (t := e)` is looked through the same way (the
+                // body loop below peels the parentheses of the statement it
+                // pushes, as for every non-last statement).
+                let assigned_local = match value.unwrap_parens() {
                     Expression::Assignment { target, .. } => match target.as_ref() {
                         Expression::Identifier(_) => Some(target.as_ref()),
                         _ => None,

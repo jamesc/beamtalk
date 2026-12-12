@@ -620,8 +620,12 @@ impl CoreErlangGenerator {
         self.context == CodeGenContext::Actor
             && !self.in_class_method()
             && !self.is_repl_mode()
-            // A compiled class (not a legacy workspace block body).
-            && self.class_context.is_some()
+            // A compiled class, or a legacy `name := [block]` clause: BT-6023
+            // lowers a legacy clause in cell mode like an instance method, so
+            // it must be in scope (else `lower_method_body_with_reply` refuses
+            // it). The flag makes that explicit rather than relying on
+            // `setup_class_identity` having created a `ClassContext`.
+            && (self.class_context.is_some() || self.in_legacy_clause)
             // Outside a method body (a `state:` default, built while the state
             // map itself is being made) there is no `State` to store.
             && self.current_method_selector.is_some()
@@ -635,5 +639,30 @@ impl CoreErlangGenerator {
     /// The `State` in scope for a site that stores it rather than reads from it.
     pub(in crate::core_erlang) fn state_var_to_store(&self) -> String {
         self.current_field_read_state_var()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BT-6037: a legacy `name := [block]` clause is in synced-calls scope
+    /// because the flag says so, not because a `ClassContext` happens to exist
+    /// (BT-6023 lowers the clause in cell mode, which refuses out-of-scope
+    /// bodies).
+    #[test]
+    fn a_legacy_clause_is_in_synced_calls_scope_without_a_class_context() {
+        let mut generator = CoreErlangGenerator::new("legacy");
+        generator.context = CodeGenContext::Actor;
+        generator.current_method_selector = Some("foo".into());
+        generator.class_context = None;
+        assert!(
+            !generator.synced_calls_scope(),
+            "no class, no legacy clause"
+        );
+        generator.in_legacy_clause = true;
+        assert!(generator.synced_calls_scope(), "a legacy clause");
+        generator.current_method_selector = None;
+        assert!(!generator.synced_calls_scope(), "outside a method body");
     }
 }
