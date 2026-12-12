@@ -227,6 +227,11 @@ impl LoopFamilyParam {
 ///   its inner loop returns a `{value, StateAcc}` tuple that the outer loop
 ///   unpacks through its own `StateAcc` (an existing test pins this).
 ///
+/// BT-6031: the inline conditional write of a threaded local
+/// (`x > m ifTrue: [m := x]`) is lifted in a cell scope on the same argument:
+/// it rebinds a local, never a field or the cell, so the loop carries exactly
+/// its threaded locals.
+///
 /// So a value-type loop whose body writes no field carries exactly its
 /// threaded locals; one that writes a field carries `SelfVt` and stays on
 /// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
@@ -275,10 +280,12 @@ impl LoopGuards {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
     }
 
-    /// BT-6015: an inline conditional writing a threaded local forces
-    /// `StateAcc` (only outside a value-type method).
+    /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
+    /// `StateAcc` (only outside a cell scope and a value-type method). The
+    /// write rebinds a *local*, which a tuple accumulator carries; any field
+    /// write inside the conditional is still [`Self::field_writes_need_state`].
     fn conditional_writes_need_state(self, effects: &BodyEffects) -> bool {
-        !self.value_type && effects.has_conditional_threaded_writes
+        !self.cell_scope && !self.value_type && effects.has_conditional_threaded_writes
     }
 }
 

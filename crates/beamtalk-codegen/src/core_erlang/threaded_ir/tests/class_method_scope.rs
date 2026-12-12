@@ -61,18 +61,22 @@ fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
             at: span(),
         }]
     );
-    for reason in [
-        StateAccFallbackReason::SelfSendInBody,
-        StateAccFallbackReason::InlineConditionalThreadedWrite,
-    ] {
-        assert!(
-            verify_in_scope(&locals_less_state_acc_loop(reason), ScopeKind::ValueType).contains(
-                &VerifyError::ActorStateInClassMethod {
-                    defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
-                    at: span(),
-                }
-            )
-        );
+    // BT-6031: the inline conditional write is lifted in a cell scope too.
+    for scope in [ScopeKind::ClassMethod, ScopeKind::ValueType] {
+        for reason in [
+            StateAccFallbackReason::SelfSendInBody,
+            StateAccFallbackReason::InlineConditionalThreadedWrite,
+        ] {
+            assert!(
+                verify_in_scope(&locals_less_state_acc_loop(reason.clone()), scope).contains(
+                    &VerifyError::ActorStateInClassMethod {
+                        defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+                        at: span(),
+                    }
+                ),
+                "{scope:?} {reason:?}"
+            );
+        }
     }
 }
 

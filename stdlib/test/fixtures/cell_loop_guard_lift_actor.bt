@@ -122,3 +122,57 @@ Actor subclass: CellLoopGuardLiftActor
         acc := acc + self total
       ]
     #[acc, self.total]
+
+  // BT-6031: an inline conditional that writes only a threaded local.
+  condMaxDo =>
+    m := 0
+    #(3, 9, 4) do: [:x | x > m ifTrue: [m := x]]
+    m
+
+  condTwoArmsDo =>
+    acc := 0
+    self.items do: [:x |
+      x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]
+    ]
+    acc
+
+  condWithFieldWrite =>
+    m := 0
+    #(3, 9, 4)
+      do: [:x |
+        self.total := self.total + 1
+        x > m ifTrue: [m := x]
+      ]
+    #[m, self.total]
+
+  condWithSend =>
+    m := 0
+    #(3, 9, 4) do: [:x | (self weigh: x) > m ifTrue: [m := self weigh: x]]
+    m
+
+  condInjectEarlyReturn =>
+    m := 0
+    #(3, 9, 4)
+      do: [:x |
+        x > m ifTrue: [m := x]
+        x > 8 ifTrue: [^#[m, #early]]
+      ]
+    #[m, #late]
+
+  condInClosure =>
+    blk := [:ys |
+      m := 0
+      ys do: [:x | x > m ifTrue: [m := x]]
+      m
+    ]
+    blk value: #(2, 7, 5)
+
+  condInject =>
+    m := 0
+    s := #(3, 9, 4)
+      inject: 0
+      into: [:a :x |
+        x > m ifTrue: [m := x]
+        a + x
+      ]
+    #[m, s]
