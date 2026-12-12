@@ -7904,6 +7904,20 @@ a announceAndWait: (PriceChanged newPrice: 99)
 // returns only after all handlers have run (or timed out)
 ```
 
+A subscription made **inside** a block handler belongs to the outer
+subscription, not to the single event: it survives after the handler returns,
+keeps receiving later announcements, and ends when the outer subscription ends
+(`unsubscribe:`, the outer subscriber's death, or a `doOnce` outer's one event).
+A handler that subscribes on every event therefore adds one subscription per
+event for the life of the outer one (ADR 0093, BT-6021).
+
+```beamtalk
+a when: Login do: [:e |
+  a when: Click do: [:c | Transcript show: "click after login"]]
+// each Login adds a Click subscription that lives until the Login
+// subscription ends — subscribe once, or unsubscribe, to avoid piling up
+```
+
 A crashing handler is logged and isolated — other subscribers still run, and the
 announcer is unaffected:
 

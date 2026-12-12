@@ -1553,6 +1553,7 @@ pub(crate) fn resolve_long_path(path: &Utf8Path) -> Result<Utf8PathBuf> {
 mod tests {
     use super::super::closure::StagedApp;
     use super::*;
+    use crate::commands::test_support::flat_report;
     use std::fs;
     use tempfile::TempDir;
 
@@ -2450,10 +2451,7 @@ mod tests {
             .unwrap();
         });
         let err = result.unwrap_err();
-        assert!(
-            format!("{err:?}").contains("outside its package"),
-            "{err:?}"
-        );
+        assert!(flat_report(&err).contains("outside its package"), "{err:?}");
         assert!(!release_dir.join("lib/orders-1.0.0/priv/cred").exists());
     }
 
@@ -2465,10 +2463,7 @@ mod tests {
             std::os::unix::fs::symlink("/", priv_dir.join("big").as_std_path()).unwrap();
         });
         let err = result.unwrap_err();
-        assert!(
-            format!("{err:?}").contains("outside its package"),
-            "{err:?}"
-        );
+        assert!(flat_report(&err).contains("outside its package"), "{err:?}");
     }
 
     /// BT-5187: a link back to an enclosing directory is a loop error, not a
@@ -2481,7 +2476,7 @@ mod tests {
             std::os::unix::fs::symlink(".", priv_dir.join("loop").as_std_path()).unwrap();
         });
         let err = result.unwrap_err();
-        assert!(format!("{err:?}").contains("symlink loop"), "{err:?}");
+        assert!(flat_report(&err).contains("symlink loop"), "{err:?}");
         assert!(!release_dir.join("lib/orders-1.0.0/priv/loop/loop").exists());
     }
 
@@ -2497,7 +2492,7 @@ mod tests {
             std::os::unix::fs::symlink("../a", priv_dir.join("b/l").as_std_path()).unwrap();
         });
         let err = result.unwrap_err();
-        assert!(format!("{err:?}").contains("symlink loop"), "{err:?}");
+        assert!(flat_report(&err).contains("symlink loop"), "{err:?}");
     }
 
     /// BT-5187 (review): the project's own `priv/` may be a link to a
@@ -2550,7 +2545,7 @@ mod tests {
                 }
             });
             let err = result.unwrap_err();
-            assert!(format!("{err:?}").contains("not a regular file"), "{err:?}");
+            assert!(flat_report(&err).contains("not a regular file"), "{err:?}");
         }
     }
 
