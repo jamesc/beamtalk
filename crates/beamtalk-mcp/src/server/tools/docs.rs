@@ -13,7 +13,6 @@ use rmcp::{
     model::{CallToolResult, ContentBlock},
     tool, tool_router,
 };
-use sha2::{Digest, Sha256};
 
 use crate::server::params::{
     DocsParams, ListClassesParams, PackageClassesParams, SearchClassesParams, SearchExamplesParams,
@@ -321,14 +320,7 @@ impl BeamtalkMcp {
         let top_score = results.first().map_or(0, |r| r.score);
 
         // Telemetry: hash the query for counting unique queries without exposing content.
-        let hash_bytes = Sha256::digest(params.query.as_bytes());
-        let query_hash = hash_bytes
-            .iter()
-            .fold(String::with_capacity(64), |mut acc, b| {
-                use std::fmt::Write as _;
-                let _ = write!(acc, "{b:02x}");
-                acc
-            });
+        let query_hash = beamtalk_package::content_hash::sha256_hex(params.query.as_bytes());
 
         tracing::info!(
             query_hash = %query_hash,
@@ -413,14 +405,7 @@ impl BeamtalkMcp {
         let result_count = results.len();
         let top_score = results.first().map_or(0, |r| r.score);
 
-        let hash_bytes = Sha256::digest(params.query.as_bytes());
-        let query_hash = hash_bytes
-            .iter()
-            .fold(String::with_capacity(64), |mut acc, b| {
-                use std::fmt::Write as _;
-                let _ = write!(acc, "{b:02x}");
-                acc
-            });
+        let query_hash = beamtalk_package::content_hash::sha256_hex(params.query.as_bytes());
 
         tracing::info!(
             query_hash = %query_hash,
