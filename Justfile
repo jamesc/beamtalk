@@ -314,13 +314,13 @@ ci-changed:
       just test-mcp
       just test-repl-protocol
     else
-      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration job still runs them)"
+      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration-a/-b jobs still run them)"
     fi
 
     if matches_any "${PARITY_PATTERNS[@]}"; then
       just test-parity
     else
-      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration job still runs it)"
+      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration-b job still runs it)"
     fi
 
     if matches_any "${CLUSTER_PATTERNS[@]}"; then
@@ -1015,7 +1015,7 @@ build-corpus: build-rust
 check-generated-builtins: build verify-generated-builtins
 
 # The diff half of check-generated-builtins, without the `build` dependency, for
-# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration).
+# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration-a/-b).
 [unix]
 verify-generated-builtins:
     #!/usr/bin/env bash

@@ -36,6 +36,7 @@ use super::test_stdlib::{
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util;
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fmt::Write;
@@ -476,7 +477,11 @@ fn generate_bunit_wrappers(
 ///
 /// Files with no ` ```beamtalk ` blocks are skipped silently.
 #[instrument(skip_all)]
-pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear doctest pipeline; the Env argument pushed it over the limit (BT-6056)"
+)]
+pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     info!("Starting doctest run");
 
     let test_path = Utf8PathBuf::from(path);
@@ -597,6 +602,7 @@ pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
     let total_tests: usize = compiled_files.iter().map(|f| f.assertion_count).sum();
 
     let eunit_result = run_all_eunit_tests(
+        env,
         &test_module_names,
         &all_fixture_modules,
         &build_dir,

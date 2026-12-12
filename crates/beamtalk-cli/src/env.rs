@@ -43,6 +43,9 @@ pub use beamtalk_env::Env;
 #[derive(Debug, Clone)]
 pub struct BeamtalkPaths {
     home: Option<PathBuf>,
+    /// The OS's own idea of the home directory (`dirs::home_dir`), which on
+    /// Windows ignores `HOME`; `None` in tests.
+    os_home: Option<PathBuf>,
     root: Option<PathBuf>,
 }
 
@@ -52,16 +55,21 @@ impl BeamtalkPaths {
     /// `USERPROFILE`, then the OS home directory).
     #[must_use]
     pub fn resolve(env: &Env) -> Self {
+        let os_home = dirs::home_dir();
         let home = beamtalk_env::home_dir_from(
             env.var_os("HOME").map(OsStr::to_os_string),
             env.var_os("USERPROFILE").map(OsStr::to_os_string),
-            dirs::home_dir,
+            || os_home.clone(),
         );
         let root = beamtalk_env::beamtalk_root_dir_from(
             env.var_os("BEAMTALK_HOME").map(OsStr::to_os_string),
             home.clone(),
         );
-        Self { home, root }
+        Self {
+            home,
+            os_home,
+            root,
+        }
     }
 
     /// Paths rooted at `root` (a temp directory in tests), with `root`'s
@@ -71,6 +79,7 @@ impl BeamtalkPaths {
         let root = root.into();
         Self {
             home: root.parent().map(Path::to_path_buf),
+            os_home: None,
             root: Some(root),
         }
     }
@@ -80,6 +89,7 @@ impl BeamtalkPaths {
     pub fn without_home() -> Self {
         Self {
             home: None,
+            os_home: None,
             root: None,
         }
     }
@@ -88,6 +98,13 @@ impl BeamtalkPaths {
     #[must_use]
     pub fn home(&self) -> Option<&Path> {
         self.home.as_deref()
+    }
+
+    /// The OS's own home directory (`dirs::home_dir`), which can differ from
+    /// [`home`](Self::home) on Windows when `HOME` points elsewhere.
+    #[must_use]
+    pub fn os_home(&self) -> Option<&Path> {
+        self.os_home.as_deref()
     }
 
     /// The `~/.beamtalk` root (`BEAMTALK_HOME` when set).

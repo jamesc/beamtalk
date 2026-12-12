@@ -51,15 +51,13 @@ test-beam = [
 ]
 test-runtime = ["build", "test-runtime"]
 test-dialyzer = ["build", "dialyzer", "dialyzer-specs"]
-test-integration = [
+test-integration-a = [
   "build",
-  "test-integration",
   "test-learn",
-  "test-mcp",
-  "test-parity",
   "test-repl-protocol",
   "verify-generated-builtins",
 ]
+test-integration-b = ["build", "test-integration", "test-mcp", "test-parity"]
 test-cluster = ["build", "test-cluster"]
 test-install = ["test-install"]
 

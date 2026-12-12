@@ -120,6 +120,13 @@ refuse_in_own_class_process(_ClassPid, _Selector) ->
 %% `gen_server:call/2` before any side effect, so they already fail rather
 %% than hang.
 -define(CLASS_RESPONSIVE_TIMEOUT, 5000).
+
+%% The probe's timeout (ms): 5000 unless the `beamtalk_runtime` application
+%% variable `class_responsive_timeout_ms` says otherwise. The override is for
+%% tests of the probe (BT-6081); nothing sets it in production.
+-spec class_responsive_timeout() -> pos_integer().
+class_responsive_timeout() ->
+    application:get_env(beamtalk_runtime, class_responsive_timeout_ms, ?CLASS_RESPONSIVE_TIMEOUT).
 -define(WAIT_CHAIN_MAX_PROCESSES, 64).
 
 -spec require_class_responsive(pid(), atom(), atom()) -> ok.
@@ -161,7 +168,7 @@ callees(_Pid) ->
 
 -spec probe_class(pid(), atom(), atom()) -> ok.
 probe_class(ClassPid, ClassName, Selector) ->
-    try gen_server:call(ClassPid, class_name, ?CLASS_RESPONSIVE_TIMEOUT) of
+    try gen_server:call(ClassPid, class_name, class_responsive_timeout()) of
         _ -> ok
     catch
         exit:{timeout, _} ->
@@ -172,7 +179,7 @@ probe_class(ClassPid, ClassName, Selector) ->
                     <<"Class '">>,
                     atom_to_binary(ClassName, utf8),
                     <<"' is waiting on this process and did not answer within ">>,
-                    integer_to_binary(?CLASS_RESPONSIVE_TIMEOUT div 1000),
+                    integer_to_binary(class_responsive_timeout() div 1000),
                     <<" seconds; ">>,
                     atom_to_binary(Selector, utf8),
                     <<" was not started and nothing was changed">>

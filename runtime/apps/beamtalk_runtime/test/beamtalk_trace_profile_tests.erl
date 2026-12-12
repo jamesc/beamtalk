@@ -147,8 +147,8 @@ rows_are_ordered() ->
         fun() ->
             send(quick),
             send(quick),
-            %% sleep: gives this method a measurably larger total time than the others
             beamtalk_telemetry:dispatch_span(self(), ?CLASS, slow, sync, fun() ->
+                %% sleep: gives this method a measurably larger total time than the others
                 timer:sleep(20),
                 {done, ok}
             end),
@@ -224,15 +224,13 @@ manual_enable_pins() ->
 restart_restores_the_flag() ->
     {_Token, _Baseline} = beamtalk_trace_store:profile_begin(),
     ?assert(beamtalk_trace_store:stats_enabled()),
-    kill_store(),
-    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    restart_store(),
     ?assertNot(beamtalk_trace_store:stats_enabled()).
 
 restart_keeps_stats_that_were_on() ->
     ok = beamtalk_trace_store:enable_stats(),
     {_Token, _Baseline} = beamtalk_trace_store:profile_begin(),
-    kill_store(),
-    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    restart_store(),
     ?assert(beamtalk_trace_store:stats_enabled()).
 
 code_change_upgrades_state() ->
@@ -251,6 +249,18 @@ code_change_upgrades_state() ->
         end,
         [undefined, {make_ref(), continuation}]
     ).
+
+%% Stop the store and wait for a new one to be up. A supervised store is
+%% restarted asynchronously, and the new process is registered before its
+%% `init/1` (where the lost profile's flag is put back) has run, so a bare
+%% `ensure_server` can answer with a store that is still starting. `sys:get_state`
+%% is handled only once `init/1` has returned.
+restart_store() ->
+    Old = whereis(beamtalk_trace_store),
+    kill_store(),
+    _ = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    _ = sys:get_state(beamtalk_trace_store),
+    ?assertNotEqual(Old, whereis(beamtalk_trace_store)).
 
 kill_store() ->
     %% Stopped without a normal-exit cleanup of the profile holds: they live in

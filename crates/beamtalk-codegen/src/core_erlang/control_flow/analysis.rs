@@ -676,8 +676,7 @@ impl CoreErlangGenerator {
     /// Shared by every "given a keyword-selector `MessageSend`, extract its
     /// loop/fold body block" call site in this module
     /// ([`Self::nested_loop_or_fold_body`],
-    /// [`Self::collect_list_op_cross_scope_mutations`],
-    /// [`Self::expr_has_nested_counted_loop_threading`]) — before this, each
+    /// [`Self::collect_list_op_cross_scope_mutations`]) — before this, each
     /// independently re-matched selector strings against
     /// `arguments.first()`/`arguments.last()`/`arguments[N]`, and could
     /// silently drift out of sync with each other.
@@ -694,8 +693,7 @@ impl CoreErlangGenerator {
     /// (`ifNone:`) block argument is a separate, not-yet-analyzed risk
     /// surface no call site here attempts to cover.
     ///
-    /// [`Self::collect_list_op_cross_scope_mutations`]/
-    /// [`Self::expr_has_nested_counted_loop_threading`] each cover only a
+    /// [`Self::collect_list_op_cross_scope_mutations`] covers only a
     /// narrower subset of this table (their own deliberate optimization
     /// scopes, verified against each site's pre-refactor selector list
     /// rather than broadened here) — they filter the returned selector
@@ -708,7 +706,7 @@ impl CoreErlangGenerator {
     /// don't have to re-match. Does not itself unwrap parens or an
     /// assignment RHS — callers that need that (e.g.
     /// [`Self::nested_loop_or_fold_body`]'s `unwrap_parens`,
-    /// [`Self::expr_has_nested_counted_loop_threading`]'s assignment-RHS
+    /// [`Self::fault_nested_list_op_cross_scope`]'s assignment-RHS
     /// unwrap) do it before calling, matching each site's pre-existing
     /// behavior exactly.
     ///
@@ -1057,51 +1055,6 @@ impl CoreErlangGenerator {
                 _ => None,
             })
             .collect()
-    }
-
-    /// Returns `true` if `expr` is (or wraps, via assignment RHS or parens) a
-    /// nested counted loop (`timesRepeat:`/`to:do:`/`to:by:do:`) whose body mutates one
-    /// of the outer loop's `threaded_locals`.
-    ///
-    /// Such an inner loop returns a `{value, StateAcc}` tuple whose `element(2, …)` must
-    /// be unpacked to thread the local back out; that is only possible when the outer loop
-    /// uses `StateAcc` mode, so the presence of this pattern disqualifies direct-params
-    /// where the guard is kept (a value type).
-    pub(super) fn expr_has_nested_counted_loop_threading(
-        &self,
-        expr: &Expression,
-        threaded_locals: &[String],
-    ) -> bool {
-        use beamtalk_core::ast::MessageSelector;
-
-        let inner = match expr.unwrap_parens() {
-            Expression::Assignment { value, .. } => value.unwrap_parens(),
-            other => other,
-        };
-        let Expression::MessageSend {
-            selector: MessageSelector::Keyword(parts),
-            arguments,
-            ..
-        } = inner
-        else {
-            return false;
-        };
-        let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        let body_block = match Self::block_arg_for_selector(&sel, arguments) {
-            Some(block)
-                if beamtalk_core::state_threading_selectors::is_counted_loop_selector(&sel) =>
-            {
-                block
-            }
-            _ => return false,
-        };
-
-        // The inner counted loop threads back exactly the outer locals its own body
-        // mutates (read+write or write-only). If any of those overlap the threaded set
-        // the outer loop must thread, the inner tuple must be unpacked into StateAcc.
-        self.loop_threaded_locals(body_block, None)
-            .iter()
-            .any(|v| threaded_locals.contains(v))
     }
 
     /// BT-6033, `Fault::KeepListOpFallbackMirror` only: whether `expr` (through

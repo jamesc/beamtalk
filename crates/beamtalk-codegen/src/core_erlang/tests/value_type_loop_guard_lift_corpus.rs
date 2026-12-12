@@ -11,8 +11,8 @@
 //! `Self` by value and returns a value, and a control-flow or conditional write
 //! of a *local* rebinds a local, which a direct-params or tuple-acc loop
 //! carries. So a value-type loop whose body writes no field carries exactly its
-//! threaded locals. The field-write guard, the condition guard and the
-//! nested-counted-loop guard (bt2363) stay.
+//! threaded locals. The field-write guard and the condition guard stay; the
+//! nested-counted-loop guard (bt2363) was lifted by BT-6095.
 //!
 //! **Proofs**, over a generated grid (loop form x body effect), value type only:
 //!
@@ -26,8 +26,8 @@
 //!    labelled `Other` (the value-type-context detail) (the mask in `determine_fallback_reason`), a
 //!    label no rule can attribute, so there the corpus shows the loop is
 //!    `StateAcc` again (and the rule is pinned by a hand-built-IR unit test);
-//! 4. the guards that stay do stay (a field write, a nested counted loop, a
-//!    condition with state effects).
+//! 4. the guards that stay do stay (a field write, a condition with state
+//!    effects), and a nested counted loop is not `StateAcc` (BT-6095).
 //!
 //! The runtime answers are `BUnit` cells: `stdlib/test/value_type_loop_guard_lift_test.bt`.
 
@@ -222,9 +222,10 @@ fn pre_fix_value_type_guards_are_rejected_by_the_verifier() {
     );
 }
 
-/// Proof 4: the guards that stay, stay.
+/// Proof 4: the guards that stay, stay (a field write, a condition with state
+/// effects); the nested counted-loop guard is gone (BT-6095).
 #[test]
-fn value_type_field_write_nested_loop_and_condition_guards_stay() {
+fn value_type_field_write_and_condition_guards_stay_nested_loop_lifted() {
     let stays = |methods: &str| {
         let src = module(methods);
         super::assert_parses(&src);
@@ -239,9 +240,19 @@ fn value_type_field_write_nested_loop_and_condition_guards_stay() {
     stays(
         "  run =>\n    acc := 0\n    #(1, 2, 3) do: [:x | acc := acc + x. self.total := self.total + x]\n    acc\n",
     );
-    // A nested counted loop mutating an outer local (bt2363).
-    stays(
+    // BT-6095: a nested counted loop mutating an outer local is lifted (was
+    // bt2363): no loop of it is `StateAcc`
+    // (`nested_counted_loop_lift_corpus.rs` proves it over a grid).
+    let src = module(
         "  run =>\n    total := 0\n    3 timesRepeat: [2 timesRepeat: [total := total + 1]]\n    total\n",
+    );
+    super::assert_parses(&src);
+    assert_eq!(verifier_report(&src, None), None);
+    let found = modes(&src, None);
+    assert!(!found.is_empty(), "{found:?}");
+    assert!(
+        found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+        "{found:?}"
     );
     // A condition with state effects.
     stays("  run =>\n    i := 0\n    [self bump. i < 3] whileTrue: [i := i + 1]\n    i\n");

@@ -109,6 +109,27 @@ class Structure(unittest.TestCase):
         jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
         self.assertEqual(c.structure(jobs), [])
 
+    def test_integration_halves_are_both_required_and_gated_alike(self):
+        # BT-6077 (ADR 0159 step A): the integration suites run as two jobs.
+        # Both must be needed by ci-ok and carry the same gate as each other, and
+        # a skipped or failed half must be red on a code PR, so neither half can
+        # be dropped or left ungated without this failing.
+        jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        halves = ["test-integration-a", "test-integration-b"]
+        self.assertNotIn("test-integration", jobs)
+        for h in halves:
+            self.assertIn(h, jobs)
+            self.assertIn(h, c.needs_of(jobs["ci-ok"]))
+        self.assertEqual(jobs[halves[0]].get("if"), jobs[halves[1]].get("if"))
+        names = [j for j in jobs if j not in ("changes", "ci-ok")]
+        code_pr = {j: {"result": "success"} for j in names}
+        code_pr["changes"] = {"result": "success", "outputs": {"code": "true"}}
+        for h in halves:
+            for bad in ("skipped", "failure", "cancelled"):
+                code_pr[h]["result"] = bad
+                self.assertEqual(c.verdict(code_pr, jobs), [f"{h}: {bad}"])
+            code_pr[h]["result"] = "success"
+
     def test_real_workflow_docs_only_is_green_and_code_job_skip_is_red(self):
         jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
         names = [j for j in jobs if j not in ("changes", "ci-ok")]

@@ -364,8 +364,8 @@ lint              -             1        clippy fmt-check lint-repo ...
 rust              build         3        run-test-rust
 eunit             build         1        run-test-runtime          (node groups inside)
 beam              build         1        run-test-stdlib run-test-bunit run-test-examples ...
-integration-a     build         1        run-test-repl-protocol run-test-mcp
-integration-b     build         1        run-test-integration run-test-parity run-test-learn
+integration-a     build         1        run-test-repl-protocol run-test-learn
+integration-b     build         1        run-test-mcp run-test-integration run-test-parity
 corpus            build         2        run-test-corpus           (path-gated)
 ```
 
@@ -404,7 +404,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 | Rust shards | 22.4 | 3 × 10.2 + 2.2 (estimate); 38.0 measured in one run with 4 shards (11.3, 11.1, 8.0, 7.6) | 3 × 6 + 0.5 (the three-shard estimate; to be restated for four from the ten-run measurement) | 14.3 of tests in three (estimate); each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
 | EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests; full build (A) or download and test-profile compile (B) |
 | `test-beam` | 9.5 | 9.5 | 6 | no build in B |
-| Integration, two jobs | 14.6 | 2 × 9.5 | 2 × 6.5 | split so neither is the longest job; each builds in A |
+| Integration, two jobs | 14.6 (median of 13 PR runs: 14.4) | 2 × 9.5 (estimate); measured, split as in decision 8 (a: REPL protocol, learning guide; b: MCP, workspace integration, parity): a 7.8 to 11.9 min (median 9.2, 11 samples), b 9.6 to 12.6 min (median 10.3, 9 samples), about 19.5 runner-minutes for the pair. Samples are job reruns on the final grouping, so queue wait is excluded; b runs just over the 10 minute target, and about 5 min of each job is the build, which step B removes. The first draft's split (a: REPL protocol, MCP; b: the rest) measured 13.1 and 9.7 | 2 × 6.5 | split so neither is the longest job; each builds in A (about 5 min of each job is the build) |
 | `lint` | 6.1 | 6.1 | 6.1 | unchanged |
 | `test-install` | 9.9 | 9.9 | 9.9 | unchanged |
 | Path-gated jobs, weighted by how often they run | 6.9 | 6.9 | 5.4 | `check-release-build`, `test-cluster`, `test-dialyzer`, `test-desktop`, `core-diff-modes` |
