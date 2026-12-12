@@ -114,7 +114,7 @@ raises (and logs it).
 
 %% `dispatch_span/5` wraps every actor send: inline its events-off path so it
 %% costs no local calls of its own (BT-4265).
--compile({inline, [dispatch_events_enabled/0, run_recorded/3]}).
+-compile({inline, [dispatch_events_enabled/0, run_recorded/5]}).
 
 -type span_exit() :: {stop | exception, map(), integer()}.
 
@@ -358,12 +358,12 @@ permanently detaches a handler that raises).
     pid() | {atom(), node()}, atom(), atom(), sync | async | cast, fun(() -> {term(), atom()})
 ) ->
     term().
-dispatch_span(Pid, Class, Selector, _Mode, Fun) when not is_pid(Pid) ->
-    run_recorded(Class, Selector, Fun);
+dispatch_span(Pid, Class, Selector, Mode, Fun) when not is_pid(Pid) ->
+    run_recorded(Pid, Class, Selector, Mode, Fun);
 dispatch_span(Pid, Class, Selector, Mode, Fun) ->
     case dispatch_events_enabled() andalso erlang:function_exported(telemetry, execute, 3) of
         false ->
-            run_recorded(Class, Selector, Fun);
+            run_recorded(Pid, Class, Selector, Mode, Fun);
         true ->
             run_dispatch_events(
                 #{pid => Pid, class => Class, selector => Selector, mode => Mode}, Fun
@@ -521,38 +521,40 @@ emit_stop(EventPrefix, StartTime, StopMeta, OnExit) ->
 -doc """
 Dispatch events off (BT-5984): with stats off (the default) that is one flag
 read and the send, no clock read and no ETS or atomics work. With stats on,
-time `Fun` and record the `{Class, Selector}` aggregate, nothing else (events
-off implies tracing off: no per-actor row, no second flag read). The flag is
+time `Fun` and record the `{Class, Selector}` aggregate through
+`beamtalk_trace_store:record_dispatch/6`, which also writes the per-actor row if
+tracing was switched on after the events flag was read, or when the events path
+is skipped for want of the `telemetry` module. The flag is
 read when the send starts, so a send in flight when stats are switched keeps
 the mode it started in. The duration is taken in nanoseconds directly, which is
 what the aggregate stores.
 """.
-run_recorded(Class, Selector, Fun) ->
+run_recorded(Pid, Class, Selector, Mode, Fun) ->
     case beamtalk_trace_store:stats_enabled() of
         false ->
             %% The disabled case: the one flag read above, then the send.
             {Result, _Outcome} = Fun(),
             Result;
         true ->
-            run_timed(Class, Selector, Fun)
+            run_timed(Pid, Class, Selector, Mode, Fun)
     end.
 
-run_timed(Class, Selector, Fun) ->
+run_timed(Pid, Class, Selector, Mode, Fun) ->
     StartTime = erlang:monotonic_time(nanosecond),
     try Fun() of
         {Result, Outcome} ->
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, Outcome),
+            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class),
             Result
     catch
         throw:Nlr:Stack when ?IS_NLR(Nlr) ->
             %% A `^` out of the send is a normal exit, not an exception.
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, ok),
+            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, ok, Mode, Class),
             erlang:raise(throw, Nlr, Stack);
         ErrClass:Reason:Stack ->
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, error),
+            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, error, Mode, Class),
             erlang:raise(ErrClass, Reason, Stack)
     end.
 

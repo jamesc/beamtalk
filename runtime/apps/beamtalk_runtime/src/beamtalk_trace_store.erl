@@ -91,7 +91,6 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     serialize_dispatch_flag/1,
     %% Write-path helpers (called in the sending process, NOT via gen_server)
     record_dispatch/6,
-    record_class_dispatch/4,
     record_dispatch_stop/2,
     record_dispatch_exception/2,
     record_lifecycle/4,
@@ -342,23 +341,6 @@ record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class) ->
     catch
         error:badarg -> ok
     end.
-
--doc """
-Record only the `{Class, Selector}` aggregate (BT-5984), for the dispatch
-span's events-off path while stats are on: no per-actor row (events off implies
-tracing off) and no flag read. The caller has already checked
-`stats_enabled/0`. Total like `record_dispatch/6`: malformed metadata or a
-missing table drops the sample.
-""".
--spec record_class_dispatch(term(), term(), non_neg_integer(), atom()) -> ok.
-record_class_dispatch(Class, Selector, Duration, Outcome) when is_atom(Class), is_atom(Selector) ->
-    try
-        maybe_add_sample(ensure_class_slot(Class, Selector), Duration, Outcome)
-    catch
-        error:badarg -> ok
-    end;
-record_class_dispatch(_Class, _Selector, _Duration, _Outcome) ->
-    ok.
 
 do_record_dispatch(Pid, Selector, Duration, Outcome, _Mode, Class) ->
     %% Always-on aggregates, keyed by {Class, Selector} only: no per-pid ETS
@@ -1035,13 +1017,13 @@ init_persistent_terms() ->
     %% env only decides the first boot: a flag already set (persistent_term
     %% outlives a crashed store) keeps the choice made at run time, so a
     %% restart never undoes a `disableStats` or an `enableStats`.
-    try persistent_term:get(?PT_STATS) of
-        _ -> ok
-    catch
-        error:badarg ->
+    case persistent_term:get(?PT_STATS, undefined) of
+        undefined ->
             persistent_term:put(
                 ?PT_STATS, application:get_env(beamtalk_runtime, tracing_stats, false) =:= true
-            )
+            );
+        _Set ->
+            ok
     end,
     try persistent_term:get(?PT_ENABLED) of
         _ -> ok

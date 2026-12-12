@@ -34,6 +34,8 @@ flag_test_() ->
         {"a restart keeps the runtime choice over the env",
             fun restart_keeps_the_runtime_choice_over_the_env/0},
         {"the Tracing shim switches the flag", fun shim_switches_flag/0},
+        {"tracing on with the events path skipped still writes per-actor rows",
+            fun tracing_on_events_flag_stale/0},
         {"a non-atom class or selector drops the sample", fun malformed_metadata_dropped/0},
         {"lifecycle aggregates follow the flag", fun lifecycle_follows_flag/0}
     ]}.
@@ -52,9 +54,13 @@ setup() ->
 
 cleanup(_) ->
     application:unset_env(beamtalk_runtime, tracing_stats),
-    catch beamtalk_trace_store:disable(),
-    catch beamtalk_trace_store:disable_stats(),
-    catch beamtalk_trace_store:clear(),
+    try
+        ok = beamtalk_trace_store:disable(),
+        ok = beamtalk_trace_store:disable_stats(),
+        ok = beamtalk_trace_store:clear()
+    catch
+        _:_ -> ok
+    end,
     erase('$beamtalk_trace_id'),
     erase('$beamtalk_span_id'),
     ok = beamtalk_test_proc:stop_if_bare(beamtalk_trace_store),
@@ -251,10 +257,24 @@ shim_switches_flag() ->
     ?assertEqual(nil, beamtalk_tracing:disableStats()),
     ?assertNot(beamtalk_tracing:isStatsEnabled()).
 
+tracing_on_events_flag_stale() ->
+    %% The window between the trace store's enabled flag and the dispatch
+    %% events flag (or no `telemetry` module): the events-off path must still
+    %% write the per-actor row while tracing is on.
+    ok = beamtalk_trace_store:enable(),
+    persistent_term:put(beamtalk_dispatch_events, false),
+    try
+        send(),
+        ?assertEqual(1, raw_class_calls()),
+        ?assertEqual(1, pid_rows())
+    after
+        ok = beamtalk_telemetry:refresh_dispatch_events()
+    end.
+
 malformed_metadata_dropped() ->
     ok = beamtalk_trace_store:enable_stats(),
-    ?assertEqual(ok, beamtalk_trace_store:record_class_dispatch("NotAnAtom", ?SEL, 1, ok)),
-    ?assertEqual(ok, beamtalk_trace_store:record_class_dispatch(?CLASS, <<"sel">>, 1, ok)),
+    ?assertEqual(ok, beamtalk_trace_store:record_dispatch(self(), ?SEL, 1, ok, sync, "NotAnAtom")),
+    ?assertEqual(ok, beamtalk_trace_store:record_dispatch(self(), <<"sel">>, 1, ok, sync, ?CLASS)),
     ?assertEqual(0, raw_class_calls()).
 
 lifecycle_follows_flag() ->
