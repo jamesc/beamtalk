@@ -148,7 +148,7 @@ impl CoreErlangGenerator {
                 ]
             } else {
                 // Re-pack updated locals into StateAcc so the outer method-body
-                // threading (`maps:get` in `lower_body_exprs_with_reply`) can extract them.
+                // threading (`maps:get`) can extract them.
                 let tail = plan.closed_fold_tail_doc(self, extract_doc, discard);
                 docvec![
                     ThreadingPlan::foldl_call_doc(

@@ -10,14 +10,13 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use super::send_arg_list_doc;
+use crate::core_erlang::CoreErlangGenerator;
 use crate::core_erlang::sentinel_tags;
-use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Expression, MessageSelector};
 
 impl CoreErlangGenerator {
     /// ADR 0156: a `self` send from a cell-mode method, as
@@ -273,39 +272,5 @@ impl CoreErlangGenerator {
             call = form::let_in(leaf::var(arg_var), arg_doc, call, layout);
         }
         self.cell_self_send_case_doc(call, selector_name)
-    }
-
-    /// Handles self-sends inside actor methods.
-    ///
-    /// Returns `Some(())` if the receiver is `self` in an Actor context, `None` otherwise.
-    ///
-    /// ADR 0118 phase 2b: every position that threads a
-    /// dispatching self-send's `NewState` now compiles it through
-    /// [`Self::generate_self_dispatch`]'s producer directly (via
-    /// `threaded_expression`/`thread_ahead`), substituting the already-
-    /// sequenced value via `precompiled_subexprs` before `generate_message_send`
-    /// ever reaches this function — so a self-send that gets here always
-    /// falls through to [`Self::generate_discarding_self_dispatch`], the
-    /// same *discarding* dispatch every un-migrated position always used.
-    pub(super) fn try_handle_self_dispatch(
-        &mut self,
-        receiver: &Expression,
-        selector: &MessageSelector,
-        _arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
-        // ADR 0137 §3: a self-send in an actor closure is an ordinary message
-        // to `Self` (the cell is current at home; a message to the actor away),
-        // handled by the generic dispatch below.
-        if self.context == CodeGenContext::Actor && !self.in_cell_closure() && receiver.is_self() {
-            // ADR 0156: an actor instance method lowers in cell mode, where
-            // `self` is an actor closure. The threaded self-dispatch this
-            // reached is gone, so a self-send here is an error, not a send
-            // that silently drops the callee's `State`.
-            return Err(Self::non_cell_threaded_lowering_error(
-                &format!("the `self` send `{}`", selector.name()),
-                receiver.span(),
-            ));
-        }
-        Ok(None)
     }
 }

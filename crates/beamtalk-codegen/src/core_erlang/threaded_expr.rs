@@ -29,48 +29,18 @@
 //!   conditionals alike) and the class-method `try_generate_class_method_threaded_last`.
 //! * **Boundary (per-context adapter, the only thing that varies).** A
 //!   [`ThreadingBoundary`] captures how the bound result var is returned/stored:
-//!   the value-type and class-method bare-`Result` shape, or the Actor
-//!   `{'reply', Reply, NewState}` `gen_server` reply shape. This mirrors the
+//!   the value-type or the class-method bare-`Result` shape. This mirrors the
 //!   [`NlrBoundary`](super::NlrBoundary) precedent.
 //!
-//! The Actor boundary is structurally distinct from the other two: its mutated outer
-//! locals do not ride a *separate* `StateAcc` map that is discarded at the boundary —
-//! element 2 of the construct's `{Value, NewState}` tuple **is** the `gen_server` `State`
-//! map (with `__local__`-prefixed local keys threaded in). The boundary therefore binds
-//! element 2 to the next state version and threads it onward, supplying that primitive
-//! via [`CoreErlangGenerator::emit_actor_threaded_last_stmts`] /
-//! [`CoreErlangGenerator::emit_actor_threaded_assign_rhs_stmts`] — a genuine *extension* of
-//! the seam, not a fold of the existing `{Value, StateAcc}` transform.
+//! ## `ThreadingBoundary`'s job
 //!
-//! ## `ThreadingBoundary`'s narrowed job
-//!
-//! ADR 0111 Addendum 4: `ThreadingBoundary`'s job has narrowed to exactly one
-//! thing — [`CoreErlangGenerator::threading_result_tail`]'s return-shape
-//! adapter (which `{Result, ...}` Document a bound value renders as). It no
-//! longer decides whether a construct routes through the shared emitter at
-//! all, by rechecking [`CoreErlangGenerator::control_flow_has_mutations`] a
-//! second time:
-//! [`CoreErlangGenerator::lower_threaded_last`] and
-//! [`CoreErlangGenerator::emit_threaded_assign_rhs`] take no `boundary` param
-//! to redirect on; the Actor path is reached directly, by construction, from
-//! `gen_server/methods.rs`'s already-classified `BodyExprKind::ControlFlowWithMutations`/
-//! `LocalAssignControlFlow` arms calling [`CoreErlangGenerator::emit_actor_threaded_last_stmts`]/
-//! [`CoreErlangGenerator::emit_actor_threaded_assign_rhs_stmts`] — functions that take no
-//! `boundary` at all and never decline. `ThreadingBoundary::Actor` itself still exists,
-//! with exactly one remaining construction site (`emit_actor_threaded_last_stmts`, passed
-//! straight to `threading_result_tail`) and one remaining match site
-//! (`threading_result_tail`'s own `match`) — a pure per-context reply-shape selector, not
-//! a routing decision. `classify_body_expr` (`gen_server/methods.rs`) is now the sole
-//! caller of `control_flow_has_mutations` for this routing question; every other call site
-//! of that function is for an unrelated purpose (conditionals/exception-handling/match-arm
-//! classification), never a second recheck of the same Actor-body-mutation question.
+//! [`CoreErlangGenerator::threading_result_tail`]'s return-shape adapter: which
+//! bare-value Document a bound result var renders as, for a value-type or a class
+//! method. An actor method lowers in cell mode (ADR 0156) and has no boundary here.
 
 use super::control_flow::ThreadingPlan;
-use super::threaded_ir::{
-    BindOp, FrameId, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
-};
+use super::threaded_ir::{FrameId, ThreadedStmt, ThreadedValue};
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Expression;
@@ -123,19 +93,6 @@ pub(super) enum ThreadingBoundary {
     /// Class methods: the tail yields the bare `Result`. A class has no state of its
     /// own (ADR 0153), so nothing is returned beside the result.
     ClassMethod,
-    /// Actor (`gen_server`) methods. Structurally distinct from the value-type
-    /// and class-method boundaries:
-    ///
-    /// * **Where threaded state lives.** Actors do not carry mutated outer locals in a
-    ///   *separate* `StateAcc` map that is discarded at the boundary; element 2 of the
-    ///   construct's `{Value, NewState}` tuple **is** the `gen_server` `State` map (with
-    ///   `__local__`-prefixed local keys threaded in). The boundary therefore binds
-    ///   element 2 to the next state version and threads it onward, rather than discarding
-    ///   it.
-    /// * **How the body returns.** Actor method bodies return the `gen_server` reply tuple
-    ///   `{'reply', Reply, NewState}`, not a bare value (or a `{Value, Self}`
-    ///   value-type shape).
-    Actor,
 }
 
 /// A threading construct normalized for the boundary to consume.
@@ -148,12 +105,6 @@ pub(super) struct ThreadedExpr {
     pub(super) value_doc: Document<'static>,
     /// Core Erlang variable bound to the construct's logical value (tuple element 1).
     pub(super) result_var: String,
-    /// Core Erlang variable bound to the construct's threaded state (tuple element 2),
-    /// when the boundary needs it. `None` for value-type / class-method last position,
-    /// where the mutated outer locals ride a *separate* `StateAcc` map that does not
-    /// escape and is discarded. `Some` for the Actor boundary, where element 2
-    /// **is** the `gen_server` `State` map that must be returned in the reply tuple.
-    pub(super) state_var: Option<String>,
 }
 
 /// BT-4499: a block parameter [`CoreErlangGenerator::seed_repl_params`] put in
@@ -187,15 +138,8 @@ impl CoreErlangGenerator {
     /// discarded. Redundant parentheses (`^(items collect: …)`) are peeled so
     /// the construct inside is unwrapped rather than leaking its raw tuple.
     ///
-    /// ADR 0111 Addendum 4: the Actor boundary no longer routes
-    /// through this recognizer — `gen_server/methods.rs`'s
-    /// `classify_body_expr` is the single classification pass, and its
-    /// `ControlFlowWithMutations`/`LocalAssignControlFlow` arms call
-    /// [`Self::emit_actor_threaded_last_stmts`]/
-    /// [`Self::emit_actor_threaded_assign_rhs_stmts`] directly, which never
-    /// decline (no second `control_flow_has_mutations` recheck to disagree
-    /// with — the `RoutingMismatch` drift class is unrepresentable by
-    /// construction).
+    /// An actor method lowers in cell mode (ADR 0156), so no Actor boundary
+    /// routes through this recognizer.
     pub(super) fn lower_threaded_last(
         &mut self,
         expr: &Expression,
@@ -284,111 +228,7 @@ impl CoreErlangGenerator {
         Ok(Some(ThreadedExpr {
             value_doc: Document::Vec(parts),
             result_var,
-            state_var: None,
         }))
-    }
-
-    /// Actor-boundary transform for a last-position
-    /// control-flow construct that threads state (field mutations,
-    /// conditionals, loops, foldl list-ops, exception handlers). Such a
-    /// construct lowers — via the actor-context `expression_doc` path — to a
-    /// `{Value, NewState}` tuple whose element 2 **is** the `gen_server`
-    /// `State` map (with any `__local__`-prefixed outer-local keys threaded
-    /// in). Binds element 1 to a fresh result var, rebinds the state version
-    /// to element 2 through a real [`ThreadedStmt::Bind`], and closes with
-    /// the Actor `{'reply', Result, NewState}` tail.
-    ///
-    /// ADR 0111 Addendum 4: this NEVER declines — the
-    /// caller is `gen_server/methods.rs`'s already-classified
-    /// `BodyExprKind::ControlFlowWithMutations` arm, and `classify_body_expr`
-    /// is the single classification pass, so there is no second,
-    /// independently-computed `control_flow_has_mutations` recheck here to
-    /// possibly disagree with it — the "two independently-computed
-    /// decisions must agree" drift class `verify_routing_invariant` existed
-    /// to compare is unrepresentable by construction, and that check is
-    /// deleted.
-    ///
-    /// The state-version step is a real `Bind` (target/source read off the
-    /// live counter) sitting in the method body's `Vec<ThreadedStmt>`; the
-    /// tuple/result bindings and the reply tail are opaque
-    /// [`ThreadedStmt::Statement`]s (ordinary AST-directed codegen with no
-    /// state-threading content of their own).
-    pub(super) fn emit_actor_threaded_last_stmts(
-        &mut self,
-        expr: &Expression,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let span = expr.span();
-
-        // ADR 0118 phase 4: when `expr` is itself an inline-
-        // threaded control-flow construct (`ifTrue:`/`ifFalse:`/
-        // `ifTrue:ifFalse:`, `and:`/`or:`, the nil-conditional family, or
-        // `match:`) needing mutation threading, this function's OWN caller
-        // (`gen_server/methods.rs`'s `ControlFlowWithMutations` arm) already
-        // called `thread_ahead(expr, ..)` immediately before this — which,
-        // now that `subexpr_needs_prelude` recognizes this shape (via
-        // `inline_control_flow_needs_threading`), already spliced the
-        // construct's real prelude into `stmts` and registered its
-        // ALREADY-UNWRAPPED value for substitution. `expression_doc` below
-        // then returns that value directly (not a `{Result, NewState}`
-        // tuple) via `take_precompiled_subexpr` — no further `element/2`
-        // unwrap needed, and no `{Result, State}` tuple crosses this
-        // boundary. The `tuple_var`/manual-`Bind` dance below remains the
-        // path for every other `ControlFlowWithMutations` shape (loops,
-        // list-ops, exception handlers) that still returns a raw tuple
-        // `Document` from `expression_doc`.
-        if self.thread_ahead_unwraps(expr) {
-            let result_var = self.fresh_temp_var("Result");
-            let result_doc = self.expression_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(result_var.clone()),
-                    " = ",
-                    result_doc,
-                    " in "
-                ],
-                span,
-            ));
-            let new_state = self.current_state_var();
-            stmts.push(ThreadedStmt::Statement(
-                self.threading_result_tail(&result_var, Some(&new_state), ThreadingBoundary::Actor),
-                span,
-            ));
-            return Ok(());
-        }
-
-        let tuple_var = self.fresh_temp_var("Tuple");
-        let result_var = self.fresh_temp_var("Result");
-        let source_version = self.state_version();
-        let expr_doc = self.lower_expression(expr)?.into_doc();
-        let new_state = self.next_state_var();
-        let target_version = self.state_version();
-        stmts.push(ThreadedStmt::Statement(
-            docvec![
-                "let ",
-                leaf::var(tuple_var.clone()),
-                " = ",
-                expr_doc,
-                " in let ",
-                leaf::var(result_var.clone()),
-                " = ",
-                CarrierRef::new(tuple_var.clone()).value(),
-                " in ",
-            ],
-            span,
-        ));
-        stmts.push(ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::Bindings, target_version, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::Bindings, source_version, FrameId::ROOT),
-            op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
-            span,
-        });
-        stmts.push(ThreadedStmt::Statement(
-            self.threading_result_tail(&result_var, Some(&new_state), ThreadingBoundary::Actor),
-            span,
-        ));
-        Ok(())
     }
 
     /// Emits a last/return-position threading construct, applying `boundary`'s return
@@ -398,8 +238,6 @@ impl CoreErlangGenerator {
     /// This is the single shared entry point that subsumes the value-type
     /// `emit_vt_last_expr` threading branch (loops, foldl list-ops, and read+write
     /// conditionals) and the class-method `try_generate_class_method_threaded_last`.
-    /// The Actor boundary does not route here — see
-    /// [`Self::emit_actor_threaded_last_stmts`].
     pub(super) fn emit_threaded_last(
         &mut self,
         expr: &Expression,
@@ -410,60 +248,8 @@ impl CoreErlangGenerator {
             return Ok(false);
         };
         body_parts.push(threaded.value_doc);
-        body_parts.push(self.threading_result_tail(
-            &threaded.result_var,
-            threaded.state_var.as_deref(),
-            boundary,
-        ));
+        body_parts.push(Self::threading_result_tail(&threaded.result_var, boundary));
         Ok(true)
-    }
-
-    /// Actor-boundary assign-RHS transform for an inline-threaded conditional
-    /// (`ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:`, `and:`/`or:`, the
-    /// nil-conditional family, `match:`) —
-    /// `var := <conditional-with-mutations>`.
-    ///
-    /// The caller (`gen_server/methods.rs`'s `LocalAssignControlFlow` arm)
-    /// already called `thread_ahead(value, ..)`, which splices the
-    /// conditional producer's real prelude (its `State` `Bind`) and
-    /// registers its already-unwrapped value, so `expression_doc` returns
-    /// that value directly. This binds the target to it and rebinds the
-    /// `__local__`-threaded sibling outer-locals from the new state.
-    ///
-    /// ADR 0131 Phase 2 (BT-3749): every other actor
-    /// `var := <control-flow-with-mutations>` — a loop, fold, `do:` or
-    /// `on:do:`/`ensure:`, whose `{Value, NewState}` tuple this used to
-    /// unpack on a raw-tuple path — is a local-threading producer
-    /// (`threaded_construct_value`), so that path is gone. Phase 3 makes the
-    /// conditional family a local-threading producer too and deletes this.
-    pub(super) fn emit_actor_threaded_assign_rhs_stmts(
-        &mut self,
-        var_name: &str,
-        value: &Expression,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let span = value.span();
-        if !self.inline_producer_construct(value.unwrap_parens()) {
-            return Err(CodeGenError::Internal(
-                "emit_actor_threaded_assign_rhs_stmts: a non-conditional construct must be \
-                 lowered by threaded_construct_value"
-                    .to_string(),
-            ));
-        }
-        let core_var = self.resolve_local_core_var(var_name);
-        let value_doc = self.expression_doc(value)?;
-        stmts.push(ThreadedStmt::Statement(
-            docvec![
-                "let ",
-                leaf::var(core_var.clone()),
-                " = ",
-                value_doc,
-                " in "
-            ],
-            span,
-        ));
-        self.bind_var(var_name, &core_var);
-        Ok(())
     }
 
     /// Builds the Document that returns/stores an already-bound threaded result var for
@@ -472,27 +258,10 @@ impl CoreErlangGenerator {
     ///
     /// Use Document/docvec! — never format!() for Core Erlang fragments.
     pub(super) fn threading_result_tail(
-        &self,
         result_var: &str,
-        state_var: Option<&str>,
         boundary: ThreadingBoundary,
     ) -> Document<'static> {
         match boundary {
-            ThreadingBoundary::Actor => {
-                // gen_server reply. `state_var` is element 2 of the construct's
-                // `{Value, NewState}` tuple — the threaded gen_server `State` map.
-                let state = state_var.map_or_else(
-                    || self.current_state_var(),
-                    std::string::ToString::to_string,
-                );
-                docvec![
-                    "{'reply', ",
-                    leaf::var(result_var.to_string()),
-                    ", ",
-                    leaf::var(state),
-                    "}",
-                ]
-            }
             ThreadingBoundary::ValueType => {
                 docvec!["    ", leaf::var(result_var.to_string()), "\n"]
             }

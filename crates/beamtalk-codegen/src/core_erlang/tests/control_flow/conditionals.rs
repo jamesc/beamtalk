@@ -128,8 +128,7 @@ fn test_destructure_wrapped_field_write_in_if_true_threads_state() {
 fn test_local_assign_field_write_at_flat_top_level_threads_state() {
     // BT-3495: `r := (self.field := ...)` as a flat top-level (no
     // `ifTrue:`/loop/`match:`) method-body statement — a different
-    // lowering path (`lower_body_exprs_with_reply`'s `LocalAssignPure`
-    // handling) than the branch/loop/match-arm shapes BT-3493 fixed.
+    // lowering path (the actor method body, now cell mode) than the branch/loop/match-arm shapes BT-3493 fixed.
     // Before this fix, this reached `erlc: unbound variable 'State1'`.
     let src = concat!(
         "Actor subclass: TopLevelLocalAssignFieldWrite\n",

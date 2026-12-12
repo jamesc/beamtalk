@@ -105,8 +105,7 @@ pub(in crate::core_erlang) fn build_tuple_acc_unpack(
 // ─── Method-body verification with opaque version gaps ──────────
 
 /// [`verify`]s a straight-line, [`FrameId::ROOT`]-frame method-body IR (ADR
-/// 0111 Addendum 4: `gen_server/methods.rs`'s
-/// `lower_body_exprs_with_reply` output — real `Bind`s interleaved with
+/// 0111 Addendum 4: a method-body lowering's output — real `Bind`s interleaved with
 /// opaque [`ThreadedStmt::Statement`]s) whose opaque statements may have
 /// advanced the `State` version counter invisibly: a Tier-2 helper
 /// (`generate_field_assignment_open`, …) calls `next_state_var` inside its

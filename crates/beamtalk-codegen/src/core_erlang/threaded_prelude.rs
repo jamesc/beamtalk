@@ -21,7 +21,7 @@ use beamtalk_core::source_analysis::Span;
 
 /// One cascade message's decomposed shape — selector, arguments, and the
 /// message's own span — as [`CoreErlangGenerator::cascade_self_dispatch_messages`]
-/// and [`CoreErlangGenerator::threaded_cascade_on_self`] pass it around.
+/// passes it around.
 /// Named so the type isn't repeated (and so clippy's `type_complexity`
 /// lint stays quiet about the tuple).
 type CascadeSelfMessage<'e> = (&'e MessageSelector, &'e [Expression], Span);
@@ -83,7 +83,7 @@ impl CoreErlangGenerator {
     /// no sub-expression is ever compiled twice.
     ///
     /// Frame: phase 1a/1b's only consumer was the flat Actor method body
-    /// (`lower_body_exprs_with_reply`), always [`FrameId::ROOT`]. ADR 0118
+    /// (since deleted, BT-6014), always [`FrameId::ROOT`]. ADR 0118
     /// phase 2a widened this to any real frame — a conditional
     /// branch arm, an `on:do:`/`ensure:` body, a Tier 2 stateful-block body
     /// — via the `frame` parameter; phase 2b widens it once more
@@ -224,18 +224,6 @@ impl CoreErlangGenerator {
             return Ok(tv);
         }
 
-        // ADR 0156: every actor instance method lowers in cell mode, where
-        // neither producer applies. The probes (`is_prelude_producer`,
-        // `is_super_send_producer`) still answer for the shapes they match, so
-        // a producer reached outside cell mode is an error, not a silent
-        // fall-through to a lowering that would drop its `State` rebind.
-        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
-            return Err(Self::non_cell_threaded_lowering_error(
-                "a `self` or `super` send",
-                span,
-            ));
-        }
-
         if let Some(children) = Self::sequenced_send_children(inner) {
             let (mut prelude, scope) = self.sequence_children(&children, frame)?;
             let value = self.generate_expression_as_value(expr, span, &mut prelude)?;
@@ -279,19 +267,14 @@ impl CoreErlangGenerator {
             return self.threaded_string_interpolation(segments, span, frame);
         }
 
-        // ADR 0118 phase 1b: a cascade on `self` in Actor instance
-        // context threads every message's own dispatch, in order — see
-        // `threaded_cascade_on_self`. Anything else (a remote receiver, a
-        // class-method cascade, a message an intrinsic intercepts before
-        // self-dispatch) falls through to the unmigrated `generate_cascade`
-        // path below, unchanged from before this ADR.
+        // A cascade on `self` in an actor method lowers in cell mode (ADR 0156),
+        // not here. Any other cascade (a remote receiver, a class-method
+        // cascade, a message an intrinsic intercepts before self-dispatch)
+        // falls through to the `generate_cascade` path below.
         if let Expression::Cascade {
             receiver, messages, ..
         } = inner
         {
-            if let Some(tv) = self.threaded_cascade_on_self(receiver, messages, frame)? {
-                return Ok(tv);
-            }
             // BT-3791: a cascade on any other receiver whose operands need a
             // prelude (a state-threading self-send in an argument, e.g. a
             // computed `classMethods:` map value) is a producer too: its
@@ -523,7 +506,7 @@ impl CoreErlangGenerator {
     /// self-send. `None` when the cascade doesn't qualify: a non-`self`
     /// receiver (an ordinary remote/class-method send — unaffected, same
     /// as before this ADR), or any message whose selector is intercepted
-    /// before `try_handle_self_dispatch` (binary — already rejected by
+    /// before self-dispatch (binary — already rejected by
     /// `generate_cascade` itself for cascades — or a well-known
     /// intrinsic).
     fn cascade_self_dispatch_messages<'e>(
@@ -565,38 +548,6 @@ impl CoreErlangGenerator {
             return None;
         }
         Some(all)
-    }
-
-    /// ADR 0118 phase 1b: a cascade on `self` in Actor instance context —
-    /// `self record: 1; record: 2` — threads through
-    /// [`Self::generate_self_dispatch`] one message at a time, in order,
-    /// exactly like an ordinary self-send statement: each message's own
-    /// (non-block) arguments are sequenced first, so a self-send nested
-    /// in an EARLIER message's argument list (`self record: (self
-    /// bumpCount); record: 1`) dispatches before the next message runs.
-    /// Each message's dispatch reads `current_state_var()` as it starts
-    /// building its call — the same generator-global counter the
-    /// previous message's `Bind` just advanced — so `State` threads
-    /// across messages the same way it threads across ordinary
-    /// statements. `Ok(None)` when the cascade doesn't qualify (see
-    /// [`Self::cascade_self_dispatch_messages`]); the caller falls
-    /// through to the unmigrated `generate_cascade` path, unchanged from
-    /// before this ADR.
-    fn threaded_cascade_on_self(
-        &mut self,
-        receiver: &Expression,
-        messages: &[CascadeMessage],
-        _frame: FrameId,
-    ) -> Result<Option<ThreadedValue>> {
-        let Some(_) = self.cascade_self_dispatch_messages(receiver, messages) else {
-            return Ok(None);
-        };
-        // ADR 0156: the per-message dispatch this threaded is gone with the
-        // non-cell actor lowering; the probe still matches the shape.
-        Err(Self::non_cell_threaded_lowering_error(
-            "a cascade of `self` sends",
-            receiver.span(),
-        ))
     }
 
     /// `true` inside an Actor *instance* method — the only context in
@@ -909,15 +860,6 @@ impl CoreErlangGenerator {
     /// probe [`Self::thread_ahead`] gates on.
     pub(super) fn thread_ahead_unwraps(&self, expr: &Expression) -> bool {
         self.unwrapped_producer_under(expr, PreludeProbe::Sequencing)
-    }
-
-    /// [`Self::inline_producer_construct_under`] at
-    /// [`PreludeProbe::Sequencing`]: whether `thread_ahead` has already spliced
-    /// `expr` (paren-unwrapped) as an inline-threaded producer when a consumer
-    /// compiles it. `expression_doc` then answers the already-unwrapped value,
-    /// not a `{Value, State}` tuple.
-    pub(super) fn inline_producer_construct(&self, expr: &Expression) -> bool {
-        self.inline_producer_construct_under(expr, PreludeProbe::Sequencing)
     }
 
     /// [`Self::subexpr_needs_prelude`], with `probe` saying which effects count
@@ -1282,8 +1224,7 @@ impl CoreErlangGenerator {
 
     /// ADR 0118 phase 1a: for a consumer whose existing lowering
     /// compiles `expr` itself through a specialised path
-    /// (`generate_field_assignment_open`, `emit_actor_threaded_last_stmts`,
-    /// …) rather than via one `expression_doc` call it could replace with
+    /// (`generate_field_assignment_open`, …) rather than via one `expression_doc` call it could replace with
     /// [`Self::threaded_expression`]: if `expr` needs a prelude, compiles
     /// it once through `threaded_expression`, splices the prelude into
     /// `stmts`, and registers the value so that path's own compile of

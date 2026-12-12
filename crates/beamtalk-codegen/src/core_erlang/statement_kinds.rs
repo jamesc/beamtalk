@@ -1,18 +1,16 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Statement-kind lowerers shared by the two `BodyExprKind` statement walkers:
-//! the actor-method body (`gen_server/methods.rs`, tail `{'reply', V, State}`)
-//! and the conditional / `match:` / handler arm (`control_flow/conditionals.rs`,
-//! tail: the arm's result value).
+//! Statement-kind lowerers for the `BodyExprKind` conditional / `match:` /
+//! handler arm walker (`control_flow/conditional_arms.rs`, tail: the arm's
+//! result value). An actor method body lowers in cell mode (ADR 0156) and has
+//! no statement walker of its own.
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! A kind lowers here once, parameterised by [`StmtTail`] (what a last
 //! statement's value becomes) and the [`StmtCx::frame`] it is lowered in (the
-//! method root, or the arm's branch frame). The kinds the two walkers lower
-//! differently, and why, are listed in the comments on the walkers' `match`
-//! arms.
+//! arm's branch frame).
 
 use super::control_flow::LocalWrite;
 use super::threaded_ir::{ThreadedStmt, ValueRef};
@@ -23,8 +21,6 @@ use beamtalk_core::source_analysis::Span;
 
 /// What the value of a body's LAST statement becomes.
 pub(super) enum StmtTail<'a> {
-    /// An actor-method body: the value is answered as `{'reply', V, State}`.
-    Reply,
     /// A conditional arm: the value is recorded as the arm's result, closed
     /// later by the arm's `Return` node.
     Arm {
@@ -38,45 +34,11 @@ pub(super) struct StmtCx<'a> {
     pub expr: &'a Expression,
     pub span: Span,
     pub is_last: bool,
-    /// The method root for a [`StmtTail::Reply`] body, the arm's branch frame
-    /// for a [`StmtTail::Arm`] one.
+    /// The arm's branch frame.
     pub frame: FrameId,
 }
 
-impl<'a> StmtCx<'a> {
-    /// A statement of an actor-method body, lowered in the method root frame.
-    pub(super) fn root(expr: &'a Expression, span: Span, is_last: bool) -> Self {
-        Self {
-            expr,
-            span,
-            is_last,
-            frame: FrameId::ROOT,
-        }
-    }
-}
-
 impl CoreErlangGenerator {
-    /// Deliver the variable `var`, bound by the statement itself (a local
-    /// assignment's or destructuring's right-hand side), as the last value of
-    /// the body: `{'reply', Var, State}` for a method, the arm's result for an
-    /// arm.
-    fn deliver_last_var(
-        &mut self,
-        tail: &mut StmtTail<'_>,
-        var: String,
-        span: Span,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        match tail {
-            StmtTail::Reply => {
-                let reply = self.destructure_reply_doc(Some(var))?;
-                stmts.push(ThreadedStmt::Statement(reply, span));
-            }
-            StmtTail::Arm { last_result } => **last_result = Some(ValueRef::Var(var)),
-        }
-        Ok(())
-    }
-
     /// `BodyExprKind::FieldAssignment`: `self.field := value` (C1).
     pub(super) fn lower_stmt_field_assignment(
         &mut self,
@@ -86,7 +48,8 @@ impl CoreErlangGenerator {
     ) -> Result<()> {
         let val_var = self.lower_field_assignment_bind(cx.expr, cx.frame, cx.span, stmts)?;
         if cx.is_last {
-            self.deliver_last_var(tail, val_var, cx.span, stmts)?;
+            let StmtTail::Arm { last_result } = tail;
+            **last_result = Some(ValueRef::Var(val_var));
         }
         Ok(())
     }
@@ -119,19 +82,9 @@ impl CoreErlangGenerator {
                     .to_string(),
             ));
         };
-        let local_write = match tail {
-            StmtTail::Reply => LocalWrite::Plain,
-            StmtTail::Arm { .. } => LocalWrite::Slot,
-        };
-        let write_of = |_: &str| local_write;
-        // Only an arm lowers the field write as its own `Bind` here. A method
-        // body already sequences it: `thread_ahead` threads the assignment
-        // as a producer and the extraction reads the sequenced value
-        // (`Bt4919DestructureFieldWriteTest` pins both bodies).
-        let field_write = match tail {
-            StmtTail::Arm { .. } => self.local_assign_field_write(value),
-            StmtTail::Reply => None,
-        };
+        // An arm also writes each name to its frame's slot (BT-4439).
+        let write_of = |_: &str| LocalWrite::Slot;
+        let field_write = self.local_assign_field_write(value);
         let rhs_var = if let Some(field_write) = field_write {
             let field_val_var =
                 self.lower_field_assignment_bind(field_write, frame, span, stmts)?;
@@ -149,7 +102,8 @@ impl CoreErlangGenerator {
                 .0
         };
         if is_last {
-            self.deliver_last_var(tail, rhs_var, span, stmts)?;
+            let StmtTail::Arm { last_result } = tail;
+            **last_result = Some(ValueRef::Var(rhs_var));
         }
         Ok(())
     }
