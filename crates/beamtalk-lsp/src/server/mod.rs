@@ -16,7 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -69,7 +69,9 @@ pub(in crate::server) use convert::{
 };
 pub(in crate::server) use guard::{guard_notification, guard_request};
 pub(in crate::server) use hover::{format_hover_documentation, stdlib_hover_policy_note};
+#[cfg(test)]
 pub(in crate::server) use lock::LockRecover;
+pub(in crate::server) use lock::{RwLockRecover, read_service};
 
 // The rest of this file's own code never names these — they exist purely so
 // `tests/`'s `use super::*;` chain (through `tests/mod.rs`'s own
@@ -194,15 +196,17 @@ impl LspNotification for DocumentMoved {
 pub struct Backend {
     /// LSP client handle for sending notifications and responses.
     client: Client,
-    /// The underlying language service, protected by a mutex for concurrent
-    /// access. `Arc`-wrapped (ADR 0105 Phase 1) so the detached
+    /// The underlying language service, behind a `RwLock` (BT-6042): queries
+    /// take a shared read lock (on the blocking pool, via
+    /// [`lock::read_service`]) and run concurrently; only mutators
+    /// (`update_file`, preload, config) take the write lock. No guard is held
+    /// across an `.await`. `Arc`-wrapped (ADR 0105 Phase 1) so the detached
     /// reload-check listener task (spawned once, outlives any single
     /// request handler's `&self` borrow) can recompute *static* diagnostics
     /// and merge them with reload-induced ones when it republishes — the
     /// same reason [`Self::versions`] is
-    /// `Arc`-wrapped. `self.service.lock()` is unaffected: `Arc<Mutex<T>>`
-    /// derefs to `Mutex<T>`.
-    service: Arc<Mutex<SimpleLanguageService>>,
+    /// `Arc`-wrapped.
+    service: Arc<RwLock<SimpleLanguageService>>,
     /// Last known LSP document version by file path.
     versions: Arc<Mutex<HashMap<Utf8PathBuf, i32>>>,
     /// Per-path generation, bumped only by `did_open` (never by `did_change`)
@@ -236,19 +240,19 @@ pub struct Backend {
     /// answering the outline for an unsaved buffer.
     dirty_files: Mutex<HashSet<Utf8PathBuf>>,
     /// Monotonic generation counter used to debounce `didChange` diagnostics per URI.
-    diagnostic_generation: Mutex<HashMap<Url, u64>>,
+    diagnostic_generation: Arc<Mutex<HashMap<Url, u64>>>,
     /// Each open file's interface as other files were last re-checked
     /// against, recorded at `did_open` and whenever a parse-error-free edit
     /// changed it (BT-5188). A debounced
     /// edit compares against this, not against the previous keystroke, so a
     /// superseded rename is not lost (BT-5078) and recovery from a
     /// mid-typing parse error does not count as a change.
-    interface_baselines: Mutex<HashMap<Utf8PathBuf, handlers::InterfaceBaseline>>,
+    interface_baselines: Arc<Mutex<HashMap<Utf8PathBuf, handlers::InterfaceBaseline>>>,
     /// The state a diagnostics publish reads, shared with the cross-file
     /// republish worker (BT-5188).
     publisher: publish::Publisher,
     /// Coalesces "re-check the other open files" requests (BT-5188).
-    cross_file_republish: publish::CrossFileRepublish,
+    cross_file_republish: Arc<publish::CrossFileRepublish>,
     /// Deferred preload config captured at initialize and consumed after handshake.
     /// A startup preload that panicked puts it back for a retry (BT-5188).
     preload_config: Mutex<Option<PreloadConfig>>,
@@ -425,13 +429,13 @@ impl LanguageServer for Backend {
                 return Ok(None);
             };
 
-            let items: Vec<CompletionItem> = {
-                let svc = self.service.lock_recover();
-                let Some(source) = svc.file_source(&path) else {
-                    return Ok(None);
-                };
-                let pos = to_bt_position(params.text_document_position.position, &source);
-                svc.completions(&path, pos)
+            let position = params.text_document_position.position;
+            // BT-6042: analysis on the blocking pool, under a read lock.
+            let Some(items) = read_service(&self.service, move |svc| {
+                let source = svc.file_source(&path)?;
+                let pos = to_bt_position(position, &source);
+                let items: Vec<CompletionItem> = svc
+                    .completions(&path, pos)
                     .into_iter()
                     .map(|c| CompletionItem {
                         label: c.label.to_string(),
@@ -452,7 +456,12 @@ impl LanguageServer for Backend {
                         }),
                         ..Default::default()
                     })
-                    .collect()
+                    .collect();
+                Some(items)
+            })
+            .await
+            else {
+                return Ok(None);
             };
 
             if items.is_empty() {
@@ -472,32 +481,32 @@ impl LanguageServer for Backend {
                 return Ok(None);
             };
 
-            let svc = self.service.lock_recover();
-            let source = svc.file_source(&path);
-            let Some(src) = source.as_deref() else {
-                return Ok(None);
-            };
-            let pos = to_bt_position(params.text_document_position_params.position, src);
-            let hover = svc.hover(&path, pos);
-
-            Ok(hover.map(|h| {
+            let position = params.text_document_position_params.position;
+            // BT-6042: analysis on the blocking pool, under a read lock.
+            let result = read_service(&self.service, move |svc| {
+                let source = svc.file_source(&path);
+                let src = source.as_deref()?;
+                let pos = to_bt_position(position, src);
+                let h = svc.hover(&path, pos)?;
                 let mut value = h.contents.to_string();
                 if let Some(doc) = h.documentation.as_deref() {
                     value.push_str("\n\n");
                     value.push_str(&format_hover_documentation(doc));
                 }
-                if let Some(stdlib_note) = stdlib_hover_policy_note(&svc, &h) {
+                if let Some(stdlib_note) = stdlib_hover_policy_note(svc, &h) {
                     value.push_str("\n\n");
                     value.push_str(&stdlib_note);
                 }
-                Hover {
+                Some(Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
                         value,
                     }),
                     range: Some(span_to_range(h.span, src)),
-                }
-            }))
+                })
+            })
+            .await;
+            Ok(result)
         })
         .await
     }
@@ -510,12 +519,17 @@ impl LanguageServer for Backend {
                 return Ok(None);
             };
 
-            let svc = self.service.lock_recover();
-            let Some(source) = svc.file_source(&path) else {
+            let position = params.text_document_position_params.position;
+            // BT-6042: analysis on the blocking pool, under a read lock.
+            let Some(help) = read_service(&self.service, move |svc| {
+                let source = svc.file_source(&path)?;
+                let pos = to_bt_position(position, &source);
+                Some(svc.signature_help(&path, pos))
+            })
+            .await
+            else {
                 return Ok(None);
             };
-            let pos = to_bt_position(params.text_document_position_params.position, &source);
-            let help = svc.signature_help(&path, pos);
 
             Ok(help.map(|h| {
                 let signatures = h
@@ -763,7 +777,7 @@ impl LanguageServer for Backend {
             }
 
             let (source, actions) = {
-                let svc = self.service.lock_recover();
+                let svc = self.service.read_recover();
                 let Some(source) = svc.file_source(&path) else {
                     return Ok(None);
                 };
