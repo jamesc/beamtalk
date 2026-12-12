@@ -539,6 +539,19 @@ profile_op_arguments_test_() ->
                 beamtalk_repl_ops_perf:handle_term(<<"profile">>, #{}, Msg, self())
             )
         end},
+        {"unbalanced brackets are an error, not a partial profile", fun() ->
+            lists:foreach(
+                fun(Code) ->
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = invalid_argument, class = 'Tracing'}},
+                        beamtalk_repl_ops_perf:handle_term(
+                            <<"profile">>, #{<<"code">> => Code}, Msg, self()
+                        )
+                    )
+                end,
+                [<<"1]) . Foo doWork. ([2">>, <<"[1">>, <<"(1">>, <<"1)">>, <<"[1)">>]
+            )
+        end},
         {"top must be a positive integer", fun() ->
             lists:foreach(
                 fun(Top) ->

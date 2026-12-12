@@ -32,6 +32,7 @@ profile_test_() ->
         {"overlapping windows: the last one out restores", fun overlapping_windows/0},
         {"a process that dies mid-profile releases its hold", fun dead_process_releases/0},
         {"enabling stats by hand during a profile keeps them on", fun manual_enable_pins/0},
+        {"code_change upgrades the pre-profile state shape", fun code_change_upgrades_state/0},
         {"a store restart during a profile puts the flag back", fun restart_restores_the_flag/0},
         {"a store restart does not keep a stats flag that was on",
             fun restart_keeps_stats_that_were_on/0},
@@ -233,6 +234,23 @@ restart_keeps_stats_that_were_on() ->
     kill_store(),
     beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     ?assert(beamtalk_trace_store:stats_enabled()).
+
+code_change_upgrades_state() ->
+    %% `{state, Timer, Vm, SweepCont}` is what releases before BT-6061 run with.
+    lists:foreach(
+        fun(SweepCont) ->
+            {ok, New} = beamtalk_trace_store:code_change(
+                "old", {state, undefined, #{}, SweepCont}, []
+            ),
+            %% The record grew: sweep timer, vm stats, sweep cont, profiles,
+            %% profile restore, generation.
+            ?assertEqual(7, tuple_size(New)),
+            ?assertEqual(state, element(1, New)),
+            ?assertEqual(SweepCont, element(4, New)),
+            ?assertEqual(#{}, element(5, New))
+        end,
+        [undefined, {make_ref(), continuation}]
+    ).
 
 kill_store() ->
     %% Stopped without a normal-exit cleanup of the profile holds: they live in

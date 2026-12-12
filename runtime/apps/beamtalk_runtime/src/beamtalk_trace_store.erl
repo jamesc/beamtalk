@@ -343,7 +343,9 @@ spans a restart reports everything counted since the counters were last zeroed.
 """.
 -spec profile_begin() -> {reference(), term()}.
 profile_begin() ->
-    gen_server:call(?MODULE, {profile_begin, self()}).
+    %% No timeout: a call that gave up would leave a hold nobody has the token
+    %% for (the store would still serve it, arming a monitor on this process).
+    gen_server:call(?MODULE, {profile_begin, self()}, infinity).
 
 -doc """
 End a profile window begun with `profile_begin/0`: releases the hold (restoring
@@ -995,6 +997,11 @@ upgrade_state({state, SweepTimer, VmStats, Monitors}) when is_map(Monitors) ->
         maps:to_list(Monitors)
     ),
     #state{sweep_timer = SweepTimer, vm_stats = VmStats};
+%% The state of BT-4124 to BT-5984 releases: `{state, Sweep, Vm, SweepCont}`,
+%% `SweepCont` being `undefined` or `{Token, Continuation}`, never a map. It
+%% gains the profile fields (BT-6061), which start empty.
+upgrade_state({state, SweepTimer, VmStats, SweepCont}) ->
+    #state{sweep_timer = SweepTimer, vm_stats = VmStats, sweep_cont = SweepCont};
 upgrade_state(State) ->
     State.
 

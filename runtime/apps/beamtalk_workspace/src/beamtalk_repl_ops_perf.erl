@@ -136,25 +136,73 @@ row count. The evaluation's own output and warnings are not part of the reply.
 -spec profile_expression(map(), pid()) -> beamtalk_repl_ops:op_result().
 profile_expression(Params, SessionPid) ->
     case {maps:get(<<"code">>, Params, <<>>), maps:get(<<"top">>, Params, undefined)} of
-        {Code, Top} when is_binary(Code), Code =/= <<>>, Top =:= undefined ->
+        {Code, _Top} when is_binary(Code), Code =/= <<>> ->
+            case balanced(Code) of
+                true -> profile_balanced(Code, maps:get(<<"top">>, Params, undefined), SessionPid);
+                false -> {error, unbalanced_error()}
+            end;
+        _ ->
+            {error, beamtalk_repl_errors:empty_expression(<<"Enter an expression to profile.">>)}
+    end.
+
+-spec profile_balanced(binary(), term(), pid()) -> beamtalk_repl_ops:op_result().
+profile_balanced(Code, Top, SessionPid) ->
+    case Top of
+        undefined ->
             eval_profile(
                 io_lib:format("(Tracing profile: [~ts~n]) asDictionary", [Code]), SessionPid
             );
-        {Code, Top} when is_binary(Code), Code =/= <<>>, is_integer(Top), Top > 0 ->
+        N when is_integer(N), N > 0 ->
             eval_profile(
-                io_lib:format("(Tracing profile: [~ts~n] top: ~b) asDictionary", [Code, Top]),
+                io_lib:format("(Tracing profile: [~ts~n] top: ~b) asDictionary", [Code, N]),
                 SessionPid
             );
-        {Code, _Top} when is_binary(Code), Code =/= <<>> ->
+        _ ->
             {error,
                 beamtalk_repl_errors:make(
                     invalid_argument,
                     'Tracing',
                     <<"'top' must be a positive integer">>
-                )};
-        _ ->
-            {error, beamtalk_repl_errors:empty_expression(<<"Enter an expression to profile.">>)}
+                )}
     end.
+
+-doc """
+Whether `Code`'s `[]` and `()` pair up, outside string literals and `//`
+comments. `code` is spliced into a block, so a stray closer would end the block
+early and run the rest outside the profile window without an error.
+""".
+-spec balanced(binary()) -> boolean().
+balanced(Code) ->
+    balanced(binary_to_list(Code), []).
+
+balanced([], Stack) ->
+    Stack =:= [];
+balanced([$" | Rest], Stack) ->
+    balanced(skip_string(Rest), Stack);
+balanced([$/, $/ | Rest], Stack) ->
+    balanced(lists:dropwhile(fun(C) -> C =/= $\n end, Rest), Stack);
+balanced([C | Rest], Stack) when C =:= $[; C =:= $( -> balanced(Rest, [C | Stack]);
+balanced([$] | Rest], [$[ | Stack]) ->
+    balanced(Rest, Stack);
+balanced([$) | Rest], [$( | Stack]) ->
+    balanced(Rest, Stack);
+balanced([C | _], _) when C =:= $]; C =:= $) -> false;
+balanced([_ | Rest], Stack) ->
+    balanced(Rest, Stack).
+
+%% Past the closing quote; a backslash escapes the next character.
+skip_string([$\\, _ | Rest]) -> skip_string(Rest);
+skip_string([$" | Rest]) -> Rest;
+skip_string([_ | Rest]) -> skip_string(Rest);
+skip_string([]) -> [].
+
+-spec unbalanced_error() -> #beamtalk_error{}.
+unbalanced_error() ->
+    beamtalk_repl_errors:make(
+        invalid_argument,
+        'Tracing',
+        <<"'code' must be an expression with balanced brackets">>
+    ).
 
 -spec eval_profile(io_lib:chars(), pid()) -> beamtalk_repl_ops:op_result().
 eval_profile(Expression, SessionPid) ->
