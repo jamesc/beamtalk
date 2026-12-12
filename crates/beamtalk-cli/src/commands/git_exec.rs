@@ -44,22 +44,33 @@ pub(crate) const LOCAL_TIMEOUT: Duration = Duration::from_mins(2);
 /// ls-remote), unless `BEAMTALK_GIT_TIMEOUT_SECS` overrides it.
 pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_mins(5);
 
-/// Deadline for a network probe a caller can fall back from (a preflight check
-/// whose answer is optional), so an unreachable remote does not stall it for
-/// the full [`NETWORK_TIMEOUT`].
-pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default deadline for a network probe a caller can fall back from (a preflight
+/// check whose answer is optional), so an unreachable remote does not stall it
+/// for the full [`NETWORK_TIMEOUT`]. [`probe_timeout`] lets the user override it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Environment variable that replaces [`NETWORK_TIMEOUT`], in whole seconds.
 pub(crate) const NETWORK_TIMEOUT_ENV: &str = "BEAMTALK_GIT_TIMEOUT_SECS";
 
-/// The network deadline: [`NETWORK_TIMEOUT_ENV`] if it holds a positive number
-/// of seconds, otherwise [`NETWORK_TIMEOUT`].
-pub(crate) fn network_timeout() -> Duration {
+/// The deadline for a network probe: [`NETWORK_TIMEOUT_ENV`] if the user set it,
+/// otherwise the shorter [`PROBE_TIMEOUT`].
+pub(crate) fn probe_timeout() -> Duration {
+    env_timeout().unwrap_or(PROBE_TIMEOUT)
+}
+
+/// [`NETWORK_TIMEOUT_ENV`] as a duration, if it holds a positive number of seconds.
+fn env_timeout() -> Option<Duration> {
     std::env::var(NETWORK_TIMEOUT_ENV)
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&s| s > 0)
-        .map_or(NETWORK_TIMEOUT, Duration::from_secs)
+        .map(Duration::from_secs)
+}
+
+/// The network deadline: [`NETWORK_TIMEOUT_ENV`] if it holds a positive number
+/// of seconds, otherwise [`NETWORK_TIMEOUT`].
+pub(crate) fn network_timeout() -> Duration {
+    env_timeout().unwrap_or(NETWORK_TIMEOUT)
 }
 
 /// Subcommands that talk to a remote.
@@ -121,17 +132,14 @@ impl fmt::Display for GitError {
                     " did not finish within {}s and was stopped.",
                     limit.as_secs().max(1)
                 )?;
-                // The network hints only make sense for a remote operation, and
-                // the env override only for the limit it sets.
+                // The network hints only make sense for a remote operation; the
+                // env override sets the limit of every network command.
                 if remote.is_some() {
-                    write!(f, " Check your network connection")?;
-                    if *limit == network_timeout() {
-                        write!(
-                            f,
-                            ", or raise the limit with {NETWORK_TIMEOUT_ENV}=<seconds>"
-                        )?;
-                    }
-                    write!(f, ".")?;
+                    write!(
+                        f,
+                        " Check your network connection, or raise the limit with \
+                         {NETWORK_TIMEOUT_ENV}=<seconds>."
+                    )?;
                 }
                 Ok(())
             }

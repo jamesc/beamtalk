@@ -427,7 +427,7 @@ fn ensure_tag_absent(
     let remote_exists = match git_exec::run_unchecked(
         &["ls-remote", "--tags", "origin", tag],
         project_root.as_std_path(),
-        git_exec::PROBE_TIMEOUT,
+        git_exec::probe_timeout(),
     ) {
         Ok(output) if output.success => !output.stdout_trimmed().is_empty(),
         Ok(output) if !local_exists => {
