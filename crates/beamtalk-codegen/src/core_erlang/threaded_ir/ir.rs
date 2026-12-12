@@ -56,6 +56,11 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     InlineConditionalThreadedWrite,
     /// Condition block has state effects.
     ConditionStateEffects,
+    /// A counted loop (`to:do:`, `timesRepeat:`) nested in the body writes an
+    /// outer local the loop threads, in a scope that keeps that guard (a value
+    /// type, `bt2363_nested_counted_loops`). Read by the verifier: a cell-scope
+    /// loop never carries it (BT-6032).
+    NestedCountedLoopMutation,
     /// Control-flow sub-expression with mutations (e.g. `ifTrue:` with field
     /// writes). The cell-scope corpus asserts no cell loop carries it.
     ControlFlowMutations,
@@ -76,6 +81,9 @@ impl std::fmt::Display for StateAccFallbackReason {
                 write!(f, "inline conditional writing to threaded local")
             }
             Self::ConditionStateEffects => write!(f, "condition has state effects"),
+            Self::NestedCountedLoopMutation => {
+                write!(f, "nested counted loop writing a threaded local")
+            }
             Self::ControlFlowMutations => {
                 write!(f, "control-flow sub-expression with mutations")
             }

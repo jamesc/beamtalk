@@ -1073,6 +1073,18 @@ impl CoreErlangGenerator {
         expr: &Expression,
         threaded_locals: &[String],
     ) -> bool {
+        self.nested_counted_loop_body(expr, threaded_locals)
+            .is_some()
+    }
+
+    /// BT-6032: the body block of the nested counted loop
+    /// [`Self::expr_has_nested_counted_loop_threading`] finds in `expr`, with
+    /// the locals that loop itself threads.
+    pub(super) fn nested_counted_loop_body<'a>(
+        &self,
+        expr: &'a Expression,
+        threaded_locals: &[String],
+    ) -> Option<(&'a beamtalk_core::ast::Block, Vec<String>)> {
         use beamtalk_core::ast::MessageSelector;
 
         let inner = match expr.unwrap_parens() {
@@ -1085,7 +1097,7 @@ impl CoreErlangGenerator {
             ..
         } = inner
         else {
-            return false;
+            return None;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         let body_block = match Self::block_arg_for_selector(&sel, arguments) {
@@ -1094,14 +1106,17 @@ impl CoreErlangGenerator {
             {
                 block
             }
-            _ => return false,
+            _ => return None,
         };
 
         // The inner counted loop threads back exactly the outer locals its own body
         // mutates (read+write or write-only). If any of those overlap the threaded set
         // the outer loop must thread, the inner tuple must be unpacked into StateAcc.
         let inner_threaded = self.loop_threaded_locals(body_block, None);
-        inner_threaded.iter().any(|v| threaded_locals.contains(v))
+        inner_threaded
+            .iter()
+            .any(|v| threaded_locals.contains(v))
+            .then_some((body_block, inner_threaded))
     }
 
     /// Returns `true` if `expr` is a list op (do:, collect:, select:, reject:,
