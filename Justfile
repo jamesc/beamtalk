@@ -70,22 +70,134 @@ corpus_tests := "package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_c
 # of `corpus_tests`).
 fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_corpus|_conformance/)"
 
-# Run local CI checks (combination of GitHub Actions check + test jobs)
-# Matches: just build clippy fmt-check test (check job)
-#        + just test-integration test-mcp test-repl-protocol (test job extras)
-#        + dialyzer if Erlang changed (skipped on Windows - known PATH issue)
+# Run local CI checks: everything ci.yml runs, except the recipes listed CI-only
+# (with a reason) in scripts/ci/ci-recipes.toml, which also maps each CI job to its
+# recipes; `just check-ci-recipes` (part of `lint`) fails when ci.yml calls a recipe
+# that is neither reachable from `ci` nor on that list (BT-6047).
+#
+# After one shared `build`, the independent groups below run concurrently, each
+# logging to target/ci-logs/<group>.log, and the failed groups' logs are printed
+# at the end. Within a group the recipes run one after another, so the groups are
+# drawn around what must not overlap: ci-group-erlang owns runtime/_build (rebar3),
+# ci-group-workspace boots workspaces, ci-group-cluster starts its own nodes. The
+# groups that start BEAM nodes get their own epmd (ERL_EPMD_PORT) so one group's
+# `epmd -kill` or node-name check never sees another's. `just ci-serial` runs the
+# same groups one after another, for bisecting a failure that only shows in parallel.
 [unix]
-ci: build lint check-cli-reference test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-generated-builtins check-codegen-boundary check-surface-drift test-grammar test-github-extension test-vscode test-hermetic-home
+ci: build
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mkdir -p target/ci-logs
+    rm -f target/ci-logs/*.log target/ci-logs/*.status
+    pids=()
+    names=()
+    ci_group() {
+        local group="$1" epmd_port="$2"
+        names+=("$group")
+        (
+            start=$SECONDS
+            if ERL_EPMD_PORT="$epmd_port" just "$group" > "target/ci-logs/$group.log" 2>&1; then rc=0; else rc=$?; fi
+            echo "$rc $((SECONDS - start))" > "target/ci-logs/$group.status"
+            exit "$rc"
+        ) &
+        pids+=("$!")
+        echo "▶ started $group (epmd port $epmd_port, log target/ci-logs/$group.log)"
+    }
+    ci_group ci-group-rust 4380
+    ci_group ci-group-static 4381
+    ci_group ci-group-lang 4382
+    ci_group ci-group-erlang {{ test_epmd_port }}
+    ci_group ci-group-workspace 4383
+    ci_group ci-group-cluster 4384
+    failed=0
+    for i in "${!pids[@]}"; do
+        wait "${pids[$i]}" || true
+    done
+    echo
+    for group in "${names[@]}"; do
+        read -r rc secs < "target/ci-logs/$group.status" || { rc=1; secs=0; }
+        if [ "$rc" -eq 0 ]; then
+            echo "✅ $group (${secs}s)"
+        else
+            echo "❌ $group (${secs}s)"
+            failed=1
+        fi
+    done
+    if [ "$failed" -ne 0 ]; then
+        for group in "${names[@]}"; do
+            read -r rc secs < "target/ci-logs/$group.status" || rc=1
+            if [ "$rc" -ne 0 ]; then
+                echo; echo "════ $group (last 200 lines of target/ci-logs/$group.log) ════"
+                tail -n 200 "target/ci-logs/$group.log"
+            fi
+        done
+        exit 1
+    fi
+    echo "✅ just ci: every group passed"
+
+# The same groups as `ci`, one after another (BT-6047): `just ci-serial` is what
+# `just ci` used to be, for telling a real failure from one that needs the overlap.
+[unix]
+ci-serial: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ci_group() { ERL_EPMD_PORT="$2" just "$1"; }
+    ci_group ci-group-rust 4380
+    ci_group ci-group-static 4381
+    ci_group ci-group-lang 4382
+    ci_group ci-group-erlang {{ test_epmd_port }}
+    ci_group ci-group-workspace 4383
+    ci_group ci-group-cluster 4384
+
+# ci group (BT-6047): the Rust test tiers and release-build checks. No BEAM node
+# at test time; the release-mode builds use their own target dirs.
+[unix]
+ci-group-rust:
+    just test-rust
+    just --no-deps test-corpus test-hermetic-home check-release-build core-diff-modes core-diff-relocation
+
+# ci group (BT-6047): the checks that read generated files or sources, and the
+# editor-extension tests. `build` already ran, hence verify-generated-builtins
+# (the diff) rather than check-generated-builtins (build, then the diff).
+[unix]
+ci-group-static:
+    just check-cli-reference
+    just --no-deps verify-generated-builtins check-codegen-boundary check-surface-drift test-grammar test-github-extension test-vscode
+
+# ci group (BT-6047): the Beamtalk-language suites (`beamtalk test` and friends),
+# the examples and the learning guide.
+[unix]
+ci-group-lang:
+    just --no-deps test-stdlib test-bunit test-metamorphic test-examples build-examples test-learn verify-threaded-ir
+
+# ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
+# is here because it runs Dialyzer (lint-erlang), as do EUnit and the install smoke
+# test (which rebuilds the Erlang runtime); two rebar3 runs in one _build collide.
+[unix]
+ci-group-erlang:
+    just lint
+    just --no-deps test-runtime
+    just test-install
+
+# ci group (BT-6047): the suites that boot a workspace.
+[unix]
+ci-group-workspace:
+    just --no-deps test-integration test-mcp test-parity test-repl-protocol
+
+# ci group (BT-6047): the same-host cluster e2e, which starts and stops its own epmd.
+[unix]
+ci-group-cluster:
+    just --no-deps test-cluster
 
 [windows]
 ci: build clippy fmt-check-rust test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
 
-# Run local CI checks, skipping the slow workspace/MCP/REPL-protocol/parity
-# suites when the diff (vs origin/main, plus uncommitted changes) doesn't touch
-# paths that could affect them. GitHub Actions runs test-integration and
-# test-parity as their own jobs in parallel with everything else regardless —
-# skipping them here trades a same-machine safety net for faster local
-# iteration, not a coverage gap. Force `just ci` instead when in doubt.
+# Run local CI checks, skipping the slow suites when the diff (vs origin/main,
+# plus uncommitted changes) doesn't touch paths that could affect them. Names every
+# recipe `ci` reaches (`just check-ci-recipes` fails otherwise), runs the cheap ones
+# always and the rest by path. GitHub Actions runs the same recipes as their own
+# jobs regardless — skipping them here trades a same-machine safety net for faster
+# local iteration, not a coverage gap. Force `just ci` instead when in doubt.
 [unix]
 ci-changed:
     #!/usr/bin/env bash
@@ -103,9 +215,13 @@ ci-changed:
     # doubly here, since (unlike that job) `test` isn't even scoped by the
     # changed-files check below.
     just test
+    just check-cli-reference
     just check-generated-builtins
     just check-codegen-boundary
     just check-surface-drift
+    just test-examples
+    just build-examples
+    just test-learn
 
     merge_base="$(git merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -n "$merge_base" ]]; then
@@ -141,6 +257,12 @@ ci-changed:
       'crates/beamtalk-mcp/*' 'runtime/apps/beamtalk_workspace/*'
       'crates/beamtalk-cli/src/commands/workspace/*'
     )
+    CLUSTER_PATTERNS=(
+      'examples/cluster/*' 'runtime/*' 'crates/beamtalk-cli/src/commands/workspace/*'
+    )
+    ERLANG_PATTERNS=( 'runtime/*' 'stdlib/*' 'scripts/validate_specs.escript' )
+    RUST_PATTERNS=( 'crates/*' 'Cargo.toml' 'Cargo.lock' 'Justfile' '.github/workflows/*' 'scripts/ci/*' )
+    INSTALL_PATTERNS=( 'scripts/install*' 'scripts/ci/package-release.sh' 'crates/beamtalk-cli/*' 'runtime/*' 'Justfile' )
 
     if matches_any "${WORKSPACE_PATTERNS[@]}"; then
       just test-integration
@@ -155,6 +277,38 @@ ci-changed:
     else
       echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration job still runs it)"
     fi
+
+    if matches_any "${CLUSTER_PATTERNS[@]}"; then
+      just test-cluster
+    else
+      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's test-cluster job still runs it)"
+    fi
+
+    if matches_any "${ERLANG_PATTERNS[@]}"; then
+      just dialyzer
+      just dialyzer-specs
+    else
+      echo "⏭️  runtime/stdlib paths untouched — skipping dialyzer/dialyzer-specs (CI's test-dialyzer job still runs them)"
+    fi
+
+    if matches_any "${RUST_PATTERNS[@]}"; then
+      just test-hermetic-home
+      just check-release-build
+      just core-diff-modes
+      just core-diff-relocation
+    else
+      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate)"
+    fi
+
+    if matches_any "${INSTALL_PATTERNS[@]}"; then
+      just test-install
+    else
+      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's test-install job still runs it)"
+    fi
+
+    just test-grammar
+    just test-github-extension
+    just test-vscode
 
     # The Rust corpus tier (`test-corpus`, ~10 min on 4 cores) runs only when
     # scripts/ci/corpus-gate.sh says the changed paths can affect it; ci.yml's
@@ -997,6 +1151,7 @@ lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-doc
 # long line (BT-5086); keep it that way.
 lint-repo: \
     check-lint-parity \
+    check-ci-recipes \
     check-pins \
     check-dependabot \
     lint-banned-patterns \
@@ -1011,6 +1166,7 @@ lint-repo: \
     lint-removed-facade-names \
     lint-workaround-comments \
     test-cache-keys \
+    test-check-ci-recipes \
     test-check-stdlib-class-beams \
     test-ci-ok \
     test-core-diff-normalise \
@@ -1049,6 +1205,15 @@ gen-cli-reference: build-rust
 # Fail when docs/cli-workspace.md differs from the CLI's own help (BT-5089).
 check-cli-reference: build-rust
     @python3 scripts/gen_cli_reference.py --check
+
+# Lint (BT-6047): every recipe ci.yml's jobs call is reachable from `just ci` or on the
+# [ci_only] list (with a reason) in scripts/ci/ci-recipes.toml, and that table's job
+# rows match ci.yml.
+check-ci-recipes:
+    @python3 scripts/ci/check_ci_recipes.py
+
+test-check-ci-recipes:
+    @cd scripts/ci && python3 -m unittest -q test_check_ci_recipes
 
 # Test (BT-5032): every repo path literal in a workflow's `paths:` filter or the
 # ci.yml `changes` job's `matches` gate names something that exists, so a renamed
@@ -1951,15 +2116,14 @@ test-e2e:
 # Run cross-surface parity tests (BT-2077, BT-2078, BT-2081)
 # Drives the same input through REPL / MCP / CLI / LSP and asserts agreement.
 # Single-threaded (--test-threads=1) because cases share one workspace.
-# `parity` is the value/load/lint/test corpus; `diagnostic_parity` is the
-# diagnostic-shape corpus added in BT-2078; `lsp_parity` is the LSP
+# `parity` is the value/load/lint/test corpus; its `diagnostic_parity` module is
+# the diagnostic-shape corpus added in BT-2078 and its `lsp_parity` module the LSP
 # capability suite (hover/completion/definition/workspace symbol) added in
-# BT-2081.
+# BT-2081. BT-6047: all three are one test binary, so this links once and boots
+# the pooled workspace (`pool::shared_repl`, one per process) once.
 test-parity: build
     @echo "🧪 Running parity tests (REPL / MCP / CLI / LSP)..."
     cargo test -p beamtalk-parity-tests --test parity -- --ignored --test-threads=1
-    cargo test -p beamtalk-parity-tests --test diagnostic_parity -- --ignored --test-threads=1
-    cargo test -p beamtalk-parity-tests --test lsp_parity -- --ignored --test-threads=1
     @echo "✅ Parity tests complete"
 
 # Run workspace integration tests (requires Erlang/OTP runtime, ~10s)

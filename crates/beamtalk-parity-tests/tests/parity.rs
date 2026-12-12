@@ -8,6 +8,11 @@
 //!
 //! All `#[test]`s here are gated behind `#[ignore]` because they spawn real
 //! workspaces and child binaries. Invoke via `just test-parity`.
+//!
+//! BT-6047: the diagnostic and LSP parity suites are modules of this one test
+//! binary (they used to be the `diagnostic_parity` and `lsp_parity` binaries), so
+//! `just test-parity` links once and boots the pooled workspace
+//! (`pool::shared_repl`, one per process) once for all three.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +22,11 @@ use beamtalk_parity_tests::drivers::{
     SurfaceOutput, cli as cli_driver, lsp::LspDriver, mcp::McpDriver, repl::ReplDriver,
 };
 use beamtalk_parity_tests::pool::{SharedRepl, shared_repl};
+
+#[path = "parity/diagnostic_parity.rs"]
+mod diagnostic_parity;
+#[path = "parity/lsp_parity.rs"]
+mod lsp_parity;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "parity harness — run via `just test-parity`"]

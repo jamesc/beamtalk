@@ -23,7 +23,9 @@ Beamtalk uses a multi-layered testing strategy covering the Rust compiler, Erlan
 ### Quick Check (CI equivalent)
 
 ```bash
-just ci                  # Build, lint, test, test-stdlib, test-repl-protocol
+just ci                  # Everything ci.yml runs (minus the CI-only list), independent groups in parallel; ~1h on 4 cores
+just ci-serial           # The same groups one after another, for a failure that only shows in parallel
+just ci-changed          # The same recipes, skipping the slow suites whose paths the diff leaves untouched
 ```
 
 Or individual steps:
@@ -1025,16 +1027,33 @@ doc-comment rendering regresses, check those three suites in that order.
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
 
-```bash
-just ci
-# Equivalent to:
-#   just build           # Build Rust + Erlang
-#   just lint            # Clippy + fmt-check + dialyzer
-#   just test            # Rust unit tests + runtime EUnit
-#   just test-stdlib     # Bootstrap expression tests (~14s)
-#   just test-bunit      # BUnit TestCase tests (grows continuously — see "BUnit Tests" above for a count command)
-#   just test-repl-protocol  # REPL TCP-protocol tests (~50s)
-```
+`just ci` runs what `ci.yml` runs (BT-6047). `scripts/ci/ci-recipes.toml` is the
+one table: it maps each `ci.yml` job to the `just` recipes it calls, and lists
+the recipes `just ci` does not run (`[ci_only]`: `test-desktop` needs the Tauri
+system packages, `otp-matrix` only prints a matrix, `test-fixture-readers` is a
+subset of `test-corpus`), each with a reason. `just check-ci-recipes` (part of
+`lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
+on that list, when a row no longer matches `ci.yml`, or when `ci-changed` leaves a
+recipe out without a `[ci_changed_skips]` reason. Add a CI job's recipes to the
+table, and to a `ci-group-*` recipe, in the same change.
+
+After one `just build`, `ci` runs six groups concurrently and prints each one's
+time; a failed group's last 200 log lines are printed at the end, and every log is
+in `target/ci-logs/<group>.log`. Recipes inside a group run one after another.
+
+| Group | Recipes | Why it is a group |
+|-------|---------|-------------------|
+| `ci-group-rust` | `test-rust`, `test-corpus`, `test-hermetic-home`, `check-release-build`, `core-diff-modes`, `core-diff-relocation` | No BEAM node at test time; the release builds use their own target dirs |
+| `ci-group-static` | `check-cli-reference`, `verify-generated-builtins`, `check-codegen-boundary`, `check-surface-drift`, `test-grammar`, `test-github-extension`, `test-vscode` | Source and generated-file checks |
+| `ci-group-lang` | `test-stdlib`, `test-bunit`, `test-metamorphic`, `test-examples`, `build-examples`, `test-learn`, `verify-threaded-ir` | `beamtalk test` and `build` over the stdlib, examples and learning guide |
+| `ci-group-erlang` | `lint`, `test-runtime`, `test-install` | Everything that runs rebar3 in `runtime/_build` (`lint` runs Dialyzer); two rebar3 runs there collide |
+| `ci-group-workspace` | `test-integration`, `test-mcp`, `test-parity`, `test-repl-protocol` | Boots workspaces |
+| `ci-group-cluster` | `test-cluster` | Starts and stops its own epmd |
+
+Each group gets its own `ERL_EPMD_PORT`, so one group's `epmd -names`/`-kill` never
+sees another's nodes. The parity suites (`parity`, `diagnostic_parity`,
+`lsp_parity`) are one test binary, so `just test-parity` links once and boots its
+pooled workspace once.
 
 ### Opt-in CI checks
 
