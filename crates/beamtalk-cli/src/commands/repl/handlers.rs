@@ -460,7 +460,31 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
 /// The answer is read by `input::read_answer`, so piped stdin is split into
 /// lines the same way the REPL's own prompt splits it (BT-5764).
 fn confirm_destructive_action(message: &str) -> bool {
-    is_affirmative(super::input::read_answer(&format!("{message} [y/N] ")))
+    let (explanation, question) = confirmation_prompt(message);
+    println!("{explanation}");
+    is_affirmative(super::input::read_answer(question))
+}
+
+/// The question line of every destructive confirmation. Short on purpose.
+const CONFIRM_QUESTION: &str = "Continue? [y/N] ";
+
+/// Split a confirmation `message` into the explanation, printed on its own
+/// line, and the question, the prompt the answer is read after (BT-6025).
+///
+/// The explanation can be several hundred characters and its length depends
+/// on a class or selector name. As one line with `[y/N]` at its end, a
+/// terminal narrower than the line wraps it, and the wrap can fall inside
+/// `[y/N]` (a 200-column `ConPTY` splits the `:remove-class Tally` prompt
+/// there), so a driver looking for `[y/N]` never sees it. A short question
+/// line cannot wrap, so `[y/N]` is always whole. A trailing `Continue?` in
+/// `message` is the question itself and is not repeated.
+fn confirmation_prompt(message: &str) -> (&str, &'static str) {
+    let explanation = message
+        .trim_end()
+        .strip_suffix("Continue?")
+        .unwrap_or(message)
+        .trim_end();
+    (explanation, CONFIRM_QUESTION)
 }
 
 /// Whether the answer to a `[y/N]` prompt is an explicit `y`/`yes`
@@ -822,6 +846,28 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    // --- confirmation_prompt (BT-6025) ---
+
+    #[test]
+    fn confirmation_question_line_is_short_whatever_the_names() {
+        for name in ["A", "Tally", &"VeryLongClassName".repeat(20)] {
+            let message = format!(
+                "Rename class {name} to {name}2? This rewrites in-project cross-file references and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive`."
+            );
+            let (explanation, question) = confirmation_prompt(&message);
+            assert!(question.len() < 40, "{question:?}");
+            assert!(question.contains("[y/N]"));
+            assert_eq!(explanation, message);
+        }
+    }
+
+    #[test]
+    fn confirmation_does_not_repeat_a_trailing_continue() {
+        let (explanation, question) = confirmation_prompt("This deletes files. Continue?");
+        assert_eq!(explanation, "This deletes files.");
+        assert_eq!(question, "Continue? [y/N] ");
+    }
 
     // --- is_affirmative ---
 
