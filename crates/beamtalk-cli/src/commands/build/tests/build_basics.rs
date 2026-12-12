@@ -292,7 +292,7 @@ fn test_build_with_malformed_manifest() {
 
     let result = build(project_path.as_str(), &default_options(), false);
     let err = result.expect_err("Expected build to fail due to malformed manifest");
-    let error_msg = format!("{err:?}");
+    let error_msg = crate::commands::test_support::flat_report(&err);
     assert!(
         error_msg.contains("Failed to parse manifest"),
         "Expected error to mention manifest parse failure, got: {error_msg}"
