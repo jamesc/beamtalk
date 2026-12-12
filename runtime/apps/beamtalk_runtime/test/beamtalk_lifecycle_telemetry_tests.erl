@@ -297,6 +297,12 @@ flush() ->
 
 %% The announcements one actor's start and stop produce, as
 %% `{Class, ActorClass, Reason}` in arrival order.
+%%
+%% The bus orders delivery per subscription only (BT-6007): each subscription
+%% has its own delivery process, so nothing orders an `ActorSpawned` against an
+%% `ActorStopped` delivered to two subscriptions. The actor is therefore stopped
+%% only once its `ActorSpawned` has arrived; the `ActorStopped` is announced
+%% after that, so the order is real and not a race (BT-6103).
 announced_in_mode(Mode) ->
     set_mode(Mode),
     Self = self(),
@@ -305,8 +311,10 @@ announced_in_mode(Mode) ->
     {ok, S2} = beamtalk_announcements:subscribe('ActorStopped', Self, Handler, false),
     try
         Pid = spawn_box(),
+        Spawned = announcement(Pid),
         gen_server:stop(Pid),
-        [announcement(Pid), announcement(Pid)]
+        Stopped = announcement(Pid),
+        [Spawned, Stopped]
     after
         beamtalk_announcements:unsubscribe(S1),
         beamtalk_announcements:unsubscribe(S2),
