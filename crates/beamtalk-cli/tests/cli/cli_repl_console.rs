@@ -20,6 +20,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 use crate::cli_common;
 
+/// The width of the pseudo console the tests open.
+const CONSOLE_COLS: u16 = 200;
+
 /// Strips ANSI escape sequences (CSI and OSC) and carriage returns from a
 /// stream, one chunk at a time: a sequence split across two reads is still
 /// removed, so the text already produced never changes (offsets into it stay
@@ -87,7 +90,10 @@ impl Stripper {
                             out.push('\n');
                             self.at_line_start = true;
                         }
-                        'C' => {
+                        // A move across the whole row is the console parking the
+                        // cursor at the row's end before a carriage return, not
+                        // a space in the text (it put one before the prompt).
+                        'C' if self.params.parse::<u16>().unwrap_or(1) < CONSOLE_COLS => {
                             out.push(' ');
                             self.at_line_start = false;
                         }
@@ -125,7 +131,7 @@ impl ConsoleRepl {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 40,
-                cols: 200,
+                cols: CONSOLE_COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -551,6 +557,16 @@ mod tests {
         let shown = Stripper::default().feed(CONPTY_START.as_bytes());
         assert!(shown.contains("quit.\nCompiling 1 files"), "{shown:?}");
         assert!(shown.ends_with("session: session_1\n> "), "{shown:?}");
+    }
+
+    /// After an error's output a console parks the cursor at the end of the row
+    /// (`ESC [ 200 C`) before the carriage return that starts the prompt's row
+    /// (taken from a CI run). That is not a space before the prompt.
+    #[test]
+    fn a_whole_row_cursor_move_is_not_a_space() {
+        let shown = Stripper::default()
+            .feed(b"(7 frames hidden)\r\n\x1b[?25l\x1b[200C\r>\x1b[K\x1b[1C\x1b[?25h");
+        assert_eq!(shown, "(7 frames hidden)\n> ");
     }
 
     #[test]
