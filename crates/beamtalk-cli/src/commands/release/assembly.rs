@@ -299,7 +299,7 @@ pub fn generate_vm_args(
 /// `systools:make_script/2` fails (e.g. a `.rel` omitting a declared
 /// dependency), or `release_handler:create_RELEASES/4` fails.
 pub fn write_rel_and_boot_script(
-    build_env: &Env,
+    env: &Env,
     release_dir: &Utf8Path,
     release_name: &str,
     release_vsn: &str,
@@ -331,7 +331,7 @@ pub fn write_rel_and_boot_script(
     );
 
     let output = run_erl_eval(
-        build_env,
+        env,
         &eval,
         "assemble the release (.rel / start.boot / RELEASES; is Erlang/OTP installed?)",
     )?;
@@ -631,9 +631,9 @@ pub(crate) fn absolutize(path: &Utf8Path) -> Result<Utf8PathBuf> {
 /// # Errors
 ///
 /// Returns an error if `erl` cannot be spawned or exits non-zero.
-pub fn discover_erts_info(build_env: &Env) -> Result<(Utf8PathBuf, String)> {
+pub fn discover_erts_info(env: &Env) -> Result<(Utf8PathBuf, String)> {
     let output = run_erl_eval(
-        build_env,
+        env,
         "io:format(\"~s~n~s~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
         "discover the ERTS root/version",
     )?;
@@ -999,7 +999,7 @@ fn copy_dir_recursive(src: &Utf8Path, dest: &Utf8Path) -> Result<()> {
 ///
 /// Returns an error if `erl` cannot be spawned or `beam_lib:strip_release/1`
 /// reports a failure.
-pub fn strip_release_beams(build_env: &Env, release_dir: &Utf8Path) -> Result<()> {
+pub fn strip_release_beams(env: &Env, release_dir: &Utf8Path) -> Result<()> {
     let release_dir_abs = absolutize(release_dir)?;
     let eval = format!(
         "case beam_lib:strip_release(\"{dir}\") of \
@@ -1011,7 +1011,7 @@ pub fn strip_release_beams(build_env: &Env, release_dir: &Utf8Path) -> Result<()
          halt(0).",
         dir = escape_erlang_string(&to_forward_slash(release_dir_abs.as_str())),
     );
-    run_erl_eval(build_env, &eval, "strip release beams")?;
+    run_erl_eval(env, &eval, "strip release beams")?;
     Ok(())
 }
 
@@ -1035,7 +1035,7 @@ pub fn strip_release_beams(build_env: &Env, release_dir: &Utf8Path) -> Result<()
     reason = "the resolved Env travels as an explicit argument (BT-6056)"
 )]
 pub fn make_tarball(
-    build_env: &Env,
+    env: &Env,
     release_dir: &Utf8Path,
     release_name: &str,
     release_vsn: &str,
@@ -1075,7 +1075,7 @@ pub fn make_tarball(
         rel_file_no_ext = escape_erlang_string(&to_forward_slash(rel_file_no_ext.as_str())),
         tar_out_dir = escape_erlang_string(&to_forward_slash(tar_out_dir.as_str())),
     );
-    run_erl_eval(build_env, &eval, "build the release tarball")?;
+    run_erl_eval(env, &eval, "build the release tarball")?;
 
     // `systools:make_tar/2` names the tarball after `RelFileNoExt`'s
     // basename (the .rel's own name, e.g. `orders.tar.gz`) inside
@@ -1358,8 +1358,8 @@ fn write_tarball_with_appended(
 /// # Errors
 ///
 /// Returns an error if the binary is found but cannot be copied.
-pub fn stage_compiler_port_binary(build_env: &Env, release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
-    let found = beamtalk_cli::compiler_port::compiler_port_binary(build_env)
+pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
+    let found = beamtalk_cli::compiler_port::compiler_port_binary(env)
         .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
 
     let Some(src) = found else {
@@ -1411,7 +1411,7 @@ pub fn stage_compiler_port_binary(build_env: &Env, release_dir: &Utf8Path) -> Re
 /// (ADR 0130: the extractor prints each refused module, naming it and saying
 /// to recompile, and the release build fails).
 pub fn write_shapes_json(
-    build_env: &Env,
+    env: &Env,
     runtime_lib_dirs: &[Utf8PathBuf],
     emit_lib_dirs: &[Utf8PathBuf],
     out_path: &Utf8Path,
@@ -1447,7 +1447,7 @@ pub fn write_shapes_json(
     // registered* during extraction; this `-pa` is for the extractor module
     // itself, needed before the eval string can even start running.
     run_erl_eval_with_pa(
-        build_env,
+        env,
         runtime_lib_dirs.iter().map(|d| d.as_std_path()),
         &eval,
         "extract shapes.json (is the runtime built?)",
@@ -2170,7 +2170,7 @@ mod tests {
         fs::create_dir_all(user_dir.as_std_path()).unwrap();
         fs::write(
             user_dir.join("vm.args").as_std_path(),
-            "+K true\n-build_env ERL_MAX_PORTS 8192\n",
+            "+K true\n-env ERL_MAX_PORTS 8192\n",
         )
         .unwrap();
 
