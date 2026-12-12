@@ -700,10 +700,11 @@ impl ThreadingPlan {
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
         // In a cell scope or a value type a nested list op is a tuple-acc
         // fold; a REPL input's loops never thread locals (`NoThreadedLocals`,
-        // so never direct-params). Nothing else is left to guard, and
-        // `VerifyError::NestedStateAccFallbackUnderDirectParams` now rejects,
-        // in every scope, a fold on a `StateAcc` map under a direct-params
-        // loop (BT-6033 made it a production check).
+        // so never direct-params). Nothing else is left to guard. The
+        // census assertions in the loop-guard corpora prove no generated
+        // method pairs `StateAcc` under `DirectParams`;
+        // `VerifyError::NestedStateAccFallbackUnderDirectParams` pins it over
+        // hand-built IR.
 
         // Determine fallback reason when no optimized convention was selected.
         let optimized_selected = use_direct_params || use_tuple_acc;
@@ -983,7 +984,7 @@ impl ThreadingPlan {
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
     /// only simple local var mutations — no field writes, self-sends, tier-2 assignments,
-    /// complex control flow, conditional threaded writes, or destructure-as-last-expr.
+    /// complex control flow, or conditional threaded writes (outside a cell scope).
     ///
     /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
     /// field (its `Self` rides the `{Acc, Self}` map path, BT-3827).

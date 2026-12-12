@@ -321,6 +321,20 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
+        if cell.effect == Effect::NestedListOp {
+            // BT-6033: one loop nest per module here, so a `StateAcc` loop
+            // beside a `DirectParams` one would be the pairing the retired mirror
+            // kept apart. Generated code is where this is proved (the verifier
+            // sees each fold on its own).
+            let direct = found.iter().any(|(_, m)| m == "DirectParams");
+            let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
+            assert!(
+                !(direct && state_acc),
+                "{:?}: {found:?}\n{}",
+                cell.scope,
+                cell.method
+            );
+        }
         if cell.effect != Effect::All {
             // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
             assert!(

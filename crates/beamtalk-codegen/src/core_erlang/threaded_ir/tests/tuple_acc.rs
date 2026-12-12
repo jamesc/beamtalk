@@ -40,8 +40,9 @@ fn verify_tuple_acc_unpack_invariant(
 /// `StateAcc` fallback.
 ///
 /// BT-6033 retired the mirror that computed `inner_needs_stateacc_fallback`;
-/// the production check is now `VerifyWalk::check_nested_state_acc_under_direct_params`
-/// (`class_method_scope.rs` pins it over hand-built IR). Kept as a regression pin.
+/// the structural check is now `VerifyWalk::check_nested_state_acc_under_direct_params`
+/// (`class_method_scope.rs` pins it over hand-built IR; the generated-code
+/// proof is the census assertion in the loop-guard corpora). Kept as a regression pin.
 fn verify_nested_list_op_stateacc_compat(
     direct_params_selected: bool,
     inner_needs_stateacc_fallback: bool,

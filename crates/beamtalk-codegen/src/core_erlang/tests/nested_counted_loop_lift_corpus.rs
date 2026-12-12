@@ -328,8 +328,9 @@ const TIER2_INNERS: &[&str] = &[
 /// writes `t` is a tier-2 value call on a threaded local; a `do:` with a
 /// conditional write was a nested list op the tuple accumulator could not
 /// carry until BT-6033), so the inner loop is `StateAcc` and returns `{value, StateAcc}`, which only a
-/// `StateAcc` outer loop unpacks. Nothing in the verifier checks a `StateAcc`
-/// loop under a `DirectParams` one, so this is the proof: in every cell, a
+/// `StateAcc` outer loop unpacks. The verifier cannot see a `StateAcc` fold
+/// under a `DirectParams` loop on generated code (each fold is verified on its
+/// own), so this is the proof: in every cell, a
 /// `StateAcc` loop means no `DirectParams` loop around it, in each lifted
 /// outer form. Every cell also passes the verifier and `erlc`. One method per
 /// module, so the census modes are that method's own.

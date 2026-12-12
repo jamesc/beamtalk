@@ -212,10 +212,13 @@ pub(in crate::core_erlang) enum VerifyError {
     /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
     /// to unpack into.
     ///
-    /// BT-6033: checked on every `Threaded` fold in any scope (the guard that
-    /// used to make it unreachable, `list_op_needs_stateacc_fallback`, is
-    /// retired, so this is what rejects a fold left on a `StateAcc` map under
-    /// a `DirectParams` loop).
+    /// BT-6033: a structural check over one IR tree (any scope). It fires on
+    /// hand-built IR with a `DirectParams` ancestor; it is NOT a production
+    /// safety net, because codegen verifies each fold node on its own and the
+    /// enclosing loop sees it as rendered text. The invariant is proved on
+    /// generated code by the per-method census assertions in
+    /// `cell_loop_guard_lift_corpus` and `nested_counted_loop_lift_corpus`
+    /// (no method has a `StateAcc` loop under a `DirectParams` one).
     NestedStateAccFallbackUnderDirectParams { at: Span },
 
     /// ADR 0118 §Decision 5: a [`ThreadedValue`] whose prelude
