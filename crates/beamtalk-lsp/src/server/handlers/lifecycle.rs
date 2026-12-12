@@ -12,11 +12,12 @@ use super::super::config::{
 };
 use super::super::convert::uri_to_path;
 use super::super::core::PreloadGuard;
-use super::super::guard::panic_message;
-use crate::server::lock::LockRecover;
+use super::super::guard::{guard_notification, panic_message};
+use crate::server::lock::{LockRecover, RwLockRecover};
 use futures_util::FutureExt;
 use std::fs;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 
 use beamtalk_language_service::LanguageService;
 use tower_lsp::jsonrpc::Result;
@@ -51,6 +52,49 @@ pub(in crate::server) struct InterfaceBaseline {
 pub(in crate::server) const MAX_PRELOAD_FAILURES: u32 = 3;
 
 const DIAGNOSTIC_DEBOUNCE_DURATION: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Whether other open files must be re-checked for `path`'s indexed
+/// interface, recording it as the new baseline if so (BT-5188). A free
+/// function over the shared baseline map so the detached debounce task
+/// (BT-6042) can run it without a `&Backend`; see
+/// [`Backend::interface_changed_since_baseline`] for the full contract.
+pub(in crate::server) fn interface_changed_since_baseline(
+    baselines: &std::sync::Mutex<std::collections::HashMap<camino::Utf8PathBuf, InterfaceBaseline>>,
+    svc: &beamtalk_language_service::SimpleLanguageService,
+    path: &camino::Utf8PathBuf,
+) -> bool {
+    let index = svc.project_index();
+    let mut baselines = baselines.lock_recover();
+    let Some(base) = baselines.get_mut(path) else {
+        baselines.insert(
+            path.clone(),
+            InterfaceBaseline {
+                interface: index.file_interface(path),
+                diverged_while_broken: false,
+            },
+        );
+        return false;
+    };
+    let unchanged = index.file_interface_matches(path, base.interface.as_ref());
+    // A pure addition falls through: the recovered interface is what
+    // the other files get re-checked against, so it is the new baseline.
+    if svc.has_parse_errors(path) {
+        let pure_addition = !unchanged && {
+            let names = index.file_interface_name_changes(path, base.interface.as_ref());
+            names.added && !names.removed
+        };
+        if !pure_addition {
+            base.diverged_while_broken |= !unchanged;
+            return false;
+        }
+    }
+    if !unchanged {
+        base.interface = index.file_interface(path);
+    }
+    let recheck = !unchanged || base.diverged_while_broken;
+    base.diverged_while_broken = false;
+    recheck
+}
 
 impl Backend {
     /// Reports server capabilities to the client during handshake.
@@ -396,7 +440,7 @@ impl Backend {
                     let still_current = self.versions.lock_recover().get(&path).copied()
                         == Some(params.text_document.version);
                     if still_current {
-                        let mut svc = self.service.lock_recover();
+                        let mut svc = self.service.write_recover();
                         // BT-5131: an open whose buffer differs from the
                         // preloaded (disk) text can change what other open
                         // files resolve, like a `did_change` would. The one
@@ -453,40 +497,15 @@ impl Backend {
         svc: &beamtalk_language_service::SimpleLanguageService,
         path: &camino::Utf8PathBuf,
     ) -> bool {
-        let index = svc.project_index();
-        let mut baselines = self.interface_baselines.lock_recover();
-        let Some(base) = baselines.get_mut(path) else {
-            baselines.insert(
-                path.clone(),
-                InterfaceBaseline {
-                    interface: index.file_interface(path),
-                    diverged_while_broken: false,
-                },
-            );
-            return false;
-        };
-        let unchanged = index.file_interface_matches(path, base.interface.as_ref());
-        // A pure addition falls through: the recovered interface is what
-        // the other files get re-checked against, so it is the new baseline.
-        if svc.has_parse_errors(path) {
-            let pure_addition = !unchanged && {
-                let names = index.file_interface_name_changes(path, base.interface.as_ref());
-                names.added && !names.removed
-            };
-            if !pure_addition {
-                base.diverged_while_broken |= !unchanged;
-                return false;
-            }
-        }
-        if !unchanged {
-            base.interface = index.file_interface(path);
-        }
-        let recheck = !unchanged || base.diverged_while_broken;
-        base.diverged_while_broken = false;
-        recheck
+        interface_changed_since_baseline(&self.interface_baselines, svc, path)
     }
 
-    /// Re-indexes a document after edits and republishes diagnostics.
+    /// Re-indexes a document after edits and schedules the debounced
+    /// diagnostics publish on a detached task (BT-6042).
+    #[allow(
+        clippy::unused_async,
+        reason = "the debounce await moved to a detached task; callers still await the handler"
+    )]
     pub(in crate::server) async fn handle_did_change(&self, params: DidChangeTextDocumentParams) {
         let uri = params.text_document.uri;
         // Stdlib virtual documents are read-only; ignore all change events.
@@ -499,7 +518,7 @@ impl Backend {
             {
                 let _sync = self.text_sync.lock_recover();
                 {
-                    let mut svc = self.service.lock_recover();
+                    let mut svc = self.service.write_recover();
                     // BT-5078/BT-5109/BT-5188: whether the interface changed
                     // is decided once the edits settle (below), against the
                     // baseline, so ordinary typing compares and clones
@@ -520,29 +539,40 @@ impl Backend {
                 *entry
             };
 
-            tokio::time::sleep(DIAGNOSTIC_DEBOUNCE_DURATION).await;
+            // BT-6042: the debounce must not occupy a request slot.
+            // tower-lsp runs every incoming message, notifications included,
+            // through `buffer_unordered(4)`, so a handler that sleeps for the
+            // debounce window holds one of four slots for 150 ms; four edits
+            // inside that window left no slot for a hover or completion.
+            // The wait and the publish therefore run on a detached task and
+            // this handler returns at once.
+            let publisher = self.publisher.clone();
+            let service = Arc::clone(&self.service);
+            let baselines = Arc::clone(&self.interface_baselines);
+            let generations = Arc::clone(&self.diagnostic_generation);
+            let cross_file = Arc::clone(&self.cross_file_republish);
+            tokio::spawn(guard_notification("did_change_debounce", async move {
+                tokio::time::sleep(DIAGNOSTIC_DEBOUNCE_DURATION).await;
 
-            let is_latest = {
-                let generations = self.diagnostic_generation.lock_recover();
-                generations.get(&uri).copied() == Some(generation)
-            };
-
-            if is_latest {
-                self.publish_diagnostics(&uri).await;
+                let is_latest = generations.lock_recover().get(&uri).copied() == Some(generation);
+                if !is_latest {
+                    return;
+                }
+                publisher.publish(&uri).await;
                 // Compared here, against the baseline, not per edit: an
                 // earlier edit in this debounce window may have renamed the
                 // class and been superseded by this one.
                 let interface_changed = {
-                    let svc = self.service.lock_recover();
-                    self.interface_changed_since_baseline(&svc, &path)
+                    let svc = service.read_recover();
+                    interface_changed_since_baseline(&baselines, &svc, &path)
                 };
                 if interface_changed {
                     // Already debounced (this is the latest edit) and gated
                     // on the file's interface changing, so ordinary typing
                     // never re-analyses the other open files.
-                    self.request_cross_file_republish();
+                    cross_file.request(&publisher);
                 }
-            }
+            }));
         }
     }
 
@@ -599,7 +629,7 @@ impl Backend {
                     preload_covers(path.as_std_path(), &roots)
                 };
                 let is_stdlib = {
-                    let svc = self.service.lock_recover();
+                    let svc = self.service.read_recover();
                     svc.project_index().is_stdlib_file(&path)
                 };
                 let keep = covered || is_stdlib;
@@ -630,7 +660,7 @@ impl Backend {
                         let mut versions = self.versions.lock_recover();
                         versions.remove(&path);
                     } else {
-                        let mut svc = self.service.lock_recover();
+                        let mut svc = self.service.write_recover();
                         // BT-5131: reverting an edited buffer to disk (or
                         // dropping the file) can change what other open
                         // files resolve. Compared against what other files

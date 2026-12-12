@@ -396,7 +396,7 @@ async fn range_formatting_works_for_untitled_buffers() {
     let path = backend.resolve_path_for_uri(&uri).expect("untitled path");
     backend
         .service
-        .lock_recover()
+        .write_recover()
         .update_file(path.clone(), TWO_CLASSES.to_string());
     backend.versions.lock_recover().insert(path, 1);
     let edits = backend

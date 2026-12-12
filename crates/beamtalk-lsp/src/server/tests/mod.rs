@@ -81,7 +81,7 @@ pub(crate) fn write_manifest_with_git_deps(root: &std::path::Path, name: &str, d
 /// should target.
 pub(crate) fn open_test_file(backend: &Backend, path: &Utf8PathBuf, source: &str) -> Url {
     {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(path.clone(), source.to_string());
     }
     {
@@ -200,6 +200,7 @@ pub(in crate::server) fn watched(
 mod call_hierarchy;
 mod code_actions;
 mod command_builders;
+mod concurrent_analysis;
 mod content_fetch;
 mod dependency_preload;
 mod diagnostics_table;

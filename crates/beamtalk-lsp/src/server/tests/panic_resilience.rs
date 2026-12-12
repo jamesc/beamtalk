@@ -30,7 +30,7 @@ async fn request_after_panic_under_service_lock_still_succeeds() {
     // Inject a panic inside an analysis call, under the service lock, run
     // through the same guard every `LanguageServer` method uses.
     let result: tower_lsp::jsonrpc::Result<()> = guard_request("test/inject", async {
-        let _svc = backend.service.lock_recover();
+        let _svc = backend.service.write_recover();
         panic!("injected analysis panic");
     })
     .await;

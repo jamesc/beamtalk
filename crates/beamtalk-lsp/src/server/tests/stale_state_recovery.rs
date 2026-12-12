@@ -71,7 +71,7 @@ fn publishes_for(messages: &[tower_lsp::jsonrpc::Request], uri: &Url) -> usize {
 
 fn is_indexed(backend: &Backend, path: &Path) -> bool {
     let path = Utf8PathBuf::from_path_buf(path.to_path_buf()).expect("utf8");
-    backend.service.lock_recover().file_source(&path).is_some()
+    backend.service.read_recover().file_source(&path).is_some()
 }
 
 /// A package root with `src/a.bt` (open later) and `src/b.bt` (never opened,
@@ -126,7 +126,7 @@ async fn startup_preload_panic_republishes_and_retries() {
         "the rest of `initialized` still runs after the panic"
     );
     assert!(
-        !backend.service.lock_recover().is_preload_in_progress(),
+        !backend.service.read_recover().is_preload_in_progress(),
         "the preload flag is cleared"
     );
     assert!(
@@ -176,7 +176,7 @@ async fn package_root_preload_panic_republishes_and_retries() {
         "the open file is published after a caught package-root panic"
     );
     assert!(
-        !backend.service.lock_recover().is_preload_in_progress(),
+        !backend.service.read_recover().is_preload_in_progress(),
         "the preload flag is cleared"
     );
     assert!(
@@ -237,7 +237,7 @@ async fn failed_watched_batch_still_reloads_the_manifest() {
 
     let probe = Utf8PathBuf::from_path_buf(root.join("dnu.bt")).expect("utf8");
     let diags = {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(probe.clone(), "\"hello\" frobnicate".to_string());
         svc.diagnostics(&probe)
     };
@@ -252,7 +252,7 @@ async fn failed_watched_batch_still_reloads_the_manifest() {
 
 /// Indexes `paths` from disk, as the preload would (BT-5774 tests).
 fn index_from_disk(backend: &Backend, paths: &[&PathBuf]) {
-    let mut svc = backend.service.lock_recover();
+    let mut svc = backend.service.write_recover();
     for p in paths {
         let text = fs::read_to_string(p).expect("read");
         svc.update_file(
@@ -264,7 +264,7 @@ fn index_from_disk(backend: &Backend, paths: &[&PathBuf]) {
 
 fn indexed_source(backend: &Backend, path: &Path) -> Option<String> {
     let path = Utf8PathBuf::from_path_buf(path.to_path_buf()).expect("utf8");
-    backend.service.lock_recover().file_source(&path)
+    backend.service.read_recover().file_source(&path)
 }
 
 fn changed(path: &Path) -> DidChangeWatchedFilesParams {
@@ -420,7 +420,7 @@ async fn parse_error_edit_does_not_republish_other_files() {
         assert!(
             backend
                 .service
-                .lock_recover()
+                .read_recover()
                 .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
             "the edit must really be a parse error"
         );
@@ -578,7 +578,7 @@ async fn class_added_to_a_broken_file_rechecks_other_files() {
     assert!(
         backend
             .service
-            .lock_recover()
+            .read_recover()
             .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
         "the edit must really be a parse error"
     );
@@ -629,7 +629,7 @@ async fn class_renamed_in_a_broken_file_rechecks_other_files_once_it_parses() {
     assert!(
         backend
             .service
-            .lock_recover()
+            .read_recover()
             .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
         "the edit must really be a parse error"
     );
