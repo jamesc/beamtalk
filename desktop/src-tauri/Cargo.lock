@@ -266,14 +266,14 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beamtalk-build"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-cerl-doc",
 ]
 
 [[package]]
 name = "beamtalk-cerl-doc"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "beamtalk-desktop"
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-desktop-broker"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.23.1",
  "beamtalk-process",
@@ -316,21 +316,21 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-desktop-shell"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-desktop-broker",
 ]
 
 [[package]]
 name = "beamtalk-env"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dirs 7.0.0",
 ]
 
 [[package]]
 name = "beamtalk-process"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-repl-protocol"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-workspace",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-workspace"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "beamtalk-env",
  "beamtalk-process",
