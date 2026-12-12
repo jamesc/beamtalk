@@ -1148,6 +1148,11 @@ impl CoreErlangGenerator {
         analysis
             .captured_reads
             .intersection(&analysis.local_writes)
-            .any(|v| !block.parameters.iter().any(|p| p.name.as_str() == v.as_str()))
+            .any(|v| {
+                !block
+                    .parameters
+                    .iter()
+                    .any(|p| p.name.as_str() == v.as_str())
+            })
     }
 }

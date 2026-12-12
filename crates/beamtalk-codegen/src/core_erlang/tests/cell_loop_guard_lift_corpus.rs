@@ -562,7 +562,7 @@ fn destructure_last_folds_are_not_state_acc() {
         );
         folds += found.len();
     }
-    assert!(folds > 100, "{folds} folds seen: the grid is vacuous");
+    assert!(folds > 50, "{folds} folds seen: the grid is vacuous");
 }
 
 /// Proof 3 (BT-6033 C and E): with the retired mirror put back

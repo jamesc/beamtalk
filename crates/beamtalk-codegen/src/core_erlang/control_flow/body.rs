@@ -1433,6 +1433,7 @@ impl CoreErlangGenerator {
     /// BT-6033: a tuple-accumulator fold carries the destructured locals in
     /// its tuple accumulator exactly as a trailing `name := value` does, so
     /// the tail is the same repack with the right-hand side as the value.
+    #[allow(clippy::too_many_arguments)]
     fn lower_destructure_last_expr(
         &self,
         stmts: &mut Vec<ThreadedStmt>,

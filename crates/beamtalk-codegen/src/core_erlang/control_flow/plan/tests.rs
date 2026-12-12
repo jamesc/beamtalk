@@ -627,10 +627,7 @@ fn diagnose_nested_list_op() {
     let mut effects = clean_effects();
     effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    );
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]
@@ -687,10 +684,7 @@ fn diagnose_destructure_as_last_expr() {
     let mut effects = clean_effects();
     effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::DestructureAsLastExpr
-    );
+    assert_eq!(reason, StateAccFallbackReason::DestructureAsLastExpr);
 }
 
 #[test]
@@ -712,10 +706,7 @@ fn diagnose_guard_priority_order() {
     // nested list op (`Other`) has highest priority in diagnose_guard_failure,
     // ahead of `ConditionStateEffects`
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    );
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]

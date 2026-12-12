@@ -464,28 +464,29 @@ impl BodyEffects {
         // destructure as the last expression both lower in direct-params /
         // tuple-acc (the inner fold carries its locals in a tuple), so
         // neither guards. The fault puts the old mirror back.
-        let kept_mirror = if fault!(KeepListOpFallbackMirror) {
-            if body.body.iter().any(|s| {
-                Self::statement_and_producer_sites(generator, &s.expression)
-                    .into_iter()
-                    .any(|e| {
-                        CoreErlangGenerator::fault_nested_list_op_cross_scope(
-                            e,
-                            &generator.semantic_facts,
-                        )
-                    })
-            }) {
-                Some(StateAccFallbackReason::NestedListOpCrossScope)
-            } else if body.body.last().is_some_and(|s| {
-                matches!(s.expression, Expression::DestructureAssignment { .. })
-            }) {
-                Some(StateAccFallbackReason::DestructureAsLastExpr)
+        let kept_mirror =
+            if fault!(KeepListOpFallbackMirror) {
+                if body.body.iter().any(|s| {
+                    Self::statement_and_producer_sites(generator, &s.expression)
+                        .into_iter()
+                        .any(|e| {
+                            CoreErlangGenerator::fault_nested_list_op_cross_scope(
+                                e,
+                                &generator.semantic_facts,
+                            )
+                        })
+                }) {
+                    Some(StateAccFallbackReason::NestedListOpCrossScope)
+                } else if body.body.last().is_some_and(|s| {
+                    matches!(s.expression, Expression::DestructureAssignment { .. })
+                }) {
+                    Some(StateAccFallbackReason::DestructureAsLastExpr)
+                } else {
+                    None
+                }
             } else {
                 None
-            }
-        } else {
-            None
-        };
+            };
 
         // BT-4255: with the sends only codegen classifies (a loop or
         // evaluated block that carries nothing is a runtime call with its
