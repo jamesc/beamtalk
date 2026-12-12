@@ -90,6 +90,27 @@ directly (a value-type `dispatch/3` arm), else `slow`. All are cached (an
 unregistered class is not), and a `compiled` hit re-checks the module's
 `dispatch/4` export (a `value` hit needs no check; its remote call loads it).
 
+## Warm tier (BT-5987)
+
+A hit used to cost one generation read plus one `ets:lookup/2`, which copies
+the stored value out of the table. A key that is fetched a second time in
+the same generation is now also *promoted* into `persistent_term` under
+`{beamtalk_class_derived_cache, warm, Key}` as `{Generation, Value}`. Steady state is then
+`persistent_term:get` (no copy) + `atomics:get` + `persistent_term:get`: no ETS
+access at all. A warm entry is served only when its generation equals the
+current one, exactly the rule ETS entries follow, so every invalidation
+argument below holds unchanged for it.
+
+Cost model for the rewrite: `invalidate/0` writes **no** `persistent_term`
+(it only bumps the counter), so class writes and hot reload cost what they did
+before. A stale warm entry is replaced lazily, by the first fetch of that key
+after the write that found it in ETS again. Replacing a `persistent_term`
+value triggers a global GC (about 0.1 to 0.3 ms on an idle node,
+see `beamtalk_class_shadow_flags`), so the number of rewrites after one class
+write is the number of *distinct hot keys* the program touches next, each
+paid once: a key fetched only once per generation is never promoted. The
+tier holds at most `?MAX_PROMOTED` keys.
+
 ## Invalidation
 
 Every write that can change a class's `module`, `superclass` or published
@@ -120,7 +141,8 @@ be served after the write. The `ets:delete_all_objects/1` in `invalidate/0`
 only reclaims memory.
 
 The counter is an `atomics` ref held in `persistent_term` (written once, at
-first `new/0`; never updated, so no global GC). Its initial value is a
+first `new/0`; never updated, so no global GC). Slot 1 is the generation,
+slot 2 the warm-tier key count. Its initial value is a
 node-unique multiple of 2^32, so in the (start-up only) race where two
 processes both create it, entries tagged under the losing counter can never
 match the winning one.
@@ -153,6 +175,15 @@ so they share an owner and heir and are lost together.
 
 -define(TABLE, beamtalk_class_derived_cache).
 -define(GEN_KEY, {?MODULE, generation}).
+%% BT-5987: slot 1 of the counter array is the generation, slot 2 counts the
+%% keys promoted into `persistent_term` (the warm tier, see the moduledoc).
+-define(GEN_SLOT, 1).
+-define(PROMOTED_SLOT, 2).
+%% Upper bound on warm-tier keys. A key is only ever replaced, never erased
+%% (an erase is a global GC too), so this bounds the literal area a node that
+%% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
+-define(MAX_PROMOTED, 4096).
+-define(PT_KEY(Key), {?MODULE, warm, Key}).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -178,7 +209,7 @@ invalidate() ->
             %% No counter yet: nothing can have been cached against it.
             ok;
         Ref ->
-            atomics:add(Ref, 1, 1),
+            atomics:add(Ref, ?GEN_SLOT, 1),
             try
                 ets:delete_all_objects(?TABLE),
                 ok
@@ -223,20 +254,76 @@ fetch_valid(Key, Compute, Valid) ->
             Value;
         Ref ->
             %% Read the generation before computing (see the moduledoc).
-            Gen = atomics:get(Ref, 1),
-            try ets:lookup(?TABLE, Key) of
-                [{_, Gen, Value}] when Valid =:= always ->
+            Gen = atomics:get(Ref, ?GEN_SLOT),
+            case persistent_term:get(?PT_KEY(Key), undefined) of
+                {Gen, Value} when Valid =:= always ->
                     Value;
-                [{_, Gen, Value}] ->
+                {Gen, Value} ->
                     case Valid(Value) of
                         true -> Value;
-                        false -> compute_and_store(Key, Gen, Compute)
+                        false -> recompute(Key, Gen, Ref, Compute)
                     end;
                 _ ->
-                    compute_and_store(Key, Gen, Compute)
-            catch
-                error:badarg -> element(2, Compute())
+                    fetch_ets(Key, Gen, Ref, Compute, Valid)
             end
+    end.
+
+%% The ETS tier: a hit promotes the key into the warm tier.
+-spec fetch_ets(
+    term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value}), term()
+) -> Value.
+fetch_ets(Key, Gen, Ref, Compute, Valid) ->
+    try ets:lookup(?TABLE, Key) of
+        [{_, Gen, Value}] when Valid =:= always ->
+            promote(Key, Gen, Ref, Value),
+            Value;
+        [{_, Gen, Value}] ->
+            case Valid(Value) of
+                true ->
+                    promote(Key, Gen, Ref, Value),
+                    Value;
+                false ->
+                    recompute(Key, Gen, Ref, Compute)
+            end;
+        _ ->
+            compute_and_store(Key, Gen, Compute)
+    catch
+        error:badarg -> element(2, Compute())
+    end.
+
+%% A hit that failed its `Valid` check: recompute, and overwrite both tiers so
+%% the repair is paid once.
+-spec recompute(term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value})) ->
+    Value.
+recompute(Key, Gen, Ref, Compute) ->
+    case Compute() of
+        {cache, Value} ->
+            try
+                ets:insert(?TABLE, {Key, Gen, Value})
+            catch
+                error:badarg -> ok
+            end,
+            promote(Key, Gen, Ref, Value),
+            Value;
+        {nocache, Value} ->
+            Value
+    end.
+
+%% Put `{Gen, Value}` in the warm tier. A new key is admitted only below
+%% `?MAX_PROMOTED`; an existing (stale) key is always replaced. `Gen` is the
+%% generation read before `Value` was derived, so a write that lands now makes
+%% the entry stale on arrival.
+-spec promote(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+promote(Key, Gen, Ref, Value) ->
+    PtKey = ?PT_KEY(Key),
+    case persistent_term:get(PtKey, undefined) of
+        undefined ->
+            case atomics:add_get(Ref, ?PROMOTED_SLOT, 1) =< ?MAX_PROMOTED of
+                true -> persistent_term:put(PtKey, {Gen, Value});
+                false -> atomics:sub(Ref, ?PROMOTED_SLOT, 1)
+            end;
+        _Stale ->
+            persistent_term:put(PtKey, {Gen, Value})
     end.
 
 -doc """
@@ -271,7 +358,7 @@ mismatch as a miss.
 generation() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined -> undefined;
-        Ref -> atomics:get(Ref, 1)
+        Ref -> atomics:get(Ref, ?GEN_SLOT)
     end.
 
 -doc """
@@ -314,9 +401,9 @@ compute_and_store(Key, Gen, Compute) ->
 ensure_generation() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined ->
-            Ref = atomics:new(1, [{signed, false}]),
+            Ref = atomics:new(2, [{signed, false}]),
             %% Masked so the shifted value always fits the unsigned 64-bit cell.
-            atomics:put(Ref, 1, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32),
+            atomics:put(Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32),
             persistent_term:put(?GEN_KEY, Ref);
         _ ->
             ok

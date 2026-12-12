@@ -26,10 +26,14 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% BT-5986: the verdict read is on every compiled `new`; keep it a local fetch.
+-compile({inline, [plain_constructor/1]}).
+
 -export([
     handle_spawn/4,
     handle_new/4,
     class_self_new/3,
+    plain_constructor/1,
     class_self_spawn/3,
     class_self_spawn/4,
     class_self_spawn_monitored/4,
@@ -660,6 +664,94 @@ would deadlock since the class method is already executing inside handle_call.
 """.
 -spec class_self_new(class_name(), atom(), list()) -> term().
 class_self_new(ClassName, Module, Args) ->
+    %% BT-5986: one derived verdict read decides whether the class-level checks
+    %% below can be skipped; anything but `{plain, Module}` for the module the
+    %% call site resolved takes the unchanged slow path.
+    case plain_constructor(ClassName) of
+        {plain, Module} ->
+            case plain_new(Module, Args) of
+                {ok, Instance} -> Instance;
+                slow -> class_self_new_slow(ClassName, Module, Args)
+            end;
+        _ ->
+            class_self_new_slow(ClassName, Module, Args)
+    end.
+
+-doc """
+BT-5986: the per-class "plain constructor" verdict, `{plain, Module}` or `slow`.
+
+`{plain, Module}` says that, as of the current `beamtalk_class_derived_cache`
+generation, `Module` is the class's own module, the class has no
+runtime-installed class-method fun (ADR 0084) and no ancestor defines a user
+class-side `new` (`beamtalk_class_metadata:inherits_user_class_new/1`). A
+compiled `new`/`new:` on such a class needs none of the per-object checks
+`class_self_new_slow/3` makes (module resolution, module-loaded probe,
+constructibility, user-`new` walk): it calls `Module:new/0,1`, which still
+validates the init map (`check_init_args/5`). The `slow` verdict is cached
+too; a class with no metadata row is not (`nocache`), so a later registration
+is seen at once.
+
+Every input is a `beamtalk_class_metadata` write that already invalidates the
+derived cache (module and superclass by `publish/3`, `insert/5`,
+`merge_identity/5` and `delete/1`; a runtime fun by `publish_update/2`; the
+user-`new` facts by `put_defines_user_class_new0/2`), so a hot reload,
+redefinition, removal or newly installed constructor flips the verdict on the
+next call. Facts the generation does not track (whether `Module` is loaded and
+exports `new/0,1`) are re-checked by `plain_new/2` on every call.
+""".
+-spec plain_constructor(class_name()) -> {plain, module()} | slow.
+plain_constructor(ClassName) ->
+    beamtalk_class_derived_cache:fetch({plain_constructor, ClassName}, fun() ->
+        case beamtalk_class_metadata:lookup_module(ClassName) of
+            {ok, Module} when is_atom(Module) ->
+                Plain =
+                    not beamtalk_class_shadow_flags:is_shadowed(ClassName) andalso
+                        not beamtalk_class_metadata:inherits_user_class_new(ClassName),
+                {cache,
+                    case Plain of
+                        true -> {plain, Module};
+                        false -> slow
+                    end};
+            _ ->
+                {nocache, slow}
+        end
+    end).
+
+%% The fast `new`: the same calls `handle_new_compiled/4` makes for `[]` and
+%% `[Map]`, with the same exported-function probes and error wrapping.
+%% `slow` for a module that is not loaded with `new/0` (so the slow path
+%% loads it, or builds the generic instance) and for any other argument shape
+%% (so its structured `type_error` is raised there).
+-spec plain_new(module(), list()) -> {ok, term()} | slow.
+plain_new(Module, Args) ->
+    case erlang:function_exported(Module, new, 0) of
+        false ->
+            slow;
+        true ->
+            case Args of
+                [] ->
+                    {ok, run_plain_new(Module, [])};
+                [InitMap] when is_map(InitMap) ->
+                    case erlang:function_exported(Module, new, 1) of
+                        true -> {ok, run_plain_new(Module, [InitMap])};
+                        false -> {ok, run_plain_new(Module, [])}
+                    end;
+                _ ->
+                    slow
+            end
+    end.
+
+-spec run_plain_new(module(), list()) -> term().
+run_plain_new(Module, Args) ->
+    try
+        erlang:apply(Module, new, Args)
+    catch
+        error:Error ->
+            error(beamtalk_exception_handler:ensure_wrapped(Error))
+    end.
+
+-spec class_self_new_slow(class_name(), atom(), list()) -> term().
+class_self_new_slow(ClassName, Module, Args) ->
     %% BT-4738: `self new` follows the same rule as `Sub new` (BT-4479): a class
     %% with no `new` of its own runs the nearest ancestor's user `class new`, in
     %% this process (a gen_server call back into the class would deadlock).
@@ -967,14 +1059,21 @@ metadata was visible: a bug worth surfacing loudly.
 """.
 -spec resolve_module_or_raise(class_name(), atom()) -> module().
 resolve_module_or_raise(ClassName, Selector) ->
-    case beamtalk_class_metadata:lookup_module(ClassName) of
-        {ok, Module} ->
+    case plain_constructor(ClassName) of
+        %% BT-5986: the verdict's module is the metadata row's module, so a
+        %% warm class resolves without the metadata read.
+        {plain, Module} ->
             Module;
-        not_found ->
-            Wrapped = beamtalk_exception_handler:ensure_wrapped(
-                class_metadata_missing_error(ClassName, Selector)
-            ),
-            error(Wrapped)
+        slow ->
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                {ok, Module} ->
+                    Module;
+                not_found ->
+                    Wrapped = beamtalk_exception_handler:ensure_wrapped(
+                        class_metadata_missing_error(ClassName, Selector)
+                    ),
+                    error(Wrapped)
+            end
     end.
 
 -doc """
