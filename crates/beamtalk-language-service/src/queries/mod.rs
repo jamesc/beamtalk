@@ -53,11 +53,11 @@ pub mod signature_help_provider;
 pub(crate) mod signature_text;
 
 use beamtalk_core::ast::{Expression, Module};
-use beamtalk_core::semantic_analysis::type_checker::TypeMap;
+use beamtalk_core::semantic_analysis::type_checker::{NativeTypeRegistry, TypeMap};
 use beamtalk_core::semantic_analysis::{
     AliasRegistry, ClassHierarchy, InferredType, ProtocolRegistry,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Re-exported from [`beamtalk_core::method_source_walker`] so sibling query modules
 /// (`senders_query`, `all_sends_query`, `announce_sites_query`, `ffi_sites_query`)
@@ -107,58 +107,87 @@ pub(crate) fn protocols_for_module(
     Arc::new(registry)
 }
 
-/// Enriches a class hierarchy with method return types inferred from a module's source,
-/// and returns the [`TypeMap`] from the same single [`TypeChecker`] pass.
+/// One type-checker pass over a file, and everything the hover, completion,
+/// signature-help and definition providers read from it (BT-6041).
 ///
-/// Returns `(Some(enriched_copy), type_map)` when inference produces any results,
-/// cloning the hierarchy and applying the inferred types. Returns `(None, type_map)`
-/// when there is nothing to infer, avoiding the allocation of an unnecessary clone.
-///
-/// The [`TypeMap`] is returned from the same pass so callers do not need to run
-/// a second `infer_types` call.
-///
-/// Used by [`completion_provider`] and [`hover_provider`] so both share identical
-/// enrichment logic.
-///
-/// `native_type_registry`, when `Some`, lets expressions *downstream*
-/// of a typed FFI call (e.g. `x := (Erlang m) f:. x bar`) see `x`'s real type
-/// in the returned [`TypeMap`] too — not just the FFI call site itself, which
-/// callers already special-case separately via their own `native_types`
-/// parameter.
-///
-/// `protocol_registry` is the file's protocol registry (see
-/// [`protocols_for_module`]), so a `P class` annotation resolves to the
-/// protocol metatype (ADR 0144) as it does in the compiler.
-/// `alias_registry` resolves type alias references (ADR 0108, see
-/// [`TypeProvenance::Aliased`]); `None` leaves them unresolved.
-///
-/// [`TypeChecker`]: beamtalk_core::semantic_analysis::type_checker::TypeChecker
-/// [`TypeProvenance::Aliased`]: beamtalk_core::semantic_analysis::type_checker::TypeProvenance
-pub(crate) fn enrich_hierarchy_with_inferred_returns(
-    module: &Module,
-    hierarchy: &ClassHierarchy,
-    native_type_registry: Option<
-        &Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>,
-    >,
-    protocol_registry: &Arc<ProtocolRegistry>,
-    alias_registry: Option<&Arc<AliasRegistry>>,
-) -> (Option<ClassHierarchy>, TypeMap) {
-    let (type_map, inferred) =
-        beamtalk_core::semantic_analysis::type_checker::infer_types_and_returns_with_registries(
-            module,
-            hierarchy,
-            native_type_registry.map(Arc::clone),
-            Some(Arc::clone(protocol_registry)),
-            alias_registry.map(Arc::clone),
-        );
-    let enriched = if inferred.is_empty() {
-        None
-    } else {
-        let mut h = hierarchy.clone();
-        h.apply_inferred_return_types(&inferred);
-        Some(h)
-    };
-    (enriched, type_map)
+/// The pass depends only on the file's parsed module, the project hierarchy,
+/// the native type registry and the file's protocol and alias registries, so
+/// it is computed once per (file text version, project index generation) and
+/// shared behind an `Arc` by [`SimpleLanguageService`](crate::SimpleLanguageService).
+/// The providers' public entry points build one per call, as they always ran
+/// the pass per call.
+#[derive(Debug)]
+pub(crate) struct FileAnalysis {
+    type_map: TypeMap,
+    /// The project hierarchy with the return types the pass inferred for
+    /// unannotated methods overlaid, or `None` when nothing was inferred and
+    /// the project hierarchy is used as is. Shares every untouched class with
+    /// the project hierarchy.
+    enriched: Option<ClassHierarchy>,
+    /// The type map of the registry-blind pass go-to-definition runs
+    /// ([`beamtalk_core::semantic_analysis::infer_types`]), computed when a
+    /// definition request first needs it: hover and completion never do.
+    bare_type_map: OnceLock<TypeMap>,
+}
+
+impl FileAnalysis {
+    /// Runs the type pass over `module` against `hierarchy`.
+    ///
+    /// `native_type_registry`, when `Some`, lets expressions *downstream* of a
+    /// typed FFI call (e.g. `x := (Erlang m) f:. x bar`) see `x`'s real type
+    /// in the [`TypeMap`] too.
+    ///
+    /// `protocol_registry` is the file's protocol registry (see
+    /// [`protocols_for_module`]), so a `P class` annotation resolves to the
+    /// protocol metatype (ADR 0144) as it does in the compiler.
+    /// `alias_registry` resolves type alias references (ADR 0108); `None`
+    /// leaves them unresolved.
+    pub(crate) fn compute(
+        module: &Module,
+        hierarchy: &ClassHierarchy,
+        native_type_registry: Option<&Arc<NativeTypeRegistry>>,
+        protocol_registry: &Arc<ProtocolRegistry>,
+        alias_registry: Option<&Arc<AliasRegistry>>,
+    ) -> Self {
+        let (type_map, inferred_returns) =
+            beamtalk_core::semantic_analysis::type_checker::infer_types_and_returns_with_registries(
+                module,
+                hierarchy,
+                native_type_registry.map(Arc::clone),
+                Some(Arc::clone(protocol_registry)),
+                alias_registry.map(Arc::clone),
+            );
+        let enriched = (!inferred_returns.is_empty())
+            .then(|| hierarchy.with_inferred_return_types(&inferred_returns));
+        Self {
+            type_map,
+            enriched,
+            bare_type_map: OnceLock::new(),
+        }
+    }
+
+    /// The types the pass gave the file's expressions.
+    pub(crate) fn type_map(&self) -> &TypeMap {
+        &self.type_map
+    }
+
+    /// `project`, with this file's inferred return types overlaid. `project`
+    /// must be the hierarchy the analysis was computed against.
+    pub(crate) fn hierarchy<'a>(&'a self, project: &'a ClassHierarchy) -> &'a ClassHierarchy {
+        self.enriched.as_ref().unwrap_or(project)
+    }
+
+    /// The type map of the registry-blind pass, run on first use.
+    pub(crate) fn bare_type_map(
+        &self,
+        module: &Module,
+        hierarchy: &ClassHierarchy,
+        native_types: Option<&NativeTypeRegistry>,
+    ) -> &TypeMap {
+        self.bare_type_map.get_or_init(|| {
+            beamtalk_core::semantic_analysis::infer_types(module, hierarchy, native_types)
+        })
+    }
 }
 
 #[cfg(test)]

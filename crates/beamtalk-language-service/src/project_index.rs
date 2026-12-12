@@ -308,6 +308,9 @@ pub struct ProjectIndex {
     /// reads (`merged_hierarchy`, `file_protocols`, the stdlib/package
     /// classification).
     protocol_registry_cache: ProtocolRegistryCache,
+    /// Bumped by every mutation that can change what a type pass over a file
+    /// reads from this index (BT-6041). See [`Self::generation`].
+    generation: u64,
 }
 
 /// One cached [`ProjectIndex::protocol_registry_for`] result, valid while the
@@ -340,6 +343,27 @@ impl ProtocolRegistryCache {
 }
 
 impl ProjectIndex {
+    /// Drops everything cached from the index's current contents and starts a
+    /// new [`Self::generation`]. Every `&mut self` method that can change what
+    /// a file's hover/completion type pass reads (the merged hierarchy, the
+    /// protocols, the stdlib/package classification, the alias registry) calls
+    /// this, so a cached result is only ever served for an unchanged index.
+    fn invalidate_derived(&mut self) {
+        self.protocol_registry_cache.clear();
+        self.generation += 1;
+    }
+
+    /// Identifies the index's current contents for caches built from them
+    /// (BT-6041): it changes whenever a mutator that clears the protocol
+    /// registry cache runs, and whenever the merged alias registry is rebuilt,
+    /// so an analysis cached under one generation is never served under
+    /// another. A clone carries its source's generation: it starts as the same
+    /// contents.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Create a new empty `ProjectIndex` with only built-in classes.
     #[must_use]
     pub fn new() -> Self {
@@ -357,6 +381,7 @@ impl ProjectIndex {
             protocol_users: HashMap::new(),
             root_packages: Vec::new(),
             protocol_registry_cache: ProtocolRegistryCache::default(),
+            generation: 0,
         }
     }
 
@@ -482,7 +507,7 @@ impl ProjectIndex {
     /// removed and then re-merged from remaining files to handle conflicts
     /// correctly (two files defining the same class name).
     pub fn update_file(&mut self, file: Utf8PathBuf, hierarchy: &ClassHierarchy) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         // Remove old classes from this file (if any)
         if let Some(old_names) = self.file_classes.remove(&file) {
             self.merged_hierarchy.remove_classes(&old_names);
@@ -621,7 +646,7 @@ impl ProjectIndex {
     /// it exists purely so this method's shape mirrors
     /// [`Self::update_file_aliases`]'s for a reader comparing the two.
     pub fn update_file_protocols(&mut self, file: Utf8PathBuf, mut protocols: Vec<ProtocolInfo>) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         // A dependency's protocols are stamped with its package so
         // `ProtocolRegistry::add_pre_loaded` applies the BT-3915 shadow rule
         // to type annotations, as the CLI does (BT-3946); a project file's
@@ -763,6 +788,8 @@ impl ProjectIndex {
             );
         }
         self.merged_aliases = Arc::new(registry);
+        // The merged alias registry is an input of every file's type pass.
+        self.generation += 1;
     }
 
     /// Remove a file from the index.
@@ -770,7 +797,7 @@ impl ProjectIndex {
     /// Classes defined only in this file are removed from the merged hierarchy.
     /// Classes also defined in other files are preserved (re-merged).
     pub fn remove_file(&mut self, file: &Utf8PathBuf) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         if self.stdlib_files.contains(file) {
             // Stdlib files are never truly removed — preserve their hierarchy
             return;
@@ -1095,7 +1122,7 @@ impl ProjectIndex {
     /// against the new root map, so call order relative to
     /// [`Self::update_file_aliases`] no longer matters for correctness.
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         self.root_packages = root_packages;
         self.restamp_file_aliases();
     }
@@ -1169,7 +1196,7 @@ impl ProjectIndex {
     /// [`STDLIB_PACKAGE_MARKER`] here instead of keeping the same-project
     /// marker until the next edit.
     pub fn mark_stdlib_file(&mut self, file: Utf8PathBuf) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         let had_aliases = self.file_aliases.contains_key(&file);
         let newly_marked = self.stdlib_files.insert(file);
         if newly_marked && had_aliases {
@@ -1974,6 +2001,90 @@ mod tests {
         let cloned = index.clone();
         let from_clone = cloned.protocol_registry_for(&file, &module);
         assert!(!Arc::ptr_eq(&original, &from_clone));
+    }
+
+    /// BT-6041: a cached per-file analysis is keyed by [`ProjectIndex::generation`],
+    /// so every mutator that can change what a type pass reads must change it —
+    /// the same mutators that clear the protocol registry cache, plus the alias
+    /// registry rebuild.
+    fn generation_after(mutate: impl FnOnce(&mut ProjectIndex)) -> (u64, u64) {
+        let mut index = ProjectIndex::new();
+        let before = index.generation();
+        mutate(&mut index);
+        (before, index.generation())
+    }
+
+    #[test]
+    fn update_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            let hierarchy = ClassHierarchy::build(
+                &parse(lex_with_eof(
+                    "Object subclass: A
+",
+                ))
+                .0,
+            )
+            .0;
+            index.update_file(Utf8PathBuf::from("src/A.bt"), &hierarchy);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn update_file_aliases_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            let infos =
+                AliasRegistry::extract_alias_infos(&parse(lex_with_eof("type Id = Integer\n")).0);
+            index.update_file_aliases(Utf8PathBuf::from("src/A.bt"), infos);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn update_file_protocols_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.update_file_protocols(Utf8PathBuf::from("src/A.bt"), Vec::new());
+        });
+        // The mutator clears the protocol cache unconditionally, so it moves
+        // the generation unconditionally too.
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn remove_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.remove_file(&Utf8PathBuf::from("src/A.bt"));
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn set_root_packages_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.set_root_packages(vec![(Utf8PathBuf::from("."), "app".into())]);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn mark_stdlib_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.mark_stdlib_file(Utf8PathBuf::from("stdlib/src/A.bt"));
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn reads_and_clones_keep_the_generation() {
+        let mut index = ProjectIndex::new();
+        index.set_root_packages(vec![(Utf8PathBuf::from("."), "app".into())]);
+        let generation = index.generation();
+        let _ = index.protocol_registry_for(
+            &Utf8PathBuf::from("src/A.bt"),
+            &parse(lex_with_eof("x := 1\n")).0,
+        );
+        assert_eq!(index.generation(), generation);
+        assert_eq!(index.clone().generation(), generation);
     }
 
     /// BT-4456: the alias registry handed to the type pass is the index's own

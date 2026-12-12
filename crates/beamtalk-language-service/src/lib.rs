@@ -245,6 +245,9 @@ pub struct SimpleLanguageService {
     /// `didOpen`'s read of this flag is never reordered relative to the
     /// startup sequence's own flip.
     preload_in_progress: bool,
+    /// Bumped by [`Self::set_native_types`]: the native type registry is an
+    /// input of every file's cached analysis (BT-6041).
+    native_types_epoch: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +261,33 @@ struct FileData {
     /// The parser reported an error, so recovery may have dropped part of
     /// the file's declarations (BT-5188).
     has_parse_errors: bool,
+    /// The file's hover/completion type pass, for this text and the index
+    /// state it was computed under (BT-6041). A new `FileData` is built for
+    /// every text change and dropped with the file, so the slot is bounded by
+    /// the indexed files and an entry cannot outlive its text.
+    analysis: AnalysisSlot,
+}
+
+/// What a cached [`FileAnalysis`](crate::queries::FileAnalysis) was computed
+/// from besides the file's own text: the project index's contents
+/// ([`ProjectIndex::generation`]) and the session-wide native type registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AnalysisKey {
+    index_generation: u64,
+    native_types_epoch: u64,
+}
+
+/// One file's cached analysis behind `&self` queries. `Clone` yields an
+/// *empty* slot: a cloned service must not share entries with the original.
+#[derive(Debug, Default)]
+struct AnalysisSlot(
+    std::sync::Mutex<Option<(AnalysisKey, std::sync::Arc<crate::queries::FileAnalysis>)>>,
+);
+
+impl Clone for AnalysisSlot {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// Tags whether an identifier match from [`SimpleLanguageService::find_identifier_at_position`]
@@ -295,6 +325,7 @@ impl SimpleLanguageService {
             diagnostics_overrides:
                 beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable::new(),
             preload_in_progress: false,
+            native_types_epoch: 0,
         }
     }
 
@@ -316,6 +347,7 @@ impl SimpleLanguageService {
             diagnostics_overrides:
                 beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable::new(),
             preload_in_progress: false,
+            native_types_epoch: 0,
         }
     }
 
@@ -376,6 +408,7 @@ impl SimpleLanguageService {
     /// just arity information.
     pub fn set_native_types(&mut self, registry: NativeTypeRegistry) {
         self.native_types = Some(std::sync::Arc::new(registry));
+        self.native_types_epoch += 1;
     }
 
     /// Sets (`Some`) or clears (`None`) the FFI registry used for `file`'s
@@ -497,6 +530,53 @@ impl SimpleLanguageService {
     /// — see [`ProjectIndex::set_root_packages`].
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
         self.project_index.set_root_packages(root_packages);
+    }
+
+    /// The type pass over `file`'s current text, run at most once per (text
+    /// version, project index generation, native type registry) and shared
+    /// by hover, completion, signature help and go-to-definition (BT-6041).
+    ///
+    /// Computed under the file's slot lock, so concurrent requests on one
+    /// file wait for the one computation rather than repeating it.
+    fn analysis_for(
+        &self,
+        data: &FileData,
+        protocol_registry: &std::sync::Arc<beamtalk_core::semantic_analysis::ProtocolRegistry>,
+    ) -> std::sync::Arc<crate::queries::FileAnalysis> {
+        let key = AnalysisKey {
+            index_generation: self.project_index.generation(),
+            native_types_epoch: self.native_types_epoch,
+        };
+        let mut slot = data
+            .analysis
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_key, analysis)) = slot.as_ref()
+            && *cached_key == key
+        {
+            return std::sync::Arc::clone(analysis);
+        }
+        let analysis = std::sync::Arc::new(crate::queries::FileAnalysis::compute(
+            &data.module,
+            self.project_index.hierarchy(),
+            self.native_types.as_ref(),
+            protocol_registry,
+            Some(self.project_index.alias_registry_arc()),
+        ));
+        *slot = Some((key, std::sync::Arc::clone(&analysis)));
+        analysis
+    }
+
+    /// The cached analysis of `file`, as a hover would use it.
+    #[cfg(test)]
+    fn cached_analysis_for_test(
+        &self,
+        file: &Utf8PathBuf,
+    ) -> std::sync::Arc<crate::queries::FileAnalysis> {
+        let data = self.get_file(file).expect("file is indexed");
+        let protocol_registry = self.project_index.protocol_registry_for(file, &data.module);
+        self.analysis_for(data, &protocol_registry)
     }
 
     /// Gets file data if it exists.
@@ -1048,6 +1128,7 @@ impl SimpleLanguageService {
                 module,
                 diagnostics,
                 has_parse_errors,
+                analysis: AnalysisSlot::default(),
             },
         );
 
@@ -1283,7 +1364,7 @@ impl LanguageService for SimpleLanguageService {
         let protocol_registry = self
             .project_index
             .protocol_registry_for(file, &file_data.module);
-        crate::queries::completion_provider::compute_completions_with_registries(
+        crate::queries::completion_provider::compute_completions_with_analysis(
             &file_data.module,
             &file_data.source,
             position,
@@ -1291,7 +1372,8 @@ impl LanguageService for SimpleLanguageService {
             current_package.as_deref(),
             self.native_types.as_ref(),
             Some(self.project_index.alias_registry_arc()),
-            Some(protocol_registry),
+            Some(std::sync::Arc::clone(&protocol_registry)),
+            &|registry| self.analysis_for(file_data, registry),
         )
     }
 
@@ -1307,14 +1389,15 @@ impl LanguageService for SimpleLanguageService {
         let protocol_registry = self
             .project_index
             .protocol_registry_for(file, &file_data.module);
-        crate::queries::hover_provider::compute_hover(
+        let analysis = self.analysis_for(file_data, &protocol_registry);
+        crate::queries::hover_provider::compute_hover_with_analysis(
             &file_data.module,
             &file_data.source,
             position,
             self.project_index.hierarchy(),
             self.native_types.as_ref(),
             Some(self.project_index.alias_registry_arc()),
-            Some(protocol_registry),
+            &analysis,
         )
     }
 
@@ -1326,14 +1409,15 @@ impl LanguageService for SimpleLanguageService {
         let protocol_registry = self
             .project_index
             .protocol_registry_for(file, &file_data.module);
-        crate::queries::signature_help_provider::compute_signature_help(
+        let analysis = self.analysis_for(file_data, &protocol_registry);
+        crate::queries::signature_help_provider::compute_signature_help_with_analysis(
             &file_data.module,
             &file_data.source,
             position,
             self.project_index.hierarchy(),
             self.native_types.as_ref(),
-            Some(protocol_registry),
-            Some(self.project_index.alias_registry_arc()),
+            &protocol_registry,
+            &analysis,
         )
     }
 
@@ -1347,12 +1431,18 @@ impl LanguageService for SimpleLanguageService {
             Self::find_selector_at_offset(&file_data.module, offset.get())
         {
             let receiver_context =
-                crate::queries::definition_provider::resolve_receiver_class_context(
+                crate::queries::definition_provider::resolve_receiver_class_context_with_analysis(
                     &file_data.module,
                     offset.get(),
                     &selector_lookup,
                     self.project_index.hierarchy(),
                     self.native_types.as_deref(),
+                    || {
+                        let protocol_registry = self
+                            .project_index
+                            .protocol_registry_for(file, &file_data.module);
+                        self.analysis_for(file_data, &protocol_registry)
+                    },
                 );
             return crate::queries::definition_provider::find_method_definition_cross_file_with_receiver(
                 selector_lookup.selector_name.as_str(),
