@@ -5,6 +5,8 @@ Implemented (2026-06-08)
 
 > **Amended by BT-6007 (2026-12-11).** A runnable (block / `when:send:to:`) handler now runs in a per-subscription delivery process, so a subscription's handlers run in announcement order: *ordered per subscription, isolated across subscriptions*. This replaces "no cross-event ordering guarantee" for one announcing process. See the Amendments section and Consequences.
 
+> **Amended by BT-6021 (2026-12-12).** A subscription made inside a block handler is owned by that subscription's delivery process and lives as long as the outer subscription (kept by owner decision). See the Amendments section.
+
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** `ActorSpawned` / `ActorStopped` are unchanged. They are now the only incremental feed of actor starts and stops: the former `actor_spawned_hook` / `actor_spawn_callback` and the actor list server `beamtalk_repl_actors` are deleted, and `beamtalk_workspace_meta` learns of actors by subscribing to `ActorSpawned`.
 
 ## Context
@@ -813,7 +815,13 @@ time in mailbox order.
   whose bus died and which is not adopted within `announcement_orphan_grace_ms`
   (default 30 s) removes its table entry and exits, so a bus that never returns
   leaks nothing; announcements after that point use the degraded one-off path
-  below (delivered, but unordered).
+  below (delivered, but unordered). Events already in the mailbox when the process
+  expires are run before it exits. One announcer that read the table entry just
+  before expiry and sends after the drain can still lose its event: closing that
+  window needs a per-event acknowledgement, which a bus down for the whole grace
+  period does not warrant (BT-6021). A recorded process whose subscription row is
+  gone (a crash between the row's removal and the process being stopped) is told
+  to exit instead of adopted, unless it is a consumed `doOnce`.
 - **A handler that links or traps exits** carries that over to later events, and a
   linked process that crashes kills the delivery process: its queued events are
   lost, and the bus starts a replacement (logged as `announcement_delivery_died`).
@@ -848,6 +856,41 @@ time in mailbox order.
   going through `subscribe/5`) is run by a one-off process, as before, so its event
   is not lost but is unordered. A row removed by a concurrent `unsubscribe` is not
   run by this path.
+
+### BT-6021 — a subscription made in a block handler lives as long as the outer one
+
+**Context.** Since BT-6007 each subscription with a block handler has one
+long-lived delivery process, and that process runs the handler. A subscription the
+handler makes while it runs uses `self()` as its subscriber, so it is owned by the
+delivery process. Before BT-6007 the handler ran in a short-lived process, and the
+inner subscription was pruned when it exited, i.e. when the handler returned. A
+review of BT-6007 noticed the change; it was neither documented nor tested.
+
+**Decision (owner, 2026-12-12): keep it.** A subscription made inside a block
+handler is owned by the outer subscription's delivery process. It:
+
+- survives the handler call and receives later announcements;
+- ends when the outer subscription ends: on `unsubscribe`, on the outer
+  subscriber's death, and when the outer is a `doOnce` subscription, after its one
+  event (the delivery process exits, and the bus prunes the inner row on its
+  `DOWN`);
+- is not tied to the outer subscriber directly, so a handler that wants an inner
+  subscription to outlive the outer one must subscribe it from a process of its
+  own (for example an actor it owns), not from the handler's process.
+
+The alternative, tying such subscriptions to the original subscriber, was
+rejected: it would need the handler to run with a subscriber identity other than
+`self()`, which no other code path has. Because the delivery process is
+long-lived, a handler that subscribes on **every** event adds a subscription per
+event for the life of the outer one; guard the inner subscription (subscribe once,
+or unsubscribe it) as with any subscription made in a loop. Pinned by
+`nested_subscription_test_` in `beamtalk_announcements_tests`.
+
+**Also fixed under BT-6021** (narrow races left open on BT-6007): a restarted bus
+no longer adopts a delivery process whose row is gone; the guarded delete of a
+process's own table entry is one helper (`forget_entry/2`), so an orphan that
+outlives the heir'd table exits quietly; the orphan-expiry drain window is
+documented above as a bounded residual, not closed.
 
 ## References
 - Related issues: BT-2396 (this ADR), BT-2193 (package — to be re-scoped),

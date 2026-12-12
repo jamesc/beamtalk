@@ -1299,7 +1299,7 @@ terminate(Reason, #state{deliveries = Deliveries}) ->
             %% Entries go too, so a quick restart does not adopt a dying process.
             maps:foreach(
                 fun(Pid, SubRef) ->
-                    _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid}),
+                    ok = forget_entry(SubRef, Pid),
                     exit(Pid, shutdown)
                 end,
                 Deliveries
@@ -1784,9 +1784,9 @@ rearm_deliveries(State0) ->
         fun({SubRef, Pid}, Acc) ->
             case is_process_alive(Pid) of
                 true ->
-                    adopt_delivery(SubRef, Pid, Acc);
+                    adopt_delivery(SubRef, Pid, ets:member(?SUBS_TABLE, SubRef), Acc);
                 false ->
-                    ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid}),
+                    ok = forget_entry(SubRef, Pid),
                     Acc
             end
         end,
@@ -1804,10 +1804,15 @@ rearm_deliveries(State0) ->
         ets:tab2list(?SUBS_TABLE)
     ).
 
--spec adopt_delivery(sub_ref(), pid(), #state{}) -> #state{}.
-adopt_delivery(SubRef, Pid, #state{deliveries = Deliveries} = State) ->
+%% `HasRow` says whether the subscription's primary row survives. A process with no
+%% row is a leftover of a crash between the row's removal and `stop_delivery/1` (or
+%% between the entry's insert and the row's): nothing could ever end it, so it is
+%% told to exit unless it is a consumed `doOnce`, which still has its one event to
+%% run and which only the process itself can recognise (it holds a subscriber monitor).
+-spec adopt_delivery(sub_ref(), pid(), boolean(), #state{}) -> #state{}.
+adopt_delivery(SubRef, Pid, HasRow, #state{deliveries = Deliveries} = State) ->
     _ = erlang:monitor(process, Pid),
-    Pid ! {adopt, self()},
+    Pid ! {adopt, self(), HasRow},
     State#state{deliveries = Deliveries#{Pid => SubRef}}.
 
 -doc "Tell `SubRef`'s delivery process (if any) to exit, and forget it.".
@@ -1886,18 +1891,19 @@ delivery_loop(SubRef, BusState, SubMon) ->
             case Once of
                 true ->
                     %% The consumed `doOnce` row is gone; this process was its only use.
-                    _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
-                    ok;
+                    forget_entry(SubRef, self());
                 false ->
                     ?MODULE:delivery_loop(SubRef, BusState, SubMon)
             end;
         stop ->
             ok;
-        {adopt, NewBus} ->
+        {adopt, _NewBus, false} when SubMon =:= none ->
+            %% No row and not a consumed `doOnce`: nothing will ever end this process.
+            forget_entry(SubRef, self());
+        {adopt, NewBus, _HasRow} ->
             ?MODULE:delivery_loop(SubRef, adopt_bus(NewBus, BusState), SubMon);
         {'DOWN', Ref, process, _Subscriber, _Reason} when SubMon =/= none, Ref =:= SubMon ->
-            _ = ets:delete_object(?DELIVERY_TABLE, {SubRef, self()}),
-            ok;
+            forget_entry(SubRef, self());
         {'DOWN', BusRef, process, _Bus, _Reason} when BusState =:= {bus, BusRef} ->
             Token = make_ref(),
             Grace = application:get_env(beamtalk_runtime, announcement_orphan_grace_ms, 30000),
@@ -1906,19 +1912,34 @@ delivery_loop(SubRef, BusState, SubMon) ->
         {orphan_expired, Token} when element(3, BusState) =:= Token ->
             %% Leave no stale entry: later announcements take the degraded path
             %% (a one-off process) instead of going to a dead pid. Then run what
-            %% was already sent behind the timer message so none of it is lost.
-            _ =
-                try
-                    ets:delete_object(?DELIVERY_TABLE, {SubRef, self()})
-                catch
-                    error:badarg -> ok
-                end,
+            %% is already in the mailbox behind the timer message. This narrows the
+            %% window but cannot close it: an announcer that read the entry just
+            %% before the delete may send after the drain finds the mailbox empty,
+            %% and that one event is lost (BT-6021). Closing it would need a
+            %% per-event acknowledgement, which this path (a bus down for the
+            %% whole grace period) does not warrant.
+            ok = forget_entry(SubRef, self()),
             drain_deliveries(SubRef);
         _Stray ->
             %% A message a handler left behind (a late reply, a `DOWN`, a timer):
             %% drop it so it cannot accumulate and slow every later receive.
             ?MODULE:delivery_loop(SubRef, BusState, SubMon)
     end.
+
+-doc """
+Remove `{SubRef, Pid}` from the delivery table if it is still there. Guarded: an
+orphaned process can outlive the heir'd table (application stop), and a missing
+table must end it quietly, not with a `badarg` crash report. The one place a
+delivery process or the bus deletes its own entry.
+""".
+-spec forget_entry(sub_ref(), pid()) -> ok.
+forget_entry(SubRef, Pid) ->
+    try
+        ets:delete_object(?DELIVERY_TABLE, {SubRef, Pid})
+    catch
+        error:badarg -> ok
+    end,
+    ok.
 
 -spec drain_deliveries(sub_ref()) -> ok.
 drain_deliveries(SubRef) ->
