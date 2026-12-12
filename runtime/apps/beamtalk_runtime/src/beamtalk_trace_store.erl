@@ -2164,14 +2164,20 @@ do_clear() ->
 -doc """
 Begin a fresh stats window when stats go from off to on (BT-5984): numbers
 recorded before an unrecorded gap would otherwise be merged with the new
-ones. Zeroes the class slots in place, as `clear/0` does (a send racing it
+ones. Zeroes the class slots in place and drops the per-actor rows, as
+`clear/0` does (a send racing it
 lands in a zeroed slot, the tolerance `clear/0` already has). Nothing to do
 when stats are already on.
 """.
 start_stats_window() ->
     case stats_enabled() of
-        true -> ok;
-        false -> zero_class_slots()
+        true ->
+            ok;
+        false ->
+            zero_class_slots(),
+            %% Per-actor rows were not written during the gap either, so the
+            %% ones from before it would be merged with the new ones.
+            drop_pid_data()
     end.
 
 -doc "Zero every class-stats slot in place, keeping the rows.".

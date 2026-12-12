@@ -36,6 +36,7 @@ flag_test_() ->
         {"the Tracing shim switches the flag", fun shim_switches_flag/0},
         {"tracing on with the events path skipped still writes per-actor rows",
             fun tracing_on_events_flag_stale/0},
+        {"a fresh stats window drops per-actor rows too", fun fresh_window_drops_pid_rows/0},
         {"a non-atom class or selector drops the sample", fun malformed_metadata_dropped/0},
         {"lifecycle aggregates follow the flag", fun lifecycle_follows_flag/0}
     ]}.
@@ -256,6 +257,20 @@ shim_switches_flag() ->
     ?assert(beamtalk_tracing:isStatsEnabled()),
     ?assertEqual(nil, beamtalk_tracing:disableStats()),
     ?assertNot(beamtalk_tracing:isStatsEnabled()).
+
+fresh_window_drops_pid_rows() ->
+    %% enable, send, disableStats (tracing stays on), enableStats, send: the
+    %% per-actor rows hold only the send after the gap.
+    ok = beamtalk_trace_store:enable(),
+    send(),
+    ok = beamtalk_trace_store:disable_stats(),
+    ?assert(beamtalk_trace_store:is_enabled()),
+    send(),
+    ok = beamtalk_trace_store:enable_stats(),
+    send(),
+    [{_Key, Ref, Base, _Class}] = ets:lookup(beamtalk_agg_pid, {self(), ?SEL}),
+    ?assertEqual(1, atomics:get(Ref, Base + 1)),
+    ?assertEqual(1, raw_class_calls()).
 
 tracing_on_events_flag_stale() ->
     %% The window between the trace store's enabled flag and the dispatch
