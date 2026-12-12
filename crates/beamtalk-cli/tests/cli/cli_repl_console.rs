@@ -383,6 +383,12 @@ fn journey_remove_class_after_flushed_renames_on_a_console_bt_6025() {
     );
 }
 
+/// Whether a console `eval` result, which starts with the echoed input line,
+/// has a line that is exactly `want`.
+fn has_line(out: &str, want: &str) -> bool {
+    out.lines().skip(1).any(|l| l.trim() == want)
+}
+
 /// The beamtalk-uat `counter_live` fixture's `src/counter.bt` (lower-case file
 /// name, a `count` reader), with its `test/counter_test.bt`.
 const UAT_COUNTER_SOURCE: &str = "// Copyright 2026 James Casey\n\
@@ -441,10 +447,10 @@ fn journey_exact_sequence_keeps_the_repl_alive_bt_6025() {
             .any(|e| std::fs::read_to_string(e.unwrap().path()).is_ok_and(|c| c.contains(text)))
     };
     let alive = |repl: &mut ConsoleRepl, what: &str| {
-        assert_eq!(
-            repl.eval("1 + 1", within).trim(),
-            "2",
-            "the REPL is not answering after {what}:\n{}",
+        let out = repl.eval("1 + 1", within);
+        assert!(
+            has_line(&out, "2"),
+            "the REPL is not answering after {what}: {out:?}\n{}",
             repl.shown()
         );
     };
@@ -460,7 +466,8 @@ fn journey_exact_sequence_keeps_the_repl_alive_bt_6025() {
         !out.contains("Aborted") && !out.contains("Error"),
         "{out:?}"
     );
-    assert_eq!(repl.eval("Counter spawn bump", within).trim(), "1");
+    let out = repl.eval("Counter spawn bump", within);
+    assert!(has_line(&out, "1"), "{out:?}");
 
     let out = repl.confirm(":flush-destructive", "n", within);
     assert!(out.contains("Aborted"), "{out:?}");
@@ -476,7 +483,8 @@ fn journey_exact_sequence_keeps_the_repl_alive_bt_6025() {
         !out.contains("Aborted") && !out.contains("Error"),
         "{out:?}"
     );
-    assert_eq!(repl.eval("Tally spawn bump", within).trim(), "1");
+    let out = repl.eval("Tally spawn bump", within);
+    assert!(has_line(&out, "1"), "{out:?}");
     assert!(src_has("Actor subclass: Counter"));
     repl.eval(":changes", within);
     let dirty = repl.eval(":dirty", within);
