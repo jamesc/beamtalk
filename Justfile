@@ -211,12 +211,15 @@ ci-group-lang:
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
 # is here because it runs Dialyzer (lint-erlang), as do EUnit and the install smoke
-# test (which rebuilds the Erlang runtime); two rebar3 runs in one _build collide.
+# test; two rebar3 runs in one _build collide. test-install runs without its
+# dependencies, which would rewrite the stdlib beams and runtime build the other
+# groups are using: only the release binaries it needs are built (into target/release).
 [unix]
 ci-group-erlang:
     just lint
     just --no-deps test-runtime
-    just test-install
+    just build-rust-release
+    just --no-deps test-install
 
 # ci group (BT-6047): the suites that boot a workspace.
 [unix]
