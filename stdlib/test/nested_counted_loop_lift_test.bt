@@ -52,8 +52,7 @@ TestCase subclass: NestedCountedLoopLiftTest
   testClassTimesInTimes =>
     self assert: NestedCountedLoopLiftClass timesInTimes equals: 4
 
-  testClassByInBy =>
-    self assert: NestedCountedLoopLiftClass byInBy equals: 8
+  testClassByInBy => self assert: NestedCountedLoopLiftClass byInBy equals: 8
 
   testClassAssignedInner =>
     self assert: NestedCountedLoopLiftClass assignedInner equals: 6

@@ -27,7 +27,15 @@ Actor subclass: NestedCountedLoopLiftActor
 
   byInBy =>
     t := 0
-    1 to: 4 by: 2 do: [:k | 1 to: 4 by: 2 do: [:x | t := t + x]]
+    1
+      to: 4
+      by: 2
+      do: [:k |
+        1
+          to: 4
+          by: 2
+          do: [:x | t := t + x]
+      ]
     t
 
   assignedInner =>
@@ -37,10 +45,11 @@ Actor subclass: NestedCountedLoopLiftActor
 
   outerAlsoWrites =>
     t := 0
-    2 timesRepeat: [
-      1 to: 2 do: [:x | t := t + x]
-      t := t + 10
-    ]
+    2
+      timesRepeat: [
+        1 to: 2 do: [:x | t := t + x]
+        t := t + 10
+      ]
     t
 
   threeLevels =>
@@ -60,18 +69,21 @@ Actor subclass: NestedCountedLoopLiftActor
 
   withSelfSend =>
     t := 0
-    2 timesRepeat: [
-      self bump
-      1 to: 2 do: [:x | t := t + (self weigh: x)]
-    ]
+    2
+      timesRepeat: [
+        self bump
+        1 to: 2 do: [:x | t := t + (self weigh: x)]
+      ]
     #[t, self.total]
 
   withFieldWrite =>
     t := 0
-    1 to: 2 do: [:k |
-      1 to: 2 do: [:x | t := t + x]
-      self.total := self.total + 1
-    ]
+    1
+      to: 2
+      do: [:k |
+        1 to: 2 do: [:x | t := t + x]
+        self.total := self.total + 1
+      ]
     #[t, self.total]
 
   closureNested =>

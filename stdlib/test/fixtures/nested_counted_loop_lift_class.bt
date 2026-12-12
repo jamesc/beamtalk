@@ -22,7 +22,15 @@ Object subclass: NestedCountedLoopLiftClass
 
   class byInBy =>
     t := 0
-    1 to: 4 by: 2 do: [:k | 1 to: 4 by: 2 do: [:x | t := t + x]]
+    1
+      to: 4
+      by: 2
+      do: [:k |
+        1
+          to: 4
+          by: 2
+          do: [:x | t := t + x]
+      ]
     t
 
   class assignedInner =>
@@ -32,10 +40,11 @@ Object subclass: NestedCountedLoopLiftClass
 
   class outerAlsoWrites =>
     t := 0
-    2 timesRepeat: [
-      1 to: 2 do: [:x | t := t + x]
-      t := t + 10
-    ]
+    2
+      timesRepeat: [
+        1 to: 2 do: [:x | t := t + x]
+        t := t + 10
+      ]
     t
 
   class threeLevels =>
