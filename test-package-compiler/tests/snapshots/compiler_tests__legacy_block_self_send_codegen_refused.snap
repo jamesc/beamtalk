@@ -1,5 +1,0 @@
----
-source: test-package-compiler/tests/compiler_tests.rs
-expression: refusal
----
-Codegen failed for 'legacy_block_self_send': unsupported feature: a `self` send in a top-level block: it has no lowering outside an actor method (semantic analysis rejects `self` and `super` there before codegen) at offset 290

@@ -641,8 +641,11 @@ impl CoreErlangGenerator {
             .semantic_facts
             .has_block_nlr_or_walk(&block.span, &block.body);
 
+        // BT-6023: the clause is a method named `name`, lowered in cell mode.
+        let prev_selector = self.current_method_selector.replace(name.to_string());
         let (lowered, nlr_token_var) =
             self.with_nlr_scope(needs_nlr, |g| g.lower_method_body_with_reply(block));
+        self.current_method_selector = prev_selector;
         let stmts = match lowered {
             Ok(stmts) => stmts,
             Err(e) => {

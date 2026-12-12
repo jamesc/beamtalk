@@ -435,21 +435,21 @@ module 'ws_stdlib_block' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_cont
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'block'> when 'true' ->
-            let _Result = 42 in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = 42 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <'increment'> when 'true' ->
             case Args of
                 <[_x@4]> when 'true' ->
-                    let _Result = let _BinLeft@5 = _x@4 in let _BinRight@6 = 1 in case call 'erlang':'is_number'(_BinLeft@5) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@5, _BinRight@6) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@5, '+', [_BinRight@6]) end in {'reply', _Result, State}
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _BinLeft@5 = _x@4 in let _BinRight@6 = 1 in case call 'erlang':'is_number'(_BinLeft@5) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@5, _BinRight@6) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@5, '+', [_BinRight@6]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
                 <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
             end
         <'add'> when 'true' ->
             case Args of
                 <[_x@7, _y@8]> when 'true' ->
-                    let _Result = let _BinLeft@9 = _x@7 in let _BinRight@10 = _y@8 in case call 'erlang':'is_number'(_BinLeft@9) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@9, _BinRight@10) of <_BinCoerceTry@11> -> _BinCoerceTry@11 catch <_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14> -> case {_BinCoerceType@12, _BinCoerceError@13} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@10) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@10, 'plusFromNumber:', [_BinLeft@9], '+') end <_BinCoerceOther@15> when 'true' -> primop 'raw_raise'(_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@9, '+', [_BinRight@10]) end in {'reply', _Result, State}
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _BinLeft@9 = _x@7 in let _BinRight@10 = _y@8 in case call 'erlang':'is_number'(_BinLeft@9) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@9, _BinRight@10) of <_BinCoerceTry@11> -> _BinCoerceTry@11 catch <_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14> -> case {_BinCoerceType@12, _BinCoerceError@13} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@10) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@10, 'plusFromNumber:', [_BinLeft@9], '+') end <_BinCoerceOther@15> when 'true' -> primop 'raw_raise'(_BinCoerceType@12, _BinCoerceError@13, _BinCoerceStack@14) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@9, '+', [_BinRight@10]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
                 <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
             end
         <'captureBlock'> when 'true' ->
-            let _Result = let _BinLeft@16 = call 'maps':'get'('outer', State) in let _BinRight@17 = 5 in case call 'erlang':'is_number'(_BinLeft@16) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@16, _BinRight@17) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@16, '+', [_BinRight@17]) end in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _BinLeft@16 = call 'maps':'get'('outer', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _BinRight@17 = 5 in case call 'erlang':'is_number'(_BinLeft@16) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@16, _BinRight@17) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@16, '+', [_BinRight@17]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =

@@ -1,0 +1,50 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6023: a root `^ local := expr` binds the local and answers the assigned
+// value, in an actor method, a class method and a value-type method.
+
+TestCase subclass: Bt6023RootAssignTest
+
+  testActorPlain =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a plain: 0) equals: 1
+    a stop
+
+  testActorParenthesisedRoot =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a parenRoot: 0) equals: 1
+    a stop
+
+  testActorReadInReply =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a readInReply: 2) equals: 7
+    a stop
+
+  testActorInCondArm =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a inCondArm: true) equals: 1
+    self assert: (a inCondArm: false) equals: 0
+    a stop
+
+  testActorInLoop =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a inLoop: 2) equals: 20
+    self assert: (a inLoop: 9) equals: 0
+    a stop
+
+  testActorStoredClosureFieldWrite =>
+    a := Bt6023RootAssignActor spawn
+    self assert: a storedClosureBumps equals: 2
+    self assert: a storedClosureBumps equals: 4
+    a stop
+
+  testClassPlain => self assert: (Bt6023RootAssignClass plain: 0) equals: 1
+
+  testClassReadInReply =>
+    self assert: (Bt6023RootAssignClass readInReply: 2) equals: 7
+
+  testValuePlain => self assert: (Bt6023RootAssignValue new plain: 0) equals: 1
+
+  testValueReadInReply =>
+    self assert: (Bt6023RootAssignValue new readInReply: 2) equals: 7

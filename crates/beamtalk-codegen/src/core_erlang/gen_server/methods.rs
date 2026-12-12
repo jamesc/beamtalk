@@ -17,7 +17,9 @@ use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, join, leaf, nest};
-use beamtalk_core::ast::{Block, ClassDefinition, Expression, MethodDefinition};
+use beamtalk_core::ast::{
+    Block, ClassDefinition, Expression, ExpressionStatement, MethodDefinition,
+};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
 
@@ -224,8 +226,18 @@ impl CoreErlangGenerator {
         &mut self,
         method: &MethodDefinition,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
+        self.lower_cell_actor_body(&method.body, method.span)
+    }
+
+    /// The cell-mode actor body for a statement list: a method's body, or the
+    /// body of a legacy top-level `name := [block]` clause (BT-6023), which
+    /// lowers exactly as an instance method does.
+    fn lower_cell_actor_body(
+        &mut self,
+        statements: &[ExpressionStatement],
+        span: Span,
+    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
         use threaded_ir::ThreadedStmt;
-        let span = method.span;
         let mut stmts = vec![ThreadedStmt::Statement(
             form::let_prefix(
                 leaf::var("_EntryStore"),
@@ -236,7 +248,7 @@ impl CoreErlangGenerator {
         // The entry store is the only cell store of the straight-line part and
         // every exit answers the cell.
 
-        let mut body = super::super::util::collect_body_exprs(&method.body);
+        let mut body = super::super::util::collect_body_exprs(statements);
         // A root `^` is the method's last statement, whatever follows it.
         if let Some(at) = body
             .iter()
@@ -244,7 +256,30 @@ impl CoreErlangGenerator {
         {
             body.truncate(at + 1);
             if let Some(Expression::Return { value, .. }) = body.pop() {
-                body.push(value);
+                // BT-6023: `^ local := expr` answers the assigned value, and the
+                // assignment must bind. Lowered as the last statement the
+                // assignment would compile to its value only (a dropped write,
+                // `UnthreadedLocalAssignment`). So it lowers as a statement of
+                // its own and the reply reads the local back. A parenthesised
+                // `^ (t := e)` is not looked through (a new `unwrap_parens` would
+                // raise the paren-peel ceiling): it keeps the value-only lowering,
+                // which answers the right value, and `Bt6023RootAssignTest
+                // testActorParenthesisedRoot` pins that.
+                let assigned_local = match value.as_ref() {
+                    Expression::Assignment { target, .. } => match target.as_ref() {
+                        Expression::Identifier(_) => Some(target.as_ref()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(local) = assigned_local {
+                    // A non-last statement, so the body loop peels it as it does
+                    // every statement before the last.
+                    body.push(value.as_ref());
+                    body.push(local);
+                } else {
+                    body.push(value.as_ref());
+                }
             }
         }
         if body.is_empty() {
@@ -419,22 +454,33 @@ impl CoreErlangGenerator {
         &mut self,
         block: &Block,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // Same per-body scoping as `lower_method_definition_body_with_reply`:
-        // legacy clauses lower through here, not through that wrapper.
-        let body = super::super::util::collect_body_exprs(&block.body);
-        self.lower_body_exprs_with_reply(&body, false)
+        // BT-6023: a legacy clause lowers in cell mode like an instance method
+        // (the caller has set the method selector, so
+        // `actor_cell_mode_applies` holds).
+        let span = block.span;
+        // The body lowers in cell mode, so its nested blocks must too
+        // (`cell_closures_apply` is the same predicate): refuse, rather than mix
+        // a cell body with threaded closures, when the clause is not in an actor
+        // method scope.
+        if !self.actor_cell_mode_applies() {
+            return Err(Self::non_cell_threaded_lowering_error(
+                "a top-level block body",
+                span,
+            ));
+        }
+        self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 
     // ── Unified method body state-threading ──────────────────
 
     /// The error for a statement whose threaded (non-cell) actor lowering is
     /// gone (ADR 0156: an actor instance method lowers in cell mode, which
-    /// threads no `State`). A top-level `name := [block]` is the one place a
-    /// body still lowers outside cell mode, and semantic analysis rejects a
-    /// `self` or `super` send there ("self can only be used inside a method
-    /// body"), so only a module handed to `generate_module` *without* analysis
-    /// reaches this. Raising a user-facing error keeps that input from
-    /// silently miscompiling.
+    /// threads no `State`). Since BT-6023 a top-level `name := [block]` lowers in
+    /// cell mode too (`lower_method_body_with_reply`), so no compiled path
+    /// reaches the non-cell body lowering that raises this; the call sites are
+    /// kept as a refusal, never a silent miscompile, until BT-6014 deletes them.
+    /// `lower_method_body_with_reply` itself raises it when the clause is not in
+    /// an actor method scope.
     pub(in crate::core_erlang) fn non_cell_threaded_lowering_error(
         what: &str,
         span: Span,

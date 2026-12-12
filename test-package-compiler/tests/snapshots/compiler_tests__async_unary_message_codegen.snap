@@ -433,7 +433,7 @@ module 'async_unary_message' ['start_link'/1, 'start_link'/2, 'init'/1, 'handle_
 'dispatch'/4 = fun (Selector, Args, Self, State) ->
     case Selector of
         <'run'> when 'true' ->
-            let _Result = call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('counter', State), 'increment', []) in {'reply', _Result, State}
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('counter', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 'increment', []) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
         <OtherSelector> when 'true' ->
             %% BT-4280: a memoised verdict picks the direct inherited call.
             let InheritedOutcome =

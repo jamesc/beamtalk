@@ -225,16 +225,20 @@ fn test_validate_stored_closure_field_takes_precedence_contract() {
 }
 
 #[test]
-fn test_codegen_rejects_stored_closure_with_field_assignment() {
+fn test_codegen_compiles_stored_closure_with_field_assignment() {
     // Integration test covering the full codegen pipeline for
     // test := [ myBlock := [self.value := 1]. myBlock ]
     //
-    // This used to be asserted as allowed ("supported via Tier 2 stateful
-    // block protocol"), but Tier 2 promotion only ever triggers on *captured local*
-    // mutations, never on `self.field :=` writes — so this actually produced Core
-    // Erlang that `erlc` rejects with "unbound variable" (the inner block's `fun`
-    // bumps the shared state-version counter, but that binding is scoped inside the
-    // `fun` and never reaches the caller). Must now be a clear compile-time error.
+    // BT-2792: this used to be a compile-time error
+    // (`FieldAssignmentInUnsupportedBlock`). The old state-threaded lowering
+    // produced Core Erlang that `erlc` rejected with "unbound variable" (the
+    // inner block's `fun` bumped the shared state-version counter, but that
+    // binding was scoped inside the `fun` and never reached the caller), so the
+    // shape was refused. BT-6023: a top-level `name := [block]` now lowers in
+    // cell mode like every actor method (ADR 0156). Cell mode threads no `State`,
+    // so there is no counter to lose: the write goes through the cell in place
+    // and the miscompile this refusal guarded against cannot occur. The runtime
+    // twin is `Bt6023RootAssignTest testActorStoredClosureFieldWrite`.
     let module = Module {
         pipeline_sends: beamtalk_core::ast::PipelineSends::default(),
         literal_comments: beamtalk_core::ast::LiteralComments::default(),
@@ -295,15 +299,27 @@ fn test_codegen_rejects_stored_closure_with_field_assignment() {
         file_trailing_comments: Vec::new(),
     };
 
-    let result = generate(&module);
-    assert!(
-        matches!(
-            result,
-            Err(CodeGenError::FieldAssignmentInUnsupportedBlock { .. })
-        ),
-        "Field assignment in a stored closure must be a compile-time error, not silently \
-         accepted (BT-2792). Got: {result:?}"
+    // (a) codegen succeeds.
+    let code = generate(&module).expect(
+        "a stored closure with a field assignment lowers in cell mode (BT-6023), \
+         it is no longer refused (BT-2792)",
     );
+    // (c) the field write goes through the cell (`beamtalk_actor_state:put`
+    // on the actor's `$bt_actor_state` cell, entered by `store(State)`), and
+    // threads no `State`.
+    assert!(
+        code.contains("call 'beamtalk_actor_state':'store'(State)")
+            && code.contains("call 'beamtalk_actor_state':'put'(Self, 'value'"),
+        "the field write must go through the actor-state cell:\n{code}"
+    );
+    assert!(
+        !code.contains("call 'maps':'put'('value'"),
+        "cell mode must not thread a `State` map for the field write:\n{code}"
+    );
+    // (b) the Core compiles with erlc.
+    if erlc_available() {
+        assert_compiles_through_erlc("test", &code);
+    }
 }
 
 #[test]
