@@ -37,7 +37,9 @@
 //!    not vacuous;
 //! 4. a value type's nested-write cells are lowered the way a cell scope's
 //!    are (`DirectParams` or `TupleAcc`), which `bt2363_nested_counted_loops`
-//!    pinned as `StateAcc` before BT-6095.
+//!    pinned as `StateAcc` before BT-6095;
+//! 5. the REPL, the one other scope, never lowers a loop as `DirectParams`, so
+//!    no outer loop sits over a `StateAcc` inner loop there.
 //!
 //! The runtime answers are `BUnit` cells:
 //! `stdlib/test/nested_counted_loop_lift_test.bt`.
@@ -310,6 +312,44 @@ fn value_type_lowers_the_nested_counted_loop_like_a_cell_scope() {
         checked += 1;
     }
     assert!(checked > 50, "{checked}");
+}
+
+/// Inner loops whose own guard (an inline conditional write of the outer
+/// local) is not lifted outside a cell scope or a value type: the shape that
+/// could make an inner loop `StateAcc` under a lifted outer loop.
+const CONDITIONAL_INNERS: &[&str] = &[
+    "2 timesRepeat: [true ifTrue: [t := t + 1]]",
+    "1 to: 2 do: [:x | x > 1 ifTrue: [t := t + x]]",
+    "1 to: 2 do: [:y | 1 to: 2 do: [:x | x > 1 ifTrue: [t := t + x]]]",
+];
+
+/// Proof 5 (REPL scope, the one scope that is neither a cell scope nor a value
+/// type): a REPL input's loops thread bindings, not locals, so no loop is ever
+/// `DirectParams`, and an outer loop cannot be `DirectParams` over a `StateAcc`
+/// inner loop. Every nested-write shape of the grid, plus inner loops with a
+/// conditional write, compiles as a REPL input (verifier on) and none is
+/// `DirectParams`.
+#[test]
+fn repl_nested_counted_loops_are_never_direct_params() {
+    let mut loops = 0;
+    for outer in OUTERS {
+        for inner in INNERS.iter().chain(CONDITIONAL_INNERS) {
+            let body = outer.replace("{s}", inner);
+            let src = format!("t := 0.\n{body}.\nt\n");
+            let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(&src));
+            if let Err(e) = result {
+                // A form the REPL itself rejects (parse) is not a counterexample.
+                assert!(e.starts_with("parse error"), "{src}: {e}");
+                continue;
+            }
+            for line in &lines {
+                loops += 1;
+                let mode = line.split("mode=").nth(1).unwrap_or("").trim();
+                assert!(!mode.starts_with("DirectParams"), "{src}: {line}");
+            }
+        }
+    }
+    assert!(loops > 50, "{loops} REPL loops seen: the grid is vacuous");
 }
 
 /// Inner loops that carry a tier-2 value call on `t` (a literal block

@@ -636,7 +636,7 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    method 481 to 172, actor closure 1 to 0, class method 267 to 90); value types unchanged at
    416. The remaining 36 actor-method `ControlFlowMutations` are not a cf guard: they are
    nested counted loops that `diagnose_guard_failure`'s `else` labels by default.
-7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`).
+7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`). *(`vnc` is done: BT-6095, PR #6318.)*
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
    **Done (BT-6015), three of four.** `LoopGuards { value_type }` lifts `vss`, `vcf` and `vcw`;
    `vnc` (nested counted loop) stays because lifting it fails

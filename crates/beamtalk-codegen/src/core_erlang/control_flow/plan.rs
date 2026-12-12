@@ -870,13 +870,18 @@ impl ThreadingPlan {
         if !allow_direct_params || threaded_locals.is_empty() {
             return false;
         }
+        // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
+        // threaded outer local does not force `StateAcc`. In a cell scope and
+        // a value type every inner loop is `DirectParams` or `TupleAcc` and
+        // returns its locals as a tuple that this loop rebinds. The other
+        // scopes cannot put this loop over a `StateAcc` one: a REPL input
+        // never lowers a loop as `DirectParams`
+        // (`nested_counted_loop_lift_corpus` proof 5), and a `state:` default
+        // compiles no loop
+        // (`loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none`).
         !guards.body_needs_state(body_analysis)
             && !effects.cond_has_state_effects
             && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
-        // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
-        // threaded outer local does not force `StateAcc` in any scope:
-        // every inner loop is `DirectParams` or `TupleAcc` and returns its
-        // locals as a tuple that this loop rebinds.
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
