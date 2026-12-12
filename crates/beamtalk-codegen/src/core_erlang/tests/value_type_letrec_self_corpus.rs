@@ -34,10 +34,11 @@
 //! 3. with the family's loop parameter dropped ([`Fault::DropLetrecFamilyParam`])
 //!    the verifier rejects every `DirectParams` cell with
 //!    `DirectParamsFamilyNotCarried`: the check that fails before the fix;
-//! 3b. a `while` whose *condition* reads a field its body writes ends, so the
-//!    condition sees the carried `Self` ([`condition_programs`]);
 //! 4. with the guards put back ([`Fault::KeepValueTypeLoopGuards`]) every such
 //!    loop is `StateAcc` again: the lift is what moved them.
+//!
+//! The grid in proof 2 includes [`condition_programs`]: a `while` whose *condition*
+//! reads a field its body writes only ends if the condition sees the carried `Self`.
 
 use super::field_assignment_value_position::VT_HEADER;
 use super::value_type_fold_family_corpus::run_probes;
