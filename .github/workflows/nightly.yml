@@ -461,16 +461,24 @@ jobs:
   # --print-order` + `forward --order <modules>`, and find which earlier module
   # pollutes a failing one with `just test-isolation culprit <module>`. It does
   # not gate `publish-nightly` (the distribution builds are independent).
+  #
+  # The `groups` leg is the node-group runner in shadow (BT-6078, ADR 0159
+  # decision 3): the `rebar3 eunit` run with a surefire XML per module, then the
+  # same suite as N nodes at once, then a check that both ran the same test cases.
+  # `continue-on-error` keeps it from failing the night: its result, the time of
+  # both runs and the case check are in the job summary. It does not yet stand in
+  # for `just test-runtime` (BT-6084 switches that over).
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    continue-on-error: ${{ matrix.mode == 'groups' }}
     strategy:
       fail-fast: false
       matrix:
-        mode: [alone, reverse, random]
+        mode: [alone, reverse, random, groups]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -493,9 +501,38 @@ jobs:
             nightly-${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-
 
       - name: EUnit isolation (${{ matrix.mode }})
+        if: matrix.mode != 'groups'
         env:
           MODE: ${{ matrix.mode }}
         run: just test-isolation "$MODE"
+
+      - name: EUnit node groups, shadow (rebar3 eunit, then node groups, then the case check)
+        if: matrix.mode == 'groups'
+        run: just test-isolation-groups-shadow
+
+      - name: Node-group result and time in the job summary
+        if: always() && matrix.mode == 'groups'
+        run: |
+          if [ -f runtime/_build/isolation/groups-summary.md ]; then
+            cat runtime/_build/isolation/groups-summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### EUnit node groups (shadow)" >> "$GITHUB_STEP_SUMMARY"
+            echo "No summary was written: the run failed before the node groups started." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Each node's own working directory holds the files the test sys.config
+      # writes by relative path (beamtalk_test_warnings.log); all of them, and
+      # the per-group reports, are kept when the shadow run fails.
+      - name: Upload node-group files
+        if: failure() && matrix.mode == 'groups'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: eunit-node-groups
+          path: |
+            runtime/_build/isolation/groups-summary.md
+            runtime/_build/isolation/group_*/
+            runtime/_build/isolation/reference.log
+          if-no-files-found: warn
 
   # ─── vs-elixir actor rows: time compared with the previous night (BT-4844) ─
   # Runs rows 7a-7d and 16a-16d of benchmarks/vs-elixir and compares each row's
