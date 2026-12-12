@@ -1126,6 +1126,24 @@ branch-protection rule changes.
   JUnit report). Pick the shard count from that, not from a guess; the aim is
   under five minutes of tests per shard.
 
+### Integration jobs (ADR 0159 step A, BT-6077)
+
+The suites that need a built stdlib and a live workspace run as two jobs, so
+neither is the longest job on a pull request. Each runs its own `just build`
+from the shared `linux-test` Rust cache, runs every suite even if an earlier
+one failed, and dumps epmd state and workspace startup logs on failure.
+
+| Job | Suites (recipes) |
+|---|---|
+| `test-integration-a` | REPL protocol (`just test-repl-protocol`), learning guide (`just test-learn`, only when the `learn` path gate is true); also `verify-generated-builtins` |
+| `test-integration-b` | MCP (`just test-mcp`), workspace integration (`just test-integration`), parity (`just test-parity`) |
+
+Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
+single job they replaced; `scripts/ci/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
+parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
+spends about 5 min on its build), not the ADR's first draft. Locally,
+`just ci` still runs every suite. Timings: see ADR 0159 decision 9.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so

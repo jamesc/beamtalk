@@ -5,7 +5,7 @@ name: CI
 
 # docs/learning/** is put back after '!docs/**' (a later pattern overrides an
 # earlier one): its fixtures and chapters feed the MCP example corpus that
-# `just build` generates (build-corpus, BT-4614) and test-integration's
+# `just build` generates (build-corpus, BT-4614) and test-integration-a's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
@@ -108,7 +108,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       # The core-diff snapshot pipelines changed: core-diff-modes has work.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
-      # docs/learning/ or the doctest pipeline changed: test-integration
+      # docs/learning/ or the doctest pipeline changed: test-integration-a
       # runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
@@ -807,7 +807,7 @@ jobs:
   # (post-merge); a pull request runs only the newest OTP in it (BT-4209), to
   # keep the PR fan-out small. The nightly workflow does not cover the older
   # OTPs (it runs the single .tool-versions OTP on macOS/Windows), so main is
-  # where an older-OTP regression is caught. test-integration stays pinned
+  # where an older-OTP regression is caught. test-integration-a/-b stay pinned
   # to `.tool-versions`'s single OTP: its suites exercise the workspace/REPL/MCP
   # wire protocol, not OTP-version-sensitive compiled output.
 
@@ -950,13 +950,17 @@ jobs:
         run: just dialyzer-specs
 
   # ─── Workspace, REPL-protocol, parity and learning-guide tests ────────
-  # One job, one `just build`, for every suite that needs the built stdlib
-  # on `.tool-versions`'s OTP. test-parity and test-learn used to be jobs of
-  # their own, each paying a ~4 min build and a runner slot (BT-4609); PR
-  # wall-clock is dominated by waiting for a free runner, so one job running
-  # them back to back finishes sooner than three queued ones. Every suite
-  # after the build runs even when an earlier one failed (`!cancelled()`
-  # plus a successful build), so one red suite never hides another's verdict.
+  # Two jobs, each with its own `just build`, for the suites that need the
+  # built stdlib on `.tool-versions`'s OTP (ADR 0159 step A, BT-6077). One job
+  # ran all five suites back to back for ~14.6 min (BT-4609 had merged
+  # test-parity and test-learn into it to save two queued builds); once the Rust
+  # job is split that would be the longest job on a PR. The two halves are
+  # balanced by measured suite time (see testing-strategy.md):
+  #   integration-a: REPL protocol, learning guide
+  #   integration-b: MCP, workspace integration, parity
+  # Every suite after the build runs even when an earlier one failed
+  # (`!cancelled()` plus a successful build), so one red suite never hides
+  # another's verdict. Both jobs carry the same gate and the same failure dump.
   #
   # Learning-guide doctests (BT-3927): `just test-learn` compiles every
   # docs/learning/ fixture and runs the chapters' ```beamtalk blocks. On a
@@ -965,7 +969,7 @@ jobs:
   # (the `learn` path gate, BT-4931); on a
   # push to main it always runs, so a compiler change that breaks the guide
   # still surfaces there.
-  test-integration:
+  test-integration-a:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -988,30 +992,70 @@ jobs:
       # BT-5032: `just build` regenerates the checked-in build-stdlib outputs
       # in place, so a stale one would pass every other step; this diffs them
       # against HEAD. Runs on PRs and main alike (generated_builtins.rs,
-      # the .hrl headers and beamtalk_stdlib.app.src).
+      # the .hrl headers and beamtalk_stdlib.app.src). Once, here: both jobs
+      # build the same tree, so integration-b would only repeat it.
       - name: Check generated build-stdlib artifacts are committed
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just verify-generated-builtins
-
-      - name: Test workspace integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-integration
-
-      - name: Test MCP server integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-mcp
 
       - name: Test REPL protocol (full pipeline)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just test-repl-protocol
 
-      - name: Test parity (REPL / MCP / CLI / LSP)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-parity
-
       - name: Test learning guide (docs/learning/)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.learn == 'true' }}
         run: just test-learn
+
+      # On any failure, surface epmd state + the most recent workspace startup
+      # logs. The recurring "REPL did not report port" flake (BT-1599 and its
+      # 2026-06 recurrence) means a workspace BEAM node booted but never became
+      # healthy — startup.log holds the only crash/hang diagnostics, and they
+      # are unrecoverable once the runner is gone.
+      - name: Dump workspace startup logs
+        if: failure()
+        run: |
+          epmd -names || true
+          # startup.log holds VM boot / -eval crash output; workspace.log holds the
+          # OTP logger stream where beamtalk_ws_handler writes session/auth failures
+          # (e.g. "Session creation failed"). The "port accepting TCP but WS health
+          # check failed" flake (BT-2532) leaves startup.log empty — the real cause
+          # is in workspace.log — so dump both.
+          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
+            echo "=== $f ==="
+            cat "$f"
+          done
+
+  test-integration-b:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Build
+        id: build
+        run: just build
+
+      - name: Test MCP server integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-mcp
+
+      - name: Test workspace integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-integration
+
+      - name: Test parity (REPL / MCP / CLI / LSP)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-parity
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
@@ -1106,7 +1150,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration, test-cluster, test-install]
+    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b, test-cluster, test-install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

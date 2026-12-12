@@ -40,7 +40,7 @@ just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 
 just test-stdlib # Compiled language feature tests (~14s)
 just test-bunit  # BUnit TestCase tests
 just verify-threaded-ir  # ThreadedIr verify() over full stdlib + bootstrap-test corpus
-just test-repl-protocol  # REPL TCP-protocol tests (~50s)
+just test-repl-protocol  # REPL TCP-protocol tests (~50s); CI runs the integration suites as test-integration-a (REPL protocol, learning guide) and test-integration-b (MCP, workspace integration, parity), both required via ci-ok
 just fmt         # Format all code
 just clippy      # Lints (warnings = errors)
 just dialyzer    # Erlang type checking
