@@ -690,25 +690,60 @@ pub fn workspaces_with_cookie_in(workspaces_root: &Path, cookie: &str) -> Vec<St
     ids
 }
 
-/// Parse the REPL port from `beamtalk repl` stdout.
+/// What `beamtalk workspace start --format json` reports: where the started
+/// (or reused) workspace listens, and its id (BT-6040).
 ///
-/// Expects a line like: `Connected to REPL backend on port 12345.`
-pub fn parse_repl_port(stdout: &str) -> Option<u16> {
-    stdout.lines().find_map(|line| {
-        line.strip_prefix("Connected to REPL backend on port ")
-            .and_then(|rest| rest.trim_end_matches('.').trim().parse().ok())
-    })
+/// The one definition of that document. The CLI renders it with
+/// [`WorkspaceStart::to_json`] and its consumers (`beamtalk-mcp`, the test
+/// harnesses) read it with [`WorkspaceStart::parse`], so the two cannot drift
+/// and nothing scrapes the interactive `beamtalk repl` banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceStart {
+    /// Port the workspace's REPL backend accepts connections on.
+    pub port: u16,
+    /// Id of the workspace (names its directory under `~/.beamtalk/workspaces`).
+    pub workspace_id: String,
 }
 
-/// Parse the workspace ID from `beamtalk repl` stdout.
-///
-/// Expects a line like: `  Workspace: abc123def456 (new)`
-pub fn parse_repl_workspace_id(stdout: &str) -> Option<String> {
-    stdout.lines().find_map(|line| {
-        line.strip_prefix("  Workspace: ")
-            .and_then(|rest| rest.split_whitespace().next())
-            .map(std::string::ToString::to_string)
-    })
+impl WorkspaceStart {
+    /// The single-line JSON document `{"port": N, "workspace_id": "..."}`.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "port": self.port, "workspace_id": self.workspace_id }).to_string()
+    }
+
+    /// Read the document from the stdout of `beamtalk workspace start --format json`.
+    ///
+    /// stdout carries only the JSON, but the last non-empty line is used so a
+    /// stray line before it cannot hide it.
+    ///
+    /// # Errors
+    ///
+    /// A message saying what is missing or malformed, for stdout without the
+    /// document (the command failed) or with a bad `port`/`workspace_id`.
+    pub fn parse(stdout: &str) -> Result<Self, String> {
+        let line = stdout
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .ok_or("`beamtalk workspace start` printed nothing on stdout")?;
+        let doc: serde_json::Value = serde_json::from_str(line).map_err(|e| {
+            format!("`beamtalk workspace start` did not print a JSON object ({e}): {line}")
+        })?;
+        let port = doc
+            .get("port")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .ok_or_else(|| format!("workspace start output has no valid `port`: {line}"))?;
+        let workspace_id = doc
+            .get("workspace_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| format!("workspace start output has no `workspace_id`: {line}"))?
+            .to_string();
+        Ok(Self { port, workspace_id })
+    }
 }
 
 #[cfg(test)]
@@ -1222,51 +1257,52 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_repl_port_typical() {
-        let stdout = "Welcome to beamtalk REPL\n  Workspace: abc123def456 (new)\nConnected to REPL backend on port 9876.\n";
-        assert_eq!(parse_repl_port(stdout), Some(9876));
+    fn workspace_start_round_trips_through_its_json() {
+        let start = WorkspaceStart {
+            port: 9876,
+            workspace_id: "abc123def456".to_string(),
+        };
+        assert_eq!(WorkspaceStart::parse(&start.to_json()), Ok(start));
     }
 
     #[test]
-    fn test_parse_repl_port_missing() {
-        assert_eq!(parse_repl_port("some other output\n"), None);
-        assert_eq!(parse_repl_port(""), None);
-    }
-
-    #[test]
-    fn test_parse_repl_port_malformed() {
+    fn workspace_start_json_has_the_documented_keys() {
+        let start = WorkspaceStart {
+            port: 5555,
+            workspace_id: "deadbeef1234".to_string(),
+        };
+        let doc: serde_json::Value = serde_json::from_str(&start.to_json()).unwrap();
         assert_eq!(
-            parse_repl_port("Connected to REPL backend on port notanumber.\n"),
-            None
+            doc,
+            serde_json::json!({"port": 5555, "workspace_id": "deadbeef1234"})
         );
     }
 
     #[test]
-    fn test_parse_repl_workspace_id_typical() {
-        let stdout = "  Workspace: abc123def456 (new)\nConnected to REPL backend on port 9876.\n";
+    fn workspace_start_parse_uses_last_line_and_ignores_unknown_keys() {
+        let stdout = "stray\n{\"port\": 9876, \"workspace_id\": \"abc\", \"extra\": 1}\n\n";
         assert_eq!(
-            parse_repl_workspace_id(stdout),
-            Some("abc123def456".to_string())
+            WorkspaceStart::parse(stdout),
+            Ok(WorkspaceStart {
+                port: 9876,
+                workspace_id: "abc".to_string()
+            })
         );
     }
 
     #[test]
-    fn test_parse_repl_workspace_id_missing() {
-        assert_eq!(parse_repl_workspace_id("no workspace line\n"), None);
-        assert_eq!(parse_repl_workspace_id(""), None);
-    }
-
-    #[test]
-    fn test_parse_repl_workspace_id_bare() {
-        assert_eq!(
-            parse_repl_workspace_id("  Workspace: deadbeef1234\n"),
-            Some("deadbeef1234".to_string())
-        );
-    }
-
-    #[test]
-    fn test_parse_repl_workspace_id_empty_prefix() {
-        assert_eq!(parse_repl_workspace_id("  Workspace: \n"), None);
-        assert_eq!(parse_repl_workspace_id("  Workspace: "), None);
+    fn workspace_start_parse_rejects_missing_or_malformed_output() {
+        for bad in [
+            "",
+            "some other output\n",
+            "Connected to REPL backend on port 9876.\n",
+            "{\"port\": \"notanumber\", \"workspace_id\": \"abc\"}",
+            "{\"port\": 70000, \"workspace_id\": \"abc\"}",
+            "{\"workspace_id\": \"abc\"}",
+            "{\"port\": 9876}",
+            "{\"port\": 9876, \"workspace_id\": \"\"}",
+        ] {
+            assert!(WorkspaceStart::parse(bad).is_err(), "accepted {bad:?}");
+        }
     }
 }

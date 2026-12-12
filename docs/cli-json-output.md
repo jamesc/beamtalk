@@ -1,6 +1,6 @@
 # CLI machine-readable output (`--format json`)
 
-`lint`, `type-coverage`, `workspace list`, `test`, `build`, `check` and `deps list`
+`lint`, `type-coverage`, `workspace list`, `workspace start`, `test`, `build`, `check` and `deps list`
 take `--format text|json` (default `text`). The rules are the same for every
 command:
 
@@ -164,3 +164,29 @@ there are none.
 | `tag`, `branch`, `rev` | string \| null | The git reference; at most one is set |
 | `requested_version` | string \| null | `registry` sources: the version requested in the manifest |
 | `locked_sha` | string \| null | The full commit pinned in `beamtalk.lock`; `null` when unlocked (path dependencies are never locked) |
+
+## `beamtalk workspace start --format json`
+
+Starts the current project's workspace node, or reuses the one already running,
+and prints where it listens. It opens no REPL. `beamtalk-mcp --start` runs it
+(BT-6040) instead of reading the `beamtalk repl` banner.
+
+One object on one line, printed once the node is up:
+
+```json
+{"port":41234,"workspace_id":"0123456789ab"}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `port` | int | Port the workspace's REPL backend accepts connections on |
+| `workspace_id` | string | The workspace's id, the name of its directory under `~/.beamtalk/workspaces/` (the cookie is read from there) |
+
+- A second run, while the workspace is up, reuses it and prints the same
+  `port` and `workspace_id`. stderr says `started` or `already running`.
+- The package-compile summary (`Compiled demo v0.1.0 (3 classes)`) goes to
+  stderr, so stdout stays one line.
+- `--idle-timeout <secs>` applies only to a node this run starts.
+- On failure stdout is empty, the reason is on stderr, and the exit code is
+  `1`. Consumers read the document with `beamtalk_workspace::WorkspaceStart`,
+  the type the command renders it with.

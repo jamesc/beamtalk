@@ -73,20 +73,6 @@ pub fn discover_port(workspace_id: Option<&str>) -> Option<u16> {
     discover_port_and_cookie(workspace_id).map(|(port, _)| port)
 }
 
-/// Parse the REPL port from `beamtalk repl` stdout.
-///
-/// Expects a line like: `Connected to REPL backend on port 12345.`
-pub fn parse_repl_port(stdout: &str) -> Option<u16> {
-    beamtalk_workspace::parse_repl_port(stdout)
-}
-
-/// Parse the workspace ID from `beamtalk repl` stdout.
-///
-/// Expects a line like: `  Workspace: abc123def456 (new)`
-pub fn parse_workspace_id(stdout: &str) -> Option<String> {
-    beamtalk_workspace::parse_repl_workspace_id(stdout)
-}
-
 /// Find the live workspace for the current project and return its port,
 /// cookie, and workspace ID.
 ///
