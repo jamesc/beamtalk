@@ -414,6 +414,8 @@ corpus            build         2        run-test-corpus           (path-gated)
 
 The per-job column for today adds up to the measured median only roughly; job medians do not sum to a run median.
 
+**A limit of the baseline.** The pull-request figures (23.1 minutes, 86.9 runner-minutes) may include runs where the `changes` job compared against a base commit that lagged `main`. Such a run starts jobs that the pull request's own diff does not call for, so it costs more than it should. The baseline is measured again once that bug is fixed, and the targets are corrected from it.
+
 After each step, the implementation issue measures ten runs and corrects this table and the targets. The 90th percentile is the least certain number here: wall-clock becomes the slowest of about ten parallel jobs, and the nextest run alone varied from 11.9 to 18.7 minutes between runs of similar commits.
 
 **The check that holds it.**
