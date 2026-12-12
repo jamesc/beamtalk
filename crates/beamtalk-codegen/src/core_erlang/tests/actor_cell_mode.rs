@@ -124,8 +124,8 @@ fn a_nil_arm_unpacks_a_fold_producer_nested_in_an_assigned_operand() {
     );
 }
 
-/// BT-5980 (ADR 0156 Phase 2c): a `flatMap:`, `takeWhile:`, `dropWhile:`,
-/// `partition:` or `sort:` statement whose block writes an outer local lowers in
+/// BT-5980 (ADR 0156 Phase 2c): a `flatMap:`, `takeWhile:`, `dropWhile:` or
+/// `partition:` statement whose block writes an outer local lowers in
 /// cell mode (no opt-out) and rebinds that local from its construct tuple, so the
 /// write is not dropped.
 #[test]
@@ -135,7 +135,6 @@ fn a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode() {
         ("takeWhile:", "[:i | n := n + 1. i < 9]"),
         ("dropWhile:", "[:i | n := n + 1. i < 9]"),
         ("partition:", "[:i | n := n + 1. i < 9]"),
-        ("sort:", "[:a :b | n := n + 1. a < b]"),
     ];
     for (selector, block) in blocks {
         let src = format!(
@@ -242,7 +241,6 @@ fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
         "takeWhile: [:i | n := n + 1. i < 9]",
         "dropWhile: [:i | n := n + 1. i < 9]",
         "partition: [:i | n := n + 1. i < 9]",
-        "sort: [:a :b | n := n + 1. a < b]",
     ];
     let positions = [
         ("statement", "    #(3, 1, 2) OP\n    n\n"),
@@ -304,5 +302,50 @@ fn a_list_op_statement_nested_in_a_loop_body_or_a_nil_arm_rebinds_its_local() {
             "`{body}` rebinds the written local: {code}"
         );
         crate::core_erlang::tests::assert_compiles_through_erlc("nest", &code);
+    }
+}
+
+/// BT-6034 (owner-approved contract change): the `sort:` rows of
+/// `a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode` (an
+/// actor) and `a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position`
+/// (a class and a value-type method). A `sort:` comparator that writes an outer
+/// local rebound the local from its construct tuple; `lists:sort/2` controls the
+/// comparison order, so semantic analysis now rejects the write and codegen
+/// refuses it, in every scope and every position the other list ops compile in.
+#[test]
+fn a_sort_statement_writing_an_outer_local_is_refused_in_every_scope_and_position() {
+    let op = "sort: [:a :b | n := n + 1. a < b]";
+    let positions = [
+        ("statement", "    #(3, 1, 2) OP\n    n\n"),
+        ("last", "    #(3, 1, 2) OP\n"),
+        ("do_body", "    #(1, 2) do: [:k | #(3, 1, 2) OP]\n    n\n"),
+        (
+            "to_do_body",
+            "    1 to: 2 do: [:k | #(3, 1, 2) OP]\n    n\n",
+        ),
+        ("arm", "    flag ifTrue: [#(3, 1, 2) OP]\n    n\n"),
+        ("closure", "    [:k | #(3, 1, 2) OP. n] value: 1\n"),
+        ("closure_local", "    [m := 0. #(3, 1, 2) OPM. m] value\n"),
+    ];
+    for (kind, header, method) in [
+        (
+            "actor",
+            "Actor subclass: Lo\n  state: k = 0\n",
+            "run: flag =>",
+        ),
+        ("class", "Object subclass: Lo\n", "class run: flag =>"),
+        ("value", "Value subclass: Lo\n", "run: flag =>"),
+    ] {
+        for (position, body) in positions {
+            let src = format!(
+                "{header}  {method}\n    n := 0\n{}",
+                body.replace("OPM", &op.replace("n := n", "m := m"))
+                    .replace("OP", op)
+            );
+            crate::core_erlang::tests::assert_sort_comparator_write_refused(
+                &format!("{kind} {position}"),
+                &src,
+            );
+        }
     }
 }

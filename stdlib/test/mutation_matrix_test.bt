@@ -340,14 +340,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 6
     tally stop
 
-  testClassSortOuterLocalMutation =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortLocalMutation: #(3, 1, 2) tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self assert: (MutationMatrixClass sortLocalMutationResult: #(3, 1, 2) tally: tally) equals: #(1, 2, 3)
-    tally stop
-
   testValueTypeTakeWhileOuterLocalMutation =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -404,16 +396,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 6
     tally stop
 
-  testValueTypeSortOuterLocalMutation =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortLocalMutation: #(3, 1, 2) tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self assert: (v sortLocalMutationResult: #(3, 1, 2) tally: tally) equals: #(1, 2, 3)
-    tally stop
-
-  // P3-7: groupBy: with field mutation in key block (BT-1487)
   testGroupByMutation =>
     count := self.a groupByMutation: #(1, -2, 3, -4)
     self assert: count equals: 4
@@ -849,93 +831,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
-  testClassSortInIfTrue =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfTrue: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (MutationMatrixClass
-        sortInIfTrue: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testClassSortInIfFalse =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfFalse: #(3, 1, 2)
-      flag: false
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (MutationMatrixClass
-        sortInIfFalse: #(3, 1, 2)
-        flag: true
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testClassSortInIfElse =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfElse: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    m := MutationMatrixClass
-      sortInIfElse: #(3, 1, 2)
-      flag: false
-      tally: tally
-    self assert: m > 0
-    self assert: tally count equals: n + m
-    tally stop
-
-  testClassSortInIfNil =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfNil: #(3, 1, 2)
-      flag: nil
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (MutationMatrixClass
-        sortInIfNil: #(3, 1, 2)
-        flag: 7
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testClassSortInIfNotNil =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfNotNil: #(3, 1, 2)
-      flag: 7
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (MutationMatrixClass
-        sortInIfNotNil: #(3, 1, 2)
-        flag: nil
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  // BT-6020: an outer-local write in a list-op block inside a conditional arm
-  // survives. The arm taken answers the number of block evaluations (also the
-  // outer local's final value); the arm not taken evaluates the block 0 times.
   testValueTakeWhileInIfTrue =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -1316,98 +1211,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
-  testValueSortInIfTrue =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfTrue: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (v
-        sortInIfTrue: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testValueSortInIfFalse =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfFalse: #(3, 1, 2)
-      flag: false
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (v
-        sortInIfFalse: #(3, 1, 2)
-        flag: true
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testValueSortInIfElse =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfElse: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    m := v
-      sortInIfElse: #(3, 1, 2)
-      flag: false
-      tally: tally
-    self assert: m > 0
-    self assert: tally count equals: n + m
-    tally stop
-
-  testValueSortInIfNil =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfNil: #(3, 1, 2)
-      flag: nil
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (v
-        sortInIfNil: #(3, 1, 2)
-        flag: 7
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  testValueSortInIfNotNil =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfNotNil: #(3, 1, 2)
-      flag: 7
-      tally: tally
-    self assert: n > 0
-    self assert: tally count equals: n
-    self
-      assert: (v
-        sortInIfNotNil: #(3, 1, 2)
-        flag: nil
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: n
-    tally stop
-
-  // BT-6020: an outer-local write in a list-op block inside a conditional arm
-  // survives. The arm taken answers the number of block evaluations (also the
-  // outer local's final value); the arm not taken evaluates the block 0 times.
   testActorTakeWhileInIfTrue =>
     self assert: (self.a takeWhileInIfTrue: #(1, 2, 30, 4) flag: true) equals: 3
     self assert: (self.a takeWhileInIfTrue: #(1, 2, 30, 4) flag: false) equals: 0
@@ -1488,33 +1291,6 @@ TestCase subclass: MutationMatrixTest
     self assert: (self.a flatMapInIfNotNil: #(1, 2, 3) flag: 7) equals: 3
     self assert: (self.a flatMapInIfNotNil: #(1, 2, 3) flag: nil) equals: 0
 
-  testActorSortInIfTrue =>
-    n := self.a sortInIfTrue: #(3, 1, 2) flag: true
-    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
-    self assert: (self.a sortInIfTrue: #(3, 1, 2) flag: false) equals: 0
-
-  testActorSortInIfFalse =>
-    n := self.a sortInIfFalse: #(3, 1, 2) flag: false
-    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
-    self assert: (self.a sortInIfFalse: #(3, 1, 2) flag: true) equals: 0
-
-  testActorSortInIfElse =>
-    n := self.a sortInIfElse: #(3, 1, 2) flag: true
-    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
-    m := self.a sortInIfElse: #(3, 1, 2) flag: false
-    self assert: m equals: (self.a sortLocalMutation: #(3, 1, 2))
-
-  testActorSortInIfNil =>
-    n := self.a sortInIfNil: #(3, 1, 2) flag: nil
-    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
-    self assert: (self.a sortInIfNil: #(3, 1, 2) flag: 7) equals: 0
-
-  testActorSortInIfNotNil =>
-    n := self.a sortInIfNotNil: #(3, 1, 2) flag: 7
-    self assert: n equals: (self.a sortLocalMutation: #(3, 1, 2))
-    self assert: (self.a sortInIfNotNil: #(3, 1, 2) flag: nil) equals: 0
-
-  // BT-6020: a list op two conditional arms deep.
   testClassTakeWhileInNestedIfs =>
     tally := MutationMatrixTally spawn
     self
@@ -1649,25 +1425,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: n
     tally stop
 
-  testClassSortResultInIfTrue =>
-    tally := MutationMatrixTally spawn
-    self
-      assert: (MutationMatrixClass
-        sortResultInIfTrue: #(3, 1, 2)
-        flag: true
-        tally: tally)
-      equals: #(1, 2, 3)
-    n := tally count
-    self assert: n > 0
-    self
-      assert: (MutationMatrixClass
-        sortResultInIfTrue: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: false
-    self assert: tally count equals: n
-    tally stop
-
   testClassPartitionResultInIfTrue =>
     tally := MutationMatrixTally spawn
     r := MutationMatrixClass
@@ -1747,26 +1504,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: n
     tally stop
 
-  testValueSortResultInIfTrue =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    self
-      assert: (v
-        sortResultInIfTrue: #(3, 1, 2)
-        flag: true
-        tally: tally)
-      equals: #(1, 2, 3)
-    n := tally count
-    self assert: n > 0
-    self
-      assert: (v
-        sortResultInIfTrue: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: false
-    self assert: tally count equals: n
-    tally stop
-
   testValuePartitionResultInIfTrue =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -1798,10 +1535,6 @@ TestCase subclass: MutationMatrixTest
   testActorFlatMapResultInIfTrue =>
     self assert: (self.a flatMapResultInIfTrue: #(1, 2, 3) flag: true) equals: #(1, 1, 2, 2, 3, 3)
     self assert: (self.a flatMapResultInIfTrue: #(1, 2, 3) flag: false) equals: false
-
-  testActorSortResultInIfTrue =>
-    self assert: (self.a sortResultInIfTrue: #(3, 1, 2) flag: true) equals: #(1, 2, 3)
-    self assert: (self.a sortResultInIfTrue: #(3, 1, 2) flag: false) equals: false
 
   testActorPartitionResultInIfTrue =>
     r := self.a partitionResultInIfTrue: #(1, -2, 3) flag: true
@@ -2014,56 +1747,6 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass
         flatMapInIfTrueTryDo: #(1, 2, 3)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: c
-    tally stop
-
-  testClassSortInOnDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortInOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortInIfTrueOnDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfTrueOnDo: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    c := tally count
-    self
-      assert: (MutationMatrixClass
-        sortInIfTrueOnDo: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: c
-    tally stop
-
-  testClassSortInTryDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortInTryDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortInIfTrueTryDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass
-      sortInIfTrueTryDo: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    c := tally count
-    self
-      assert: (MutationMatrixClass
-        sortInIfTrueTryDo: #(3, 1, 2)
         flag: false
         tally: tally)
       equals: 0
@@ -2294,61 +1977,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: c
     tally stop
 
-  testValueSortInOnDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortInOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortInIfTrueOnDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfTrueOnDo: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    c := tally count
-    self
-      assert: (v
-        sortInIfTrueOnDo: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: c
-    tally stop
-
-  testValueSortInTryDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortInTryDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortInIfTrueTryDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v
-      sortInIfTrueTryDo: #(3, 1, 2)
-      flag: true
-      tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    c := tally count
-    self
-      assert: (v
-        sortInIfTrueTryDo: #(3, 1, 2)
-        flag: false
-        tally: tally)
-      equals: 0
-    self assert: tally count equals: c
-    tally stop
-
-  // BT-6022: the construct as the last expression answers the op value.
   testClassTakeWhileResultInOnDo =>
     tally := MutationMatrixTally spawn
     r := MutationMatrixClass takeWhileResultInOnDo: #(1, 2, 30, 4) tally: tally
@@ -2392,21 +2020,6 @@ TestCase subclass: MutationMatrixTest
     self assert: r isOk equals: true
     self assert: r value equals: #(1, 1, 2, 2, 3, 3)
     self assert: tally count equals: 3
-    tally stop
-
-  testClassSortResultInOnDo =>
-    tally := MutationMatrixTally spawn
-    r := MutationMatrixClass sortResultInOnDo: #(3, 1, 2) tally: tally
-    self assert: r equals: #(1, 2, 3)
-    self assert: tally count > 0 equals: true
-    tally stop
-
-  testClassSortResultInTryDo =>
-    tally := MutationMatrixTally spawn
-    r := MutationMatrixClass sortResultInTryDo: #(3, 1, 2) tally: tally
-    self assert: r isOk equals: true
-    self assert: r value equals: #(1, 2, 3)
-    self assert: tally count > 0 equals: true
     tally stop
 
   testValueTakeWhileResultInOnDo =>
@@ -2460,24 +2073,6 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
-  testValueSortResultInOnDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    r := v sortResultInOnDo: #(3, 1, 2) tally: tally
-    self assert: r equals: #(1, 2, 3)
-    self assert: tally count > 0 equals: true
-    tally stop
-
-  testValueSortResultInTryDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    r := v sortResultInTryDo: #(3, 1, 2) tally: tally
-    self assert: r isOk equals: true
-    self assert: r value equals: #(1, 2, 3)
-    self assert: tally count > 0 equals: true
-    tally stop
-
-  // BT-6022: handler, non-last protected-body statement, nested on:do:, partition result.
   testClassTakeWhileInHandler =>
     tally := MutationMatrixTally spawn
     n := MutationMatrixClass takeWhileInHandler: #(1, 2, 30, 4) tally: tally
@@ -2560,27 +2155,6 @@ TestCase subclass: MutationMatrixTest
     n := MutationMatrixClass flatMapInNestedOnDo: #(1, 2, 3) tally: tally
     self assert: n equals: tally count
     self assert: n equals: 3
-    tally stop
-
-  testClassSortInHandler =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortInHandler: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortNonLastInOnDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortNonLastInOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortInNestedOnDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortInNestedOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
     tally stop
 
   testClassPartitionResultInOnDo =>
@@ -2697,30 +2271,6 @@ TestCase subclass: MutationMatrixTest
     self assert: n equals: 3
     tally stop
 
-  testValueSortInHandler =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortInHandler: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortNonLastInOnDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortNonLastInOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortInNestedOnDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortInNestedOnDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
   testValuePartitionResultInOnDo =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -2822,76 +2372,6 @@ TestCase subclass: MutationMatrixTest
     self assert: n equals: 6
     tally stop
 
-  testClassSortOnDoInDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortOnDoInDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortTryDoInDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortTryDoInDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortOnDoInToDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortOnDoInToDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortTryDoInToDo =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortTryDoInToDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortOnDoInTimes =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortOnDoInTimes: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortTryDoInTimes =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortTryDoInTimes: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortOnDoInInject =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortOnDoInInject: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortTryDoInInject =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortTryDoInInject: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortOnDoInWhile =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortOnDoInWhile: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testClassSortTryDoInWhile =>
-    tally := MutationMatrixTally spawn
-    n := MutationMatrixClass sortTryDoInWhile: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
   testValueTakeWhileOnDoInDo =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -2980,84 +2460,4 @@ TestCase subclass: MutationMatrixTest
     self assert: n equals: tally count
     self assert: n > 0 equals: true
     self assert: n equals: 6
-    tally stop
-
-  testValueSortOnDoInDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortOnDoInDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortTryDoInDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortTryDoInDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortOnDoInToDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortOnDoInToDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortTryDoInToDo =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortTryDoInToDo: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortOnDoInTimes =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortOnDoInTimes: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortTryDoInTimes =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortTryDoInTimes: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortOnDoInInject =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortOnDoInInject: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortTryDoInInject =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortTryDoInInject: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortOnDoInWhile =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortOnDoInWhile: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
-    tally stop
-
-  testValueSortTryDoInWhile =>
-    tally := MutationMatrixTally spawn
-    v := MutationMatrixValue new
-    n := v sortTryDoInWhile: #(3, 1, 2) tally: tally
-    self assert: n equals: tally count
-    self assert: n > 0 equals: true
     tally stop

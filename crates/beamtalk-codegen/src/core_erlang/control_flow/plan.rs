@@ -499,20 +499,6 @@ impl BodyEffects {
 }
 
 impl ThreadingPlan {
-    /// Creates a `ThreadingPlan` for a foldl-based loop body (`do:`, `collect:`, etc.).
-    ///
-    /// Always sets `use_direct_params = false` — foldl loops carry state in a `StateAcc`
-    /// accumulator map, so direct-parameter threading is not applicable.
-    ///
-    /// Also sets `repl_loop_mutated` on the generator when in REPL mode.
-    pub fn new(
-        generator: &mut CoreErlangGenerator,
-        body: &beamtalk_core::ast::Block,
-        condition: Option<&Expression>,
-    ) -> Self {
-        Self::new_impl(generator, body, condition, false, None, None)
-    }
-
     /// Creates a `ThreadingPlan` for a letrec-based loop body (whileTrue:, timesRepeat:, etc.).
     ///
     /// Sets `use_direct_params = true` when the body has no field mutations or

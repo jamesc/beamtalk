@@ -237,6 +237,28 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
     .expect("codegen should succeed")
 }
 
+/// BT-6034: parses `src` and runs codegen, answering the error it refuses with
+/// (`None` if it compiles). The refusal tests of a `sort:` comparator that
+/// writes an outer local, which semantic analysis rejects before codegen.
+pub(crate) fn codegen_error(src: &str) -> Option<crate::core_erlang::CodeGenError> {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    crate::core_erlang::generate_module(&module, crate::core_erlang::CodegenOptions::new("test"))
+        .err()
+}
+
+/// BT-6034: asserts codegen refuses `src` because a `sort:` comparator assigns a
+/// captured variable (never lowering it, never dropping the write).
+pub(crate) fn assert_sort_comparator_write_refused(label: &str, src: &str) {
+    match codegen_error(src) {
+        Some(crate::core_erlang::CodeGenError::UnsupportedFeature { feature, .. }) => assert!(
+            feature.contains("`sort:` comparator that assigns a captured variable"),
+            "[{label}] wrong refusal: {feature}"
+        ),
+        other => panic!("[{label}] expected the sort: comparator refusal, got {other:?}:\n{src}"),
+    }
+}
+
 /// Asserts that `src` parses with no diagnostics at all.
 ///
 /// [`codegen_named`] discards parse diagnostics and emits whatever survived

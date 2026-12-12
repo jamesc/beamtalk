@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6034 (owner-approved contract change): `doReturnedInSortBlock` of
+// `adr0131do_producer_{class,value}.bt`, a `^` of a `do:` that writes an outer
+// local inside a `sort:` comparator. It compiled (BT-3813) and answered nil;
+// the comparator write is now a compile error ("`t` is assigned in a block used
+// as the comparator of `sort:`"), reported at the assignment.
+// Inert: the runner discovers only `.bt`;
+// `adr0133_rejected_fixtures_report_the_escaping_assignment` and
+// `bt6034_sort_comparator_fixtures_name_the_comparator` (beamtalk-core) are the
+// assertions. `doReturnedInSortBlock` is the value-type column (was
+// `Adr0131DoProducerValue`), `class doReturnedInSortBlock` the class column
+// (was `Adr0131DoProducerClass`).
+
+Value subclass: Bt6034SortComparatorDoProducer
+
+  doReturnedInSortBlock =>
+    t := 0
+    @expect discarded_update
+    #(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]
+    t
+
+  class doReturnedInSortBlock =>
+    t := 0
+    @expect discarded_update
+    #(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]
+    t

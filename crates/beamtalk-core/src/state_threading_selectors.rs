@@ -171,6 +171,10 @@ pub fn assignment_threading_constructs() -> AssignmentThreadingConstructs {
     let mut collection: Vec<&'static str> = CONSTRUCTS
         .iter()
         .filter(|row| row.family == ThreadingFamily::Collection)
+        // BT-6034: a `sort:` comparator may not assign a captured local at all
+        // (`lists:sort/2` fixes the call order), so it is not a construct that
+        // threads assignments.
+        .filter(|row| row.construct != Construct::Sort)
         .map(|row| row.selector)
         .collect();
     collection.extend(
