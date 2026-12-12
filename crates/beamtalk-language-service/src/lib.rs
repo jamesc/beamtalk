@@ -263,10 +263,10 @@ struct FileData {
     has_parse_errors: bool,
     /// The file's cached type passes (the registry-aware one hover, completion
     /// and signature help read, and go-to-definition's registry-blind map), for
-    /// this text and the index
-    /// state it was computed under (BT-6041). A new `FileData` is built for
-    /// every text change and dropped with the file, so the slot is bounded by
-    /// the indexed files and an entry cannot outlive its text.
+    /// this text and the index state it was computed under (BT-6041). A new
+    /// `FileData` is built for every text change and dropped with the file, so
+    /// the slot is bounded by the indexed files and an entry cannot outlive its
+    /// text.
     analysis: AnalysisSlot,
 }
 
