@@ -839,8 +839,9 @@ fail the job. Adding either label starts a run. It used to run on every
 codegen PR, but nothing read the report and it cost about 19 runner-minutes
 per run (BT-4609); run `just core-diff` locally for the same report.
 
-The job diffs against the PR's base SHA (`github.event.pull_request.base.sha`)
-rather than a freshly fetched `origin/main`, because the base side is
+The job diffs against the first parent of the PR's merge commit (the `main`
+commit it was built on, BT-6070), not `github.event.pull_request.base.sha`,
+which can lag current `main`, and not a freshly fetched `origin/main`, because the base side is
 cached (BT-3887): `core-diff-base-snapshot` builds it from a worktree of
 that commit alone, so it's a pure function of the SHA. Cache entries saved
 from a PR branch are visible only to that branch (and the job only runs on

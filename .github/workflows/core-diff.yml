@@ -71,6 +71,15 @@ jobs:
           rust-cache-shared-key: linux-test
           erlang-cache: 'true'
 
+      # BT-6070: the base is the merge commit's first parent (the `main` commit
+      # the merge commit was built on), not `pull_request.base.sha`, which can
+      # lag current main: the checkout is the merge commit, so a lagging base
+      # would put every commit main gained since into the "PR's" .core diff.
+      # Full history (`fetch-depth: 0` above) has the parent.
+      - name: Resolve the PR base (merge commit's first parent)
+        id: base
+        run: echo "sha=$(git rev-parse --verify 'HEAD^1^{commit}')" >> "$GITHUB_OUTPUT"
+
       # BT-3887: the base-side snapshot is a pure function of the PR's base
       # SHA (`just core-diff-base-snapshot` builds it from a worktree of that
       # commit alone), so it's cached by that SHA. Cache entries saved from a
@@ -92,7 +101,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
           path: target/core-diff/base
-          key: core-diff-base-${{ runner.os }}-${{ github.event.pull_request.base.sha }}-${{ hashFiles('Justfile', '.tool-versions') }}
+          key: core-diff-base-${{ runner.os }}-${{ steps.base.outputs.sha }}-${{ hashFiles('Justfile', '.tool-versions') }}
 
       # Informational like the rest of this job: a base build failure must
       # not go red on its own (`continue-on-error`), and it leaves no partial
@@ -103,7 +112,7 @@ jobs:
         id: base-snapshot
         continue-on-error: true
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
           just core-diff-base-snapshot "$BASE_SHA" target/core-diff/base \
             || { rm -rf target/core-diff/base; exit 1; }
@@ -120,7 +129,7 @@ jobs:
       - name: Run corpus .core diff against the PR base
         id: core-diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           BASE_CACHE_HIT: ${{ steps.base-cache.outputs.cache-hit }}
         run: |
           set +e

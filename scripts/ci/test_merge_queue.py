@@ -249,6 +249,114 @@ def jobs_named(name):
                 yield path.name, job
 
 
+class PullRequestBase(unittest.TestCase):
+    """A `pull_request` run diffs against the merge commit's first parent (BT-6070).
+
+    `pull_request.base.sha` is main's tip when the PR was opened and can lag
+    current main, but the checked-out merge commit is built on current main, so
+    diffing against `base.sha` also lists what main gained since. The gates must
+    see only the PR's own change.
+    """
+
+    GIT = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+
+    def setUp(self):
+        self.doc = load(CI_YML)
+
+    def git(self, cwd, *args):
+        return subprocess.run([*self.GIT, *args], cwd=cwd, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit_file(self, repo, name, text):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", f"add {name}")
+
+    def run_pr(self, pr_files, main_gained, deep_origin=True):
+        """Build main (lagging base `b0`, then `main_gained` files), a PR branch off
+        `b0` adding `pr_files`, and their merge commit; check the merge commit out at
+        depth 1 as actions/checkout does and run the gate script with BASE_SHA = b0.
+        Returns (exit code, outputs, base, first_parent)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            origin, work = tmp / "origin", tmp / "work"
+            origin.mkdir()
+            self.git(origin, "init", "-q", "-b", "main")
+            self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            self.commit_file(origin, "README.md", "a")
+            base = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "checkout", "-q", "-b", "pr")
+            for name in pr_files:
+                self.commit_file(origin, name, "pr")
+            self.git(origin, "checkout", "-q", "main")
+            for name in main_gained:
+                self.commit_file(origin, name, "main")
+            first_parent = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+            merge = self.git(origin, "rev-parse", "HEAD")
+            self.git(tmp, "init", "-q", str(work))
+            self.git(work, "remote", "add", "origin", f"file://{origin}")
+            self.git(work, "fetch", "-q", "--depth=1", "origin", merge)
+            self.git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+            for script in ("ci_code_filter.py", "path_filter.py"):
+                (work / "scripts/ci").mkdir(parents=True, exist_ok=True)
+                (work / "scripts/ci" / script).write_text((ROOT / "scripts/ci" / script).read_text())
+            (work / ".github/workflows").mkdir(parents=True)
+            (work / ".github/workflows/ci.yml").write_text(CI_YML.read_text())
+            out = tmp / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": base, "GITHUB_OUTPUT": str(out)}
+            proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
+                                  capture_output=True, text=True, check=False)
+            pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+            return proc.returncode, pairs, base, first_parent, proc.stderr
+
+    def test_a_docs_only_pr_does_not_run_code_jobs_when_the_base_lags_main(self):
+        # main gained a Rust file and a runtime file since the PR's recorded base.
+        code, out, base, parent, err = self.run_pr(
+            ["docs/ADR/0159.md"], ["crates/beamtalk-core/src/x.rs", "runtime/apps/a/src/a.erl"])
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual(base, parent, "the scenario must have a lagging base")
+        for gate in ("code", "desktop", "core_diff_modes", "learn", "runtime", "rust", "exec",
+                     "vscode", "fixture_readers", "cluster", "corpus"):
+            self.assertEqual(out.get(gate), "false", gate)
+
+    def test_a_pr_that_changes_code_still_runs_code_jobs_when_the_base_lags_main(self):
+        code, out, _, _, err = self.run_pr(["crates/beamtalk-core/src/y.rs"], ["docs/other.md"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.get("code"), "true")
+        self.assertEqual(out.get("rust"), "true")
+        self.assertEqual(out.get("runtime"), "false")
+
+    def test_the_path_gates_follow_the_prs_files_not_mains(self):
+        # main moved runtime/; the PR touches only the VS Code extension.
+        _, out, _, _, _ = self.run_pr(["editors/vscode/src/x.ts"], ["runtime/apps/a/src/a.erl"])
+        self.assertEqual(out.get("vscode"), "true")
+        self.assertEqual(out.get("runtime"), "false")
+
+    def test_the_changes_job_and_core_diff_no_longer_read_the_event_base_sha(self):
+        # The expression, not the prose: comments explain why it is gone.
+        expr = "github.event.pull_request.base"
+        self.assertNotIn(expr, yaml.safe_dump(self.doc["jobs"]["changes"]["steps"]))
+        self.assertNotIn(expr, (WORKFLOWS / "core-diff.yml").read_text())
+
+    def test_an_unresolvable_base_fails_safe_with_every_gate_true(self):
+        # A checkout with no origin and no parent: the deepen fails, so run everything.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
+            self.git(tmp, "init", "-q", "-b", "main", ".")
+            self.git(tmp, "commit", "-q", "--allow-empty", "-m", "only")
+            proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
+                                  capture_output=True, text=True, check=False)
+            pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for gate in FULL_GATES + ["desktop"]:
+            self.assertEqual(pairs.get(gate), "true", gate)
+
+
 class ReviewWorkflow(unittest.TestCase):
     def setUp(self):
         self.review = load(REVIEW_YML)
