@@ -127,7 +127,7 @@ actor_child_start_error(ChildModule, timeout) ->
             child_class_name(ChildModule),
             initialize,
             ?ACTOR_CHILD_INIT_TIMEOUT_HINT_FMT,
-            [?BT_INITIALIZE_TIMEOUT]
+            [beamtalk_actor_start:initialize_timeout()]
         )};
 actor_child_start_error(_ChildModule, Reason) ->
     %% The stop reason of a raising `initialize` nests the error in an

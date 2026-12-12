@@ -20,6 +20,9 @@ Tests all actor behaviors:
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
+%% BT-6081: an `initialize` that outlasts the shortened (200 ms) initialize timeout.
+-define(SLOW_INIT_MS, 600).
+
 %% Logger handler callback for the stacktrace-capture tests below
 -export([bt4657_wait/0, init/1]).
 %% BT-3582: `fun ?MODULE:F/A` external fun refs stored in `__methods__` maps
@@ -1427,14 +1430,17 @@ safe_spawn_failing_initialize_always_reports_real_reason_test_() ->
 %%% BT-3992: startup ends when `initialize` returns (initialize ack)
 
 safe_spawn_does_not_wait_for_initialize_continuation_test_() ->
-    %% A continuation requested by `initialize` that runs past the 5 s
-    %% initialize timeout neither delays nor fails the spawn; it still runs
-    %% before the first message, and the ack target never reaches the state.
+    %% A continuation requested by `initialize` that runs past the initialize
+    %% timeout (shortened to 200 ms, BT-6081) neither delays nor fails the spawn;
+    %% it still runs before the first message, and the ack target never reaches
+    %% the state.
     {timeout, 30, fun() ->
         T0 = erlang:monotonic_time(millisecond),
-        {ok, Pid} = beamtalk_actor:safe_spawn(
-            test_init_ack_actor, #{mode => slow_continue, delay => 6000}
-        ),
+        {ok, Pid} = with_short_initialize_timeout(fun() ->
+            beamtalk_actor:safe_spawn(
+                test_init_ack_actor, #{mode => slow_continue, delay => ?SLOW_INIT_MS}
+            )
+        end),
         ?assert(erlang:monotonic_time(millisecond) - T0 < 2000),
         ?assert(is_process_alive(Pid)),
         State = gen_server:call(Pid, get_state, 15000),
@@ -1450,9 +1456,11 @@ safe_spawn_named_does_not_wait_for_initialize_continuation_test_() ->
         Name = bt_3992_named_ack_actor,
         unregister_if_alive(Name),
         T0 = erlang:monotonic_time(millisecond),
-        {ok, Pid} = beamtalk_actor_registry:'spawnAs'(
-            Name, test_init_ack_actor, #{mode => slow_continue, delay => 6000}
-        ),
+        {ok, Pid} = with_short_initialize_timeout(fun() ->
+            beamtalk_actor_registry:'spawnAs'(
+                Name, test_init_ack_actor, #{mode => slow_continue, delay => ?SLOW_INIT_MS}
+            )
+        end),
         ?assert(erlang:monotonic_time(millisecond) - T0 < 2000),
         unlink(Pid),
         ?assertEqual(Pid, whereis(Name)),
@@ -1503,15 +1511,17 @@ spawn_named_for_caller_unlinks_before_continuations_can_kill_caller_test_() ->
     end}.
 
 safe_spawn_slow_initialize_times_out_and_kills_test_() ->
-    %% `initialize` itself is still bounded by the 5 s timeout: the spawn
-    %% fails with `timeout` and the actor is killed.
+    %% `initialize` itself is still bounded by the initialize timeout (shortened
+    %% to 200 ms, BT-6081): the spawn fails with `timeout` and the actor is killed.
     {timeout, 30, fun() ->
         Before = erlang:processes(),
         ?assertEqual(
             {error, timeout},
-            beamtalk_actor:safe_spawn(
-                test_init_ack_actor, #{mode => slow_initialize, delay => 7000}
-            )
+            with_short_initialize_timeout(fun() ->
+                beamtalk_actor:safe_spawn(
+                    test_init_ack_actor, #{mode => slow_initialize, delay => ?SLOW_INIT_MS}
+                )
+            end)
         ),
         Leaked = [
             P
@@ -1707,7 +1717,10 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
                     begin
                         {monitors, Before} = process_info(self(), monitors),
                         ?assertEqual(
-                            Expected, beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+                            Expected,
+                            with_short_initialize_timeout(fun() ->
+                                beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+                            end)
                         ),
                         {monitors, After} = process_info(self(), monitors),
                         ?assertEqual(Before, After),
@@ -1721,9 +1734,15 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
             end}}
      || {Label, Args, Expected} <- [
             {"initialize crashes", #{mode => crash}, {error, {error, function_clause}}},
-            {"initialize times out", #{mode => slow_initialize, delay => 7000}, {error, timeout}}
+            {"initialize times out", #{mode => slow_initialize, delay => ?SLOW_INIT_MS},
+                {error, timeout}}
         ]
     ].
+
+%% BT-6081: the initialize timeout is 5 s in production. A test of its timeout
+%% path shortens it and uses an `initialize` that outlasts the short one.
+with_short_initialize_timeout(Fun) ->
+    beamtalk_test_boot:with_app_env(beamtalk_runtime, initialize_timeout_ms, 200, Fun).
 
 %% Drop DOWN messages left in this (shared) eunit process by earlier tests, so
 %% a "no stray DOWN" assertion only sees messages from its own spawn.

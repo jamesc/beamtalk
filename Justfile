@@ -2944,6 +2944,15 @@ fuzz-corpus-lint CORPUS_DIRS="stdlib/test tests/repl-protocol/cases":
 coverage-repl: build-stdlib
     scripts/coverage-repl.sh
 
+# Research tool (BT-6068), not part of `just ci` or any workflow: per-test
+# footprints and mutation results for a slice of the runtime, to find tests that
+# cover the same behaviour at more than one layer. Steps: prepare, footprints,
+# layers, mutate, report, all. See scripts/test-overlap/README.md.
+# Cross-layer test overlap report for a slice of the runtime
+[unix]
+test-overlap +STEPS="all": build-stdlib
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" scripts/test-overlap/run.sh {{ STEPS }}
+
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime
 [unix]

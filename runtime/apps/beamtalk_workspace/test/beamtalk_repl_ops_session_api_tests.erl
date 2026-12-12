@@ -128,7 +128,16 @@ attach_reports_ok_gone_and_timeout(_) ->
             ?assertEqual(gone, beamtalk_repl_ops:attach_session(Gone, Owner)),
             {ok, Busy} = beamtalk_repl_ops:start_session(<<"api-attach-busy">>, #{}),
             ok = sys:suspend(Busy),
-            ?assertEqual(timeout, beamtalk_repl_ops:attach_session(Busy, Owner)),
+            %% BT-6081: a short control timeout instead of the 5 s default.
+            ?assertEqual(
+                timeout,
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_workspace,
+                    shell_control_timeout_ms,
+                    200,
+                    fun() -> beamtalk_repl_ops:attach_session(Busy, Owner) end
+                )
+            ),
             ok = sys:resume(Busy),
             Owner ! stop
         end}}.
@@ -182,9 +191,15 @@ interrupt_of_a_wedged_session_is_a_structured_error(_) ->
         {timeout, 30, fun() ->
             {ok, Session} = beamtalk_repl_ops:start_session(<<"api-wedged">>, #{}),
             ok = sys:suspend(Session),
+            %% BT-6081: a short control timeout instead of the 5 s default.
             ?assertMatch(
                 {error, #beamtalk_error{kind = session_busy}},
-                beamtalk_repl_ops:request(<<"interrupt">>, #{}, Session)
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_workspace,
+                    shell_control_timeout_ms,
+                    200,
+                    fun() -> beamtalk_repl_ops:request(<<"interrupt">>, #{}, Session) end
+                )
             ),
             ok = sys:resume(Session)
         end}}.

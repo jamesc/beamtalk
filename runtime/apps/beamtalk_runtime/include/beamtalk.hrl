@@ -201,7 +201,12 @@
 %% `beamtalk_node_monitor`'s connect-/reload-time shape-skew comparison
 %% (Phase 4) all share this single source of truth rather than each pinning
 %% its own literal (AGENTS.md "No duplicate implementations").
--define(BT_REMOTE_CALL_TIMEOUT, 5000).
+%% The value is read through `beamtalk_call_failure:remote_call_timeout/0`: 5000
+%% unless the `beamtalk_runtime` application variable `remote_call_timeout_ms`
+%% says otherwise. The override is for tests of the timeout path (BT-6081);
+%% nothing sets it in production.
+-define(BT_REMOTE_CALL_TIMEOUT_DEFAULT, 5000).
+-define(BT_REMOTE_CALL_TIMEOUT, beamtalk_call_failure:remote_call_timeout()).
 
 %% @doc BT-5231 (ADR 0126 BT-5193 amendment): timeout (ms) for
 %% `beamtalk_actor_registry:actor_started_at/1`'s remote start-time read.

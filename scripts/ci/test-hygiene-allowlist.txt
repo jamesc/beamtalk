@@ -1,5 +1,5 @@
 # Existing test sites that reach into runtime internals (BT-6052); read by scripts/ci/lint-test-hygiene.escript.
-# Line: <kind>	<path>	<count>	<reason>. kind is replace-state or ets-write. The count is exact and the list only
+# Line: <kind>	<path>	<count>	<reason>. kind is replace-state, ets-write or sleep. The count is exact and the list only
 # shrinks: a new site fails the lint, and so does a count that is now too high (lower or delete the entry).
 # Classifying each site, and converting the ones that should use the public API, is BT-6066.
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_readers_tests.erl	1	pre-existing; to be classified in BT-6066
@@ -58,3 +58,47 @@ replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_lifecycle_te
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_primitives_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_changelog_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_revert_tests.erl	1	pre-existing; to be classified in BT-6066
+# Existing sleeps with no `%% sleep: <why>` note (BT-6081): a `timer:sleep/1` or a `receive ... after N -> ok` that is not a bounded
+# wait for a message. Each is reviewed in a later batch: replace it with beamtalk_test_wait, or keep it and add the note.
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tracing_tests.erl	6	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	6	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_behaviour_intrinsics_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_bounded_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_in_caller_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_monitor_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_shadow_flags_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_sup_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_dist_global_scope_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	4	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_future_tests.erl	3	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_hot_reload_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_logging_config_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_node_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_object_watch_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_runtime_sup_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_script_harness_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_stdlib_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	5	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_runtime/test/beamtalk_system_announcements_tests.erl	3	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_stdlib/test/beamtalk_timer_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_stdlib/test/beamtalk_transcript_facade_tests.erl	3	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_stdlib/test/beamtalk_transcript_stream_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_test_support/src/beamtalk_test_class_teardown.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_test_support/src/beamtalk_test_proc.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl	5	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_recheck_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_dev_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_server_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_subscriptions_tests.erl	2	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_session_table_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_app_hook_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_executor_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_findings_store_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_flush_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_shape_store_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_signature_store_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl	1	unreviewed; BT-6081 later batch
+sleep	runtime/apps/beamtalk_workspace/test/beamtalk_ws_handler_tests.erl	2	unreviewed; BT-6081 later batch

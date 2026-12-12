@@ -762,6 +762,10 @@ struct TestPipeline {
     /// BT-4821: raw output (`beamtalk test --raw-mfa`): every frame for each
     /// failure, hidden ones included, with its raw MFA beside the display name.
     raw_mfa: bool,
+    /// BT-6061: `beamtalk test --profile`: the `BUnit` run is profiled
+    /// (`beamtalk_test_runner:profile_run/1`) and the report is printed, or
+    /// carried in the JSON document.
+    profile: bool,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -836,6 +840,10 @@ impl TestPipeline {
 /// `jobs` controls test class concurrency: `0` = auto (scheduler count),
 /// `1` = sequential, `N` = up to N concurrent classes.
 #[instrument(skip_all)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env travels as an explicit argument (BT-6056)"
+)]
 pub fn run_tests(
     env: &Env,
     path: &str,
@@ -843,6 +851,7 @@ pub fn run_tests(
     jobs: usize,
     quiet: bool,
     raw_mfa: bool,
+    profile: bool,
     format: super::OutputFormat,
 ) -> Result<()> {
     info!("Starting BUnit test run");
@@ -875,6 +884,7 @@ pub fn run_tests(
         jobs,
     )?;
     pipeline.raw_mfa = raw_mfa;
+    pipeline.profile = profile;
     pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
@@ -1305,6 +1315,7 @@ fn initialize_pipeline(
         package_ebin_dirs: Vec::new(),
         jobs,
         raw_mfa: false,
+        profile: false,
         format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
@@ -2026,7 +2037,7 @@ fn test_report_json(
         failed += native.failed;
     }
 
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "success": failed == 0,
         "classes": classes,
         "native_output": native_output,
@@ -2038,7 +2049,16 @@ fn test_report_json(
             "skipped": skipped,
             "duration_secs": duration_secs,
         },
-    })
+    });
+    // BT-6061: present only for a `--profile` run, as the runtime builds it
+    // (`beamtalk_tracing:profile_json/1`): `{wall_ms, methods: [...]}`.
+    if let Some(profile) = results
+        .and_then(|r| r.bunit.as_ref())
+        .and_then(|b| b.profile.as_ref())
+    {
+        report["profile"] = profile.json.clone();
+    }
+    report
 }
 
 /// Phase 4: Aggregate and report test results.
@@ -2171,6 +2191,12 @@ fn report_results(
             "{}",
             test_report_json(pipeline, Some(results), elapsed_secs)
         );
+    }
+    // BT-6061: the table the runtime renders (`beamtalk_tracing:profile_text/1`),
+    // the same text `Tracing profile:` prints at the REPL.
+    if let Some(profile) = results.bunit.as_ref().and_then(|b| b.profile.as_ref()) {
+        super::human_line(pipeline.format, "");
+        super::human_line(pipeline.format, &profile.text);
     }
     super::human_line(pipeline.format, "");
     if total_failed == 0 {

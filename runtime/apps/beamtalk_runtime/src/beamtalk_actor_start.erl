@@ -34,6 +34,7 @@ before the split.
     await_initialize/1,
     await_initialize/2,
     await_initialize/3,
+    initialize_timeout/0,
     native_backing_module/1,
     native_started/1,
     native_stop_observer_wait/3,
@@ -42,6 +43,18 @@ before the split.
     start_link_and_await/3,
     start_monitor_and_await/3
 ]).
+
+-doc """
+How long a starter waits for a new actor's `initialize` to return, in ms:
+`?BT_INITIALIZE_TIMEOUT` (5000) unless the `beamtalk_runtime` application
+variable `initialize_timeout_ms` says otherwise. The override exists so a test
+of the timeout path does not wait out the default (BT-6081); nothing sets it in
+production. Same convention as `init_wait_timeout_ms` in
+`beamtalk_supervisor_init_gate`.
+""".
+-spec initialize_timeout() -> pos_integer().
+initialize_timeout() ->
+    application:get_env(beamtalk_runtime, initialize_timeout_ms, ?BT_INITIALIZE_TIMEOUT).
 
 %% What a successful initialize wait does with the start monitor: `release`
 %% removes it (every plain spawn), `keep` hands it to the caller
@@ -90,7 +103,7 @@ process always reports the true exit reason.
 -spec await_initialize(pid(), reference()) -> ok | {error, term()}.
 await_initialize(Pid, MonRef) ->
     await_initialize_sys(
-        Pid, MonRef, fun(P) -> sys:get_state(P, ?BT_INITIALIZE_TIMEOUT) end, release
+        Pid, MonRef, fun(P) -> sys:get_state(P, initialize_timeout()) end, release
     ).
 
 %% The sys-based wait behind await_initialize/2: `SysCall` is a `sys` call
@@ -160,7 +173,7 @@ await_initialize(Pid, MonRef, AckRef) ->
 
 await_initialize(Pid, MonRef, none, Mode) ->
     await_initialize_sys(
-        Pid, MonRef, fun(P) -> sys:get_state(P, ?BT_INITIALIZE_TIMEOUT) end, Mode
+        Pid, MonRef, fun(P) -> sys:get_state(P, initialize_timeout()) end, Mode
     );
 await_initialize(Pid, MonRef, AckRef, Mode) ->
     receive
@@ -172,7 +185,7 @@ await_initialize(Pid, MonRef, AckRef, Mode) ->
                     settle_monitor(Mode, MonRef);
                 {'DOWN', MonRef, process, Pid, Reason} ->
                     {error, Reason}
-            after ?BT_INITIALIZE_TIMEOUT ->
+            after initialize_timeout() ->
                 erlang:demonitor(MonRef, [flush]),
                 {error, timeout}
             end
@@ -185,7 +198,7 @@ await_initialize(Pid, MonRef, AckRef, Mode) ->
             Pid,
             MonRef,
             fun(P) ->
-                sys:replace_state(P, fun strip_init_ack_key/1, ?BT_INITIALIZE_TIMEOUT)
+                sys:replace_state(P, fun strip_init_ack_key/1, initialize_timeout())
             end,
             Mode
         )

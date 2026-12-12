@@ -857,12 +857,10 @@ pub(in crate::core_erlang) enum ClassMethodDefect {
     /// that was not lifted for this scope. BT-6015: likewise a value-type
     /// loop labelled `SelfSendInBody` or `InlineConditionalThreadedWrite`.
     StateAccLoopForLiftedGuard,
-    /// BT-6019: a `StateAcc` loop in a cell scope whose fallback reason is none
-    /// of the two that stay there: `ConditionStateEffects` (a `whileTrue:`
-    /// condition that writes an outer local, BT-6035) and the tier-2 value
-    /// call / inlined evaluated block on a threaded local
-    /// (`Tier2ValueCallOnThreaded`, `NestedLoopIsStateAcc`). Any other reason
-    /// is a guard that was not lifted for this scope, or a label hiding one.
+    /// BT-6019, BT-6098: a `StateAcc` loop in a cell scope whose fallback reason
+    /// is not `ConditionStateEffects` (a `whileTrue:` condition that writes an
+    /// outer local, BT-6035), the one reason that stays. Any other reason is a
+    /// guard that was not lifted for this scope, or a label hiding one.
     StateAccLoopForUnexpectedReason,
     /// A versioned `Bind` / `Return` of the actor `State` family produced at
     /// method level (outside every threading frame, where `State` is not the
@@ -1920,9 +1918,8 @@ impl VerifyWalk<'_> {
                 at,
             });
         }
-        // BT-6019: a cell-scope loop is `StateAcc` for exactly two reasons
-        // (`ConditionStateEffects`, BT-6035, and the tier-2 value call family).
-        // Anything else is an unlifted guard or a label hiding one. The reasons
+        // BT-6019, BT-6098: a cell-scope loop is `StateAcc` for exactly one reason
+        // (`ConditionStateEffects`, BT-6035). Anything else is an unlifted guard or a label hiding one. The reasons
         // the checks above already name (`NoThreadedLocals`, the lifted and
         // retired guards) keep their own defect and are not reported twice.
         // `None` is a hand-built frame, not a loop's fallback.
@@ -1935,10 +1932,7 @@ impl VerifyWalk<'_> {
             && let ThreadingMode::StateAcc(reason) = mode
             && !matches!(
                 reason,
-                StateAccFallbackReason::None
-                    | StateAccFallbackReason::ConditionStateEffects
-                    | StateAccFallbackReason::Tier2ValueCallOnThreaded
-                    | StateAccFallbackReason::NestedLoopIsStateAcc
+                StateAccFallbackReason::None | StateAccFallbackReason::ConditionStateEffects
             )
         {
             self.errors.push(VerifyError::ActorStateInClassMethod {

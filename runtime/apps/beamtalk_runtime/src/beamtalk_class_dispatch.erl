@@ -1189,8 +1189,10 @@ instantiation_call(ClassPid, Request, Selector, Timeout0) ->
     end.
 
 -spec instantiation_call_timeout(call_timeout()) -> timeout().
-instantiation_call_timeout(default) -> ?BT_INITIALIZE_TIMEOUT + ?BT_INSTANTIATION_CALL_MARGIN;
-instantiation_call_timeout(Timeout) -> Timeout.
+instantiation_call_timeout(default) ->
+    beamtalk_actor_start:initialize_timeout() + ?BT_INSTANTIATION_CALL_MARGIN;
+instantiation_call_timeout(Timeout) ->
+    Timeout.
 
 -doc """
 Raise the structured `timeout` error for a class method the class process did

@@ -131,6 +131,7 @@
     'Timer',
     'Tls',
     'Tracing',
+    'TracingProfile',
     'Transcript',
     'TranscriptStream',
     'True',

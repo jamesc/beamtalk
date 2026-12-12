@@ -1,0 +1,58 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// TracingProfile — what `Tracing profile:` answers: the block's value, how
+/// long it took, and the methods that cost the most while it ran (BT-6061).
+///
+/// A frozen snapshot, built by `Tracing profile:` and `Tracing profile:top:`.
+/// `methods` is a list of dictionaries, one per `{class, selector}` pair of
+/// actor methods that ran during the block, the most expensive first (total
+/// time, then call count), at most N of them (10 unless `top:` says
+/// otherwise). Each has:
+///
+/// - `#class`: the class name (String);
+/// - `#selector`: the method (Symbol);
+/// - `#calls`: how often it ran;
+/// - `#total_us`: total time in microseconds;
+/// - `#mean_us`: mean time per call in microseconds;
+/// - `#errors`: how many calls raised or timed out.
+///
+/// At the REPL a profile prints as a table. `asDictionary` is the structured
+/// form, with the keys the MCP `profile` tool and `beamtalk test --profile
+/// --format json` use: `#value`, `#wall_ms` and `#methods`.
+///
+/// ## Examples
+/// ```beamtalk
+/// profile := Tracing profile: [1 + 2]
+/// profile value    // => 3
+/// profile methods  // => #()
+/// profile asDictionary keys size  // => 3
+/// ```
+sealed typed Value subclass: TracingProfile
+  /// What the profiled block answered.
+  field: value :: Object = nil
+  /// Wall time of the block in milliseconds.
+  field: wallMs :: Float = 0.0
+  /// The most expensive methods, one dictionary per `{class, selector}`.
+  field: methods :: List(Dictionary) = #()
+
+  /// The profile as plain data: `#{#value => _, #wall_ms => _, #methods => _}`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Tracing profile: [42]) asDictionary at: #value   // => 42
+  /// ```
+  asDictionary -> Dictionary =>
+    #{#value => self value, #wall_ms => self wallMs, #methods => self methods}
+
+  // === Printing ===
+
+  /// A readable table: the wall time and the value, then one row per method,
+  /// most expensive first. The same text `beamtalk test --profile` prints.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Tracing profile: [1 + 2]) printString includesSubstring: "ms wall"   // => true
+  /// ```
+  printString -> String =>
+    (Erlang beamtalk_tracing) profileText: self asDictionary

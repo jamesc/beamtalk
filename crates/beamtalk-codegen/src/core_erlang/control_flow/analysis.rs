@@ -1065,24 +1065,13 @@ impl CoreErlangGenerator {
     ///
     /// Such an inner loop returns a `{value, StateAcc}` tuple whose `element(2, …)` must
     /// be unpacked to thread the local back out; that is only possible when the outer loop
-    /// uses `StateAcc` mode, so the presence of this pattern disqualifies direct-params.
+    /// uses `StateAcc` mode, so the presence of this pattern disqualifies direct-params
+    /// where the guard is kept (a value type).
     pub(super) fn expr_has_nested_counted_loop_threading(
         &self,
         expr: &Expression,
         threaded_locals: &[String],
     ) -> bool {
-        self.nested_counted_loop_body(expr, threaded_locals)
-            .is_some()
-    }
-
-    /// BT-6032: the body block of the nested counted loop
-    /// [`Self::expr_has_nested_counted_loop_threading`] finds in `expr`, with
-    /// the locals that loop itself threads.
-    pub(super) fn nested_counted_loop_body<'a>(
-        &self,
-        expr: &'a Expression,
-        threaded_locals: &[String],
-    ) -> Option<(&'a beamtalk_core::ast::Block, Vec<String>)> {
         use beamtalk_core::ast::MessageSelector;
 
         let inner = match expr.unwrap_parens() {
@@ -1095,7 +1084,7 @@ impl CoreErlangGenerator {
             ..
         } = inner
         else {
-            return None;
+            return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         let body_block = match Self::block_arg_for_selector(&sel, arguments) {
@@ -1104,17 +1093,15 @@ impl CoreErlangGenerator {
             {
                 block
             }
-            _ => return None,
+            _ => return false,
         };
 
         // The inner counted loop threads back exactly the outer locals its own body
         // mutates (read+write or write-only). If any of those overlap the threaded set
         // the outer loop must thread, the inner tuple must be unpacked into StateAcc.
-        let inner_threaded = self.loop_threaded_locals(body_block, None);
-        inner_threaded
+        self.loop_threaded_locals(body_block, None)
             .iter()
             .any(|v| threaded_locals.contains(v))
-            .then_some((body_block, inner_threaded))
     }
 
     /// BT-6033, `Fault::KeepListOpFallbackMirror` only: whether `expr` (through
