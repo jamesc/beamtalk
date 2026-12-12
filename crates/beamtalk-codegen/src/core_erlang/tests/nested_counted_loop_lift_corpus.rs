@@ -23,7 +23,7 @@
 //!    module through `erlc`;
 //! 2. in a cell scope no loop is `StateAcc` at all, so none for
 //!    `NestedCountedLoopMutation` (the label this guard now has, instead of the
-//!    `ControlFlowMutations` / `ValueTypeContext` masks it used to fall into);
+//!    `ControlFlowMutations` / `Other("ValueType context")` masks it used to fall into);
 //! 3. with the guard put back ([`Fault::KeepNestedCountedLoopGuard`], the
 //!    pre-fix behaviour) every cell whose inner loop writes an outer local is
 //!    rejected by the verifier (`StateAccLoopForLiftedGuard`), the check that
@@ -303,4 +303,37 @@ fn value_type_keeps_the_nested_counted_loop_guard() {
         }
     }
     assert!(checked > 50, "{checked}");
+}
+
+/// Inner loops that a cell scope still sends to `StateAcc` for another guard
+/// (a tier-2 value call on `t`, a nested list op the tuple accumulator cannot
+/// carry), nested in each outer form. The outer loop's own recursive guards
+/// see them too, so it must stay off a mode that has no `StateAcc` to unpack
+/// the inner `{value, StateAcc}` result into: the doc's "unpacks through the
+/// outer loop's own frame" branch.
+const STATE_ACC_INNERS: &[&str] = &[
+    "blk := [:v | v + 1]. 1 to: 2 do: [:x | t := blk value: t]",
+    "2 timesRepeat: [#(1, 2) do: [:x | t := t + x. #(3) do: [:y | t := t + y]]]",
+];
+
+/// Proof 1b: an inner loop that stays `StateAcc` in a cell scope, nested in a
+/// lifted outer loop, still passes the verifier and `erlc`.
+#[test]
+fn inner_state_acc_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
+    let mut rows = Vec::new();
+    for &scope in CELL_SCOPES {
+        let mut methods = String::new();
+        for (o, outer) in OUTERS.iter().enumerate() {
+            for (i, inner) in STATE_ACC_INNERS.iter().enumerate() {
+                methods.push_str(&method(scope, &format!("sa{o}x{i}"), outer, inner));
+            }
+        }
+        let src = module(scope, &methods);
+        super::assert_parses(&src);
+        assert_eq!(verifier_report(&src, None), None, "{scope:?}");
+        if erlc_available() {
+            rows.push((format!("{scope:?}"), codegen(&src)));
+        }
+    }
+    assert_all_compile_through_erlc(&rows);
 }

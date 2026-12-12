@@ -438,8 +438,9 @@ impl BodyEffects {
         });
 
         // Detect a nested counted loop that mutates a threaded outer local.
-        // Such an inner loop returns a `{value, StateAcc}` tuple; the outer loop must
-        // unpack `element(2, …)` to propagate the local — only possible in StateAcc mode.
+        // Outside a cell scope such an inner loop returns a `{value, StateAcc}` tuple that
+        // only a `StateAcc` outer loop can unpack; a cell scope lifts it
+        // (`LoopGuards::nested_counted_loops_need_state`).
         let has_nested_counted_loop_mutation = body.body.iter().any(|s| {
             Self::statement_and_producer_sites(generator, &s.expression)
                 .into_iter()
