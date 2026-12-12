@@ -145,8 +145,9 @@ profile_expression(Params, SessionPid) ->
 %% `code` is spliced into the block as it is: this does not check that its
 %% brackets pair (the compiler owns that rule, and a second lexer here would
 %% drift from it). A stray closer in `code` therefore ends the block early; that
-%% is the caller's own eval in their own session, and the reply is an error when
-%% the final value is not a report.
+%% is the caller's own eval in their own session. Accepted: the reply is an
+%% error when the final value is not a report, but code that ends in a profile of
+%% its own can come back as a valid report that leaves the earlier work out.
 -spec profile_code(binary(), term(), pid()) -> beamtalk_repl_ops:op_result().
 profile_code(Code, Top, SessionPid) ->
     case Top of

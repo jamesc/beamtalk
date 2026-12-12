@@ -356,7 +356,9 @@ timeouts), unordered.
 """.
 -spec profile_end(reference(), term()) -> [map()].
 profile_end(Token, Baseline) ->
-    gen_server:call(?MODULE, {profile_end, Token, Baseline}).
+    %% No timeout: the run already happened, and a report lost to a busy store
+    %% would lose the run's own result with it.
+    gen_server:call(?MODULE, {profile_end, Token, Baseline}, infinity).
 
 -doc "Clear all trace events and aggregate stats.".
 -spec clear() -> ok.
