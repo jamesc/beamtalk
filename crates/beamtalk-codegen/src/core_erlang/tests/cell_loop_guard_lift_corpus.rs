@@ -367,6 +367,88 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
     );
 }
 
+/// The reasons a cell-scope loop is still `StateAcc` (BT-6019): the verifier's
+/// `StateAccLoopForUnexpectedReason` allows exactly these.
+fn is_staying_reason(mode: &str) -> bool {
+    mode == "StateAcc:ConditionStateEffects"
+        || mode == "StateAcc:Tier2ValueCallOnThreaded"
+        || mode == "StateAcc:NestedLoopIsStateAcc"
+}
+
+/// Loops whose condition writes an outer local (BT-6035) and a threaded
+/// local assigned from a block value (tier-2): the two shapes that stay
+/// `StateAcc` in a cell scope. `{s}` is not used.
+const STAYING_BODIES: &[&str] = &[
+    "i := 0. [i := i + 1. i < 3] whileTrue: [acc := acc + i]",
+    "i := 0. [i := i + 1. i < 3] whileTrue",
+    "i := 0. [i := i + 1. i > 3] whileFalse: [acc := acc + i]",
+    "1 to: 3 do: [:x | acc := [acc + x] value]",
+    "2 timesRepeat: [1 to: 2 do: [:x | acc := [acc + x] value]]",
+];
+
+/// BT-6019, proof 5: over the generated grid, plus the shapes that stay, no
+/// cell-scope `StateAcc` loop carries any reason but the ones that stay, and
+/// none hides behind `Other` (a class method's `ConditionStateEffects` used to
+/// read `Other("ValueType context")`). The verifier rejects any other reason
+/// (`StateAccLoopForUnexpectedReason`), so this also holds for every
+/// compiled stdlib method.
+#[test]
+fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
+    let mut staying = std::collections::BTreeSet::new();
+    let mut sources: Vec<(Scope, String, String)> = Vec::new();
+    for cell in cells(CELL_SCOPES) {
+        sources.push((cell.scope, module(cell.scope, &cell.method), cell.method));
+    }
+    for (n, body) in STAYING_BODIES.iter().enumerate() {
+        for scope in CELL_SCOPES {
+            let src_body = format!("acc := 0\n{body}\nacc");
+            let lines = match scope {
+                Scope::ActorClosure => {
+                    format!("blk := [:ys | acc := 0\n{body}\nacc]\nblk value: 1")
+                }
+                _ => src_body,
+            };
+            let side = if *scope == Scope::ClassMethod {
+                "class "
+            } else {
+                ""
+            };
+            let indented = lines
+                .lines()
+                .map(|l| format!("    {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let m = format!("  {side}stay{n} =>\n{indented}\n\n");
+            sources.push((*scope, module(*scope, &m), m));
+        }
+    }
+    for (scope, src, method) in &sources {
+        super::assert_parses(src);
+        for (meth, mode) in modes(src, None) {
+            if mode.starts_with("StateAcc") {
+                assert!(
+                    is_staying_reason(&mode),
+                    "{scope:?}: {meth} {mode}\n{method}"
+                );
+                staying.insert((format!("{scope:?}"), mode));
+            }
+        }
+    }
+    // Not vacuous: both reasons that stay are reached, in an actor method and
+    // in a class method.
+    for scope in ["ActorMethod", "ClassMethod"] {
+        for reason in [
+            "StateAcc:ConditionStateEffects",
+            "StateAcc:Tier2ValueCallOnThreaded",
+        ] {
+            assert!(
+                staying.contains(&(scope.to_string(), reason.to_string())),
+                "{scope} {reason} not reached: {staying:?}"
+            );
+        }
+    }
+}
+
 /// Proof 3: the pre-fix guards (`KeepCellLoopGuards`) put every self-send cell
 /// back on `StateAcc`, which the verifier rejects.
 #[test]

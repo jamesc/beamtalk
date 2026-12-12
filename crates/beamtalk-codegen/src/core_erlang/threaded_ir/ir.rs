@@ -71,7 +71,18 @@ pub(in crate::core_erlang) enum StateAccFallbackReason {
     /// BT-6033: a destructure assignment as the last expression of a fold
     /// body. Retired like [`Self::NestedListOpCrossScope`].
     DestructureAsLastExpr,
-    /// Any other guard (tier-2 value call, `^` in a field-writing body, not a letrec loop, value-type
+    /// BT-6019: a threaded local is assigned from a tier-2 value call or an
+    /// inlined evaluated block (`t := blk value: t`, `t := [t := t + 1. t] value`).
+    /// The block's own frame hands back `{Result, StateAcc}`, which only a
+    /// `StateAcc` loop unpacks. One of the two reasons a cell-scope loop may
+    /// still be `StateAcc` (with [`Self::ConditionStateEffects`]).
+    Tier2ValueCallOnThreaded,
+    /// BT-6019: a counted loop whose nested counted loop is itself `StateAcc`
+    /// (for [`Self::Tier2ValueCallOnThreaded`] in the inner body): the inner
+    /// loop returns `{value, StateAcc}`, which only a `StateAcc` outer loop
+    /// unpacks. Allowed in a cell scope for the same reason as the inner one.
+    NestedLoopIsStateAcc,
+    /// Any other guard (`^` in a field-writing body, not a letrec loop, value-type
     /// context). Nothing branches on which, so the census lumps them under
     /// `Other`; the detail only keeps the `--warn-stateacc` text actionable.
     Other(&'static str),
@@ -98,6 +109,12 @@ impl std::fmt::Display for StateAccFallbackReason {
             }
             Self::DestructureAsLastExpr => {
                 write!(f, "destructure assignment as last expression")
+            }
+            Self::Tier2ValueCallOnThreaded => {
+                write!(f, "tier-2 value call on threaded local")
+            }
+            Self::NestedLoopIsStateAcc => {
+                write!(f, "nested counted loop that is itself StateAcc")
             }
             Self::Other(detail) => write!(f, "{detail}"),
         }

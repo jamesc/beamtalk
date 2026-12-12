@@ -1043,7 +1043,9 @@ impl ThreadingPlan {
             if matches!(
                 diagnosed,
                 StateAccFallbackReason::NestedCountedLoopMutation
-                    | StateAccFallbackReason::Other("nested counted loop that is itself StateAcc")
+                    | StateAccFallbackReason::NestedLoopIsStateAcc
+                    | StateAccFallbackReason::Tier2ValueCallOnThreaded
+                    | StateAccFallbackReason::ConditionStateEffects
             ) {
                 return diagnosed;
             }
@@ -1067,11 +1069,11 @@ impl ThreadingPlan {
         if let Some(reason) = &effects.kept_mirror {
             reason.clone()
         } else if effects.has_tier2_threaded_assign {
-            StateAccFallbackReason::Other("tier-2 value call on threaded local")
+            StateAccFallbackReason::Tier2ValueCallOnThreaded
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
         } else if effects.nested_counted_loop_is_state_acc {
-            StateAccFallbackReason::Other("nested counted loop that is itself StateAcc")
+            StateAccFallbackReason::NestedLoopIsStateAcc
         } else if guards.nested_counted_loops_need_state(effects) {
             StateAccFallbackReason::NestedCountedLoopMutation
         } else if guards.cf_mutations_need_state(effects) {
