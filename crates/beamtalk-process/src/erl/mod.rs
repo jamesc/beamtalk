@@ -377,8 +377,16 @@ mod tests {
     /// nothing, `Some(None)` when it removes the variable.
     #[allow(clippy::option_option)] // the three cases are what the tests assert
     fn env_of(cmd: &Command, name: &str) -> Option<Option<String>> {
+        // Windows environment names are case-insensitive (`Path` is `PATH`),
+        // and `Command` keeps the spelling it saw first.
         cmd.get_envs()
-            .find(|(k, _)| *k == OsStr::new(name))
+            .find(|(k, _)| {
+                if cfg!(windows) {
+                    k.to_string_lossy().eq_ignore_ascii_case(name)
+                } else {
+                    *k == OsStr::new(name)
+                }
+            })
             .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
