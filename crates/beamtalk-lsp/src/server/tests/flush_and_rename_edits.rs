@@ -489,13 +489,13 @@ fn should_defer_reload_publish_for_preload_requires_open_and_in_progress() {
 
     let mut service = SimpleLanguageService::new();
     assert!(
-        !should_defer_reload_publish_for_preload(&Mutex::new(service.clone()), &open_paths, &uri),
+        !should_defer_reload_publish_for_preload(&RwLock::new(service.clone()), &open_paths, &uri),
         "preload settled: nothing to race, must not defer an open file's publish"
     );
 
     service.set_preload_in_progress(true);
     assert!(
-        should_defer_reload_publish_for_preload(&Mutex::new(service.clone()), &open_paths, &uri),
+        should_defer_reload_publish_for_preload(&RwLock::new(service.clone()), &open_paths, &uri),
         "preload in-flight and URI open: must defer to republish_open_diagnostics"
     );
 
@@ -503,7 +503,7 @@ fn should_defer_reload_publish_for_preload_requires_open_and_in_progress() {
         Utf8PathBuf::from_path_buf(temp.join("activity_outcome.bt")).expect("temp path is UTF-8");
     let closed_uri = Url::from_file_path(closed_path.as_std_path()).expect("path → uri");
     assert!(
-        !should_defer_reload_publish_for_preload(&Mutex::new(service), &open_paths, &closed_uri),
+        !should_defer_reload_publish_for_preload(&RwLock::new(service), &open_paths, &closed_uri),
         "preload in-flight but URI not open: nothing will ever resend it, must publish now"
     );
 }
