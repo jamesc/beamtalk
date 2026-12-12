@@ -19,6 +19,13 @@ use beamtalk_core::ast::{
 };
 use beamtalk_core::source_analysis::Span;
 
+/// One cascade message's decomposed shape — selector, arguments, and the
+/// message's own span — as [`CoreErlangGenerator::cascade_self_dispatch_messages`]
+/// passes it around.
+/// Named so the type isn't repeated (and so clippy's `type_complexity`
+/// lint stays quiet about the tuple).
+type CascadeSelfMessage<'e> = (&'e MessageSelector, &'e [Expression], Span);
+
 /// Which effects [`CoreErlangGenerator::subexpr_needs_prelude`]'s probe counts
 /// as needing a prelude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +137,20 @@ impl CoreErlangGenerator {
                 prelude: Vec::new(),
                 value: ValueRef::Doc(doc),
             });
+        }
+
+        // BT-6036: the producer for a dispatching actor self-send (and for a
+        // state-threading `super` send) was deleted with the non-cell actor
+        // lowering (ADR 0156, BT-6014): an actor instance method lowers in cell
+        // mode, where `in_actor_instance_context` is false. The probes still
+        // answer `true` for a bare generator in that context, so refuse here:
+        // compiling the send through the generic path would fail at run time
+        // with `calling_self`.
+        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
+            return Err(super::CodeGenError::Internal(format!(
+                "a self or super send needing a State-threading prelude has no lowering \
+                 outside cell mode (span {span:?})"
+            )));
         }
 
         // BT-3910 (ADR 0131 §1): a local assignment in value position is a
@@ -490,11 +511,81 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// For a cascade whose underlying receiver is a bare `self` in Actor
+    /// instance context, the list of `(selector, arguments, span)` for
+    /// every message — the first message folded out of `receiver` per
+    /// the parser's own cascade shape (`generate_cascade`'s doc comment),
+    /// then `messages` in order — when EVERY message would dispatch
+    /// through [`Self::generate_self_dispatch`] were it a standalone
+    /// self-send. `None` when the cascade doesn't qualify: a non-`self`
+    /// receiver (an ordinary remote/class-method send — unaffected, same
+    /// as before this ADR), or any message whose selector is intercepted
+    /// before self-dispatch (binary — already rejected by
+    /// `generate_cascade` itself for cascades — or a well-known
+    /// intrinsic).
+    fn cascade_self_dispatch_messages<'e>(
+        &self,
+        receiver: &'e Expression,
+        messages: &'e [CascadeMessage],
+    ) -> Option<Vec<CascadeSelfMessage<'e>>> {
+        if !self.in_actor_instance_context() {
+            return None;
+        }
+        let (underlying_receiver, first): (&Expression, Option<CascadeSelfMessage<'e>>) =
+            match receiver {
+                Expression::MessageSend {
+                    receiver: inner,
+                    selector,
+                    arguments,
+                    span,
+                    is_cast: false,
+                    ..
+                } => (
+                    inner.as_ref(),
+                    Some((selector, arguments.as_slice(), *span)),
+                ),
+                _ => (receiver, None),
+            };
+        if !underlying_receiver.is_self() {
+            return None;
+        }
+        let mut all: Vec<CascadeSelfMessage<'e>> = Vec::with_capacity(messages.len() + 1);
+        all.extend(first);
+        for msg in messages {
+            all.push((&msg.selector, msg.arguments.as_slice(), msg.span));
+        }
+        if all.is_empty()
+            || !all
+                .iter()
+                .all(|(selector, ..)| Self::selector_dispatches_via_self(selector))
+        {
+            return None;
+        }
+        Some(all)
+    }
+
     /// `true` inside an Actor *instance* method — the only context in
     /// which a self-send threads `State` (a class method threads nothing,
     /// ADR 0130; same exclusion as the planner's).
     pub(super) fn in_actor_instance_context(&self) -> bool {
         self.context == CodeGenContext::Actor && !self.in_class_method() && !self.in_cell_closure()
+    }
+
+    /// `true` if `expr` (already paren-unwrapped) is a dispatching Actor
+    /// self-send [`Self::threaded_expression`] must compile through the
+    /// producer: in an Actor instance context.
+    fn is_prelude_producer(&self, expr: &Expression) -> bool {
+        self.in_actor_instance_context() && self.is_dispatching_actor_self_send(expr)
+    }
+
+    /// `true` if `expr` (already paren-unwrapped) is a `super` send whose
+    /// dispatch threads the method's own `State`
+    /// ([`Self::super_send_threads_state`]) — [`Self::super_send_producer`]'s
+    /// shape. Every other `super` send answers a plain value.
+    pub(super) fn is_super_send_producer(&self, expr: &Expression) -> bool {
+        matches!(expr, Expression::MessageSend { is_cast: false, .. })
+            && Self::is_super_message_send(expr)
+            && self.super_send_threads_state()
     }
 
     /// Compiles `expr` (already paren-unwrapped) through the
@@ -843,6 +934,9 @@ impl CoreErlangGenerator {
         {
             return true;
         }
+        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
+            return true;
+        }
         // BT-3803: mirrors `threaded_expression`'s field-assignment producer.
         if self.is_field_assignment(inner) {
             return true;
@@ -891,7 +985,11 @@ impl CoreErlangGenerator {
             receiver, messages, ..
         } = inner
         {
-            return self.cascade_operands_need_prelude(receiver, messages, probe);
+            return (all_producers
+                && self
+                    .cascade_self_dispatch_messages(receiver, messages)
+                    .is_some())
+                || self.cascade_operands_need_prelude(receiver, messages, probe);
         }
         false
     }
@@ -1018,7 +1116,7 @@ impl CoreErlangGenerator {
         // `None`: left for the parent to compile in place (reading the
         // named local, if a plain variable); `Some(i)`: `compiled[i]`.
         let mut order: Vec<(Option<usize>, Option<&str>, Span)> = Vec::with_capacity(k + 1);
-        let mut compiled: Vec<(&Expression, bool, ThreadedValue)> = Vec::with_capacity(k + 1);
+        let mut compiled: Vec<(&Expression, bool, bool, ThreadedValue)> = Vec::with_capacity(k + 1);
         let mut source_index: Vec<usize> = Vec::with_capacity(k + 1);
         for (i, child) in children[..=k].iter().enumerate() {
             let inner = child.unwrap_parens();
@@ -1031,14 +1129,15 @@ impl CoreErlangGenerator {
                 order.push((None, reads, inner.span()));
                 continue;
             }
+            let is_producer = self.is_prelude_producer(inner);
             let tv = self.threaded_expression(child, frame)?;
             order.push((Some(compiled.len()), None, inner.span()));
-            compiled.push((child, snapshot, tv));
+            compiled.push((child, is_producer, snapshot, tv));
             source_index.push(i);
         }
 
         let mut ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(compiled.len());
-        for (i, (child, snapshot, tv)) in compiled.into_iter().enumerate() {
+        for (i, (child, is_producer, snapshot, tv)) in compiled.into_iter().enumerate() {
             let span = child.unwrap_parens().span();
             let must_bind = source_index[i] < k && (snapshot || !tv.value_is_trivial());
             let start = prelude.len();
@@ -1055,7 +1154,7 @@ impl CoreErlangGenerator {
                     false,
                 )?;
             } else {
-                self.register_precompiled_subexpr(&mut scope, child, value_doc, false)?;
+                self.register_precompiled_subexpr(&mut scope, child, value_doc, is_producer)?;
             }
         }
 
@@ -1159,10 +1258,11 @@ impl CoreErlangGenerator {
         if !self.subexpr_needs_prelude(expr) {
             return Ok(scope);
         }
+        let is_producer = self.is_prelude_producer(expr.unwrap_parens());
         let tv = self.threaded_expression(expr, frame)?;
         stmts.extend(tv.prelude);
         let doc = self.threaded_value_doc(&tv.value);
-        self.register_precompiled_subexpr(&mut scope, expr, doc, false)?;
+        self.register_precompiled_subexpr(&mut scope, expr, doc, is_producer)?;
         Ok(scope)
     }
 

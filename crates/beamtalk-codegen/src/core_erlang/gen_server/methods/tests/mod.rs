@@ -54,3 +54,30 @@ fn lower_method_body_with_reply_refuses_outside_actor_method_scope() {
         "expected an Internal cell-mode refusal, got: {err:?}"
     );
 }
+
+/// BT-6036: the one remaining non-cell actor-instance context (a bare
+/// generator) must refuse a dispatching self-send that would need a threaded
+/// prelude, not compile it into a `calling_self` runtime failure.
+#[test]
+fn threaded_expression_refuses_a_self_send_outside_cell_mode() {
+    let src = "Actor subclass: MutProbe\n  state: count = 0\n\n  run =>\n    self bump\n\n  internal bump =>\n    self.count := self.count + 1\n    self.count\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "{diags:?}");
+    let method = module.classes[0]
+        .methods
+        .iter()
+        .find(|m| m.selector.name() == "run")
+        .expect("run method");
+    let expr = &method.body[0].expression;
+    let mut generator = CoreErlangGenerator::new("test");
+    assert!(generator.in_actor_instance_context());
+    let frame = generator.current_frame();
+    let err = generator
+        .threaded_expression(expr, frame)
+        .expect_err("a self-send outside cell mode must be refused");
+    assert!(
+        matches!(&err, CodeGenError::Internal(msg) if msg.contains("no lowering outside cell mode")),
+        "expected an Internal refusal, got: {err:?}"
+    );
+}

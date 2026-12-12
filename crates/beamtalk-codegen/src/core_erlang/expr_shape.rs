@@ -335,6 +335,15 @@ pub(super) fn is_local_var_assignment(expr: &Expression) -> bool {
     }
 }
 
+/// Checks if an expression is a super message send (`super methodName:`).
+pub(super) fn is_super_message_send(expr: &Expression) -> bool {
+    if let Expression::MessageSend { receiver, .. } = expr {
+        matches!(receiver.as_ref(), Expression::Super(_))
+    } else {
+        false
+    }
+}
+
 /// Checks if an expression is a self-send in actor INSTANCE context.
 /// These may mutate actor state and need state threading in loop bodies.
 /// Excludes cast sends (`self method!`), which are fire-and-forget
@@ -448,12 +457,19 @@ pub(super) fn binary_send_dispatches_to_self(
     is_own_class_reference(ctx, receiver)
 }
 
-/// The selector half of [`is_dispatching_actor_self_send`]'s check.
+/// The selector half of [`is_dispatching_actor_self_send`]'s check —
+/// extracted (ADR 0118 phase 1b) so a caller that already knows
+/// the receiver is a bare `self` without owning an `Expression::MessageSend`
+/// node to hand back (a cascade message, whose selector/arguments come from
+/// `CascadeMessage` — see `threaded_prelude.rs`'s `cascade_self_dispatch_messages`) can
+/// reuse the exact same rule instead of copying it (AGENTS.md: no duplicate
+/// implementations).
 ///
 /// Excludes selectors that are intercepted by handlers before
 /// `try_handle_self_dispatch` in `generate_message_send`:
-/// - Binary selectors — excluded here only for this function's own caller.
-///   A standalone binary send to `self` is decided by
+/// - Binary selectors — excluded here only for this function's own callers
+///   (`cascade_self_dispatch_messages`: a `self` cascade holding a binary
+///   message is not threaded message by message). A standalone binary send to `self` is decided by
 ///   [`binary_self_send_dispatches`] (and, receiver included,
 ///   [`binary_send_dispatches_to_self`]), not by this function: every
 ///   binary selector there other than a structurally lowered operator is a
@@ -465,7 +481,7 @@ pub(super) fn binary_send_dispatches_to_self(
 /// - Identity (`yourself`, `hash`)
 /// - Error signaling (`error:`)
 /// - Block evaluation (`value`, `value:`, `repeat`, `whileTrue:`, etc.)
-fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
+pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
     // Binary selectors: excluded for cascades only — a standalone binary
     // self-send is decided by `binary_self_send_dispatches` (see the doc).
     if matches!(selector, MessageSelector::Binary(_)) {
@@ -621,5 +637,15 @@ impl CoreErlangGenerator {
     /// See [`is_local_var_assignment`].
     pub(super) fn is_local_var_assignment(expr: &Expression) -> bool {
         is_local_var_assignment(expr)
+    }
+
+    /// See [`is_super_message_send`].
+    pub(super) fn is_super_message_send(expr: &Expression) -> bool {
+        is_super_message_send(expr)
+    }
+
+    /// See [`selector_dispatches_via_self`].
+    pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
+        selector_dispatches_via_self(selector)
     }
 }
