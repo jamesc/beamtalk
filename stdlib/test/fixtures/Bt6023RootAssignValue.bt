@@ -15,3 +15,14 @@ Value subclass: Bt6023RootAssignValue
     u := 5
     @expect lint "root ^ of a local assignment is the shape under test"
     ^t := t + u + a
+
+  parenPlain: _a =>
+    t := 0
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^(t := t + 1)
+
+  parenReadInReply: a =>
+    t := 0
+    u := 5
+    @expect lint "root ^ of a local assignment is the shape under test"
+    ^(t := t + u + a)

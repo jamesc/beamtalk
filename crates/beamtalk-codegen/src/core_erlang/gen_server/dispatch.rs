@@ -643,8 +643,10 @@ impl CoreErlangGenerator {
 
         // BT-6023: the clause is a method named `name`, lowered in cell mode.
         let prev_selector = self.current_method_selector.replace(name.to_string());
+        let prev_legacy = std::mem::replace(&mut self.in_legacy_clause, true);
         let (lowered, nlr_token_var) =
             self.with_nlr_scope(needs_nlr, |g| g.lower_method_body_with_reply(block));
+        self.in_legacy_clause = prev_legacy;
         self.current_method_selector = prev_selector;
         let stmts = match lowered {
             Ok(stmts) => stmts,
