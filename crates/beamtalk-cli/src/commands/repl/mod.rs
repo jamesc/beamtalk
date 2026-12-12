@@ -60,6 +60,7 @@ pub(crate) use beamtalk_repl_protocol::ReplResponse;
 use beamtalk_repl_protocol::ActorInfo;
 
 use crate::commands::workspace;
+use crate::commands::{OutputFormat, human_line};
 
 use beamtalk_core::source_analysis::{
     entry_line, is_input_complete, leaves_string_open, needs_blank_line_to_complete,
@@ -97,12 +98,68 @@ use process::{
 
 // Response types re-exported from beamtalk-repl-protocol above.
 
+/// The project root a workspace is started for: the nearest enclosing project
+/// of the current directory, canonicalized.
+///
+/// The workspace records its project path canonicalized, and every source
+/// file the REPL loads is compared with it (is this class's file inside the
+/// project, so that `:flush-destructive` may delete it?). A working
+/// directory spelled with a Windows 8.3 short name (`C:\Users\RUNNER~1\...`,
+/// what `%TEMP%` is on a GitHub runner) must be spelled the same way
+/// (BT-5968). Shared by `beamtalk repl` and `beamtalk workspace start`.
+pub(crate) fn startup_project_root() -> Result<PathBuf> {
+    let current_dir = std::env::current_dir().into_diagnostic()?;
+    let project_root = beamtalk_project::discover_project_root(&current_dir);
+    Ok(beamtalk_core::paths::canonicalize(&project_root).unwrap_or(project_root))
+}
+
+/// The OTP application name from the `[application]` config of the project's
+/// `beamtalk.toml`, so the supervisor is started after workspace bootstrap.
+/// The OTP app atom is the Erlang application name derived from the package name.
+pub(crate) fn otp_app_name_for(project_root: &Path) -> Option<String> {
+    camino::Utf8Path::from_path(project_root).and_then(|root| {
+        let manifest = match beamtalk_package::manifest::find_manifest(root) {
+            Ok(Some(m)) => m,
+            Ok(None) => return None,
+            Err(e) => {
+                warn!("Failed to read beamtalk.toml: {e}");
+                return None;
+            }
+        };
+        match beamtalk_package::manifest::find_application_config(root) {
+            Ok(Some(_app)) => Some(manifest.name),
+            Ok(None) => None,
+            Err(e) => {
+                warn!("Failed to read [application] config: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// The program's root package, from the Rust-parsed manifest (BT-3651).
+/// Recorded as the `root_package` runtime fact in the workspace node; a bare
+/// `beamtalk repl` outside a project records none.
+pub(crate) fn root_package_for(project_root: &Path) -> Option<String> {
+    camino::Utf8Path::from_path(project_root)
+        .and_then(|root| {
+            beamtalk_package::manifest::find_manifest(root)
+                .ok()
+                .flatten()
+        })
+        .map(|m| m.name)
+}
+
 /// Auto-compile a package if `beamtalk.toml` is present in the project root.
 ///
 /// Returns a list of extra code paths to add to the workspace node.
 /// On compile failure, prints errors but returns an empty list so the REPL
 /// can still start without the package classes.
-fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
+///
+/// The "Compiled …" summary goes through [`human_line`] with `format`, so a
+/// caller that owns stdout for JSON (`workspace start --format json`) keeps it
+/// clean; `beamtalk repl` passes [`OutputFormat::Text`] and is unchanged.
+pub(crate) fn auto_compile_package(project_root: &Path, format: OutputFormat) -> Vec<PathBuf> {
     // Parse manifest to get package name for summary message
     let Some(project_root_utf8) = camino::Utf8Path::from_path(project_root) else {
         eprintln!("Warning: project path is not valid UTF-8, skipping auto-compile");
@@ -131,12 +188,15 @@ fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
                     .filter(|e| e.path().extension().is_some_and(|ext| ext == "beam"))
                     .count()
             });
-            println!(
-                "Compiled {} v{} ({} {})",
-                pkg_manifest.name,
-                pkg_manifest.version,
-                beam_count,
-                if beam_count == 1 { "class" } else { "classes" }
+            human_line(
+                format,
+                &format!(
+                    "Compiled {} v{} ({} {})",
+                    pkg_manifest.name,
+                    pkg_manifest.version,
+                    beam_count,
+                    if beam_count == 1 { "class" } else { "classes" }
+                ),
             );
 
             // Use BeamEnvironment for unified code path collection.
@@ -166,7 +226,9 @@ fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
 /// Returns an empty vec if the path is not valid UTF-8 or the lockfile
 /// doesn't exist. Propagates lockfile parse errors so REPL startup
 /// doesn't silently miss required OTP apps.
-fn collect_hex_dep_names_for_project(project_root: &std::path::Path) -> Result<Vec<String>> {
+pub(crate) fn collect_hex_dep_names_for_project(
+    project_root: &std::path::Path,
+) -> Result<Vec<String>> {
     let Some(root) = camino::Utf8Path::from_path(project_root) else {
         return Ok(Vec::new());
     };
@@ -259,49 +321,9 @@ pub fn run(
     println!();
 
     // Discover project root for BEAM working directory
-    let current_dir = std::env::current_dir().into_diagnostic()?;
-    let project_root = beamtalk_project::discover_project_root(&current_dir);
-    // The workspace records its project path canonicalized, and every source
-    // file the REPL loads is compared with it (is this class's file inside the
-    // project, so that `:flush-destructive` may delete it?). A working
-    // directory spelled with a Windows 8.3 short name (`C:\Users\RUNNER~1\...`,
-    // what `%TEMP%` is on a GitHub runner) must be spelled the same way
-    // (BT-5968).
-    let project_root = beamtalk_core::paths::canonicalize(&project_root).unwrap_or(project_root);
-
-    // Read [application] config from beamtalk.toml so the OTP application
-    // supervisor is started after workspace bootstrap.
-    // The OTP app atom is the Erlang application name derived from the package name.
-    let otp_app_name: Option<String> =
-        camino::Utf8Path::from_path(&project_root).and_then(|root| {
-            let manifest = match beamtalk_package::manifest::find_manifest(root) {
-                Ok(Some(m)) => m,
-                Ok(None) => return None,
-                Err(e) => {
-                    warn!("Failed to read beamtalk.toml: {e}");
-                    return None;
-                }
-            };
-            match beamtalk_package::manifest::find_application_config(root) {
-                Ok(Some(_app)) => Some(manifest.name),
-                Ok(None) => None,
-                Err(e) => {
-                    warn!("Failed to read [application] config: {e}");
-                    None
-                }
-            }
-        });
-
-    // The program's root package, from the Rust-parsed manifest (BT-3651).
-    // Recorded as the `root_package` runtime fact in the workspace node; a
-    // bare `beamtalk repl` outside a project records none.
-    let root_package: Option<String> = camino::Utf8Path::from_path(&project_root)
-        .and_then(|root| {
-            beamtalk_package::manifest::find_manifest(root)
-                .ok()
-                .flatten()
-        })
-        .map(|m| m.name);
+    let project_root = startup_project_root()?;
+    let otp_app_name = otp_app_name_for(&project_root);
+    let root_package = root_package_for(&project_root);
 
     // Choose startup mode: workspace (default) or foreground (debug)
     let (beam_guard_opt, is_new_workspace, workspace_id_opt, connect_host, connect_port, cookie): (
@@ -317,7 +339,7 @@ pub fn run(
 
         // BT-5045: auto-compile the package like the workspace path, so
         // foreground starts with the package's classes loadable too.
-        let extra_code_paths = auto_compile_package(&project_root);
+        let extra_code_paths = auto_compile_package(&project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names from lockfile (includes transitive
         // deps), after auto-compile which may update beamtalk.lock.
@@ -393,7 +415,7 @@ pub fn run(
         }
 
         // Auto-compile package if beamtalk.toml is present
-        let extra_code_paths = auto_compile_package(&project_root);
+        let extra_code_paths = auto_compile_package(&project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names AFTER auto-compile, which may
         // create/update beamtalk.lock with resolved native packages.

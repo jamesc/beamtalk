@@ -8,15 +8,12 @@
 use super::sequencing::PrecompiledScope;
 use super::threaded_expr::ProducerTail;
 use super::threaded_ir::{
-    BindOp, FrameId, RenderCtx, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
-    render, render_value,
+    FrameId, RenderCtx, ThreadedStmt, ThreadedValue, ValueRef, render, render_value,
 };
-use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
+use super::{CodeGenContext, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinarySegment, CascadeMessage, Expression, MessageSelector, StringSegment,
 };
@@ -24,7 +21,7 @@ use beamtalk_core::source_analysis::Span;
 
 /// One cascade message's decomposed shape — selector, arguments, and the
 /// message's own span — as [`CoreErlangGenerator::cascade_self_dispatch_messages`]
-/// and [`CoreErlangGenerator::threaded_cascade_on_self`] pass it around.
+/// passes it around.
 /// Named so the type isn't repeated (and so clippy's `type_complexity`
 /// lint stays quiet about the tuple).
 type CascadeSelfMessage<'e> = (&'e MessageSelector, &'e [Expression], Span);
@@ -86,7 +83,7 @@ impl CoreErlangGenerator {
     /// no sub-expression is ever compiled twice.
     ///
     /// Frame: phase 1a/1b's only consumer was the flat Actor method body
-    /// (`lower_body_exprs_with_reply`), always [`FrameId::ROOT`]. ADR 0118
+    /// (since deleted, BT-6014), always [`FrameId::ROOT`]. ADR 0118
     /// phase 2a widened this to any real frame — a conditional
     /// branch arm, an `on:do:`/`ensure:` body, a Tier 2 stateful-block body
     /// — via the `frame` parameter; phase 2b widens it once more
@@ -116,13 +113,6 @@ impl CoreErlangGenerator {
         expr: &Expression,
         frame: FrameId,
     ) -> Result<ThreadedValue> {
-        // ADR 0137: with the flag on, a call that may run user code is bracketed.
-        if let Some(window) = self.open_sync_window(expr) {
-            let version_before = self.state_version();
-            let tv = self.threaded_expression_core(expr, frame);
-            self.close_sync_window(window);
-            return Ok(self.synced_call_value(tv?, expr, frame, version_before));
-        }
         self.threaded_expression_core(expr, frame)
     }
 
@@ -147,6 +137,20 @@ impl CoreErlangGenerator {
                 prelude: Vec::new(),
                 value: ValueRef::Doc(doc),
             });
+        }
+
+        // BT-6036: the producer for a dispatching actor self-send (and for a
+        // state-threading `super` send) was deleted with the non-cell actor
+        // lowering (ADR 0156, BT-6014): an actor instance method lowers in cell
+        // mode, where `in_actor_instance_context` is false. The probes still
+        // answer `true` for a bare generator in that context, so refuse here:
+        // compiling the send through the generic path would fail at run time
+        // with `calling_self`.
+        if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
+            return Err(super::CodeGenError::Internal(format!(
+                "a self or super send needing a State-threading prelude has no lowering \
+                 outside cell mode (span {span:?})"
+            )));
         }
 
         // BT-3910 (ADR 0131 §1): a local assignment in value position is a
@@ -234,40 +238,7 @@ impl CoreErlangGenerator {
             return Ok(tv);
         }
 
-        if self.is_prelude_producer(inner) {
-            let Expression::MessageSend {
-                selector,
-                arguments,
-                ..
-            } = inner
-            else {
-                return Err(CodeGenError::Internal(
-                    "is_prelude_producer accepted a non-MessageSend expression".to_string(),
-                ));
-            };
-            let (prelude, dispatch_var) =
-                self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-            return Ok(ThreadedValue {
-                prelude,
-                value: Self::self_dispatch_result_value(&dispatch_var),
-            });
-        }
-
-        // BT-4318: a `super` send that threads the method's `State` is a
-        // producer: its `{reply, Result, NewState}` tuple is unpacked into a
-        // `State` `Bind`, and it answers `Result` in any value position.
-        if self.is_super_send_producer(inner) {
-            return self.super_send_producer(inner, frame);
-        }
-
         if let Some(children) = Self::sequenced_send_children(inner) {
-            // BT-4591 fault: skip a `super` send's argument pre-sequencing.
-            let children = if fault!(SuperArgsNotPresequenced) && Self::is_super_message_send(inner)
-            {
-                Vec::new()
-            } else {
-                children
-            };
             let (mut prelude, scope) = self.sequence_children(&children, frame)?;
             let value = self.generate_expression_as_value(expr, span, &mut prelude)?;
             self.finish_precompiled_scope(scope)?;
@@ -310,19 +281,14 @@ impl CoreErlangGenerator {
             return self.threaded_string_interpolation(segments, span, frame);
         }
 
-        // ADR 0118 phase 1b: a cascade on `self` in Actor instance
-        // context threads every message's own dispatch, in order — see
-        // `threaded_cascade_on_self`. Anything else (a remote receiver, a
-        // class-method cascade, a message an intrinsic intercepts before
-        // self-dispatch) falls through to the unmigrated `generate_cascade`
-        // path below, unchanged from before this ADR.
+        // A cascade on `self` in an actor method lowers in cell mode (ADR 0156),
+        // not here. Any other cascade (a remote receiver, a class-method
+        // cascade, a message an intrinsic intercepts before self-dispatch)
+        // falls through to the `generate_cascade` path below.
         if let Expression::Cascade {
             receiver, messages, ..
         } = inner
         {
-            if let Some(tv) = self.threaded_cascade_on_self(receiver, messages, frame)? {
-                return Ok(tv);
-            }
             // BT-3791: a cascade on any other receiver whose operands need a
             // prelude (a state-threading self-send in an argument, e.g. a
             // computed `classMethods:` map value) is a producer too: its
@@ -390,11 +356,7 @@ impl CoreErlangGenerator {
         else {
             return Ok(None);
         };
-        #[cfg(test)]
-        let early_prestore_read = self.fault_prestore_read_before_operands(inner);
         let (mut prelude, scope) = self.sequence_children(&[receiver], frame)?;
-        #[cfg(test)]
-        Self::publish_fault_prestore_read(early_prestore_read);
         let over_receiver = match self.local_threading_producer(inner, frame)? {
             Some(tv) => Some(tv),
             None => self.inline_control_flow_producer(inner)?,
@@ -455,37 +417,6 @@ impl CoreErlangGenerator {
         };
         self.finish_precompiled_scope(scope)?;
         Ok(Some(ThreadedValue { prelude, value }))
-    }
-
-    /// BT-3809: the one lowering of an Actor self-send *statement* with its
-    /// operands sequenced (ADR 0118 §Decision 3): each operand that needs a
-    /// prelude is compiled first and its `State` rebind spliced into the
-    /// returned prelude, then the dispatch `Statement` + `Bind` follow, so the
-    /// dispatch reads the post-operand `State` and a sibling operand sees the
-    /// previous operand's rebind. Returns the prelude and the dispatch
-    /// variable holding the reply tuple.
-    ///
-    /// Shared by [`Self::threaded_expression`]'s self-send producer, the
-    /// Letrec body (`lower_letrec_non_assign_expr` via `threaded_expression`),
-    /// every fold body statement that is a self-send (`lower_foldl_body`) and
-    /// the `on:do:`/`ensure:` arm's self-send statement
-    /// (`generate_exception_body_with_threading_inner`, which keeps its own `ExResult`
-    /// epilogue), so a body statement cannot compile its operands in a
-    /// closed argument list that scopes their rebind away.
-    pub(super) fn sequenced_self_dispatch(
-        &mut self,
-        selector: &MessageSelector,
-        arguments: &[Expression],
-        frame: FrameId,
-        span: Span,
-    ) -> Result<(Vec<ThreadedStmt>, String)> {
-        let children: Vec<&Expression> = arguments.iter().collect();
-        let (mut prelude, scope) = self.sequence_children(&children, frame)?;
-        let (dispatch_prelude, dispatch_var) =
-            self.generate_self_dispatch_parts(selector, arguments, frame, span)?;
-        self.finish_precompiled_scope(scope)?;
-        prelude.extend(dispatch_prelude);
-        Ok((prelude, dispatch_var))
     }
 
     /// ADR 0118 phase 5b: compiles `expr` via plain
@@ -589,7 +520,7 @@ impl CoreErlangGenerator {
     /// self-send. `None` when the cascade doesn't qualify: a non-`self`
     /// receiver (an ordinary remote/class-method send — unaffected, same
     /// as before this ADR), or any message whose selector is intercepted
-    /// before `try_handle_self_dispatch` (binary — already rejected by
+    /// before self-dispatch (binary — already rejected by
     /// `generate_cascade` itself for cascades — or a well-known
     /// intrinsic).
     fn cascade_self_dispatch_messages<'e>(
@@ -633,49 +564,6 @@ impl CoreErlangGenerator {
         Some(all)
     }
 
-    /// ADR 0118 phase 1b: a cascade on `self` in Actor instance context —
-    /// `self record: 1; record: 2` — threads through
-    /// [`Self::generate_self_dispatch`] one message at a time, in order,
-    /// exactly like an ordinary self-send statement: each message's own
-    /// (non-block) arguments are sequenced first, so a self-send nested
-    /// in an EARLIER message's argument list (`self record: (self
-    /// bumpCount); record: 1`) dispatches before the next message runs.
-    /// Each message's dispatch reads `current_state_var()` as it starts
-    /// building its call — the same generator-global counter the
-    /// previous message's `Bind` just advanced — so `State` threads
-    /// across messages the same way it threads across ordinary
-    /// statements. `Ok(None)` when the cascade doesn't qualify (see
-    /// [`Self::cascade_self_dispatch_messages`]); the caller falls
-    /// through to the unmigrated `generate_cascade` path, unchanged from
-    /// before this ADR.
-    fn threaded_cascade_on_self(
-        &mut self,
-        receiver: &Expression,
-        messages: &[CascadeMessage],
-        frame: FrameId,
-    ) -> Result<Option<ThreadedValue>> {
-        let Some(all_messages) = self.cascade_self_dispatch_messages(receiver, messages) else {
-            return Ok(None);
-        };
-        let mut prelude: Vec<ThreadedStmt> = Vec::new();
-        // Overwritten by the loop below on every iteration: `all_messages`
-        // is non-empty (`cascade_self_dispatch_messages` rejects the
-        // empty case), so the cascade's own value is always the LAST
-        // message's — matching `generate_cascade`'s "the cascade returns
-        // the result of the final message" contract.
-        let mut value = ValueRef::Literal("'nil'");
-        for (selector, arguments, msg_span) in all_messages {
-            let children: Vec<&Expression> = arguments.iter().collect();
-            let (mut msg_prelude, scope) = self.sequence_children(&children, frame)?;
-            let dispatch = self.generate_self_dispatch(selector, arguments, frame, msg_span)?;
-            self.finish_precompiled_scope(scope)?;
-            msg_prelude.extend(dispatch.prelude);
-            prelude.extend(msg_prelude);
-            value = dispatch.value;
-        }
-        Ok(Some(ThreadedValue { prelude, value }))
-    }
-
     /// `true` inside an Actor *instance* method — the only context in
     /// which a self-send threads `State` (a class method threads nothing,
     /// ADR 0130; same exclusion as the planner's).
@@ -695,65 +583,9 @@ impl CoreErlangGenerator {
     /// ([`Self::super_send_threads_state`]) — [`Self::super_send_producer`]'s
     /// shape. Every other `super` send answers a plain value.
     pub(super) fn is_super_send_producer(&self, expr: &Expression) -> bool {
-        if fault!(SuperSendNotAProducer) {
-            return false;
-        }
         matches!(expr, Expression::MessageSend { is_cast: false, .. })
             && Self::is_super_message_send(expr)
             && self.super_send_threads_state()
-    }
-
-    /// BT-4318: the one lowering of a `State`-threading `super` send
-    /// ([`Self::is_super_send_producer`]), in statement and value position
-    /// alike. Its arguments are sequenced ahead (BT-3814), the
-    /// `beamtalk_dispatch:super_reply/5` call is bound to a `_SuperReply` temp
-    /// (bracketed by `generate_super_send` when it may reach the default
-    /// arm), and a `State` `Bind` takes the callee's state from the reply
-    /// tuple; the value is the reply's result.
-    pub(super) fn super_send_producer(
-        &mut self,
-        expr: &Expression,
-        frame: FrameId,
-    ) -> Result<ThreadedValue> {
-        let Expression::MessageSend {
-            selector,
-            arguments,
-            span,
-            ..
-        } = expr
-        else {
-            return Err(CodeGenError::Internal(
-                "super_send_producer called on a non-MessageSend expression".to_string(),
-            ));
-        };
-        let span = *span;
-        let children: Vec<&Expression> = arguments.iter().collect();
-        let (mut prelude, scope) = self.sequence_children(&children, frame)?;
-        let source_version = self.state_version();
-        self.in_super_send_producer = true;
-        let call = self.generate_super_send(selector, arguments);
-        self.in_super_send_producer = false;
-        let call = call?;
-        self.finish_precompiled_scope(scope)?;
-        let reply_var = self.fresh_temp_var("SuperReply");
-        prelude.push(ThreadedStmt::Statement(
-            docvec!["let ", leaf::var(reply_var.clone()), " = ", call, " in "],
-            span,
-        ));
-        self.push_state_bind(
-            &mut prelude,
-            frame,
-            VersionedVar::new(VersionPrefix::State, source_version, frame),
-            BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                3,
-                leaf::var(reply_var.clone())
-            ),])),
-            span,
-        );
-        Ok(ThreadedValue {
-            prelude,
-            value: ValueRef::Doc(docvec![form::element(2, leaf::var(reply_var)),]),
-        })
     }
 
     /// Compiles `expr` (already paren-unwrapped) through the
@@ -858,12 +690,6 @@ impl CoreErlangGenerator {
         if !self.contained_local_assignment_targets(receiver).is_empty() {
             return true;
         }
-        // Test-only fault injection: the pre-BT-4000 lowering, so the
-        // verifier's `UnboundVersion` is shown to fire on a real compile
-        // (`tests/loop_body_conditional_receiver_corpus.rs`).
-        if fault!(ReceiverPreludeInTuple) {
-            return false;
-        }
         self.in_actor_instance_context() && self.subexpr_needs_prelude(receiver)
     }
 
@@ -897,11 +723,6 @@ impl CoreErlangGenerator {
     /// scrutinee's and the arms' field writes.
     pub(super) fn sequenced_construct_operand(expr: &Expression) -> Option<&Expression> {
         match expr {
-            // Test-only fault injection: the pre-BT-5289 routing, so a
-            // producer `match:` compiles its own scrutinee and
-            // `SeedBeforeScrutinee` can seed ahead of it
-            // (`tests/match_scrutinee_state_corpus.rs`).
-            Expression::Match { .. } if fault!(SeedBeforeScrutinee) => None,
             Expression::Match { value, .. } => Some(value.as_ref()),
             _ => Self::conditional_send_receiver(expr),
         }
@@ -1055,15 +876,6 @@ impl CoreErlangGenerator {
         self.unwrapped_producer_under(expr, PreludeProbe::Sequencing)
     }
 
-    /// [`Self::inline_producer_construct_under`] at
-    /// [`PreludeProbe::Sequencing`]: whether `thread_ahead` has already spliced
-    /// `expr` (paren-unwrapped) as an inline-threaded producer when a consumer
-    /// compiles it. `expression_doc` then answers the already-unwrapped value,
-    /// not a `{Value, State}` tuple.
-    pub(super) fn inline_producer_construct(&self, expr: &Expression) -> bool {
-        self.inline_producer_construct_under(expr, PreludeProbe::Sequencing)
-    }
-
     /// [`Self::subexpr_needs_prelude`], with `probe` saying which effects count
     /// as needing a prelude ([`PreludeProbe`]).
     fn subexpr_needs_prelude_with(&self, expr: &Expression, probe: PreludeProbe) -> bool {
@@ -1123,10 +935,6 @@ impl CoreErlangGenerator {
             return true;
         }
         if self.is_prelude_producer(inner) || self.is_super_send_producer(inner) {
-            return true;
-        }
-        // ADR 0137: mirrors `threaded_expression`'s bracket window.
-        if all_producers && self.is_sync_site(inner) {
             return true;
         }
         // BT-3803: mirrors `threaded_expression`'s field-assignment producer.
@@ -1241,35 +1049,6 @@ impl CoreErlangGenerator {
         self.subexpr_needs_prelude_with(expr, PreludeProbe::Threading)
     }
 
-    /// The `State` variable a consumer must continue from once it has
-    /// spliced `prelude` — the target of the prelude's last top-level
-    /// `State` `Bind`, or `version_before` (the counter as read BEFORE
-    /// `threaded_expression` ran) when the prelude has none. Read this
-    /// instead of `current_state_var()` after a `threaded_expression` call:
-    /// the value's own compile may have minted versions INSIDE its closed
-    /// document (a conditional receiver's `generate_self_dispatch_call_doc_for`
-    /// chain, say), and those are not in scope where the consumer's reply
-    /// or next statement runs.
-    pub(super) fn state_var_after_prelude(
-        &self,
-        prelude: &[ThreadedStmt],
-        version_before: usize,
-    ) -> String {
-        let version = prelude
-            .iter()
-            .rev()
-            .find_map(|stmt| match stmt.version_step() {
-                Some((target, _, _))
-                    if target.prefix == VersionPrefix::State && target.frame == FrameId::ROOT =>
-                {
-                    Some(target.version)
-                }
-                _ => None,
-            })
-            .unwrap_or(version_before);
-        super::render_state_prefix(self.loop_mode.in_hybrid_loop, self.in_loop_body, version)
-    }
-
     /// A child the sequencing rule never compiles ahead of its parent: a
     /// literal, an identifier, a class reference, `super`, or a block —
     /// each compiles to a value that cannot raise or observe threaded
@@ -1329,7 +1108,7 @@ impl CoreErlangGenerator {
         let Some(k) = children
             .iter()
             .rposition(|child| self.subexpr_needs_prelude(child))
-            .max(self.sequence_children_racing_point(children))
+            .max(self.last_racing_operand(children))
         else {
             return Ok((prelude, scope));
         };
@@ -1457,34 +1236,9 @@ impl CoreErlangGenerator {
         render(prelude, &mut ctx)
     }
 
-    /// BT-3811: [`Self::threaded_prelude_doc`] for a `Document`-returning
-    /// consumer of a hybrid field rebind
-    /// ([`Self::lower_hybrid_field_rebind`]). The statements are checked
-    /// against `frame` (the caller's) before they are flattened to text,
-    /// where no later verification can see them. The caller derives `frame`
-    /// once and passes it to both the lowering and this check, so the check
-    /// guards a later edit that lowers a nested piece under another frame;
-    /// the full-walk `BindFrameMismatch` over the spliced `Vec<ThreadedStmt>`
-    /// consumers is the independent check.
-    pub(super) fn rendered_field_rebind_doc(
-        &mut self,
-        stmts: &[ThreadedStmt],
-        frame: FrameId,
-        span: Span,
-    ) -> Document<'static> {
-        let errors = super::threaded_ir::verify_bind_frames(stmts, frame);
-        self.report_threaded_ir_verify_errors(
-            &errors,
-            "hybrid field rebind lowered in a different frame than its caller's",
-            span,
-        );
-        self.threaded_prelude_doc(stmts)
-    }
-
     /// ADR 0118 phase 1a: for a consumer whose existing lowering
     /// compiles `expr` itself through a specialised path
-    /// (`generate_field_assignment_open`, `emit_actor_threaded_last_stmts`,
-    /// …) rather than via one `expression_doc` call it could replace with
+    /// (`generate_field_assignment_open`, …) rather than via one `expression_doc` call it could replace with
     /// [`Self::threaded_expression`]: if `expr` needs a prelude, compiles
     /// it once through `threaded_expression`, splices the prelude into
     /// `stmts`, and registers the value so that path's own compile of

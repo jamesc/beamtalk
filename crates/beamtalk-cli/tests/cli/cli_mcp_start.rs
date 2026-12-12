@@ -48,7 +48,7 @@ struct McpClient {
 
 impl McpClient {
     /// `beamtalk-mcp --start` in `project`, with this build's `beamtalk`
-    /// first on PATH (`--start` runs `beamtalk repl`) and the usual
+    /// first on PATH (`--start` runs `beamtalk workspace start`) and the usual
     /// subprocess-test environment (runtime dir, compiler port, caches).
     ///
     /// `beamtalk-mcp` is another crate's binary: `cargo test -p beamtalk-cli`
@@ -187,7 +187,7 @@ impl McpClient {
 /// BT-5376: `beamtalk-mcp --start` boots the project's workspace, answers
 /// `initialize` and a tool call, and once its client closes stdin it exits
 /// and both its output pipes reach end of output. On Windows the workspace
-/// node (via `beamtalk repl`) used to inherit copies of the server's stdio,
+/// node (via the launcher) used to inherit copies of the server's stdio,
 /// i.e. the client's pipes: `initialize` went unanswered within uat's 120 s
 /// and the pipes stayed open after the server was gone. The steps are uat's
 /// `j6-interim` `mcp_evaluate`.
@@ -443,5 +443,56 @@ fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
         report.iter().all(|r| r.ends_with("during the flush []")),
         "temporary files of the flush in src/ after its client was gone:\n{}",
         report.join("\n")
+    );
+}
+
+/// BT-6040: `beamtalk workspace start --format json` is what `beamtalk-mcp
+/// --start` reads. Its stdout is exactly one `{port, workspace_id}` line
+/// (the package compile summary and "started"/"already running" go to stderr),
+/// and a second run reuses the running workspace: same port, same id.
+#[test]
+#[ignore = "requires beamtalk binaries and erlang runtime (boots a live workspace, slow)"]
+fn workspace_start_json_starts_then_reuses_the_workspace_bt_6040() {
+    cli_common::require_built_stdlib();
+    let project = cli_common::fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let run = || {
+        cli_common::beamtalk_std()
+            .current_dir(project.path())
+            .args(["workspace", "start", "--format", "json"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run beamtalk workspace start")
+    };
+
+    let first = run();
+    let first_err = String::from_utf8_lossy(&first.stderr);
+    assert!(first.status.success(), "first start failed:\n{first_err}");
+    let first_out = String::from_utf8_lossy(&first.stdout);
+    assert_eq!(
+        first_out.trim().lines().count(),
+        1,
+        "stdout must be only the JSON document:\n{first_out}"
+    );
+    let started = beamtalk_workspace::WorkspaceStart::parse(&first_out).expect("document");
+    assert!(first_err.contains("started"), "stderr: {first_err}");
+
+    let second = run();
+    let second_err = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        second.status.success(),
+        "second start failed:\n{second_err}"
+    );
+    assert_eq!(
+        beamtalk_workspace::WorkspaceStart::parse(&String::from_utf8_lossy(&second.stdout)),
+        Ok(started),
+        "a second start must reuse the running workspace"
+    );
+    assert!(
+        second_err.contains("already running"),
+        "stderr: {second_err}"
     );
 }

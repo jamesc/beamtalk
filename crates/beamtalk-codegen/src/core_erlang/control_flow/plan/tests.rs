@@ -4,11 +4,30 @@
 use super::*;
 use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 
+/// The non-cell, non-value-type scope: every guard in force (an instance method outside cell mode).
+const NOT_CELL: LoopGuards = LoopGuards {
+    cell_scope: false,
+    value_type: false,
+    nested_counted_loops_lifted: false,
+};
+
+/// BT-6013: a cell scope (actor method, actor closure, class method).
+const CELL: LoopGuards = LoopGuards {
+    cell_scope: true,
+    value_type: false,
+    nested_counted_loops_lifted: true,
+};
+
+/// BT-6015: a value-type method: only the field-write guard stays.
+const VALUE_TYPE: LoopGuards = LoopGuards {
+    cell_scope: false,
+    value_type: true,
+    nested_counted_loops_lifted: false,
+};
+
 // ─── Helper constructors ────────────────────────────────────────────────────
 
-/// Creates a bare `CoreErlangGenerator` (not inside a class method,
-/// `Actor` context) — used only to exercise `select_hybrid_params`'s
-/// `generator.in_class_method()` guard in isolation.
+/// Creates a bare `CoreErlangGenerator` (not inside a class method).
 fn plain_generator() -> CoreErlangGenerator {
     CoreErlangGenerator::new("test")
 }
@@ -17,14 +36,12 @@ fn plain_generator() -> CoreErlangGenerator {
 fn clean_effects() -> BodyEffects {
     BodyEffects {
         cond_has_state_effects: false,
-        body_has_synced_sends: false,
-        has_guarded_operator: false,
         has_tier2_threaded_assign: false,
-        has_non_tuple_safe_list_op: false,
+        kept_mirror: None,
         has_nested_counted_loop_mutation: false,
+        nested_counted_loop_is_state_acc: false,
         has_cf_mutations: false,
         has_conditional_threaded_writes: false,
-        last_is_destructure: false,
         has_nlr: false,
     }
 }
@@ -48,22 +65,12 @@ fn body_with_field_writes(fields: &[&str]) -> BlockMutationAnalysis {
     a
 }
 
-/// Creates a `BlockMutationAnalysis` with both field writes and self-sends.
-fn body_with_field_writes_and_self_sends(fields: &[&str]) -> BlockMutationAnalysis {
-    let mut a = body_with_field_writes(fields);
-    a.has_self_sends = true;
-    a
-}
-
 /// Builds a minimal `ThreadingPlan` for testing computed properties.
 fn make_plan(
     threaded_locals: Vec<String>,
     key_style: KeyStyle,
     use_direct_params: bool,
     use_tuple_acc: bool,
-    use_hybrid_params: bool,
-    readonly_fields: Vec<String>,
-    mutated_fields: Vec<String>,
 ) -> ThreadingPlan {
     ThreadingPlan {
         threaded_locals,
@@ -75,10 +82,7 @@ fn make_plan(
         use_tuple_acc,
         tuple_acc_gate_slots: 0,
         fold_acc_shape: FoldAccShape::Tuple,
-        use_hybrid_params,
-        readonly_fields,
         fallback_reason: StateAccFallbackReason::None,
-        mutated_fields,
         threaded_families: ThreadedFamilies::default(),
     }
 }
@@ -120,17 +124,11 @@ fn fallback_reason_display_all_variants() {
     let variants = [
         StateAccFallbackReason::None,
         StateAccFallbackReason::SelfSendInBody,
-        StateAccFallbackReason::NestedListOpCrossScope,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded,
         StateAccFallbackReason::InlineConditionalThreadedWrite,
         StateAccFallbackReason::ConditionStateEffects,
         StateAccFallbackReason::ControlFlowMutations,
         StateAccFallbackReason::NoThreadedLocals,
-        StateAccFallbackReason::ValueTypeContext,
-        StateAccFallbackReason::NotLetrec,
-        StateAccFallbackReason::DestructureAsLastExpr,
-        StateAccFallbackReason::GuardedOperator,
-        StateAccFallbackReason::SyncedUserCodeCall,
+        StateAccFallbackReason::Other("other"),
     ];
     for v in &variants {
         assert!(!v.to_string().is_empty(), "variant {v:?} has empty display");
@@ -141,131 +139,33 @@ fn fallback_reason_display_all_variants() {
 
 #[test]
 fn convention_label_direct_params() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        true,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, true, false);
     assert_eq!(plan.convention_label(), "direct-params");
 }
 
 #[test]
 fn convention_label_tuple_acc() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        true,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
     assert_eq!(plan.convention_label(), "tuple-acc");
 }
 
 #[test]
-fn convention_label_hybrid() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        true,
-        vec!["f".into()],
-        vec!["g".into()],
-    );
-    assert_eq!(plan.convention_label(), "hybrid");
-}
-
-#[test]
 fn convention_label_stateacc_fallback() {
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, false);
     assert_eq!(plan.convention_label(), "StateAcc");
-}
-
-// ─── total_extracted_params tests ───────────────────────────────────────────
-
-#[test]
-fn total_extracted_params_empty() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
-    assert_eq!(plan.total_extracted_params(), 0);
-}
-
-#[test]
-fn total_extracted_params_locals_only() {
-    let plan = make_plan(
-        vec!["a".into(), "b".into()],
-        KeyStyle::LocalPrefixed,
-        true,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
-    assert_eq!(plan.total_extracted_params(), 2);
-}
-
-#[test]
-fn total_extracted_params_locals_and_readonly_fields() {
-    let plan = make_plan(
-        vec!["a".into(), "b".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        true,
-        vec!["rf1".into(), "rf2".into(), "rf3".into()],
-        vec!["mf1".into()],
-    );
-    assert_eq!(plan.total_extracted_params(), 5);
 }
 
 // ─── state_key tests ────────────────────────────────────────────────────────
 
 #[test]
 fn state_key_local_prefixed() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::LocalPrefixed,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec![], KeyStyle::LocalPrefixed, false, false);
     assert_eq!(plan.state_key("count"), "__local__count");
 }
 
 #[test]
 fn state_key_repl_plain() {
-    let plan = make_plan(
-        vec![],
-        KeyStyle::ReplPlain,
-        false,
-        false,
-        false,
-        vec![],
-        vec![],
-    );
+    let plan = make_plan(vec![], KeyStyle::ReplPlain, false, false);
     assert_eq!(plan.state_key("count"), "count");
 }
 
@@ -277,7 +177,7 @@ fn select_direct_params_eligible() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -287,7 +187,7 @@ fn select_direct_params_not_allowed() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_direct_params(
-        false, &threaded, &analysis, &effects
+        false, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -298,6 +198,7 @@ fn select_direct_params_empty_threaded() {
     assert!(!ThreadingPlan::select_direct_params(
         true,
         &[],
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -309,7 +210,7 @@ fn select_direct_params_blocked_by_state_effects() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -320,7 +221,7 @@ fn select_direct_params_blocked_by_cond_state_effects() {
     let mut effects = clean_effects();
     effects.cond_has_state_effects = true;
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -331,7 +232,7 @@ fn select_direct_params_blocked_by_tier2() {
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -340,9 +241,158 @@ fn select_direct_params_blocked_by_nested_list_op() {
     let threaded = vec!["x".to_string()];
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, &analysis, &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
+    ));
+}
+
+#[test]
+fn select_direct_params_cell_scope_lifts_self_sends_and_field_writes() {
+    let threaded = vec!["x".to_string()];
+    let effects = clean_effects();
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &body_with_field_writes(&["n"]),
+        &effects
+    ));
+}
+
+#[test]
+fn select_direct_params_cell_scope_keeps_the_condition_guard() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.cond_has_state_effects = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &clean_body_analysis(),
+        &effects
+    ));
+}
+
+/// BT-6015: a value-type loop lifts the self-send and (for a tuple
+/// accumulator) control-flow and conditional-write guards, and keeps the
+/// field-write, condition and nested-counted-loop guards.
+#[test]
+fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() {
+    let threaded = vec!["x".to_string()];
+    let effects = clean_effects();
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        NOT_CELL,
+        &body_with_self_sends(),
+        &effects
+    ));
+    // The nested counted-loop guard is not lifted (see `select_direct_params`).
+    let mut nested = clean_effects();
+    nested.has_nested_counted_loop_mutation = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &clean_body_analysis(),
+        &nested
+    ));
+}
+
+/// BT-6032: a cell scope lifts the nested counted-loop guard; every other
+/// scope keeps it, and names it (not `ControlFlowMutations` / `Other("ValueType context")`).
+#[test]
+fn cell_scope_lifts_the_nested_counted_loop_guard_and_others_name_it() {
+    let threaded = vec!["x".to_string()];
+    let mut nested = clean_effects();
+    nested.has_nested_counted_loop_mutation = true;
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &clean_body_analysis(),
+        &nested
+    ));
+    for guards in [NOT_CELL, VALUE_TYPE] {
+        assert!(!ThreadingPlan::select_direct_params(
+            true,
+            &threaded,
+            guards,
+            &clean_body_analysis(),
+            &nested
+        ));
+        assert_eq!(
+            ThreadingPlan::determine_fallback_reason(
+                false,
+                true,
+                &threaded,
+                CodeGenContext::ValueType,
+                guards,
+                &clean_body_analysis(),
+                &nested
+            ),
+            StateAccFallbackReason::NestedCountedLoopMutation
+        );
+    }
+}
+
+#[test]
+fn value_type_keeps_the_field_write_and_condition_guards() {
+    let threaded = vec!["x".to_string()];
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &body_with_field_writes(&["n"]),
+        &clean_effects()
+    ));
+    let mut effects = clean_effects();
+    effects.cond_has_state_effects = true;
+    assert!(!ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &clean_body_analysis(),
+        &effects
+    ));
+}
+
+#[test]
+fn value_type_lifts_cf_mutations_and_conditional_writes_for_tuple_acc() {
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.has_cf_mutations = true;
+    effects.has_conditional_threaded_writes = true;
+    assert!(ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::ValueType,
+        VALUE_TYPE,
+        &body_with_self_sends(),
+        &effects
+    ));
+    assert!(!ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::Actor,
+        NOT_CELL,
+        &clean_body_analysis(),
+        &effects
     ));
 }
 
@@ -357,6 +407,7 @@ fn select_tuple_acc_eligible() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -371,6 +422,7 @@ fn select_tuple_acc_not_allowed() {
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -384,6 +436,7 @@ fn select_tuple_acc_empty_threaded() {
         true,
         &[],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -398,6 +451,7 @@ fn select_tuple_acc_allowed_in_value_type_context() {
         true,
         &threaded,
         CodeGenContext::ValueType,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -412,7 +466,45 @@ fn select_tuple_acc_blocked_by_state_effects() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
+        &effects
+    ));
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_lifts_self_sends_field_writes_and_cf_mutations() {
+    let threaded = vec!["x".to_string()];
+    let mut cf = clean_effects();
+    cf.has_cf_mutations = true;
+    for (analysis, effects) in [
+        (body_with_self_sends(), clean_effects()),
+        (body_with_field_writes(&["n"]), clean_effects()),
+        (clean_body_analysis(), cf),
+    ] {
+        assert!(ThreadingPlan::select_tuple_acc(
+            true,
+            &threaded,
+            CodeGenContext::Actor,
+            CELL,
+            &analysis,
+            &effects
+        ));
+    }
+}
+
+#[test]
+fn select_tuple_acc_cell_scope_lifts_conditional_threaded_writes() {
+    // BT-6031: expected result flips (was `!`): the conditional write guard is lifted in a cell scope.
+    let threaded = vec!["x".to_string()];
+    let mut effects = clean_effects();
+    effects.has_conditional_threaded_writes = true;
+    assert!(ThreadingPlan::select_tuple_acc(
+        true,
+        &threaded,
+        CodeGenContext::Actor,
+        CELL,
+        &clean_body_analysis(),
         &effects
     ));
 }
@@ -427,6 +519,7 @@ fn select_tuple_acc_blocked_by_cf_mutations() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -442,6 +535,7 @@ fn select_tuple_acc_blocked_by_conditional_threaded_writes() {
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
@@ -452,197 +546,15 @@ fn select_tuple_acc_blocked_by_destructure() {
     let threaded = vec!["x".to_string()];
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.last_is_destructure = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
     assert!(!ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects
     ));
-}
-
-// ─── select_hybrid_params tests ─────────────────────────────────────────────
-
-#[test]
-fn select_hybrid_params_eligible() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_not_allowed() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_empty_threaded() {
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &[],
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_skipped_when_direct_params() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    // use_direct_params = true means hybrid is skipped
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        true,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_value_type() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::ValueType,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_no_field_writes() {
-    let threaded = vec!["x".to_string()];
-    let analysis = clean_body_analysis(); // no field_writes
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_self_sends() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes_and_self_sends(&["n"]);
-    let effects = clean_effects();
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_cond_state_effects() {
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let mut effects = clean_effects();
-    effects.cond_has_state_effects = true;
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_class_method() {
-    // ADR 0111 Addendum 9 Question 4 Part B: an otherwise-eligible
-    // body (identical to `select_hybrid_params_eligible`'s fixture) must be
-    // excluded from Hybrid mode once the generator is inside a class method,
-    // since a class method has no `State` map for Hybrid's per-field
-    // pre-extraction to amortize against (a class has no state of its own,
-    // ADR 0153).
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let effects = clean_effects();
-    let mut generator = plain_generator();
-    generator.set_in_class_method(true);
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &generator
-    ));
-}
-
-#[test]
-fn select_hybrid_params_blocked_by_nlr() {
-    // BT-4523: a `^` stores and carries a whole `State`; a hybrid loop's
-    // `State` omits the fields its parameters hold.
-    let threaded = vec!["x".to_string()];
-    let analysis = body_with_field_writes(&["n"]);
-    let mut effects = clean_effects();
-    effects.has_nlr = true;
-    assert!(!ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        false,
-        &analysis,
-        &effects,
-        &plain_generator()
-    ));
-    let reason = ThreadingPlan::determine_fallback_reason(
-        false,
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        &analysis,
-        &effects,
-    );
-    assert!(matches!(reason, StateAccFallbackReason::NonLocalReturn));
 }
 
 // ─── determine_fallback_reason tests ────────────────────────────────────────
@@ -656,6 +568,7 @@ fn fallback_reason_none_when_optimized_selected() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -671,6 +584,7 @@ fn fallback_reason_no_threaded_locals() {
         true,
         &[],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -686,10 +600,11 @@ fn fallback_reason_not_letrec() {
         false,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
-    assert!(matches!(reason, StateAccFallbackReason::NotLetrec));
+    assert_eq!(reason, StateAccFallbackReason::Other("not a letrec loop"));
 }
 
 #[test]
@@ -701,6 +616,7 @@ fn fallback_reason_self_send_in_body() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -718,13 +634,11 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
         true,
         &["x".to_string()],
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded
-    ));
+    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
 }
 
 #[test]
@@ -736,10 +650,11 @@ fn fallback_reason_value_type_context() {
         true,
         &["x".to_string()],
         CodeGenContext::ValueType,
+        NOT_CELL,
         &analysis,
         &effects,
     );
-    assert!(matches!(reason, StateAccFallbackReason::ValueTypeContext));
+    assert_eq!(reason, StateAccFallbackReason::Other("ValueType context"));
 }
 
 // ─── diagnose_guard_failure tests ───────────────────────────────────────────
@@ -748,23 +663,9 @@ fn fallback_reason_value_type_context() {
 fn diagnose_nested_list_op() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    ));
-}
-
-#[test]
-fn diagnose_synced_user_code_call() {
-    // BT-4269: a bracketed call is named as such, not as a control-flow
-    // mutation.
-    let analysis = clean_body_analysis();
-    let mut effects = clean_effects();
-    effects.body_has_synced_sends = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(reason, StateAccFallbackReason::SyncedUserCodeCall));
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]
@@ -772,11 +673,8 @@ fn diagnose_tier2_threaded_assign() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded
-    ));
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
+    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
 }
 
 #[test]
@@ -784,7 +682,7 @@ fn diagnose_cond_state_effects() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.cond_has_state_effects = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ConditionStateEffects
@@ -796,7 +694,7 @@ fn diagnose_cf_mutations() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_cf_mutations = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ControlFlowMutations
@@ -808,7 +706,7 @@ fn diagnose_conditional_threaded_writes() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
     effects.has_conditional_threaded_writes = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::InlineConditionalThreadedWrite
@@ -819,19 +717,16 @@ fn diagnose_conditional_threaded_writes() {
 fn diagnose_destructure_as_last_expr() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.last_is_destructure = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::DestructureAsLastExpr
-    ));
+    effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
+    assert_eq!(reason, StateAccFallbackReason::DestructureAsLastExpr);
 }
 
 #[test]
 fn diagnose_self_sends_fallback() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(reason, StateAccFallbackReason::SelfSendInBody));
 }
 
@@ -840,15 +735,13 @@ fn diagnose_guard_priority_order() {
     // When multiple guards are set, the first in priority order wins.
     let analysis = body_with_self_sends();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     effects.has_tier2_threaded_assign = true;
     effects.cond_has_state_effects = true;
-    // nested_list_op has highest priority in diagnose_guard_failure
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
-    assert!(matches!(
-        reason,
-        StateAccFallbackReason::NestedListOpCrossScope
-    ));
+    // nested list op (`Other`) has highest priority in diagnose_guard_failure,
+    // ahead of `ConditionStateEffects`
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]
@@ -856,7 +749,7 @@ fn diagnose_default_is_control_flow_mutations() {
     // No specific guard triggered, no self-sends — falls through to default.
     let analysis = clean_body_analysis();
     let effects = clean_effects();
-    let reason = ThreadingPlan::diagnose_guard_failure(&analysis, &effects);
+    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert!(matches!(
         reason,
         StateAccFallbackReason::ControlFlowMutations
@@ -870,10 +763,14 @@ fn body_effects_default_all_false() {
     let effects = clean_effects();
     assert!(!effects.cond_has_state_effects);
     assert!(!effects.has_tier2_threaded_assign);
-    assert!(!effects.has_non_tuple_safe_list_op);
+    assert!(effects.kept_mirror.is_none());
+    // BT-6033: was `!effects.last_is_destructure`.
+    assert_ne!(
+        effects.kept_mirror,
+        Some(StateAccFallbackReason::DestructureAsLastExpr)
+    );
     assert!(!effects.has_cf_mutations);
     assert!(!effects.has_conditional_threaded_writes);
-    assert!(!effects.last_is_destructure);
 }
 
 // ─── Integration: combined strategy selection tests ─────────────────────────
@@ -886,27 +783,19 @@ fn letrec_pure_locals_selects_direct_params() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
-    );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
     );
 
     assert!(direct);
     assert!(!tuple);
-    assert!(!hybrid);
 }
 
 #[test]
@@ -916,49 +805,33 @@ fn foldl_pure_locals_selects_tuple_acc() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(false, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(false, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
-    );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
     );
 
     assert!(!direct);
     assert!(tuple);
-    assert!(!hybrid);
 }
 
 #[test]
-fn letrec_field_writes_selects_hybrid() {
-    // Letrec with field writes (no self-sends) should select hybrid.
+fn letrec_field_writes_block_direct_params() {
+    // Letrec with field writes (no self-sends) cannot take direct-params; with
+    // `Hybrid` gone the loop threads `StateAcc`.
     let threaded = vec!["x".to_string()];
     let analysis = body_with_field_writes(&["counter"]);
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
-    );
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
 
     assert!(!direct); // field writes block direct-params
-    assert!(hybrid);
 }
 
 #[test]
@@ -968,33 +841,26 @@ fn letrec_self_sends_falls_back_to_stateacc() {
     let analysis = body_with_self_sends();
     let effects = clean_effects();
 
-    let direct = ThreadingPlan::select_direct_params(true, &threaded, &analysis, &effects);
+    let direct =
+        ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
     let tuple = ThreadingPlan::select_tuple_acc(
         false,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
-    );
-    let hybrid = ThreadingPlan::select_hybrid_params(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        direct,
-        &analysis,
-        &effects,
-        &plain_generator(),
     );
 
     assert!(!direct);
     assert!(!tuple);
-    assert!(!hybrid);
 
     let reason = ThreadingPlan::determine_fallback_reason(
         false,
         true,
         &threaded,
         CodeGenContext::Actor,
+        NOT_CELL,
         &analysis,
         &effects,
     );
@@ -1003,45 +869,23 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 
 // ─── closed_fold_tail_doc (BT-4647) ─────────────────────────────────────────
 
-fn closed_tail(guarded_op_bracket: bool, discard: bool) -> String {
+fn closed_tail(discard: bool) -> String {
     let mut generator = plain_generator();
-    let plan = make_plan(
-        vec!["x".into()],
-        KeyStyle::LocalPrefixed,
-        false,
-        true,
-        false,
-        vec![],
-        vec![],
-    );
-    plan.closed_fold_tail_doc(
-        &mut generator,
-        Document::Str("EXTRACT "),
-        guarded_op_bracket,
-        discard,
-    )
-    .to_pretty_string()
+    let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
+    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard)
+        .to_pretty_string()
 }
 
 #[test]
-fn closed_fold_tail_discarded_without_bracket_is_bare_carrier() {
-    assert_eq!(closed_tail(false, true), "{'nil'}");
+fn closed_fold_tail_discarded_is_bare_carrier() {
+    assert_eq!(closed_tail(true), "{'nil'}");
 }
 
 #[test]
 fn closed_fold_tail_keeps_repack_unless_discarded() {
-    let tail = closed_tail(false, false);
+    let tail = closed_tail(false);
     assert!(
         tail.starts_with("EXTRACT ") && tail.contains("{'nil', "),
         "a non-discarded fold repacks its carrier. Got: {tail}"
-    );
-}
-
-#[test]
-fn closed_fold_tail_guarded_op_bracket_keeps_repack_even_when_discarded() {
-    let tail = closed_tail(true, true);
-    assert!(
-        tail.contains("{'nil', ") && tail.contains("'take'"),
-        "a guarded-op bracket owes a cell take, so the repack stays. Got: {tail}"
     );
 }

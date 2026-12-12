@@ -196,7 +196,7 @@ fn build_beam_test_command(
     pa_args: &[std::ffi::OsString],
     eval_cmd: &str,
 ) -> std::process::Command {
-    let mut cmd = beamtalk_workspace::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe();
     // Run the node from the canonical project directory, as `beamtalk run`
     // does (BT-4839). Stack frames show a source file relative to the node's
     // cwd, and the compiler records canonical paths. The inherited cwd can be
@@ -218,7 +218,7 @@ fn build_beam_test_command(
     }
 
     cmd.arg("-eval").arg(eval_cmd);
-    cmd
+    cmd.into_command()
 }
 
 /// Parse `BUnit` runner JSON output into a `BunitResult`.

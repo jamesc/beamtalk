@@ -13,7 +13,7 @@
 
 use super::super::Backend;
 use super::super::convert::{path_to_uri, span_to_range, to_bt_position};
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover};
 use beamtalk_language_service::{LanguageService, RenameEdit, RenamePlan};
 use camino::Utf8PathBuf;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -332,7 +332,7 @@ impl Backend {
         let Some(path) = self.resolve_path_for_uri(&params.text_document.uri) else {
             return Err(refusal(NOT_RENAMEABLE_DOCUMENT));
         };
-        let svc = self.service.lock_recover();
+        let svc = self.service.read_recover();
         let Some(source) = svc.file_source(&path) else {
             return Err(refusal(NOT_INDEXED_DOCUMENT));
         };
@@ -364,7 +364,7 @@ impl Backend {
         // (BT-5132). Disk I/O happens after release.
         let (plan, sources, versions, open_files) = {
             let _sync = self.text_sync.lock_recover();
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             let Some(source) = svc.file_source(&path) else {
                 return Err(refusal(NOT_INDEXED_DOCUMENT));
             };
@@ -394,7 +394,7 @@ impl Backend {
             // opened since the snapshot, whose buffer text must win.
             {
                 let _sync = self.text_sync.lock_recover();
-                let mut svc = self.service.lock_recover();
+                let mut svc = self.service.write_recover();
                 let versions = self.versions.lock_recover();
                 for (file, disk) in &stale {
                     if versions.contains_key(file) {

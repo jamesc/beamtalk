@@ -1004,6 +1004,16 @@ impl ReplClient {
         self.send(&RequestBuilder::disable_tracing()).await
     }
 
+    /// Send an enable-stats operation (BT-5984).
+    pub async fn enable_stats(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::enable_stats()).await
+    }
+
+    /// Send a disable-stats operation (BT-5984).
+    pub async fn disable_stats(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::disable_stats()).await
+    }
+
     /// Send a get-traces operation with optional filtering (ADR 0069).
     pub async fn get_traces(
         &self,
@@ -1468,10 +1478,10 @@ mod tests {
     /// Auto-started REPL workspace for integration tests.
     ///
     /// Uses the same startup path as `beamtalk-mcp --start`: runs
-    /// `beamtalk repl --port 0 --idle-timeout 300` with stdin closed, parses the
-    /// port and workspace ID from stdout (via `workspace::parse_repl_port` /
-    /// `workspace::parse_workspace_id`), then reads the cookie from workspace
-    /// storage. The workspace is stopped on `Drop`.
+    /// `beamtalk workspace start --format json --idle-timeout 300` with stdin
+    /// closed, reads the port and workspace ID from its JSON document (via
+    /// `beamtalk_workspace::WorkspaceStart::parse`), then reads the cookie from
+    /// workspace storage. The workspace is stopped on `Drop`.
     ///
     /// Retries up to `MAX_REPL_STARTUP_ATTEMPTS` times to handle transient
     /// failures (e.g. resource exhaustion in CI causing the REPL to crash on
@@ -1533,79 +1543,41 @@ mod tests {
             .map_err(|e| format!("Failed to create stderr temp file: {e}"))?;
 
         let mut child = Command::new(&bin)
-            .args(["repl", "--port", "0", "--idle-timeout", "300"])
+            .args([
+                "workspace",
+                "start",
+                "--format",
+                "json",
+                "--idle-timeout",
+                "300",
+            ])
             .stdin(Stdio::null())
             .stdout(stdout_writer)
             .stderr(stderr_writer)
             .spawn()
-            .map_err(|e| format!("Failed to start REPL at {}: {e}", bin.display()))?;
+            .map_err(|e| format!("Failed to start workspace at {}: {e}", bin.display()))?;
 
-        // Poll the temp file for port and workspace ID.
+        // Poll the temp file until the JSON document appears. The command
+        // exits once the workspace node is up; a non-zero exit before the
+        // document is a genuine failure (crash / resource error).
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        let mut stdout_lines = Vec::new();
-        let mut found_port = false;
-        let mut found_ws_id = false;
-        let mut last_line_count = 0;
-
+        let mut started = None;
+        let mut exit_status = None;
         while std::time::Instant::now() < deadline {
-            // Check if the child process exited early (crash / resource error).
-            // A clean exit (status 0) with stdin=null is normal — the REPL
-            // connects to the workspace, prints port info, and exits because
-            // there's no interactive input. In that case, read remaining output
-            // and continue to port parsing below instead of failing.
-            if let Ok(Some(status)) = child.try_wait() {
-                // Collect remaining output
-                if let Ok(content) = std::fs::read_to_string(&stdout_file) {
-                    for line in content.lines().skip(last_line_count) {
-                        if line.contains("port") {
-                            found_port = true;
-                        }
-                        stdout_lines.push(line.to_string());
-                    }
-                }
-                if status.success() && found_port {
-                    // Clean exit with port info — the workspace is running,
-                    // REPL just exited because stdin was null. Break out to
-                    // parse the port from collected output.
-                    break;
-                }
-                // Non-zero exit or no port found — genuine failure
-                let stdout = stdout_lines.join("\n");
-                let stderr = std::fs::read_to_string(&stderr_file).unwrap_or_default();
-                let _ = std::fs::remove_file(&stdout_file);
-                let _ = std::fs::remove_file(&stderr_file);
-                return Err(format!(
-                    "REPL process exited before reporting port.\n\
-                     exit status: {status}\n\
-                     stdout: {stdout}\n\
-                     stderr: {stderr}"
-                ));
+            let content = std::fs::read_to_string(&stdout_file).unwrap_or_default();
+            if let Ok(s) = beamtalk_workspace::WorkspaceStart::parse(&content) {
+                started = Some(s);
+                break;
             }
-
-            // Re-read the file to get new lines
-            if let Ok(content) = std::fs::read_to_string(&stdout_file) {
-                let lines: Vec<&str> = content.lines().collect();
-                for line in lines.iter().skip(last_line_count) {
-                    if line.contains("port") {
-                        found_port = true;
-                    }
-                    if line.contains("Workspace:") {
-                        found_ws_id = true;
-                    }
-                    stdout_lines.push(line.to_string());
-                }
-                last_line_count = lines.len();
-                if found_port && found_ws_id {
-                    break;
-                }
+            if let Ok(Some(status)) = child.try_wait() {
+                exit_status = Some(status);
+                break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
 
-        // Read stderr for diagnostics (best-effort)
+        let stdout = std::fs::read_to_string(&stdout_file).unwrap_or_default();
         let stderr = std::fs::read_to_string(&stderr_file).unwrap_or_default();
-
-        // Clean up temp files (best-effort)
         let _ = std::fs::remove_file(&stdout_file);
         let _ = std::fs::remove_file(&stderr_file);
 
@@ -1613,22 +1585,25 @@ mod tests {
         // independent. On Windows, dropping without wait() is fine.
         drop(child);
 
-        let stdout = stdout_lines.join("\n");
-        let port = workspace::parse_repl_port(&stdout).ok_or_else(|| {
+        let started = started.ok_or_else(|| {
+            let how = exit_status.map_or_else(
+                || "did not report within 30s".to_string(),
+                |status| format!("exited {status} before reporting"),
+            );
             format!(
-                "REPL did not report port.\n\
+                "`beamtalk workspace start` {how}.\n\
                  stdout: {stdout}\n\
                  stderr: {stderr}"
             )
         })?;
-
-        let workspace_id = workspace::parse_workspace_id(&stdout);
+        let port = started.port;
+        let workspace_id = Some(started.workspace_id);
 
         // Read cookie from workspace storage for WebSocket auth (ADR 0020)
         let cookie = match workspace_id.as_deref() {
             Some(ws_id) => workspace::read_cookie_file(ws_id)
                 .ok_or_else(|| format!("Failed to read cookie for workspace '{ws_id}'"))?,
-            None => return Err("REPL did not report workspace ID".to_string()),
+            None => return Err("workspace start did not report workspace ID".to_string()),
         };
 
         // Wait for TCP readiness (configurable; default is higher on Windows

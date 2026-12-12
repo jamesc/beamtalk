@@ -1292,29 +1292,13 @@ impl CoreErlangGenerator {
         for (i, param) in block.parameters.iter().enumerate() {
             if i < arguments.len() {
                 let arg_var = self.fresh_temp_var(&param.name);
-                if self.is_sync_site(&arguments[i]) {
-                    let frame = self.current_frame();
-                    let tv = self.threaded_expression(&arguments[i], frame)?;
-                    let prelude_doc = self.threaded_prelude_doc(&tv.prelude);
-                    let value_doc = self.threaded_value_doc(&tv.value);
-                    arg_bindings.push(docvec![
-                        prelude_doc,
-                        let_in(
-                            leaf::var(arg_var.clone()),
-                            value_doc,
-                            Document::Nil,
-                            Layout::Flat,
-                        ),
-                    ]);
-                } else {
-                    let arg_doc = self.expression_doc(&arguments[i])?;
-                    arg_bindings.push(let_in(
-                        leaf::var(arg_var.clone()),
-                        arg_doc,
-                        Document::Nil,
-                        Layout::Flat,
-                    ));
-                }
+                let arg_doc = self.expression_doc(&arguments[i])?;
+                arg_bindings.push(let_in(
+                    leaf::var(arg_var.clone()),
+                    arg_doc,
+                    Document::Nil,
+                    Layout::Flat,
+                ));
                 self.bind_var(&param.name, &arg_var);
             }
         }
@@ -1343,7 +1327,6 @@ impl CoreErlangGenerator {
         if !arguments.is_empty() {
             self.push_scope();
         }
-        let version_on_entry = self.state_version();
         let arg_bindings = self.bind_inline_block_value_args(block, arguments)?;
 
         // ValueType context: inline block body directly as sequential let-bindings.
@@ -1453,9 +1436,6 @@ impl CoreErlangGenerator {
 
         if !arguments.is_empty() {
             self.pop_scope();
-        }
-        if self.synced_calls_active() {
-            self.set_state_version(version_on_entry);
         }
         Ok(ThreadedCarrier::new(Document::Vec(parts)))
     }

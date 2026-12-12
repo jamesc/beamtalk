@@ -631,17 +631,14 @@ store_bootstrap_class_source_success_test_() ->
             %% the beamtalk_workspace app supervision tree, not
             %% beamtalk_runtime, so start it explicitly here (mirrors
             %% beamtalk_repl_loader_precheck_tests.erl's fixture).
-            case whereis(beamtalk_workspace_meta) of
-                undefined ->
-                    {ok, _} = beamtalk_workspace_meta:start_link(#{
-                        workspace_id => <<"bootstrap_src_test_ws">>,
-                        project_path => undefined,
-                        created_at => erlang:system_time(second),
-                        mode => run
-                    });
-                _ ->
-                    ok
-            end
+            beamtalk_test_boot:ensure_server(beamtalk_workspace_meta, [
+                #{
+                    workspace_id => <<"bootstrap_src_test_ws">>,
+                    project_path => undefined,
+                    created_at => erlang:system_time(second),
+                    mode => run
+                }
+            ])
         end,
         fun(_) ->
             cleanup_test_source_class('BT_SrcPresent'),

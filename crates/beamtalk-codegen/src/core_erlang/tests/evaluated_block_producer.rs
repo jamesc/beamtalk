@@ -7,16 +7,10 @@
 //! it sits (`generate_evaluated_block_producer`): one carrier in the enclosing
 //! frame and its `State` `Bind`, answering `element(1, Carrier)`.
 //!
-//! [`ROWS`] is the BT-3982 repro table. Two proofs over it, in an actor method:
-//!
-//! 1. each row compiles through the debug `ThreadedIr` verifier and `erlc`;
-//! 2. with the producer gate disabled
-//!    ([`Fault::EvaluatedBlockNotAProducer`]), the send reaches the
-//!    legacy inline lowering, whose raw `{Value, State}` tuple became the value
-//!    (`{[:y | self.count := y] value: 5, self.count}` answered
-//!    `{{5, Counter(count: 5)}, 0}`), and every row fails with
-//!    `VerifyError::UnthreadedEvaluatedBlock`, the check that fails on the
-//!    repro before the fix.
+//! [`ROWS`] is the BT-3982 repro table: each row, in an actor method, compiles
+//! through the debug `ThreadedIr` verifier and `erlc`. (The second proof, which
+//! disabled the producer gate and checked `VerifyError::UnthreadedEvaluatedBlock` on the
+//! threaded actor-`State` lowering, was deleted with that lowering, BT-5982.)
 //!
 //! The runtime answers are `BUnit` tests (the value oracle):
 //! `stdlib/test/bt3982evalblock_test.bt` and the full host x position grid of
@@ -28,7 +22,6 @@ use super::{
     assert_all_compile_through_erlc, assert_compiles_through_erlc, codegen, erlc_available,
     verifier_report,
 };
-use crate::core_erlang::fault::Fault;
 
 /// The BT-3982 repro table: a row name and an actor method body.
 const ROWS: &[(&str, &str)] = &[
@@ -115,23 +108,11 @@ fn every_repro_row_compiles_through_the_verifier_and_erlc() {
     assert_all_compile_through_erlc(&rows);
 }
 
-#[test]
-fn the_unthreaded_evaluated_block_check_fails_every_repro_row_when_the_producer_is_off() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    for (row, body) in ROWS {
-        let src = source(body);
-        match verifier_report(&src, Some(Fault::EvaluatedBlockNotAProducer)) {
-            Some(report) if report.contains("UnthreadedEvaluatedBlock") => {}
-            other => panic!("{row}: expected UnthreadedEvaluatedBlock, got {other:?}\n{src}"),
-        }
-    }
-}
-
 /// A value-type loop body that assigns a threaded local the value of an
 /// evaluated block is lowered exactly as before BT-3982: the actor producer
 /// and its loop-plan rule (`is_inlined_evaluated_block`) are not value-type
 /// rules, so the loop keeps its direct-params mode (no `StateAcc`) instead of
-/// falling back to the `Tier2ValueCallOnThreaded` `StateAcc` loop.
+/// falling back to the `Other` (tier-2 value call) `StateAcc` loop.
 #[test]
 fn a_value_type_loop_assigning_an_evaluated_block_keeps_direct_params() {
     let src = "Value subclass: VtLoopProbe\n  go =>\n    t := 0\n    u := 0\n    1 to: 3 do: [:i | t := [u := u + 1. u] value]\n    t\n";

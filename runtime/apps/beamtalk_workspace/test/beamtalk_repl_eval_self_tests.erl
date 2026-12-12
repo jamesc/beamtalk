@@ -53,16 +53,9 @@ compiler_setup() ->
 
 alias_xref_setup() ->
     ok = compiler_setup(),
-    Started =
-        case whereis(beamtalk_alias_xref) of
-            undefined ->
-                {ok, _} = beamtalk_alias_xref:start_link(),
-                true;
-            _Pid ->
-                false
-        end,
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_alias_xref),
     ok = beamtalk_alias_xref:clear(),
-    Started.
+    Kind =:= started.
 
 %% Stop the server only if this fixture started it: left running bare it makes
 %% the workspace supervisor's own `beamtalk_alias_xref` child fail with

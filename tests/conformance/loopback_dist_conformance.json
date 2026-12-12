@@ -1,5 +1,5 @@
 {
-  "description": "Whether a node's distribution listener is pinned to loopback, given the operator's ERL_EPMD_ADDRESS (BT-5127, BT-5185). The value is a comma-separated address list; each entry is trimmed and blanks are skipped. The listener is left unpinned only when some entry parses as an IP address that is not loopback: that is a deliberate private-network opt-out. Addresses are parsed strictly (four dotted decimal fields for IPv4; an IPv6 %zone suffix is ignored; an IPv4-mapped IPv6 address counts as its IPv4 address). Unset, blank, loopback (127.0.0.0/8, ::1, localhost) and unparseable values pin, so a typo fails closed. Rust beamtalk_workspace::loopback_dist_for, Elixir BtAttach.Workspace.loopback_dist?/1 and Erlang beamtalk_dist_address:loopback_dist/1 all read this file.",
+  "description": "Whether a node's distribution listener is pinned to loopback, given the operator's ERL_EPMD_ADDRESS (BT-5127, BT-5185). The value is a comma-separated address list; each entry is trimmed and blanks are skipped. The listener is left unpinned only when some entry parses as an IP address that is not loopback: that is a deliberate private-network opt-out. Addresses are parsed strictly (four dotted decimal fields for IPv4; an IPv6 %zone suffix is ignored; an IPv4-mapped IPv6 address counts as its IPv4 address). Unset, blank, loopback (127.0.0.0/8, ::1, localhost) and unparseable values pin, so a typo fails closed. Rust beamtalk_process::erl::loopback_dist_for, Elixir BtAttach.Workspace.loopback_dist?/1 and Erlang beamtalk_dist_address:loopback_dist/1 all read this file.",
   "cases": [
     {
       "name": "unset",
@@ -127,7 +127,7 @@
       "pin": false
     }
   ],
-  "interface_description": "When the listener is pinned: the loopback address to pin it to, given the node's -proto_dist values. An IPv6 distribution (inet6_tcp, inet6_tls) gets ::1, since an IPv4 interface cannot bind its listener; anything else gets 127.0.0.1. Rust beamtalk_workspace::loopback_interface_for and Elixir BtAttach.Workspace.loopback_interface/1 both read these cases.",
+  "interface_description": "When the listener is pinned: the loopback address to pin it to, given the node's -proto_dist values. An IPv6 distribution (inet6_tcp, inet6_tls) gets ::1, since an IPv4 interface cannot bind its listener; anything else gets 127.0.0.1. Rust beamtalk_process::erl::loopback_interface_for and Elixir BtAttach.Workspace.loopback_interface/1 both read these cases.",
   "interface_cases": [
     {
       "name": "default distribution",

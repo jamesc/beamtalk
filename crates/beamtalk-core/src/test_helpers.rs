@@ -545,7 +545,7 @@ pub mod test_support {
         static OTP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
         let release = OTP
             .get_or_init(|| {
-                let out = std::process::Command::new("erl")
+                let out = beamtalk_process::erl::ErlCommand::probe()
                     .args([
                         "-noshell",
                         "-eval",

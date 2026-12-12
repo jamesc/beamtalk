@@ -45,10 +45,6 @@ pub(super) struct ShapeCtx<'a> {
     /// [`CoreErlangGenerator::class_name`] — cloned since that accessor
     /// computes (rather than stores) the name.
     pub(super) class_name: String,
-    /// Whether `"self"` is bound to a local var in the current scope
-    /// (`lookup_var("self").is_some()`) — a shadowed `self` (e.g. a REPL
-    /// binding) is not the receiver [`is_self_field_at_put`] means.
-    pub(super) self_var_bound: bool,
 }
 
 impl CoreErlangGenerator {
@@ -60,7 +56,6 @@ impl CoreErlangGenerator {
             in_cell_closure: self.in_cell_closure(),
             class_method_selectors: self.class_method_selectors(),
             class_name: self.class_name(),
-            self_var_bound: self.lookup_var("self").is_some(),
         }
     }
 }
@@ -561,84 +556,6 @@ pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
     true
 }
 
-/// Checks if an expression is an `error:` message send.
-///
-/// Selector shape only: whether the send *never returns* also depends on the
-/// receiver (BT-4075 — a class object's class-side `error:` answers a value),
-/// which callers decide with `CoreErlangGenerator::error_signal_receiver_kind`.
-pub(super) fn is_error_message_send(expr: &Expression) -> bool {
-    // Classify via the well-known enum so a future rename of the
-    // `Error` variant forces this site to update too. The classifier
-    // guarantees keyword/arity = 1, but we still gate on arguments.len()
-    // for the same defensive reason the original predicate did.
-    if let Expression::MessageSend {
-        selector,
-        arguments,
-        ..
-    } = expr
-    {
-        return matches!(selector.well_known(), Some(WellKnownSelector::Error))
-            && arguments.len() == 1;
-    }
-    false
-}
-
-/// Checks if an expression is `self fieldAt: <name> put: <value>` in actor
-/// instance context. These need state threading via maps:put, similar to
-/// field assignments. Not in a class method (`ctx.in_class_method`, where an
-/// actor class's `context` is `Actor` too): `self` is the class there, which
-/// has no `State` (ADR 0153), exactly as [`is_self_clear_field`].
-pub(super) fn is_self_field_at_put(ctx: &ShapeCtx<'_>, expr: &Expression) -> bool {
-    if ctx.context != CodeGenContext::Actor || ctx.in_class_method || ctx.in_cell_closure {
-        return false;
-    }
-    if let Expression::MessageSend {
-        receiver,
-        selector,
-        arguments,
-        ..
-    } = expr
-    {
-        // Classify via the well-known enum. The classifier
-        // already guarantees the two-part keyword shape; arguments.len()
-        // is checked defensively for parser-shape consistency.
-        if receiver.is_self()
-            && !ctx.self_var_bound
-            && matches!(selector.well_known(), Some(WellKnownSelector::FieldAtPut))
-            && arguments.len() == 2
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Checks if an expression is `self clearField: <name>` in actor **instance**
-/// context (ADR 0124 §1/B4) — the arity-1 write counterpart to
-/// [`is_self_field_at_put`], recognized identically (same receiver/context/
-/// self-binding guard) but for `WellKnownSelector::ClearField`. Excludes a
-/// class method (`ctx.in_class_method`): `self` is the class there, which has
-/// no `State` (ADR 0153).
-pub(super) fn is_self_clear_field(ctx: &ShapeCtx<'_>, expr: &Expression) -> bool {
-    if ctx.context != CodeGenContext::Actor || ctx.in_class_method || ctx.in_cell_closure {
-        return false;
-    }
-    if let Expression::MessageSend {
-        receiver,
-        selector,
-        arguments,
-        ..
-    } = expr
-        && receiver.is_self()
-        && !ctx.self_var_bound
-        && matches!(selector.well_known(), Some(WellKnownSelector::ClearField))
-        && arguments.len() == 1
-    {
-        return true;
-    }
-    false
-}
-
 /// A class-side expression with an effect whose evaluation order against its
 /// siblings must be pinned: a same-class self-send, or a reflective write
 /// (`self fieldAt: k put: v` / `self clearField: k`, BT-4421) sent to the
@@ -689,16 +606,6 @@ impl CoreErlangGenerator {
         is_dispatching_actor_self_send(&self.shape_ctx(), expr)
     }
 
-    /// See [`is_self_field_at_put`].
-    pub(super) fn is_self_field_at_put(&self, expr: &Expression) -> bool {
-        is_self_field_at_put(&self.shape_ctx(), expr)
-    }
-
-    /// See [`is_self_clear_field`].
-    pub(super) fn is_self_clear_field(&self, expr: &Expression) -> bool {
-        is_self_clear_field(&self.shape_ctx(), expr)
-    }
-
     /// See [`is_field_assignment`]. `false` in a class method, where
     /// `self.x := v` is a compile error (a class has no slots, ADR 0153) and
     /// never a state-threaded producer.
@@ -735,11 +642,6 @@ impl CoreErlangGenerator {
     /// See [`is_super_message_send`].
     pub(super) fn is_super_message_send(expr: &Expression) -> bool {
         is_super_message_send(expr)
-    }
-
-    /// See [`is_error_message_send`].
-    pub(super) fn is_error_message_send(expr: &Expression) -> bool {
-        is_error_message_send(expr)
     }
 
     /// See [`selector_dispatches_via_self`].

@@ -58,7 +58,7 @@
 //! lowering read the same rule.
 
 use super::super::threaded_expr::ProducerTail;
-use super::super::threaded_ir::{ThreadedStmt, ThreadedValue, VersionedVar};
+use super::super::threaded_ir::ThreadedValue;
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{ProducerSeed, ScratchStart};
 use crate::core_erlang::carrier::ThreadedCarrier;
@@ -137,20 +137,16 @@ impl CoreErlangGenerator {
         // ADR 0137: the receiver's and the key's own preludes (a bracketed
         // call steps `State`) belong to the producer's frame, ahead of the
         // tuple, not inside the tuple's document where their versions die.
-        let (head, scratch_base, tuple_doc) =
+        let tuple_doc =
             self.generate_lookup_tuple(receiver, &selector, key, &arms, &handlers, scratch)?;
         let tv = self
             .conditional_tuple_to_threaded_value(tuple_doc, frame, span, &handlers, tail, true)?;
-        Ok(Some(Self::with_producer_head(head, scratch_base, tv)))
+        Ok(Some(tv))
     }
 
     /// The raw `{Value, StateAcc}` case of [`Self::generate_lookup_producer`]
     /// (see the module docs for its shape), with the operand preludes spliced
     /// ahead of it and the `State` version its scratch seed reads.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one linear lowering; the splice branch is the flag-on twin of the original"
-    )]
     fn generate_lookup_tuple(
         &mut self,
         receiver: &Expression,
@@ -159,56 +155,19 @@ impl CoreErlangGenerator {
         arms: &LookupArms<'_>,
         handlers: &[&Block],
         scratch: ScratchStart,
-    ) -> Result<(Vec<ThreadedStmt>, Option<VersionedVar>, ThreadedCarrier)> {
+    ) -> Result<ThreadedCarrier> {
         let frame = self.current_frame();
         // The receiver is evaluated first and its value bound before the key's
         // own prelude (an actor self-send in the key) can run.
         let recv_tv = self.threaded_expression(receiver, frame)?;
-        // Flag off: render in the original order (rendering mints temps).
-        let eager = !self.synced_calls_active();
-        let eager_recv = eager.then(|| self.threaded_prelude_doc(&recv_tv.prelude));
+        // Render the receiver's prelude before its value (rendering mints temps).
+        let recv_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
         let recv_value = self.threaded_value_doc(&recv_tv.value);
         let recv_var = self.fresh_temp_var("LookupRecv");
         let key_tv = self.threaded_expression(key, frame)?;
-        let eager_key = eager.then(|| self.threaded_prelude_doc(&key_tv.prelude));
+        let key_preamble = self.threaded_prelude_doc(&key_tv.prelude);
         let key_value = self.threaded_value_doc(&key_tv.value);
         let key_var = self.fresh_temp_var("LookupKey");
-        // In an actor instance method a non-empty prelude is spliced into the
-        // producer's frame (see the caller) instead of rendered into the tuple.
-        let splice = self.splices_operand_preludes(&[&recv_tv.prelude, &key_tv.prelude]);
-        let mut head: Vec<ThreadedStmt> = Vec::new();
-        let (recv_preamble, key_preamble) = if let (Some(r), Some(k)) = (eager_recv, eager_key) {
-            (r, k)
-        } else if splice {
-            head.extend(recv_tv.prelude);
-            head.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(recv_var.clone()),
-                    " = ",
-                    recv_value.clone(),
-                    " in "
-                ],
-                receiver.span(),
-            ));
-            head.extend(key_tv.prelude);
-            head.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(key_var.clone()),
-                    " = ",
-                    key_value.clone(),
-                    " in "
-                ],
-                key.span(),
-            ));
-            (Document::Nil, Document::Nil)
-        } else {
-            (
-                self.threaded_prelude_doc(&recv_tv.prelude),
-                self.threaded_prelude_doc(&key_tv.prelude),
-            )
-        };
         let found_var = self.fresh_temp_var("LookupFound");
         // Seed the construct's own locals so every handler arm, the
         // handler-less path and the post-lookup extraction all see every
@@ -216,8 +175,8 @@ impl CoreErlangGenerator {
         let ProducerSeed {
             doc: seed_doc,
             base_state,
-            base: scratch_base,
-        } = self.producer_scratch_seed(handlers, scratch, frame);
+            ..
+        } = self.producer_scratch_seed(handlers, scratch);
         let arm_frame = self.conditional_arm_frame(handlers, true);
         let found_arm = match arms.found {
             Some(handler) => self.conditional_arm_clause(
@@ -234,43 +193,33 @@ impl CoreErlangGenerator {
             }
             None => self.conditional_baseline_tuple(Document::Str("'nil'"), &base_state),
         };
-        let (recv_let, key_let) = if splice {
-            (Document::Nil, Document::Nil)
-        } else {
-            (
-                docvec![
-                    "let ",
-                    leaf::var(recv_var.clone()),
-                    " = ",
-                    recv_value,
-                    " in "
-                ],
-                docvec!["let ", leaf::var(key_var.clone()), " = ", key_value, " in "],
-            )
-        };
-        Ok((
-            head,
-            scratch_base,
-            ThreadedCarrier::new(docvec![
-                recv_preamble,
-                recv_let,
-                key_preamble,
-                key_let,
-                seed_doc,
-                "case call 'beamtalk_map':'lookup_for_threading'(",
-                leaf::var(recv_var),
-                ", ",
-                leaf::atom(selector.to_string()),
-                ", ",
-                leaf::var(key_var),
-                ") of <{'ok', ",
-                leaf::var(found_var),
-                "}> when 'true' -> ",
-                found_arm,
-                " <_> when 'true' -> ",
-                absent_arm,
-                " end",
-            ]),
-        ))
+        let recv_let = docvec![
+            "let ",
+            leaf::var(recv_var.clone()),
+            " = ",
+            recv_value,
+            " in "
+        ];
+        let key_let = docvec!["let ", leaf::var(key_var.clone()), " = ", key_value, " in "];
+        Ok(ThreadedCarrier::new(docvec![
+            recv_preamble,
+            recv_let,
+            key_preamble,
+            key_let,
+            seed_doc,
+            "case call 'beamtalk_map':'lookup_for_threading'(",
+            leaf::var(recv_var),
+            ", ",
+            leaf::atom(selector.to_string()),
+            ", ",
+            leaf::var(key_var),
+            ") of <{'ok', ",
+            leaf::var(found_var),
+            "}> when 'true' -> ",
+            found_arm,
+            " <_> when 'true' -> ",
+            absent_arm,
+            " end",
+        ]))
     }
 }

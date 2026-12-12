@@ -62,13 +62,23 @@ pub(crate) fn compiler_identity() -> String {
 /// BT-5074: the build-mode flags that change what the compiler emits or
 /// rejects, in a canonical form for the stamp. Empty for a default build, so
 /// stamps written before this field existed still match a default build.
-pub(crate) fn build_flags(stdlib_mode: bool, allow_primitives: bool) -> String {
+pub(crate) fn build_flags(
+    stdlib_mode: bool,
+    allow_primitives: bool,
+    optimize_beam: bool,
+) -> String {
     let mut flags = Vec::new();
     if allow_primitives {
         flags.push("allow-primitives");
     }
     if stdlib_mode {
         flags.push("stdlib-mode");
+    }
+    // BT-5993: the default (dev) profile skips erlc's SSA optimiser, so only
+    // the optimised profile is named and a default build keeps an empty flag
+    // string, as before.
+    if optimize_beam {
+        flags.push("optimize-beam");
     }
     flags.join(",")
 }
@@ -370,9 +380,17 @@ mod tests {
 
     #[test]
     fn build_flags_are_canonical_and_empty_by_default() {
-        assert_eq!(build_flags(false, false), "");
-        assert_eq!(build_flags(false, true), "allow-primitives");
-        assert_eq!(build_flags(true, true), "allow-primitives,stdlib-mode");
+        assert_eq!(build_flags(false, false, false), "");
+        assert_eq!(build_flags(false, true, false), "allow-primitives");
+        assert_eq!(
+            build_flags(true, true, false),
+            "allow-primitives,stdlib-mode"
+        );
+        assert_eq!(build_flags(false, false, true), "optimize-beam");
+        assert_eq!(
+            build_flags(true, true, true),
+            "allow-primitives,stdlib-mode,optimize-beam"
+        );
     }
 
     #[test]

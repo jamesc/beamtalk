@@ -2711,14 +2711,7 @@ startChild_announces_child_added_test() ->
     %% standalone `beamtalk_announcements` makes `application:start(beamtalk_runtime)`
     %% fail with `already_started`, so every later module that boots the runtime
     %% (e.g. beamtalk_dispatch_tests) runs with no class monitor or class supervisor.
-    StartedBus =
-        case whereis(beamtalk_announcements) of
-            undefined ->
-                {ok, BusPid} = beamtalk_announcements:start_link(),
-                BusPid;
-            _ ->
-                undefined
-        end,
+    Bus = beamtalk_test_boot:ensure_server(beamtalk_announcements),
     Collector = self(),
     Handler = fun(Event) -> Collector ! {child_added, Event} end,
     {ok, SubRef} = beamtalk_announcements:subscribe(
@@ -2738,7 +2731,7 @@ startChild_announces_child_added_test() ->
         beamtalk_announcements:unsubscribe(SubRef),
         ChildClassPid ! stop,
         gen_server:stop(SupPid),
-        beamtalk_test_proc:stop(StartedBus)
+        beamtalk_test_boot:stop_server(Bus)
     end.
 
 startChild_arity2_success_test() ->

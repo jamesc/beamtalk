@@ -21,6 +21,7 @@ TestCase subclass: TracingTest
     // Ensure a clean state before each test
     Tracing clear
     Tracing disable
+    Tracing disableStats
     Tracing clearContext
 
   // === Lifecycle ===
@@ -123,8 +124,11 @@ TestCase subclass: TracingTest
   testStatsReturnsEmptyDictionary => self assert: Tracing stats equals: #{}
 
   testStatsHasClassEntryWhileDisabled =>
-    // BT-4103: class/selector aggregates are always on. Spawning while
-    // disabled still records the lifecycle start under "class:Counter".
+    // BT-4103: class/selector aggregates need no tracing. Spawning while
+    // tracing is disabled still records the lifecycle start under
+    // "class:Counter". BT-5984: stats are opt-in, so enable them first
+    // (owner-approved contract change: they used to be always on).
+    Tracing enableStats
     c := Counter spawn
     Timer sleep: 50
     stats := Tracing stats
@@ -133,6 +137,34 @@ TestCase subclass: TracingTest
     self assert: (entry at: "class") equals: "Counter"
     self deny: ((entry at: "methods") isEmpty)
     c stop
+
+  // === Stats are opt-in (BT-5984) ===
+  testStatsAreOffByDefault =>
+    self deny: Tracing isStatsEnabled
+    c := Counter spawn
+    Timer sleep: 50
+    self assert: Tracing stats equals: #{}
+    self assert: (Tracing hotMethods: 5) equals: #()
+    self assert: (Tracing slowMethods: 5) equals: #()
+    self assert: (Tracing errorMethods: 5) equals: #()
+    c stop
+
+  testEnableStatsRecordsDisableStatsStops =>
+    self assert: Tracing enableStats equals: nil
+    self assert: Tracing isStatsEnabled
+    c := Counter spawn
+    Timer sleep: 50
+    self deny: Tracing stats isEmpty
+    self deny: Tracing isEnabled
+    self assert: (Tracing statsFor: c) equals: #{}
+    self assert: Tracing disableStats equals: nil
+    self deny: Tracing isStatsEnabled
+    self assert: Tracing stats equals: #{}
+    c stop
+
+  testEnableImpliesStats =>
+    Tracing enable
+    self assert: Tracing isStatsEnabled
 
   testStatsForActorIncludesLifecycleStart =>
     // BT-1638: Compiled actors emit lifecycle start telemetry in init,

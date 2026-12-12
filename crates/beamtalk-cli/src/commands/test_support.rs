@@ -37,6 +37,22 @@ use super::workspace::storage::{NodeInfo, WorkspaceMetadata};
 /// [`beamtalk_repl_protocol::test_ports::closed_port`].
 pub(crate) use beamtalk_repl_protocol::test_ports::closed_port;
 
+/// Run `git args` in `dir` and panic with git's stderr if it fails: the one
+/// shared test helper for building git fixtures (BT-6039). Test setup only;
+/// production code goes through [`super::git_exec`].
+pub(crate) fn run_git(dir: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A real, absolute, stable directory to stand in for "the project directory"
 /// in tests (BT-5035). Tests must not use `std::env::current_dir()` for this:
 /// the process cwd is global, and a `#[serial(cwd)]` test that `chdir`s into a
@@ -479,6 +495,20 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
         }
     });
     port
+}
+
+/// A miette report's `Debug` rendering with every run of whitespace collapsed
+/// to one space (BT-6027).
+///
+/// miette's `Debug` output hard-wraps at a fixed width, so a message that
+/// embeds a long temp path (macOS `/private/var/folders/...`) can break
+/// between any two words of the phrase a test asserts on. Assert on this
+/// instead of on `format!("{err:?}")` directly.
+pub(crate) fn flat_report(err: &miette::Report) -> String {
+    format!("{err:?}")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

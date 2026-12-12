@@ -205,9 +205,9 @@ name. The verdict names the owner method's calling convention, and each arm
 takes only its own:
 
 - `{compiled, Owner, Module}`: the send of `Selector` to an instance of
-  `ClassName` reaches a compiled method of an actor class that threads its own
-  `State` (ADR 0137 amended §1: it stores before every call that may run user
-  code and on exit). An actor class's `dispatch/4` default arm then calls
+  `ClassName` reaches a compiled method of an actor class whose methods are
+  cell-mode methods (ADR 0156: it stores the `State` it is given to the cell on
+  entry and answers the cell). An actor class's `dispatch/4` default arm then calls
   `invoke_resolved/6` directly instead of `super/5` under
   `beamtalk_actor_state:call_foreign/3`.
 - `{value, Owner, Module}` (BT-4260): it reaches a compiled method of a class
@@ -298,7 +298,7 @@ verdict_for(compiled, Owner, Module, _Selector) ->
 %% BT-4995: the Actor methods an actor start runs through its dispatch/4
 %% default arm that provably run no user code and read or write no actor
 %% `State`, so they satisfy the `compiled` verdict's contract vacuously (they
-%% "store before every call that may run user code": they make none) and the
+%% leave the cell as they found it) and the
 %% arm may call `invoke_resolved/6` instead of `super/5` under
 %% `beamtalk_actor_state:call_foreign/3`:
 %%

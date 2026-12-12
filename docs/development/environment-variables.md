@@ -40,6 +40,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_STUBS_DIR` | Overrides the sysroot-derived directory of distribution stubs; an invalid value only logs a warning. |
 | `BEAMTALK_CACHE_DIR` | Base directory of the shared OTP type-spec cache; default is the platform cache directory. |
 | `BEAMTALK_ALLOW_INSECURE_GIT` | `1` lets a plaintext (`http://`, `git://`) git URL be used for a dependency, a native dependency (manifest or `beamtalk.lock`) or the registry index; otherwise it is refused on first resolve and on locked builds alike (`ALLOW_INSECURE_GIT_ENV`, `crates/beamtalk-package/src/manifest/git_url.rs`). |
+| `BEAMTALK_GIT_TIMEOUT_SECS` | Whole seconds a network git command (clone, fetch, pull, push, ls-remote) run by the CLI may take before it is stopped; default 300 (30 for the tag-exists probe `beamtalk publish` makes before tagging). A timeout names the operation and the remote. Local git commands have a fixed 120s limit (`crates/beamtalk-cli/src/commands/git_exec.rs`). |
 | `BEAMTALK_REGISTRY` | Overrides the package registry index location (`crates/beamtalk-cli/src/commands/deps/registry.rs`). |
 | `BEAMTALK_REGISTRY_CACHE_DIR` | Overrides where a git-backed registry index is cached. |
 | `BEAMTALK_NO_FILE_LOG` | `1` disables the workspace file logger (`workspace.log`). |
@@ -48,12 +49,11 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
 | `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
-| `BEAMTALK_CHECK_NLR_COMMIT` | Passed through to the workspace node when set; switches on a check in `beamtalk_actor_state:commit/2` used by the project's own test tooling. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
 | `BEAMTALK_CORE_SNAPSHOT_ONLY` | Opt-in for snapshot-only output (`crates/beamtalk-cli/src/commands/util.rs`). |
-| `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
+| `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node (with its method kind: actor method, actor closure, class method, value type, REPL) every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
 | `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. |
 | `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it and runs the bundled launcher (BT-5194). |
 | `BEAMTALK_BUILD_CHANNEL` | Distribution channel (`edge`, `nightly`) of a CI build; set by `edge.yml` and `nightly.yml`. |
@@ -146,12 +146,8 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `ADR0131_MEASURE_VERBOSE` | Verbose output for the statement-measure run. |
 | `ROUTING_TABLE_BLESS` | Rewrites the routing-table fixture. |
 | `PIN_DUMP` | Dumps the class-publish pin data in the EUnit pin test. |
-| `BT4020_PROGRAMS` | Synced-call corpus: generated programs; default 1024. |
-| `BT4020_ERLC_STRIDE` | Synced-call corpus: compile every Nth construct; default 8. |
-| `BT4020_PARSE_DUMP` | Synced-call corpus: dump parse results. |
-| `BT4020_SITES_DUMP` | Synced-call corpus: dump the site matrix. |
-| `BT4020_DUMP_SRC` | Synced-call corpus: dump generated source. |
-| `BT4020_DUMP_OUT` | Synced-call corpus: dump generated output. |
+| `BT4020_PROGRAMS` | Generated-program corpus: programs; default 1024. |
+| `BT4020_ERLC_STRIDE` | Generated-program corpus: compile every Nth construct; default 8. |
 | `BT4059_PROGRAMS` | Paren-transparency corpus: number of programs. |
 | `BT4059_PARSE_DUMP` | Paren-transparency corpus: dump parse results. |
 | `BT4059_TIMING` | Paren-transparency corpus: print timings. |
@@ -174,3 +170,4 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `MEM_N` | Benchmarks (Elixir): actor count for the memory bench; default 20000. |
 | `RED_N` | Benchmarks (Elixir): reductions bench size; default 3000. |
 | `PROFILE_CALLERS_OF` | `runtime/perf/real_programs/profile.escript` `callers` mode: comma-separated `module:function` list whose callers are tallied (BT-3695). |
+| `PERF_TRACING_STATS` | `runtime/perf/real_programs/profile.escript`: set to `1` to run the workload with the per-class tracing aggregates on (app env `{beamtalk_runtime, tracing_stats, true}`); unset measures the default, stats off (BT-5984). |

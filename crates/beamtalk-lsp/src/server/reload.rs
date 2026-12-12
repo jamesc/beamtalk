@@ -8,10 +8,10 @@
 use super::ReloadDiagnosticsByUriAndOrigin;
 use super::convert::{LineIndex, path_to_uri, to_lsp_diagnostic, uri_to_path};
 use crate::server::guard::guard_notification;
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover, read_service};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::runtime::{ClassChangedEvent, ReloadCheckEvent, ReloadFinding, RuntimeClient};
 
@@ -72,7 +72,7 @@ async fn process_reload_check_event(
     client: &Client,
     runtime: &RuntimeClient,
     workspace_roots: &[PathBuf],
-    service: &Arc<Mutex<SimpleLanguageService>>,
+    service: &Arc<RwLock<SimpleLanguageService>>,
     reload_diagnostics: &Arc<std::sync::Mutex<ReloadDiagnosticsByUriAndOrigin>>,
     open_paths: &OpenPathsHandle,
 ) {
@@ -243,7 +243,7 @@ pub(in crate::server) async fn reload_check_listener(
     client: Client,
     runtime: RuntimeClient,
     workspace_roots: Vec<PathBuf>,
-    service: Arc<Mutex<SimpleLanguageService>>,
+    service: Arc<RwLock<SimpleLanguageService>>,
     reload_diagnostics: Arc<std::sync::Mutex<ReloadDiagnosticsByUriAndOrigin>>,
     reload_check_rx: super::listeners::SharedReceiver<ReloadCheckEvent>,
     open_paths: OpenPathsHandle,
@@ -336,7 +336,7 @@ pub(in crate::server) async fn seed_reload_diagnostics(
     client: &Client,
     runtime_client: &RuntimeClient,
     workspace_roots: &[PathBuf],
-    service: &Mutex<SimpleLanguageService>,
+    service: &Arc<RwLock<SimpleLanguageService>>,
     reload_diagnostics: &std::sync::Mutex<ReloadDiagnosticsByUriAndOrigin>,
     open_paths: &OpenPathsHandle,
 ) {
@@ -423,20 +423,21 @@ pub(in crate::server) async fn seed_reload_diagnostics(
 /// include both sources or one silently clobbers the other.
 ///
 /// BT-5109: analysis runs outside `publish_lock` (a slow analysis never blocks
-/// a close); only the staleness check and the send are serialised with
+/// a close), and, since BT-6042, on the blocking pool under a read lock; only the staleness check and the send are serialised with
 /// `did_close`'s clearing publish. A result computed while the document was
 /// open is dropped if it closed meanwhile, so it cannot resurrect diagnostics
 /// after the close's clear. A closed URI's reload diagnostics are still sent
 /// (they are meant to show for files the editor never opened).
 pub(in crate::server) async fn publish_diagnostics_impl(
     client: &Client,
-    service: &Mutex<SimpleLanguageService>,
+    service: &Arc<RwLock<SimpleLanguageService>>,
     reload_diagnostics: &std::sync::Mutex<ReloadDiagnosticsByUriAndOrigin>,
     open_paths: &OpenPathsHandle,
     uri: &Url,
 ) {
     let was_open = uri_to_path(uri).is_some_and(|p| open_paths.contains(&p));
-    let Some(diagnostics) = compute_publish_diagnostics(service, reload_diagnostics, uri) else {
+    let Some(diagnostics) = compute_publish_diagnostics(service, reload_diagnostics, uri).await
+    else {
         return;
     };
     let _publishing = open_paths.publish_lock.lock().await;
@@ -452,8 +453,8 @@ pub(in crate::server) async fn publish_diagnostics_impl(
 /// analysis diagnostics plus every reload-induced one. `None` for URIs with
 /// no user-facing diagnostics (stdlib virtual documents, non-file URIs).
 /// Split out so callers can run the analysis outside any send-ordering lock.
-pub(in crate::server) fn compute_publish_diagnostics(
-    service: &Mutex<SimpleLanguageService>,
+pub(in crate::server) async fn compute_publish_diagnostics(
+    service: &Arc<RwLock<SimpleLanguageService>>,
     reload_diagnostics: &std::sync::Mutex<ReloadDiagnosticsByUriAndOrigin>,
     uri: &Url,
 ) -> Option<Vec<tower_lsp::lsp_types::Diagnostic>> {
@@ -462,15 +463,21 @@ pub(in crate::server) fn compute_publish_diagnostics(
         return None;
     }
     let path = uri_to_path(uri)?;
-    let mut diagnostics: Vec<tower_lsp::lsp_types::Diagnostic> = {
-        let svc = service.lock_recover();
-        let source = svc.file_source(&path);
-        let index = source.as_deref().map(LineIndex::new);
-        svc.diagnostics(&path)
-            .into_iter()
-            .map(|d| to_lsp_diagnostic(&d, index.as_ref()))
-            .collect()
-    };
+    // BT-6042: the full analysis runs on the blocking pool under a read lock,
+    // so a slow pass on one file never blocks a query on another, and the
+    // lock is never held across an `.await`.
+    let mut diagnostics: Vec<tower_lsp::lsp_types::Diagnostic> =
+        read_service(service, move |svc| {
+            #[cfg(test)]
+            slow_analysis::pause_if_armed(&path);
+            let source = svc.file_source(&path);
+            let index = source.as_deref().map(LineIndex::new);
+            svc.diagnostics(&path)
+                .into_iter()
+                .map(|d| to_lsp_diagnostic(&d, index.as_ref()))
+                .collect()
+        })
+        .await;
     {
         let reload = reload_diagnostics.lock_recover();
         // Flatten every owner's diagnostics for this URI — a file can
@@ -495,7 +502,7 @@ pub(in crate::server) fn compute_publish_diagnostics(
 /// open-file URI is safe to defer: `republish_open_diagnostics` is
 /// guaranteed to (re)publish it, correctly, once preload finishes.
 pub(in crate::server) fn should_defer_reload_publish_for_preload(
-    service: &Mutex<SimpleLanguageService>,
+    service: &RwLock<SimpleLanguageService>,
     open_paths: &OpenPathsHandle,
     uri: &Url,
 ) -> bool {
@@ -505,7 +512,7 @@ pub(in crate::server) fn should_defer_reload_publish_for_preload(
     if !open_paths.contains(&path) {
         return false;
     }
-    let svc = service.lock_recover();
+    let svc = service.read_recover();
     svc.is_preload_in_progress()
 }
 /// Group a flat findings snapshot by `(owner, changed_class)` — the same
@@ -609,4 +616,50 @@ pub(in crate::server) fn reload_finding_to_lsp_diagnostics(
             }
         })
         .collect()
+}
+
+/// Test seam (BT-6042): lets a test hold one file's diagnostics pass open
+/// *while it holds the service read lock*, to prove other queries proceed.
+#[cfg(test)]
+pub(in crate::server) mod slow_analysis {
+    use camino::Utf8PathBuf;
+    use std::collections::HashMap;
+    use std::sync::mpsc::{Receiver, SyncSender};
+    use std::sync::{Mutex, OnceLock};
+
+    struct Gate {
+        entered: SyncSender<()>,
+        release: Receiver<()>,
+    }
+
+    fn gates() -> &'static Mutex<HashMap<Utf8PathBuf, Gate>> {
+        static GATES: OnceLock<Mutex<HashMap<Utf8PathBuf, Gate>>> = OnceLock::new();
+        GATES.get_or_init(Mutex::default)
+    }
+
+    /// Arms `path`: its next diagnostics pass signals `entered`, then blocks
+    /// until `release` is sent to (or dropped).
+    pub(in crate::server) fn arm(
+        path: &Utf8PathBuf,
+    ) -> (Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        gates().lock().expect("gates").insert(
+            path.clone(),
+            Gate {
+                entered: entered_tx,
+                release: release_rx,
+            },
+        );
+        (entered_rx, release_tx)
+    }
+
+    pub(super) fn pause_if_armed(path: &Utf8PathBuf) {
+        let gate = gates().lock().expect("gates").remove(path);
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            // Returns on release, or when the test drops its sender.
+            let _ = gate.release.recv();
+        }
+    }
 }

@@ -354,14 +354,13 @@ fn sym_pair(key: &str, value: Pattern) -> MapPatternPair {
     MapPatternPair::required(MapPatternKey::Symbol(key.into()), value, s())
 }
 
-// generate_destructure_bindings_from_var: exercises the delegating path through
 // generate_pattern_extractions_from_var with a pre-evaluated RHS variable.
 #[test]
 fn destructure_bindings_from_var_tuple_emits_element_extractions() {
     let mut generator = CoreErlangGenerator::new("test");
     let pat = tuple_pat(vec![var_pat("a"), var_pat("b")]);
-    let docs = generator
-        .generate_destructure_bindings_from_var(&pat, "Tup1")
+    let (docs, _bound) = generator
+        .generate_pattern_extractions_from_var(&pat, "Tup1", "let ", " in ")
         .unwrap();
     let out: String = docs
         .iter()

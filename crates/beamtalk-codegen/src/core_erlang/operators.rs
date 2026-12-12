@@ -517,20 +517,6 @@ impl CoreErlangGenerator {
                     proven: right_proven,
                 },
             );
-            // BT-4279: when the guard's true arm is the bare BIF (it runs no
-            // user code) and the operands needed no prelude, the bracket
-            // around this send skips its store and reload on that arm.
-            if let Some((test, fast)) = parts.fast_path.clone()
-                && preamble.is_empty()
-            {
-                self.offer_fast_path(
-                    left,
-                    parts.bindings.clone(),
-                    test,
-                    fast,
-                    parts.case_doc.clone(),
-                );
-            }
             docvec![parts.bindings, parts.case_doc]
         } else if is_arithmetic && !right_is_statically_numeric {
             // ADR 0116: left is statically numeric but the right
@@ -818,7 +804,6 @@ impl CoreErlangGenerator {
             return GuardedOpParts {
                 bindings,
                 case_doc: parts.0,
-                fast_path: Some(parts.1),
             };
         }
         // ADR 0116: see this function's doc comment — the arithmetic
@@ -842,32 +827,9 @@ impl CoreErlangGenerator {
             self.runtime_send_call(var(left_var.clone()), op, vec![var(right_var.clone())]);
         let predicate = guard.predicate_doc(&left_var);
 
-        // BT-4279: the fast path, a test under which the send runs no user
-        // code and the value then. The bare BIF under the guard's own test;
-        // under the coercion `try`/`catch` (whose `catch` dispatches a
-        // reflected selector) only integer `+ - *`, which never raise.
-        let fast_path = if !coerces {
-            Some((predicate.clone(), bare_bif))
-        } else if matches!(op, "+" | "-" | "*") {
-            let is_integer =
-                |v: &str| docvec!["call 'erlang':'is_integer'(", var(v.to_string()), ")"];
-            Some((
-                docvec![
-                    "call 'erlang':'and'(",
-                    is_integer(&left_var),
-                    ", ",
-                    is_integer(&right_var),
-                    ")",
-                ],
-                bare_bif,
-            ))
-        } else {
-            None
-        };
         GuardedOpParts {
             bindings,
             case_doc: Self::type_test_case(predicate.clone(), bif_branch, send_branch),
-            fast_path,
         }
     }
 }
@@ -1085,10 +1047,6 @@ struct GuardedOpParts {
     bindings: Document<'static>,
     /// The guard `case`: the `true` arm, the dispatching arm, the fallback.
     case_doc: Document<'static>,
-    /// BT-4279: `(test, value)` when some test proves the send runs no user
-    /// code: the bare BIF under the guard's test, or under an integer test
-    /// for a coercing `+ - *`. `None` for a coercing `/`.
-    fast_path: Option<(Document<'static>, Document<'static>)>,
 }
 
 impl CoreErlangGenerator {

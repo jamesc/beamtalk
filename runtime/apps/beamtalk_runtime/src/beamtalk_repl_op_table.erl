@@ -408,6 +408,8 @@ ops() ->
         %% --- Tracing and performance (ADR 0069) ---
         e(<<"enable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
         e(<<"disable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(<<"enable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(<<"disable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
         e(
             <<"get-traces">>,
             beamtalk_repl_ops_perf,

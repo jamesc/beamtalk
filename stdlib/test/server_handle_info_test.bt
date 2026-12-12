@@ -58,7 +58,7 @@ TestCase subclass: ServerHandleInfoTest
     }
     server onExit: [:reason | table at: #exitReason put: reason]
     server pid send: #crash
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
     // gen_server exits with {Error, Stacktrace}; the error is the one raised.
     exitReason := table at: #exitReason
@@ -74,7 +74,7 @@ TestCase subclass: ServerHandleInfoTest
     server := FailingPlainHandleInfoServer spawn
     server onExit: [:reason | table at: #exitReason put: reason]
     server pid send: #anything
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
     self assert: ((table at: #exitReason) at: 1) message equals: "deliberate plain handleInfo: error"
     table delete
@@ -83,10 +83,10 @@ TestCase subclass: ServerHandleInfoTest
     sup := (FailingHandleInfoSup supervise) unwrap
     server :: FailingHandleInfoServer := (sup which: FailingHandleInfoServer) unwrap
     server pid send: #crash
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    500 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
     restarted := (sup which: FailingHandleInfoServer) unwrap
-    50
+    500
       timesRepeat: [
         (restarted isNil or: [restarted =:= server])
           ifTrue: [

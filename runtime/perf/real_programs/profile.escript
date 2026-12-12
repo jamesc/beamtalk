@@ -25,6 +25,11 @@ main([Mode, Lib, Ebin, Class, ItersS | Rest]) ->
     %% <ebin dir> may be a ':'-separated list (the package's own ebin first, then dependency ebins)
     Ebins = string:split(Ebin, ":", all),
     [code:add_pathz(E) || E <- lists:reverse(Ebins)],
+    %% BT-5984: PERF_TRACING_STATS=1 measures with the per-class aggregates on.
+    case os:getenv("PERF_TRACING_STATS") of
+        "1" -> application:set_env(beamtalk_runtime, tracing_stats, true);
+        _ -> ok
+    end,
     {ok, _} = application:ensure_all_started(beamtalk_runtime),
     {ok, _} = application:ensure_all_started(beamtalk_stdlib),
     [code:load_file(list_to_atom(filename:basename(F, ".beam"))) || F <- filelib:wildcard(hd(Ebins) ++ "/*.beam")],

@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Workspace Management
 //!
-//! Provides `beamtalk workspace {list,stop,status,attach,transcript,logs,create}` subcommands.
+//! Provides `beamtalk workspace {list,stop,status,attach,transcript,logs,create,start}` subcommands.
 
 use clap::Subcommand;
 use miette::Result;
@@ -120,6 +120,24 @@ pub enum WorkspaceCommand {
         path: bool,
     },
 
+    /// Start (or reuse) this project's workspace and report where it listens
+    ///
+    /// Starts the detached workspace node for the current project, or reuses
+    /// the one already running, then prints its port and workspace id. With
+    /// `--format json` stdout is exactly one `{"port": N, "workspace_id": "..."}`
+    /// object (see docs/cli-json-output.md); it is what `beamtalk-mcp --start`
+    /// reads. Unlike `beamtalk repl`, it opens no REPL.
+    Start {
+        /// Output format (`text` or `json` for machine-readable consumption)
+        #[arg(long, default_value = "text")]
+        format: crate::commands::OutputFormat,
+
+        /// Max idle seconds before a newly started workspace auto-stops
+        /// (default: 4 hours). Ignored when the workspace is already running
+        #[arg(long)]
+        idle_timeout: Option<u64>,
+    },
+
     /// Create a new named workspace
     Create {
         /// Name for the workspace
@@ -219,6 +237,10 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             log_format,
             path,
         } => logs::run(name.as_deref(), follow, level, log_format, path),
+        WorkspaceCommand::Start {
+            format,
+            idle_timeout,
+        } => run_start(format, idle_timeout),
         WorkspaceCommand::Create {
             name,
             background,
@@ -242,6 +264,60 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             }
         }
     }
+}
+
+/// `beamtalk workspace start`: start or reuse the current project's workspace
+/// and report its port and id (BT-6040).
+///
+/// Starts the node exactly as `beamtalk repl` does (same project root, package
+/// auto-compile, hex deps and config) but opens no REPL and prints no banner.
+/// All human text goes through [`human_line`], so under `--format json` stdout
+/// carries only the JSON object.
+fn run_start(format: crate::commands::OutputFormat, idle_timeout: Option<u64>) -> Result<()> {
+    use crate::commands::repl::{
+        auto_compile_package, bind::resolve_bind_addr, collect_hex_dep_names_for_project,
+        otp_app_name_for, root_package_for, startup_project_root,
+    };
+    use crate::commands::{OutputFormat, human_line};
+
+    let project_root = startup_project_root()?;
+    let beamtalk_cli::repl_startup::DiscoveredRuntime { paths, .. } =
+        beamtalk_cli::repl_startup::discover_beam_paths()?;
+    let extra_code_paths = auto_compile_package(&project_root, format);
+    let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
+    let otp_app_name = otp_app_name_for(&project_root);
+    let root_package = root_package_for(&project_root);
+
+    let config = super::WorkspaceConfig {
+        port: 0,
+        bind_addr: Some(resolve_bind_addr(None)?),
+        auto_cleanup: true,
+        max_idle_seconds: idle_timeout,
+        log_level: "info",
+        otp_app_name: otp_app_name.as_deref(),
+        root_package: root_package.as_deref(),
+        hex_dep_names: &hex_dep_names,
+        caller_env: false,
+    };
+    let (node_info, is_new, workspace_id) =
+        get_or_start_workspace(&project_root, None, &paths, &extra_code_paths, &config)?;
+
+    human_line(
+        format,
+        &format!(
+            "Workspace {workspace_id} {} on port {}",
+            if is_new { "started" } else { "already running" },
+            node_info.port
+        ),
+    );
+    if format == OutputFormat::Json {
+        let start = beamtalk_workspace::WorkspaceStart {
+            port: node_info.port,
+            workspace_id,
+        };
+        println!("{}", start.to_json());
+    }
+    Ok(())
 }
 
 /// Replace a leading home directory with `~` for compact display.

@@ -185,7 +185,7 @@ impl SpawnConfig {
 /// does not report the full env set there, only the cross-platform baseline.
 ///
 /// `ERL_EPMD_ADDRESS` here (resolved by
-/// [`beamtalk_workspace::resolve_epmd_address`], shared with
+/// [`beamtalk_process::erl::resolve_epmd_address`], shared with
 /// `beamtalk-cli`'s own workspace startup — see that function's doc
 /// comment for the full ADR 0091 Decision 5 rationale) keeps Erlang
 /// distribution off untrusted networks by pinning the address epmd
@@ -205,7 +205,7 @@ impl SpawnConfig {
 /// anything this broker can control after the fact.
 #[must_use]
 pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)> {
-    let epmd_address = beamtalk_workspace::resolve_epmd_address();
+    let epmd_address = beamtalk_process::erl::resolve_epmd_address();
     vec![
         ("PORT".to_string(), "0".to_string()),
         (
@@ -220,7 +220,7 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
         ("RELEASE_DISTRIBUTION".to_string(), "none".to_string()),
         ("ERL_EPMD_ADDRESS".to_string(), epmd_address),
         (
-            beamtalk_workspace::CRASH_DUMP_SECONDS_VAR.to_string(),
+            beamtalk_process::erl::CRASH_DUMP_SECONDS_VAR.to_string(),
             "0".to_string(),
         ),
     ]

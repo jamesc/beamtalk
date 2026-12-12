@@ -17,12 +17,29 @@
 // @load tests/repl-protocol/fixtures/counter.bt
 
 // ===========================================================================
-// AGGREGATE STATS (always on, no enable needed)
+// AGGREGATE STATS (opt-in: `Tracing enableStats`, BT-5984)
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
-// Stats are populated after actor calls without explicit enable
+// Stats are off by default, and answer empty rather than an error
 // ---------------------------------------------------------------------------
+
+Tracing disableStats
+// => nil
+
+Tracing isStatsEnabled
+// => false
+
+(Tracing stats) isEmpty
+// => true
+
+// ---------------------------------------------------------------------------
+// Stats are populated after actor calls once enabled (owner-approved contract
+// change: they used to be always on)
+// ---------------------------------------------------------------------------
+
+Tracing enableStats
+// => nil
 
 c := Counter spawn
 // => Actor(Counter, _)
@@ -176,3 +193,6 @@ Tracing clear
 
 c stop
 // => ok
+
+Tracing disableStats
+// => nil

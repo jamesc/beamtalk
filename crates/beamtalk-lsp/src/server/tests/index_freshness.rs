@@ -39,7 +39,7 @@ async fn watched_file_change_delete_and_create_update_the_index() {
     fs::write(&path, "Object subclass: Foo\n").expect("write");
     backend
         .service
-        .lock_recover()
+        .write_recover()
         .update_file(path.clone(), "Object subclass: Foo\n".to_string());
     let uri = Url::from_file_path(&path).expect("uri");
 
@@ -49,7 +49,7 @@ async fn watched_file_change_delete_and_create_update_the_index() {
         .did_change_watched_files(watched(&uri, FileChangeType::CHANGED))
         .await;
     assert_eq!(
-        backend.service.lock_recover().file_source(&path).as_deref(),
+        backend.service.read_recover().file_source(&path).as_deref(),
         Some("Object subclass: Bar\n")
     );
 
@@ -58,7 +58,7 @@ async fn watched_file_change_delete_and_create_update_the_index() {
     backend
         .did_change_watched_files(watched(&uri, FileChangeType::DELETED))
         .await;
-    assert!(backend.service.lock_recover().file_source(&path).is_none());
+    assert!(backend.service.read_recover().file_source(&path).is_none());
 
     // Created (a rename arrives as delete + create) under a preloaded dir.
     let moved = root.join("src").join("b.bt");
@@ -70,7 +70,7 @@ async fn watched_file_change_delete_and_create_update_the_index() {
     assert_eq!(
         backend
             .service
-            .lock_recover()
+            .read_recover()
             .file_source(&moved)
             .as_deref(),
         Some("Object subclass: Baz\n")
@@ -89,7 +89,7 @@ async fn watched_events_never_overwrite_an_open_buffer_or_index_unrelated_files(
         .did_change_watched_files(watched(&open_uri, FileChangeType::CHANGED))
         .await;
     assert_eq!(
-        backend.service.lock_recover().file_source(&open).as_deref(),
+        backend.service.read_recover().file_source(&open).as_deref(),
         Some("Object subclass: InBuffer\n"),
         "the editor buffer wins over disk for an open file"
     );
@@ -102,7 +102,7 @@ async fn watched_events_never_overwrite_an_open_buffer_or_index_unrelated_files(
         .did_change_watched_files(watched(&stray_uri, FileChangeType::CREATED))
         .await;
     assert!(
-        backend.service.lock_recover().file_source(&stray).is_none(),
+        backend.service.read_recover().file_source(&stray).is_none(),
         "files the preload would not index stay out of the index"
     );
 }
@@ -226,7 +226,7 @@ async fn did_open_cannot_overwrite_a_newer_did_change() {
     tokio::join!(open, change);
 
     assert_eq!(
-        backend.service.lock_recover().file_source(&path).as_deref(),
+        backend.service.read_recover().file_source(&path).as_deref(),
         Some("Object subclass: New\n")
     );
     assert_eq!(backend.versions.lock_recover().get(&path).copied(), Some(2));
@@ -433,7 +433,7 @@ async fn deleting_a_directory_drops_its_files_from_the_index() {
     for (p, name) in [(&inside, "In"), (&outside, "Out"), (&open, "Open")] {
         let text = format!("Object subclass: {name}\n");
         fs::write(p, &text).expect("write");
-        backend.service.lock_recover().update_file(p.clone(), text);
+        backend.service.write_recover().update_file(p.clone(), text);
     }
     backend.versions.lock_recover().insert(open.clone(), 1);
 
@@ -443,7 +443,7 @@ async fn deleting_a_directory_drops_its_files_from_the_index() {
         .did_change_watched_files(watched(&dir_uri, FileChangeType::DELETED))
         .await;
 
-    let svc = backend.service.lock_recover();
+    let svc = backend.service.read_recover();
     assert!(
         svc.file_source(&inside).is_none(),
         "closed file under dir dropped"
@@ -471,7 +471,7 @@ async fn reload_publish_waits_for_the_publish_lock() {
     let uri = Url::from_file_path(&path).expect("uri");
     let (service, mut feed) = service_with_publish_feed(&root).await;
     let backend: &Backend = service.inner();
-    backend.service.lock_recover().update_file(
+    backend.service.write_recover().update_file(
         Utf8PathBuf::from_path_buf(path).expect("utf8"),
         "Object subclass: R\n".into(),
     );
@@ -554,12 +554,12 @@ async fn panic_during_preload_clears_the_flag_and_diagnostics_publish_after() {
 
     guard_notification("test/preload-panic", async {
         let _guard = crate::server::core::PreloadGuard::begin(&backend.service);
-        assert!(backend.service.lock_recover().is_preload_in_progress());
+        assert!(backend.service.read_recover().is_preload_in_progress());
         panic!("injected preload panic");
     })
     .await;
     assert!(
-        !backend.service.lock_recover().is_preload_in_progress(),
+        !backend.service.read_recover().is_preload_in_progress(),
         "unwind must clear the preload flag"
     );
 
@@ -613,7 +613,10 @@ async fn did_close_that_reverts_the_interface_republishes_other_open_files() {
             "Object subclass: Foo\n  go => 1\n  stop => 2\n",
         ))
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // sleep: `did_change` returns before its 150 ms debounce (BT-6042), so
+    // wait for the debounced publish and cross-file pass to land before
+    // draining; the close below must then be what triggers the re-check.
+    tokio::time::sleep(Duration::from_millis(600)).await;
     while feed.try_recv().is_ok() {}
 
     backend
@@ -646,7 +649,7 @@ async fn did_open_that_changes_the_interface_republishes_other_open_files() {
     let (service, mut feed) = service_with_publish_feed(&root).await;
     let backend: &Backend = service.inner();
     // As preload would have.
-    backend.service.lock_recover().update_file(
+    backend.service.write_recover().update_file(
         Utf8PathBuf::from_path_buf(a.clone()).expect("utf8"),
         a_disk.to_string(),
     );
@@ -677,14 +680,14 @@ async fn watched_read_error_keeps_the_indexed_file() {
     fs::write(&path, [0xff, 0xfe, 0xfd]).expect("write non-utf8");
     backend
         .service
-        .lock_recover()
+        .write_recover()
         .update_file(path.clone(), "Object subclass: Foo\n".to_string());
     let uri = Url::from_file_path(&path).expect("uri");
     backend
         .did_change_watched_files(watched(&uri, FileChangeType::CHANGED))
         .await;
     assert_eq!(
-        backend.service.lock_recover().file_source(&path).as_deref(),
+        backend.service.read_recover().file_source(&path).as_deref(),
         Some("Object subclass: Foo\n"),
         "a read error must not evict the indexed file"
     );
@@ -705,7 +708,7 @@ async fn watched_created_directory_indexes_its_files() {
     backend
         .did_change_watched_files(watched(&uri, FileChangeType::CREATED))
         .await;
-    let svc = backend.service.lock_recover();
+    let svc = backend.service.read_recover();
     assert!(
         svc.file_source(&f1).is_some(),
         "file in renamed dir indexed"
@@ -724,9 +727,9 @@ async fn finished_preload_guard_does_not_clear_a_later_loads_flag() {
     let second = crate::server::core::PreloadGuard::begin(&backend.service);
     drop(first);
     assert!(
-        backend.service.lock_recover().is_preload_in_progress(),
+        backend.service.read_recover().is_preload_in_progress(),
         "dropping a finished guard must leave the second load's flag set"
     );
     drop(second);
-    assert!(!backend.service.lock_recover().is_preload_in_progress());
+    assert!(!backend.service.read_recover().is_preload_in_progress());
 }

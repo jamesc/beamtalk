@@ -77,6 +77,51 @@ The empty-values convention is kept deliberately: `traces` already answers `[]` 
 - No `monitored_by` side effect, ever; the `monitored_by` guidance added for BT-4066 (jamesc/beamtalk#4506) is revised out of `Tracing`'s docs.
 - Consumers that matched `"retired:<Class>"` keys or `pid => "retired"` entries must match `"class:<Class>"` keys instead (MCP tool descriptions updated; no MCP/LSP structural change — stats pass through opaquely).
 
+## Amendment (2026-12-12): aggregates are opt-in (BT-5984)
+
+This amendment changes a contract: the `{Class, Selector}` aggregates of the BT-4103 amendment are no longer always on. It is an owner decision ("nobody needs to ask what is slow without first turning on some level of tracing"). The `Tracing` method surface, the trace-event ring buffer, `bottlenecks:`, `healthFor:`, `systemHealth` and the telemetry events are unchanged.
+
+### Why
+
+BT-3695 profiled the real programs and found `beamtalk_trace_store` and `beamtalk_telemetry` at 7.1% (bank) and 7.3% (otp-tree) of eprof own time, and 4.4% (sicp) and 4.7% (chat-room). Every actor send paid for the class aggregate, an ETS lookup of the row, several atomics adds and gets, and two clock reads, whether or not anyone read it. A cheaper always-on aggregate (sampled durations, a slow-message threshold) was tried first and kept the ETS and atomics work on every send, which is the cost that matters.
+
+### Decision
+
+- **One flag, `beamtalk_trace_store:stats_enabled/0`**, a single `persistent_term` read on the send path, the same pattern as `beamtalk_telemetry:dispatch_events_enabled/0` (BT-4113). **Off by default.** With it off `beamtalk_telemetry:dispatch_span/5` reads the flag and runs the send: no ETS, no atomics, no clock.
+- **Levels.**
+  - `Tracing enableStats` / `disableStats` (`isStatsEnabled` reads the flag; MCP `enable-stats` / `disable-stats`; REPL ops of the same names): records only the aggregates, with exact counts and durations, no per-actor rows and no trace events.
+  - `Tracing enable` keeps doing everything it did and **implies stats**. `Tracing disable` leaves the stats flag as it was, so stats keep recording after tracing is switched off until `disableStats`.
+  - The app env `{beamtalk_runtime, tracing_stats, true}` turns stats on at boot (first boot only: a flag set at run time survives a trace-store restart). `disableStats` while tracing is on stops the aggregates and the per-actor rows too, and leaves trace capture on.
+- **Lifecycle `{Class, start | stop}` aggregates follow the same flag.** Lifecycle trace events (tracing on) are unchanged.
+- **Queries answer empty while stats are off**, by the empty-values convention of the BT-4103 amendment (`#{}` or `[]`, never an error): `stats`, `statsFor:`, `slowMethods:`, `hotMethods:`, `errorMethods:`. Switching stats back on starts a fresh window: the class counters are zeroed, so numbers from before an unrecorded gap are never merged with new ones. The MCP `actor-stats` tool, which cannot tell "stats are off" from "nothing was called" in an empty map, says so: the `actor-stats` op replies with a warning ``stats are off; run `Tracing enableStats` ``.
+- **The flag is read when a send starts.** A send in flight when stats are switched on records nothing; one in flight when they are switched off is still counted once. Per-actor rows and trace events keep following `Tracing enable` / `disable` as before.
+- **`record_dispatch/6` is unchanged** as the recording primitive; the runtime's writers (the dispatch span and the lifecycle hooks) check the flag before calling it.
+
+### Measured cost
+
+`runtime/perf/real_programs`, 9 runs of each variant interleaved in one session (so machine drift hits all three alike); "before" is the always-on code of `main`, "stats off" is this change, "stats on" is this change with `PERF_TRACING_STATS=1`. Share is `beamtalk_trace_store` + `beamtalk_telemetry` own time in an eprof run (eprof inflates small calls, so read it as a ranking).
+
+| workload | wall ms median (min–max): before | stats off | stats on | reductions: before | stats off | stats on | tracing share: before | stats off | stats on |
+|---|---|---|---|---|---|---|---|---|---|
+| bank | 1612 (1361–1727) | 1514 (1147–1846) | 1624 (1324–1931) | 42.39M | 39.43M (−7.0%) | 43.39M (+2.4%) | 7.2% | 3.8% | 7.9% |
+| gof-patterns | 889 (714–1371) | 825 (708–1031) | 1033 (743–1256) | 85.15M | 85.13M | 85.15M | 0.1% | 0.0% | 0.1% |
+| sicp | 1274 (1204–1720) | 1420 (1078–1572) | 1481 (1198–1631) | 52.71M | 50.38M (−4.4%) | 53.45M (+1.4%) | 4.3% | 1.9% | 5.3% |
+
+Reductions are the stable signal. **Wall time is within run-to-run spread** (the spread is about ±20% on this machine) and the medians do not order consistently, so no wall-time speed-up is claimed. gof-patterns sends few actor messages, so tracing is not in its profile. Stats on costs about what the old always-on path did.
+
+### Who is affected
+
+| Consumer | Before | After |
+|---|---|---|
+| `Tracing stats`, `statsFor:`, `slowMethods:`, `hotMethods:`, `errorMethods:` | Answered from always-on data | Empty until `Tracing enableStats` (or `enable`, or the app env) |
+| MCP `actor-stats` | Always had per-class data | Says stats are off until `enable-stats` / `enable-tracing` |
+| MCP `enable-tracing`, `disable-tracing` | "aggregates are always on" | Descriptions updated; `enable-tracing` implies stats |
+| New: MCP `enable-stats`, `disable-stats`; REPL ops `enable-stats`, `disable-stats`; `Tracing enableStats`, `disableStats`, `isStatsEnabled` | n/a | Switch the flag |
+| `Tracing enable` / `disable`, trace events, per-actor rows | Unchanged | `enable` also turns stats on; `disable` leaves stats on |
+| `bottlenecks:`, `healthFor:`, `systemHealth`, the `actors` view | Live process state | Unchanged, work with stats off |
+| `Telemetry` events and handlers, `ActorSpawned` / `ActorStopped` | Independent of the aggregates | Unchanged |
+| Code that read aggregates without ever calling `Tracing enable` | Worked | Must call `Tracing enableStats` first |
+
 ## Amendment (2026-10-28): dispatch events are opt-in (BT-4113)
 
 This amendment changes a contract: the `[beamtalk, actor, dispatch, start | stop | exception]` telemetry events (see "Telemetry Events" below) are no longer emitted for every actor send. The always-on `{Class, Selector}` aggregates (BT-4103 amendment), the `Tracing` method surface and results, trace capture, the `Telemetry` facade's own events and the `[beamtalk, actor, lifecycle, *]` events are unchanged.

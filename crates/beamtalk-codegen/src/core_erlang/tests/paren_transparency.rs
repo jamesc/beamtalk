@@ -30,7 +30,7 @@
 //!   `self`, the own class, another class, a local, a literal, a cascade, a
 //!   block, for every selector shape, at top level and inside blocks and
 //!   loops;
-//! - `synced_call_sites_corpus`'s construct matrix, statement corpus and
+//! - `generated_sources`'s construct matrix, statement corpus and
 //!   generated programs (`BT4059_PROGRAMS`, default 1024), and every
 //!   `stdlib/test` source with its fixtures (slow tier, the `paren_*_corpus`
 //!   tests, one per corpus).
@@ -46,7 +46,7 @@
 //! (BT-4091). Before the operand-paren normalisation pass
 //! (`beamtalk_core::ast::normalize`), 261 of 604 template rows differed.
 
-use super::synced_call_sites_corpus::{construct_sources, generated_sources_of, statement_sources};
+use super::generated_sources::{construct_sources, generated_sources_of, statement_sources};
 use crate::core_erlang::{CodegenOptions, generate_module_with_warnings};
 use beamtalk_core::ast::{
     BinarySegment, ClassKind, Expression, ExpressionStatement, MessageSelector, Module,

@@ -64,7 +64,7 @@ fn lower_and_render_direct_renders_plain_let() {
 fn lower_and_render_return_renders_tuple() {
     let ir = vec![ThreadedStmt::Return(
         ValueRef::Literal("'nil'"),
-        VersionedVar::new(VersionPrefix::State, 2, FrameId::ROOT),
+        VersionedVar::new(VersionPrefix::Bindings, 2, FrameId::ROOT),
         span(),
     )];
     assert_eq!(lower_and_render(&ir).to_pretty_string(), "{'nil', State2}");

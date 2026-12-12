@@ -612,6 +612,19 @@ shared helpers:
   gone (`beamtalk_stdlib:init/0` skips loaded modules).
 - `beamtalk_test_boot:no_compiler/0` for tests of the no-compiler error paths;
   `beamtalk_test_boot:compiler/0` for tests that need it.
+- `beamtalk_test_boot:ensure_server/1,2,3` starts a named server (`Name:start_link`) when
+  it is not running and returns `{started, Pid}` or `{running, Pid}`;
+  `beamtalk_test_boot:stop_server/1` stops only what the test started. Never hand-write
+  `case whereis(X) of undefined -> {ok, _} = X:start_link(); _ -> ok end`.
+  `beamtalk_test_boot:telemetry/0` starts `telemetry` and `telemetry_poller`;
+  `beamtalk_test_boot:skip_if_runtime_supervised/2` is the guard for a test that needs
+  exclusive control of a server the live runtime supervises.
+- Do not reach into runtime internals from a test: `sys:replace_state`, or
+  `ets:insert/delete` on a runtime-owned table (listed in
+  `scripts/ci/runtime-owned-ets-tables.txt`). `just lint-test-hygiene` enforces this and
+  the `ensure_server` rule; existing sites are counted in
+  `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks. `sys:get_state` as a sync
+  barrier is fine.
 - `beamtalk_test_class:ensure_fixture_loaded/2` (replaces a stray class of the
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`
   (stop actors a suite spawned through the evaluator), `beamtalk_test_proc`.
@@ -839,8 +852,9 @@ fail the job. Adding either label starts a run. It used to run on every
 codegen PR, but nothing read the report and it cost about 19 runner-minutes
 per run (BT-4609); run `just core-diff` locally for the same report.
 
-The job diffs against the PR's base SHA (`github.event.pull_request.base.sha`)
-rather than a freshly fetched `origin/main`, because the base side is
+The job diffs against the first parent of the PR's merge commit (the `main`
+commit it was built on, BT-6070), not `github.event.pull_request.base.sha`,
+which can lag current `main`, and not a freshly fetched `origin/main`, because the base side is
 cached (BT-3887): `core-diff-base-snapshot` builds it from a worktree of
 that commit alone, so it's a pure function of the SHA. Cache entries saved
 from a PR branch are visible only to that branch (and the job only runs on

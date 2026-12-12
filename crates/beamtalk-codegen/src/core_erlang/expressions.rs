@@ -20,8 +20,7 @@
 
 use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
-use super::synced_call::ActorStateSource;
-use super::threaded_ir::{self, StateReadSite, ThreadedStmt, ValueRef};
+use super::threaded_ir::{self, ThreadedStmt, ValueRef};
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
@@ -35,19 +34,6 @@ use beamtalk_core::source_analysis::Span;
 
 /// One send of a cascade: selector, arguments and the send's own span (BT-4392).
 type CascadeSend<'a> = (&'a MessageSelector, &'a [Expression], Span);
-
-/// BT-4121: `maps:get(Field, take())` — a field read against the live cell
-/// for a stateless loop that brackets its guarded operators. Shared by the
-/// bare-identifier and `self.field` read paths so the two cannot drift.
-fn guarded_op_live_field_read_doc(field_name: &str) -> Document<'static> {
-    docvec![
-        "call 'maps':'get'(",
-        leaf::atom(field_name.to_string()),
-        ", ",
-        threaded_ir::cell_take_call(),
-        ")",
-    ]
-}
 
 impl CoreErlangGenerator {
     /// Generates code for a literal value: the Core Erlang term a Beamtalk
@@ -400,28 +386,6 @@ impl CoreErlangGenerator {
                 if let Some(var_name) = self.lookup_var(id.name.as_str()).cloned() {
                     Ok(docvec![leaf::var(var_name)])
                 } else {
-                    // BT-4121: inside a stateless loop that brackets its
-                    // guarded operators, the entry `State` is stale for
-                    // the slow paths' writes — read the live cell. Checked
-                    // before the hybrid params below (like the `self.field`
-                    // path): a bracketing loop's parameters are stale too.
-                    // In hybrid mode, a read-only field accessed implicitly
-                    // (bare name without self. prefix) reads its
-                    // pre-extracted parameter. BT-4180: both decided (and
-                    // recorded) by the read choke point.
-                    match self.actor_state_read_source(
-                        StateReadSite::ImplicitFieldRead,
-                        Some(id.name.as_str()),
-                        id.span,
-                    ) {
-                        Some(ActorStateSource::Cell) => {
-                            return Ok(guarded_op_live_field_read_doc(id.name.as_str()));
-                        }
-                        Some(ActorStateSource::Var(param_var)) => {
-                            return Ok(leaf::var(param_var));
-                        }
-                        None => {}
-                    }
                     // Field access from state/self
                     // Context determines which variable to use
                     let state_var = match self.context {
@@ -431,11 +395,11 @@ impl CoreErlangGenerator {
                         }
                         super::CodeGenContext::Actor | super::CodeGenContext::Repl => {
                             // `current_field_read_state_var` already applies
-                            // the StateAcc-in-loop-body/hybrid-State*/BT-3562
+                            // the StateAcc-in-loop-body/BT-3562
                             // direct-params-capture rules — see its own doc
                             // comment (AGENTS.md: no duplicate "mirrors" of
                             // that same rule here).
-                            self.actor_state_read_var(StateReadSite::ImplicitFieldRead, id.span)
+                            self.actor_state_read_var()
                         }
                     };
                     // ADR 0081 Phase 1: in REPL context a free
@@ -448,10 +412,9 @@ impl CoreErlangGenerator {
                     // classes -> undefined_variable. Actor/ValueType field access is
                     // unchanged (the field must exist in State/Self).
                     //
-                    // This applies in loop/hybrid-loop bodies too: `state_var`
+                    // This applies in loop bodies too: `state_var`
                     // above already resolves to the context-appropriate map
-                    // (`StateAcc`/`StateAccN` for plain loops, `StateN` for hybrid
-                    // loops), and a free workspace global referenced inside a
+                    // (`StateAcc`/`StateAccN` for plain loops), and a free workspace global referenced inside a
                     // `do:`/`collect:` block must resolve lazily rather than crash
                     // with `badkey`. Captured locals (the loop accumulator and any
                     // `__local__*` keys) are unpacked into bound vars at the loop
@@ -726,36 +689,6 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// Generates code for field access (e.g., `self.value`).
-    ///
-    /// Maps to Erlang `maps:get/2` call:
-    /// ```erlang
-    /// call 'maps':'get'('value', State)  // Actor context
-    /// call 'maps':'get'('value', Self)   // ValueType context
-    /// ```
-    ///
-    /// A `late` slot (ADR 0124 §1) instead emits the guarded
-    /// [`Self::generate_late_field_read`] form — `maps:get`'s `badkey` crash
-    /// on the slot's absent key would be strictly worse than the
-    /// `UninitializedStateError` ADR 0124 §3 specifies.
-    /// BT-4121: a read of field `name` over the live cell (`take()`), the
-    /// guarded form for a `late` field.
-    fn cell_take_field_read_doc(
-        &mut self,
-        class_name: &str,
-        name: &str,
-        is_late: bool,
-    ) -> Document<'static> {
-        if !is_late {
-            return guarded_op_live_field_read_doc(name);
-        }
-        let declared_type = self
-            .class_hierarchy
-            .as_ref()
-            .and_then(|h| h.state_field_type(class_name, name));
-        self.generate_late_field_read_of(name, super::threaded_ir::cell_take_call(), declared_type)
-    }
-
     pub(super) fn generate_field_access(
         &mut self,
         receiver: &Expression,
@@ -781,34 +714,9 @@ impl CoreErlangGenerator {
             // cannot raise, so it is read bare like an eager field.
             let is_late = self.is_late_state_field(&class_name, field.name.as_str())
                 && !self.definitely_assigned_reads.contains(&field.span);
-            // BT-4121: inside a stateless loop that brackets its guarded
-            // operators, the entry `State` is stale for the slow paths'
-            // writes — read the live cell instead. (Never in hybrid
-            // mode: the mode selection routes those loops to `StateAcc`.)
-            // In hybrid mode, read-only fields are pre-extracted before the letrec:
-            // use the direct parameter variable instead of generating maps:get every
-            // iteration. A `late` field is never pre-extracted this way (loop_mode.rs
-            // withholds it from `hybrid_readonly_field_params`, ADR 0124 §4b), so this
-            // never fires for one — the guarded read below runs instead, per-iteration.
-            // BT-4180: both decided (and recorded) by the read choke point.
-            match self.actor_state_read_source(
-                StateReadSite::FieldRead,
-                Some(field.name.as_str()),
-                field.span,
-            ) {
-                Some(ActorStateSource::Cell) => {
-                    return Ok(self.cell_take_field_read_doc(
-                        &class_name,
-                        field.name.as_str(),
-                        is_late,
-                    ));
-                }
-                Some(ActorStateSource::Var(param_var)) => return Ok(leaf::var(param_var)),
-                None => {}
-            }
             // Use appropriate variable based on context. Actor uses
             // `current_field_read_state_var` (not `current_state_var`
-            // directly) so a bare field read inside a non-hybrid
+            // directly) so a bare field read inside a
             // direct-params loop resolves to the captured pre-loop state
             // variable instead of an unbound `StateAcc` (BT-3562) — see
             // that accessor's own doc comment.
@@ -831,9 +739,7 @@ impl CoreErlangGenerator {
             }
             let state_var = match self.context {
                 super::CodeGenContext::ValueType => self.current_self_var(),
-                super::CodeGenContext::Actor => {
-                    self.actor_state_read_var(StateReadSite::FieldRead, field.span)
-                }
+                super::CodeGenContext::Actor => self.actor_state_read_var(),
                 super::CodeGenContext::Repl => "State".to_string(),
             };
             if is_late {

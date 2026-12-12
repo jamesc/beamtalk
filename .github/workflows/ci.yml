@@ -142,7 +142,6 @@ jobs:
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           # The queue entry's base: main's head. The test commit contains every
           # entry ahead of this one, so base..HEAD is the combined change.
           QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
@@ -176,12 +175,33 @@ jobs:
               ;;
           esac
 
-          git fetch --depth=1 origin "$BASE_SHA"
+          # BT-6070: diff against the merge commit's FIRST PARENT, the `main` commit
+          # the merge commit was built on, not `pull_request.base.sha`. That field is
+          # main's tip when the PR was opened or retargeted and can lag current main,
+          # but HEAD (the merge commit) is always built on current main, so
+          # `base.sha..HEAD` also lists every commit main gained in between and the
+          # gates fire for files the PR never touched (#6298, a docs-only PR, ran the
+          # full suite). `HEAD^1..HEAD` is exactly the PR's own change. The checkout is
+          # depth 1, so deepen it by one commit to get the parent.
+          #
+          # Fail safe: if the parent cannot be fetched or resolved, or the diff cannot
+          # be read, every gate is true (the whole PR suite runs) instead of a guess.
+          fail_safe() {
+            echo "::warning::changes: $1; every path gate is true"
+            {
+              for k in code desktop core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
+              echo "corpus=false"
+            } >> "$GITHUB_OUTPUT"
+            cat "$GITHUB_OUTPUT"
+            exit 0
+          }
+          git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" || fail_safe "cannot deepen the checkout"
+          base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}')" || fail_safe "HEAD has no first parent"
           # --no-renames: list BOTH paths of a moved file. With rename detection a
           # code file moved into an excluded path (crates/x/a.rs -> docs/a.rs) lists
           # only the destination, so `code` (and every gate below) would miss that
           # crates/ lost a file. This feeds `code` and all the gates that follow.
-          changed="$(git diff --name-only --no-renames "$BASE_SHA" HEAD)"
+          changed="$(git diff --name-only --no-renames "$base" HEAD)" || fail_safe "cannot diff against $base"
 
           # Docs-only PRs (every changed path excluded by the `push` list) skip the code jobs.
           code=$(printf '%s\n' "$changed" | python3 scripts/ci/ci_code_filter.py .github/workflows/ci.yml)

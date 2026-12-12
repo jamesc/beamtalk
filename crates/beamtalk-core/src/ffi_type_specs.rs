@@ -36,7 +36,6 @@ use miette::{Context, IntoDiagnostic, Result, miette};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::SystemTime;
 use tracing::{debug, info, instrument, warn};
@@ -968,25 +967,8 @@ fn extract_specs_from_child(
 ///
 /// Returns an error if the `erl` process fails to spawn.
 pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child> {
-    let mut cmd = Command::new("erl");
-    cmd.arg("-noshell")
-        .arg("-mode")
-        .arg("minimal")
-        .arg("-boot")
-        .arg("no_dot_erlang")
-        // Redirect OTP default logger to stderr. Without this, logger
-        // output goes to stdout and mixes into the compilation protocol.
-        .arg("-kernel")
-        .arg("logger")
-        .arg(KERNEL_LOGGER_STDERR)
-        .args(pa_args)
-        .arg("-s")
-        .arg("beamtalk_build_worker")
-        .arg("main")
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    // The pinned `erl` and the worker's flags come from the one builder (BT-6055).
+    let mut cmd = beamtalk_process::erl::ErlCommand::build_worker(KERNEL_LOGGER_STDERR, pa_args);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     beamtalk_process::spawn_gate::spawn(&mut cmd).into_diagnostic()
 }
@@ -1258,13 +1240,7 @@ fn probe_otp_version() -> Option<String> {
     // polluted by that noise would never match a recorded stamp — turning every
     // build into a full rebuild.
     let probe = "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().";
-    let mut cmd = Command::new("erl");
-    cmd.arg("-noshell")
-        .arg("-noinput")
-        .arg("-boot")
-        .arg("no_dot_erlang")
-        .arg("-eval")
-        .arg(probe);
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(probe);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     let output = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
 
@@ -1367,13 +1343,7 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
          lists:foreach(fun(M) -> io:format(\"known-mod:~s~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
-    let mut cmd = Command::new("erl");
-    cmd.arg("-noshell")
-        .arg("-noinput")
-        .arg("-boot")
-        .arg("no_dot_erlang")
-        .arg("-eval")
-        .arg(&probe);
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(&probe);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     let output = beamtalk_process::spawn_gate::output(&mut cmd)
         .into_diagnostic()
@@ -2590,9 +2560,9 @@ mod tests {
     /// The `code:root_dir()` of the `erl` on `PATH`, via one probe — a stand-in
     /// for root location that also works behind a version-manager shim.
     fn probe_root_dir() -> Option<std::path::PathBuf> {
-        let mut cmd = Command::new("erl");
-        cmd.args(["-noshell", "-noinput", "-boot", "no_dot_erlang", "-eval"])
-            .arg("io:format(\"root:~s~n\", [code:root_dir()]), halt().");
+        let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
+            "io:format(\"root:~s~n\", [code:root_dir()]), halt().",
+        );
         let out = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         stdout

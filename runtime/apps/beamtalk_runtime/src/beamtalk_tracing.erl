@@ -36,6 +36,9 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     enable/0,
     disable/0,
     isEnabled/0,
+    enableStats/0,
+    disableStats/0,
+    isStatsEnabled/0,
     clear/0,
     %% Trace context
     setContext/1,
@@ -96,6 +99,32 @@ enable() ->
 disable() ->
     call_trace_store(fun beamtalk_trace_store:disable/0),
     nil.
+
+-doc """
+Record the per-class aggregates (BT-5984): exact counts and durations, no
+per-actor rows and no trace events. `enable/0` implies this. Off by default,
+so an actor send does no tracing work until this or `enable/0` is called (or
+the app env `{beamtalk_runtime, tracing_stats, true}` is set).
+""".
+-spec enableStats() -> nil.
+enableStats() ->
+    call_trace_store(fun beamtalk_trace_store:enable_stats/0),
+    nil.
+
+-doc """
+Stop recording the per-class aggregates. While stats are off `stats`,
+`statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer empty.
+Does not stop trace capture.
+""".
+-spec disableStats() -> nil.
+disableStats() ->
+    call_trace_store(fun beamtalk_trace_store:disable_stats/0),
+    nil.
+
+-doc "Check whether the per-class aggregates are recorded.".
+-spec isStatsEnabled() -> boolean().
+isStatsEnabled() ->
+    beamtalk_trace_store:stats_enabled().
 
 -doc "Check whether trace capture is active.".
 -spec isEnabled() -> boolean().

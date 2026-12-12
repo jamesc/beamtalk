@@ -116,7 +116,7 @@ class RenamedFiles(unittest.TestCase):
 
     def test_ci_yml_changes_job_uses_no_renames(self):
         text = CI_YML.read_text()
-        self.assertIn('git diff --name-only --no-renames "$BASE_SHA" HEAD', text)
+        self.assertIn('git diff --name-only --no-renames "$base" HEAD', text)
 
 
 if __name__ == "__main__":

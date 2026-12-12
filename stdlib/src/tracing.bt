@@ -13,11 +13,16 @@
 /// request metadata flow through actor call chains without manual
 /// threading.
 ///
-/// Aggregate stats (call counts, durations) are always-on
-/// with negligible overhead (~120ns/call). Detailed trace events
-/// require explicit enable/disable.
+/// Tracing is opt-in at two levels, and an actor send does no tracing work
+/// while both are off (the default). `Tracing enableStats` records the
+/// per-class aggregates (exact call counts and durations, no per-actor rows,
+/// no trace events); `Tracing enable` records everything, per-actor detail and
+/// trace events, and implies stats. While stats are off, `stats`, `statsFor:`,
+/// `slowMethods:`, `hotMethods:` and `errorMethods:` answer empty. `bottlenecks:`,
+/// `healthFor:` and `systemHealth` read live process state and work either way.
+/// The app env `{beamtalk_runtime, tracing_stats, true}` turns stats on at boot.
 ///
-/// Always-on aggregates are keyed by class and selector only: one entry
+/// The aggregates are keyed by class and selector only: one entry
 /// per `{Class, Selector}` pair, however many actors churn through the
 /// system. Per-actor detail is collected only while tracing is enabled
 /// (`Tracing enable`), is bounded, and is dropped again on `disable`.
@@ -35,9 +40,13 @@
 /// Tracing context
 /// // => _
 ///
-/// // Always-on aggregates — no setup needed
+/// // Per-class aggregates are opt-in
+/// Tracing enableStats
+/// // => nil
 /// Tracing stats
 /// // => _
+/// Tracing disableStats
+/// // => nil
 ///
 /// // Enable trace capture for detailed events
 /// Tracing enable
@@ -98,8 +107,8 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
 
   // === Tracing lifecycle ===
 
-  /// Start capturing trace events and per-actor aggregate stats
-  /// (class/selector aggregates are always on).
+  /// Start capturing trace events and per-actor aggregate stats. Implies
+  /// `enableStats`: the class/selector aggregates are recorded too.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -108,8 +117,9 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// ```
   class enable -> Nil => self delegate
 
-  /// Stop capturing trace events. Drops the per-actor aggregate stats;
-  /// class/selector aggregates keep accumulating.
+  /// Stop capturing trace events. Drops the per-actor aggregate stats. The
+  /// class/selector aggregates keep accumulating if stats are on
+  /// (`enableStats`); `disable` does not turn them off.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -126,6 +136,39 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// // => _
   /// ```
   class isEnabled -> Boolean => self delegate
+
+  /// Record the per-class aggregates: exact counts and durations per class
+  /// and selector, with no per-actor rows and no trace events. Stats are off
+  /// by default, and an actor send does no tracing work while they are off.
+  /// `enable` implies this. They can also be on from boot with the app env
+  /// `{beamtalk_runtime, tracing_stats, true}`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Tracing enableStats
+  /// // => nil
+  /// ```
+  class enableStats -> Nil => self delegate
+
+  /// Stop recording the per-class aggregates. While stats are off `stats`,
+  /// `statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer
+  /// empty (`#{}` or `[]`, never an error). Does not stop trace capture.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Tracing disableStats
+  /// // => nil
+  /// ```
+  class disableStats -> Nil => self delegate
+
+  /// Check whether the per-class aggregates are recorded.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Tracing isStatsEnabled
+  /// // => _
+  /// ```
+  class isStatsEnabled -> Boolean => self delegate
 
   /// Clear all trace events and aggregate stats.
   ///
@@ -170,9 +213,10 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   // === Aggregate stats ===
 
   /// Aggregate stats, keyed by class: one `"class:<Class>"` entry per
-  /// class with per-method call counts and durations (always available,
-  /// even without tracing). While tracing is enabled the map also holds
-  /// one entry per pid with live actors' per-actor detail.
+  /// class with per-method call counts and durations. Answers #{} while stats
+  /// are off (`enableStats`, or `enable`, which implies it). While tracing
+  /// is enabled the map also holds one entry per pid with live actors'
+  /// per-actor detail.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -182,7 +226,7 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   class stats -> Dictionary => self delegate
 
   /// Aggregate stats for a specific actor. Only collected while tracing
-  /// is enabled; answers #{} when tracing is off and for unknown actors.
+  /// is enabled; answers #{} when tracing or stats are off and for unknown actors.
   /// The class-level totals for a dead actor stay in the `"class:<Class>"`
   /// entry of `stats`.
   ///

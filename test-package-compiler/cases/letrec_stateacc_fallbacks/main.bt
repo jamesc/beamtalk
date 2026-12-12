@@ -11,7 +11,7 @@
 //   selfSendFallback           -> "self-send in loop body"
 //   conditionStateEffectsFallback -> "condition has state effects"
 //   controlFlowMutationsFallback  -> "control-flow sub-expression with mutations"
-//   nestedListOpCrossScopeFallback -> "nested list op with cross-scope mutation"
+//   nestedListOpCrossScopeFallback -> direct-params since BT-6033 (no longer a fallback)
 
 Actor subclass: LetrecFallbackCtr
   state: n = 0
@@ -46,10 +46,10 @@ Actor subclass: LetrecFallbackCtr
     x
 
   // NestedListOpCrossScope (BT-1329): the loop body contains a nested list
-  // op (`do:`) that itself needs `StateAcc` (it writes the field
-  // `self.total`) AND captures an outer local (`count`) mutated across the
-  // scope boundary — that combination is incompatible with the outer
-  // loop's direct-params mode.
+  // op (`do:`) that writes the field `self.total` AND captures an outer
+  // local (`count`) mutated across the scope boundary. Since BT-6033 this is
+  // no longer a fallback: the field write is in place (cell mode) and the
+  // outer loop is direct-params over a tuple-acc inner fold.
   nestedListOpCrossScopeFallback: coll =>
     x := 0
     count := 0

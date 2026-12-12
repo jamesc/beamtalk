@@ -2247,16 +2247,14 @@ wait_unlisted(Path) ->
     end.
 
 with_registry(Fun) ->
-    case whereis(beamtalk_file_handle_registry) of
-        undefined ->
-            {ok, Pid} = beamtalk_file_handle_registry:start_link(),
-            unlink(Pid),
+    case beamtalk_test_boot:ensure_server(beamtalk_file_handle_registry, [], #{unlink => true}) of
+        {started, Pid} ->
             try
                 Fun()
             after
                 exit(Pid, shutdown)
             end;
-        _ ->
+        {running, _} ->
             Fun()
     end.
 

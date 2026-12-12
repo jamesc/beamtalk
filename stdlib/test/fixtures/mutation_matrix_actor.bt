@@ -305,6 +305,37 @@ Actor subclass: MutationMatrixActor
     self.log := result
     self.counter
 
+  // BT-5997: takeWhile:/dropWhile:/partition: whose block writes an OUTER LOCAL
+  // (not a field). Each answers the number of block evaluations, which is also
+  // the outer local's final value, so the test checks the short-circuit and the
+  // write together. The list op is a statement: its result is not used.
+  takeWhileLocalMutation: items =>
+    n := 0
+    items
+      takeWhile: [:x |
+        n := n + 1
+        x < 10
+      ]
+    n
+
+  dropWhileLocalMutation: items =>
+    n := 0
+    items
+      dropWhile: [:x |
+        n := n + 1
+        x < 10
+      ]
+    n
+
+  partitionLocalMutation: items =>
+    n := 0
+    items
+      partition: [:x |
+        n := n + 1
+        x > 0
+      ]
+    n
+
   // P3-7: groupBy: with field mutation in key block (BT-1487)
   groupByMutation: items =>
     _result := items
@@ -397,3 +428,335 @@ Actor subclass: MutationMatrixActor
       ]
     self.log := #(result)
     self.counter
+
+  // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
+  // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:` answers the outer local's final value.
+  takeWhileInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  takeWhileInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+      ifFalse: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  dropWhileInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+    n
+
+  partitionInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+      ifFalse: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  partitionInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]
+    n
+
+  flatMapInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfElse: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+      ifFalse: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  flatMapInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+    n
+
+  takeWhileInNestedIfs: items flag: f inner: g =>
+    n := 0
+    f
+      ifTrue: [
+        g
+          ifTrue: [
+            items
+              takeWhile: [:x |
+                n := n + 1
+                x < 10
+              ]
+          ]
+      ]
+    n
+
+  // BT-6020: the list op is the arm's last statement and the conditional is the
+  // method's last expression: the method answers the op's value (nil when the arm
+  // is not taken), never the fold's internal tuple.
+  takeWhileResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          takeWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+
+  dropWhileResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          dropWhile: [:x |
+            n := n + 1
+            x < 10
+          ]
+      ]
+
+  flatMapResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          flatMap: [:x |
+            n := n + 1
+            #(x, x)
+          ]
+      ]
+
+  partitionResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          partition: [:x |
+            n := n + 1
+            x > 0
+          ]
+      ]

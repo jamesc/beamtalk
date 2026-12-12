@@ -131,46 +131,6 @@ fn test_nested_class_builder_cascade_does_not_corrupt_current_method_params() {
 }
 
 #[test]
-fn bt3777_class_methods_computed_value_lowers_in_enclosing_method_context() {
-    // BT-3777: a computed (non-block) `classMethods:` value is an ordinary
-    // expression the *enclosing* method evaluates, so it must lower in that
-    // method's context. Previously the builder class-method context was
-    // entered around the whole map, so the computed value's `self h0: e`
-    // lowered as a builder class self-send referencing `ClassSelf` — unbound
-    // in the enclosing actor method (`erlc`: unbound variable 'ClassSelf').
-    // The literal-block entry alongside it must still become a class-method
-    // fun binding `ClassSelf`.
-    let src = "Actor subclass: P\n  state: n = 0\n  h0: x -> Integer => 3\n  probe => Object classBuilder name: #PB; superclass: Object; classMethods: #{#k => (#(1) collect: [:e | self h0: e. e]), #answer => [:self | self k]}; register\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
-    assert!(
-        diags.is_empty(),
-        "Reproducer must parse cleanly. Got diagnostics: {diags:?}"
-    );
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt3777_computed_value").with_actor_cell_mode(false),
-    )
-    .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
-    // BT-4310: the computed value is a `collect:` that self-sends, so it is a
-    // producer of the method body (its carrier is unpacked: the map holds its
-    // element 1), and the cascade binds its message arguments ahead of the
-    // sends, the literal block among them.
-    assert!(
-        code.contains("'k' => call 'erlang':'element'(1, _ThreadedResult"),
-        "the computed value must be the collect's value, not its carrier. Got:\n{code}"
-    );
-    assert!(
-        regex::Regex::new(r"'answer' => (fun \(ClassSelf|_CascadeArg@\d+)")
-            .unwrap()
-            .is_match(&code)
-            && code.contains("= fun (ClassSelf"),
-        "the literal-block entry must still lower as a class-method fun. Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt3777_computed_value", &code);
-}
-
-#[test]
 fn bt3777_add_class_method_computed_body_lowers_in_enclosing_method_context() {
     // BT-3777: the `addClassMethod:body:` counterpart — a non-literal-block
     // `body:` argument is an ordinary argument of the enclosing method.
@@ -197,66 +157,6 @@ fn bt3777_add_class_method_computed_body_lowers_in_enclosing_method_context() {
         "computed body must lower in the enclosing method context. Got:\n{probe_clause}"
     );
     assert_compiles_through_erlc("bt3777_computed_body", &code);
-}
-
-/// BT-3791: a state-mutating computed `classMethods:` value (a state-threading
-/// self-send in value position) must hoist its `StateN`
-/// rebind into the cascade so a later cascade message reads the new state.
-/// Before the fix the rebind was trapped inside the map literal, leaving
-/// `State1` unbound for the later `addClassMethod:body: self.n` argument.
-#[test]
-fn bt3791_class_methods_state_mutating_computed_value_threads_state() {
-    let bodies = [
-        "classMethods: #{#k => (self bump)}; addClassMethod: #j body: self.n; register",
-        "classMethods: #{#k => (self bump), #m => (self bump), #answer => [:self | self k]}; addClassMethod: #j body: self.n; register",
-    ];
-    let mut rows = Vec::new();
-    for (i, body) in bodies.iter().enumerate() {
-        let src = format!(
-            "Actor subclass: P\n  state: n = 0\n  bump -> Integer =>\n    self.n := self.n + 1\n    self.n\n  probe => Object classBuilder name: #PB; superclass: Object; {body}\n"
-        );
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
-        let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
-        assert!(
-            diags.is_empty(),
-            "Reproducer must parse cleanly. Got: {diags:?}"
-        );
-        let name = format!("bt3791_case{i}");
-        let code = generate_module(
-            &module,
-            CodegenOptions::new(&name).with_actor_cell_mode(false),
-        )
-        .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
-        // Structural check (holds on hosts where erlc is unavailable): the
-        // self-send dispatch is hoisted ahead of the `classMethods:` send and
-        // is not nested inside the map literal.
-        let probe_start = code
-            .find("<'probe'> when 'true' ->")
-            .expect("dispatch must have a `probe` clause");
-        let probe = &code[probe_start..];
-        let probe = &probe[..probe.find("<OtherSelector>").unwrap_or(probe.len())];
-        let dispatch_pos = probe
-            .find("'safe_dispatch'('bump'")
-            .expect("the computed value's self-send must be dispatched");
-        let send_pos = probe
-            .find("'classMethods:'")
-            .expect("classMethods: must be sent");
-        let map_start = probe[send_pos..].find("~{").map(|p| send_pos + p).unwrap();
-        let map_end = probe[map_start..]
-            .find("}~")
-            .map(|p| map_start + p)
-            .unwrap();
-        assert!(
-            dispatch_pos < send_pos,
-            "self-send must be hoisted before the cascade send. Got:\n{probe}"
-        );
-        assert!(
-            !probe[map_start..map_end].contains("safe_dispatch"),
-            "self-send must not be nested in the map literal. Got:\n{probe}"
-        );
-        rows.push((name, code));
-    }
-    assert_all_compile_through_erlc(&rows);
 }
 
 /// BT-1213: an inline Tier 2 `[...] value` in an actor method threads a

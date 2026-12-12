@@ -167,7 +167,6 @@ mod sequencing;
 mod spec_codegen;
 mod statement_kinds;
 mod supervisor_codegen;
-mod synced_call;
 mod threaded_expr;
 mod threaded_ir;
 mod threaded_prelude;
@@ -471,21 +470,6 @@ impl CoreErlangGenerator {
                         state_doc.clone(),
                         "})"
                     ];
-                    // ADR 0137 §5: a `^` stores the current version to the cell
-                    // before the throw, so a closure that runs while it unwinds (an
-                    // `ensure:` cleanup) sees every write made before it.
-                    // BT-4122: a merged Tier 2 fun stores its merged map too
-                    // (it holds no versions, so the active check misses it).
-                    let throw_doc = if self.nlr_throw_stores_cell() {
-                        docvec![
-                            "let _ = ",
-                            threaded_ir::cell_put_call(state_doc),
-                            " in ",
-                            throw_doc
-                        ]
-                    } else {
-                        throw_doc
-                    };
                     Ok(docvec![val_preamble, throw_doc])
                 } else {
                     // Return in Core Erlang is just the value: a construct that

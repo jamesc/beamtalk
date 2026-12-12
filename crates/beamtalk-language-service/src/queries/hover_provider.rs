@@ -29,9 +29,7 @@
 use crate::queries::cursor_context::{ClassContext, find_class_context, resolve_receiver_class};
 use crate::queries::shape_keys;
 use crate::queries::signature_text;
-use crate::queries::{
-    enrich_hierarchy_with_inferred_returns, protocols_for_module, type_of_parsed,
-};
+use crate::queries::{FileAnalysis, protocols_for_module, type_of_parsed};
 use crate::{HoverInfo, Position};
 use beamtalk_core::ast::normalize::canonical_operand;
 use beamtalk_core::ast::{
@@ -86,7 +84,6 @@ use std::sync::Arc;
 /// assert!(hover.is_some());
 /// ```
 #[must_use]
-#[allow(clippy::too_many_lines)] // one flat walk over each declaration site; splitting it would only scatter the sealed-flag threading (BT-5008)
 pub fn compute_hover(
     module: &Module,
     source: &str,
@@ -96,35 +93,50 @@ pub fn compute_hover(
     alias_registry: Option<&Arc<AliasRegistry>>,
     protocol_registry: Option<Arc<ProtocolRegistry>>,
 ) -> Option<HoverInfo> {
+    let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
+    let analysis = FileAnalysis::compute(
+        module,
+        hierarchy,
+        native_types,
+        &protocol_registry,
+        alias_registry,
+    );
+    compute_hover_with_analysis(
+        module,
+        source,
+        position,
+        hierarchy,
+        native_types,
+        alias_registry,
+        &analysis,
+    )
+}
+
+/// [`compute_hover`] against an already-computed [`FileAnalysis`] of `module`
+/// (BT-6041), so a hover does not re-run the type pass over the file.
+#[allow(clippy::too_many_lines)] // one flat walk over each declaration site; splitting it would only scatter the sealed-flag threading (BT-5008)
+pub(crate) fn compute_hover_with_analysis(
+    module: &Module,
+    source: &str,
+    position: Position,
+    hierarchy: &ClassHierarchy,
+    native_types: Option<&Arc<NativeTypeRegistry>>,
+    alias_registry: Option<&Arc<AliasRegistry>>,
+    analysis: &FileAnalysis,
+) -> Option<HoverInfo> {
     let offset = position.to_byte_offset(source)?;
     let offset_val = offset.get();
 
     // Find the class context at this position for self-type hover
     let class_context = find_class_context(module, offset_val, false);
 
-    // Enrich hierarchy with inferred return types and get the type map in a single
-    // TypeChecker pass. This enables chain-resolved hover for methods
-    // whose return type is not explicitly annotated but can be inferred from the method
-    // body. Also alias-aware (see `alias_registry`'s doc above).
-    let enriched_hierarchy;
-    let (hierarchy, type_map) = {
-        let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
-        let (enriched, type_map) = enrich_hierarchy_with_inferred_returns(
-            module,
-            hierarchy,
-            native_types,
-            &protocol_registry,
-            alias_registry,
-        );
-        let h = match enriched {
-            Some(h) => {
-                enriched_hierarchy = h;
-                &enriched_hierarchy
-            }
-            None => hierarchy,
-        };
-        (h, type_map)
-    };
+    // The file's type map and the hierarchy with its inferred return types
+    // overlaid, from the one `TypeChecker` pass. This enables chain-resolved
+    // hover for methods whose return type is not explicitly annotated but can
+    // be inferred from the method body. Also alias-aware (see
+    // `alias_registry`'s doc above).
+    let hierarchy = analysis.hierarchy(hierarchy);
+    let type_map = analysis.type_map();
     // Below the type pass the lookups only read the registries, so they take
     // plain references.
     let native_types = native_types.map(AsRef::as_ref);
@@ -142,7 +154,7 @@ pub fn compute_hover(
             offset_val,
             &class_context,
             hierarchy,
-            &type_map,
+            type_map,
             native_types,
             alias_registry,
         ) {
@@ -168,7 +180,7 @@ pub fn compute_hover(
                     offset_val,
                     &class_context,
                     hierarchy,
-                    &type_map,
+                    type_map,
                     native_types,
                     alias_registry,
                 ) {
@@ -192,7 +204,7 @@ pub fn compute_hover(
                     offset_val,
                     &class_context,
                     hierarchy,
-                    &type_map,
+                    type_map,
                     native_types,
                     alias_registry,
                 ) {
@@ -223,7 +235,7 @@ pub fn compute_hover(
                 offset_val,
                 &class_context,
                 hierarchy,
-                &type_map,
+                type_map,
                 native_types,
                 alias_registry,
             ) {
@@ -243,7 +255,7 @@ pub fn compute_hover(
             offset_val,
             &class_context,
             hierarchy,
-            &type_map,
+            type_map,
             native_types,
             alias_registry,
         ) {

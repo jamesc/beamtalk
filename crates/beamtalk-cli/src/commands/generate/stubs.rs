@@ -181,7 +181,7 @@ fn locate_beam_file(module_name: &str) -> Result<BeamLocation> {
          end."
     );
 
-    let output = beamtalk_workspace::erl_command()
+    let output = beamtalk_process::erl::ErlCommand::probe()
         .arg("-noshell")
         .arg("-noinput")
         .arg("-boot")

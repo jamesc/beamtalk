@@ -16,7 +16,7 @@ use crate::core_erlang::threaded_ir::{
 use crate::core_erlang::util;
 use beamtalk_core::source_analysis::Span;
 
-/// Renders a `VersionPrefix::State` counter value, honoring loop context —
+/// Renders a `VersionPrefix::Bindings` counter value, honoring loop context —
 /// the single shared implementation behind `current_state_var`/
 /// `next_state_var` (this impl block) and
 /// `threaded_ir::RenderCtx::resolve_prefix` (ADR 0111 §Addendum, "Renderer
@@ -26,57 +26,33 @@ use beamtalk_core::source_analysis::Span;
 /// to exactly one place instead of leaving the live-generator and
 /// `ThreadedIr`-renderer paths to duplicate/drift it independently).
 ///
-/// Hybrid-params loops (`in_hybrid_loop = true`) use `State`/`StateN` —
-/// same as normal (non-loop) context — because `State` is an explicit fun
-/// parameter there, not a `StateAcc` map. Normal loop bodies
-/// (`in_loop_body = true`, `in_hybrid_loop = false`) use `StateAcc`/
-/// `StateAccN`.
-pub(in crate::core_erlang) fn render_state_prefix(
-    in_hybrid_loop: bool,
-    in_loop_body: bool,
-    version: usize,
-) -> String {
-    let prefix = if in_hybrid_loop || !in_loop_body {
-        "State"
-    } else {
-        "StateAcc"
-    };
+/// Loop bodies (`in_loop_body = true`) use `StateAcc`/`StateAccN`; every
+/// other context uses `State`/`StateN`.
+pub(in crate::core_erlang) fn render_state_prefix(in_loop_body: bool, version: usize) -> String {
+    let prefix = if in_loop_body { "StateAcc" } else { "State" };
     util::versioned_var(prefix, version)
 }
 
 impl CoreErlangGenerator {
     /// Returns the current state variable name for state threading.
     ///
-    /// When inside a hybrid-params loop (`in_hybrid_loop = true`), returns `State` or `StateN`
-    /// (same as normal context) so that field mutations thread through the explicit `State`
-    /// parameter instead of a `StateAcc` map.
-    ///
     /// When inside a normal loop body (`in_loop_body = true`), returns `StateAcc` or `StateAccN`.
     /// Otherwise returns `State` or `StateN`.
     // widened from `pub(crate)` — `beamtalk-repl` reads the current
     // state variable name while threading REPL bindings.
     pub fn current_state_var(&self) -> String {
-        render_state_prefix(
-            self.loop_mode.in_hybrid_loop,
-            self.in_loop_body,
-            self.state_threading.version(),
-        )
+        render_state_prefix(self.in_loop_body, self.state_threading.version())
     }
 
     /// Increments the state version and returns the new state variable name.
     ///
-    /// When inside a hybrid-params loop (`in_hybrid_loop = true`) or normal context,
-    /// returns `State1`, `State2`, etc.
+    /// In normal context returns `State1`, `State2`, etc.
     /// When inside a normal loop body (`in_loop_body = true`), returns `StateAcc1`, etc.
     // widened from `pub(crate)` — `beamtalk-repl` advances the
     // state version while threading REPL bindings.
     pub fn next_state_var(&mut self) -> String {
-        self.state_threading.next_var(VersionPrefix::State);
-        render_state_prefix(
-            self.loop_mode.in_hybrid_loop,
-            self.in_loop_body,
-            self.state_threading.version(),
-        )
+        self.state_threading.next_var(VersionPrefix::Bindings);
+        render_state_prefix(self.in_loop_body, self.state_threading.version())
     }
 
     /// The state/map variable name for a **field read** (`self.field`, or
@@ -136,7 +112,7 @@ impl CoreErlangGenerator {
         let _ = self.next_state_var();
         let target_version = self.state_version();
         out.push(ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, target_version, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
             source,
             op,
             span,
@@ -158,7 +134,7 @@ impl CoreErlangGenerator {
         self.push_state_bind(
             out,
             frame,
-            VersionedVar::new(VersionPrefix::State, source_version, frame),
+            VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
             BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
             span,
         )

@@ -775,6 +775,18 @@ impl RequestBuilder {
         Self::no_param("disable-tracing")
     }
 
+    /// Build an `enable-stats` request (BT-5984).
+    #[must_use]
+    pub fn enable_stats() -> serde_json::Value {
+        Self::no_param("enable-stats")
+    }
+
+    /// Build a `disable-stats` request (BT-5984).
+    #[must_use]
+    pub fn disable_stats() -> serde_json::Value {
+        Self::no_param("disable-stats")
+    }
+
     /// Build a `get-traces` request with optional filters (ADR 0069).
     #[must_use]
     pub fn get_traces(
@@ -1395,6 +1407,12 @@ mod tests {
     }
 
     #[test]
+    fn enable_and_disable_stats_requests_have_correct_op() {
+        assert_eq!(RequestBuilder::enable_stats()["op"], "enable-stats");
+        assert_eq!(RequestBuilder::disable_stats()["op"], "disable-stats");
+    }
+
+    #[test]
     fn get_traces_all_none_has_only_op() {
         let req = RequestBuilder::get_traces(None, None, None, None, None, None);
         assert_eq!(req["op"], "get-traces");
@@ -1567,6 +1585,8 @@ mod tests {
             RequestBuilder::reload_findings(),
             RequestBuilder::enable_tracing(),
             RequestBuilder::disable_tracing(),
+            RequestBuilder::enable_stats(),
+            RequestBuilder::disable_stats(),
             RequestBuilder::get_traces(
                 Some("a"),
                 Some("s"),

@@ -1512,7 +1512,7 @@ start). It does, in order:
 
 1. announce `ActorSpawned` on the `SystemAnnouncer` bus (ADR 0093 §2). An
    announcement is not telemetry and is published in both modes;
-2. record the always-on `{Class, start}` aggregate and, while tracing is
+2. record the `{Class, start}` aggregate (while stats are on) and, while tracing is
    enabled, the `start` trace event (`beamtalk_trace_store:record_lifecycle/4`);
 3. emit `[beamtalk, actor, lifecycle, start]` with measurements `#{}` and
    metadata `#{pid, class}` only while `beamtalk_telemetry:lifecycle_events_enabled/0`

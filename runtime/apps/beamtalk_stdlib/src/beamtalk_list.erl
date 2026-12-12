@@ -21,6 +21,7 @@ beyond simple BIF calls (bounds checking, error formatting, iteration).
     zip/2,
     group_by/2,
     partition/2,
+    partition_result/2,
     intersperse/2,
     take/2,
     take/3,
@@ -237,15 +238,23 @@ group_by(_List, Block) ->
 -spec partition(list(), function()) -> map().
 partition(List, Block) when is_list(List), is_function(Block, 1) ->
     {Matching, NonMatching} = lists:partition(Block, List),
-    #{
-        {beamtalk_string, <<"matching">>} => Matching,
-        {beamtalk_string, <<"nonMatching">>} => NonMatching
-    };
+    partition_result(Matching, NonMatching);
 partition(_List, Block) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("partition: expects a 1-argument block, got ~ts", [describe_value(Block)])
     ),
     beamtalk_error:raise_type_error('List', 'partition:', Hint).
+
+-doc """
+The `Dictionary` `partition:` answers, from its two lists. Shared by `partition/2`
+and the compiled stateful `partition:` fold (BT-5997).
+""".
+-spec partition_result(list(), list()) -> map().
+partition_result(Matching, NonMatching) ->
+    #{
+        {beamtalk_string, <<"matching">>} => Matching,
+        {beamtalk_string, <<"nonMatching">>} => NonMatching
+    }.
 
 -doc "Intersperse separator between elements.".
 -spec intersperse(list(), term()) -> list().

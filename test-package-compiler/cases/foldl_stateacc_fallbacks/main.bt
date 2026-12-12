@@ -7,7 +7,7 @@
 // Confirmed via `BEAMTALK_CODEGEN_DIAGNOSTICS=1`:
 //
 //   controlFlowMutationFallback -> "control-flow sub-expression with mutations"
-//   destructureLastExprFallback -> "destructure assignment as last expression"
+//   destructureLastExprFallback -> tuple-acc since BT-6033 (no longer a fallback)
 
 Actor subclass: FoldFallbackCtr
   state: n = 0
@@ -21,9 +21,9 @@ Actor subclass: FoldFallbackCtr
     count
 
   // DestructureAsLastExpr (BT-1291-adjacent): a `{a, b} := expr` tuple
-  // destructure as the LAST statement of the fold body is incompatible
-  // with tuple-acc — `emit_destructure_last_expr` always emits the
-  // map-shaped StateAcc path.
+  // destructure as the LAST statement of the fold body. Since BT-6033 it
+  // lowers in tuple-acc like a trailing assignment (once StateAcc).
+  //
   destructureLastExprFallback: coll =>
     sum := 0
     coll do: [:each |

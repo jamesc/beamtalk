@@ -1,0 +1,56 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-3130 (ADR 0111 Phase A3): threading-mode matrix — an actor loop whose
+// body mutates BOTH a local variable AND an actor field (no self-sends).
+//
+// BT-5950: this cell was the `Hybrid` loop mode (fields as loop parameters).
+// ADR 0156 deleted it: an actor method lowers in cell mode, so the fields live
+// in the cell and the loop threads only its locals. The fixture keeps the
+// shapes, and pins what they lower to now.
+//
+// BT-4121: a body (or condition) holding a guarded operator was routed to
+// `StateAcc` while the hybrid mode existed. The `*Adding` methods below keep
+// the operator shapes; the plain methods stay operator-free.
+
+Actor subclass: FieldWriteCtr
+  state: n = 0
+  state: step :: Integer = 1
+  state: go = true
+
+  // to:do: — local `sum` and field `self.n` both mutated in the body.
+  sumTo: limit =>
+    sum := 0
+    1 to: limit do: [:i | sum := i. self.n := sum]
+    sum
+
+  // whileTrue: — same shape via a condition-driven loop.
+  countWhile: limit =>
+    count := 0
+    [self.go] whileTrue: [count := 1. self.n := count]
+    count
+
+  // timesRepeat: — same shape again, plus a read-only field (`self.step`)
+  // that is never written.
+  accumulateBy: times =>
+    total := 0
+    times timesRepeat: [total := self.step. self.n := total]
+    total
+
+  // A guarded operator in the body routes the loop to `StateAcc`.
+  sumToAdding: limit =>
+    sum := 0
+    1 to: limit do: [:i | sum := sum + i. self.n := self.n + 1]
+    sum
+
+  // Same, with the operator in the condition as well as the body.
+  countWhileAdding: limit =>
+    count := 0
+    [count < limit] whileTrue: [count := count + 1. self.n := self.n + 1]
+    count
+
+  // Same, over a read-only field operand.
+  accumulateByAdding: times =>
+    total := 0
+    times timesRepeat: [total := total + self.step. self.n := self.n + 1]
+    total

@@ -23,7 +23,7 @@ async fn load_type_cache_extracts_live_on_cold_cache() {
     let backend: &Backend = service.inner();
     backend.load_type_cache(std::slice::from_ref(&root)).await;
 
-    let svc = backend.service.lock_recover();
+    let svc = backend.service.read_recover();
     let Some(registry) = svc.native_types() else {
         eprintln!(
             "skipping load_type_cache_extracts_live_on_cold_cache: \
@@ -60,7 +60,7 @@ async fn load_type_cache_collects_project_known_erlang_modules() {
     let backend: &Backend = service.inner();
     backend.load_type_cache(std::slice::from_ref(&root)).await;
 
-    let svc = backend.service.lock_recover();
+    let svc = backend.service.read_recover();
     let known = svc.known_erlang_modules();
     assert!(
         known.contains("fakelib"),
@@ -96,7 +96,7 @@ async fn load_type_cache_applies_project_stubs() {
     *backend.type_cache_outcome.lock().unwrap() = Some(true);
     backend.load_type_cache(std::slice::from_ref(&root)).await;
 
-    let svc = backend.service.lock_recover();
+    let svc = backend.service.read_recover();
     let registry = svc
         .native_types()
         .expect("a stub-declared module installs a registry");
@@ -217,7 +217,7 @@ async fn fetch_content_returns_error_for_ambiguous_stdlib_filename() {
         stdlib_paths.insert(path2.clone());
     }
     {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(path1, content.clone());
         svc.update_file(path2, content);
     }
@@ -249,7 +249,7 @@ async fn fetch_content_returns_content_for_registered_stdlib_file() {
         stdlib_paths.insert(stdlib_path.clone());
     }
     {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(stdlib_path, content.clone());
     }
 
@@ -279,7 +279,7 @@ async fn test_helpers_known_to_test_files_only() {
     let backend: &Backend = service.inner();
     backend.load_type_cache(std::slice::from_ref(&root)).await;
 
-    let mut svc = backend.service.lock_recover();
+    let mut svc = backend.service.write_recover();
     if !svc.known_erlang_modules().check_enabled() {
         return; // no OTP: the unresolved_ffi check is off
     }

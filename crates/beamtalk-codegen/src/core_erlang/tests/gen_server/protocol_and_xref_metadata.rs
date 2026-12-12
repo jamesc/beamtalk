@@ -422,11 +422,10 @@ fn test_method_xref_user_accessor_suppresses_synthetic() {
 #[test]
 fn test_method_xref_drops_oversized_selectors() {
     use std::fmt::Write as _;
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
     // Build a keyword send whose concatenated selector exceeds 255 bytes.
     let mut send_parts = String::new();
     for i in 0..40 {
-        write!(send_parts, " longKeywordPartNumber{i}: x{i}").unwrap();
+        write!(send_parts, " longKeywordPartNumber{i}: {i}").unwrap();
     }
     let src = format!(
         concat!(

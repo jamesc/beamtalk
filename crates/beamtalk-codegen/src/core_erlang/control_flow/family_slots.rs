@@ -130,7 +130,7 @@ impl FamilyVersionStep {
 ///
 /// Renders each slot through [`render_value`] on a [`ValueRef::Version`] —
 /// the same production rendering every OTHER `VersionedVar` reference goes
-/// through — so `VersionPrefix::State`'s own loop-context-dependent
+/// through — so `VersionPrefix::Bindings`'s own loop-context-dependent
 /// `StateAcc` vs. `State` spelling (`RenderCtx`'s prefix resolution) is
 /// handled for free, never re-derived here.
 pub(in crate::core_erlang) fn append_family_slots(
