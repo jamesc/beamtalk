@@ -646,13 +646,18 @@ fn run() -> Result<()> {
         eprintln!("warning: {message}");
     });
 
+    // The one place the process environment and the home directory are read
+    // (BT-6056): every command below gets these values as arguments.
+    let env = beamtalk_cli::env::Env::from_process();
+    let paths = beamtalk_cli::env::BeamtalkPaths::resolve(&env);
+
     let Some(command) = cli.command else {
         miette::bail!("no subcommand provided. Run `beamtalk --help` for usage.");
     };
 
     // Initialize tracing when explicitly requested.
     // Default is still no logs to avoid stderr interference with E2E tests.
-    let has_rust_log = std::env::var("RUST_LOG").is_ok();
+    let has_rust_log = env.is_set("RUST_LOG");
     if has_rust_log || cli.verbose > 0 {
         let env_filter = if has_rust_log {
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -671,7 +676,7 @@ fn run() -> Result<()> {
             .try_init();
     }
 
-    dispatch_command(command)
+    dispatch_command(command, &env, &paths)
 }
 
 /// Dispatches a parsed [`Command`] to its subcommand implementation.
@@ -684,7 +689,11 @@ fn run() -> Result<()> {
     clippy::too_many_lines,
     reason = "top-level dispatch — each arm is a one-liner"
 )]
-fn dispatch_command(command: Command) -> Result<()> {
+fn dispatch_command(
+    command: Command,
+    env: &beamtalk_cli::env::Env,
+    paths: &beamtalk_cli::env::BeamtalkPaths,
+) -> Result<()> {
     match command {
         Command::Build {
             path,
@@ -769,6 +778,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             workspace,
             raw_mfa,
         } => commands::run::run(
+            paths,
+            env,
             &class_or_dot,
             selector.as_deref(),
             &args,
@@ -791,6 +802,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             confirm_network,
             log_level,
         } => commands::repl::run(
+            paths,
+            env,
             port,
             node,
             foreground,
@@ -822,7 +835,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             format,
             warnings_as_errors,
         } => commands::lint::run_lint(&path, format, warnings_as_errors),
-        Command::Workspace { action } => commands::workspace::cli::run(action),
+        Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
         Command::TestScript { path, flags } => {
             commands::test_stdlib::run_tests(&path, &flags.into())
         }
@@ -875,6 +888,16 @@ fn dispatch_command(command: Command) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// `dispatch_command` with an empty environment and no home: the branches
+    /// these tests reach fail argument validation before either is read.
+    fn dispatch_command_for_test(command: Command) -> Result<()> {
+        dispatch_command(
+            command,
+            &beamtalk_cli::env::Env::default(),
+            &beamtalk_cli::env::BeamtalkPaths::without_home(),
+        )
+    }
+
     use super::*;
 
     #[test]
@@ -946,7 +969,7 @@ mod tests {
 
     #[test]
     fn dispatch_build_rejects_entry_without_escript() {
-        let err = dispatch_command(Command::Build {
+        let err = dispatch_command_for_test(Command::Build {
             path: ".".to_string(),
             allow_primitives: false,
             stdlib_mode: false,
@@ -966,7 +989,7 @@ mod tests {
 
     #[test]
     fn dispatch_build_rejects_output_without_escript() {
-        let err = dispatch_command(Command::Build {
+        let err = dispatch_command_for_test(Command::Build {
             path: ".".to_string(),
             allow_primitives: false,
             stdlib_mode: false,
@@ -988,7 +1011,7 @@ mod tests {
     fn dispatch_check_on_missing_path_errors() {
         // `beamtalk check` runs the real checker: a nonexistent path fails
         // during source discovery without touching anything else.
-        let err = dispatch_command(Command::Check {
+        let err = dispatch_command_for_test(Command::Check {
             path: "/nonexistent-beamtalk-check-path".to_string(),
             warnings: commands::WarningFlags::default(),
             format: commands::OutputFormat::Text,

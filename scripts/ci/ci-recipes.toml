@@ -1,0 +1,73 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6047: which `just` recipes each ci.yml job runs, and which of them `just ci`
+# deliberately does not.
+#
+# `scripts/ci/check_ci_recipes.py` (`just check-ci-recipes`, part of `lint`) fails
+# when
+#   * a [jobs] row differs from what ci.yml (plus the composite actions it uses)
+#     actually calls;
+#   * ci.yml calls a recipe that `just ci` does not reach and that is not in
+#     [ci_only];
+#   * a [ci_only] entry has no reason, is not called by ci.yml, or is in fact
+#     reachable from `just ci`.
+# Add a recipe to a job here when you add it to ci.yml, and put it in `ci` (the
+# ci-group-* recipes in the Justfile) unless it cannot run on a dev machine.
+
+[jobs]
+test-corpus = ["build-stdlib", "test-corpus"]
+docs-checks = ["lint-docs-refs", "lint-env-docs"]
+lint = [
+  "check-codegen-boundary",
+  "check-surface-drift",
+  "clippy",
+  "dialyzer-specs",
+  "fmt-check",
+  "lint-repo",
+  "test-github-extension",
+  "test-grammar",
+]
+test-rust = [
+  "build",
+  "check-cli-reference",
+  "test-fixture-readers",
+  "test-hermetic-home",
+  "test-rust",
+]
+test-vscode = ["test-vscode"]
+test-desktop = ["test-desktop"]
+check-release-build = ["check-release-build"]
+core-diff-modes = ["core-diff-modes", "core-diff-relocation"]
+otp-matrix = ["otp-matrix"]
+test-beam = [
+  "build",
+  "build-examples",
+  "test-bunit",
+  "test-examples",
+  "test-metamorphic",
+  "test-stdlib",
+]
+test-runtime = ["build", "test-runtime"]
+test-dialyzer = ["build", "dialyzer", "dialyzer-specs"]
+test-integration = [
+  "build",
+  "test-integration",
+  "test-learn",
+  "test-mcp",
+  "test-parity",
+  "test-repl-protocol",
+  "verify-generated-builtins",
+]
+test-cluster = ["build", "test-cluster"]
+test-install = ["test-install"]
+
+# Recipes ci.yml calls that `just ci` does not reach, each with the reason.
+[ci_only]
+test-desktop = "needs the Tauri system packages (webkit2gtk-4.1, glib, gtk3) that a dev machine does not have; ci.yml installs them per platform"
+otp-matrix = "prints the OTP version matrix for a CI job to fan out over; there is nothing to run locally"
+test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
+
+# Recipes `ci` reaches that `ci-changed` never runs, each with the reason.
+[ci_changed_skips]
+verify-threaded-ir = "`ci-changed` runs `test`, whose test-stdlib and test-bunit already hit every ThreadedIr verify() in the dev profile (BT-3149); the census pass would only recompile the same corpus"

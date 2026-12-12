@@ -2067,6 +2067,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_env_var_override() {
         let project = TempDir::new().unwrap();
@@ -2085,6 +2086,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_env_var_override_keys_by_url() {
         // Two different registries pointing at the same override root (e.g.
@@ -2108,6 +2110,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_relative_env_var_override_resolves_against_project_root() {
         // A relative override must resolve against `project_root`,
@@ -2127,6 +2130,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var, cwd)]
     fn test_registry_cache_root_relative_env_var_override_ignores_process_cwd() {
         // Regression: the CLI and the LSP server can run with
@@ -2152,6 +2156,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_blank_env_var_falls_back_to_shared_cache() {
         let project = TempDir::new().unwrap();
@@ -2172,6 +2177,7 @@ git = "g"
     // Reads the home directory (`beamtalk_env::home_dir`, `$HOME` first); serialized against
     // `test_registry_cache_root_no_home_dir_still_keys_by_url`, which
     // unsets `$HOME` to exercise the fallback path.
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_shared_across_projects() {
         // Two different projects pointing at the same registry URL must
@@ -2189,6 +2195,7 @@ git = "g"
 
     #[test]
     // See serialization note on `test_registry_cache_root_shared_across_projects`.
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_differs_by_url() {
         let project = TempDir::new().unwrap();
@@ -2199,6 +2206,7 @@ git = "g"
     }
 
     #[test]
+    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn test_registry_cache_root_no_home_dir_still_keys_by_url() {
         // When the home directory can't be determined (e.g. a minimal

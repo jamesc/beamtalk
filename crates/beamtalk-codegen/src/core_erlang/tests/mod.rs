@@ -237,6 +237,64 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
     .expect("codegen should succeed")
 }
 
+/// BT-6053: [`codegen`]'s stricter sibling. Differs on purpose: parses with
+/// operand-paren normalisation ([`parse_normalised`]), rejects a source with a
+/// parse **Error**, passes `src` to codegen (`with_source`), and checks the
+/// output through `erlc` under `module_name`.
+pub(crate) fn codegen_checked(src: &str, module_name: &str) -> String {
+    let (module, diagnostics) = parse_normalised(src);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
+        "fixture failed to parse: {diagnostics:?}"
+    );
+    let code = crate::core_erlang::generate_module(
+        &module,
+        crate::core_erlang::CodegenOptions::new(module_name).with_source(src),
+    )
+    .expect("codegen should succeed");
+    assert_compiles_through_erlc(module_name, &code);
+    code
+}
+
+/// `analyse_full` + `CodegenOptions::with_analysis` over an already parsed
+/// `module`: the only path that sees protocols/aliases declared in the same
+/// module (the self-sufficient path has no such registry).
+fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> String {
+    let analysis = beamtalk_core::semantic_analysis::analyse_full(
+        module,
+        beamtalk_core::semantic_analysis::AnalysisContext::default(),
+    );
+    crate::core_erlang::generate_module(
+        module,
+        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
+    )
+    .expect("codegen should succeed")
+}
+
+/// BT-6053: full-analysis codegen of `src`, parsed with operand-paren
+/// normalisation ([`parse_normalised`]) and rejecting only parse **Errors**.
+/// [`codegen_with_full_analysis_strict_parse`] differs on purpose in the parse.
+pub(crate) fn codegen_with_full_analysis(src: &str) -> String {
+    let (module, diagnostics) = parse_normalised(src);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
+        "fixture failed to parse: {diagnostics:?}"
+    );
+    codegen_module_with_full_analysis(&module)
+}
+
+/// BT-6053: full-analysis codegen of `src`, parsed with
+/// `test_support::parse_ok` (no operand-paren normalisation; rejects parse
+/// Errors and Warnings). [`codegen_with_full_analysis`] differs on purpose in
+/// the parse.
+pub(crate) fn codegen_with_full_analysis_strict_parse(src: &str) -> String {
+    codegen_module_with_full_analysis(&beamtalk_core::test_helpers::test_support::parse_ok(src))
+}
+
 /// BT-6034: parses `src` and runs codegen, answering the error it refuses with
 /// (`None` if it compiles). The refusal tests of a `sort:` comparator that
 /// writes an outer local, which semantic analysis rejects before codegen.

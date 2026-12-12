@@ -8,16 +8,11 @@
 
 use super::*;
 use crate::ast::ProtocolDefinition;
-use crate::source_analysis::{Diagnostic, lex_with_eof, merge_provision_diagnostics, parse};
-
-fn parse_ok(source: &str) -> Module {
-    let (module, diagnostics) = parse(lex_with_eof(source));
-    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{source}");
-    module
-}
+use crate::source_analysis::{Diagnostic, merge_provision_diagnostics};
+use crate::test_helpers::test_support::parse_clean;
 
 fn protocol_defs(source: &str) -> Vec<ProtocolDefinition> {
-    parse_ok(source).protocols
+    parse_clean(source).protocols
 }
 
 /// A provision with a type error in its body: `Integer` has no `bogus`.
@@ -28,7 +23,7 @@ const BAD_TRAIT: &str = "Protocol define: Broken
 ";
 
 fn analyse_user(user: &str, defs: &[ProtocolDefinition]) -> Vec<Diagnostic> {
-    let module = parse_ok(user);
+    let module = parse_clean(user);
     analyse_full(
         &module,
         AnalysisContext::default().with_pre_loaded_protocol_defs(defs.to_vec()),
@@ -122,7 +117,7 @@ use crate::semantic_analysis::{ClassHierarchy, ProtocolSource, ProtocolSourceMap
 
 /// Class infos of a source file, stamped as belonging to `package`.
 fn package_classes(source: &str, package: &str) -> Vec<ClassInfo> {
-    let mut infos = ClassHierarchy::extract_class_infos(&parse_ok(source));
+    let mut infos = ClassHierarchy::extract_class_infos(&parse_clean(source));
     ClassHierarchy::stamp_package_on_infos(&mut infos, package);
     infos
 }
@@ -151,7 +146,7 @@ fn analyse_in_app(
     classes: Vec<ClassInfo>,
     sources: ProtocolSourceMap,
 ) -> Vec<Diagnostic> {
-    let module = parse_ok(user);
+    let module = parse_clean(user);
     let options = crate::CompilerOptions {
         current_package: Some("app".into()),
         ..Default::default()
@@ -348,7 +343,7 @@ const WIDGET_CALLER: &str = "Object subclass: Caller
 ";
 
 fn dnu_diagnostics(widget_infos: Vec<ClassInfo>) -> Vec<Diagnostic> {
-    let module = parse_ok(WIDGET_CALLER);
+    let module = parse_clean(WIDGET_CALLER);
     analyse_full(
         &module,
         AnalysisContext::default().with_pre_loaded_classes(widget_infos),
@@ -370,14 +365,14 @@ fn tagged_defs() -> HashMap<ecow::EcoString, ProtocolDefinition> {
 fn unflattened_class_info_of_a_cross_file_trait_user_reports_dnu() {
     // Control: the class's own body alone has no `tag`, which is the gap
     // `extract_flattened_class_infos` closes.
-    let infos = ClassHierarchy::extract_class_infos(&parse_ok(WIDGET));
+    let infos = ClassHierarchy::extract_class_infos(&parse_clean(WIDGET));
     assert_eq!(dnu_diagnostics(infos).len(), 1);
 }
 
 #[test]
 fn flattened_class_info_of_a_cross_file_trait_user_has_its_provisions() {
     let infos = crate::semantic_analysis::trait_expansion::extract_flattened_class_infos(
-        &parse_ok(WIDGET),
+        &parse_clean(WIDGET),
         &tagged_defs(),
         None,
     );
@@ -395,7 +390,7 @@ fn flattened_class_info_of_a_cross_file_trait_user_has_its_provisions() {
 fn flattened_class_info_keeps_a_class_body_method_over_the_provision() {
     let widget = "Object subclass: Widget\n  uses: Tagged\n  tag -> String => \"own\"\n";
     let infos = crate::semantic_analysis::trait_expansion::extract_flattened_class_infos(
-        &parse_ok(widget),
+        &parse_clean(widget),
         &tagged_defs(),
         None,
     );
@@ -432,7 +427,7 @@ fn known(packages: &[&str]) -> std::collections::HashSet<String> {
 
 #[test]
 fn unknown_qualifier_in_provision_is_reported_once_with_a_user_in_the_same_file() {
-    let module = parse_ok(&format!(
+    let module = parse_clean(&format!(
         "{QUALIFIED_TRAIT}\nObject subclass: W\n  uses: Greets\n  name -> String => \"w\"\n"
     ));
     let diagnostics = analyse_full(
@@ -446,7 +441,7 @@ fn unknown_qualifier_in_provision_is_reported_once_with_a_user_in_the_same_file(
 
 #[test]
 fn unknown_qualifier_in_provision_is_reported_once_across_two_users_in_the_same_file() {
-    let module = parse_ok(&format!(
+    let module = parse_clean(&format!(
         "{QUALIFIED_TRAIT}\n\
          Object subclass: A\n  uses: Greets\n  name -> String => \"a\"\n\n\
          Object subclass: B\n  uses: Greets\n  name -> String => \"b\"\n"
@@ -465,7 +460,7 @@ fn unknown_qualifier_in_provision_is_reported_once_across_two_users_in_the_same_
 #[test]
 fn unknown_qualifier_in_a_carried_provision_is_not_reported_against_the_user() {
     let defs = protocol_defs(QUALIFIED_TRAIT);
-    let module = parse_ok("Object subclass: W\n  uses: Greets\n  name -> String => \"w\"\n");
+    let module = parse_clean("Object subclass: W\n  uses: Greets\n  name -> String => \"w\"\n");
     let diagnostics = analyse_full(
         &module,
         AnalysisContext::default()
@@ -480,7 +475,7 @@ fn unknown_qualifier_in_a_carried_provision_is_not_reported_against_the_user() {
 /// And the protocol's own file still reports it.
 #[test]
 fn unknown_qualifier_in_a_provision_is_reported_in_the_protocols_own_file() {
-    let module = parse_ok(QUALIFIED_TRAIT);
+    let module = parse_clean(QUALIFIED_TRAIT);
     let diagnostics = analyse_full(
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),

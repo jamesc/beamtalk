@@ -7,20 +7,16 @@
 
 use super::*;
 use crate::ast::Pattern;
+use crate::test_helpers::test_support::parse_with_diagnostics;
 
 // ========================================================================
 // Bare-word map key error tests
 // ========================================================================
 
-fn parse_source(src: &str) -> (crate::ast::Module, Vec<crate::source_analysis::Diagnostic>) {
-    use crate::source_analysis::{lex_with_eof, parse};
-    parse(lex_with_eof(src))
-}
-
 #[test]
 fn bare_word_map_key_produces_error() {
     use crate::source_analysis::Severity;
-    let (_module, diags) = parse_source("#{foo => 1}");
+    let (_module, diags) = parse_with_diagnostics("#{foo => 1}");
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -41,7 +37,7 @@ fn bare_word_map_key_produces_error() {
 #[test]
 fn explicit_symbol_map_key_no_error() {
     use crate::source_analysis::Severity;
-    let (_module, diags) = parse_source("#{#foo => 1}");
+    let (_module, diags) = parse_with_diagnostics("#{#foo => 1}");
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -56,7 +52,7 @@ fn explicit_symbol_map_key_no_error() {
 fn parenthesized_dynamic_map_key_no_error() {
     use crate::source_analysis::Severity;
     // `#{(k) => 1}` is the escape hatch for variable keys — must not error
-    let (_module, diags) = parse_source("#{(k) => 1}");
+    let (_module, diags) = parse_with_diagnostics("#{(k) => 1}");
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -71,7 +67,7 @@ fn parenthesized_dynamic_map_key_no_error() {
 fn bare_word_map_pattern_key_produces_error() {
     use crate::source_analysis::Severity;
     let (_module, diags) =
-        parse_source("Object subclass: Foo\n  m: x => x match: [#{foo => v} -> v]");
+        parse_with_diagnostics("Object subclass: Foo\n  m: x => x match: [#{foo => v} -> v]");
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -88,7 +84,7 @@ fn bare_word_map_pattern_key_produces_error() {
 
 #[test]
 fn plain_match_sets_exhaustive_false() {
-    let (module, diags) = parse_source("x match: [#a -> 1; _ -> 0]");
+    let (module, diags) = parse_with_diagnostics("x match: [#a -> 1; _ -> 0]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let expr = &module.expressions[0].expression;
     match expr {
@@ -101,7 +97,7 @@ fn plain_match_sets_exhaustive_false() {
 
 #[test]
 fn match_exhaustive_keyword_sets_exhaustive_true() {
-    let (module, diags) = parse_source("x matchExhaustive: [#a -> 1; #b -> 0]");
+    let (module, diags) = parse_with_diagnostics("x matchExhaustive: [#a -> 1; #b -> 0]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let expr = &module.expressions[0].expression;
     match expr {
@@ -120,7 +116,7 @@ fn match_exhaustive_parses_same_arm_syntax_as_match() {
     // Guards, wildcards, and destructuring all parse identically under
     // `matchExhaustive:` — only the keyword and the resulting flag differ.
     let (module, diags) =
-        parse_source("x matchExhaustive: [#a when: [true] -> 1; #b -> 2; _ -> 0]");
+        parse_with_diagnostics("x matchExhaustive: [#a when: [true] -> 1; #b -> 2; _ -> 0]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let expr = &module.expressions[0].expression;
     match expr {
@@ -141,7 +137,7 @@ fn match_exhaustive_parses_same_arm_syntax_as_match() {
 
 #[test]
 fn parse_nil_pattern() {
-    let (module, diags) = parse_source("x match: [nil -> 0; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [nil -> 0; _ -> 1]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -155,7 +151,7 @@ fn parse_nil_pattern() {
 
 #[test]
 fn parse_type_pattern() {
-    let (module, diags) = parse_source("x match: [path :: String -> path; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [path :: String -> path; _ -> 1]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -171,7 +167,7 @@ fn parse_type_pattern() {
 
 #[test]
 fn parse_type_pattern_missing_class_name_recovers() {
-    let (_module, diags) = parse_source("x match: [path :: -> path; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [path :: -> path; _ -> 1]");
     assert!(
         diags.iter().any(|d| d.message.contains("class name")),
         "expected a diagnostic about the missing class name, got: {diags:?}"
@@ -181,7 +177,8 @@ fn parse_type_pattern_missing_class_name_recovers() {
 #[test]
 fn parse_nil_variable_and_type_patterns_together() {
     // Combining all three pattern kinds in one match: (ADR 0107 example shape).
-    let (module, diags) = parse_source("x match: [nil -> 0; path :: String -> 1; other -> 2]");
+    let (module, diags) =
+        parse_with_diagnostics("x match: [nil -> 0; path :: String -> 1; other -> 2]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -195,7 +192,7 @@ fn parse_nil_variable_and_type_patterns_together() {
 
 #[test]
 fn parse_bare_true_pattern_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [true -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [true -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -210,7 +207,7 @@ fn parse_bare_true_pattern_rejected_with_single_diagnostic() {
 
 #[test]
 fn parse_bare_false_pattern_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [false -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [false -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -225,7 +222,7 @@ fn parse_bare_false_pattern_rejected_with_single_diagnostic() {
 
 #[test]
 fn parse_bare_true_false_pattern_does_not_bind_as_variable() {
-    let (module, diags) = parse_source("x match: [true -> 0; false -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [true -> 0; false -> 1]");
     assert_eq!(diags.len(), 2, "expected one diagnostic per arm: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -247,7 +244,8 @@ fn parse_true_false_type_pattern_still_works() {
     // `x :: True` / `x :: False` (ADR 0107 Phase A `Pattern::Type`) is
     // the correct, already-working idiom this diagnostic points users
     // at — confirm it's unaffected by the bare-identifier rejection.
-    let (module, diags) = parse_source("x match: [b :: True -> 0; b :: False -> 1; _ -> 2]");
+    let (module, diags) =
+        parse_with_diagnostics("x match: [b :: True -> 0; b :: False -> 1; _ -> 2]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -267,7 +265,7 @@ fn parse_bare_true_pattern_nested_in_tuple_rejected() {
     // parse_pattern recurses into tuple/array/map elements, so the
     // bare true/false rejection must apply there too, not just at the
     // top level of a match arm.
-    let (_module, diags) = parse_source("x match: [{true, y} -> y; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [{true, y} -> y; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -286,7 +284,7 @@ fn parse_bare_true_with_type_annotation_rejected_with_single_diagnostic() {
     // the trailing `:: ClassName` must be consumed along with `true`,
     // not left dangling to cascade into a second "Expected '->'" error
     // (mirroring the `nil :: ClassName` case above).
-    let (_module, diags) = parse_source("x match: [true :: Boolean -> 1; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("x match: [true :: Boolean -> 1; _ -> 0]");
     assert_eq!(
         diags.len(),
         1,
@@ -303,7 +301,7 @@ fn parse_bare_true_with_type_annotation_rejected_with_single_diagnostic() {
 fn parse_bare_false_with_type_annotation_rejected_with_single_diagnostic() {
     // Symmetric coverage of `parse_bare_true_with_type_annotation_rejected_with_single_diagnostic`
     // for the `false` arm of the branch.
-    let (_module, diags) = parse_source("x match: [false :: Boolean -> 1; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("x match: [false :: Boolean -> 1; _ -> 0]");
     assert_eq!(
         diags.len(),
         1,
@@ -320,7 +318,7 @@ fn parse_bare_false_with_type_annotation_rejected_with_single_diagnostic() {
 
 #[test]
 fn parse_constructor_binding_nil_is_nil_pattern() {
-    let (module, diags) = parse_source("x match: [Result ok: nil -> 0; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [Result ok: nil -> 0; _ -> 1]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -341,7 +339,8 @@ fn parse_constructor_binding_nil_type_annotation_rejected_with_single_diagnostic
     // same "trailing `:: ClassName` cascades" bug as the `true`/`false`
     // and generic-identifier arms — `nil :: SomeClass` must consume the
     // tail rather than leaving it to cascade into a second diagnostic.
-    let (_module, diags) = parse_source("x match: [Result ok: nil :: SomeClass -> 0; _ -> 1]");
+    let (_module, diags) =
+        parse_with_diagnostics("x match: [Result ok: nil :: SomeClass -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -363,7 +362,7 @@ fn parse_constructor_binding_nil_bare_double_colon_rejected_with_single_diagnost
     // back to the `::` token itself rather than panicking or leaving
     // `->` unconsumed.
     let src = "x match: [Result ok: nil :: -> 0; _ -> 1]";
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     assert_eq!(
         diags.len(),
         1,
@@ -389,7 +388,7 @@ fn parse_constructor_binding_bare_true_bare_double_colon_rejected_with_single_di
     // Same bare-`::` edge case as the `nil` arm above, for the
     // `true`/`false` arm.
     let src = "x match: [Result ok: true :: -> 0; _ -> 1]";
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     assert_eq!(
         diags.len(),
         1,
@@ -413,7 +412,7 @@ fn parse_constructor_binding_type_annotation_bare_double_colon_rejected_with_sin
     // Same bare-`::` edge case as the `nil` arm above, for the generic
     // variable-binding arm.
     let src = "r match: [Result ok: x :: -> x; Result error: _ -> 0]";
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     assert_eq!(
         diags.len(),
         1,
@@ -436,7 +435,7 @@ fn parse_constructor_binding_type_annotation_bare_double_colon_rejected_with_sin
 
 #[test]
 fn parse_constructor_binding_bare_true_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [Result ok: true -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [Result ok: true -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -451,7 +450,7 @@ fn parse_constructor_binding_bare_true_rejected_with_single_diagnostic() {
 
 #[test]
 fn parse_constructor_binding_bare_false_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [Result ok: false -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [Result ok: false -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -467,7 +466,7 @@ fn parse_constructor_binding_bare_false_rejected_with_single_diagnostic() {
 #[test]
 fn parse_constructor_binding_bare_true_false_recovers_as_wildcard() {
     let (module, diags) =
-        parse_source("x match: [Result ok: true -> 0; Result error: false -> 1; _ -> 2]");
+        parse_with_diagnostics("x match: [Result ok: true -> 0; Result error: false -> 1; _ -> 2]");
     assert_eq!(diags.len(), 2, "expected one diagnostic per arm: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -501,8 +500,9 @@ fn parse_constructor_binding_bare_true_false_recovers_as_wildcard() {
 #[test]
 fn parse_constructor_binding_type_annotation_is_a_type_pattern() {
     // BT-5294: `Result ok: x :: Integer` is a type pattern, not an error.
-    let (module, diags) =
-        parse_source("r match: [Result ok: x :: Integer -> x; Result error: _ :: Error -> 0]");
+    let (module, diags) = parse_with_diagnostics(
+        "r match: [Result ok: x :: Integer -> x; Result error: _ :: Error -> 0]",
+    );
     assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -536,8 +536,9 @@ fn parse_constructor_binding_type_annotation_is_a_type_pattern() {
 #[test]
 fn parse_wildcard_type_pattern_in_tuple_and_top_level() {
     // BT-5294: `_ :: T` parses at the top level and nested in a tuple.
-    let (module, diags) =
-        parse_source("e match: [_ :: ExitError -> 1; {_, port :: Integer} -> port; _ -> 0]");
+    let (module, diags) = parse_with_diagnostics(
+        "e match: [_ :: ExitError -> 1; {_, port :: Integer} -> port; _ -> 0]",
+    );
     assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -561,7 +562,8 @@ fn parse_constructor_binding_bare_true_type_annotation_rejected_with_single_diag
     // has the same "trailing `:: ClassName` cascades" bug as the plain
     // identifier arm above — `true :: Boolean` must consume the tail
     // rather than leaving it to cascade into a second diagnostic.
-    let (_module, diags) = parse_source("x match: [Result ok: true :: Boolean -> 0; _ -> 1]");
+    let (_module, diags) =
+        parse_with_diagnostics("x match: [Result ok: true :: Boolean -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -578,7 +580,8 @@ fn parse_constructor_binding_bare_true_type_annotation_rejected_with_single_diag
 fn parse_constructor_binding_bare_false_type_annotation_rejected_with_single_diagnostic() {
     // Symmetric coverage for the `false` path through the same branch as
     // `parse_constructor_binding_bare_true_type_annotation_rejected_with_single_diagnostic`.
-    let (_module, diags) = parse_source("x match: [Result ok: false :: Boolean -> 0; _ -> 1]");
+    let (_module, diags) =
+        parse_with_diagnostics("x match: [Result ok: false :: Boolean -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -595,7 +598,8 @@ fn parse_constructor_binding_bare_false_type_annotation_rejected_with_single_dia
 
 #[test]
 fn parse_type_pattern_generic_args_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [items :: List(Printable) -> items; _ -> 1]");
+    let (_module, diags) =
+        parse_with_diagnostics("x match: [items :: List(Printable) -> items; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -614,8 +618,9 @@ fn parse_type_pattern_generic_args_rejected_with_single_diagnostic() {
 fn parse_type_pattern_generic_args_multi_param_rejected() {
     // Multi-parameter and nested generics should still be consumed as a
     // single balanced group rather than desyncing the parser.
-    let (_module, diags) =
-        parse_source("x match: [items :: Result(Integer, List(String)) -> items; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics(
+        "x match: [items :: Result(Integer, List(String)) -> items; _ -> 1]",
+    );
     assert_eq!(
         diags.len(),
         1,
@@ -632,7 +637,7 @@ fn parse_type_pattern_generic_args_multi_param_rejected() {
 
 #[test]
 fn parse_nil_pattern_with_type_annotation_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [nil :: String -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [nil :: String -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -651,7 +656,7 @@ fn parse_nil_pattern_double_colon_with_no_consumable_tail_span_covers_double_col
     // consume (e.g. the arrow comes right after), the diagnostic span
     // must still cover the `::` token itself, not just `nil`.
     let src = "x match: [nil :: -> 0; _ -> 1]";
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     assert_eq!(
         diags.len(),
         1,
@@ -668,7 +673,7 @@ fn parse_nil_pattern_double_colon_with_no_consumable_tail_span_covers_double_col
 #[test]
 fn parse_bare_true_double_colon_with_no_consumable_tail_span_covers_double_colon() {
     let src = "x match: [true :: -> 0; _ -> 1]";
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     assert_eq!(
         diags.len(),
         1,
@@ -684,7 +689,7 @@ fn parse_bare_true_double_colon_with_no_consumable_tail_span_covers_double_colon
 
 #[test]
 fn parse_type_pattern_non_identifier_class_name_rejected_with_single_diagnostic() {
-    let (_module, diags) = parse_source("x match: [y :: 5 -> y; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [y :: 5 -> y; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -707,7 +712,7 @@ fn parse_type_pattern_missing_class_name_nested_in_tuple_does_not_corrupt_recove
     // still parses. A blacklist-based recovery (a few "boundary" tokens —
     // arrow, `]`, `;`, `when:` — with everything else consumed) would
     // eat the `,` here and cascade into 7 diagnostics instead of 1.
-    let (module, diags) = parse_source("x match: [{y ::, z} -> y; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [{y ::, z} -> y; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -738,7 +743,7 @@ fn parse_nil_pattern_with_generic_type_annotation_rejected_with_single_diagnosti
     // collapse to exactly one diagnostic, exercising the
     // `consume_type_pattern_tail` -> `skip_parenthesized_for_recovery`
     // path (previously untested).
-    let (_module, diags) = parse_source("x match: [nil :: List(Printable) -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [nil :: List(Printable) -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -755,7 +760,7 @@ fn parse_nil_pattern_with_generic_type_annotation_rejected_with_single_diagnosti
 fn parse_nil_pattern_with_literal_type_annotation_rejected_with_single_diagnostic() {
     // Exercises `consume_type_pattern_tail`'s literal-whitelist branch
     // (previously untested) — `nil :: 5` rather than `nil :: String`.
-    let (_module, diags) = parse_source("x match: [nil :: 5 -> 0; _ -> 1]");
+    let (_module, diags) = parse_with_diagnostics("x match: [nil :: 5 -> 0; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -774,7 +779,7 @@ fn parse_type_pattern_literal_class_name_in_tuple_consumes_literal_not_comma() {
     // `parse_type_pattern_missing_class_name_nested_in_tuple_does_not_corrupt_recovery`:
     // proves the literal (`5`) *is* consumed by the whitelist while the
     // following `,` is correctly left for the tuple parser.
-    let (module, diags) = parse_source("x match: [{y :: 5, z} -> y; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [{y :: 5, z} -> y; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -796,7 +801,7 @@ fn parse_type_pattern_literal_class_name_in_tuple_consumes_literal_not_comma() {
 fn parse_type_pattern_missing_class_name_nested_in_array_does_not_corrupt_recovery() {
     // Array-pattern counterpart of the tuple-nesting regression test —
     // the array path was previously unexercised.
-    let (module, diags) = parse_source("x match: [#[y ::, z] -> y; _ -> 1]");
+    let (module, diags) = parse_with_diagnostics("x match: [#[y ::, z] -> y; _ -> 1]");
     assert_eq!(
         diags.len(),
         1,
@@ -822,7 +827,7 @@ fn parse_type_pattern_unterminated_generic_args_does_not_swallow_rest_of_match()
     // stops at `;`/`]` even with parens still unbalanced, since a real
     // generic-args group can never legitimately contain either.
     let source = "x match: [a :: List(Foo -> 1; b -> 2; _ -> 3]";
-    let (_module, diags) = parse_source(source);
+    let (_module, diags) = parse_with_diagnostics(source);
     let generics_diag = diags
         .iter()
         .find(|d| {
@@ -847,7 +852,7 @@ fn parse_type_pattern_unterminated_generic_args_does_not_swallow_rest_of_match()
 #[test]
 fn parse_constructor_binding_nested_tuple_pattern() {
     let (module, diags) =
-        parse_source("r match: [Result ok: {a, b} -> a + b; Result error: _ -> 0]");
+        parse_with_diagnostics("r match: [Result ok: {a, b} -> a + b; Result error: _ -> 0]");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
@@ -869,14 +874,14 @@ fn parse_constructor_binding_nested_map_and_guard() {
         "r match: [Result ok: #{#k => v} -> v; _ -> 0]",
         "r match: [Result ok: {a, {b, c}} when: [a > 0] -> b; _ -> 0]",
     ] {
-        let (_module, diags) = parse_source(src);
+        let (_module, diags) = parse_with_diagnostics(src);
         assert!(diags.is_empty(), "{src}: unexpected diagnostics: {diags:?}");
     }
 }
 
 #[test]
 fn parse_constructor_binding_nested_array_still_rejected() {
-    let (_module, diags) = parse_source("r match: [Result ok: #[x, y] -> x; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("r match: [Result ok: #[x, y] -> x; _ -> 0]");
     assert!(
         !diags.is_empty(),
         "array sub-pattern has no codegen; must be a parse error"
@@ -885,7 +890,8 @@ fn parse_constructor_binding_nested_array_still_rejected() {
 
 #[test]
 fn parse_constructor_binding_array_nested_in_tuple_rejected() {
-    let (_module, diags) = parse_source("r match: [Result ok: {#[x, y], z} -> x; _ -> 0]");
+    let (_module, diags) =
+        parse_with_diagnostics("r match: [Result ok: {#[x, y], z} -> x; _ -> 0]");
     assert!(
         diags.iter().any(|d| d.message.contains("cannot be nested")),
         "got: {diags:?}"
@@ -897,7 +903,7 @@ fn parse_constructor_binding_array_nested_in_tuple_rejected() {
 /// The pattern of each arm of the single `match:` in `src`, which must parse
 /// with no diagnostics.
 fn arm_patterns(src: &str) -> Vec<Pattern> {
-    let (module, diags) = parse_source(src);
+    let (module, diags) = parse_with_diagnostics(src);
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!(
@@ -978,14 +984,14 @@ fn parse_list_pattern_trailing_comma() {
 
 #[test]
 fn parse_list_pattern_ellipsis_rest_is_one_targeted_error() {
-    let (_module, diags) = parse_source("xs match: [#(a, ...rest) -> a; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("xs match: [#(a, ...rest) -> a; _ -> 0]");
     assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
     assert!(diags[0].message.contains("tail with `|`"), "got: {diags:?}");
 }
 
 #[test]
 fn parse_list_pattern_pipe_without_head_is_one_targeted_error() {
-    let (_module, diags) = parse_source("xs match: [#(| t) -> t; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("xs match: [#(| t) -> t; _ -> 0]");
     assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
     assert!(
         diags[0].message.contains("at least one element"),
@@ -996,7 +1002,7 @@ fn parse_list_pattern_pipe_without_head_is_one_targeted_error() {
 /// The pattern of the destructuring assignment `src`, which must parse with
 /// no diagnostics.
 fn destructure_pattern(src: &str) -> Pattern {
-    let (module, diags) = parse_source(src);
+    let (module, diags) = parse_with_diagnostics(src);
     assert!(
         diags.is_empty(),
         "unexpected diagnostics for {src}: {diags:?}"
@@ -1050,7 +1056,7 @@ fn parse_fixed_list_destructure_keeps_positional_array_form() {
 
 #[test]
 fn parse_list_pattern_comma_before_pipe_names_the_comma() {
-    let (_module, diags) = parse_source("xs match: [#(a, | t) -> t; _ -> 0]");
+    let (_module, diags) = parse_with_diagnostics("xs match: [#(a, | t) -> t; _ -> 0]");
     assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
     assert!(
         diags[0].message.contains("unexpected `,` before `|`"),
@@ -1081,7 +1087,7 @@ fn parse_annotated_fixed_list_destructure_keeps_rest_element() {
 
 #[test]
 fn parse_cons_literal_is_still_an_expression() {
-    let (module, diags) = parse_source("#(0 | tail) size");
+    let (module, diags) = parse_with_diagnostics("#(0 | tail) size");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     assert!(matches!(
         module.expressions[0].expression,
@@ -1092,7 +1098,7 @@ fn parse_cons_literal_is_still_an_expression() {
 // ── ADR 0155 / BT-5344: optional map-pattern keys ─────────────
 
 fn messages(src: &str, severity: crate::source_analysis::Severity) -> Vec<String> {
-    let (_module, diags) = parse_source(src);
+    let (_module, diags) = parse_with_diagnostics(src);
     diags
         .iter()
         .filter(|d| d.severity == severity)
@@ -1124,7 +1130,7 @@ fn optional_map_keys_parse_for_string_and_symbol_keys() {
 
 #[test]
 fn optional_map_key_pair_records_marker_and_default() {
-    let (module, diags) = parse_source("#{?#port => port = 80} := x");
+    let (module, diags) = parse_with_diagnostics("#{?#port => port = 80} := x");
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     let crate::ast::Expression::DestructureAssignment { pattern, .. } =
         &module.expressions[0].expression

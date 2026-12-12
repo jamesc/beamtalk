@@ -949,7 +949,7 @@ pub(crate) fn run_all_eunit_tests(
          end."
     );
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::probe();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process());
     cmd.arg("-noshell")
         .args(beamtalk_cli::repl_startup::pa_args([build_dir]));
 

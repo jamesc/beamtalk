@@ -54,14 +54,13 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicU64;
 
 use beamtalk_parity_tests::drivers::{lsp::LspDriver, mcp::McpDriver};
-use beamtalk_parity_tests::pool::{beamtalk_binary, shared_repl};
+use beamtalk_parity_tests::pool::{SharedRepl, beamtalk_binary};
 
 /// Per-process counter for unique staging directory names.
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "diagnostic parity corpus — run via `just test-parity`"]
-async fn diagnostic_parity_corpus() {
+/// The diagnostic-shape corpus, run against the pooled workspace by `parity_suites`.
+pub async fn diagnostic_parity_corpus(repl: &SharedRepl) {
     let corpus_root = corpus_root();
     assert!(
         corpus_root.is_dir(),
@@ -71,8 +70,7 @@ async fn diagnostic_parity_corpus() {
 
     // Spawn the shared workspace + a single MCP driver up front. Reusing one
     // MCP child across fixtures keeps the wall-clock under 30s.
-    let repl = shared_repl().expect("start shared workspace");
-    let mut mcp = McpDriver::spawn(&repl).await.expect("spawn mcp driver");
+    let mut mcp = McpDriver::spawn(repl).await.expect("spawn mcp driver");
 
     let cases = corpus_cases();
     let skip_chmod_cases = running_as_root();
@@ -116,7 +114,6 @@ async fn diagnostic_parity_corpus() {
     }
 
     mcp.close().await;
-    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),

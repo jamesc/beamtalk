@@ -13,6 +13,7 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::BeamtalkPaths;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
 
@@ -42,8 +43,8 @@ pub(super) const EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS: u64 = 10;
 /// Called after `start_detached_node` returns a PID-file timeout error to
 /// distinguish an epmd "already registered" rejection from other crash causes.
 /// Reads `startup.log` and looks for Erlang kernel registration error strings.
-pub(super) fn is_epmd_name_conflict(workspace_id: &str) -> bool {
-    let Ok(dir) = workspace_dir(workspace_id) else {
+pub(super) fn is_epmd_name_conflict(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    let Ok(dir) = workspace_dir(paths, workspace_id) else {
         return false;
     };
     let Ok(content) = std::fs::read_to_string(dir.join("startup.log")) else {
@@ -162,51 +163,59 @@ mod tests {
 
     #[test]
     fn is_epmd_name_conflict_returns_false_for_unknown_workspace() {
-        let result = is_epmd_name_conflict("__nonexistent_workspace_id__");
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let result = is_epmd_name_conflict(paths, "__nonexistent_workspace_id__");
         assert!(!result, "unknown workspace should return false");
     }
 
     #[test]
     fn is_epmd_name_conflict_false_when_startup_log_has_no_conflict_markers() {
         use crate::commands::test_support::WorkspaceFixture;
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
-        let fixture = WorkspaceFixture::new("epmd-no-conflict", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let fixture = WorkspaceFixture::new(paths, "epmd-no-conflict", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(dir.join("startup.log"), "Erlang/OTP 26 booted\n").unwrap();
 
-        assert!(!is_epmd_name_conflict(&fixture.id));
+        assert!(!is_epmd_name_conflict(paths, &fixture.id));
     }
 
     #[test]
     fn is_epmd_name_conflict_true_for_already_registered_marker() {
         use crate::commands::test_support::WorkspaceFixture;
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
         // OTP 25+ net_kernel error atom.
-        let fixture = WorkspaceFixture::new("epmd-already-registered", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let fixture = WorkspaceFixture::new(paths, "epmd-already-registered", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(
             dir.join("startup.log"),
             "** Reason for termination ==\n** {already_registered, ...}\n",
         )
         .unwrap();
 
-        assert!(is_epmd_name_conflict(&fixture.id));
+        assert!(is_epmd_name_conflict(paths, &fixture.id));
     }
 
     #[test]
     fn is_epmd_name_conflict_true_for_protocol_register_marker() {
         use crate::commands::test_support::WorkspaceFixture;
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
         // Older net_kernel registration-failure prefix.
-        let fixture = WorkspaceFixture::new("epmd-protocol-register", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let fixture = WorkspaceFixture::new(paths, "epmd-protocol-register", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(
             dir.join("startup.log"),
             "epmd: Protocol: register: not a socket\n",
         )
         .unwrap();
 
-        assert!(is_epmd_name_conflict(&fixture.id));
+        assert!(is_epmd_name_conflict(paths, &fixture.id));
     }
 
     #[test]
