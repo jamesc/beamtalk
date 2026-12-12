@@ -7610,15 +7610,29 @@ the REPL.
 
 The `Tracing` class provides actor observability and performance telemetry. It is a sealed, class-only facade (like `System` and `Logger`) — all methods are class-side, there are no instances. See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the full design. To emit your own application events, use `Telemetry` ([Application Telemetry Events](#application-telemetry-events-adr-0069-amendment)).
 
-Two levels of instrumentation are available:
+Tracing is opt-in, at two levels. While both are off (the default) an actor send does no tracing work beyond reading one flag ([ADR 0069 amendment, BT-5984](ADR/0069-actor-observability-and-tracing.md#amendment-2026-12-12-aggregates-are-opt-in-bt-5984)):
 
-- **Always-on aggregates** — per-class, per-method call counts and durations with negligible overhead (~120ns/call). No setup required. They are recorded directly on the send path and do not depend on the opt-in actor-dispatch telemetry events ([below](#application-telemetry-events-adr-0069-amendment)).
-- **Detailed trace events** — individual call/return/error records captured to a ring buffer. Requires explicit `Tracing enable`. Enabling also collects per-actor detail (see below).
+- **Aggregate stats** — per-class, per-method exact call counts and durations. Turned on with `Tracing enableStats` (or the app env `{beamtalk_runtime, tracing_stats, true}` at boot). They are recorded directly on the send path and do not depend on the opt-in actor-dispatch telemetry events ([below](#application-telemetry-events-adr-0069-amendment)). While they are off `stats`, `statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer empty (`#{}` or `[]`, never an error).
+- **Detailed trace events** — individual call/return/error records captured to a ring buffer, plus per-actor aggregates. Requires explicit `Tracing enable`, which implies `enableStats`.
+
+`bottlenecks:`, `healthFor:` and `systemHealth` read live process state, so they work with both levels off.
 
 ### Tracing Lifecycle
 
 ```beamtalk
-// Enable detailed trace capture
+// Record only the per-class aggregates (cheap; no per-actor rows or events)
+Tracing enableStats
+// => nil
+
+// Check if stats are recorded
+Tracing isStatsEnabled
+// => true
+
+// Stop recording them (stats, hotMethods: etc. then answer empty)
+Tracing disableStats
+// => nil
+
+// Enable detailed trace capture (implies enableStats)
 Tracing enable
 // => nil
 
@@ -7626,7 +7640,7 @@ Tracing enable
 Tracing isEnabled
 // => true
 
-// Disable trace capture (class aggregates continue;
+// Disable trace capture (class aggregates continue if stats are on;
 // per-actor detail is dropped)
 Tracing disable
 // => nil
@@ -7636,17 +7650,17 @@ Tracing clear
 // => nil
 ```
 
-### Aggregate Stats (Always-On)
+### Aggregate Stats (Opt-In)
 
-Aggregate stats are collected for every actor dispatch, even when trace capture is disabled. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
+Aggregate stats are collected for every actor dispatch while stats are on (`Tracing enableStats`, or `Tracing enable`), even when trace capture is disabled. They are off by default. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
 
 ```beamtalk
-// All stats: class entries always, plus per-actor entries while enabled
+// All stats: class entries while stats are on, plus per-actor entries while tracing is enabled
 Tracing stats
 // => #{...}  (Dictionary keyed by "class:<Class>", and by pid while enabled)
 
 // Stats for a specific actor (only collected while tracing is enabled;
-// answers #{} when tracing is off)
+// answers #{} when tracing or stats are off)
 Tracing statsFor: myCounter
 // => #{...}
 ```
@@ -7727,7 +7741,9 @@ Tracing maxEvents: 50000
 c := Counter spawn
 10 timesRepeat: [c increment]
 
-// 2. Check always-on aggregates (no enable needed)
+// 2. Turn on the per-class aggregates (off by default; `Tracing enable` implies this)
+Tracing enableStats
+c increment
 (Tracing stats at: "class:Counter") at: "methods"
 // => #{"increment" => #{calls => 10, ...}, ...}
 
@@ -8773,7 +8789,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 
 | Class | Description |
 |-------|-------------|
-| **Tracing** | Actor observability and performance telemetry — always-on aggregates + opt-in trace capture ([ADR 0069](ADR/0069-actor-observability-and-tracing.md)) |
+| **Tracing** | Actor observability and performance telemetry — opt-in aggregates (`enableStats`) + opt-in trace capture ([ADR 0069](ADR/0069-actor-observability-and-tracing.md)) |
 
 **Reflection and meta:**
 

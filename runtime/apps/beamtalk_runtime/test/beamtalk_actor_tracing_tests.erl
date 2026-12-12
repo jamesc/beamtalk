@@ -41,6 +41,9 @@ setup() ->
         _ ->
             ok
     end,
+    %% BT-5984: the class aggregates are recorded only while stats are on
+    %% (owner-approved contract change: they used to be always on).
+    ok = beamtalk_trace_store:enable_stats(),
     ok = beamtalk_telemetry:enable_dispatch_events(),
     %% The lifecycle start/stop events are opt-in too (BT-4997): the tests
     %% below attach with telemetry:attach/4, as Erlang code must turn them on.
@@ -58,7 +61,8 @@ cleanup(_State) ->
     ok = beamtalk_telemetry:disable_lifecycle_events(),
     try
         beamtalk_trace_store:clear(),
-        beamtalk_trace_store:disable()
+        beamtalk_trace_store:disable(),
+        beamtalk_trace_store:disable_stats()
     catch
         _:_ -> ok
     end,

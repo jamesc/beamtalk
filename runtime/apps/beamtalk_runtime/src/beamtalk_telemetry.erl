@@ -44,9 +44,11 @@ these holds:
 - `enable_dispatch_events/0` was called (undone by
   `disable_dispatch_events/0`, which leaves the other sources alone).
 
-The always-on `{Class, Selector}` aggregates (BT-4103) do not depend on the
-flag: `dispatch_span/5` records them directly in `beamtalk_trace_store`,
-events or not.
+The `{Class, Selector}` aggregates do not depend on this flag but on the
+trace store's stats flag (`beamtalk_trace_store:stats_enabled/0`, BT-5984): off
+by default, switched by `Tracing enableStats` / `disableStats` and implied by
+`Tracing enable`. `dispatch_span/5` records them directly in
+`beamtalk_trace_store`, events or not, while stats are on.
 
 The flag is a single `persistent_term` read on the send path. Writing a
 `persistent_term` triggers a global GC scan, which is fine here because the
@@ -76,7 +78,7 @@ is true when any of these holds:
 - `enable_lifecycle_events/0` was called (undone by
   `disable_lifecycle_events/0`, which leaves the other sources alone).
 
-Tracing does not need the events. The always-on `{Class, start | stop}`
+Tracing does not need the events. The `{Class, start | stop}` (recorded while stats are on, BT-5984)
 aggregates and the trace events for starts and stops are recorded directly by
 `beamtalk_actor:lifecycle_started/1` / `lifecycle_stopped/2` through
 `beamtalk_trace_store:record_lifecycle/4`, as dispatch is (BT-4113). The
@@ -112,7 +114,7 @@ raises (and logs it).
 
 %% `dispatch_span/5` wraps every actor send: inline its events-off path so it
 %% costs no local calls of its own (BT-4265).
--compile({inline, [dispatch_events_enabled/0, run_recorded/5]}).
+-compile({inline, [dispatch_events_enabled/0, run_recorded/3]}).
 
 -type span_exit() :: {stop | exception, map(), integer()}.
 
@@ -330,13 +332,14 @@ Wrap one actor send (ADR 0069 Phase 2a): a send to `Pid` (an actor of
 the send and answers `{Result, Outcome}`, `Outcome` being `ok`, `error` or
 `cast`; the span answers `Result`.
 
-Always records the `{Class, Selector}` aggregate directly in
-`beamtalk_trace_store`, exactly once per send: a raise counts as an error
+While stats are on (BT-5984), records the `{Class, Selector}` aggregate
+directly in `beamtalk_trace_store`, exactly once per send: a raise counts as an error
 and is re-raised with its original class, reason and stacktrace; a `^`
 non-local return counts as a normal exit.
 
-With dispatch events off (the default, see the module doc) that is all it
-does: two monotonic clock reads around `Fun` and the aggregate, with no
+With dispatch events and stats both off (the defaults, see the module doc) it
+only reads the two flags and runs `Fun`. With events off and stats on that is
+all it does: two monotonic clock reads around `Fun` and the aggregate, with no
 metadata map built at all. With them on it also emits
 `[beamtalk, actor, dispatch, start | stop | exception]` (metadata `pid`,
 `class`, `selector`, `mode`, plus `outcome` on stop) and, while trace capture
@@ -355,12 +358,12 @@ permanently detaches a handler that raises).
     pid() | {atom(), node()}, atom(), atom(), sync | async | cast, fun(() -> {term(), atom()})
 ) ->
     term().
-dispatch_span(Pid, Class, Selector, Mode, Fun) when not is_pid(Pid) ->
-    run_recorded(Pid, Class, Selector, Mode, Fun);
+dispatch_span(Pid, Class, Selector, _Mode, Fun) when not is_pid(Pid) ->
+    run_recorded(Class, Selector, Fun);
 dispatch_span(Pid, Class, Selector, Mode, Fun) ->
     case dispatch_events_enabled() andalso erlang:function_exported(telemetry, execute, 3) of
         false ->
-            run_recorded(Pid, Class, Selector, Mode, Fun);
+            run_recorded(Class, Selector, Fun);
         true ->
             run_dispatch_events(
                 #{pid => Pid, class => Class, selector => Selector, mode => Mode}, Fun
@@ -516,26 +519,40 @@ emit_stop(EventPrefix, StartTime, StopMeta, OnExit) ->
     OnExit({stop, StopMeta, Duration}).
 
 -doc """
-Dispatch events off: time `Fun` and record the aggregate, nothing else.
-The duration is taken in nanoseconds directly, which is what the aggregate
-stores.
+Dispatch events off (BT-5984): with stats off (the default) that is one flag
+read and the send, no clock read and no ETS or atomics work. With stats on,
+time `Fun` and record the `{Class, Selector}` aggregate, nothing else (events
+off implies tracing off: no per-actor row, no second flag read). The flag is
+read when the send starts, so a send in flight when stats are switched keeps
+the mode it started in. The duration is taken in nanoseconds directly, which is
+what the aggregate stores.
 """.
-run_recorded(Pid, Class, Selector, Mode, Fun) ->
+run_recorded(Class, Selector, Fun) ->
+    case beamtalk_trace_store:stats_enabled() of
+        false ->
+            %% The disabled case: the one flag read above, then the send.
+            {Result, _Outcome} = Fun(),
+            Result;
+        true ->
+            run_timed(Class, Selector, Fun)
+    end.
+
+run_timed(Class, Selector, Fun) ->
     StartTime = erlang:monotonic_time(nanosecond),
     try Fun() of
         {Result, Outcome} ->
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class),
+            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, Outcome),
             Result
     catch
         throw:Nlr:Stack when ?IS_NLR(Nlr) ->
             %% A `^` out of the send is a normal exit, not an exception.
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, ok, Mode, Class),
+            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, ok),
             erlang:raise(throw, Nlr, Stack);
         ErrClass:Reason:Stack ->
             Duration = erlang:monotonic_time(nanosecond) - StartTime,
-            beamtalk_trace_store:record_dispatch(Pid, Selector, Duration, error, Mode, Class),
+            beamtalk_trace_store:record_class_dispatch(Class, Selector, Duration, error),
             erlang:raise(ErrClass, Reason, Stack)
     end.
 

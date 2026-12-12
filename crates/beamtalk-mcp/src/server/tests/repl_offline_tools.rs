@@ -196,6 +196,17 @@ async fn disable_tracing_success_and_error() {
 }
 
 #[tokio::test]
+async fn enable_and_disable_stats_success_and_error() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+    assert_eq!(mcp.enable_stats().await.unwrap().is_error, Some(false));
+    assert_eq!(mcp.disable_stats().await.unwrap().is_error, Some(false));
+
+    let (_fake2, mcp2) = fake_mcp(respond_error("nope")).await;
+    assert_eq!(mcp2.enable_stats().await.unwrap().is_error, Some(true));
+    assert_eq!(mcp2.disable_stats().await.unwrap().is_error, Some(true));
+}
+
+#[tokio::test]
 async fn get_traces_returns_value_or_placeholder() {
     let (_fake, mcp) = fake_mcp(respond(
         serde_json::json!({"value": [{"actor": "<0.1.0>"}]}),
@@ -317,6 +328,24 @@ async fn actor_stats_returns_value_or_placeholder() {
         .await
         .unwrap();
     assert_eq!(call_text(&empty), "No stats available.");
+}
+
+#[tokio::test]
+async fn actor_stats_says_so_when_stats_are_off() {
+    // BT-5984: the op answers an empty map plus a "stats are off" warning; the
+    // tool must not render that as a bare empty result.
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {},
+        "warnings": ["stats are off; run `Tracing enableStats` (MCP: enable-stats) or `Tracing enable`"]
+    })))
+    .await;
+    let result = mcp
+        .actor_stats(Parameters(ActorStatsParams { actor: None }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(text.contains("Stats are off"), "{text}");
+    assert!(text.contains("enable-stats"), "{text}");
 }
 
 #[tokio::test]

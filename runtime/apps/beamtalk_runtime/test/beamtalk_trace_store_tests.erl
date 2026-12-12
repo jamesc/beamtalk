@@ -40,13 +40,17 @@ setup() ->
     end,
     %% Start from empty aggregates: actor sends in earlier suites (recorded
     %% directly since BT-4113) must not leak into these counts.
-    beamtalk_trace_store:clear().
+    beamtalk_trace_store:clear(),
+    %% BT-5984: the aggregates are recorded and served only while stats are
+    %% on (owner-approved contract change: they used to be always on).
+    ok = beamtalk_trace_store:enable_stats().
 
 cleanup(_State) ->
     %% Clear all data between tests
     try
         beamtalk_trace_store:clear(),
-        beamtalk_trace_store:disable()
+        beamtalk_trace_store:disable(),
+        beamtalk_trace_store:disable_stats()
     catch
         _:_ -> ok
     end,

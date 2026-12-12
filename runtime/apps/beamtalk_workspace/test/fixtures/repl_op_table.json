@@ -59,6 +59,8 @@
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_nav_symbols","op":"nav-symbols","optional":["scope"],"params":[]},
   {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_perf","op":"enable-tracing","optional":[],"params":[]},
   {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_perf","op":"disable-tracing","optional":[],"params":[]},
+  {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_perf","op":"enable-stats","optional":[],"params":[]},
+  {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_perf","op":"disable-stats","optional":[],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_perf","op":"get-traces","optional":["actor","selector","class","outcome","min_duration_ns","limit"],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_perf","op":"actor-stats","optional":["actor"],"params":[]},
   {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_perf","notes":"Exports trace events to a JSON file with optional filters.","op":"export-traces","optional":["path","actor","selector","class","outcome","min_duration_ns","limit"],"params":[]},
