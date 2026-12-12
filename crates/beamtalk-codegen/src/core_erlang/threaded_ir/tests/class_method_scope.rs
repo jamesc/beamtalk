@@ -305,3 +305,56 @@ fn value_type_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());
 }
+
+/// BT-6033: a fold left on a `StateAcc` map for a real reason, nested in a
+/// `DirectParams` loop, is rejected in every scope (the retired
+/// `list_op_needs_stateacc_fallback` used to keep it from being selected).
+#[test]
+fn state_acc_fold_under_direct_params_is_rejected_in_every_scope() {
+    let inner_frame = FrameId::new(2);
+    let fold = |reason: StateAccFallbackReason| ThreadedStmt::Threaded {
+        mode: ThreadingMode::StateAcc(reason),
+        frame: inner_frame,
+        threads: vec!["acc".to_string()],
+        body: Vec::new(),
+        produces: Vec::new(),
+        span: span(),
+    };
+    let outer = |inner: ThreadedStmt| {
+        vec![ThreadedStmt::Threaded {
+            mode: ThreadingMode::DirectParams,
+            frame: FrameId::new(1),
+            threads: vec!["acc".to_string()],
+            body: vec![inner],
+            produces: Vec::new(),
+            span: span(),
+        }]
+    };
+    for scope in [
+        ScopeKind::ClassMethod,
+        ScopeKind::ValueType,
+        ScopeKind::Repl,
+        ScopeKind::Instance,
+    ] {
+        for reason in [
+            StateAccFallbackReason::SelfSendInBody,
+            StateAccFallbackReason::InlineConditionalThreadedWrite,
+            StateAccFallbackReason::ControlFlowMutations,
+        ] {
+            assert!(
+                verify_in_scope(&outer(fold(reason.clone())), scope)
+                    .contains(&VerifyError::NestedStateAccFallbackUnderDirectParams { at: span() }),
+                "{scope:?} {reason:?}"
+            );
+        }
+        // A fold with no threaded local seeds from the ambient map: legitimate.
+        assert!(
+            !verify_in_scope(
+                &outer(fold(StateAccFallbackReason::NoThreadedLocals)),
+                scope
+            )
+            .contains(&VerifyError::NestedStateAccFallbackUnderDirectParams { at: span() }),
+            "{scope:?}"
+        );
+    }
+}

@@ -1,0 +1,50 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6033: a nested list op whose block mutates an outer REPL local, and a fold
+// whose body ends in a destructure. The REPL threads its locals through the
+// bindings map, so none of these loops is direct-params
+// (`cell_loop_guard_lift_corpus::repl_loops_are_never_direct_params_over_a_nested_fold`);
+// this file pins the answers.
+
+acc := 0
+// => 0
+
+1 to: 3 do: [:x | #(5, 2) do: [:y | y > acc ifTrue: [acc := y]]]
+// => _
+
+acc
+// => 5
+
+t := 0
+// => 0
+
+3 timesRepeat: [#(1, 2) do: [:y | t := t + y]]
+// => _
+
+t
+// => 9
+
+i := 0
+// => 0
+
+[i < 3] whileTrue: [i := i + 1. #(5, 2) do: [:y | y > acc ifTrue: [acc := y]]]
+// => _
+
+i
+// => 3
+
+d := 0
+// => 0
+
+#(1, 3) do: [:x | d := d + x. #(_a, _b) := #(x, d)]
+// => _
+
+d
+// => 4
+
+(#(1, 3) collect: [:x | d := d + x. #(_a, _b) := #(x, d)]) size
+// => 2
+
+d
+// => 8

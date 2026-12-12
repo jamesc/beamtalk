@@ -1,6 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+//! BT-6033: a nested list op whose block mutates an outer local, and a fold
+//! body that ends in a destructure, do not send the loop to `StateAcc` either.
+//!
+//! **Invariant.** A nested list op is a tuple-acc fold in the enclosing loop's
+//! frame (ADR 0131 Phase 2b/2c): its locals are rebound through the enclosing
+//! loop's own argument chain, so the enclosing loop needs no `StateAcc` map to
+//! unpack it into. A destructure as the last expression binds locals exactly as
+//! `name := value` does, so a tuple accumulator carries them and the tail
+//! repacks as for a trailing assignment. `Effect::NestedListOp` and
+//! `DESTRUCTURE_LAST` cover them; `Fault::KeepListOpFallbackMirror` puts the
+//! retired `list_op_needs_stateacc_fallback` mirror back, and the verifier then
+//! rejects the loops (`NestedListOpCrossScope` / `DestructureAsLastExpr`).
+//!
 //! BT-6031: an inline conditional that writes a threaded local
 //! (`x > m ifTrue: [m := x]`) is lifted on the same argument: it rebinds a
 //! local, which a tuple accumulator carries. `Effect::CondWrite` cells cover it.
@@ -76,6 +89,12 @@ enum Effect {
     CfMutation,
     /// BT-6031: an inline conditional that writes only a threaded local.
     CondWrite,
+    /// BT-6033: a nested list op whose block mutates an outer local.
+    NestedListOp,
+    /// BT-6033: a nested fold with a tier-2 value call on a threaded local. It
+    /// stays `StateAcc` in every scope (`has_tier2_threaded_assign`), so it is
+    /// the shape that could pair a `StateAcc` fold with a `DirectParams` loop.
+    NestedTier2,
     All,
     Plain,
 }
@@ -108,6 +127,42 @@ const EFFECTS: &[(Effect, &str)] = &[
     (
         Effect::CondWrite,
         "acc := acc + 1. x > 2 ifTrue: [acc := acc * 2]",
+    ),
+    (
+        Effect::NestedListOp,
+        "acc := acc + x. #(1, 2) do: [:y | acc := acc + y]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) collect: [:y | acc := acc + y. y]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | y > acc ifTrue: [acc := y]]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | acc := acc + (self weigh: y)]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) do: [:y | acc := acc + y. #(_a, _b) := #(y, acc)]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) anySatisfy: [:y | acc := acc + y. y > 5]",
+    ),
+    (
+        Effect::NestedListOp,
+        "#(1, 2) inject: 0 into: [:a :y | acc := acc + y. a + y]",
+    ),
+    // A tier-2 value call (an evaluated block) on a threaded local keeps the
+    // inner fold on `StateAcc` in every scope: the census must see it. (The
+    // write form `acc := [acc := ...] value` is a compile error, so only the
+    // read form is user-reachable.)
+    (
+        Effect::NestedTier2,
+        "#(1, 2) do: [:y | acc := [acc + y] value]",
     ),
     (
         Effect::All,
@@ -221,6 +276,8 @@ fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
 
 fn is_lifted_reason(mode: &str) -> bool {
     mode == "StateAcc:SelfSendInBody"
+        || mode == "StateAcc:NestedListOpCrossScope"
+        || mode == "StateAcc:DestructureAsLastExpr"
         || mode == "StateAcc:ControlFlowMutations"
         || mode == "StateAcc:InlineConditionalThreadedWrite"
 }
@@ -276,8 +333,25 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
-        if cell.effect != Effect::All {
+        if matches!(cell.effect, Effect::NestedListOp | Effect::NestedTier2) {
+            // BT-6033: one probe method (one loop nest) per module here, so a
+            // per-method check is per nesting; a multi-method refactor must
+            // scope it. A `StateAcc` loop
+            // beside a `DirectParams` one would be the pairing the retired mirror
+            // kept apart. Generated code is where this is proved (the verifier
+            // sees each fold on its own).
+            let direct = found.iter().any(|(_, m)| m == "DirectParams");
+            let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
+            assert!(
+                !(direct && state_acc),
+                "{:?}: {found:?}\n{}",
+                cell.scope,
+                cell.method
+            );
+        }
+        if !matches!(cell.effect, Effect::All | Effect::NestedTier2) {
             // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
+            // `NestedTier2`: a tier-2 value call on a threaded local keeps its inner fold on `StateAcc` in every scope.
             assert!(
                 found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
                 "{:?} {:?}: {found:?}\n{}",
@@ -432,5 +506,235 @@ fn value_type_and_condition_guards_stay() {
             .iter()
             .any(|(_, m)| m == "StateAcc:ConditionStateEffects"),
         "{found:?}"
+    );
+}
+
+/// BT-6033 family E: fold forms whose body *ends* in a destructure, so the
+/// destructure is the value the fold gathers (`{s}` is the leading effect).
+const DESTRUCTURE_LAST: &[&str] = &[
+    "#(1, 3) do: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) collect: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) inject: 0 into: [:a :x | {s}. #(_p, _q) := #(x, a)]",
+    "#(1, 3) select: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) detect: [:x | {s}. #(_a, _b) := #(x, acc)]",
+    "#(1, 3) reject: [:x | {s}. #(_a, _b) := #(x, acc)]",
+];
+
+/// The leading effects of a destructure-last body; each writes `acc`.
+const DESTRUCTURE_LEADS: &[&str] = &[
+    "acc := acc + x",
+    "acc := acc + (self weigh: x)",
+    "x > acc ifTrue: [acc := x]",
+];
+
+fn destructure_cells(scopes: &[Scope]) -> Vec<Cell> {
+    let mut out = Vec::new();
+    for &scope in scopes {
+        for (f, form) in DESTRUCTURE_LAST.iter().enumerate() {
+            for (e, lead) in DESTRUCTURE_LEADS.iter().enumerate() {
+                out.push(Cell {
+                    scope,
+                    effect: Effect::NestedListOp,
+                    method: method(scope, &format!("destr{f}x{e}"), form, lead),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Proof 1 (BT-6033 E): every destructure-last cell compiles through the
+/// verifier and `erlc`, in every scope (a value type included).
+#[test]
+fn destructure_last_grid_compiles_through_verifier_and_erlc() {
+    let scopes = [
+        Scope::ActorMethod,
+        Scope::ActorClosure,
+        Scope::ClassMethod,
+        Scope::ValueType,
+    ];
+    let all = destructure_cells(&scopes);
+    let mut rows = Vec::new();
+    for scope in scopes {
+        let methods: String = all
+            .iter()
+            .filter(|c| c.scope == scope)
+            .map(|c| c.method.as_str())
+            .collect();
+        let src = module(scope, &methods);
+        super::assert_parses(&src);
+        assert_eq!(verifier_report(&src, None), None, "{scope:?}");
+        if erlc_available() {
+            rows.push((format!("{scope:?}"), codegen(&src)));
+        }
+    }
+    assert_all_compile_through_erlc(&rows);
+}
+
+/// Proof 2 (BT-6033 E): no destructure-last fold is `StateAcc` in any scope.
+#[test]
+fn destructure_last_folds_are_not_state_acc() {
+    let mut folds = 0;
+    for cell in destructure_cells(&[
+        Scope::ActorMethod,
+        Scope::ActorClosure,
+        Scope::ClassMethod,
+        Scope::ValueType,
+    ]) {
+        let src = module(cell.scope, &cell.method);
+        let found = modes(&src, None);
+        assert!(
+            found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+            "{:?}: {found:?}\n{}",
+            cell.scope,
+            cell.method
+        );
+        folds += found.len();
+    }
+    assert!(folds > 50, "{folds} folds seen: the grid is vacuous");
+}
+
+/// Proof 3 (BT-6033 C and E): with the retired mirror put back
+/// (`KeepListOpFallbackMirror`) the verifier rejects the loops it sends to
+/// `StateAcc` (`StateAccLoopForLiftedGuard`): the check that fails on the repro
+/// before the change. Both families are counted, so the proof is not vacuous.
+#[test]
+fn pre_fix_list_op_mirror_is_rejected_by_the_verifier() {
+    let mut nested_rejected = 0;
+    for cell in cells(CELL_SCOPES)
+        .into_iter()
+        .filter(|c| c.effect == Effect::NestedListOp)
+    {
+        let src = module(cell.scope, &cell.method);
+        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
+            assert!(
+                report.contains("StateAccLoopForLiftedGuard"),
+                "{:?}: {report}\n{}",
+                cell.scope,
+                cell.method
+            );
+            nested_rejected += 1;
+        }
+        // And off the fault the loop is not rejected and not `StateAcc`.
+        assert_eq!(verifier_report(&src, None), None);
+    }
+    assert!(
+        nested_rejected > 20,
+        "{nested_rejected} nested-list-op cells rejected"
+    );
+
+    let mut destructure_rejected = 0;
+    for cell in destructure_cells(CELL_SCOPES) {
+        let src = module(cell.scope, &cell.method);
+        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
+            assert!(
+                report.contains("StateAccLoopForLiftedGuard"),
+                "{:?}: {report}\n{}",
+                cell.scope,
+                cell.method
+            );
+            destructure_rejected += 1;
+        }
+    }
+    assert!(
+        destructure_rejected > 20,
+        "{destructure_rejected} destructure-last cells rejected"
+    );
+}
+
+/// Proof 4 (BT-6033, REPL): a REPL input's loops thread bindings, not
+/// locals, so none is ever `DirectParams` and a nested fold can never sit under
+/// one; and neither retired label appears. Every nested-list-op effect of the
+/// grid and every destructure-last form is compiled as a REPL input (verifier
+/// on); the answers are `tests/repl-protocol/cases/bt6033_nested_list_ops.btscript`.
+#[test]
+fn repl_loops_are_never_direct_params_over_a_nested_fold() {
+    let mut inputs: Vec<String> = Vec::new();
+    for lp in LOOPS {
+        for (kind, text) in EFFECTS {
+            if matches!(kind, Effect::NestedListOp | Effect::NestedTier2) {
+                let body = lp.replace("{s}", text);
+                inputs.push(format!("acc := 0.\n{body}.\nacc\n"));
+            }
+        }
+    }
+    for form in DESTRUCTURE_LAST {
+        for lead in DESTRUCTURE_LEADS {
+            let body = form.replace("{s}", lead);
+            inputs.push(format!("acc := 0.\n{body}.\nacc\n"));
+        }
+    }
+    let mut loops = 0;
+    for src in &inputs {
+        let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(src));
+        if let Err(e) = result {
+            // A form the REPL itself rejects (parse) is not a counterexample.
+            assert!(e.starts_with("parse error"), "{src}: {e}");
+            continue;
+        }
+        for line in &lines {
+            loops += 1;
+            let mode = line.split("mode=").nth(1).unwrap_or("").trim();
+            assert!(
+                !mode.starts_with("DirectParams") && !is_lifted_reason(mode),
+                "{src}: {line}"
+            );
+        }
+    }
+    assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
+}
+
+/// BT-6033 tripwire: the one scope with no guard left is a non-cell,
+/// non-value-type, non-REPL `Actor` context (code compiled with no method
+/// selector, e.g. a `state:` default). No loop compiles there today, nested or
+/// not (`generate_expression: a state-threading construct answered a carrier`),
+/// so a `DirectParams` loop over a `StateAcc` fold cannot be built in it. If a
+/// loop in a `state:` default starts to compile, this fails: add the
+/// scope to the census above (and a guard if a pairing shows up).
+#[test]
+fn loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none() {
+    for body in [
+        "acc := 0. 1 to: 3 do: [:i | acc := acc + i]. acc",
+        "acc := 0. #(1, 2) do: [:x | acc := acc + x]. acc",
+        "acc := 0. 1 to: 3 do: [:i | #(1, 2) do: [:x | x > acc ifTrue: [acc := x]]]. acc",
+    ] {
+        let src = format!(
+            "Actor subclass: P\n  state: m = ([:items | {body}] value: #(1, 2))\n\n  get => self.m\n"
+        );
+        let report = verifier_report(&src, None)
+            .unwrap_or_else(|| panic!("a loop in a state default now compiles; census it:\n{src}"));
+        assert!(
+            report.contains("a state-threading construct answered a carrier"),
+            "{report}"
+        );
+    }
+}
+
+/// Proof 2b (BT-6033, value type): the same pairing census for a value type,
+/// the scope the retired `nested_non_producer_map_acc_list_op` branch was for.
+/// A method with a nested list op (tier-2 inner folds included) never holds a
+/// `DirectParams` loop beside a `StateAcc` one, and none carries a retired label.
+///
+/// Like Proof 2's pairing check, this is per method, not per nesting: it is
+/// sound only because each module here holds a single probe method. A
+/// multi-method refactor must scope the check to one loop nest.
+#[test]
+fn value_type_nested_list_ops_never_pair_state_acc_under_direct_params() {
+    let mut seen = 0;
+    for cell in cells(&[Scope::ValueType])
+        .into_iter()
+        .filter(|c| matches!(c.effect, Effect::NestedListOp | Effect::NestedTier2))
+    {
+        let src = module(cell.scope, &cell.method);
+        let found = modes(&src, None);
+        let direct = found.iter().any(|(_, m)| m == "DirectParams");
+        let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
+        assert!(!(direct && state_acc), "{found:?}\n{}", cell.method);
+        assert!(found.iter().all(|(_, m)| !is_lifted_reason(m)), "{found:?}");
+        seen += found.len();
+    }
+    assert!(
+        seen > 50,
+        "{seen} value-type loops seen: the grid is vacuous"
     );
 }

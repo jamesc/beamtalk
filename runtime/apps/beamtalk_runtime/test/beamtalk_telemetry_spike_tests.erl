@@ -26,7 +26,7 @@ to the full actor observability architecture:
 
 -doc "Ensure the telemetry application is started.".
 ensure_telemetry() ->
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     ok.
 
 -doc "Start a minimal gen_server for testing telemetry:span/3 wrapping.".

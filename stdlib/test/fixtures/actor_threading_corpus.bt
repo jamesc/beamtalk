@@ -143,18 +143,6 @@ Actor subclass: ActorThreadingCorpus
       ]
     n
 
-  sortInNilArm: c =>
-    n := 0
-    c
-      ifNotNil: [:_x |
-        #(3, 1, 2)
-          sort: [:a :b |
-            n := n + 1
-            a <= b
-          ]
-      ]
-    n > 0
-
   // BT-5980: the op is the last statement of a nil arm whose value is used. The
   // arm answers the op's value, not its construct tuple, and the write survives.
   takeWhileArmValue: c =>
@@ -218,19 +206,6 @@ Actor subclass: ActorThreadingCorpus
         i > 1
       ]
     n
-
-  // sort: comparator runs an algorithm-dependent number of times, so thread a
-  // write-only flag (set to a constant) rather than a counter for a deterministic
-  // result: at least one comparison runs for a 3-element list.
-  sortNonLastWriteOnly =>
-    touched := 0
-    @expect discarded_update
-    #(3, 1, 2)
-      sort: [:a :b |
-        touched := 1
-        a <= b
-      ]
-    touched
 
   doWithKeyNonLastReadWrite =>
     n := 0

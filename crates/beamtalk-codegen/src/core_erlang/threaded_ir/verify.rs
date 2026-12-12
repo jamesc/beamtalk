@@ -201,22 +201,24 @@ pub(in crate::core_erlang) enum VerifyError {
         at: Span,
     },
 
-    /// Invariant class 3: the recursive inter-construct fallback
-    /// invariant `list_op_needs_stateacc_fallback_recursive` encodes
-    /// (`control_flow/mod.rs`), pinned structurally. A nested list-op whose
+    /// Invariant class 3: a nested list-op that falls back to a
+    /// `StateAcc`-map accumulator is incompatible with an enclosing
+    /// `DirectParams` loop, pinned structurally (BT-6033 retired the
+    /// `list_op_needs_stateacc_fallback` mirror: every nested list op is
+    /// tuple-acc, so the situation no longer arises). A nested list-op whose
     /// own inner block cannot use tuple-acc (so it falls back to a
     /// `StateAcc`-map accumulator to thread its cross-scope mutation) is
     /// incompatible with an *enclosing* `DirectParams` loop: `DirectParams`
     /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
-    /// to unpack into. Fires if `select_direct_params`'s
-    /// `!effects.has_non_tuple_safe_list_op` guard is ever dropped or
-    /// reordered past the point where `DirectParams` is selected.
+    /// to unpack into.
     ///
-    /// `#[cfg(test)]`: this variant's sole constructor
-    /// ([`verify_nested_list_op_stateacc_compat`]) is itself test-only —
-    /// see that function's doc comment for why production never reaches
-    /// it structurally.
-    #[cfg(test)]
+    /// BT-6033: a structural check over one IR tree (any scope). It fires on
+    /// hand-built IR with a `DirectParams` ancestor; it is NOT a production
+    /// safety net, because codegen verifies each fold node on its own and the
+    /// enclosing loop sees it as rendered text. The invariant is proved on
+    /// generated code by the per-method census assertions in
+    /// `cell_loop_guard_lift_corpus` and `nested_counted_loop_lift_corpus`
+    /// (no method has a `StateAcc` loop under a `DirectParams` one).
     NestedStateAccFallbackUnderDirectParams { at: Span },
 
     /// ADR 0118 §Decision 5: a [`ThreadedValue`] whose prelude
@@ -1895,11 +1897,44 @@ impl VerifyWalk<'_> {
             }
             ScopeKind::Instance | ScopeKind::Repl => false,
         };
-        if lifted_reason {
+        // BT-6033: no scope sends a loop to `StateAcc` for a nested list op
+        // with a cross-scope mutation or a destructure as the last expression:
+        // the inner fold carries its locals in a tuple.
+        let retired_reason = matches!(
+            mode,
+            ThreadingMode::StateAcc(
+                StateAccFallbackReason::NestedListOpCrossScope
+                    | StateAccFallbackReason::DestructureAsLastExpr
+            )
+        );
+        if lifted_reason || retired_reason {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
                 at,
             });
+        }
+    }
+
+    /// BT-6033, invariant class 3: a fold that fell back to a `StateAcc` map
+    /// for a real reason (a guard, not "no threaded locals") nested in a
+    /// `DirectParams` loop has no `StateAcc` for its `{value, StateAcc}` result
+    /// to unpack into.
+    fn check_nested_state_acc_under_direct_params(&mut self, mode: &ThreadingMode, at: Span) {
+        let real_fallback = match mode {
+            ThreadingMode::StateAcc(reason) => !matches!(
+                reason,
+                StateAccFallbackReason::None | StateAccFallbackReason::NoThreadedLocals
+            ),
+            _ => false,
+        };
+        if real_fallback
+            && self
+                .mode_stack
+                .iter()
+                .any(|m| matches!(m, ThreadingMode::DirectParams))
+        {
+            self.errors
+                .push(VerifyError::NestedStateAccFallbackUnderDirectParams { at });
         }
     }
 
@@ -1946,6 +1981,7 @@ impl VerifyWalk<'_> {
                 ..
             } => {
                 self.check_class_method_mode(mode, produces, body, *span);
+                self.check_nested_state_acc_under_direct_params(mode, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
                 self.in_frame(stmt, |this| this.walk(body));

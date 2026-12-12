@@ -973,8 +973,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     // predicate-based selectors — bind predicate result
                     if let Some(pv) = pred_var {
                         let result_var = self.fresh_temp_var("CondVal");
@@ -1091,6 +1090,7 @@ impl CoreErlangGenerator {
                 pred_var,
                 flags.has_mutations,
                 &rhs_var,
+                plan,
                 span,
             );
         }
@@ -1278,8 +1278,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1343,8 +1342,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     if let Some(pv) = pred_var {
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
@@ -1397,8 +1395,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![
@@ -1428,6 +1425,11 @@ impl CoreErlangGenerator {
     /// The `is_last` tail of a destructuring assignment `{a, b} := expr`,
     /// whose value is its right-hand side `rhs_var` (BT-3889): the element
     /// `collect:` gathers, the `inject:into:` accumulator, or the predicate.
+    ///
+    /// BT-6033: a tuple-accumulator fold carries the destructured locals in
+    /// its tuple accumulator exactly as a trailing `name := value` does, so
+    /// the tail is the same repack with the right-hand side as the value.
+    #[allow(clippy::too_many_arguments)]
     fn lower_destructure_last_expr(
         &self,
         stmts: &mut Vec<ThreadedStmt>,
@@ -1435,8 +1437,13 @@ impl CoreErlangGenerator {
         pred_var: Option<&String>,
         has_mutations: bool,
         rhs_var: &str,
+        plan: &ThreadingPlan,
         span: Span,
     ) {
+        if plan.use_tuple_acc {
+            self.lower_local_assign_last_expr(stmts, kind, pred_var, plan, Some(rhs_var), span);
+            return;
+        }
         match kind {
             BodyKind::FoldlDo => {
                 stmts.push(Self::fold_accumulator(
@@ -1464,8 +1471,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1667,8 +1673,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if is_last {
                     if let Some(pv) = pred_var {
                         // This is the exact shape a `select:` predicate

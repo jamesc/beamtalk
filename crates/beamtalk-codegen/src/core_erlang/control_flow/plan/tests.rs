@@ -37,12 +37,11 @@ fn clean_effects() -> BodyEffects {
     BodyEffects {
         cond_has_state_effects: false,
         has_tier2_threaded_assign: false,
-        has_non_tuple_safe_list_op: false,
+        kept_mirror: None,
         has_nested_counted_loop_mutation: false,
         nested_counted_loop_is_state_acc: false,
         has_cf_mutations: false,
         has_conditional_threaded_writes: false,
-        last_is_destructure: false,
         has_nlr: false,
     }
 }
@@ -106,7 +105,7 @@ fn fallback_reason_display_self_send() {
 #[test]
 fn fallback_reason_display_nested_list_op() {
     assert_eq!(
-        StateAccFallbackReason::Other("nested list op with cross-scope mutation").to_string(),
+        StateAccFallbackReason::NestedListOpCrossScope.to_string(),
         "nested list op with cross-scope mutation"
     );
 }
@@ -242,7 +241,7 @@ fn select_direct_params_blocked_by_nested_list_op() {
     let threaded = vec!["x".to_string()];
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     assert!(!ThreadingPlan::select_direct_params(
         true, &threaded, NOT_CELL, &analysis, &effects
     ));
@@ -547,7 +546,7 @@ fn select_tuple_acc_blocked_by_destructure() {
     let threaded = vec!["x".to_string()];
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.last_is_destructure = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
     assert!(!ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
@@ -667,12 +666,9 @@ fn fallback_reason_value_type_context() {
 fn diagnose_nested_list_op() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::Other("nested list op with cross-scope mutation")
-    );
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]
@@ -727,12 +723,9 @@ fn diagnose_conditional_threaded_writes() {
 fn diagnose_destructure_as_last_expr() {
     let analysis = clean_body_analysis();
     let mut effects = clean_effects();
-    effects.last_is_destructure = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::Other("destructure assignment as last expression")
-    );
+    assert_eq!(reason, StateAccFallbackReason::DestructureAsLastExpr);
 }
 
 #[test]
@@ -748,16 +741,13 @@ fn diagnose_guard_priority_order() {
     // When multiple guards are set, the first in priority order wins.
     let analysis = body_with_self_sends();
     let mut effects = clean_effects();
-    effects.has_non_tuple_safe_list_op = true;
+    effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     effects.has_tier2_threaded_assign = true;
     effects.cond_has_state_effects = true;
     // nested list op (`Other`) has highest priority in diagnose_guard_failure,
     // ahead of `ConditionStateEffects`
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::Other("nested list op with cross-scope mutation")
-    );
+    assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
 }
 
 #[test]
@@ -779,10 +769,14 @@ fn body_effects_default_all_false() {
     let effects = clean_effects();
     assert!(!effects.cond_has_state_effects);
     assert!(!effects.has_tier2_threaded_assign);
-    assert!(!effects.has_non_tuple_safe_list_op);
+    assert!(effects.kept_mirror.is_none());
+    // BT-6033: was `!effects.last_is_destructure`.
+    assert_ne!(
+        effects.kept_mirror,
+        Some(StateAccFallbackReason::DestructureAsLastExpr)
+    );
     assert!(!effects.has_cf_mutations);
     assert!(!effects.has_conditional_threaded_writes);
-    assert!(!effects.last_is_destructure);
 }
 
 // ─── Integration: combined strategy selection tests ─────────────────────────

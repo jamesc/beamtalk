@@ -159,9 +159,3 @@ Value subclass: Adr0131DoProducerValue
       y > c
     ] ifNone: [^#{#a => 1, #b => 2} keysAndValuesDo: [:k :v | t := t + v]]
     t
-
-  doReturnedInSortBlock =>
-    t := 0
-    @expect discarded_update
-    #(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]
-    t

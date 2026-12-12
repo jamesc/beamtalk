@@ -22,14 +22,7 @@ setup() ->
     %% Use an already-running supervised server when one exists (the runtime
     %% app starts xref under the supervisor); otherwise stand a fresh one up
     %% for tests that run outside the application.
-    Pid =
-        case whereis(beamtalk_xref) of
-            undefined ->
-                {ok, P} = beamtalk_xref:start_link(),
-                P;
-            P ->
-                P
-        end,
+    {_, Pid} = beamtalk_test_boot:ensure_server(beamtalk_xref),
     %% Start each test from a clean slate. This protects against bleed-through
     %% when EUnit groups multiple test_ generators under one fixture and from
     %% a stale supervised process surviving an earlier failure.
@@ -1600,13 +1593,8 @@ setup_app() ->
     ok.
 
 ensure_xref_running() ->
-    case whereis(beamtalk_xref) of
-        undefined ->
-            {ok, _} = beamtalk_xref:start_link(),
-            ok;
-        _ ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
+    ok.
 
 ensure_pg_running() ->
     _ = beamtalk_test_boot:registry(),

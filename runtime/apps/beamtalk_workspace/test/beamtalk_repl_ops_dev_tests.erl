@@ -1860,10 +1860,7 @@ methods_op_tags_synthetic_source_status() ->
     %% fixture method), but xref doesn't know that — tagging its xref row
     %% `synthetic` here exercises the ws op's tagging path exactly as it
     %% would run against a real `Value subclass:`'s generated accessor.
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     ok = beamtalk_xref:register_class('WidgetDev', [
         #{
             class_side => false,
@@ -1920,10 +1917,7 @@ methods_op_state_vars_carry_line_when_registered() ->
     %% beamtalk_xref is a beamtalk_runtime_sup worker; this app's eunit run
     %% doesn't necessarily boot that supervision tree, so stand one up
     %% on-demand exactly like beamtalk_xref_tests:setup/0 does.
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     ok = beamtalk_xref:register_state_vars('WidgetDev', [
         #{name => width, line => 12},
         #{name => height, line => 13}
@@ -2331,14 +2325,8 @@ handle_list_tests_returns_classes_term_test() ->
 %% if a prior test in the same `rebar3 eunit` run left one behind. A store
 %% that was already running (owned by some other test) is left alone.
 with_findings_store(TestFun) ->
-    Started =
-        case whereis(beamtalk_workspace_findings_store) of
-            undefined ->
-                {ok, _} = beamtalk_workspace_findings_store:start_link(),
-                true;
-            _Pid ->
-                false
-        end,
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_workspace_findings_store),
+    Started = Kind =:= started,
     try
         TestFun()
     after

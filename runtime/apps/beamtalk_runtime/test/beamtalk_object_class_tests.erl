@@ -221,14 +221,7 @@ start_link_group() ->
         %% restart succeeds and the class reappears under its registered name, which
         %% is how 'Counter' leaked into methods_test_/0.
         ?_test(begin
-            OwnMonitor =
-                case whereis(beamtalk_class_monitor) of
-                    undefined ->
-                        {ok, Mon} = beamtalk_class_monitor:start_link(),
-                        Mon;
-                    _ ->
-                        undefined
-                end,
+            OwnMonitor = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
             try
                 ClassInfo = #{
                     name => 'BT3810GuardClass',
@@ -244,10 +237,7 @@ start_link_group() ->
                 timer:sleep(200),
                 ?assertEqual(undefined, whereis(beamtalk_class_BT3810GuardClass))
             after
-                case OwnMonitor of
-                    undefined -> ok;
-                    _ -> gen_server:stop(OwnMonitor)
-                end
+                beamtalk_test_boot:stop_server(OwnMonitor)
             end
         end),
         %%====================================================================
@@ -917,10 +907,7 @@ new_on_primitive_not_double_wrapped_group() ->
         fun() ->
             setup(),
             %% Need stdlib loaded for primitive class modules
-            case whereis(beamtalk_bootstrap) of
-                undefined -> beamtalk_bootstrap:start_link();
-                _ -> ok
-            end,
+            beamtalk_test_boot:ensure_server(beamtalk_bootstrap),
             beamtalk_test_boot:boot_real_stdlib('Integer')
         end,
         fun teardown/1, fun(_) ->

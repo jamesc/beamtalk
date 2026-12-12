@@ -3901,6 +3901,18 @@ processItems =>
 
 ### What Works and What Doesn't
 
+**A `sort:` comparator may not assign a captured local** (BT-6034). `lists:sort/2` chooses the order and the number of comparisons, so a write made inside the comparator would depend on an unspecified call order, and the comparator must answer a plain boolean, so there is no channel to hand the write back. The compiler reports the assignment in every scope (actor, class, value type, script, REPL). Reads of captured variables are fine. Compute the value outside the sort, or fold with `inject:into:` or a loop:
+
+```beamtalk
+// ❌ ERROR: `n` is assigned in a block used as the comparator of `sort:`
+n := 0
+items sort: [:a :b | n := n + 1. a < b]
+
+// ✅ the number of elements is known without counting comparisons
+n := items size
+items sort: [:a :b | a < b]
+```
+
 **A block that assigns a captured local may not escape** ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), which made ADR 0131 §6's error the permanent rule). A block literal that assigns a local of the enclosing method (a *Tier 2 block value*, ADR 0041) may only be written where the compiler lowers it in place: as the block of a control-flow message (`whileTrue:`, `do:`, `inject:into:`, the conditionals, `on:do:`/`ensure:` with both blocks written in place, `Result tryDo:`, `[...] value`, and the handlers of a `Dictionary`'s `at:ifAbsent:`, `at:ifPresent:` and `at:ifPresent:ifAbsent:` in a method body, a conditional or `on:do:` block, or a loop or fold body). A block that escapes is a compile error in every context (class, value-type and actor methods, and the REPL), reported at the assignment and naming the shape:
 
 | Shape | Message |

@@ -89,25 +89,6 @@ Value subclass: MutationMatrixValue
         #(x, x)
       ]
 
-  sortLocalMutation: items tally: tally =>
-    n := 0
-    items
-      sort: [:a :b |
-        n := n + 1
-        tally bump
-        a < b
-      ]
-    n
-
-  sortLocalMutationResult: items tally: tally =>
-    n := 0
-    items
-      sort: [:a :b |
-        n := n + 1
-        tally bump
-        a < b
-      ]
-
   // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
   // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:tally:` answers the outer local's final value.
   takeWhileInIfTrue: items flag: f tally: tally =>
@@ -402,79 +383,6 @@ Value subclass: MutationMatrixValue
       ]
     n
 
-  sortInIfTrue: items flag: f tally: tally =>
-    n := 0
-    f
-      ifTrue: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortInIfFalse: items flag: f tally: tally =>
-    n := 0
-    f
-      ifFalse: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortInIfElse: items flag: f tally: tally =>
-    n := 0
-    f
-      ifTrue: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-      ifFalse: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortInIfNil: items flag: f tally: tally =>
-    n := 0
-    f
-      ifNil: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortInIfNotNil: items flag: f tally: tally =>
-    n := 0
-    f
-      ifNotNil: [:v |
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
   takeWhileInNestedIfs: items flag: f inner: g tally: tally =>
     n := 0
     f
@@ -527,18 +435,6 @@ Value subclass: MutationMatrixValue
             n := n + 1
             tally bump
             #(x, x)
-          ]
-      ]
-
-  sortResultInIfTrue: items flag: f tally: tally =>
-    n := 0
-    f
-      ifTrue: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
           ]
       ]
 
@@ -780,62 +676,6 @@ Value subclass: MutationMatrixValue
       ]
     n
 
-  sortInOnDo: items tally: tally =>
-    n := 0
-    [
-      items
-        sort: [:a :b |
-          n := n + 1
-          tally bump
-          a < b
-        ]
-    ] on: Error do: [:e | nil]
-    n
-
-  sortInIfTrueOnDo: items flag: f tally: tally =>
-    n := 0
-    f
-      ifTrue: [
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-      ]
-    n
-
-  sortInTryDo: items tally: tally =>
-    n := 0
-    Result
-      tryDo: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortInIfTrueTryDo: items flag: f tally: tally =>
-    n := 0
-    f
-      ifTrue: [
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
-              ]
-          ]
-      ]
-    n
-
   // BT-6022: the list op inside `on:do:` / `Result tryDo:` as the method's LAST
   // expression: the method answers the construct's value (BT-6008 answered an
   // internal tuple at this spot).
@@ -905,29 +745,6 @@ Value subclass: MutationMatrixValue
             n := n + 1
             tally bump
             #(x, x)
-          ]
-      ]
-
-  sortResultInOnDo: items tally: tally =>
-    n := 0
-    [
-      items
-        sort: [:a :b |
-          n := n + 1
-          tally bump
-          a < b
-        ]
-    ] on: Error do: [:e | nil]
-
-  sortResultInTryDo: items tally: tally =>
-    n := 0
-    Result
-      tryDo: [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
           ]
       ]
 
@@ -1092,47 +909,6 @@ Value subclass: MutationMatrixValue
             n := n + 1
             tally bump
             #(x, x)
-          ]
-      ] on: Error do: [:e | nil]
-    ] on: Error do: [:e | nil]
-    n
-
-  sortInHandler: items tally: tally =>
-    n := 0
-    [Error signal: "boom"]
-      on: Error
-      do: [:e |
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
-          ]
-      ]
-    n
-
-  sortNonLastInOnDo: items tally: tally =>
-    n := 0
-    [
-      items
-        sort: [:a :b |
-          n := n + 1
-          tally bump
-          a < b
-        ]
-      42
-    ] on: Error do: [:e | nil]
-    n
-
-  sortInNestedOnDo: items tally: tally =>
-    n := 0
-    [
-      [
-        items
-          sort: [:a :b |
-            n := n + 1
-            tally bump
-            a < b
           ]
       ] on: Error do: [:e | nil]
     ] on: Error do: [:e | nil]
@@ -1322,171 +1098,6 @@ Value subclass: MutationMatrixValue
                 n := n + 1
                 tally bump
                 x < 10
-              ]
-          ]
-      ]
-    n
-
-  sortOnDoInDo: items tally: tally =>
-    n := 0
-    #(1, 2)
-      do: [:i |
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-      ]
-    n
-
-  sortTryDoInDo: items tally: tally =>
-    n := 0
-    #(1, 2)
-      do: [:i |
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
-              ]
-          ]
-      ]
-    n
-
-  sortOnDoInToDo: items tally: tally =>
-    n := 0
-    1
-      to: 2
-      do: [:i |
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-      ]
-    n
-
-  sortTryDoInToDo: items tally: tally =>
-    n := 0
-    1
-      to: 2
-      do: [:i |
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
-              ]
-          ]
-      ]
-    n
-
-  sortOnDoInTimes: items tally: tally =>
-    n := 0
-    2
-      timesRepeat: [
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-      ]
-    n
-
-  sortTryDoInTimes: items tally: tally =>
-    n := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
-              ]
-          ]
-      ]
-    n
-
-  sortOnDoInInject: items tally: tally =>
-    n := 0
-    #(1, 2)
-      inject: 0
-      into: [:acc :i |
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-        acc + i
-      ]
-    n
-
-  sortTryDoInInject: items tally: tally =>
-    n := 0
-    #(1, 2)
-      inject: 0
-      into: [:acc :i |
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
-              ]
-          ]
-        acc + i
-      ]
-    n
-
-  sortOnDoInWhile: items tally: tally =>
-    n := 0
-    k := 0
-    [k < 2]
-      whileTrue: [
-        k := k + 1
-        [
-          items
-            sort: [:a :b |
-              n := n + 1
-              tally bump
-              a < b
-            ]
-        ] on: Error do: [:e | nil]
-      ]
-    n
-
-  sortTryDoInWhile: items tally: tally =>
-    n := 0
-    k := 0
-    [k < 2]
-      whileTrue: [
-        k := k + 1
-        Result
-          tryDo: [
-            items
-              sort: [:a :b |
-                n := n + 1
-                tally bump
-                a < b
               ]
           ]
       ]

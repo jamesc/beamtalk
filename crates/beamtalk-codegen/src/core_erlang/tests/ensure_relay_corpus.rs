@@ -400,7 +400,7 @@ fn compile_catching_panics(src: &str) -> Result<String, String> {
 /// boundary (`repl_nlr`), with the verifier on: the statements' code, or why
 /// it fails. The module around them (`beamtalk-repl`'s assembler) adds
 /// nothing a relay depends on.
-fn compile_repl(src: &str) -> Result<String, String> {
+pub(super) fn compile_repl(src: &str) -> Result<String, String> {
     let (module, diagnostics) = super::parse_normalised(src);
     if let Some(error) = diagnostics
         .iter()

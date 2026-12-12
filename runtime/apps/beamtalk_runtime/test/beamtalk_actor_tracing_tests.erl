@@ -27,7 +27,7 @@ recorded exactly once per send, and `Tracing enable` switches events on.
 
 setup() ->
     %% Ensure telemetry and runtime deps are available
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     %% beamtalk_actor and beamtalk_trace_store gate on
     %% `erlang:function_exported(telemetry, ...)`, which is false until the
     %% `telemetry` module itself is loaded — starting the app does not load
@@ -35,12 +35,7 @@ setup() ->
     %% same VM having done so.
     {module, telemetry} = code:ensure_loaded(telemetry),
     %% Start trace store if not running
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _} = beamtalk_trace_store:start_link();
-        _ ->
-            ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     ok = beamtalk_telemetry:enable_dispatch_events(),
     %% The lifecycle start/stop events are opt-in too (BT-4997): the tests
     %% below attach with telemetry:attach/4, as Erlang code must turn them on.
