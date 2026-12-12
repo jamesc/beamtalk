@@ -2095,12 +2095,14 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_detached_node_registers_with_erl_epmd_port_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-5396: with ERL_EPMD_PORT set, the workspace node must register
         // with that epmd, not the default one on 4369.
         with_private_epmd_port(|port| {
+            // Snapshot the environment *after* the port is set: the node gets
+            // its epmd port from this value.
+            let env = &beamtalk_cli::env::Env::from_process();
             let tw = TestWorkspace::new(paths, "integ_epmd_port");
             let project_path = crate::commands::test_support::stable_project_dir();
             let beam_paths = beam_dirs_for_tests();
@@ -2134,10 +2136,11 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_same_name_under_another_home_reports_name_in_use_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
         // BT-5396: two homes, one epmd, one workspace name. The second start
         // must say the node name is taken, not time out waiting for a PID file.
         with_private_epmd_port(|_port| {
+            // Snapshot the environment *after* the port is set (see above).
+            let env = &beamtalk_cli::env::Env::from_process();
             let id = format!("integ_dup_{}", std::process::id());
             let project_path = crate::commands::test_support::stable_project_dir();
             let beam_paths = beam_dirs_for_tests();
