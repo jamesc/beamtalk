@@ -284,9 +284,20 @@ struct AnalysisKey {
 /// file's next request or text change, keeping its overlay alive; the total is
 /// bounded by the number of indexed files.
 #[derive(Debug, Default)]
-struct AnalysisSlot(
-    std::sync::Mutex<Option<(AnalysisKey, std::sync::Arc<crate::queries::FileAnalysis>)>>,
-);
+struct AnalysisSlot(std::sync::Mutex<Option<(AnalysisKey, std::sync::Arc<AnalysisEntry>)>>);
+
+/// What is cached for one file under one [`AnalysisKey`]. The two passes are
+/// computed independently and lazily: hover and completion never need the
+/// registry-blind map go-to-definition reads, and go-to-definition never pays
+/// for the registry-aware pass.
+#[derive(Debug, Default)]
+struct AnalysisEntry {
+    /// The registry-aware pass hover, completion and signature help read.
+    analysis: std::sync::OnceLock<std::sync::Arc<crate::queries::FileAnalysis>>,
+    /// The registry-blind type map of
+    /// [`beamtalk_core::semantic_analysis::infer_types`], for go-to-definition.
+    bare_type_map: std::sync::OnceLock<beamtalk_core::semantic_analysis::type_checker::TypeMap>,
+}
 
 impl Clone for AnalysisSlot {
     fn clone(&self) -> Self {
@@ -536,17 +547,9 @@ impl SimpleLanguageService {
         self.project_index.set_root_packages(root_packages);
     }
 
-    /// The type pass over `file`'s current text, run at most once per (text
-    /// version, project index generation, native type registry) and shared
-    /// by hover, completion, signature help and go-to-definition (BT-6041).
-    ///
-    /// Computed under the file's slot lock, so concurrent requests on one
-    /// file wait for the one computation rather than repeating it.
-    fn analysis_for(
-        &self,
-        data: &FileData,
-        protocol_registry: &std::sync::Arc<beamtalk_core::semantic_analysis::ProtocolRegistry>,
-    ) -> std::sync::Arc<crate::queries::FileAnalysis> {
+    /// `file`'s cache entry for its current text and index state, a fresh one
+    /// if the slot is empty or was filled under another key.
+    fn analysis_entry(&self, data: &FileData) -> std::sync::Arc<AnalysisEntry> {
         let key = AnalysisKey {
             index_generation: self.project_index.generation(),
             native_types_epoch: self.native_types_epoch,
@@ -556,20 +559,35 @@ impl SimpleLanguageService {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((cached_key, analysis)) = slot.as_ref()
-            && *cached_key == key
-        {
-            return std::sync::Arc::clone(analysis);
+        match slot.as_ref() {
+            Some((cached_key, entry)) if *cached_key == key => std::sync::Arc::clone(entry),
+            _ => {
+                let entry = std::sync::Arc::new(AnalysisEntry::default());
+                *slot = Some((key, std::sync::Arc::clone(&entry)));
+                entry
+            }
         }
-        let analysis = std::sync::Arc::new(crate::queries::FileAnalysis::compute(
-            &data.module,
-            self.project_index.hierarchy(),
-            self.native_types.as_ref(),
-            protocol_registry,
-            Some(self.project_index.alias_registry_arc()),
-        ));
-        *slot = Some((key, std::sync::Arc::clone(&analysis)));
-        analysis
+    }
+
+    /// The type pass over `file`'s current text, run at most once per (text
+    /// version, project index generation, native type registry) and shared
+    /// by hover, completion and signature help (BT-6041). Concurrent requests
+    /// on one file wait for the one computation rather than repeating it.
+    fn analysis_for(
+        &self,
+        data: &FileData,
+        protocol_registry: &std::sync::Arc<beamtalk_core::semantic_analysis::ProtocolRegistry>,
+    ) -> std::sync::Arc<crate::queries::FileAnalysis> {
+        let entry = self.analysis_entry(data);
+        std::sync::Arc::clone(entry.analysis.get_or_init(|| {
+            std::sync::Arc::new(crate::queries::FileAnalysis::compute(
+                &data.module,
+                self.project_index.hierarchy(),
+                self.native_types.as_ref(),
+                protocol_registry,
+                Some(self.project_index.alias_registry_arc()),
+            ))
+        }))
     }
 
     /// The cached analysis of `file`, as a hover would use it.
@@ -1434,18 +1452,21 @@ impl LanguageService for SimpleLanguageService {
         if let Some(selector_lookup) =
             Self::find_selector_at_offset(&file_data.module, offset.get())
         {
+            let entry = self.analysis_entry(file_data);
             let receiver_context =
-                crate::queries::definition_provider::resolve_receiver_class_context_with_analysis(
+                crate::queries::definition_provider::resolve_receiver_class_context_with_type_map(
                     &file_data.module,
                     offset.get(),
                     &selector_lookup,
                     self.project_index.hierarchy(),
-                    self.native_types.as_deref(),
                     || {
-                        let protocol_registry = self
-                            .project_index
-                            .protocol_registry_for(file, &file_data.module);
-                        self.analysis_for(file_data, &protocol_registry)
+                        entry.bare_type_map.get_or_init(|| {
+                            beamtalk_core::semantic_analysis::infer_types(
+                                &file_data.module,
+                                self.project_index.hierarchy(),
+                                self.native_types.as_deref(),
+                            )
+                        })
                     },
                 );
             return crate::queries::definition_provider::find_method_definition_cross_file_with_receiver(

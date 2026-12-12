@@ -22,7 +22,7 @@ use std::sync::Arc;
 ///
 /// Each entry is an `Arc<ClassInfo>`, so cloning the map is a pointer copy per
 /// class rather than a deep copy, and a write ([`Self::get_mut`],
-/// [`Self::iter_mut`]) copies only the entry it touches (`Arc::make_mut`). The
+/// [`Self::iter_mut_where`]) copies only the entry it touches (`Arc::make_mut`). The
 /// LSP derives a per-file hierarchy that differs from the project one in a few
 /// methods' inferred return types; that derivation shares every other class
 /// (BT-6041).

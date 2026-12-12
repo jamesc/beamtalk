@@ -57,7 +57,7 @@ use beamtalk_core::semantic_analysis::type_checker::{NativeTypeRegistry, TypeMap
 use beamtalk_core::semantic_analysis::{
     AliasRegistry, ClassHierarchy, InferredType, ProtocolRegistry,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Re-exported from [`beamtalk_core::method_source_walker`] so sibling query modules
 /// (`senders_query`, `all_sends_query`, `announce_sites_query`, `ffi_sites_query`)
@@ -124,10 +124,6 @@ pub(crate) struct FileAnalysis {
     /// the project hierarchy is used as is. Shares every untouched class with
     /// the project hierarchy.
     enriched: Option<ClassHierarchy>,
-    /// The type map of the registry-blind pass go-to-definition runs
-    /// ([`beamtalk_core::semantic_analysis::infer_types`]), computed when a
-    /// definition request first needs it: hover and completion never do.
-    bare_type_map: OnceLock<TypeMap>,
 }
 
 impl FileAnalysis {
@@ -159,11 +155,7 @@ impl FileAnalysis {
             );
         let enriched = (!inferred_returns.is_empty())
             .then(|| hierarchy.with_inferred_return_types(&inferred_returns));
-        Self {
-            type_map,
-            enriched,
-            bare_type_map: OnceLock::new(),
-        }
+        Self { type_map, enriched }
     }
 
     /// The types the pass gave the file's expressions.
@@ -175,18 +167,6 @@ impl FileAnalysis {
     /// must be the hierarchy the analysis was computed against.
     pub(crate) fn hierarchy<'a>(&'a self, project: &'a ClassHierarchy) -> &'a ClassHierarchy {
         self.enriched.as_ref().unwrap_or(project)
-    }
-
-    /// The type map of the registry-blind pass, run on first use.
-    pub(crate) fn bare_type_map(
-        &self,
-        module: &Module,
-        hierarchy: &ClassHierarchy,
-        native_types: Option<&NativeTypeRegistry>,
-    ) -> &TypeMap {
-        self.bare_type_map.get_or_init(|| {
-            beamtalk_core::semantic_analysis::infer_types(module, hierarchy, native_types)
-        })
     }
 }
 

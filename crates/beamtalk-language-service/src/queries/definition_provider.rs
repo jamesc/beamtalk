@@ -25,7 +25,6 @@
 //! - ADR 0024: Static-First, Live-Augmented IDE Tooling
 //! - LSP specification: Language Server Protocol textDocument/definition
 
-use crate::queries::FileAnalysis;
 use crate::queries::cursor_context::find_class_context;
 use crate::{Location, ProjectIndex};
 use beamtalk_core::ast::normalize::canonical_operand;
@@ -501,23 +500,19 @@ pub fn resolve_receiver_class_context(
     })
 }
 
-/// [`resolve_receiver_class_context`] reading the type map from the file's
-/// [`FileAnalysis`] (BT-6041), so repeated go-to-definition on a file does not
-/// re-run the type pass. `analysis` runs only for an expression receiver, the
-/// one case that needs inference.
-pub(crate) fn resolve_receiver_class_context_with_analysis(
+/// [`resolve_receiver_class_context`] reading the registry-blind type map from
+/// `type_map` (BT-6041), so repeated go-to-definition on a file does not re-run
+/// the type pass. `type_map` runs only for an expression receiver, the one case
+/// that needs inference.
+pub(crate) fn resolve_receiver_class_context_with_type_map<'t>(
     module: &Module,
     offset: u32,
     selector_lookup: &SelectorLookup,
     hierarchy: &ClassHierarchy,
-    native_types: Option<&NativeTypeRegistry>,
-    analysis: impl FnOnce() -> std::sync::Arc<FileAnalysis>,
+    type_map: impl FnOnce() -> &'t TypeMap,
 ) -> Option<ReceiverClassContext> {
     resolve_receiver_class_context_with(module, offset, selector_lookup, hierarchy, |span| {
-        receiver_class_of(
-            analysis().bare_type_map(module, hierarchy, native_types),
-            span,
-        )
+        receiver_class_of(type_map(), span)
     })
 }
 

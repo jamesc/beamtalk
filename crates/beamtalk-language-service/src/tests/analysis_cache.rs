@@ -209,3 +209,21 @@ fn a_cloned_service_does_not_share_cached_analyses() {
         &cloned.cached_analysis_for_test(&file)
     ));
 }
+
+#[test]
+fn go_to_definition_does_not_run_the_registry_aware_pass() {
+    let service = service_with(&[(USER, "x := 1\nx printString\n")]);
+    let file = Utf8PathBuf::from(USER);
+
+    let _ = service.goto_definition(&file, Position::new(1, 3));
+
+    let entry = service.analysis_entry(service.get_file(&file).unwrap());
+    assert!(
+        entry.bare_type_map.get().is_some(),
+        "an expression receiver is typed by the registry-blind pass"
+    );
+    assert!(
+        entry.analysis.get().is_none(),
+        "and it does not also pay for the hover/completion pass"
+    );
+}
