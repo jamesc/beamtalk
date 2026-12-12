@@ -127,3 +127,6 @@ TestCase subclass: CellLoopGuardLiftTest
 
   testClassDestructureInject =>
     self assert: CellLoopGuardLiftClass destructureInject equals: 4
+
+  testActorNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftActor spawn nestedTier2ReadFold equals: 9

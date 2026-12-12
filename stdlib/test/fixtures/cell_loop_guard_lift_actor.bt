@@ -250,3 +250,10 @@ Actor subclass: CellLoopGuardLiftActor
         #(_p, _q) := #(x, a)
       ]
     t
+
+  // BT-6033: an inner fold that stays on `StateAcc` (a tier-2 value call on a
+  // threaded local) under a direct-params counted loop.
+  nestedTier2ReadFold =>
+    acc := 0
+    1 to: 3 do: [:x | #(1, 2) do: [:y | acc := [acc + y] value]]
+    acc

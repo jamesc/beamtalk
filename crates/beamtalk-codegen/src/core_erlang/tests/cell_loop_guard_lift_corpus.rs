@@ -91,6 +91,10 @@ enum Effect {
     CondWrite,
     /// BT-6033: a nested list op whose block mutates an outer local.
     NestedListOp,
+    /// BT-6033: a nested fold with a tier-2 value call on a threaded local. It
+    /// stays `StateAcc` in every scope (`has_tier2_threaded_assign`), so it is
+    /// the shape that could pair a `StateAcc` fold with a `DirectParams` loop.
+    NestedTier2,
     All,
     Plain,
 }
@@ -151,6 +155,14 @@ const EFFECTS: &[(Effect, &str)] = &[
     (
         Effect::NestedListOp,
         "#(1, 2) inject: 0 into: [:a :y | acc := acc + y. a + y]",
+    ),
+    // A tier-2 value call (an evaluated block) on a threaded local keeps the
+    // inner fold on `StateAcc` in every scope: the census must see it. (The
+    // write form `acc := [acc := ...] value` is a compile error, so only the
+    // read form is user-reachable.)
+    (
+        Effect::NestedTier2,
+        "#(1, 2) do: [:y | acc := [acc + y] value]",
     ),
     (
         Effect::All,
@@ -321,7 +333,7 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
-        if cell.effect == Effect::NestedListOp {
+        if matches!(cell.effect, Effect::NestedListOp | Effect::NestedTier2) {
             // BT-6033: one loop nest per module here, so a `StateAcc` loop
             // beside a `DirectParams` one would be the pairing the retired mirror
             // kept apart. Generated code is where this is proved (the verifier
@@ -335,8 +347,8 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
-        if cell.effect != Effect::All {
-            // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
+        if !matches!(cell.effect, Effect::All | Effect::NestedTier2) {
+            // `All` holds a `^`; a tier-2 value call keeps its fold on `StateAcc`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
             assert!(
                 found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
                 "{:?} {:?}: {found:?}\n{}",
@@ -637,7 +649,7 @@ fn repl_loops_are_never_direct_params_over_a_nested_fold() {
     let mut inputs: Vec<String> = Vec::new();
     for lp in LOOPS {
         for (kind, text) in EFFECTS {
-            if *kind == Effect::NestedListOp {
+            if matches!(kind, Effect::NestedListOp | Effect::NestedTier2) {
                 let body = lp.replace("{s}", text);
                 inputs.push(format!("acc := 0.\n{body}.\nacc\n"));
             }
