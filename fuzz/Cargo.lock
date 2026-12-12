@@ -114,6 +114,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beamtalk-env"
+version = "0.9.0"
+dependencies = [
+ "dirs",
+]
+
+[[package]]
 name = "beamtalk-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -126,7 +133,9 @@ dependencies = [
 name = "beamtalk-process"
 version = "0.9.0"
 dependencies = [
+ "beamtalk-env",
  "libc",
+ "tracing",
  "windows-sys 0.101.0",
 ]
 

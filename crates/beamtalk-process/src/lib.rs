@@ -24,12 +24,14 @@
 //!   it exits, on any OS (BT-5641).
 //! - [`spawn_gate`]: refuse new children once shutdown starts, so the
 //!   `descendants` walk is final (BT-5629).
+//! - [`erl`]: the one builder for every `erl` command line (BT-6055).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
 
 pub mod bounded_output;
 pub mod descendants;
+pub mod erl;
 pub mod escalate;
 pub mod exit_code;
 pub mod proc_stat;

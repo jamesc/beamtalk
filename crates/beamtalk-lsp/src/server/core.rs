@@ -410,7 +410,9 @@ impl Backend {
         // `kill_on_drop` makes the timeout actually stop `erl`: dropping the
         // timed-out future kills the child instead of leaving a blocked
         // thread and a running process behind (BT-5029).
-        let mut cmd = tokio::process::Command::new("erl");
+        let mut cmd = tokio::process::Command::from(
+            beamtalk_process::erl::ErlCommand::probe().into_command(),
+        );
         cmd.args([
             "-noshell",
             "-eval",
