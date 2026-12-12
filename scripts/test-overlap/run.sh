@@ -41,7 +41,8 @@ DRIVER_EBIN="$OUT/driver-ebin"
 # (words) and kill the offender instead of the node.
 ERL_LIMITS=(+hmax 250000000 +hmaxk true +hmaxel false)
 
-export ERL_EPMD_PORT="${ERL_EPMD_PORT:-${BEAMTALK_TEST_EPMD_PORT:-4373}}"
+# 4373 is the Justfile's test_epmd_port default.
+export ERL_EPMD_PORT="${ERL_EPMD_PORT:-4373}"
 export BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1
 
 log() { printf '== %s\n' "$*" >&2; }
