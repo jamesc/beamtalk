@@ -130,3 +130,6 @@ TestCase subclass: CellLoopGuardLiftTest
 
   testActorNestedTier2ReadFold =>
     self assert: CellLoopGuardLiftActor spawn nestedTier2ReadFold equals: 9
+
+  testClassNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftClass nestedTier2ReadFold equals: 9

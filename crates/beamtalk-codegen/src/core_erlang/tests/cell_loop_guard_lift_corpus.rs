@@ -348,7 +348,8 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
             );
         }
         if !matches!(cell.effect, Effect::All | Effect::NestedTier2) {
-            // `All` holds a `^`; a tier-2 value call keeps its fold on `StateAcc`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
+            // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
+            // `NestedTier2`: a tier-2 value call on a threaded local keeps its inner fold on `StateAcc` in every scope.
             assert!(
                 found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
                 "{:?} {:?}: {found:?}\n{}",

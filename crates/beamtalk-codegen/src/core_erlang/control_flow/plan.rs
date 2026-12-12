@@ -700,7 +700,11 @@ impl ThreadingPlan {
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
         // In a cell scope or a value type a nested list op is a tuple-acc
         // fold; a REPL input's loops never thread locals (`NoThreadedLocals`,
-        // so never direct-params). Nothing else is left to guard. The
+        // so never direct-params). The one scope left is a non-cell,
+        // non-value-type, non-REPL `Actor` context (code compiled with no
+        // method selector, e.g. a `state:` default): no loop in the stdlib or
+        // BUnit census, nor any form tried, reaches it, and that is asserted
+        // by nothing but the census. Nothing else is left to guard. The
         // census assertions in the loop-guard corpora prove no generated
         // method pairs `StateAcc` under `DirectParams`;
         // `VerifyError::NestedStateAccFallbackUnderDirectParams` pins it over

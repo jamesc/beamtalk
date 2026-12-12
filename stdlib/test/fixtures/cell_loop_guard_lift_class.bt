@@ -125,3 +125,8 @@ Object subclass: CellLoopGuardLiftClass
         #(_p, _q) := #(x, a)
       ]
     t
+
+  class nestedTier2ReadFold =>
+    acc := 0
+    1 to: 3 do: [:x | #(1, 2) do: [:y | acc := [acc + y] value]]
+    acc
