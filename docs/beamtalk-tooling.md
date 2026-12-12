@@ -111,6 +111,8 @@ Every build runs through three sequential phases:
 
 3. **BEAM compilation (`erlc`)** — Invoke OTP's `compile` module to turn each `.core` file into a `.beam` file. This is the standard Erlang compiler — Beamtalk delegates BEAM bytecode generation entirely to OTP.
 
+   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
+
 ### Incremental Compilation
 
 Beamtalk uses content-hash-based change detection to avoid redundant work (BT-3120):

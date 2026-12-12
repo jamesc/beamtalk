@@ -210,6 +210,40 @@ compile_modules_mixed(TmpDir) ->
     ?assertEqual(error, Result).
 
 %%% ---------------------------------------------------------------
+%%% compile_modules/3 — extra compile options (BT-5993 dev profile)
+%%% ---------------------------------------------------------------
+
+compile_modules_extra_opts_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        [
+            {"no_ssa_opt compiles a loadable module that behaves the same", fun() ->
+                OutDir = filename:join(TmpDir, "extra_ok_out"),
+                CoreFile = filename:join(TmpDir, "bt_bw_extra_ok.core"),
+                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_extra_ok)),
+                ?assertEqual(
+                    {ok, [bt_bw_extra_ok]},
+                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], [no_ssa_opt])
+                ),
+                {ok, Bin} = file:read_file(filename:join(OutDir, "bt_bw_extra_ok.beam")),
+                {module, bt_bw_extra_ok} = code:load_binary(bt_bw_extra_ok, "", Bin),
+                Result = bt_bw_extra_ok:hello(),
+                beamtalk_test_module:unload(bt_bw_extra_ok),
+                ?assertEqual(ok, Result)
+            end},
+            {"an option outside the allowed set is rejected before anything compiles", fun() ->
+                OutDir = filename:join(TmpDir, "extra_bad_out"),
+                CoreFile = filename:join(TmpDir, "bt_bw_extra_bad.core"),
+                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_extra_bad)),
+                ?assertEqual(
+                    error,
+                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], [{outdir, "/x"}])
+                ),
+                ?assertNot(filelib:is_regular(filename:join(OutDir, "bt_bw_extra_bad.beam")))
+            end}
+        ]
+    end}.
+
+%%% ---------------------------------------------------------------
 %%% handle_read_specs/1 — {read_specs, BeamFiles} command
 %%% ---------------------------------------------------------------
 

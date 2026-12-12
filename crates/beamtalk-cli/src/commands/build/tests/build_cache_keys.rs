@@ -90,6 +90,11 @@ fn test_build_flag_change_forces_provenance_rebuild() {
         stdlib_mode: true,
         ..default_options()
     };
+    // BT-5993: a release/escript build must not reuse the dev profile's beams.
+    let optimized = beamtalk_core::CompilerOptions {
+        optimize_beam: true,
+        ..default_options()
+    };
 
     fs::create_dir_all(env.layout.stamp_path().parent().unwrap()).unwrap();
     crate::commands::build_stamp::write_stamp_with_flags(
@@ -103,6 +108,10 @@ fn test_build_flag_change_forces_provenance_rebuild() {
         "--allow-primitives"
     );
     assert!(provenance_requires_rebuild(&env, &stdlib), "--stdlib-mode");
+    assert!(
+        provenance_requires_rebuild(&env, &optimized),
+        "optimized BEAM profile after a dev build"
+    );
 
     crate::commands::build_stamp::write_stamp_with_flags(
         &env.layout.stamp_path(),
@@ -113,6 +122,17 @@ fn test_build_flag_change_forces_provenance_rebuild() {
     assert!(
         provenance_requires_rebuild(&env, &plain),
         "flag dropped again"
+    );
+
+    crate::commands::build_stamp::write_stamp_with_flags(
+        &env.layout.stamp_path(),
+        crate::commands::build_stamp::current_otp_version(),
+        &env_build_flags(&optimized),
+    );
+    assert!(!provenance_requires_rebuild(&env, &optimized));
+    assert!(
+        provenance_requires_rebuild(&env, &plain),
+        "dev build after an optimized one"
     );
 }
 

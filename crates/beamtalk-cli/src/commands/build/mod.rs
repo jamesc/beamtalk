@@ -456,7 +456,8 @@ fn execute_build_passes(
         .provision_sink
         .flush(&compile_ctx.hierarchy.pre_loaded_protocol_sources, options);
 
-    let diagnostic_summary = finish_pass2(env, &mut compiled, &changes, &file_module_pairs)?;
+    let diagnostic_summary =
+        finish_pass2(env, options, &mut compiled, &changes, &file_module_pairs)?;
 
     Ok(BuildPassesResult {
         module_names: compiled.module_names,
@@ -706,6 +707,7 @@ impl<'a> Pass2Files<'a, '_> {
 /// Compile the batch to BEAM, persist the sidecars and summarise diagnostics.
 fn finish_pass2(
     env: &BuildEnvironment,
+    options: &beamtalk_core::CompilerOptions,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
     file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
@@ -733,6 +735,7 @@ fn finish_pass2(
     compile_to_beam(
         &env.build_dir,
         &compiled.core_files,
+        options.optimize_beam,
         compiled_count,
         unchanged_count,
         total_files,
@@ -809,7 +812,11 @@ pub(crate) fn current_otp_major() -> Option<u32> {
 
 /// The build-mode flags (BT-5074) that belong in the provenance stamp.
 fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
-    crate::commands::build_stamp::build_flags(options.stdlib_mode, options.allow_primitives)
+    crate::commands::build_stamp::build_flags(
+        options.stdlib_mode,
+        options.allow_primitives,
+        options.optimize_beam,
+    )
 }
 
 /// ADR 0098 Phase 1: build-scope provenance gate.
