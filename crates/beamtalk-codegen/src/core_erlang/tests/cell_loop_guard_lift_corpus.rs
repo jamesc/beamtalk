@@ -558,7 +558,7 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
 fn value_type_and_condition_guards_stay() {
     // BT-6015: a value-type self-send loop is no longer `StateAcc` for the
     // self-send (that guard was lifted). The value-type field-write guard
-    // and the nested-counted-loop guard stay.
+    // stays (BT-6095 lifted the nested-counted-loop guard).
     let mut value_loops = 0;
     for cell in cells(&[Scope::ValueType]) {
         if cell.effect == Effect::SelfSend {
@@ -587,8 +587,8 @@ fn value_type_and_condition_guards_stay() {
         "{found:?}"
     );
 
-    // A nested counted loop mutating an outer local still sends the outer
-    // loop to `StateAcc` in a value type (bt2363).
+    // BT-6095: a nested counted loop mutating an outer local no longer sends
+    // the outer loop to `StateAcc` in a value type (was bt2363).
     let src = module(
         Scope::ValueType,
         "  run =>\n    total := 0\n    3 timesRepeat: [2 timesRepeat: [total := total + 1]]\n    total\n",
@@ -596,8 +596,9 @@ fn value_type_and_condition_guards_stay() {
     super::assert_parses(&src);
     assert_eq!(verifier_report(&src, None), None);
     let found = modes(&src, None);
+    assert!(!found.is_empty(), "{found:?}");
     assert!(
-        found.iter().any(|(_, m)| m.starts_with("StateAcc")),
+        found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
         "{found:?}"
     );
 

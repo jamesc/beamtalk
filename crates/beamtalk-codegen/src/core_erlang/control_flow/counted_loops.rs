@@ -894,23 +894,28 @@ mod bt2363_nested_counted_loops {
     use crate::core_erlang::tests::codegen;
 
     // A nested `timesRepeat:` mutating an outer local must thread the inner
-    // loop's `{value, StateAcc}` result back out through the OUTER loop. Previously the
+    // loop's result back out through the OUTER loop. Previously the
     // outer loop was emitted as a plain `beamtalk_message_dispatch:send` (no threading)
     // and the inner mutation was dropped, returning 0 instead of the accumulated value.
     #[test]
     fn test_nested_times_repeat_threads_outer_local() {
         let src = "Object subclass: NestedRepro\n\n  run =>\n    total := 0\n    3 timesRepeat: [2 timesRepeat: [total := total + 1]]\n    total\n";
         let code = codegen(src);
-        // Outer loop must thread via StateAcc (not direct-params), so it can unpack the
-        // inner loop's tuple result.
+        // BT-6095: the outer loop threads `total` as a plain loop parameter
+        // (direct-params), not through a `StateAcc` map: the inner loop hands
+        // `total` back in its result and the outer loop rebinds it.
         assert!(
-            code.contains("fun (_loopidx") && code.contains(", StateAcc) ->"),
-            "outer nested-loop must use StateAcc threading, not direct-params. Got:\n{code}"
+            code.contains("fun (_loopidx") && code.contains(", Total@) ->"),
+            "outer nested-loop must thread `total` as a direct-params loop parameter. Got:\n{code}"
+        );
+        assert!(
+            !code.contains(", StateAcc) ->"),
+            "no loop here may use StateAcc threading. Got:\n{code}"
         );
         // ADR 0131 Phase 2b: the inner loop is a local-threading producer in the
-        // outer loop's `StateAcc` frame: its tuple result is bound to a carrier,
-        // `total` is read back from element(2) of it and `Put` into the outer
-        // loop's own `StateAcc`, which the next outer iteration receives.
+        // outer loop: its tuple result is bound to a carrier, and `total` is
+        // read back from element(2) of it and rebound, which the next outer
+        // iteration receives as its loop parameter.
         assert!(
             code.contains("let _ThreadedResult"),
             "outer loop must bind the inner loop result to a producer carrier. Got:\n{code}"
@@ -920,8 +925,11 @@ mod bt2363_nested_counted_loops {
             "outer loop must extract element(2) of the inner loop tuple. Got:\n{code}"
         );
         assert!(
-            code.contains("let StateAcc1 = call 'maps':'put'('__local__total'"),
-            "the rebound `total` must be Put into the outer StateAcc. Got:\n{code}"
+            code.contains("let _total@")
+                && code.contains(
+                    "maps':'get'('__local__total', call 'erlang':'element'(2, _ThreadedResult"
+                ),
+            "the rebound `total` must be read back from the inner loop result. Got:\n{code}"
         );
         // `total` is packed/unpacked under the __local__ key throughout.
         assert!(

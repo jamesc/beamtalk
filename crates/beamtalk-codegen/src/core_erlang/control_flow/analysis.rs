@@ -677,7 +677,7 @@ impl CoreErlangGenerator {
     /// loop/fold body block" call site in this module
     /// ([`Self::nested_loop_or_fold_body`],
     /// [`Self::collect_list_op_cross_scope_mutations`],
-    /// [`Self::expr_has_nested_counted_loop_threading`]) — before this, each
+    /// [`Self::nested_counted_loop_body`]) — before this, each
     /// independently re-matched selector strings against
     /// `arguments.first()`/`arguments.last()`/`arguments[N]`, and could
     /// silently drift out of sync with each other.
@@ -695,7 +695,7 @@ impl CoreErlangGenerator {
     /// surface no call site here attempts to cover.
     ///
     /// [`Self::collect_list_op_cross_scope_mutations`]/
-    /// [`Self::expr_has_nested_counted_loop_threading`] each cover only a
+    /// [`Self::nested_counted_loop_body`] each cover only a
     /// narrower subset of this table (their own deliberate optimization
     /// scopes, verified against each site's pre-refactor selector list
     /// rather than broadened here) — they filter the returned selector
@@ -708,7 +708,7 @@ impl CoreErlangGenerator {
     /// don't have to re-match. Does not itself unwrap parens or an
     /// assignment RHS — callers that need that (e.g.
     /// [`Self::nested_loop_or_fold_body`]'s `unwrap_parens`,
-    /// [`Self::expr_has_nested_counted_loop_threading`]'s assignment-RHS
+    /// [`Self::nested_counted_loop_body`]'s assignment-RHS
     /// unwrap) do it before calling, matching each site's pre-existing
     /// behavior exactly.
     ///
@@ -1059,24 +1059,9 @@ impl CoreErlangGenerator {
             .collect()
     }
 
-    /// Returns `true` if `expr` is (or wraps, via assignment RHS or parens) a
-    /// nested counted loop (`timesRepeat:`/`to:do:`/`to:by:do:`) whose body mutates one
-    /// of the outer loop's `threaded_locals`.
-    ///
-    /// Such an inner loop returns a `{value, StateAcc}` tuple whose `element(2, …)` must
-    /// be unpacked to thread the local back out; that is only possible when the outer loop
-    /// uses `StateAcc` mode, so the presence of this pattern disqualifies direct-params.
-    pub(super) fn expr_has_nested_counted_loop_threading(
-        &self,
-        expr: &Expression,
-        threaded_locals: &[String],
-    ) -> bool {
-        self.nested_counted_loop_body(expr, threaded_locals)
-            .is_some()
-    }
-
-    /// BT-6032: the body block of the nested counted loop
-    /// [`Self::expr_has_nested_counted_loop_threading`] finds in `expr`, with
+    /// BT-6032: the body block of a nested counted loop (`timesRepeat:`/
+    /// `to:do:`/`to:by:do:`) found in `expr` (through parens or an assignment
+    /// RHS) whose body writes one of the outer loop's `threaded_locals`, with
     /// the locals that loop itself threads.
     pub(super) fn nested_counted_loop_body<'a>(
         &self,

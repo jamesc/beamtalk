@@ -8,21 +8,18 @@ use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 const NOT_CELL: LoopGuards = LoopGuards {
     cell_scope: false,
     value_type: false,
-    nested_counted_loops_lifted: false,
 };
 
 /// BT-6013: a cell scope (actor method, actor closure, class method).
 const CELL: LoopGuards = LoopGuards {
     cell_scope: true,
     value_type: false,
-    nested_counted_loops_lifted: true,
 };
 
 /// BT-6015: a value-type method: only the field-write guard stays.
 const VALUE_TYPE: LoopGuards = LoopGuards {
     cell_scope: false,
     value_type: true,
-    nested_counted_loops_lifted: false,
 };
 
 // ─── Helper constructors ────────────────────────────────────────────────────
@@ -38,7 +35,6 @@ fn clean_effects() -> BodyEffects {
         cond_has_state_effects: false,
         has_tier2_threaded_assign: false,
         kept_mirror: None,
-        has_nested_counted_loop_mutation: false,
         nested_counted_loop_is_state_acc: false,
         has_cf_mutations: false,
         has_conditional_threaded_writes: false,
@@ -285,7 +281,7 @@ fn select_direct_params_cell_scope_keeps_the_condition_guard() {
 /// accumulator) control-flow and conditional-write guards, and keeps the
 /// field-write, condition and nested-counted-loop guards.
 #[test]
-fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() {
+fn value_type_lifts_self_send_and_nested_counted_loop_for_direct_params() {
     let threaded = vec!["x".to_string()];
     let effects = clean_effects();
     assert!(ThreadingPlan::select_direct_params(
@@ -302,39 +298,53 @@ fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() 
         &body_with_self_sends(),
         &effects
     ));
-    // The nested counted-loop guard is not lifted (see `select_direct_params`).
-    let mut nested = clean_effects();
-    nested.has_nested_counted_loop_mutation = true;
+    // BT-6095: the nested counted-loop guard is lifted in a value type too: an
+    // inner loop that writes an outer local is `DirectParams`-compatible. What
+    // stays is an inner loop that is itself `StateAcc`.
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        VALUE_TYPE,
+        &clean_body_analysis(),
+        &effects
+    ));
+    let mut inner_state_acc = clean_effects();
+    inner_state_acc.nested_counted_loop_is_state_acc = true;
     assert!(!ThreadingPlan::select_direct_params(
         true,
         &threaded,
         VALUE_TYPE,
         &clean_body_analysis(),
-        &nested
+        &inner_state_acc
     ));
 }
 
-/// BT-6032: a cell scope lifts the nested counted-loop guard; every other
-/// scope keeps it, and names it (not `ControlFlowMutations` / `Other("ValueType context")`).
+/// BT-6032, BT-6095: no scope keeps the nested counted-loop guard for a loop
+/// that writes an outer local; an inner loop that is itself `StateAcc` keeps
+/// it in every scope, and names it (not `ControlFlowMutations` /
+/// `Other("ValueType context")`).
 #[test]
-fn cell_scope_lifts_the_nested_counted_loop_guard_and_others_name_it() {
+fn nested_counted_loop_guard_stays_only_for_an_inner_state_acc_loop() {
     let threaded = vec!["x".to_string()];
-    let mut nested = clean_effects();
-    nested.has_nested_counted_loop_mutation = true;
-    assert!(ThreadingPlan::select_direct_params(
-        true,
-        &threaded,
-        CELL,
-        &clean_body_analysis(),
-        &nested
-    ));
-    for guards in [NOT_CELL, VALUE_TYPE] {
+    let clean = clean_effects();
+    let mut inner_state_acc = clean_effects();
+    inner_state_acc.nested_counted_loop_is_state_acc = true;
+    for guards in [CELL, VALUE_TYPE] {
+        assert!(ThreadingPlan::select_direct_params(
+            true,
+            &threaded,
+            guards,
+            &clean_body_analysis(),
+            &clean
+        ));
+    }
+    for guards in [CELL, NOT_CELL, VALUE_TYPE] {
         assert!(!ThreadingPlan::select_direct_params(
             true,
             &threaded,
             guards,
             &clean_body_analysis(),
-            &nested
+            &inner_state_acc
         ));
         assert_eq!(
             ThreadingPlan::determine_fallback_reason(
@@ -344,9 +354,9 @@ fn cell_scope_lifts_the_nested_counted_loop_guard_and_others_name_it() {
                 CodeGenContext::ValueType,
                 guards,
                 &clean_body_analysis(),
-                &nested
+                &inner_state_acc
             ),
-            StateAccFallbackReason::NestedCountedLoopMutation
+            StateAccFallbackReason::NestedLoopIsStateAcc
         );
     }
 }
