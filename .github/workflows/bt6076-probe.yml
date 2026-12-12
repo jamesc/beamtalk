@@ -1,0 +1,41 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+# Scratch probe for BT-6076 (never merged): one unsharded fast-tier run at the
+# default thread count and one at --test-threads 8, on the same runner.
+name: bt6076-probe
+on:
+  push:
+    branches: [claude/bt-6076-threads-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+      - uses: ./.github/actions/install-nextest
+      - run: just build
+      - name: nproc
+        run: nproc; free -m
+      - name: default threads
+        run: |
+          start=$(date +%s)
+          just build test-rust 2>&1 | tail -5
+          echo "DEFAULT_SECONDS=$(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 8 threads
+        run: |
+          start=$(date +%s)
+          cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail --test-threads 8 -E "$(just --evaluate fast_filterset)" 2>&1 | tail -8
+          echo "THREADS8_SECONDS=$(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 8 threads again (warm)
+        run: |
+          start=$(date +%s)
+          cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail --test-threads 8 -E "$(just --evaluate fast_filterset)" 2>&1 | tail -8
+          echo "THREADS8_RERUN_SECONDS=$(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
