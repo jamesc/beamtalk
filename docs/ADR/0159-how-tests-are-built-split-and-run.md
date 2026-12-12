@@ -445,7 +445,7 @@ error: PR wall-clock median is 11% over target. Slowest tests: see the job summa
 
 ### The merge queue and the corpus tier
 
-**Decided by the owner.** The merge queue is turned on after the repositories move to the `beamtalk-lang` organization ("the organization move", tracked in its own Linear issue). Until then there is no queue.
+**Decided by the owner.** The merge queue is turned on after the repositories move to the `beamtalk-lang` organization ("the organization move", BT-6069). Until then there is no queue.
 
 **Two states, stated plainly.**
 
@@ -625,8 +625,8 @@ High-level order. `/plan-adr` will cut the issues after the owner decides.
 | 7 | Timeout-path tests take a short timeout; remaining sleeps reviewed | M | | No |
 | 8 | Budget check and tighter job timeouts | S | BT-6054; phase 1 or 5 measured | Timeouts: yes |
 | 9 | OTP window to nightly; the release rule; `edge.yml`'s comment and the edge channel's description say what an edge build has passed | S | | Changes `main`, not the pull request (decided) |
-| 10 | **Say the queue is not active yet.** In `testing-strategy.md` § Merge queue and § Opt-in CI checks, and in `AGENTS.md` § Opt-in CI labels: the queue is off until the organization move; until then the corpus tier runs on a push to `main` and with the `ci:corpus` label. Mark the `merge_group` trigger, the queue-only `test-corpus` job, `claude-review-queue.yml` and `test_merge_queue.py` as dormant in their own comments. Nothing is deleted | S | | No |
-| 11 | **Turn on the merge queue.** Enable it for `main` with `ci-ok` and `Claude BeamTalk Review` as its checks; corpus tier to four shards; record the first ten queue runs (wall-clock, runner-minutes, batch size) and correct the table in this ADR; make the docs of phase 10 say the queue is on | M | The organization move | Yes: a merge must also pass the queue |
+| 10 | **Say the queue is not active yet.** In `testing-strategy.md` § Merge queue and § Opt-in CI checks, and in `AGENTS.md` § Opt-in CI labels: the queue is off until the organization move (BT-6069); until then the corpus tier runs on a push to `main` and with the `ci:corpus` label. Mark the `merge_group` trigger, the queue-only `test-corpus` job, `claude-review-queue.yml` and `test_merge_queue.py` as dormant in their own comments. Nothing is deleted | S | | No |
+| 11 | **Turn on the merge queue.** Enable it for `main` with `ci-ok` and `Claude BeamTalk Review` as its checks; corpus tier to four shards; record the first ten queue runs (wall-clock, runner-minutes, batch size) and correct the table in this ADR; make the docs of phase 10 say the queue is on | M | The organization move (BT-6069) | Yes: a merge must also pass the queue |
 | 12 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands for each phase. Its test-order isolation section has also drifted: `random` is blocking in `nightly.yml` | S | Each phase | No |
 
 Phase 3 exists because step B rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, or that the saving is small, the design stops at step A and phases 4 and 5 are dropped.
@@ -690,7 +690,7 @@ Nothing changes for users of the language. For contributors:
 
 ## References
 
-- Related issues: BT-6067 (this ADR), BT-6046 (epic), BT-6047, BT-6048, BT-6049, BT-6051, BT-6052, BT-6054, BT-6066, BT-6068
+- Related issues: BT-6067 (this ADR), BT-6069 (the organization move; turning on the merge queue depends on it), BT-6046 (epic), BT-6047, BT-6048, BT-6049, BT-6051, BT-6052, BT-6054, BT-6066, BT-6068
 - Earlier CI work this builds on: BT-4209 (parallel jobs, one OTP on the pull request), BT-4609 (cache policy, opt-in labels), BT-4677 (`beamtalk_test_wait`), BT-4934 (EUnit isolation), BT-5086 (`ci-ok`), BT-5247 and BT-5915 (merge queue, corpus gate), BT-5771 (nextest shards and the slowest-test report), BT-3888 (corpus tests split so none runs over a minute)
 - Related ADRs: [ADR 0014](0014-beamtalk-test-framework.md) (test framework), [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md) (the corpus tier's subject), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (OTP support window), [ADR 0154](0154-uat-external-acceptance-gate-for-full-environments.md) (UAT)
 - Evidence: [ADR 0159 Evidence](0159-test-build-split-run-evidence.md)
