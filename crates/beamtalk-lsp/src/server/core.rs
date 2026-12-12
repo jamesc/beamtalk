@@ -411,7 +411,8 @@ impl Backend {
         // timed-out future kills the child instead of leaving a blocked
         // thread and a running process behind (BT-5029).
         let mut cmd = tokio::process::Command::from(
-            beamtalk_process::erl::ErlCommand::probe().into_command(),
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_process::erl::Env::from_process())
+                .into_command(),
         );
         cmd.args([
             "-noshell",

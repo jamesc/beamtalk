@@ -1507,7 +1507,7 @@ pub(crate) fn collect_rebar3_ebin_paths(layout: &BuildLayout) -> Vec<Utf8PathBuf
 /// the list cannot drift from the OTP release in use. Empty (the check is then
 /// skipped, with a debug log) if `erl` cannot be run.
 fn otp_module_names() -> HashSet<String> {
-    let output = beamtalk_process::erl::ErlCommand::probe()
+    let output = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .args([
             "-noshell",
             "-eval",

@@ -8,6 +8,7 @@
 //! `BEAMTALK_COMPILER_PORT_BIN` wins, otherwise the binary next to the
 //! running `beamtalk` executable, with the platform's executable suffix.
 
+use crate::env::Env;
 use std::path::{Path, PathBuf};
 
 /// Environment variable naming the compiler port binary.
@@ -32,9 +33,9 @@ pub fn compiler_port_in(bin_dir: &Path) -> Option<PathBuf> {
 /// override (taken as given, e.g. a Nix/Homebrew wrapper), else the binary
 /// next to the current executable. `None` when neither exists.
 #[must_use]
-pub fn compiler_port_binary() -> Option<PathBuf> {
+pub fn compiler_port_binary(env: &Env) -> Option<PathBuf> {
     resolve(
-        std::env::var_os(COMPILER_PORT_BIN_ENV).map(PathBuf::from),
+        env.var_os(COMPILER_PORT_BIN_ENV).map(PathBuf::from),
         std::env::current_exe().ok().as_deref(),
     )
 }

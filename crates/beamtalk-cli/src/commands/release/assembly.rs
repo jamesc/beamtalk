@@ -1350,8 +1350,9 @@ fn write_tarball_with_appended(
 ///
 /// Returns an error if the binary is found but cannot be copied.
 pub fn stage_compiler_port_binary(release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
-    let found = beamtalk_cli::compiler_port::compiler_port_binary()
-        .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
+    let found =
+        beamtalk_cli::compiler_port::compiler_port_binary(&beamtalk_cli::env::Env::from_process())
+            .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
 
     let Some(src) = found else {
         miette::bail!(

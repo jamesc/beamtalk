@@ -530,23 +530,24 @@ impl ProcessManager {
             std::env::temp_dir().join(format!("bt_e2e_project_{sname}_{}", std::process::id()));
         std::fs::create_dir_all(&e2e_project_dir).expect("create e2e project dir");
 
-        let mut beam_child = beamtalk_process::erl::ErlCommand::probe()
-            .arg("-noshell")
-            .arg("-sname")
-            .arg(format!("{sname}@localhost"))
-            .arg("-setcookie")
-            .arg(E2E_COOKIE)
-            .args(&pa_args)
-            .current_dir(workspace_root())
-            .env("BEAMTALK_WORKSPACE", workspace_name)
-            .env("BEAMTALK_NO_FILE_LOG", "1")
-            .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
-            .env("BEAMTALK_WORKSPACE_PROJECT_PATH", &e2e_project_dir)
-            .env("TMPDIR", &e2e_project_dir)
-            .stdout(Stdio::piped())
-            .stderr(stderr_cfg)
-            .spawn()
-            .expect("Failed to start BEAM node");
+        let mut beam_child =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .arg("-noshell")
+                .arg("-sname")
+                .arg(format!("{sname}@localhost"))
+                .arg("-setcookie")
+                .arg(E2E_COOKIE)
+                .args(&pa_args)
+                .current_dir(workspace_root())
+                .env("BEAMTALK_WORKSPACE", workspace_name)
+                .env("BEAMTALK_NO_FILE_LOG", "1")
+                .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
+                .env("BEAMTALK_WORKSPACE_PROJECT_PATH", &e2e_project_dir)
+                .env("TMPDIR", &e2e_project_dir)
+                .stdout(Stdio::piped())
+                .stderr(stderr_cfg)
+                .spawn()
+                .expect("Failed to start BEAM node");
 
         // Discover the OS-assigned port from the BEAM node's stdout.
         let port = read_port_from_beam(&mut beam_child);
@@ -601,30 +602,31 @@ impl ProcessManager {
         } else {
             Stdio::null()
         };
-        let mut beam_child = beamtalk_process::erl::ErlCommand::probe()
-            .arg("-noshell")
-            .arg("-sname")
-            .arg(format!("bt_e2e_lib_{}@localhost", std::process::id()))
-            .arg("-setcookie")
-            .arg(E2E_COOKIE)
-            .args(&pa_args)
-            .current_dir(project_dir)
-            // The compiler port binary is normally found relative to the cwd;
-            // this node's cwd is the temp project, so point at it explicitly
-            // (as the `beamtalk repl` launcher does).
-            .env(
-                "BEAMTALK_COMPILER_PORT_BIN",
-                std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
-                    .with_file_name("beamtalk-compiler-port"),
-            )
-            .env("BEAMTALK_WORKSPACE", "e2e-library-project")
-            .env("BEAMTALK_NO_FILE_LOG", "1")
-            .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
-            .env("BEAMTALK_WORKSPACE_PROJECT_PATH", project_dir)
-            .stdout(Stdio::piped())
-            .stderr(stderr_cfg)
-            .spawn()
-            .expect("Failed to start library-project BEAM node");
+        let mut beam_child =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .arg("-noshell")
+                .arg("-sname")
+                .arg(format!("bt_e2e_lib_{}@localhost", std::process::id()))
+                .arg("-setcookie")
+                .arg(E2E_COOKIE)
+                .args(&pa_args)
+                .current_dir(project_dir)
+                // The compiler port binary is normally found relative to the cwd;
+                // this node's cwd is the temp project, so point at it explicitly
+                // (as the `beamtalk repl` launcher does).
+                .env(
+                    "BEAMTALK_COMPILER_PORT_BIN",
+                    std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
+                        .with_file_name("beamtalk-compiler-port"),
+                )
+                .env("BEAMTALK_WORKSPACE", "e2e-library-project")
+                .env("BEAMTALK_NO_FILE_LOG", "1")
+                .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
+                .env("BEAMTALK_WORKSPACE_PROJECT_PATH", project_dir)
+                .stdout(Stdio::piped())
+                .stderr(stderr_cfg)
+                .spawn()
+                .expect("Failed to start library-project BEAM node");
 
         let port = read_port_from_beam(&mut beam_child);
         eprintln!("E2E: library-project REPL ready on port {port}");
@@ -683,20 +685,21 @@ impl ProcessManager {
             std::env::temp_dir().join(format!("bt_e2e_release_project_{}", std::process::id()));
         std::fs::create_dir_all(&e2e_project_dir).expect("create e2e release project dir");
 
-        let mut beam_child = beamtalk_process::erl::ErlCommand::probe()
-            .arg("-noshell")
-            .arg("-sname")
-            .arg(&sname)
-            .arg("-setcookie")
-            .arg(E2E_COOKIE)
-            .args(&pa_args)
-            .current_dir(workspace_root())
-            .env("BEAMTALK_NO_FILE_LOG", "1")
-            .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
-            .stdout(Stdio::piped())
-            .stderr(stderr_cfg)
-            .spawn()
-            .expect("Failed to start release-mode BEAM node");
+        let mut beam_child =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .arg("-noshell")
+                .arg("-sname")
+                .arg(&sname)
+                .arg("-setcookie")
+                .arg(E2E_COOKIE)
+                .args(&pa_args)
+                .current_dir(workspace_root())
+                .env("BEAMTALK_NO_FILE_LOG", "1")
+                .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
+                .stdout(Stdio::piped())
+                .stderr(stderr_cfg)
+                .spawn()
+                .expect("Failed to start release-mode BEAM node");
 
         let port = read_port_from_beam(&mut beam_child);
         eprintln!("E2E: release-mode console ready on port {port}");
@@ -824,23 +827,24 @@ impl ProcessManager {
         // already does above.
         let sname = format!("beamtalk_e2e_release_smoke_{}", std::process::id());
 
-        let mut beam_child = beamtalk_process::erl::ErlCommand::probe()
-            .arg("-noshell")
-            .arg("-noinput")
-            .arg("-sname")
-            .arg(&sname)
-            .arg("-boot")
-            .arg(&boot_path)
-            .arg("-boot_var")
-            .arg("RELEASE_DIR")
-            .arg(&release_dir_for_boot_var)
-            .arg("-config")
-            .arg(&sys_config_noext)
-            .arg("-setcookie")
-            .arg(E2E_COOKIE)
-            .arg("-eval")
-            .arg(
-                "GetPort = fun GP() -> \
+        let mut beam_child =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .arg("-noshell")
+                .arg("-noinput")
+                .arg("-sname")
+                .arg(&sname)
+                .arg("-boot")
+                .arg(&boot_path)
+                .arg("-boot_var")
+                .arg("RELEASE_DIR")
+                .arg(&release_dir_for_boot_var)
+                .arg("-config")
+                .arg(&sys_config_noext)
+                .arg("-setcookie")
+                .arg(E2E_COOKIE)
+                .arg("-eval")
+                .arg(
+                    "GetPort = fun GP() -> \
                      try beamtalk_repl_server:get_port() of \
                          {ok, ActualPort} -> ActualPort \
                      catch \
@@ -850,13 +854,13 @@ impl ProcessManager {
                  ActualPort = GetPort(), \
                  io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
                  receive stop -> ok end.",
-            )
-            .env("BEAMTALK_NO_FILE_LOG", "1")
-            .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
-            .stdout(Stdio::piped())
-            .stderr(stderr_cfg)
-            .spawn()
-            .expect("spawn erl to boot the release-smoke release");
+                )
+                .env("BEAMTALK_NO_FILE_LOG", "1")
+                .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
+                .stdout(Stdio::piped())
+                .stderr(stderr_cfg)
+                .spawn()
+                .expect("spawn erl to boot the release-smoke release");
 
         let port = read_port_from_beam(&mut beam_child);
         eprintln!("E2E: release-smoke console ready on port {port}");
@@ -2217,28 +2221,29 @@ Supervisor subclass: E2EOtpRootSup\n\
     pa_args.push("-eval".into());
     pa_args.push(eval_cmd.into());
 
-    let mut beam_child = beamtalk_process::erl::ErlCommand::probe()
-        .arg("-noshell")
-        .arg("-sname")
-        .arg(format!(
-            "bt_e2e_otp_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                % 100_000
-        ))
-        .arg("-setcookie")
-        .arg(E2E_COOKIE)
-        .args(&pa_args)
-        .current_dir(project_dir)
-        .env("BEAMTALK_WORKSPACE", "e2e-otp-test")
-        .env("BEAMTALK_NO_FILE_LOG", "1")
-        .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start BEAM node for OTP app test");
+    let mut beam_child =
+        beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+            .arg("-noshell")
+            .arg("-sname")
+            .arg(format!(
+                "bt_e2e_otp_{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    % 100_000
+            ))
+            .arg("-setcookie")
+            .arg(E2E_COOKIE)
+            .args(&pa_args)
+            .current_dir(project_dir)
+            .env("BEAMTALK_WORKSPACE", "e2e-otp-test")
+            .env("BEAMTALK_NO_FILE_LOG", "1")
+            .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Failed to start BEAM node for OTP app test");
 
     // Read stdout lines looking for RUNNING_APPS and BEAMTALK_PORT.
     // The eval command prints RUNNING_APPS before BEAMTALK_PORT.

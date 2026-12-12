@@ -284,18 +284,18 @@ A test that runs past its framework's timeout fails the pull request. That means
 
 **Build and test time, measured apart.** Of the 19.2 minute step: build 4.8 minutes, nextest run 14.3 minutes, doctests 0.1. The hermetic-home step adds 2.2 minutes, 1.7 of them a recompile (Evidence 1.3).
 
-**Decision.** The fast tier runs as nextest partitions. Three to start. In step A of decision 1 each partition builds; in step B they share the archive.
+**Decision.** The fast tier runs as nextest partitions. Three were tried first; measurement (below) moved it to four. In step A of decision 1 each partition builds; in step B they share the archive.
 
-- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job is not partitioned at all.
-- **The proof that the shards cover every test once** is `check-rust-platform-partition`, generalised to any filterset. It runs in one shard.
+- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job was not partitioned before BT-6076; it now uses `slice:`.
+- **The proof that the shards cover every test once** is `check-rust-partition FILTERSET MODE N`, the old `check-rust-platform-partition` generalised to any filterset and mode; `check-rust-platform-partition` (macOS, `count:`) and `check-rust-linux-partition` (`slice:`) both call it. It runs in one shard.
 - **Doctests** run in shard 1 while shards build (step A), and in the build job once they do not (step B).
 - **The hermetic-home check** runs in one shard. In step B it runs from the archive, so it does not recompile.
 - **The 182-second test** (`the_construct_matrix_compiles_through_erlc`) is split per construct family, as BT-3888 did for the corpus tier. One test must not set the floor for a shard.
 - **The number of shards** is whatever keeps a shard's test time under five minutes. It is one number in the shard table (decision 8).
 
-**Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners gives each a third of the work, about 5 minutes instead of 14.3.
+**Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners was the first estimate: a third of the work each, about 5 minutes instead of 14.3. Measurement replaced it (below): three runners took 5.8 minutes of tests each, so the count is four.
 
-**Not yet known.** Whether the four slots were limited by CPU. 40% of the time is subprocess tests that start a BEAM node and wait. If they mostly wait, more test threads on one runner could buy part of the gain for free. The implementation issue runs the suite once with `--test-threads 8` before fixing the shard count.
+**Measured (BT-6076).** One unsharded fast-tier run on a CI runner (4 cores, 16 GB), with the default 4 test threads and with `--test-threads 8`: the 8-thread nextest run took 1,097 s; the default-thread step, which includes a rebuild, took 1,138 s. A second 8-thread run on the same runner took about 800 s, so run-to-run noise (about 35%) is larger than any effect of the thread count. The suite is CPU-bound; more threads on one runner buy nothing reliable, and the answer to open question 1 is to shard. Three `slice:i/3` shards ran 4,721, 4,720 and 4,720 tests in 347, 348 and 342 s of nextest, so `slice:` balances well. That is 5.8 minutes of tests per shard, over the five-minute aim, so the count is four. Four `slice:i/4` shards (one PR run) ran 3,542, 3,542, 3,541 and 3,541 tests in 260, 247, 163 and 145 s of nextest, all under five minutes; `slice:` deals by test count, not time, so the time per shard is uneven (the `cli` and `compiler_tests` binaries land in shards 1 and 2). The jobs took 11.3, 11.1, 8.0 and 7.6 minutes: 3.7 to 5.4 minutes of `just build`, then the tests. Shard 1 also runs the hermetic-home check (2.2 minutes with its recompile) and the doctests; it saves the Rust cache. That is 38.0 runner-minutes and 11.3 minutes of wall-clock for the Rust tier, against 22.4 for the unsharded job, which was also the longest job. The ten-run measurement the issue asks for is made after this lands; the step A column below is corrected from it.
 
 **Alternatives.**
 
@@ -401,7 +401,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 | Job | Today | Step A | Step B | How |
 |---|---|---|---|---|
 | `build` | none | none | 6.5 | 4.8 build and test compile, doctests, about 1.5 to pack and upload |
-| Rust shards | 22.4 | 3 × 10.2 + 2.2 | 3 × 6 + 0.5 | 14.3 of tests in three; each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
+| Rust shards | 22.4 | 3 × 10.2 + 2.2 (estimate); 38.0 measured in one run with 4 shards (11.3, 11.1, 8.0, 7.6) | 3 × 6 + 0.5 (the three-shard estimate; to be restated for four from the ten-run measurement) | 14.3 of tests in three (estimate); each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
 | EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests; full build (A) or download and test-profile compile (B) |
 | `test-beam` | 9.5 | 9.5 | 6 | no build in B |
 | Integration, two jobs | 14.6 | 2 × 9.5 | 2 × 6.5 | split so neither is the longest job; each builds in A |
@@ -409,7 +409,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 | `test-install` | 9.9 | 9.9 | 9.9 | unchanged |
 | Path-gated jobs, weighted by how often they run | 6.9 | 6.9 | 5.4 | `check-release-build`, `test-cluster`, `test-dialyzer`, `test-desktop`, `core-diff-modes` |
 | `otp-matrix`, `changes`, `docs-checks`, `ci-ok` | 2.4 | 2.4 | 2.4 | unchanged |
-| **Runner-minutes** | **86.9** | **about 97** | **about 75** | |
+| **Runner-minutes** | **86.9** | **about 97** (three-shard estimate) | **about 75** (three-shard estimate) | |
 | **Wall-clock** | **23.1** | **about 12.5** | **about 13.5** | A: the longest shard. B: the build, then the longest consumer |
 
 The per-job column for today adds up to the measured median only roughly; job medians do not sum to a run median.
@@ -542,7 +542,7 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 ### Keep one build per job
 
 - **Contributor:** "Each job stands alone. I can re-run one failed job at any time, and a broken artifact upload cannot fail ten jobs at once."
-- **Maintainer:** "It is the simplest graph and the fastest wall-clock. Three building Rust shards finish in about 10 minutes. A build job is a single point of failure in front of everything, and it needs run-only recipes, three artifacts and special handling for doctests and the integration suites."
+- **Maintainer:** "It is the simplest graph and the fastest wall-clock. Four building Rust shards finish in about 12 to 13 minutes (three were measured at 13 to 15). A build job is a single point of failure in front of everything, and it needs run-only recipes, three artifacts and special handling for doctests and the integration suites."
 - **Answer.** This argument is why the design does it first (decision 1, step A). Step B is then a separate choice: about 20 runner-minutes saved on every pull request, and a shard added later costs a minute instead of five, against the machinery listed. The proof step decides with numbers.
 
 ### Keep the full OTP window on every merge

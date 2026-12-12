@@ -129,15 +129,16 @@ fn invoke_erlfmt(
         let action = if check_only { "check" } else { "write" };
         let eval_expr = ErlangEval::new(file.as_str()).build(check_only);
 
-        let output = beamtalk_process::erl::ErlCommand::probe()
-            .arg("-noshell")
-            .arg("-pa")
-            .arg(ebin_dir.as_str())
-            .arg("-eval")
-            .arg(&eval_expr)
-            .output()
-            .into_diagnostic()
-            .map_err(|e| miette::miette!("Failed to run erlfmt on '{}': {e}", file))?;
+        let output =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .arg("-noshell")
+                .arg("-pa")
+                .arg(ebin_dir.as_str())
+                .arg("-eval")
+                .arg(&eval_expr)
+                .output()
+                .into_diagnostic()
+                .map_err(|e| miette::miette!("Failed to run erlfmt on '{}': {e}", file))?;
 
         match output.status.code() {
             Some(code) if code == i32::from(erlang_eval::exit_codes::SUCCESS) => {

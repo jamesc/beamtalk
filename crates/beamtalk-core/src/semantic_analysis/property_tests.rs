@@ -20,7 +20,7 @@ use proptest::prelude::*;
 
 use crate::test_helpers::test_support::near_valid_from;
 
-use crate::source_analysis::{lex_with_eof, parse};
+use crate::test_helpers::test_support::parse_with_diagnostics;
 
 use super::{AnalysisContext, ClassHierarchy, analyse, analyse_full, infer_types};
 
@@ -64,12 +64,6 @@ fn known_var_names() -> impl Strategy<Value = Vec<String>> {
 // Helpers
 // ============================================================================
 
-/// Parse source into (Module, parse diagnostics).
-fn parse_source(source: &str) -> (crate::ast::Module, Vec<crate::source_analysis::Diagnostic>) {
-    let tokens = lex_with_eof(source);
-    parse(tokens)
-}
-
 // ============================================================================
 // Property tests
 // ============================================================================
@@ -85,14 +79,14 @@ proptest! {
     /// block analysis, validators) must handle any parsed AST without panicking.
     #[test]
     fn analyse_never_panics(input in "\\PC{0,500}") {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let _result = analyse(&module);
     }
 
     /// Property 1b: `analyse` never panics on near-valid structured input.
     #[test]
     fn analyse_never_panics_near_valid(input in near_valid_from(FRAGMENTS)) {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let _result = analyse(&module);
     }
 
@@ -104,7 +98,7 @@ proptest! {
         input in near_valid_from(FRAGMENTS),
         vars in known_var_names(),
     ) {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let var_refs: Vec<&str> = vars.iter().map(String::as_str).collect();
         let _result = analyse_full(&module, AnalysisContext::default().with_known_vars(&var_refs));
     }
@@ -112,7 +106,7 @@ proptest! {
     /// Property 3: Semantic diagnostic spans are within input bounds.
     #[test]
     fn semantic_diagnostic_spans_within_input(input in "\\PC{0,500}") {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let result = analyse(&module);
         let input_len = u32::try_from(input.len()).unwrap_or(u32::MAX);
         for diag in &result.diagnostics {
@@ -138,21 +132,21 @@ proptest! {
     /// Property 4: Class hierarchy building never panics.
     #[test]
     fn class_hierarchy_never_panics(input in "\\PC{0,500}") {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let (_hierarchy, _diags) = ClassHierarchy::build(&module);
     }
 
     /// Property 4b: Class hierarchy building never panics on near-valid input.
     #[test]
     fn class_hierarchy_never_panics_near_valid(input in near_valid_from(FRAGMENTS)) {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let (_hierarchy, _diags) = ClassHierarchy::build(&module);
     }
 
     /// Property 5: Type inference never panics.
     #[test]
     fn type_inference_never_panics(input in "\\PC{0,500}") {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let (hierarchy, _) = ClassHierarchy::build(&module);
         let _type_map = infer_types(&module, &hierarchy, None);
     }
@@ -160,7 +154,7 @@ proptest! {
     /// Property 5b: Type inference never panics on near-valid input.
     #[test]
     fn type_inference_never_panics_near_valid(input in near_valid_from(FRAGMENTS)) {
-        let (module, _) = parse_source(&input);
+        let (module, _) = parse_with_diagnostics(&input);
         let (hierarchy, _) = ClassHierarchy::build(&module);
         let _type_map = infer_types(&module, &hierarchy, None);
     }
