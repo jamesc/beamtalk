@@ -15,7 +15,7 @@ use crate::ast::{ClassDefinition, Module};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 mod builtins;
 pub(crate) mod class_info;
 mod class_map;
@@ -78,9 +78,9 @@ pub struct ClassHierarchy {
     classes: class_map::ClassMap,
     /// Per-class selector → method-vec index for instance methods.
     /// Enables O(1) selector lookups instead of linear scans.
-    method_indexes: SelectorIndexMap,
+    method_indexes: Arc<SelectorIndexMap>,
     /// Per-class selector → method-vec index for class methods.
-    class_method_indexes: SelectorIndexMap,
+    class_method_indexes: Arc<SelectorIndexMap>,
     /// Names of synthetic protocol class entries.
     ///
     /// Tracked so `merge()` can prefer real class definitions over
@@ -170,11 +170,11 @@ impl ClassHierarchy {
             if let Some(info) = self.classes.get_unrecorded(name) {
                 let mi = Self::build_selector_index(&info.methods);
                 let cmi = Self::build_selector_index(&info.class_methods);
-                self.method_indexes.insert(name.clone(), mi);
-                self.class_method_indexes.insert(name.clone(), cmi);
+                Arc::make_mut(&mut self.method_indexes).insert(name.clone(), mi);
+                Arc::make_mut(&mut self.class_method_indexes).insert(name.clone(), cmi);
             } else {
-                self.method_indexes.remove(name);
-                self.class_method_indexes.remove(name);
+                Arc::make_mut(&mut self.method_indexes).remove(name);
+                Arc::make_mut(&mut self.class_method_indexes).remove(name);
             }
         }
     }
@@ -185,8 +185,8 @@ impl ClassHierarchy {
     /// so that `resolves_selector` / `find_method` use O(1) lookups.
     pub fn rebuild_all_indexes(&mut self) {
         let (mi, cmi) = Self::build_all_indexes(&self.classes);
-        self.method_indexes = mi;
-        self.class_method_indexes = cmi;
+        self.method_indexes = Arc::new(mi);
+        self.class_method_indexes = Arc::new(cmi);
     }
     /// Build a class hierarchy from built-in definitions and a parsed module.
     ///
@@ -218,7 +218,7 @@ impl ClassHierarchy {
         {
             let (mi, cmi) = Self::build_all_indexes(&hierarchy.classes);
             debug_assert!(
-                mi == hierarchy.method_indexes && cmi == hierarchy.class_method_indexes,
+                mi == *hierarchy.method_indexes && cmi == *hierarchy.class_method_indexes,
                 "incremental reindex diverged from a full rebuild"
             );
         }
@@ -313,8 +313,8 @@ impl ClassHierarchy {
     pub fn empty() -> Self {
         Self {
             classes: class_map::ClassMap::from(HashMap::new()),
-            method_indexes: HashMap::new(),
-            class_method_indexes: HashMap::new(),
+            method_indexes: Arc::default(),
+            class_method_indexes: Arc::default(),
             protocol_classes: HashSet::new(),
             knowledge_scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(
             ),
@@ -338,8 +338,8 @@ impl ClassHierarchy {
                 let (method_indexes, class_method_indexes) = Self::build_all_indexes(&classes);
                 Self {
                     classes,
-                    method_indexes,
-                    class_method_indexes,
+                    method_indexes: Arc::new(method_indexes),
+                    class_method_indexes: Arc::new(class_method_indexes),
                     protocol_classes: HashSet::new(),
                     knowledge_scope:
                         crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(),
@@ -705,12 +705,11 @@ impl ClassHierarchy {
     pub fn add_from_beam_meta(&mut self, classes: Vec<ClassInfo>) -> bool {
         let mut inserted: Vec<EcoString> = Vec::new();
         for info in classes {
-            if !Self::is_builtin_class(&info.name)
-                && let std::collections::hash_map::Entry::Vacant(e) =
-                    self.classes.entry(info.name.clone())
-            {
-                inserted.push(info.name.clone());
-                e.insert(info);
+            if !Self::is_builtin_class(&info.name) {
+                let name = info.name.clone();
+                if self.classes.insert_if_vacant(name.clone(), info) {
+                    inserted.push(name);
+                }
             }
         }
         // Only the inserted classes need indexing; builtin indexes stay (BT-5910).
@@ -725,19 +724,21 @@ impl ClassHierarchy {
     /// already carry their own package from the `__beamtalk_meta/0` map.
     pub fn stamp_package(&mut self, package: &str) {
         let pkg: EcoString = EcoString::from(package);
-        for (name, info) in &mut self.classes {
-            if info.package.is_none() && !Self::is_builtin_class(name) {
-                info.package = Some(pkg.clone());
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, info| info.package.is_none() && !Self::is_builtin_class(name))
+        {
+            info.package = Some(pkg.clone());
         }
     }
     /// Rewrites every non-builtin class in place (BT-4778: expanding a
     /// dependency's internal aliases in the signatures the LSP indexes).
     pub fn map_class_infos(&mut self, mut f: impl FnMut(&mut ClassInfo)) {
-        for (name, info) in &mut self.classes {
-            if !Self::is_builtin_class(name) {
-                f(info);
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, _| !Self::is_builtin_class(name))
+        {
+            f(info);
         }
     }
     /// Extract `ClassInfo` entries from a parsed module without diagnostics.
@@ -813,8 +814,8 @@ impl ClassHierarchy {
     /// Insert (or replace) a class entry under `name`. A write: not recorded.
     ///
     /// **Important:** call [`rebuild_all_indexes()`](Self::rebuild_all_indexes) afterwards.
-    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) -> Option<ClassInfo> {
-        self.classes.insert(name, info)
+    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) {
+        self.classes.insert(name, info);
     }
     /// Merge another hierarchy's user-defined classes into this one.
     ///
@@ -859,8 +860,8 @@ impl ClassHierarchy {
         for name in names {
             if !builtins::is_builtin_class(name) {
                 self.classes.remove(name);
-                self.method_indexes.remove(name);
-                self.class_method_indexes.remove(name);
+                Arc::make_mut(&mut self.method_indexes).remove(name);
+                Arc::make_mut(&mut self.class_method_indexes).remove(name);
                 self.protocol_classes.remove(name);
             }
         }

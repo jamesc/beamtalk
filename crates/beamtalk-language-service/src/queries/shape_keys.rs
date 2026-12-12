@@ -20,7 +20,7 @@
 //! types it normally; the receiver or the enclosing literal is then found by
 //! the placeholder.
 
-use crate::queries::{enrich_hierarchy_with_inferred_returns, type_of_parsed};
+use crate::queries::{FileAnalysis, type_of_parsed};
 use crate::{Completion, CompletionKind};
 use beamtalk_core::ast::{Expression, Literal, MapPair, Module};
 use beamtalk_core::ast_walker::{for_each_expr_seq, walk_expression};
@@ -175,18 +175,22 @@ pub(crate) fn compute_shape_key_completions(
 
     let protocol_registry =
         crate::queries::protocols_for_module(protocol_registry, &module, hierarchy);
-    let (enriched, type_map) = enrich_hierarchy_with_inferred_returns(
+    // The patched source is a different tree from the file's own module, so it
+    // is typed here and not from the file's cached analysis; when no shape
+    // matches, the caller completes from that cached analysis instead.
+    let analysis = FileAnalysis::compute(
         &module,
         hierarchy,
         native_types,
         &protocol_registry,
         Some(&aliases),
     );
-    let hierarchy = enriched.as_ref().unwrap_or(hierarchy);
+    let hierarchy = analysis.hierarchy(hierarchy);
+    let type_map = analysis.type_map();
 
     match site.kind {
-        SiteKind::KeyedRead => keyed_read_completions(&module, &type_map),
-        SiteKind::Literal => literal_completions(&module, &type_map, hierarchy, &aliases),
+        SiteKind::KeyedRead => keyed_read_completions(&module, type_map),
+        SiteKind::Literal => literal_completions(&module, type_map, hierarchy, &aliases),
     }
 }
 

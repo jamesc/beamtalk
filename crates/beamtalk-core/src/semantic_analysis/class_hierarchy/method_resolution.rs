@@ -224,6 +224,25 @@ impl ClassHierarchy {
         None
     }
 
+    /// A copy of this hierarchy with `inferred` return types applied, as an
+    /// overlay on it: every class `inferred` does not name is shared with
+    /// `self`, not copied (BT-6041).
+    ///
+    /// [`Self::apply_inferred_return_types`] on a clone, but the clone is a
+    /// pointer copy per class (class entries and selector indexes are
+    /// reference-counted), and only the classes owning an inferred method are
+    /// copied. The LSP derives one of these per file version instead of
+    /// cloning the merged project hierarchy per request.
+    #[must_use]
+    pub fn with_inferred_return_types(
+        &self,
+        inferred: &HashMap<(EcoString, EcoString, bool), InferredType>,
+    ) -> Self {
+        let mut overlay = self.clone();
+        overlay.apply_inferred_return_types(inferred);
+        overlay
+    }
+
     /// Applies inferred method return types to user-defined classes.
     ///
     /// Updates `MethodInfo.return_type` for methods that have no explicit annotation
