@@ -4,6 +4,7 @@
 //! Stub-registry resolution tests (ADR 0075 Phase 2): project/package/distribution/auto-extract precedence, version-drift detection, and cross-package collision checks for dependency stub registries.
 
 use super::*;
+use crate::commands::test_support::flat_report;
 use beamtalk_package::ffi_type_registry::{
     DependencyStubsDir, StubLayer, distribution_stubs_dir, load_dependency_stub_registries,
     load_project_stub_registry,
@@ -399,7 +400,7 @@ fn test_build_fails_on_broken_stub_file() {
     let err = build(project_path.as_str(), &default_options(), true)
         .expect_err("build should fail on broken stub file");
     assert!(
-        format!("{err:?}").contains("stub declarations contain errors"),
+        flat_report(&err).contains("stub declarations contain errors"),
         "unexpected error: {err:?}"
     );
 }

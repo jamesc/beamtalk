@@ -1711,7 +1711,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let err = resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
             .unwrap_err();
-        let err = format!("{err:?}");
+        let err = crate::commands::test_support::flat_report(&err);
         assert!(
             err.contains("Circular dependency detected: pkg_a -> pkg_b -> pkg_a"),
             "the error must name the cycle path: {err}"

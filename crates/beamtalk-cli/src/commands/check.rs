@@ -214,6 +214,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::test_support::flat_report;
     use camino::{Utf8Path, Utf8PathBuf};
     use tempfile::TempDir;
 
@@ -258,7 +259,7 @@ mod tests {
         let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
             .expect_err("check should fail on syntax error");
         assert!(
-            format!("{err:?}").contains("check failed"),
+            flat_report(&err).contains("check failed"),
             "unexpected error: {err:?}"
         );
 
@@ -286,7 +287,7 @@ mod tests {
         let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
             .expect_err("check should fail on type error");
         assert!(
-            format!("{err:?}").contains("check failed"),
+            flat_report(&err).contains("check failed"),
             "unexpected error: {err:?}"
         );
 
@@ -363,7 +364,7 @@ mod tests {
         let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
             .expect_err("check should fail");
         assert!(
-            format!("{err:?}").contains("2 of 2 file(s) contain errors"),
+            flat_report(&err).contains("2 of 2 file(s) contain errors"),
             "unexpected error: {err:?}"
         );
 
@@ -421,7 +422,7 @@ mod tests {
         let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
             .expect_err("check should fail on broken stub");
         assert!(
-            format!("{err:?}").contains("stub declarations contain errors"),
+            flat_report(&err).contains("stub declarations contain errors"),
             "unexpected error: {err:?}"
         );
     }
@@ -469,7 +470,7 @@ mod tests {
             &beamtalk_core::CompilerOptions::default(),
         )
         .expect_err("an undefined selector must be reported as does-not-understand");
-        assert!(format!("{err:?}").contains("check failed"), "{err:?}");
+        assert!(flat_report(&err).contains("check failed"), "{err:?}");
     }
 
     #[test]

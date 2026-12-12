@@ -481,6 +481,20 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
     port
 }
 
+/// A miette report's `Debug` rendering with every run of whitespace collapsed
+/// to one space (BT-6027).
+///
+/// miette's `Debug` output hard-wraps at a fixed width, so a message that
+/// embeds a long temp path (macOS `/private/var/folders/...`) can break
+/// between any two words of the phrase a test asserts on. Assert on this
+/// instead of on `format!("{err:?}")` directly.
+pub(crate) fn flat_report(err: &miette::Report) -> String {
+    format!("{err:?}")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BeamtalkHomeOverride, real_home_guard};
