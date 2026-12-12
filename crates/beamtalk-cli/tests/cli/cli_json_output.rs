@@ -231,6 +231,41 @@ fn test_json_reports_per_test_results_and_summary() {
     }
 }
 
+/// BT-6061: `--profile` adds the runtime's report as the document's `profile`;
+/// the human table moves to stderr with the rest of the human report.
+#[test]
+fn test_json_profile_reports_the_methods_of_the_run() {
+    let project = cli_common::fixture_project();
+    cli_common::add_actor_test(project.path());
+    let (code, json, stderr) = run_json(project.path(), &["test", "--profile", "--format", "json"]);
+    assert_eq!(code, 0, "{json}");
+    let profile = &json["profile"];
+    has_keys(profile, &["wall_ms", "methods"]);
+    assert!(profile["wall_ms"].as_f64().unwrap() >= 0.0);
+    let ping = profile["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["class"] == "Pinger" && m["selector"] == "ping")
+        .unwrap_or_else(|| panic!("no Pinger>>ping in {profile}"));
+    has_keys(ping, &["calls", "total_us", "mean_us", "errors"]);
+    assert!(ping["calls"].as_u64().unwrap() >= 3, "{ping}");
+    assert_eq!(ping["errors"], 0);
+    assert!(
+        stderr.contains("Pinger>>ping"),
+        "the human table moves to stderr: {stderr}"
+    );
+}
+
+/// Without `--profile` the document has no `profile`.
+#[test]
+fn test_json_has_no_profile_unless_asked() {
+    let project = cli_common::fixture_project();
+    let (code, json, _) = run_json(project.path(), &["test", "--format", "json"]);
+    assert_eq!(code, 0, "{json}");
+    assert!(json.get("profile").is_none(), "{json}");
+}
+
 #[test]
 fn test_json_failure_exits_1_with_message() {
     let project = cli_common::fixture_project();

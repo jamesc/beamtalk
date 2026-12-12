@@ -122,6 +122,15 @@ Reductions are the stable signal. **Wall time is within run-to-run spread** (the
 | `Telemetry` events and handlers, `ActorSpawned` / `ActorStopped` | Independent of the aggregates | Unchanged |
 | Code that read aggregates without ever calling `Tracing enable` | Worked | Must call `Tracing enableStats` first |
 
+### Profiling one block: `Tracing profile:` (BT-6061)
+
+Stats on and off by hand is the wrong tool for "what is slow?": it is a global mode that has to be remembered and switched back. `Tracing profile: [ ... ]` is the first thing to reach for. It turns the stats on for the block only, runs it, puts the flag back as it was (also when the block raises), and answers a `TracingProfile`: the block's value, the wall time, and the top N `{Class, Selector}` entries (10 unless `Tracing profile: [ ... ] top: n`) by total time then call count, each with calls, total and mean time and errors.
+
+- **Scoping: snapshot and diff.** The profile reads the class counters when it starts and again when it ends and reports the difference. Nothing is zeroed when stats were already on, so another reader's numbers are untouched, and earlier activity is excluded. A `Tracing clear` (or stats switched off and on) inside the window zeroes the counters: the report then holds what ran since.
+- **Overlapping profiles are allowed**, in one process or several. Each reports everything that ran on the node during its own window, not just its own block's sends. The trace store counts the profiles in flight and puts the stats flag back, to its state before the first one, when the last ends or its process dies. Stats switched on by hand during a profile stay on.
+- **One runtime entry point**, `beamtalk_tracing:run_profiled/2`, behind `Tracing profile:`, the MCP `profile` tool and REPL op, the `profile: true` option of the MCP `test` tool and the `test` / `test-all` ops, and `beamtalk test --profile`. The report is rendered once (`profile_text/1` for the table, `profile_json/1` for JSON).
+- Only actor sends are counted, as everywhere else in this amendment. Native `EUnit` modules are not profiled by `beamtalk test --profile`.
+
 ## Amendment (2026-10-28): dispatch events are opt-in (BT-4113)
 
 This amendment changes a contract: the `[beamtalk, actor, dispatch, start | stop | exception]` telemetry events (see "Telemetry Events" below) are no longer emitted for every actor send. The always-on `{Class, Selector}` aggregates (BT-4103 amendment), the `Tracing` method surface and results, trace capture, the `Telemetry` facade's own events and the `[beamtalk, actor, lifecycle, *]` events are unchanged.

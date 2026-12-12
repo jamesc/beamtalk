@@ -7629,6 +7629,34 @@ Tracing is opt-in, at two levels. While both are off (the default) an actor send
 
 `bottlenecks:`, `healthFor:` and `systemHealth` read live process state, so they work with both levels off.
 
+### Finding What Is Slow: `Tracing profile:`
+
+Start here. `Tracing profile: [ ... ]` turns the per-class stats on for one block, runs it, puts the stats back as they were (also when the block raises), and answers a `TracingProfile`: the block's value, its wall time and the methods that cost the most.
+
+```beamtalk
+c := Counter spawn
+profile := Tracing profile: [10 timesRepeat: [c increment]. c getValue]
+profile value
+// => 10
+profile
+// => Profile: 0.412 ms wall, value 10
+//      method                            calls    total us     mean us  errors
+//      Counter>>increment                   10         212      21.200       0
+//      Counter>>getValue                     1          18      18.000       0
+profile methods first
+// => #{#class => "Counter", #selector => #increment, #calls => 10, #total_us => 212, #mean_us => 21.2, #errors => 0}
+
+// The 3 most expensive methods instead of 10
+Tracing profile: [workload run] top: 3
+```
+
+- `methods` is a list of dictionaries, ordered by total time then call count, at most `top` (default 10). `errors` counts calls that raised or timed out. `profile asDictionary` is `#{#value, #wall_ms, #methods}`, the shape the MCP `profile` tool returns.
+- Only what ran during the block is counted. Earlier activity is excluded, and stats that were already on stay on with their numbers untouched. A block that raises restores the stats, then re-raises.
+- Profiles may overlap (nested, or from several processes). Each one reports everything that ran on the node in its own window.
+- Only actor sends are counted. A block passed to `profile:` can read variables of the surrounding code but not assign them (ADR 0133): return the value from the block instead.
+- A non-Block argument raises `type_error`; `top:` must be a positive Integer.
+- The same report is available from MCP (`profile`, and `profile: true` on the `test` tool) and the CLI (`beamtalk test --profile`, in `--format json` as `profile`). See [surface parity](development/surface-parity.md).
+
 ### Tracing Lifecycle
 
 ```beamtalk

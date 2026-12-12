@@ -317,6 +317,37 @@ pub fn fixture_project() -> TempDir {
     dir
 }
 
+/// Add an actor and a test that sends it three messages, for `beamtalk test
+/// --profile` (BT-6061): the profile has a `Pinger>>ping` row with 3 calls.
+#[allow(dead_code)]
+pub fn add_actor_test(root: &Path) {
+    std::fs::write(
+        root.join("src/Pinger.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         /// Answers pings, for the profile tests.\n\
+         Actor subclass: Pinger\n\
+         \n\
+         \x20\x20ping => 1\n",
+    )
+    .expect("write src/Pinger.bt");
+    std::fs::write(
+        root.join("test/PingerTest.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         TestCase subclass: PingerTest\n\
+         \n\
+         \x20\x20testPing =>\n\
+         \x20\x20\x20\x20p := Pinger spawn\n\
+         \x20\x20\x20\x20p ping\n\
+         \x20\x20\x20\x20p ping\n\
+         \x20\x20\x20\x20self assert: p ping equals: 1\n",
+    )
+    .expect("write test/PingerTest.bt");
+}
+
 /// A directory component long enough that any absolute path under it, quoted
 /// in an error message, runs past miette's 80-column wrap (as a macOS
 /// `/private/var/folders/…` temp path does). See [`long_path_dir`].
