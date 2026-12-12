@@ -44,6 +44,11 @@ pub(crate) const LOCAL_TIMEOUT: Duration = Duration::from_mins(2);
 /// ls-remote), unless `BEAMTALK_GIT_TIMEOUT_SECS` overrides it.
 pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_mins(5);
 
+/// Deadline for a network probe a caller can fall back from (a preflight check
+/// whose answer is optional), so an unreachable remote does not stall it for
+/// the full [`NETWORK_TIMEOUT`].
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Environment variable that replaces [`NETWORK_TIMEOUT`], in whole seconds.
 pub(crate) const NETWORK_TIMEOUT_ENV: &str = "BEAMTALK_GIT_TIMEOUT_SECS";
 
@@ -113,10 +118,22 @@ impl fmt::Display for GitError {
                 }
                 write!(
                     f,
-                    " did not finish within {}s and was stopped. Check your network connection, \
-                     or raise the limit with {NETWORK_TIMEOUT_ENV}=<seconds>.",
+                    " did not finish within {}s and was stopped.",
                     limit.as_secs().max(1)
-                )
+                )?;
+                // The network hints only make sense for a remote operation, and
+                // the env override only for the limit it sets.
+                if remote.is_some() {
+                    write!(f, " Check your network connection")?;
+                    if *limit == network_timeout() {
+                        write!(
+                            f,
+                            ", or raise the limit with {NETWORK_TIMEOUT_ENV}=<seconds>"
+                        )?;
+                    }
+                    write!(f, ".")?;
+                }
+                Ok(())
             }
             Self::Failed {
                 command,
@@ -551,6 +568,26 @@ mod tests {
         assert!(msg.contains("needs credentials"), "{msg}");
         assert!(msg.contains("GIT_TERMINAL_PROMPT"), "{msg}");
         drop(stub);
+    }
+
+    #[test]
+    fn timeout_hints_are_only_for_remote_operations() {
+        let local = GitError::TimedOut {
+            command: "git status".to_string(),
+            remote: None,
+            limit: LOCAL_TIMEOUT,
+        };
+        assert!(!local.to_string().contains("network"), "{local}");
+        let remote = GitError::TimedOut {
+            command: "git push".to_string(),
+            remote: Some("origin".to_string()),
+            limit: network_timeout(),
+        };
+        let msg = remote.to_string();
+        assert!(
+            msg.contains("'origin'") && msg.contains(NETWORK_TIMEOUT_ENV),
+            "{msg}"
+        );
     }
 
     #[test]

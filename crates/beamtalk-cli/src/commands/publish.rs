@@ -422,9 +422,12 @@ fn ensure_tag_absent(
     // down) and there's a local tag to report instead, fall back to the
     // local-only verdict rather than turning what used to be an instant,
     // network-free local conflict into a network error.
-    let remote_exists = match git_exec::run_network_unchecked(
+    // A short deadline: this is a preflight probe with a local fallback, so an
+    // unreachable `origin` should not stall it for the full network timeout.
+    let remote_exists = match git_exec::run_unchecked(
         &["ls-remote", "--tags", "origin", tag],
         project_root.as_std_path(),
+        git_exec::PROBE_TIMEOUT,
     ) {
         Ok(output) if output.success => !output.stdout_trimmed().is_empty(),
         Ok(output) if !local_exists => {
@@ -507,20 +510,19 @@ fn create_and_push_tag(project_root: &Utf8Path, tag: &str, version: &str) -> Res
     }
 
     let push_args = ["push", "origin", tag];
-    let push = git_exec::run_network_unchecked(&push_args, project_root.as_std_path())
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to push tag '{tag}'"))?;
-    if !push.success {
-        let failure = git_exec::failed(&push_args, &push);
-        miette::bail!(
-            "Failed to push tag '{tag}' to origin:\n{failure}\n\n  \
-             The tag was created locally — push it manually with `git push origin {tag}` \
-             once the issue is resolved, or delete it with `git tag -d {tag}` to retry \
-             `beamtalk publish` from scratch."
-        );
-    }
-
-    Ok(())
+    // A timeout or a failure to start git leaves the tag in the same state as a
+    // rejected push, so all three get the same recovery guidance.
+    let failure = match git_exec::run_network_unchecked(&push_args, project_root.as_std_path()) {
+        Ok(push) if push.success => return Ok(()),
+        Ok(push) => git_exec::failed(&push_args, &push),
+        Err(e) => e,
+    };
+    miette::bail!(
+        "Failed to push tag '{tag}' to origin:\n{failure}\n\n  \
+         The tag was created locally — push it manually with `git push origin {tag}` \
+         once the issue is resolved, or delete it with `git tag -d {tag}` to retry \
+         `beamtalk publish` from scratch."
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -699,19 +701,17 @@ fn commit_and_push_index(
         );
     }
 
-    let push = git_exec::run_network_unchecked(&["push"], index_root.as_std_path())
-        .into_diagnostic()
-        .wrap_err("Failed to push registry index changes")?;
-    if !push.success {
-        let failure = git_exec::failed(&["push"], &push);
-        miette::bail!(
-            "Failed to push registry index changes:\n{failure}\n\n  \
-             The release tag was already pushed and the index commit exists locally at \
-             '{index_root}' — push it manually with `git push` once the issue is resolved."
-        );
-    }
-
-    Ok(())
+    // As for the tag push: a timeout leaves the same state as a rejected push.
+    let failure = match git_exec::run_network_unchecked(&["push"], index_root.as_std_path()) {
+        Ok(push) if push.success => return Ok(()),
+        Ok(push) => git_exec::failed(&["push"], &push),
+        Err(e) => e,
+    };
+    miette::bail!(
+        "Failed to push registry index changes:\n{failure}\n\n  \
+         The release tag was already pushed and the index commit exists locally at \
+         '{index_root}' — push it manually with `git push` once the issue is resolved."
+    )
 }
 
 #[cfg(test)]
