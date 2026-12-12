@@ -93,7 +93,7 @@ Value subclass: ValueTypeLoopGuardLift
       ]
     -1
 
-  /// A nested counted loop keeps its own `StateAcc` (bt2363); it must still answer.
+  /// A nested counted loop writing an outer local is `DirectParams` (BT-6095, was bt2363); it must still answer.
   nestedCounted =>
     total := 0
     3 timesRepeat: [2 timesRepeat: [total := total + (self weigh: 0)]]

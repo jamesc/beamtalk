@@ -412,6 +412,9 @@ No field is written. A value type keeps this guard only because the inner loop w
 `{value, StateAcc}`; in a cell scope BT-6032 already lets an inner `DirectParams` / `TupleAcc` loop
 return its locals as a tuple that the outer loop rebinds.
 
+- **Status: done (BT-6095, PR #6318).** Census 33 to 0 as predicted; the guard, its fault and the
+  `NestedCountedLoopMutation` label are deleted (89 production lines out, 22 in). The text below is the
+  plan as measured before the change.
 - **Replacement.** The BT-6032 lowering, for value types too. No new shape.
 - **Prototype (E1).** One condition changed (`nested_counted_loops_lifted` also for `CodeGenContext::ValueType`).
   Census: 33 value-type nodes `StateAcc` to `DirectParams`, nothing else moved, verifier clean over
@@ -633,7 +636,8 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    `SelfSendInBody` or `InlineConditionalThreadedWrite`; `value_type_loop_guard_lift_corpus`
    proves it (`Fault::KeepValueTypeLoopGuards`). Value-type `StateAcc` sites in the corpus:
    425 to 175 (the estimate of about 101 assumed `vnc` as well).
-   **Family B done (BT-6032).** The nested counted-loop guard is lifted in a cell scope
+   **Family B done (BT-6032; value types BT-6095, which also deleted the guard, its fault and the
+   `NestedCountedLoopMutation` label: read the rest as the BT-6032 state).** The nested counted-loop guard is lifted in a cell scope
    (`LoopGuards::nested_counted_loops_need_state`) unless the inner counted loop is itself
    `StateAcc` (`BodyEffects::nested_counted_loop_is_state_acc`); a value type keeps it. The case has its own
    label, `StateAccFallbackReason::NestedCountedLoopMutation`, so it no longer hides as
