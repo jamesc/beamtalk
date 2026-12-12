@@ -22,9 +22,6 @@ setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     ok.
 
-cleanup(_) ->
-    ok.
-
 warm_tier_test_() ->
     {setup, fun setup/0, fun cleanup/1, [
         {"a promoted key is served with the ETS table emptied", fun served_without_ets/0},
@@ -100,6 +97,16 @@ table_gone_still_computes() ->
     Key = key(),
     true = ets:delete_all_objects(?TABLE),
     ?assertEqual(c, beamtalk_class_derived_cache:fetch(Key, fun() -> {nocache, c} end)).
+
+%% Erase every warm entry these tests promoted, so they do not spend the
+%% tier's key budget for later suites.
+cleanup(_) ->
+    [
+        persistent_term:erase(K)
+     || {{beamtalk_class_derived_cache, warm, {warm_tier_test, _}} = K, _} <-
+            persistent_term:get()
+    ],
+    ok.
 
 key() ->
     {warm_tier_test, make_ref()}.

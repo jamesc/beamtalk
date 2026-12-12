@@ -108,8 +108,13 @@ after the write that found it in ETS again. Replacing a `persistent_term`
 value triggers a global GC (about 0.1 to 0.3 ms on an idle node,
 see `beamtalk_class_shadow_flags`), so the number of rewrites after one class
 write is the number of *distinct hot keys* the program touches next, each
-paid once: a key fetched only once per generation is never promoted. The
-tier holds at most `?MAX_PROMOTED` keys.
+paid once (concurrent fetchers of one key do not rewrite an entry that already
+holds the current generation): a key fetched only once per generation is never
+promoted. The tier holds at most `?MAX_PROMOTED` keys. The count is a budget,
+not an exact tally (two processes promoting one new key at once count it
+twice) and keys are never erased, so the keys of classes that are created and
+then destroyed stay counted: once the budget is spent the tier degrades to
+ETS-only for keys not already promoted, which costs speed, never correctness.
 
 ## Invalidation
 
@@ -332,20 +337,31 @@ recompute(Key, Gen, Ref, Compute) ->
             catch
                 error:badarg -> ok
             end,
-            promote(warm, Key, Gen, Ref, Value),
+            store_warm(Key, Gen, Ref, Value),
             Value;
         {nocache, Value} ->
             Value
     end.
 
-%% Put `{Gen, Value}` in the warm tier. A new key is admitted only below
-%% `?MAX_PROMOTED`; an existing (stale) key is always replaced. `Gen` is the
-%% generation read before `Value` was derived, so a write that lands now makes
-%% the entry stale on arrival.
+%% Promote an ETS hit into the warm tier. Skipped when the entry already holds
+%% this generation: another process promoted it, and a rewrite would only cost a
+%% global GC (an older-generation process must never overwrite a newer entry).
 -spec promote(warm | cold, term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote(cold, _Key, _Gen, _Ref, _Value) ->
     ok;
 promote(warm, Key, Gen, Ref, Value) ->
+    case persistent_term:get(?PT_KEY(Key), undefined) of
+        {Gen, _} -> ok;
+        _ -> store_warm(Key, Gen, Ref, Value)
+    end.
+
+%% Put `{Gen, Value}` in the warm tier, replacing whatever is there (a repair
+%% after a failed `Valid` check must overwrite an entry of the same generation).
+%% A new key is admitted only below `?MAX_PROMOTED`; an existing key is always
+%% replaced. `Gen` is the generation read before `Value` was derived, so a write
+%% that lands now makes the entry stale on arrival.
+-spec store_warm(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+store_warm(Key, Gen, Ref, Value) ->
     PtKey = ?PT_KEY(Key),
     case persistent_term:get(PtKey, undefined) of
         undefined ->
@@ -353,7 +369,7 @@ promote(warm, Key, Gen, Ref, Value) ->
                 true -> persistent_term:put(PtKey, {Gen, Value});
                 false -> atomics:sub(Ref, ?PROMOTED_SLOT, 1)
             end;
-        _Stale ->
+        _ ->
             persistent_term:put(PtKey, {Gen, Value})
     end.
 
