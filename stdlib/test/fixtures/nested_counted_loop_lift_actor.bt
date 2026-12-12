@@ -1,0 +1,106 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6032: a counted loop nested in another loop, whose inner loop writes an
+// outer local, carries only its threaded locals in a cell scope (an actor
+// method, an actor closure, a class method). The answers are asserted in
+// stdlib/test/nested_counted_loop_lift_test.bt (the class-side column is
+// nested_counted_loop_lift_class.bt); the compile-side proof is
+// `nested_counted_loop_lift_corpus` in beamtalk-codegen.
+
+Actor subclass: NestedCountedLoopLiftActor
+  state: total = 0
+
+  weigh: x => x + 1
+
+  bump => self.total := self.total + 1
+
+  toDoInToDo =>
+    t := 0
+    1 to: 2 do: [:k | 1 to: 2 do: [:x | t := t + x]]
+    t
+
+  timesInTimes =>
+    t := 0
+    2 timesRepeat: [2 timesRepeat: [t := t + 1]]
+    t
+
+  byInBy =>
+    t := 0
+    1
+      to: 4
+      by: 2
+      do: [:k |
+        1
+          to: 4
+          by: 2
+          do: [:x | t := t + x]
+      ]
+    t
+
+  assignedInner =>
+    t := 0
+    1 to: 2 do: [:k | _r := 1 to: 2 do: [:x | t := t + x]]
+    t
+
+  outerAlsoWrites =>
+    t := 0
+    2
+      timesRepeat: [
+        1 to: 2 do: [:x | t := t + x]
+        t := t + 10
+      ]
+    t
+
+  threeLevels =>
+    t := 0
+    2 timesRepeat: [1 to: 2 do: [:y | 1 to: 2 do: [:x | t := t + x]]]
+    t
+
+  whileOuter =>
+    t := 0
+    j := 0
+    [j < 2]
+      whileTrue: [
+        j := j + 1
+        1 to: 2 do: [:x | t := t + x]
+      ]
+    t
+
+  withSelfSend =>
+    t := 0
+    2
+      timesRepeat: [
+        self bump
+        1 to: 2 do: [:x | t := t + (self weigh: x)]
+      ]
+    #[t, self.total]
+
+  withFieldWrite =>
+    t := 0
+    1
+      to: 2
+      do: [:k |
+        1 to: 2 do: [:x | t := t + x]
+        self.total := self.total + 1
+      ]
+    #[t, self.total]
+
+  closureNested =>
+    blk := [:ys |
+      t := 0
+      1 to: 2 do: [:k | 1 to: 2 do: [:x | t := t + x]]
+      t
+    ]
+    blk value: 1
+
+  innerWritesOwnLocalOnly =>
+    t := 5
+    1 to: 2 do: [:k | 1 to: 2 do: [:x | _u := x]]
+    t
+
+  innerTier2Call =>
+    t := 0
+    blk := [:v | v + 1]
+    2 timesRepeat: [1 to: 2 do: [:x | t := blk value: t]]
+    t

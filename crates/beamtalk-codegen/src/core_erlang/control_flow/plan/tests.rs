@@ -8,18 +8,21 @@ use crate::core_erlang::block_analysis::BlockMutationAnalysis;
 const NOT_CELL: LoopGuards = LoopGuards {
     cell_scope: false,
     value_type: false,
+    nested_counted_loops_lifted: false,
 };
 
 /// BT-6013: a cell scope (actor method, actor closure, class method).
 const CELL: LoopGuards = LoopGuards {
     cell_scope: true,
     value_type: false,
+    nested_counted_loops_lifted: true,
 };
 
 /// BT-6015: a value-type method: only the field-write guard stays.
 const VALUE_TYPE: LoopGuards = LoopGuards {
     cell_scope: false,
     value_type: true,
+    nested_counted_loops_lifted: false,
 };
 
 // ─── Helper constructors ────────────────────────────────────────────────────
@@ -309,6 +312,43 @@ fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() 
         &clean_body_analysis(),
         &nested
     ));
+}
+
+/// BT-6032: a cell scope lifts the nested counted-loop guard; every other
+/// scope keeps it, and names it (not `ControlFlowMutations` / `Other("ValueType context")`).
+#[test]
+fn cell_scope_lifts_the_nested_counted_loop_guard_and_others_name_it() {
+    let threaded = vec!["x".to_string()];
+    let mut nested = clean_effects();
+    nested.has_nested_counted_loop_mutation = true;
+    assert!(ThreadingPlan::select_direct_params(
+        true,
+        &threaded,
+        CELL,
+        &clean_body_analysis(),
+        &nested
+    ));
+    for guards in [NOT_CELL, VALUE_TYPE] {
+        assert!(!ThreadingPlan::select_direct_params(
+            true,
+            &threaded,
+            guards,
+            &clean_body_analysis(),
+            &nested
+        ));
+        assert_eq!(
+            ThreadingPlan::determine_fallback_reason(
+                false,
+                true,
+                &threaded,
+                CodeGenContext::ValueType,
+                guards,
+                &clean_body_analysis(),
+                &nested
+            ),
+            StateAccFallbackReason::NestedCountedLoopMutation
+        );
+    }
 }
 
 #[test]

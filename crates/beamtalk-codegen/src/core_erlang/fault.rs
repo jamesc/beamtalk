@@ -211,6 +211,11 @@ mod registry {
         /// `plan.rs`; `StateAccLoopForLiftedGuard`). The nested counted-loop
         /// guard was never lifted.
         KeepValueTypeLoopGuards,
+        /// BT-6032: put the nested-counted-loop guard back in a cell scope, so
+        /// a counted loop whose inner counted loop writes an outer local
+        /// sends the outer loop to `StateAcc` (`LoopGuards` in `plan.rs`;
+        /// `StateAccLoopForLiftedGuard`).
+        KeepNestedCountedLoopGuard,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).
