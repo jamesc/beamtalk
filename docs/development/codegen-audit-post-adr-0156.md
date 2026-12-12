@@ -639,20 +639,21 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
 7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`). *(`vnc` is done: BT-6095, PR #6318.)*
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
    **Done (BT-6015), three of four.** `LoopGuards { value_type }` lifts `vss`, `vcf` and `vcw`;
-   `vnc` (nested counted loop) stays because lifting it fails
-   `bt2363_nested_counted_loops::test_nested_times_repeat_threads_outer_local`.
+   `vnc` (nested counted loop) stayed then, because lifting it failed
+   `bt2363_nested_counted_loops::test_nested_times_repeat_threads_outer_local`; BT-6095 lifted it and
+   flipped that test.
    `StateAccLoopForLiftedGuard` now also rejects a value-type `StateAcc` loop labelled
    `SelfSendInBody` or `InlineConditionalThreadedWrite`; `value_type_loop_guard_lift_corpus`
    proves it (`Fault::KeepValueTypeLoopGuards`). Value-type `StateAcc` sites in the corpus:
    425 to 175 (the estimate of about 101 assumed `vnc` as well).
    **Family B done (BT-6032; value types BT-6095, which also deleted the guard, its fault and the
    `NestedCountedLoopMutation` label: read the rest as the BT-6032 state).** The nested counted-loop guard is lifted in a cell scope
-   (`LoopGuards::nested_counted_loops_need_state`) unless the inner counted loop is itself
+   (`LoopGuards::nested_counted_loops_need_state`, since deleted) unless the inner counted loop is itself
    `StateAcc` (`BodyEffects::nested_counted_loop_is_state_acc`); a value type keeps it. The case has its own
    label, `StateAccFallbackReason::NestedCountedLoopMutation`, so it no longer hides as
    `ControlFlowMutations` (actor) or `Other("ValueType context")` (class);
    `StateAccLoopForLiftedGuard` rejects a cell-scope loop carrying it, and
-   `nested_counted_loop_lift_corpus` proves it (`Fault::KeepNestedCountedLoopGuard`). Actor and
+   `nested_counted_loop_lift_corpus` proves it (`Fault::KeepNestedCountedLoopGuard`, since deleted). Actor and
    class `StateAcc` sites in the corpus: 298 to 249 (actor method 180 to 151, class method 118
    to 98; the new fixtures add 7 and 3 `StateAcc` loops of their own, which keep the guard because
    the inner loop is itself `StateAcc`).

@@ -327,7 +327,8 @@ const CONDITIONAL_INNERS: &[&str] = &[
 /// type): a REPL input's loops thread bindings, not locals, so no loop is ever
 /// `DirectParams`, and an outer loop cannot be `DirectParams` over a `StateAcc`
 /// inner loop. Every nested-write shape of the grid, plus inner loops with a
-/// conditional write, compiles as a REPL input (verifier on) and none is
+/// conditional write, compiles as a REPL input (verifier on), as a top-level
+/// statement and inside a block literal that declares its own local, and none is
 /// `DirectParams`.
 #[test]
 fn repl_nested_counted_loops_are_never_direct_params() {
@@ -335,21 +336,29 @@ fn repl_nested_counted_loops_are_never_direct_params() {
     for outer in OUTERS {
         for inner in INNERS.iter().chain(CONDITIONAL_INNERS) {
             let body = outer.replace("{s}", inner);
-            let src = format!("t := 0.\n{body}.\nt\n");
-            let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(&src));
-            if let Err(e) = result {
-                // A form the REPL itself rejects (parse) is not a counterexample.
-                assert!(e.starts_with("parse error"), "{src}: {e}");
-                continue;
-            }
-            for line in &lines {
-                loops += 1;
-                let mode = line.split("mode=").nth(1).unwrap_or("").trim();
-                assert!(!mode.starts_with("DirectParams"), "{src}: {line}");
+            for src in [
+                format!("t := 0.\n{body}.\nt\n"),
+                format!("[:ys | t := 0. {body}. t] value: 1\n"),
+            ] {
+                let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(&src));
+                if let Err(e) = result {
+                    // A form the REPL itself rejects (parse) is not a counterexample.
+                    assert!(e.starts_with("parse error"), "{src}: {e}");
+                    continue;
+                }
+                for line in &lines {
+                    loops += 1;
+                    let mode = line
+                        .split("mode=")
+                        .nth(1)
+                        .unwrap_or_else(|| panic!("census line without mode=: {line}"))
+                        .trim();
+                    assert!(!mode.starts_with("DirectParams"), "{src}: {line}");
+                }
             }
         }
     }
-    assert!(loops > 50, "{loops} REPL loops seen: the grid is vacuous");
+    assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
 }
 
 /// Inner loops that carry a tier-2 value call on `t` (a literal block
