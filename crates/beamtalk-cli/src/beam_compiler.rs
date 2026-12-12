@@ -586,6 +586,7 @@ mod tests {
     /// must fail with the missing-runtime error instead of falling back to a
     /// legacy backend (which used to compile successfully here).
     #[test]
+    // serial: sets BEAMTALK_RUNTIME_DIR / BEAMTALK_COMPILER, which this module reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn retired_backend_env_var_does_not_enable_a_fallback() {
         let temp = TempDir::new().unwrap();

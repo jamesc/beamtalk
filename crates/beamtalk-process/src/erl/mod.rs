@@ -35,9 +35,10 @@ pub mod program;
 
 use std::ffi::OsStr;
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub use beamtalk_env::Env;
 pub use epmd_pin::{
     CRASH_DUMP_SECONDS_VAR, DEFAULT_EPMD_ADDRESS, DEFAULT_EPMD_PORT, EPMD_ADDRESS_VAR,
     EPMD_PORT_ENV_VAR, ERL_ARGV_ENV_VARS, disable_crash_dump, loopback_dist_args,
@@ -80,17 +81,17 @@ impl ErlCommand {
     /// A node that never starts distribution ignores the pin, so every
     /// `erl` takes it rather than telling named spawns from unnamed ones.
     #[must_use]
-    pub fn probe() -> Self {
+    pub fn probe(env: &Env) -> Self {
         let mut cmd = Command::new("erl");
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, env);
         Self { cmd }
     }
 
     /// A [`probe`](Self::probe) that evaluates `eval` and exits:
     /// `-noshell -noinput -boot no_dot_erlang -eval <eval>`.
     #[must_use]
-    pub fn eval_probe(eval: impl AsRef<OsStr>) -> Self {
-        let mut erl = Self::probe();
+    pub fn eval_probe(env: &Env, eval: impl AsRef<OsStr>) -> Self {
+        let mut erl = Self::probe(env);
         erl.cmd
             .args(["-noshell", "-noinput", "-boot", "no_dot_erlang", "-eval"])
             .arg(eval);
@@ -100,12 +101,12 @@ impl ErlCommand {
     /// A node booted with a private cookie home: the real `erl` launcher
     /// ([`erl_program`], which needs no `HOME`), epmd pinned, and this
     /// process's `~/.beamtalk` root handed over as `BEAMTALK_HOME`
-    /// ([`pin_beamtalk_root`]).
+    /// ([`pin_beamtalk_root_to`]).
     #[must_use]
-    pub fn node() -> Self {
-        let mut cmd = Command::new(erl_program());
-        pin_epmd_loopback(&mut cmd);
-        pin_beamtalk_root(&mut cmd);
+    pub fn node(env: &Env, beamtalk_root: Option<&Path>) -> Self {
+        let mut cmd = Command::new(erl_program(env));
+        pin_epmd_loopback(&mut cmd, env);
+        pin_beamtalk_root_to(&mut cmd, beamtalk_root);
         Self { cmd }
     }
 
@@ -126,48 +127,52 @@ impl ErlCommand {
     /// workspace files are owner-only, a new session, and every inherited
     /// descriptor above stderr close-on-exec (BT-5739).
     #[must_use]
-    pub fn detached_workspace_node(inherit_caller_env: Option<&dyn Fn(&OsStr) -> bool>) -> Self {
+    pub fn detached_workspace_node(
+        env: &Env,
+        beamtalk_root: Option<&Path>,
+        inherit_caller_env: Option<&dyn Fn(&OsStr) -> bool>,
+    ) -> Self {
         // On Windows, `-detached` does not work reliably from a Rust spawn;
         // `CREATE_NO_WINDOW` below keeps a console from popping up instead.
-        let mut cmd = Command::new(erl_program());
+        let mut cmd = Command::new(erl_program(env));
         #[cfg(not(windows))]
         cmd.arg("-detached");
         cmd.arg("-noshell");
         cmd.env_clear();
         if let Some(is_boot_var) = inherit_caller_env {
-            for (name, value) in std::env::vars_os() {
-                if !is_boot_var(&name) {
+            for (name, value) in env.vars_os() {
+                if !is_boot_var(name) {
                     cmd.env(name, value);
                 }
             }
         }
         // The variables below are set again on top, to the same values.
         // Erlang needs PATH to find epmd and other tools.
-        forward_var(&mut cmd, "PATH");
+        forward_var(&mut cmd, env, "PATH");
         // HOME is needed by epmd and Erlang's home-relative lookups.
-        forward_var(&mut cmd, "HOME");
+        forward_var(&mut cmd, env, "HOME");
         // BT-5027, BT-5658: the node writes its `port` file where the CLI
         // waits for it only if both resolve the same `~/.beamtalk`.
-        pin_beamtalk_root(&mut cmd);
+        pin_beamtalk_root_to(&mut cmd, beamtalk_root);
         // After `env_clear()`, which would wipe the pin. epmd is a
         // per-user daemon, so this only governs an epmd this node starts.
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, env);
         // Locale settings for proper string handling.
         for var in ["LANG", "LC_ALL"] {
-            forward_var(&mut cmd, var);
+            forward_var(&mut cmd, env, var);
         }
         // Terminal type (for erl console compatibility).
-        forward_var(&mut cmd, "TERM");
+        forward_var(&mut cmd, env, "TERM");
         // Temp directory (used by Erlang's file module and System.getEnv:).
         for var in ["TMPDIR", "TEMP", "TMP"] {
-            forward_var(&mut cmd, var);
+            forward_var(&mut cmd, env, var);
         }
         // Windows system variables required for reliable BEAM startup.
         // USERPROFILE is the Windows equivalent of HOME; SystemRoot, COMSPEC,
         // PATHEXT and APPDATA are needed by Erlang and its child processes.
         #[cfg(windows)]
         for var in ["USERPROFILE", "SystemRoot", "COMSPEC", "PATHEXT", "APPDATA"] {
-            forward_var(&mut cmd, var);
+            forward_var(&mut cmd, env, var);
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -183,8 +188,8 @@ impl ErlCommand {
     /// `-pa` arguments, and `-s beamtalk_build_worker main`. Runs in the
     /// temp directory with piped stdio, which the caller drives.
     #[must_use]
-    pub fn build_worker(logger_stderr: &str, pa_args: &[String]) -> Self {
-        let mut erl = Self::probe();
+    pub fn build_worker(env: &Env, logger_stderr: &str, pa_args: &[String]) -> Self {
+        let mut erl = Self::probe(env);
         erl.cmd
             .args(["-noshell", "-mode", "minimal", "-boot", "no_dot_erlang"])
             .args(["-kernel", "logger", logger_stderr])
@@ -210,14 +215,15 @@ impl From<ErlCommand> for Command {
     }
 }
 
-/// Pass this process's `name` to `cmd` when it is set.
-fn forward_var(cmd: &mut Command, name: &str) {
-    if let Some(value) = std::env::var_os(name) {
+/// Pass `env`'s `name` to `cmd` when it is set.
+fn forward_var(cmd: &mut Command, env: &Env, name: &str) {
+    if let Some(value) = env.var_os(name) {
         cmd.env(name, value);
     }
 }
 
-/// Hand a node this process's `~/.beamtalk` root as `BEAMTALK_HOME` (BT-5658).
+/// Hand a node the `~/.beamtalk` root the CLI resolved, as `BEAMTALK_HOME`
+/// (BT-5658).
 ///
 /// The node writes workspace state (`port`, `metadata.json`,
 /// `workspace.log`, the changelog) under `beamtalk_platform:beamtalk_root_dir/0`
@@ -232,16 +238,12 @@ fn forward_var(cmd: &mut Command, name: &str) {
 /// relative override would otherwise be resolved against the node's working
 /// directory (the project root), not the CLI's.
 ///
-/// Call it after any `env_clear()`. With no home at all there is nothing to
-/// hand over (and nothing set): the CLI cannot place workspace state either.
-pub fn pin_beamtalk_root(cmd: &mut Command) {
-    pin_beamtalk_root_to(cmd, beamtalk_env::beamtalk_root_dir());
-}
-
-/// [`pin_beamtalk_root`] for a root the caller already resolved.
-pub fn pin_beamtalk_root_to(cmd: &mut Command, root: Option<PathBuf>) {
+/// Call it after any `env_clear()`. With no home at all (`None`) there is
+/// nothing to hand over (and nothing set): the CLI cannot place workspace
+/// state either.
+pub fn pin_beamtalk_root_to(cmd: &mut Command, root: Option<&Path>) {
     if let Some(root) = root {
-        let root = std::path::absolute(&root).unwrap_or(root);
+        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
         cmd.env("BEAMTALK_HOME", root);
     }
 }
@@ -404,9 +406,13 @@ mod tests {
         );
     }
 
+    fn test_env() -> Env {
+        Env::from_pairs([("PATH", "/usr/bin"), ("HOME", "/home/u"), ("LANG", "C")])
+    }
+
     #[test]
     fn probe_is_a_bare_pinned_erl() {
-        let cmd = ErlCommand::probe().into_command();
+        let cmd = ErlCommand::probe(&test_env()).into_command();
         assert_eq!(cmd.get_program(), "erl");
         assert!(args(&cmd).is_empty());
         assert_epmd_pinned(&cmd);
@@ -415,7 +421,7 @@ mod tests {
 
     #[test]
     fn eval_probe_pins_its_arguments() {
-        let cmd = ErlCommand::eval_probe("halt().").into_command();
+        let cmd = ErlCommand::eval_probe(&test_env(), "halt().").into_command();
         assert_eq!(cmd.get_program(), "erl");
         assert_eq!(
             args(&cmd),
@@ -433,15 +439,15 @@ mod tests {
 
     #[test]
     fn node_pins_epmd_and_the_beamtalk_root() {
-        let cmd = ErlCommand::node().into_command();
+        let env = Env::default();
+        let cmd = ErlCommand::node(&env, Some(Path::new("/r/.beamtalk"))).into_command();
         assert!(args(&cmd).is_empty());
-        assert_eq!(cmd.get_program(), erl_program());
+        assert_eq!(cmd.get_program(), erl_program(&env));
         assert_epmd_pinned(&cmd);
-        let root = beamtalk_env::beamtalk_root_dir().expect("test machine has a home directory");
         assert_eq!(
             env_of(&cmd, "BEAMTALK_HOME"),
             Some(Some(
-                std::path::absolute(&root)
+                std::path::absolute("/r/.beamtalk")
                     .unwrap()
                     .to_string_lossy()
                     .into_owned()
@@ -449,12 +455,28 @@ mod tests {
         );
     }
 
+    /// The operator's epmd settings come from the resolved environment, not
+    /// from this process.
+    #[test]
+    fn the_epmd_pin_reads_the_given_environment() {
+        let env = Env::from_pairs([(EPMD_ADDRESS_VAR, "10.0.0.5"), (EPMD_PORT_ENV_VAR, "4370")]);
+        let cmd = ErlCommand::probe(&env).into_command();
+        assert_eq!(
+            env_of(&cmd, EPMD_ADDRESS_VAR),
+            Some(Some("10.0.0.5".to_string()))
+        );
+        assert_eq!(
+            env_of(&cmd, EPMD_PORT_ENV_VAR),
+            Some(Some("4370".to_string()))
+        );
+    }
+
     /// BT-5658: a relative root is made absolute, against the caller's cwd.
     #[test]
     fn the_root_pin_is_absolute() {
         let mut cmd = Command::new("erl");
-        pin_beamtalk_root_to(&mut cmd, Some(PathBuf::from("rel-bt-home")));
-        let got = PathBuf::from(env_of(&cmd, "BEAMTALK_HOME").flatten().unwrap());
+        pin_beamtalk_root_to(&mut cmd, Some(Path::new("rel-bt-home")));
+        let got = std::path::PathBuf::from(env_of(&cmd, "BEAMTALK_HOME").flatten().unwrap());
         assert!(got.is_absolute(), "relative override kept: {got:?}");
         assert_eq!(got, std::env::current_dir().unwrap().join("rel-bt-home"));
 
@@ -465,7 +487,9 @@ mod tests {
 
     #[test]
     fn detached_workspace_node_is_cleared_pinned_and_quiet() {
-        let cmd = ErlCommand::detached_workspace_node(None).into_command();
+        let cmd =
+            ErlCommand::detached_workspace_node(&test_env(), Some(Path::new("/r/.beamtalk")), None)
+                .into_command();
         let expected: &[&str] = if cfg!(windows) {
             &["-noshell"]
         } else {
@@ -473,9 +497,9 @@ mod tests {
         };
         assert_eq!(args(&cmd), expected);
         assert_epmd_pinned(&cmd);
-        assert!(
-            env_of(&cmd, "BEAMTALK_HOME").is_some() || beamtalk_env::beamtalk_root_dir().is_none()
-        );
+        assert!(env_of(&cmd, "BEAMTALK_HOME").is_some());
+        assert_eq!(env_of(&cmd, "PATH"), Some(Some("/usr/bin".to_string())));
+        assert_eq!(env_of(&cmd, "LANG"), Some(Some("C".to_string())));
         // Only the allowlist is set: nothing outside it reaches the node.
         let allowed = [
             "PATH",
@@ -506,25 +530,36 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_node_never_inherits_variables_outside_the_allowlist() {
+        let env = test_env()
+            .with("AWS_SECRET_ACCESS_KEY", "s3cr3t")
+            .with("SSH_AUTH_SOCK", "/tmp/agent");
+        let cmd = ErlCommand::detached_workspace_node(&env, None, None).into_command();
+        assert_eq!(env_of(&cmd, "AWS_SECRET_ACCESS_KEY"), None);
+        assert_eq!(env_of(&cmd, "SSH_AUTH_SOCK"), None);
+    }
+
+    #[test]
     fn detached_workspace_node_can_inherit_the_callers_environment_less_boot_vars() {
-        let skip = |name: &OsStr| name == OsStr::new("PATH");
-        let cmd = ErlCommand::detached_workspace_node(Some(&skip)).into_command();
-        // The filter wins over the inherited copy, but the allowlist still
-        // sets PATH itself, as it did before the filter existed.
-        if std::env::var_os("PATH").is_some() {
-            assert!(env_of(&cmd, "PATH").is_some());
-        }
+        let env = test_env()
+            .with("PORT", "4517")
+            .with("ERL_AFLAGS", "-setcookie leaked");
+        let skip = |name: &OsStr| name == OsStr::new("ERL_AFLAGS");
+        let cmd = ErlCommand::detached_workspace_node(&env, None, Some(&skip)).into_command();
+        assert_eq!(env_of(&cmd, "PORT"), Some(Some("4517".to_string())));
+        assert_eq!(
+            env_of(&cmd, "ERL_AFLAGS"),
+            None,
+            "boot variables never pass"
+        );
         assert_epmd_pinned(&cmd);
     }
 
     #[test]
     fn build_worker_pins_its_arguments() {
         let pa = vec!["-pa".to_string(), "/x/ebin".to_string()];
-        let erl = ErlCommand::build_worker(
-            "{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}",
-            &pa,
-        );
-        let cmd = erl.into_command();
+        let logger = "{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}";
+        let cmd = ErlCommand::build_worker(&test_env(), logger, &pa).into_command();
         assert_eq!(cmd.get_program(), "erl");
         assert_eq!(
             args(&cmd),
@@ -536,7 +571,7 @@ mod tests {
                 "no_dot_erlang",
                 "-kernel",
                 "logger",
-                "{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}",
+                logger,
                 "-pa",
                 "/x/ebin",
                 "-s",

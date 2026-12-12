@@ -14,6 +14,7 @@ use beamtalk_repl_protocol::format::{self as fmt, Diagnostic as FmtDiagnostic, O
 use miette::{IntoDiagnostic, Result};
 
 use crate::paths::beamtalk_dir;
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 
 use super::color;
 use super::commands::REPL_COMMAND_TABLE;
@@ -28,8 +29,8 @@ pub(crate) fn output_mode() -> OutputMode {
 }
 
 /// Return the path to the REPL history file, creating the parent directory if needed.
-pub(crate) fn history_path() -> Result<PathBuf> {
-    let dir = beamtalk_dir()?;
+pub(crate) fn history_path(paths: &BeamtalkPaths, env: &Env) -> Result<PathBuf> {
+    let dir = beamtalk_dir(paths, env)?;
     fs::create_dir_all(&dir).into_diagnostic()?;
     Ok(dir.join("repl_history"))
 }
@@ -256,8 +257,8 @@ mod tests {
     #[test]
     fn history_path_ends_in_repl_history_file() {
         // `history_path` creates `<BEAMTALK_HOME>/sessions/...`; keep it off the real home.
-        let _home = crate::commands::test_support::real_home_guard();
-        let path = history_path().expect("history_path should succeed");
+        let paths = BeamtalkPaths::for_root(tempfile::TempDir::new().unwrap().keep());
+        let path = history_path(&paths, &Env::default()).expect("history_path should succeed");
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
             Some("repl_history")

@@ -538,7 +538,7 @@ jobs:
         run: just test-fixture-readers
 
       # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
-      # test writes under it instead of a BeamtalkHomeOverride temp home.
+      # test writes under it instead of a BeamtalkPaths temp home.
       # Builds `beamtalk-cli`'s unit-test binary (the nextest run above builds
       # it with the whole workspace's features, so cargo may rebuild it) and
       # runs ~1,700 tests in about 20 s.

@@ -9,6 +9,7 @@
 //! `~/.beamtalk/workspaces/{id}/workspace.log` and displays them with
 //! optional filtering and follow mode.
 
+use beamtalk_cli::env::BeamtalkPaths;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 #[cfg(unix)]
@@ -80,13 +81,14 @@ pub fn parse_level_arg(s: &str) -> std::result::Result<LogLevel, String> {
 
 /// Run the `beamtalk workspace logs` command.
 pub fn run(
+    paths: &BeamtalkPaths,
     workspace_id: Option<&str>,
     follow: bool,
     level: Option<LogLevel>,
     log_format: Option<LogFormat>,
     path_only: bool,
 ) -> Result<()> {
-    let log_path = resolve_log_path(workspace_id)?;
+    let log_path = resolve_log_path(paths, workspace_id)?;
 
     if path_only {
         return match emit_line(&log_path.display().to_string()) {
@@ -145,10 +147,10 @@ fn emit_line(line: &str) -> std::result::Result<(), LogsError> {
 /// If `workspace_id` is provided, uses that workspace directly.
 /// Otherwise, resolves the workspace from the current directory
 /// (same logic as `beamtalk attach`).
-fn resolve_log_path(workspace_id: Option<&str>) -> Result<PathBuf> {
-    let ws_id = workspace::lifecycle::resolve_workspace_id_or_cwd(workspace_id)?;
+fn resolve_log_path(paths: &BeamtalkPaths, workspace_id: Option<&str>) -> Result<PathBuf> {
+    let ws_id = workspace::lifecycle::resolve_workspace_id_or_cwd(paths, workspace_id)?;
 
-    if !workspace::workspace_exists(&ws_id)? {
+    if !workspace::workspace_exists(paths, &ws_id)? {
         return Err(match workspace_id {
             Some(name) => miette!(
                 "Workspace '{name}' does not exist. \
@@ -161,7 +163,7 @@ fn resolve_log_path(workspace_id: Option<&str>) -> Result<PathBuf> {
         });
     }
 
-    let ws_dir = workspace::storage::workspace_dir(&ws_id)?;
+    let ws_dir = workspace::storage::workspace_dir(paths, &ws_id)?;
     Ok(ws_dir.join("workspace.log"))
 }
 
@@ -418,9 +420,7 @@ fn print_if_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::test_support::{
-        BeamtalkHomeOverride, WorkspaceFixture, closed_port, real_home_guard,
-    };
+    use crate::commands::test_support::{WorkspaceFixture, closed_port};
 
     // --- resolve_log_path: workspace does not exist ---
 
@@ -429,9 +429,10 @@ mod tests {
         let tmp =
             std::env::temp_dir().join(format!("bt3381-logs-missing-named-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).expect("create tempdir");
-        let _override = BeamtalkHomeOverride::new(&tmp);
+        let home_paths = BeamtalkPaths::for_root(&tmp);
+        let paths = &home_paths;
 
-        let err = resolve_log_path(Some("nope")).unwrap_err();
+        let err = resolve_log_path(paths, Some("nope")).unwrap_err();
         assert!(
             err.to_string().contains("Workspace 'nope' does not exist"),
             "got: {err}"
@@ -445,9 +446,10 @@ mod tests {
         let tmp =
             std::env::temp_dir().join(format!("bt3381-logs-missing-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).expect("create tempdir");
-        let _override = BeamtalkHomeOverride::new(&tmp);
+        let home_paths = BeamtalkPaths::for_root(&tmp);
+        let paths = &home_paths;
 
-        let err = resolve_log_path(None).unwrap_err();
+        let err = resolve_log_path(paths, None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("No workspace found for current directory"),
@@ -461,11 +463,13 @@ mod tests {
 
     #[test]
     fn run_reports_missing_log_file_for_existing_workspace() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `closed_port` never has a listener (BT-4058): no bind/drop window
         // for a parallel test to steal the port through.
-        let fixture = WorkspaceFixture::new("logs-no-file", closed_port(), 999_999);
+        let fixture = WorkspaceFixture::new(paths, "logs-no-file", closed_port(), 999_999);
 
-        let err = run(Some(&fixture.id), false, None, None, false).unwrap_err();
+        let err = run(paths, Some(&fixture.id), false, None, None, false).unwrap_err();
         assert!(err.to_string().contains("No log file found at"), "{err}");
     }
 
@@ -473,13 +477,15 @@ mod tests {
 
     #[test]
     fn run_path_only_succeeds_even_without_a_log_file() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `closed_port` never has a listener (BT-4058): no bind/drop window
         // for a parallel test to steal the port through.
-        let fixture = WorkspaceFixture::new("logs-path-only", closed_port(), 999_999);
+        let fixture = WorkspaceFixture::new(paths, "logs-path-only", closed_port(), 999_999);
 
         // No log file was written for this fixture; --path-only must still
         // succeed (it only prints the path, never checks existence).
-        run(Some(&fixture.id), false, None, None, true).expect("path-only should succeed");
+        run(paths, Some(&fixture.id), false, None, None, true).expect("path-only should succeed");
     }
 
     // --- show_last_lines ---
@@ -663,14 +669,6 @@ mod tests {
         assert_ne!(file_inode(&file), 0);
 
         let _ = std::fs::remove_file(&path);
-    }
-
-    // Documents the invariant that `real_home_guard`/`WorkspaceFixture` tests
-    // in this module never run concurrently with a `BeamtalkHomeOverride`
-    // test (the guard pattern), mirroring `attach.rs`'s own test module.
-    #[test]
-    fn real_home_guard_is_available_for_direct_use() {
-        let _guard = real_home_guard();
     }
 
     // --- LogLevel::from_str_arg ---

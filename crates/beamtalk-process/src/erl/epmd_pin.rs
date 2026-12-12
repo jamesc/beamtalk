@@ -10,6 +10,8 @@
 //!
 //! **DDD Context:** Shared Infrastructure
 
+use beamtalk_env::Env;
+
 /// epmd's default TCP port.
 pub const DEFAULT_EPMD_PORT: u16 = 4369;
 
@@ -46,11 +48,10 @@ pub fn parse_epmd_port(value: Option<&str>) -> u16 {
 /// anyway is making their own informed choice, not something this function
 /// should second-guess.
 #[must_use]
-pub fn resolve_epmd_address() -> String {
-    std::env::var(EPMD_ADDRESS_VAR)
-        .ok()
+pub fn resolve_epmd_address(env: &Env) -> String {
+    env.var(EPMD_ADDRESS_VAR)
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_EPMD_ADDRESS.to_string())
+        .map_or_else(|| DEFAULT_EPMD_ADDRESS.to_string(), str::to_string)
 }
 
 /// The environment variable `erl`/`epmd` read for epmd's bind address.
@@ -101,7 +102,7 @@ pub const DEFAULT_EPMD_ADDRESS: &str = "127.0.0.1";
 /// the node with the default epmd on 4369, so two users or CI jobs that
 /// isolate themselves with `ERL_EPMD_PORT` still collided on the node
 /// name. A value the command already sets (or removes) wins.
-pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
+pub fn pin_epmd_loopback(cmd: &mut std::process::Command, env: &Env) {
     // Every spawn that pins epmd also runs without crash dumps (BT-5432).
     disable_crash_dump(cmd);
     let explicit = cmd
@@ -114,28 +115,28 @@ pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
             cmd.env(EPMD_ADDRESS_VAR, DEFAULT_EPMD_ADDRESS);
         }
         None => {
-            cmd.env(EPMD_ADDRESS_VAR, resolve_epmd_address());
+            cmd.env(EPMD_ADDRESS_VAR, resolve_epmd_address(env));
         }
     }
-    forward_epmd_port(cmd);
+    forward_epmd_port(cmd, env);
 }
 
-/// Pass this process's `ERL_EPMD_PORT` to `cmd` unless `cmd` already sets
+/// Pass `env`'s `ERL_EPMD_PORT` to `cmd` unless `cmd` already sets
 /// or removes it.
 ///
 /// Only a value `beamtalk_workspace::epmd::epmd_port` accepts is forwarded, normalised (so
 /// `" 4370"` becomes `4370`); an empty or invalid one is dropped. Either
 /// way the node then talks to the same epmd as this process's own queries,
 /// which fall back to the default port for a value they cannot parse.
-fn forward_epmd_port(cmd: &mut std::process::Command) {
+fn forward_epmd_port(cmd: &mut std::process::Command, env: &Env) {
     let port_var = std::ffi::OsStr::new(EPMD_PORT_ENV_VAR);
     if cmd.get_envs().any(|(k, _)| k == port_var) {
         return;
     }
-    let Ok(raw) = std::env::var(port_var) else {
+    let Some(raw) = env.var(EPMD_PORT_ENV_VAR) else {
         return;
     };
-    let port = parse_epmd_port(Some(&raw));
+    let port = parse_epmd_port(Some(raw));
     if raw.trim().parse::<u16>().is_ok_and(|p| p == port) {
         cmd.env(port_var, port.to_string());
     }
@@ -164,11 +165,11 @@ pub const ERL_ARGV_ENV_VARS: [&str; 3] = ["ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS
 /// `ERL_FLAGS`, `ERL_AFLAGS` or `ERL_ZFLAGS`), since an IPv4 interface cannot
 /// bind an IPv6 listener.
 #[must_use]
-pub fn loopback_dist_args() -> Vec<&'static str> {
-    if loopback_dist_for(std::env::var(EPMD_ADDRESS_VAR).ok().as_deref()) {
-        let flags: Vec<String> = ERL_ARGV_ENV_VARS
+pub fn loopback_dist_args(env: &Env) -> Vec<&'static str> {
+    if loopback_dist_for(env.var(EPMD_ADDRESS_VAR)) {
+        let flags: Vec<&str> = ERL_ARGV_ENV_VARS
             .iter()
-            .filter_map(|var| std::env::var(var).ok())
+            .filter_map(|var| env.var(var))
             .collect();
         let protos: Vec<&str> = flags
             .iter()
@@ -268,18 +269,13 @@ mod tests {
     /// interface could not bind its listener.
     #[test]
     fn loopback_dist_args_pin_ipv6_distribution_to_ipv6_loopback() {
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe {
-            std::env::set_var(EPMD_ADDRESS_VAR, "::1");
-            std::env::set_var("ERL_AFLAGS", "-proto_dist inet6_tcp");
-        }
-        let ipv6 = loopback_dist_args();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var("ERL_AFLAGS") };
-        let ipv4 = loopback_dist_args();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var(EPMD_ADDRESS_VAR) };
+        let ipv6_env = Env::from_pairs([
+            (EPMD_ADDRESS_VAR, "::1"),
+            ("ERL_AFLAGS", "-proto_dist inet6_tcp"),
+        ]);
+        let ipv4_env = Env::from_pairs([(EPMD_ADDRESS_VAR, "::1")]);
+        let ipv6 = loopback_dist_args(&ipv6_env);
+        let ipv4 = loopback_dist_args(&ipv4_env);
         assert_eq!(ipv6.last(), Some(&"{0,0,0,0,0,0,0,1}"));
         assert_eq!(ipv4.last(), Some(&"{127,0,0,1}"));
     }
@@ -295,51 +291,30 @@ mod tests {
         let fixture: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let cases = fixture["cases"].as_array().unwrap();
         assert!(!cases.is_empty());
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
         let mut wrong = Vec::new();
         for case in cases {
             let name = case["name"].as_str().unwrap();
             let pin = case["pin"].as_bool().unwrap();
-            // SAFETY: guarded by EPMD_ENV_LOCK above.
-            unsafe {
-                match case["value"].as_str() {
-                    Some(v) => std::env::set_var(EPMD_ADDRESS_VAR, v),
-                    None => std::env::remove_var(EPMD_ADDRESS_VAR),
-                }
-            }
-            if loopback_dist_args().is_empty() == pin {
+            let env = match case["value"].as_str() {
+                Some(v) => Env::from_pairs([(EPMD_ADDRESS_VAR, v)]),
+                None => Env::default(),
+            };
+            if loopback_dist_args(&env).is_empty() == pin {
                 wrong.push(name.to_string());
             }
         }
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var(EPMD_ADDRESS_VAR) };
         assert!(wrong.is_empty(), "wrong decision for: {wrong:?}");
     }
 
-    // Guards every test below that reads/mutates `ERL_EPMD_ADDRESS` — Rust
-    // runs tests in this binary concurrently by default, and
-    // `std::env::set_var`/`remove_var` racing a concurrent `env::var` read
-    // in another thread is a real hazard, not a theoretical one (mirrors
-    // `beamtalk-desktop-broker::test_support::ENV_LOCK`'s same discipline).
-    static EPMD_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn resolve_epmd_address_defaults_to_loopback() {
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var("ERL_EPMD_ADDRESS") };
-        assert_eq!(resolve_epmd_address(), "127.0.0.1");
+        assert_eq!(resolve_epmd_address(&Env::default()), "127.0.0.1");
     }
 
     #[test]
     fn resolve_epmd_address_respects_an_operator_override() {
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var("ERL_EPMD_ADDRESS", "10.0.0.5") };
-        let result = resolve_epmd_address();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var("ERL_EPMD_ADDRESS") };
-        assert_eq!(result, "10.0.0.5");
+        let env = Env::from_pairs([("ERL_EPMD_ADDRESS", "10.0.0.5")]);
+        assert_eq!(resolve_epmd_address(&env), "10.0.0.5");
     }
 
     /// The `ERL_EPMD_ADDRESS` value `cmd` will hand its child, if it sets one.
@@ -355,7 +330,7 @@ mod tests {
         // BT-5432: an env-cleared spawn still gets the crash-dump switch.
         let mut cmd = std::process::Command::new("erl");
         cmd.env_clear();
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, &Env::default());
         let v = cmd
             .get_envs()
             .find(|(k, _)| *k == std::ffi::OsStr::new(CRASH_DUMP_SECONDS_VAR))
@@ -365,12 +340,11 @@ mod tests {
 
     #[test]
     fn pin_epmd_loopback_defaults_to_loopback_when_unset() {
-        // Remove the variable in the *command's* env, not this process's, so
-        // the default path runs even on a host whose shell exports
-        // ERL_EPMD_ADDRESS globally.
+        // Remove the variable in the *command's* env, so the default path
+        // runs whatever the resolved environment holds.
         let mut cmd = std::process::Command::new("erl");
         cmd.env_remove(EPMD_ADDRESS_VAR);
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, &Env::default());
         assert_eq!(epmd_env(&cmd).as_deref(), Some("127.0.0.1"));
     }
 
@@ -378,7 +352,7 @@ mod tests {
     fn pin_epmd_loopback_passes_through_an_operator_set_value() {
         let mut cmd = std::process::Command::new("erl");
         cmd.env(EPMD_ADDRESS_VAR, "10.0.0.5");
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, &Env::default());
         assert_eq!(epmd_env(&cmd).as_deref(), Some("10.0.0.5"));
     }
 
@@ -386,23 +360,21 @@ mod tests {
     fn pin_epmd_loopback_treats_an_empty_command_value_as_unset() {
         let mut cmd = std::process::Command::new("erl");
         cmd.env(EPMD_ADDRESS_VAR, " ");
-        pin_epmd_loopback(&mut cmd);
+        pin_epmd_loopback(&mut cmd, &Env::default());
         assert_eq!(epmd_env(&cmd).as_deref(), Some("127.0.0.1"));
     }
 
     #[test]
     fn pin_epmd_loopback_passes_the_operator_value_through_env_clear() {
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var(EPMD_ADDRESS_VAR, "10.0.0.5") };
         let mut operator_set = std::process::Command::new("erl");
         operator_set.env_clear();
-        pin_epmd_loopback(&mut operator_set);
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var(EPMD_ADDRESS_VAR) };
+        pin_epmd_loopback(
+            &mut operator_set,
+            &Env::from_pairs([(EPMD_ADDRESS_VAR, "10.0.0.5")]),
+        );
         let mut unset = std::process::Command::new("erl");
         unset.env_clear();
-        pin_epmd_loopback(&mut unset);
+        pin_epmd_loopback(&mut unset, &Env::default());
         assert_eq!(epmd_env(&operator_set).as_deref(), Some("10.0.0.5"));
         assert_eq!(epmd_env(&unset).as_deref(), Some("127.0.0.1"));
     }
@@ -420,32 +392,24 @@ mod tests {
         // BT-5396: a detached workspace node is spawned with `env_clear()`
         // and an allowlist; without this it registered with the default
         // epmd even when the operator pointed everything at another port.
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var(EPMD_PORT_ENV_VAR, "24455") };
+        let with_port = |value: &str| Env::from_pairs([(EPMD_PORT_ENV_VAR, value)]);
         let mut forwarded = std::process::Command::new("erl");
         forwarded.env_clear();
-        pin_epmd_loopback(&mut forwarded);
+        pin_epmd_loopback(&mut forwarded, &with_port("24455"));
         let mut caller_wins = std::process::Command::new("erl");
         caller_wins.env_clear().env(EPMD_PORT_ENV_VAR, "5555");
-        pin_epmd_loopback(&mut caller_wins);
+        pin_epmd_loopback(&mut caller_wins, &with_port("24455"));
         // Normalised the way the CLI's own epmd queries read it; a value
         // they reject (and so fall back to 4369 for) is not forwarded.
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var(EPMD_PORT_ENV_VAR, " 4370 ") };
         let mut trimmed = std::process::Command::new("erl");
         trimmed.env_clear();
-        pin_epmd_loopback(&mut trimmed);
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var(EPMD_PORT_ENV_VAR, "abc") };
+        pin_epmd_loopback(&mut trimmed, &with_port(" 4370 "));
         let mut invalid = std::process::Command::new("erl");
         invalid.env_clear();
-        pin_epmd_loopback(&mut invalid);
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var(EPMD_PORT_ENV_VAR) };
+        pin_epmd_loopback(&mut invalid, &with_port("abc"));
         let mut unset = std::process::Command::new("erl");
         unset.env_clear();
-        pin_epmd_loopback(&mut unset);
+        pin_epmd_loopback(&mut unset, &Env::default());
         assert_eq!(epmd_port_env(&forwarded).as_deref(), Some("24455"));
         assert_eq!(epmd_port_env(&caller_wins).as_deref(), Some("5555"));
         assert_eq!(epmd_port_env(&trimmed).as_deref(), Some("4370"));
@@ -455,12 +419,7 @@ mod tests {
 
     #[test]
     fn resolve_epmd_address_treats_an_empty_value_as_unset() {
-        let _guard = EPMD_ENV_LOCK.lock().unwrap();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::set_var(EPMD_ADDRESS_VAR, "") };
-        let result = resolve_epmd_address();
-        // SAFETY: guarded by EPMD_ENV_LOCK above.
-        unsafe { std::env::remove_var(EPMD_ADDRESS_VAR) };
-        assert_eq!(result, "127.0.0.1");
+        let env = Env::from_pairs([(EPMD_ADDRESS_VAR, "")]);
+        assert_eq!(resolve_epmd_address(&env), "127.0.0.1");
     }
 }
