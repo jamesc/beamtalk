@@ -179,9 +179,11 @@ BUnit tests execute these functions but never with a wrong-typed argument.
 The 4 that only BUnit kills are a boundary in `from_to/3` (line 277) and
 `reverse_group_values/1`, which only `groupBy:` from Beamtalk reaches.
 
-The 9 that survive both layers are missing assertions, not overlap: the
-bounds checks on lines 286, 287 and 300 of `from_to/3`, the comparison in
-`strict_member_sorted/2`, and `describe_value/1`.
+The 9 that survive both layers are not overlap. Reading the code afterwards,
+4 are missing assertions (the empty range that starts at 1 in `from_to/3`,
+and the hint text from `describe_value/1`), 1 is a `catch` clause in `at/2`
+that looks unreachable, and 4 are equivalent mutants that an earlier clause
+makes unobservable (`from_to/3` lines 287 and 300, `strict_member_sorted/2`).
 
 **By layer, compiled classes and the REPL handler:**
 
@@ -419,26 +421,26 @@ Rules for the layer pairs:
   read the "one layer only" table), and to check the BT-6049 verdicts for a
   suite that has a cover hook.
 
-No follow-up issues are filed under this recommendation. The side findings
-below are for the owner to file or discard.
+No follow-up issues are filed for the overlap tool itself. The four side
+findings below were filed afterwards at the owner's request.
 
 ## Side findings
 
-1. **Nine mutants in `beamtalk_list` survive both layers.** `from_to/3` lines
-   286, 287 and 300 (the bounds checks), `strict_member_sorted/2` line 416 and
-   `describe_value/1`. These are missing assertions. A mutation run over one
-   module finds these in minutes, and that is a better use of the tool than
-   the overlap report.
-2. **Eleven `List` methods are never called through the class.** The compiler
-   inlines their sends, so the method bodies in `list.bt` for `count:`,
-   `detect:`, `sort:` and eight others run only for a dynamic send
+1. **Nine mutants in `beamtalk_list` survive both layers** (BT-6072). Four
+   are missing assertions, one is a probably unreachable clause, and four are
+   equivalent mutants; see method 4. A mutation run over one module finds
+   these in minutes, and that is a better use of the tool than the overlap
+   report.
+2. **Eleven `List` methods are never called through the class** (BT-6073).
+   The compiler inlines their sends, so the method bodies in `list.bt` for
+   `count:`, `detect:`, `sort:` and eight others run only for a dynamic send
    (`perform:`), and no test makes one.
 3. **`STDLIB_COVER` and `E2E_COVER` do not instrument the `beamtalk_stdlib`
-   app.** Nightly coverage for `beamtalk_list`, `beamtalk_map` and the other
-   stdlib Erlang modules comes from the EUnit and BUnit passes only.
+   app** (BT-6074). Nightly coverage for `beamtalk_list`, `beamtalk_map` and
+   the other stdlib Erlang modules comes from the EUnit and BUnit passes only.
 4. **The REPL-protocol suite never reaches the `actors`, `inspect`, `kill` or
-   `interrupt` handler.** EUnit covers 40 of its 52 lines. Whether the parity
-   or MCP suites reach it was not measured.
+   `interrupt` handler** (BT-6075). EUnit covers 40 of its 52 lines. Whether
+   the parity or MCP suites reach it was not measured.
 
 ## What was run and what was inferred
 
@@ -468,6 +470,9 @@ Inferred, not measured:
   `crates/beamtalk-repl-protocol/tests` and `crates/beamtalk-mcp/src/server/tests`.
 * That the 11 uncalled `List` methods are unreachable except by a dynamic
   send. I read the generated Core Erlang for `count:` only.
+* The split of the 9 surviving mutants into missing assertions, dead code and
+  equivalent mutants. It comes from reading `beamtalk_list.erl`, not from a
+  run.
 
 Known limits of the measurement:
 
