@@ -5,7 +5,7 @@ name: CI
 
 # docs/learning/** is put back after '!docs/**' (a later pattern overrides an
 # earlier one): its fixtures and chapters feed the MCP example corpus that
-# `just build` generates (build-corpus, BT-4614) and test-integration-b's
+# `just build` generates (build-corpus, BT-4614) and test-integration-a's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
@@ -108,7 +108,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       # The core-diff snapshot pipelines changed: core-diff-modes has work.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
-      # docs/learning/ or the doctest pipeline changed: test-integration-b
+      # docs/learning/ or the doctest pipeline changed: test-integration-a
       # runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
@@ -903,8 +903,8 @@ jobs:
   # test-parity and test-learn into it to save two queued builds); once the Rust
   # job is split that would be the longest job on a PR. The two halves are
   # balanced by measured suite time (see testing-strategy.md):
-  #   integration-a: REPL protocol, MCP
-  #   integration-b: workspace integration, parity, learning guide
+  #   integration-a: REPL protocol, learning guide
+  #   integration-b: MCP, workspace integration, parity
   # Every suite after the build runs even when an earlier one failed
   # (`!cancelled()` plus a successful build), so one red suite never hides
   # another's verdict. Both jobs carry the same gate and the same failure dump.
@@ -949,9 +949,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just test-repl-protocol
 
-      - name: Test MCP server integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-mcp
+      - name: Test learning guide (docs/learning/)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.learn == 'true' }}
+        run: just test-learn
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
@@ -992,6 +992,10 @@ jobs:
         id: build
         run: just build
 
+      - name: Test MCP server integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-mcp
+
       - name: Test workspace integration
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just test-integration
@@ -999,10 +1003,6 @@ jobs:
       - name: Test parity (REPL / MCP / CLI / LSP)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just test-parity
-
-      - name: Test learning guide (docs/learning/)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.learn == 'true' }}
-        run: just test-learn
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its

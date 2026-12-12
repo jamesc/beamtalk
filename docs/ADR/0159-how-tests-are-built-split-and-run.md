@@ -364,8 +364,8 @@ lint              -             1        clippy fmt-check lint-repo ...
 rust              build         3        run-test-rust
 eunit             build         1        run-test-runtime          (node groups inside)
 beam              build         1        run-test-stdlib run-test-bunit run-test-examples ...
-integration-a     build         1        run-test-repl-protocol run-test-mcp
-integration-b     build         1        run-test-integration run-test-parity run-test-learn
+integration-a     build         1        run-test-repl-protocol run-test-learn
+integration-b     build         1        run-test-mcp run-test-integration run-test-parity
 corpus            build         2        run-test-corpus           (path-gated)
 ```
 
