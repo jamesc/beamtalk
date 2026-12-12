@@ -2598,14 +2598,13 @@ adopt_without_row_test_() ->
                             end,
                             [{Plain, 'AdoptEvent'}, {Once, 'AdoptOnceEvent'}]
                         ),
-                        {ok, NewBus} = beamtalk_announcements:start_link(),
+                        {ok, _NewBus} = beamtalk_announcements:start_link(),
                         ok = beamtalk_test_wait:dead(PlainPid),
                         ?assertEqual(undefined, beamtalk_announcements:delivery_pid(Plain)),
                         ?assert(is_process_alive(OncePid)),
                         ?assertEqual(OncePid, beamtalk_announcements:delivery_pid(Once)),
                         %% The bus tracks only the consumed `doOnce`.
-                        Tracked = maps:values(element(3, sys:get_state(NewBus))),
-                        ?assertEqual([Once], Tracked),
+                        ?assertEqual([Once], beamtalk_announcements:tracked_deliveries()),
                         stop_idle(Sub)
                     after
                         stop_heir_process(FakeSup)

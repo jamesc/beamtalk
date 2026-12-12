@@ -186,7 +186,8 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
     subscription_count/0,
     subscribed_classes/1,
     delivery_pids/0,
-    delivery_pid/1
+    delivery_pid/1,
+    tracked_deliveries/0
 ]).
 -endif.
 
@@ -971,6 +972,12 @@ delivery_pids() ->
         undefined -> [];
         _ -> [Pid || {_SubRef, Pid} <- ets:tab2list(?DELIVERY_TABLE)]
     end.
+
+-doc "The `SubRef`s whose delivery process the running bus tracks (monitors).".
+-spec tracked_deliveries() -> [sub_ref()].
+tracked_deliveries() ->
+    #state{deliveries = Deliveries} = sys:get_state(?MODULE),
+    maps:values(Deliveries).
 
 -doc "The delivery process of `SubRef`, or `undefined`.".
 -spec delivery_pid(sub_ref()) -> pid() | undefined.
@@ -1809,6 +1816,9 @@ rearm_deliveries(State0) ->
 %% between the entry's insert and the row's): nothing could ever end it, so it is
 %% told to exit unless it is a consumed `doOnce`, which still has its one event to
 %% run and which only the process itself can recognise (it holds a subscriber monitor).
+%% Residual: every `doOnce` process holds that monitor, so an *unsubscribed*, un-fired
+%% `doOnce` whose `stop_delivery/1` a crash lost is adopted too. It is idle (no event
+%% can reach it: its row is gone) and ends when its subscriber dies (BT-6021).
 -spec adopt_delivery(sub_ref(), pid(), boolean(), #state{}) -> #state{}.
 adopt_delivery(SubRef, Pid, HasRow, #state{deliveries = Deliveries} = State) ->
     _ = erlang:monitor(process, Pid),

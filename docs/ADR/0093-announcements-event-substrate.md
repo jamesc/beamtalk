@@ -821,7 +821,9 @@ time in mailbox order.
   window needs a per-event acknowledgement, which a bus down for the whole grace
   period does not warrant (BT-6021). A recorded process whose subscription row is
   gone (a crash between the row's removal and the process being stopped) is told
-  to exit instead of adopted, unless it is a consumed `doOnce`.
+  to exit instead of adopted, unless it is a `doOnce` (consumed or not: only the
+  process knows, so an unsubscribed `doOnce` whose stop a crash lost stays idle until
+  its subscriber dies).
 - **A handler that links or traps exits** carries that over to later events, and a
   linked process that crashes kills the delivery process: its queued events are
   lost, and the bus starts a replacement (logged as `announcement_delivery_died`).
@@ -874,6 +876,12 @@ handler is owned by the outer subscription's delivery process. It:
   subscriber's death, and when the outer is a `doOnce` subscription, after its one
   event (the delivery process exits, and the bus prunes the inner row on its
   `DOWN`);
+- ends early if the outer subscription's delivery *process* is replaced while the
+  outer subscription stays live: a handler that links to a crashing process kills
+  it (the bus starts a replacement and prunes the inner row, whose subscriber is
+  the dead pid), and so does a bus outage longer than `announcement_orphan_grace_ms`.
+  "As long as the outer subscription" holds for ordinary operation, not across
+  those two events;
 - is not tied to the outer subscriber directly, so a handler that wants an inner
   subscription to outlive the outer one must subscribe it from a process of its
   own (for example an actor it owns), not from the handler's process.
