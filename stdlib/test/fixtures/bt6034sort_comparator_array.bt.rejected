@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6034 (owner-approved contract change): `sortWriting:` of `array_test.bt`,
+// a `sort:` on an Array whose comparator assigns an outer local. It compiled
+// (the comparator lowered as an in-place fold) and BT-5090's
+// `testSortWithWritingComparatorRefusesInsteadOfAnsweringAList` asserted the
+// run-time refusal `#stateful_block_dispatch`; it is now a compile error
+// ("`n` is assigned in a block used as the comparator of `sort:`"), reported
+// at the assignment. `sortWritingList` is the same shape on a List.
+// Inert: the runner discovers only `.bt`;
+// `adr0133_rejected_fixtures_report_the_escaping_assignment` and
+// `bt6034_sort_comparator_fixtures_name_the_comparator` (beamtalk-core) are the
+// assertions.
+
+Object subclass: Bt6034SortComparatorArray
+
+  sortWriting: coll =>
+    n := 0
+    coll
+      sort: [:a :b |
+        n := n + 1
+        a < b
+      ]
+
+  sortWritingList =>
+    n := 0
+    #(3, 1, 2)
+      sort: [:a :b |
+        n := n + 1
+        a < b
+      ]

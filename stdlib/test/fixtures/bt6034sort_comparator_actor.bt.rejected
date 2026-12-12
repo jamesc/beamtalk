@@ -1,0 +1,116 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6034 (owner-approved contract change): the actor column of the `sort:`
+// comparators that write an OUTER LOCAL, moved here from `mutation_matrix_actor.bt`, where
+// they compiled and threaded the write through the process dictionary
+// (`generate_list_sort_with_mutations`, now deleted). `lists:sort/2` chooses the
+// order and number of comparisons, so such a write is order-dependent: every
+// method below is now a compile error ("`n` is assigned in a block used as the
+// comparator of `sort:`"), reported at the assignment.
+// Inert: the runner discovers only `.bt`;
+// `adr0133_rejected_fixtures_report_the_escaping_assignment` and
+// `bt6034_sort_comparator_fixtures_name_the_comparator` (beamtalk-core) are the
+// assertions. Each method has exactly one writing comparator.
+
+Actor subclass: Bt6034SortComparatorActor
+
+  sortInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfFalse: items flag: f =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfElseTrueArm: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+      ifFalse: [
+        nil
+      ]
+    n
+
+  sortInIfElseFalseArm: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        nil
+      ]
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfNil: items flag: f =>
+    n := 0
+    f
+      ifNil: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  sortInIfNotNil: items flag: f =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]
+    n
+
+  // BT-6020: the baseline for the `sortIn<Arm>:flag:` methods: the same sort as a
+  // plain statement, answering the number of block evaluations.
+  sortLocalMutation: items =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        a < b
+      ]
+    n
+
+  sortResultInIfTrue: items flag: f =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            a < b
+          ]
+      ]

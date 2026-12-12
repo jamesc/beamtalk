@@ -307,22 +307,30 @@ fn value_type_keeps_the_nested_counted_loop_guard() {
 
 /// Inner loops that carry a tier-2 value call on `t` (a literal block
 /// evaluated on a threaded local) or a list op nested in a counted loop: the
-/// shapes the other `DirectParams` guards (`has_tier2_threaded_assign`,
-/// `has_non_tuple_safe_list_op`) are about.
+/// shapes the other `DirectParams` guards are about. BT-6033 retired
+/// `has_non_tuple_safe_list_op`: the nested list ops here are tuple-acc folds
+/// now, and `has_tier2_threaded_assign` is what keeps the rest on `StateAcc`.
 const TIER2_INNERS: &[&str] = &[
     "1 to: 2 do: [:x | t := [:v | v + 1] value: t]",
     "1 to: 2 do: [:x | t := [t := t + x. t] value]",
     "1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]",
     "2 timesRepeat: [#(1, 2) do: [:x | t := t + x. #(3) do: [:y | t := t + y]]]",
+    // BT-6033: more evaluated blocks that write `t`: the guard that stays and
+    // keeps the `StateAcc` count above the floor below.
+    "2 timesRepeat: [t := [t := t + 1. t] value]",
+    "1 to: 4 by: 2 do: [:x | t := [t := t + x. t] value]",
+    "1 to: 2 do: [:y | 1 to: 2 do: [:x | t := [t := t + x. t] value]]",
+    "1 to: 2 do: [:x | t := [t := t * 2. t + x] value]",
 ];
 
 /// Proof 1b: the lift is conditional on the inner counted loop. These inner
 /// shapes trip a scope-independent guard of their own (an evaluated block that
 /// writes `t` is a tier-2 value call on a threaded local; a `do:` with a
-/// conditional write is a nested list op the tuple accumulator cannot carry),
-/// so the inner loop is `StateAcc` and returns `{value, StateAcc}`, which only a
-/// `StateAcc` outer loop unpacks. Nothing in the verifier checks a `StateAcc`
-/// loop under a `DirectParams` one, so this is the proof: in every cell, a
+/// conditional write was a nested list op the tuple accumulator could not
+/// carry until BT-6033), so the inner loop is `StateAcc` and returns `{value, StateAcc}`, which only a
+/// `StateAcc` outer loop unpacks. The verifier cannot see a `StateAcc` fold
+/// under a `DirectParams` loop on generated code (each fold is verified on its
+/// own), so this is the proof: in every cell, a
 /// `StateAcc` loop means no `DirectParams` loop around it, in each lifted
 /// outer form. Every cell also passes the verifier and `erlc`. One method per
 /// module, so the census modes are that method's own.

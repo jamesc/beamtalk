@@ -124,8 +124,8 @@ fn a_nil_arm_unpacks_a_fold_producer_nested_in_an_assigned_operand() {
     );
 }
 
-/// BT-5980 (ADR 0156 Phase 2c): a `flatMap:`, `takeWhile:`, `dropWhile:`,
-/// `partition:` or `sort:` statement whose block writes an outer local lowers in
+/// BT-5980 (ADR 0156 Phase 2c): a `flatMap:`, `takeWhile:`, `dropWhile:` or
+/// `partition:` statement whose block writes an outer local lowers in
 /// cell mode (no opt-out) and rebinds that local from its construct tuple, so the
 /// write is not dropped.
 #[test]
@@ -135,7 +135,6 @@ fn a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode() {
         ("takeWhile:", "[:i | n := n + 1. i < 9]"),
         ("dropWhile:", "[:i | n := n + 1. i < 9]"),
         ("partition:", "[:i | n := n + 1. i < 9]"),
-        ("sort:", "[:a :b | n := n + 1. a < b]"),
     ];
     for (selector, block) in blocks {
         let src = format!(
@@ -242,7 +241,6 @@ fn a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position() {
         "takeWhile: [:i | n := n + 1. i < 9]",
         "dropWhile: [:i | n := n + 1. i < 9]",
         "partition: [:i | n := n + 1. i < 9]",
-        "sort: [:a :b | n := n + 1. a < b]",
     ];
     let positions = [
         ("statement", "    #(3, 1, 2) OP\n    n\n"),
@@ -304,5 +302,101 @@ fn a_list_op_statement_nested_in_a_loop_body_or_a_nil_arm_rebinds_its_local() {
             "`{body}` rebinds the written local: {code}"
         );
         crate::core_erlang::tests::assert_compiles_through_erlc("nest", &code);
+    }
+}
+
+/// BT-6034 (owner-approved contract change): the `sort:` rows of
+/// `a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode` (an
+/// actor) and `a_list_op_statement_in_a_class_or_value_method_compiles_in_every_position`
+/// (a class and a value-type method). A `sort:` comparator that writes an outer
+/// local rebound the local from its construct tuple; `lists:sort/2` controls the
+/// comparison order, so semantic analysis now rejects the write and codegen
+/// refuses it, in every scope and every position the other list ops compile in.
+#[test]
+fn a_sort_statement_writing_an_outer_local_is_refused_in_every_scope_and_position() {
+    let op = "sort: [:a :b | n := n + 1. a < b]";
+    let positions = [
+        ("statement", "    #(3, 1, 2) OP\n    n\n"),
+        ("last", "    #(3, 1, 2) OP\n"),
+        ("do_body", "    #(1, 2) do: [:k | #(3, 1, 2) OP]\n    n\n"),
+        (
+            "to_do_body",
+            "    1 to: 2 do: [:k | #(3, 1, 2) OP]\n    n\n",
+        ),
+        ("arm", "    flag ifTrue: [#(3, 1, 2) OP]\n    n\n"),
+        ("closure", "    [:k | #(3, 1, 2) OP. n] value: 1\n"),
+        ("closure_local", "    [m := 0. #(3, 1, 2) OPM. m] value\n"),
+    ];
+    for (kind, header, method) in [
+        (
+            "actor",
+            "Actor subclass: Lo\n  state: k = 0\n",
+            "run: flag =>",
+        ),
+        ("class", "Object subclass: Lo\n", "class run: flag =>"),
+        ("value", "Value subclass: Lo\n", "run: flag =>"),
+    ] {
+        for (position, body) in positions {
+            let src = format!(
+                "{header}  {method}\n    n := 0\n{}",
+                body.replace("OPM", &op.replace("n := n", "m := m"))
+                    .replace("OP", op)
+            );
+            crate::core_erlang::tests::assert_sort_comparator_write_refused(
+                &format!("{kind} {position}"),
+                &src,
+            );
+        }
+    }
+}
+
+/// BT-6034 review: the refusal gate must be the validator's rule (a write to a
+/// captured local or REPL binding), not the broader threading gate. In the REPL a
+/// comparator's OWN block local counts as a write for that gate, so
+/// `sort: [:a :b | d := a - b. d < 0]` must still compile; the comparator that
+/// assigns a REPL binding is semantic analysis' error.
+#[test]
+fn a_repl_sort_comparator_assigning_only_its_own_local_compiles() {
+    use super::ensure_relay_corpus::compile_repl;
+    for src in [
+        "#(2, 1) sort: [:a :b | d := a - b. d < 0]",
+        "#(2, 1) sort: [:a :b | a < b]",
+        "t := 3. #(2, 1) sort: [:a :b | a < t]",
+    ] {
+        let code = compile_repl(src).unwrap_or_else(|e| panic!("`{src}` must compile: {e}"));
+        assert!(code.contains("'sort_with'"), "`{src}`: {code}");
+    }
+    // A write to a REPL binding is semantic analysis' error (the session's known
+    // variables; `a_sort_comparator_assigning_an_outer_local_is_rejected_in_every_context_and_position`
+    // covers the REPL root). Were it to reach codegen, the comparator is a plain
+    // closure that raises `stateful_block_dispatch` when called, never a silent drop.
+    let code = compile_repl("n := 0. #(2, 1) sort: [:a :b | n := n + 1. a < b]")
+        .expect("codegen does not refuse a REPL-binding write");
+    assert!(code.contains("'stateful_block_dispatch'"), "{code}");
+}
+
+/// BT-6034 review: the accepted side of the contract at codegen level, in an
+/// actor (a field read and a self-send in the comparator), a class method and a
+/// value type (a comparator with its own block local, reading a captured local).
+#[test]
+fn a_sort_comparator_that_assigns_no_outer_local_compiles_in_every_scope() {
+    for (label, src) in [
+        (
+            "actor",
+            "Actor subclass: Lo\n  state: k = 3\n  cmp: a with: b => a < b\n  run =>\n    #(3, 1, 2) sort: [:a :b | self.k > 2. self cmp: a with: b]\n",
+        ),
+        (
+            "class",
+            "Object subclass: Lo\n  class run =>\n    t := 3\n    #(3, 1, 2) sort: [:a :b | d := a - b. d < t]\n",
+        ),
+        (
+            "value",
+            "Value subclass: Lo\n  run =>\n    t := 3\n    #(3, 1, 2) sort: [:a :b | d := a - b. d < t]\n",
+        ),
+    ] {
+        assert!(
+            crate::core_erlang::tests::codegen_error(src).is_none(),
+            "{label}: must compile:\n{src}"
+        );
     }
 }

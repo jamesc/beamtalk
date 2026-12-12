@@ -232,6 +232,15 @@ impl LoopFamilyParam {
 /// it rebinds a local, never a field or the cell, so the loop carries exactly
 /// its threaded locals.
 ///
+/// BT-6033: nor does a nested list op whose block mutates an outer local (in a
+/// cell scope or a value type it is a tuple-acc fold unless its own
+/// scope-independent guards, e.g. a tier-2 value call, say otherwise; its locals
+/// are rebound through this loop's frame; a REPL loop is never direct-params),
+/// nor a
+/// fold body ending in a destructure (its locals ride the tuple accumulator
+/// like a trailing `name := value`). The verifier rejects a `StateAcc` loop
+/// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
+///
 /// So a value-type loop whose body writes no field carries exactly its
 /// threaded locals; one that writes a field carries `SelfVt` and stays on
 /// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
@@ -322,8 +331,11 @@ struct BodyEffects {
     /// or codegen's own classifier sees it (BT-4255).
     /// Body has a tier-2 value call assigned to a threaded local.
     has_tier2_threaded_assign: bool,
-    /// Body has nested list ops incompatible with direct-params.
-    has_non_tuple_safe_list_op: bool,
+    /// BT-6033, `Fault::KeepListOpFallbackMirror` only: the pre-BT-6033
+    /// guard the body would still trip (a nested list op with a cross-scope
+    /// mutation, or a destructure as the last expression). Always `None`
+    /// outside that fault: both shapes lower in tuple-acc / direct-params.
+    kept_mirror: Option<StateAccFallbackReason>,
     /// Body has a nested counted loop (`timesRepeat:`/`to:do:`/`to:by:do:`)
     /// that mutates a threaded outer local. The inner loop returns a `{value, StateAcc}`
     /// tuple that must be unpacked via `element(2, …)` to thread the local back out —
@@ -339,8 +351,6 @@ struct BodyEffects {
     has_cf_mutations: bool,
     /// Body has inline conditionals writing to threaded locals.
     has_conditional_threaded_writes: bool,
-    /// Last expression in body is a `DestructureAssignment`.
-    last_is_destructure: bool,
     /// BT-4523: the body or condition holds a `^` (nested blocks included,
     /// `facts::block_has_nlr`).
     has_nlr: bool,
@@ -435,27 +445,6 @@ impl BodyEffects {
             false
         });
 
-        // Check for nested list ops with cross-scope mutations whose inner
-        // blocks can't use tuple-acc. These fall back to map-acc which references
-        // StateAcc — incompatible with direct-params mode.
-        //
-        // ADR 0131 Phase 2c: a loop or fold the body lowers as a local-threading
-        // producer at one of the statement's `loop_body_producer_sites` (an
-        // operand, a parenthesised value, a literal element) is the same nested
-        // list op as one written as the statement itself, so the sites are
-        // examined too: a producer there rebinds through this loop's frame, and
-        // a body that is not `StateAcc` has no `State` chain for its carrier.
-        let has_non_tuple_safe_list_op = body.body.iter().any(|s| {
-            Self::statement_and_producer_sites(generator, &s.expression)
-                .into_iter()
-                .any(|e| {
-                    CoreErlangGenerator::list_op_needs_stateacc_fallback_recursive(
-                        e,
-                        &generator.semantic_facts,
-                    ) || generator.nested_non_producer_map_acc_list_op(e)
-                })
-        });
-
         // Detect a nested counted loop that mutates a threaded outer local.
         // Outside a cell scope such an inner loop returns a `{value, StateAcc}` tuple that
         // only a `StateAcc` outer loop can unpack; a cell scope lifts it
@@ -476,7 +465,7 @@ impl BodyEffects {
                 .any(|(inner_body, inner_threaded)| {
                     let inner = Self::analyze(generator, inner_body, None, &inner_threaded);
                     inner.has_tier2_threaded_assign
-                        || inner.has_non_tuple_safe_list_op
+                        || inner.kept_mirror == Some(StateAccFallbackReason::NestedListOpCrossScope)
                         || inner.nested_counted_loop_is_state_acc
                 })
         });
@@ -514,12 +503,33 @@ impl BodyEffects {
             )
         });
 
-        // DestructureAssignment as the last expr is not supported in tuple-acc mode:
-        // `lower_destructure_last_expr` always emits the map-shaped StateAcc path.
-        let last_is_destructure = body
-            .body
-            .last()
-            .is_some_and(|s| matches!(s.expression, Expression::DestructureAssignment { .. }));
+        // BT-6033: a nested list op with a cross-scope mutation and a
+        // destructure as the last expression both lower in direct-params /
+        // tuple-acc (the inner fold carries its locals in a tuple), so
+        // neither guards. The fault puts the old mirror back.
+        let kept_mirror =
+            if fault!(KeepListOpFallbackMirror) {
+                if body.body.iter().any(|s| {
+                    Self::statement_and_producer_sites(generator, &s.expression)
+                        .into_iter()
+                        .any(|e| {
+                            CoreErlangGenerator::fault_nested_list_op_cross_scope(
+                                e,
+                                &generator.semantic_facts,
+                            )
+                        })
+                }) {
+                    Some(StateAccFallbackReason::NestedListOpCrossScope)
+                } else if body.body.last().is_some_and(|s| {
+                    matches!(s.expression, Expression::DestructureAssignment { .. })
+                }) {
+                    Some(StateAccFallbackReason::DestructureAsLastExpr)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
 
         // BT-4255: with the sends only codegen classifies (a loop or
         // evaluated block that carries nothing is a runtime call with its
@@ -535,32 +545,17 @@ impl BodyEffects {
         Self {
             cond_has_state_effects,
             has_tier2_threaded_assign,
-            has_non_tuple_safe_list_op,
+            kept_mirror,
             has_nested_counted_loop_mutation,
             nested_counted_loop_is_state_acc,
             has_cf_mutations,
             has_conditional_threaded_writes,
-            last_is_destructure,
             has_nlr,
         }
     }
 }
 
 impl ThreadingPlan {
-    /// Creates a `ThreadingPlan` for a foldl-based loop body (`do:`, `collect:`, etc.).
-    ///
-    /// Always sets `use_direct_params = false` — foldl loops carry state in a `StateAcc`
-    /// accumulator map, so direct-parameter threading is not applicable.
-    ///
-    /// Also sets `repl_loop_mutated` on the generator when in REPL mode.
-    pub fn new(
-        generator: &mut CoreErlangGenerator,
-        body: &beamtalk_core::ast::Block,
-        condition: Option<&Expression>,
-    ) -> Self {
-        Self::new_impl(generator, body, condition, false, None, None)
-    }
-
     /// Creates a `ThreadingPlan` for a letrec-based loop body (whileTrue:, timesRepeat:, etc.).
     ///
     /// Sets `use_direct_params = true` when the body has no field mutations or
@@ -690,14 +685,18 @@ impl ThreadingPlan {
         // plan threads no family (`TupleAccWithFamily`) and its accumulator
         // statement has its mode's shape (`FoldAccShapeMismatch`).
 
-        // ADR 0111 Phase C, invariant class 3: likewise
-        // no runtime check here — `select_direct_params`'s own
-        // `!effects.has_non_tuple_safe_list_op` conjunct (above) already
-        // makes `use_direct_params && effects.has_non_tuple_safe_list_op`
-        // unconditionally unreachable by the same reasoning.
-        // `VerifyError::NestedStateAccFallbackUnderDirectParams`,
-        // `threaded_ir::verify_nested_list_op_stateacc_compat`, and their
-        // hand-built-IR unit tests remain as regression pins.
+        // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
+        // In a cell scope or a value type an inner fold that mutates an outer
+        // local is tuple-acc unless a scope-independent guard of its own
+        // (`has_tier2_threaded_assign`) keeps it on `StateAcc`; a REPL loop
+        // never threads locals, so is never direct-params. The one scope left
+        // is a non-cell, non-value-type, non-REPL `Actor` context (no method
+        // selector, e.g. a `state:` default): no loop compiles there at all
+        // today, which `loops_do_not_compile_in_a_state_default_...` pins as
+        // a tripwire. The census assertions in the loop-guard corpora prove no
+        // generated method pairs `StateAcc` under `DirectParams`;
+        // `VerifyError::NestedStateAccFallbackUnderDirectParams` pins it over
+        // hand-built IR.
 
         // Determine fallback reason when no optimized convention was selected.
         let optimized_selected = use_direct_params || use_tuple_acc;
@@ -967,7 +966,7 @@ impl ThreadingPlan {
         !guards.body_needs_state(body_analysis)
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
-            && !effects.has_non_tuple_safe_list_op
+            && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
             // BT-6032: lifted in a cell scope only. A value type keeps it
             // (BT-6015): the inner loop's `{value, StateAcc}` tuple is
             // unpacked through this loop's own `StateAcc`
@@ -977,7 +976,7 @@ impl ThreadingPlan {
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
     /// only simple local var mutations — no field writes, self-sends, tier-2 assignments,
-    /// complex control flow, conditional threaded writes, or destructure-as-last-expr.
+    /// complex control flow, or conditional threaded writes (outside a cell scope).
     ///
     /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
     /// field (its `Self` rides the `{Acc, Self}` map path, BT-3827).
@@ -1004,7 +1003,7 @@ impl ThreadingPlan {
             && !effects.has_tier2_threaded_assign
             && !guards.cf_mutations_need_state(effects)
             && !guards.conditional_writes_need_state(effects)
-            && !effects.last_is_destructure
+            && effects.kept_mirror != Some(StateAccFallbackReason::DestructureAsLastExpr)
     }
 
     /// Determine why `StateAcc` fallback was chosen (if no optimized mode was selected).
@@ -1065,8 +1064,8 @@ impl ThreadingPlan {
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> StateAccFallbackReason {
-        if effects.has_non_tuple_safe_list_op {
-            StateAccFallbackReason::Other("nested list op with cross-scope mutation")
+        if let Some(reason) = &effects.kept_mirror {
+            reason.clone()
         } else if effects.has_tier2_threaded_assign {
             StateAccFallbackReason::Other("tier-2 value call on threaded local")
         } else if effects.cond_has_state_effects {
@@ -1081,8 +1080,6 @@ impl ThreadingPlan {
             StateAccFallbackReason::InlineConditionalThreadedWrite
         } else if effects.has_nlr && guards.field_writes_need_state(body_analysis) {
             StateAccFallbackReason::Other("`^` in a field-writing loop body or condition")
-        } else if effects.last_is_destructure {
-            StateAccFallbackReason::Other("destructure assignment as last expression")
         } else if guards.self_sends_need_state(body_analysis) {
             StateAccFallbackReason::SelfSendInBody
         } else {

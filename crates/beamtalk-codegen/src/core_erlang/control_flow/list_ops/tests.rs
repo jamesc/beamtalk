@@ -1,7 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::core_erlang::tests::{assert_has, assert_lacks, codegen};
+use crate::core_erlang::tests::{
+    assert_has, assert_lacks, assert_sort_comparator_write_refused, codegen,
+};
 
 #[test]
 fn test_list_do_pure_answers_nil_not_foreach_ok() {
@@ -1719,22 +1721,16 @@ fn test_group_by_nested_in_direct_params_loop() {
     );
 }
 
-// ── sort: local-variable mutation via generate_list_sort_with_mutations ──────
+// ── sort: comparator writing an outer local (BT-6034) ────────────────────────
 //
-// Not a direct-params-loop test (no to:do: nesting) — exercises the
-// `is_local_var_assignment` branch of generate_list_sort_with_mutations directly.
+// `generate_list_sort_with_mutations` (the process-dictionary lowering) is
+// deleted: semantic analysis rejects the program (`Escape::SortComparator`),
+// and codegen refuses it rather than dropping the write.
 
 #[test]
-fn test_sort_with_local_mutation_uses_process_dict() {
-    // sort: with a LOCAL VARIABLE mutation (not a field mutation) inside the
-    // comparator block. This exercises the `is_local_var_assignment` branch in
-    // generate_list_sort_with_mutations (transform_ops.rs:1998), which calls
-    // lower_local_var_assignment_bind instead of generate_field_assignment_open.
-    // The local var is threaded via maps:put with key '__local__n' (not bare 'n').
-    //
-    // the process-dict key is a fresh `erlang:make_ref/0` generated at the
-    // start of each invocation (not a fixed atom), so nested/recursive mutating
-    // sort: calls in the same process can't stomp each other's state.
+fn test_sort_with_local_mutation_is_refused_by_codegen() {
+    // Was `test_sort_with_local_mutation_uses_process_dict`: it asserted the
+    // `lists:sort` / `erlang:make_ref` (BT-2948) / `'__local__n'` lowering.
     let src = concat!(
         "Actor subclass: Ctr\n",
         "  state: x = 0\n\n",
@@ -1742,38 +1738,22 @@ fn test_sort_with_local_mutation_uses_process_dict() {
         "    n := 0\n",
         "    items sort: [:a :b | n := n + 1. a < b]\n",
     );
-    let code = codegen(src);
-    assert_has(
-        "sort: with local mutation should use lists:sort",
-        &code,
-        &["'lists':'sort'"],
-    );
-    assert_has(
-        "sort: should use a fresh per-invocation process dictionary key (BT-2948)",
-        &code,
-        &["'erlang':'make_ref'"],
-    );
-    assert_has(
-        "sort: local var mutation should thread '__local__n' via maps:put",
-        &code,
-        &["'__local__n'"],
-    );
+    assert_sort_comparator_write_refused("actor", src);
 }
 
-// ── lower_local_var_assignment_bind: Tier 2 and CF-mutations paths ─────
+// ── sort: comparator whose assignment is a Tier 2 call or a conditional ─────
 //
-// These cover the Tier 2 value-call path and the control-flow-with-mutations
-// path of `lower_local_var_assignment_bind`, through the sort: comparator body.
+// These covered `lower_local_var_assignment_bind`'s Tier 2 value-call and
+// control-flow-with-mutations paths through the sort: comparator body, which
+// was the only caller of the process-dictionary lowering (BT-6034): both
+// are refused now (`test_sort_comparator_*_is_refused`).
 
 #[test]
-fn test_sort_comparator_tier2_local_assign_unpacks_tuple() {
-    // `lower_local_var_assignment_bind`'s tuple-unpacking path.
-    //
-    // Inside `sortWith:using:`, the comparator assigns `result := transform
-    // value: a` where `transform` is a block parameter of the method. The
-    // assignment unpacks the call's {Result, NewState} tuple (element(1, ...)
-    // for the value, element(2, ...) for the new state) and threads `result`
-    // under its `__local__` key.
+fn test_sort_comparator_tier2_local_assign_is_refused() {
+    // Was `test_sort_comparator_tier2_local_assign_unpacks_tuple`: the
+    // comparator assigns `result := transform value: a`, which unpacked the
+    // call's `{Result, NewState}` tuple and threaded `result` under
+    // `'__local__result'`.
     let src = concat!(
         "Actor subclass: TierTwoSortLocal\n",
         "  state: x = 0\n\n",
@@ -1787,37 +1767,14 @@ fn test_sort_comparator_tier2_local_assign_unpacks_tuple() {
         "    count := 0.\n",
         "    self sortWith: #(3 1 2) using: [:each | count := count + each. each]\n",
     );
-    let code = codegen(src);
-    assert!(
-        code.contains("call 'erlang':'element'(1,"),
-        "Tier 2 sort: local-var assign must unpack value via element(1, ...) \
-         (lower_local_var_assignment_bind). Got:\n{code}"
-    );
-    assert!(
-        code.contains("call 'erlang':'element'(2,"),
-        "Tier 2 sort: local-var assign must unpack new state via element(2, ...) \
-         (lower_local_var_assignment_bind). Got:\n{code}"
-    );
-    assert!(
-        code.contains("'__local__result'"),
-        "Tier 2 sort: local-var assign must thread 'result' via '__local__result' key. \
-         Got:\n{code}"
-    );
+    assert_sort_comparator_write_refused("tier2", src);
 }
 
 #[test]
-fn test_sort_comparator_cf_mutations_local_assign_unpacks_tuple() {
-    // `lower_local_var_assignment_bind`'s control-flow-with-mutations path.
-    //
-    // `result := (a > 0) ifTrue: [count := count + 1. 1] ifFalse: [0]`:
-    //   - is_local_var_assignment → true (target is `result`)
-    //   - is_tier2_value_call → false (RHS is ifTrue:ifFalse:, not a value/value: send)
-    //   - control_flow_has_mutations → true:
-    //       selector `ifTrue:ifFalse:` is a conditional selector;
-    //       block [count := count + 1. 1] mutates captured outer local `count`
-    //       → block_arg_needs_threading returns true
-    // → its CF-mutations branch emits element(1, ...) / element(2, ...) to unpack the {Result, NewState}
-    //   tuple returned by the inline ifTrue:ifFalse: conditional.
+fn test_sort_comparator_cf_mutations_local_assign_is_refused() {
+    // Was `test_sort_comparator_cf_mutations_local_assign_unpacks_tuple`:
+    // `result := (a > 0) ifTrue: [count := count + 1. 1] ifFalse: [0]` threaded
+    // `result` and `count` under `'__local__result'` / `'__local__count'`.
     let src = concat!(
         "Actor subclass: CfSortMutate\n",
         "  state: x = 0\n\n",
@@ -1829,27 +1786,7 @@ fn test_sort_comparator_cf_mutations_local_assign_unpacks_tuple() {
         "      result < b\n",
         "    ]\n",
     );
-    let code = codegen(src);
-    assert!(
-        code.contains("call 'erlang':'element'(1,"),
-        "CF-mutations sort: local-var assign must unpack value via element(1, ...) \
-         (lower_local_var_assignment_bind). Got:\n{code}"
-    );
-    assert!(
-        code.contains("call 'erlang':'element'(2,"),
-        "CF-mutations sort: local-var assign must unpack new state via element(2, ...) \
-         (lower_local_var_assignment_bind). Got:\n{code}"
-    );
-    assert!(
-        code.contains("'__local__result'"),
-        "CF-mutations sort: local-var assign must thread 'result' via '__local__result'. \
-         Got:\n{code}"
-    );
-    assert!(
-        code.contains("'__local__count'"),
-        "CF-mutations sort: mutation of outer local 'count' in ifTrue: branch must be \
-         threaded via '__local__count'. Got:\n{code}"
-    );
+    assert_sort_comparator_write_refused("cf-mutations", src);
 }
 
 #[test]
@@ -1908,7 +1845,8 @@ fn test_writing_fold_calls_receiver_guard_with_its_selector() {
         ("dropWhile:", "items dropWhile: [:x | n := n + 1. x > 0]"),
         ("partition:", "items partition: [:x | n := n + 1. x > 0]"),
         ("groupBy:", "items groupBy: [:x | n := n + 1. x]"),
-        ("sort:", "items sort: [:a :b | n := n + 1. a < b]"),
+        // `sort:` is not here: a comparator that writes an outer local is a compile
+        // error (BT-6034, `test_sort_with_local_mutation_is_refused_by_codegen`).
         // Lowered through a synthetic `inject:into:` fold, but the guard asks
         // about the selector the user sent.
         (
