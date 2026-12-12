@@ -14,7 +14,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
-use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
+use super::loop_scope::DirectParamsLoopScope;
 use super::plan::ThreadingPlan;
 use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
@@ -428,9 +428,6 @@ impl CoreErlangGenerator {
         if plan.use_direct_params {
             return self.generate_counted_stateful_loop_direct(frame, body, plan);
         }
-        if plan.use_hybrid_params {
-            return self.generate_counted_stateful_loop_hybrid(frame, body, plan);
-        }
 
         let (pack_doc, init_state) = plan.generate_pack_prefix(self);
         // ADR 0111 Addendum 9, Question 3 / ADR 0122 Decision 3 (BT-3515):
@@ -490,7 +487,7 @@ impl CoreErlangGenerator {
         };
         let exit_arm = docvec!["<'false'> when 'true' -> ", exit_arm_tuple, " end "];
 
-        let mut produces = vec![VersionedVar::new(VersionPrefix::State, 0, ir_frame)];
+        let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, ir_frame)];
         for param in &family_params {
             // ADR 0111 Addendum 15: see `Self::rebase_loop_seed`'s doc
             // comment for why this loop's own family `produces` entry must
@@ -573,10 +570,7 @@ impl CoreErlangGenerator {
         let initial_direct_args = plan.initial_direct_args(self);
 
         let scope = DirectParamsLoopScope {
-            kind: DirectParamsKind::Direct,
             plan,
-            body,
-            condition: None,
             counter_param: frame
                 .body_param
                 .as_deref()
@@ -593,16 +587,15 @@ impl CoreErlangGenerator {
                 lowered
             },
             // Build exit StateAcc using the INITIAL param names (current iteration values).
-            |this, guarded_op_bracket| {
-                let exit_stateacc =
-                    plan.generate_exit_stateacc(&param_names, this, guarded_op_bracket);
+            |this| {
+                let exit_stateacc = plan.generate_exit_stateacc(&param_names, this);
                 docvec!["<'false'> when 'true' -> ", exit_stateacc, " end "]
             },
         )?;
         let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
         let condition_value = ValueRef::Doc(frame.condition_value.clone());
         let (body_stmts, ir_frame) = outcome.lowered;
-        let (exit_arm, prestore) = (outcome.exit_stateacc, outcome.prestore);
+        let exit_arm = outcome.exit_stateacc;
 
         let produces: Vec<VersionedVar> = plan
             .threaded_locals
@@ -638,146 +631,7 @@ impl CoreErlangGenerator {
             threaded_ir::render(&ir, &mut ctx)
         };
 
-        Ok(docvec![frame.preamble.clone(), " ", prestore, rendered])
-    }
-
-    /// Full-extract variant of `generate_counted_stateful_loop`.
-    ///
-    /// Uses `fun (I, Var1, ..., VarN, RField1, ..., MField1, ...)` — locals, read-only fields,
-    /// AND mutated fields as direct fun parameters. No `State` parameter.
-    ///
-    /// Field reads resolve to direct parameters. Field writes become simple variable
-    /// rebindings (no `maps:put` per iteration). At loop exit, mutated fields are repacked
-    /// into the initial State map.
-    ///
-    /// ADR 0111 Addendum 15: lowers to one `ThreadedStmt::ConditionalLoop`
-    /// node — `produces` is locals then readonly then mutated fields
-    /// (matching the param-list ordering below); `counter` carries `frame`'s
-    /// own gensym'd index.
-    fn generate_counted_stateful_loop_hybrid(
-        &mut self,
-        frame: &CountedLoopFrame,
-        body: &Block,
-        plan: &ThreadingPlan,
-    ) -> Result<Document<'static>> {
-        // BT-4180: the pre-extraction reads every field from it.
-        plan.note_initial_state_read(self);
-        let initial_state = plan.initial_state_var.clone();
-
-        // Pre-extract ALL fields (readonly + mutated) before the letrec.
-        // Each field is read once from the outer state via maps:get.
-        // The leading space before "let" matches the surrounding Core Erlang formatting.
-        let (pre_extract_docs, readonly_params, mutated_params) =
-            self.pre_extract_hybrid_fields(plan, &initial_state, (" ", ""));
-
-        // Fun param names: locals + readonly fields + mutated fields (NO State param).
-        let local_param_names: Vec<String> = plan
-            .threaded_locals
-            .iter()
-            .map(|v| CoreErlangGenerator::to_core_erlang_var(v))
-            .collect();
-        let mutated_param_names: Vec<String> =
-            mutated_params.iter().map(|(_, v)| v.clone()).collect();
-
-        let all_field_params: std::collections::HashMap<String, String> = readonly_params
-            .iter()
-            .cloned()
-            .chain(mutated_params.iter().cloned())
-            .collect();
-
-        // Captured BEFORE `push_scope`/`generate_unpack_at_iteration_start`
-        // rebind each threaded local to its generic fun-parameter name —
-        // see `ThreadingPlan::initial_direct_args`'s doc comment for why the
-        // OUTER call's own argument can differ from that generic name (e.g.
-        // a method parameter's own gensym'd `Args`-pattern binding). The
-        // readonly/mutated field params need no such correction — their
-        // fun-parameter name IS the pre-extracted temp var already, both
-        // inside the loop and at the outer call site.
-        let initial_local_args = plan.initial_direct_args(self);
-
-        // A hybrid loop cannot bracket (its parameters advance past the entry
-        // `State`): the shared bracket's checkout only reports loud.
-        let scope = DirectParamsLoopScope {
-            kind: DirectParamsKind::Hybrid,
-            plan,
-            body,
-            condition: None,
-            counter_param: frame
-                .body_param
-                .as_deref()
-                .map(|bt_name| (bt_name, frame.counter.as_str())),
-        };
-        let outcome = self.with_direct_params_loop_scope(
-            &scope,
-            // Run body with hybrid field params active.
-            |this| this.generate_letrec_hybrid_body_ir(body, plan, &all_field_params),
-            // Exit StateAcc: uses initial param names (current iteration's starting values).
-            // In the exit arm (false branch), the body hasn't executed, so params are unchanged.
-            |this, _bracket| {
-                let exit_stateacc = plan.generate_exit_stateacc_full_extract(
-                    &local_param_names,
-                    &mutated_param_names,
-                    &initial_state,
-                    this,
-                );
-                docvec!["<'false'> when 'true' -> ", exit_stateacc, " end "]
-            },
-        )?;
-        let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
-        let condition_value = ValueRef::Doc(frame.condition_value.clone());
-        let (body_stmts, ir_frame) = outcome.lowered;
-        let (exit_arm, nlr_errors) = (outcome.exit_stateacc, outcome.nlr_errors);
-
-        let produces: Vec<VersionedVar> =
-            plan.threaded_locals
-                .iter()
-                .map(|name| VersionedVar::new(VersionPrefix::Local(name.clone()), 0, ir_frame))
-                .chain(readonly_params.iter().map(|(_, var)| {
-                    VersionedVar::new(VersionPrefix::Gensym(var.clone()), 0, ir_frame)
-                }))
-                .chain(mutated_params.iter().map(|(_, var)| {
-                    VersionedVar::new(VersionPrefix::Gensym(var.clone()), 0, ir_frame)
-                }))
-                .collect();
-
-        let ir = vec![ThreadedStmt::ConditionalLoop {
-            fn_name: frame.fn_name.clone(),
-            mode: plan.threading_mode(),
-            frame: ir_frame,
-            threads: plan.threaded_locals.clone(),
-            counter: Some(frame.loop_counter()),
-            condition: vec![condition_stmt],
-            condition_families: Vec::new(),
-            condition_value,
-            continue_arm: Document::Str("<'true'> when 'true' -> "),
-            body: body_stmts,
-            produces,
-            outer_args: Some(
-                initial_local_args
-                    .into_iter()
-                    .chain(readonly_params.iter().map(|(_, var)| var.clone()))
-                    .chain(mutated_param_names.clone())
-                    .map(leaf::var)
-                    .collect(),
-            ),
-            exit_arm,
-            entry_line: self.current_send_call_site_line(),
-            span: body.span,
-        }];
-        let mut errors = self.verify_threaded_ir(&ir);
-        errors.extend(nlr_errors);
-        self.report_threaded_ir_verify_errors(&errors, "counted hybrid ConditionalLoop", body.span);
-        let rendered = {
-            let mut ctx = threaded_ir::RenderCtx::new(self);
-            threaded_ir::render(&ir, &mut ctx)
-        };
-
-        Ok(docvec![
-            frame.preamble.clone(),
-            Document::Vec(pre_extract_docs),
-            " ",
-            rendered,
-        ])
+        Ok(docvec![frame.preamble.clone(), " ", rendered])
     }
 }
 
@@ -799,46 +653,6 @@ mod tests {
         assert!(
             code.contains("fun () -> 'true'"),
             "repeat's condition should be a constant `true`. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_times_repeat_with_field_mutation_threads_actor_state() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // timesRepeat: with field mutation generates state-threading loop with StateAcc
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    3 timesRepeat: [self.n := self.n + 1]\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "timesRepeat: with mutation should generate a letrec. Got:\n{code}"
-        );
-        assert!(
-            code.contains("StateAcc"),
-            "timesRepeat: with mutation should thread state via StateAcc. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "timesRepeat: body should update 'n' via maps:put. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_do_with_field_mutation_generates_counted_loop_with_state() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // to:do: with field mutation generates a counted loop with state threading
-        let src = "Actor subclass: Ctr\n  state: sum = 0\n\n  run =>\n    1 to: 5 do: [:i | self.sum := self.sum + i]\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "to:do: with mutation should generate a letrec. Got:\n{code}"
-        );
-        assert!(
-            code.contains("StateAcc"),
-            "to:do: with mutation should thread state via StateAcc. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('sum'"),
-            "to:do: body should update 'sum' via maps:put. Got:\n{code}"
         );
     }
 
@@ -1006,114 +820,6 @@ mod tests {
 
     // ── full-extract direct-params + field extraction ───────
 
-    #[test]
-    fn test_to_do_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // When both field AND local vars are mutated, full-extract mode
-        // extracts mutated fields to direct params (no State param in loop).
-        // BT-4121: the body holds no guarded operator; one would route the
-        // loop to `StateAcc` (a hybrid loop cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    1 to: 5 do: [:i | sum := i. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        assert!(
-            code.contains("letrec"),
-            "full-extract: should generate a letrec. Got:\n{code}"
-        );
-        // Fun signature must NOT have State — mutated field 'n' is a direct param.
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "full-extract: letrec fun must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "full-extract: letrec fun must not use StateAcc signature. Got:\n{code}"
-        );
-        // Mutated field 'n' is pre-extracted before the letrec.
-        assert!(
-            code.contains("NField"),
-            "full-extract: mutated field 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Field 'n' is pre-extracted with maps:get('n') and repacked at exit.
-        assert!(
-            code.contains("maps':'get'('n'"),
-            "full-extract: field 'n' should be pre-extracted via maps:get. Got:\n{code}"
-        );
-        // Exit arm packs mutated field AND locals back.
-        // Verify the repack is inside the exit arm (near ExitSA), not just from
-        // the trailing `self.n := sum` outside the loop.
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "full-extract: exit arm must repack 'n' (separate from post-loop assignment). Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_times_repeat_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
-        // timesRepeat: with both field + local mutations uses full-extract mode.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    3 timesRepeat: [sum := 1. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        // No State in fun signature.
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "timesRepeat: full-extract: must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "timesRepeat: full-extract: must not use StateAcc signature. Got:\n{code}"
-        );
-        // Mutated field 'n' is a direct param.
-        assert!(
-            code.contains("NField"),
-            "timesRepeat: full-extract: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Exit arm repacks 'n' (separate from post-loop `self.n := sum`).
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "timesRepeat: full-extract: exit arm must repack 'n'. Got:\n{code}"
-        );
-        // Exit arm packs locals back.
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "timesRepeat: full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_by_do_field_plus_local_mutation_uses_full_extract() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // to:by:do: with both field + local mutations uses full-extract mode.
-        // BT-4121: see `test_to_do_field_plus_local_mutation_uses_full_extract`.
-        let src = "Actor subclass: Ctr\n  state: n = 0\n\n  run =>\n    sum := 0\n    1 to: 10 by: 2 do: [:i | sum := i. self.n := sum]\n    self.n := sum\n";
-        let code = codegen(src);
-        assert!(
-            !code.contains(", Sum@, State) ->"),
-            "to:by:do: full-extract: must not have State as param. Got:\n{code}"
-        );
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "to:by:do: full-extract: must not use StateAcc signature. Got:\n{code}"
-        );
-        assert!(
-            code.contains("NField"),
-            "to:by:do: full-extract: 'n' should be extracted as NField param. Got:\n{code}"
-        );
-        // Exit arm repacks 'n' (separate from post-loop `self.n := sum`).
-        assert!(
-            code.match_indices("maps':'put'('n'").count() >= 2,
-            "to:by:do: full-extract: exit arm must repack 'n'. Got:\n{code}"
-        );
-        assert!(
-            code.contains("maps':'put'('__local__sum'"),
-            "to:by:do: full-extract: exit arm must pack sum into ExitSA. Got:\n{code}"
-        );
-    }
-
     // ── value-type local threading for counted loops ────────────────
 
     #[test]
@@ -1179,44 +885,6 @@ mod tests {
         assert!(
             code.contains("element'(1,"),
             "last-expr counted loop should unwrap element 1 (nil). Got:\n{code}"
-        );
-    }
-
-    #[test]
-    fn test_to_do_readonly_field_pre_extracted_as_direct_param() {
-        let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-        // When the loop body reads a field that it never writes, that field is
-        // pre-extracted before the letrec and passed as a direct fun parameter.
-        // Body reads self.step (readonly) and writes self.n + local sum (hybrid mode).
-        // BT-4121: the body holds no guarded operator; one would route the
-        // loop to `StateAcc` (a hybrid loop cannot bracket its slow path).
-        let src = "Actor subclass: Ctr\n  state: n = 0\n  state: step = 1\n\n  run =>\n    sum := 0\n    1 to: 5 do: [:i | sum := self.step. self.n := i]\n    sum\n";
-        let code = codegen(src);
-        // Hybrid mode triggered (field write for n, local sum).
-        assert!(
-            !code.contains(", StateAcc) ->"),
-            "readonly field: must not use StateAcc signature. Got:\n{code}"
-        );
-        // Readonly field pre-extracted before the letrec with maps:get.
-        assert!(
-            code.contains("maps':'get'('step'"),
-            "readonly field: 'step' should be pre-extracted via maps:get. Got:\n{code}"
-        );
-        // The pre-extracted value used as a fun parameter (StepField1 or similar).
-        assert!(
-            code.contains("StepField"),
-            "readonly field: fun should have a StepField param. Got:\n{code}"
-        );
-        // Inside the loop, self.step should NOT generate additional maps:get for 'step'.
-        // The single maps:get is the pre-extraction; body uses the param directly.
-        assert!(
-            code.match_indices("maps':'get'('step'").count() == 1,
-            "readonly field: exactly one maps:get for 'step' (pre-extraction only). Got:\n{code}"
-        );
-        // Mutable field 'n' still uses maps:put for writes.
-        assert!(
-            code.contains("maps':'put'('n'"),
-            "readonly field: 'n' writes should still use maps:put. Got:\n{code}"
         );
     }
 }

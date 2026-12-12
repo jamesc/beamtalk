@@ -18,13 +18,10 @@
 //! checks). BT-5352 adds a prior-assignment axis (nothing, `self.first :=`,
 //! both fields assigned before the expression): a read the method definitely
 //! assigned loses its guard in a send-free `root` cell, one it did not keeps
-//! it (the temp is pinned by `late_field_operand_order.rs`). With
-//! `Fault::LateFieldReadsStable` (the pre-fix rule) every list,
-//! map, send and self-send cell holding two `late` reads outside a
-//! cell-reading scope is reported, so the grid fails on the bug.
+//! it (the temp is pinned by `late_field_operand_order.rs`). (The
+//! fault-injection proof of the pre-fix rule was retired, BT-5982.)
 
 use super::{assert_parses, verifier_report};
-use crate::core_erlang::fault::Fault;
 
 const HEADER: &str = "typed Actor subclass: LateGrid
   late state: first :: Integer
@@ -132,26 +129,6 @@ fn late_operand_grid_compiles_clean() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-#[test]
-fn late_operand_grid_fails_under_the_pre_fix_rule() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let racing: Vec<_> = cells().into_iter().filter(|c| c.2).collect();
-    assert!(!racing.is_empty());
-    let missed: Vec<&str> = racing
-        .iter()
-        .filter(|(_, method, ..)| {
-            let src = format!("{HEADER}\n{method}");
-            !verifier_report(&src, Some(Fault::LateFieldReadsStable))
-                .is_some_and(|r| r.contains("RacingOperands"))
-        })
-        .map(|(name, ..)| name.as_str())
-        .collect();
-    assert!(
-        missed.is_empty(),
-        "pre-fix rule not reported for: {missed:?}"
-    );
 }
 
 /// BT-5352: outside a cell-reading scope, a `late` read is guarded

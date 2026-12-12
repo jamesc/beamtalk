@@ -5,8 +5,8 @@
 //! `takeWhile:`, `dropWhile:`, `partition:`, `groupBy:`, and `sort:`.
 
 use super::super::super::intrinsics::validate_block_arity_exact;
-use super::super::super::{CoreErlangGenerator, Result};
-use super::super::{BodyKind, ThreadingPlan};
+use super::super::super::{CodeGenError, CoreErlangGenerator, Result};
+use super::super::ThreadingPlan;
 use super::fold_driver::FoldOp;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
@@ -248,7 +248,7 @@ impl CoreErlangGenerator {
             // conditional with a block-local write) must not leak out. It is an
             // actor closure (ADR 0137 §3): it reads the cell, and the call to
             // `lists:foldl` is the bracket.
-            self.with_actor_closure(body_block.span, |this| {
+            self.with_actor_closure(|this| {
                 let body_doc = this.with_closed_fun_scope(|this| {
                     // Bind in swapped order: foldl's first param is Elem, second is Acc
                     if let Some(param) = body_block.parameters.get(1) {
@@ -316,8 +316,10 @@ impl CoreErlangGenerator {
     /// Generates code for `list takeWhile:` with mutation analysis.
     ///
     /// Without mutations: falls through to `lists:takewhile/2`.
-    /// With mutations: uses `lists:foldl` processing ALL elements, tracking
-    /// a `StillTaking` flag that flips to false on first predicate failure.
+    /// With mutations: uses `lists:foldl`, tracking a `StillTaking` flag that
+    /// flips to false on first predicate failure. In a cell frame the lambda
+    /// skips the block once the flag is false (BT-5997); elsewhere it still
+    /// evaluates every element.
     pub(in crate::core_erlang) fn generate_list_take_while(
         &mut self,
         receiver: &Expression,
@@ -361,8 +363,8 @@ impl CoreErlangGenerator {
     /// Generates stateful `takeWhile:` using `lists:foldl` with state threading.
     ///
     /// Accumulator is `{ResultList, StillTaking, StateVars...}`.
-    /// All elements are processed. Once predicate returns false, `StillTaking` flips
-    /// to false and all subsequent elements are excluded regardless of predicate.
+    /// Once predicate returns false, `StillTaking` flips to false and all
+    /// subsequent elements are excluded and, in every frame, not evaluated.
     pub(in crate::core_erlang) fn generate_list_take_while_with_mutations(
         &mut self,
         receiver: &Expression,
@@ -374,8 +376,9 @@ impl CoreErlangGenerator {
     /// Generates code for `list dropWhile:` with mutation analysis.
     ///
     /// Without mutations: falls through to `lists:dropwhile/2`.
-    /// With mutations: uses `lists:foldl` processing ALL elements, tracking
-    /// a `StillDropping` flag that flips to false on first predicate failure.
+    /// With mutations: uses `lists:foldl`, tracking a `StillDropping` flag that
+    /// flips to false on first predicate failure; from then on the block is
+    /// skipped and each item is kept (BT-5997, BT-6008).
     pub(in crate::core_erlang) fn generate_list_drop_while(
         &mut self,
         receiver: &Expression,
@@ -474,8 +477,8 @@ impl CoreErlangGenerator {
     /// Generates stateful `partition:` using `lists:foldl` with state threading.
     ///
     /// Accumulator is `{MatchList, NoMatchList, StateVars...}`.
-    /// Result is `{lists:reverse(MatchList), lists:reverse(NoMatchList)}` (a 2-tuple, converted to
-    /// `#(matches, nonMatches)` by the runtime).
+    /// Result is `beamtalk_list:partition_result(Match, NoMatch)`: the `Dictionary`
+    /// `partition:` answers when the block writes nothing (BT-5997, BT-6008).
     pub(in crate::core_erlang) fn generate_list_partition_with_mutations(
         &mut self,
         receiver: &Expression,
@@ -541,12 +544,14 @@ impl CoreErlangGenerator {
         self.generate_fold_with_mutations(receiver, body, FoldOp::GroupBy)
     }
 
-    /// Generates code for `list sort:` with mutation analysis.
+    /// Generates code for `list sort:`: `beamtalk_list:sort_with/2`.
     ///
-    /// Without mutations: falls through to `beamtalk_list:sort_with/2`.
-    /// With mutations: uses process dictionary to thread state through the
-    /// sort comparator, since `lists:sort/2` controls comparison order and
-    /// the comparator must return a plain boolean.
+    /// A comparator that writes an outer local is a compile error (BT-6034,
+    /// `Escape::SortComparator`): `lists:sort/2` controls the comparison order
+    /// and needs a plain boolean back, so the write cannot be threaded and
+    /// would depend on an unspecified call order. Semantic analysis rejects it
+    /// before codegen; reaching here with one is refused rather than dropping
+    /// the write.
     pub(in crate::core_erlang) fn generate_list_sort(
         &mut self,
         receiver: &Expression,
@@ -561,9 +566,34 @@ impl CoreErlangGenerator {
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self
-                .generate_list_sort_with_mutations(receiver, body_block)
-                .map(Lowered::Carrier);
+            // A value-type `self.field :=` in the comparator keeps the
+            // structured field-assignment rejection every fold body gives it
+            // (a comparator threads no `Self`).
+            for expr in super::super::super::util::collect_body_exprs(&body_block.body) {
+                self.reject_unthreadable_value_self_field_write(expr, false)?;
+            }
+            // Only a write to a variable bound outside the comparator is the
+            // refused shape (the validator's rule). `block_needs_mutation_threading`
+            // is the wider threading gate: in the REPL it also holds for a
+            // comparator that only assigns its own block locals, which stays a
+            // plain `sort_with`. (Names are judged against the codegen scope, not
+            // `binds_threadable_local`, which counts every REPL name as a binding;
+            // a REPL-binding write is semantic analysis' error, with the session's
+            // known variables.)
+            let writes_outer_local =
+                !beamtalk_core::semantic_analysis::block_facts::threaded_block_writes(
+                    &[body_block],
+                    &|name| self.lookup_var(name).is_some(),
+                )
+                .is_empty();
+            if writes_outer_local {
+                return Err(CodeGenError::UnsupportedFeature {
+                    feature: "a `sort:` comparator that assigns a captured variable (the sort \
+                              decides the comparison order, so the write would be order-dependent)"
+                        .into(),
+                    span: Some(body_block.span),
+                });
+            }
         }
 
         // No mutations: use beamtalk_list:sort_with
@@ -585,168 +615,5 @@ impl CoreErlangGenerator {
             Construct::Sort.selector(),
             list_branch,
         )))
-    }
-
-    /// Generates stateful `sort:` using process dictionary for state threading.
-    ///
-    /// Strategy:
-    /// 1. Pack current state into a process dictionary key unique to this invocation
-    ///    (a fresh `erlang:make_ref/0`, not a fixed atom — nested/recursive
-    ///    calls to the same call site each get their own key, so they can't stomp
-    ///    each other's state).
-    /// 2. Build a wrapper comparator that reads state, runs the block body
-    ///    (a [`BodyKind::FoldlSort`] fold body), writes updated state back,
-    ///    returns boolean result
-    /// 3. Call `lists:sort/2` with the wrapper, inside a `try` whose catch arm
-    ///    erases the key before re-raising (BT-3779: a comparator `^` or
-    ///    exception must not leak the per-call key)
-    /// 4. Read final state from process dictionary and erase the key
-    ///    (`erlang:erase/1` does both)
-    ///
-    /// This approach is necessary because `lists:sort` controls comparison order
-    /// and the comparator must return a plain boolean — we can't use foldl.
-    ///
-    /// Always uses the map-accumulator path (the plan is built without a
-    /// tuple accumulator): the state crossing the process dictionary is the
-    /// `StateAcc` map.
-    pub(in crate::core_erlang) fn generate_list_sort_with_mutations(
-        &mut self,
-        receiver: &Expression,
-        body: &Block,
-    ) -> Result<ThreadedCarrier> {
-        let plan = ThreadingPlan::new(self, body, None);
-        self.emit_loop_convention_diagnostic(&plan, body.span);
-
-        let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
-        let safe_list_var = self.fresh_temp_var("temp");
-        let wrapper_var = self.fresh_temp_var("temp");
-
-        let param_a = body.parameters.first().map_or("_A", |p| p.name.as_str());
-        let param_b = body.parameters.get(1).map_or("_B", |p| p.name.as_str());
-        let var_a = Self::to_core_erlang_var(param_a);
-        let var_b = Self::to_core_erlang_var(param_b);
-
-        // `state_key_var` names the Core Erlang variable bound to the
-        // `make_ref()` key at runtime; `state_key_doc` is a Document
-        // referencing that variable (not an atom literal).
-        let state_key_var = self.fresh_temp_var("SortStateKey");
-        let state_key_doc = leaf::var(state_key_var.clone());
-
-        // Map-accumulator path (always used for sort — see doc comment above).
-        let (pack_doc, init_state) = plan.generate_pack_prefix(self);
-
-        let mut docs: Vec<Document<'static>> = Vec::new();
-        docs.push(pack_doc);
-        docs.push(super::list_recv_to_safe_list_doc(
-            recv_code,
-            Some(Construct::Sort.selector()),
-            list_var,
-            safe_list_var.clone(),
-        ));
-        // `let W = fun (A, B) -> let StateAcc = get(K) in ` stays open: the
-        // comparator body and the `in` that closes `W` are pushed below, so the
-        // `let` for `W` is written out and only its `fun` is a constructor.
-        docs.push(docvec![
-            form::let_prefix(
-                leaf::var(state_key_var.clone()),
-                form::call("erlang", "make_ref", []),
-            ),
-            form::let_discard(form::call(
-                "erlang",
-                "put",
-                [state_key_doc.clone(), leaf::var(init_state)],
-            )),
-            "let ",
-            leaf::var(wrapper_var.clone()),
-            " = ",
-            form::fun_of(
-                [leaf::var(var_a.clone()), leaf::var(var_b.clone())],
-                form::let_prefix(
-                    leaf::var("StateAcc"),
-                    form::call("erlang", "get", [state_key_doc.clone()]),
-                ),
-                Layout::Flat,
-            ),
-        ]);
-
-        // BT-3771: the comparator is a closed `fun` whose own entry state is
-        // the `StateAcc` it just read from the process dictionary, so its
-        // body lowers like every other fold body: through
-        // `generate_foldl_loop_body` (one verified `Threaded` node, inside
-        // `with_branch_context`, so the body starts from `StateAcc` and the
-        // enclosing scope's `State`/`StateAcc` version is restored on exit).
-        // Hand-lowered against the enclosing version instead, a write here
-        // read the enclosing `State{N}` rather than `StateAcc` (dropping the
-        // previous comparisons' writes), and a nested loop's `StateAcc{N}`
-        // references were left unbound.
-        self.push_scope();
-        if let Some(param) = body.parameters.first() {
-            self.bind_var(&param.name, &var_a);
-        }
-        if let Some(param) = body.parameters.get(1) {
-            self.bind_var(&param.name, &var_b);
-        }
-        let (body_doc, _) = self.generate_foldl_loop_body(
-            body,
-            &plan,
-            &BodyKind::FoldlSort { state_key_var },
-            "StateAcc",
-            0,
-        )?;
-        docs.push(body_doc);
-        self.pop_scope();
-
-        let sorted_var = self.fresh_temp_var("SortedList");
-        let sort_result_var = self.fresh_temp_var("SortResult");
-        let type_var = self.fresh_temp_var("SortType");
-        let error_var = self.fresh_temp_var("SortError");
-        let stack_var = self.fresh_temp_var("SortStack");
-        let state_out = self.fresh_temp_var("StOut");
-
-        // BT-3779: the per-call key must be erased on every exit path out of
-        // `lists:sort`. A `^` in the comparator throws `$bt_nlr` (and any
-        // other exception propagates) straight through `lists:sort`, so the
-        // key is erased in a catch-all arm that then re-raises the original
-        // class/reason/stacktrace unchanged via `raw_raise` — the NLR term
-        // (which already carries the comparator's state) is untouched. On the
-        // normal path `erlang:erase/1` both reads the final state and removes
-        // the key.
-        docs.push(docvec![
-            " in ",
-            form::let_in(
-                leaf::var(sorted_var.clone()),
-                form::try_of_catch(
-                    form::call(
-                        "lists",
-                        "sort",
-                        [leaf::var(wrapper_var), leaf::var(safe_list_var)],
-                    ),
-                    [leaf::var(sort_result_var.clone())],
-                    leaf::var(sort_result_var),
-                    [
-                        leaf::var(type_var.clone()),
-                        leaf::var(error_var.clone()),
-                        leaf::var(stack_var.clone()),
-                    ],
-                    docvec![
-                        form::let_discard(form::call("erlang", "erase", [state_key_doc.clone()])),
-                        Self::emit_raw_raise(type_var, error_var, stack_var),
-                    ],
-                    Layout::Flat,
-                ),
-                docvec![
-                    form::let_prefix(
-                        leaf::var(state_out.clone()),
-                        form::call("erlang", "erase", [state_key_doc]),
-                    ),
-                    plan.generate_extract_suffix_doc(&state_out, self),
-                    form::tuple([leaf::var(sorted_var), leaf::var(state_out)]),
-                ],
-                Layout::Flat,
-            ),
-        ]);
-
-        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 }

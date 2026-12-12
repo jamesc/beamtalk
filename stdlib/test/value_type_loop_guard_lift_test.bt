@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6015: a loop in a value-type method whose body sends to `self` or writes a
+// threaded local in an inline conditional carries only its threaded locals.
+// Every answer is an exact value; the fixture is
+// stdlib/test/fixtures/value_type_loop_guard_lift.bt. Items are #(1, 2, 3) and
+// `weigh: x` answers `x + 1`.
+
+TestCase subclass: ValueTypeLoopGuardLiftTest
+
+  testSendDo => self assert: ValueTypeLoopGuardLift new sendDo equals: 9
+
+  testSendToDo => self assert: ValueTypeLoopGuardLift new sendToDo equals: 9
+
+  testSendTimes => self assert: ValueTypeLoopGuardLift new sendTimes equals: 6
+
+  testSendWhile => self assert: ValueTypeLoopGuardLift new sendWhile equals: 6
+
+  testSendCollect =>
+    self assert: ValueTypeLoopGuardLift new sendCollect equals: #[9, #(1, 2, 3)]
+
+  testSendInject =>
+    self assert: ValueTypeLoopGuardLift new sendInject equals: #[3, 9]
+
+  testCondWriteDo =>
+    self assert: ValueTypeLoopGuardLift new condWriteDo equals: 5
+
+  testCondWriteTwoArms =>
+    self assert: ValueTypeLoopGuardLift new condWriteTwoArms equals: 4
+
+  testCondWriteInject =>
+    self assert: ValueTypeLoopGuardLift new condWriteInject equals: #[2, 6]
+
+  testCondWriteWithSend =>
+    self assert: ValueTypeLoopGuardLift new condWriteWithSend equals: 7
+
+  testSendEarlyReturn =>
+    self assert: ValueTypeLoopGuardLift new sendEarlyReturn equals: 5
+
+  testNestedCountedLoopStillAnswers =>
+    self assert: ValueTypeLoopGuardLift new nestedCounted equals: 6
+
+  testBaseFieldIsRead =>
+    self assert: (ValueTypeLoopGuardLift new withBase: 2) sendDo equals: 12

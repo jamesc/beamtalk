@@ -86,7 +86,7 @@ impl CoreErlangGenerator {
     /// unchanged from the pre-migration two-step sequence — `fresh_temp_var`
     /// draws from one global counter shared across both steps); only the
     /// body lowering, verification, and rendering happen inside it, so
-    /// every `VersionPrefix::State` reference the body's own real `Bind`s
+    /// every `VersionPrefix::Bindings` reference the body's own real `Bind`s
     /// produce resolves under the SAME `in_loop_body` render-time context
     /// live production always used.
     pub(in crate::core_erlang) fn generate_foldl_loop_body(
@@ -135,7 +135,7 @@ impl CoreErlangGenerator {
         // actor-state name its body resolves is the fold's entry state —
         // captured here, like a direct-params loop's (BT-3562), and logged
         // for the check below.
-        let tuple_acc_capture = plan.use_tuple_acc && !fault!(TupleAccNoEntryCapture);
+        let tuple_acc_capture = plan.use_tuple_acc;
         let prev_outer_state = if tuple_acc_capture {
             self.loop_mode
                 .direct_params_outer_state_var
@@ -255,7 +255,7 @@ impl CoreErlangGenerator {
             let backfilled_body = threaded_ir::backfill_opaque_version_gaps(
                 real_body,
                 frame,
-                &[threaded_ir::VersionPrefix::State],
+                &[threaded_ir::VersionPrefix::Bindings],
             );
             let fixture = ThreadedStmt::Threaded {
                 mode,
@@ -362,9 +362,6 @@ impl CoreErlangGenerator {
         // Test-only fault injection: the pre-BT-4017 routing, so the
         // codegen-shape check is shown to catch it on a real compile
         // (`tests/loop_body_conditional_receiver_corpus.rs`).
-        if fault!(FoldRawTupleUnpack) {
-            return false;
-        }
         self.thread_ahead_unwraps(expr)
     }
 
@@ -409,45 +406,6 @@ impl CoreErlangGenerator {
         })
     }
 
-    /// The `ThreadedStmt`-producing counterpart of the pre-migration hybrid
-    /// body wrappers (ADR 0111 Addendum 15): sets up the same
-    /// `in_hybrid_loop`/`in_direct_params_loop`/`hybrid_readonly_field_params`/
-    /// `hybrid_mutated_fields` state around [`Self::generate_letrec_body_ir`],
-    /// then restores it — mirroring those functions' save/restore discipline
-    /// exactly. Unlike them, this has no `final_mutated_field_args` output:
-    /// `render`'s `final_loop_arg_identities` reconstructs each hybrid
-    /// field's final identity from its own `Bind` chain, so the caller no
-    /// longer needs to capture it here.
-    pub(super) fn generate_letrec_hybrid_body_ir(
-        &mut self,
-        body: &Block,
-        plan: &ThreadingPlan,
-        all_field_params: &std::collections::HashMap<String, String>,
-    ) -> Result<(Vec<ThreadedStmt>, FrameId)> {
-        let prev_hybrid = self.loop_mode.in_hybrid_loop;
-        let prev_direct_params_loop = self.loop_mode.in_direct_params_loop;
-        let prev_readonly_field_params = std::mem::replace(
-            &mut self.loop_mode.hybrid_readonly_field_params,
-            all_field_params.clone(),
-        );
-        let prev_mutated_fields = std::mem::replace(
-            &mut self.loop_mode.hybrid_mutated_fields,
-            plan.mutated_fields.iter().cloned().collect(),
-        );
-        self.loop_mode.in_hybrid_loop = true;
-        self.loop_mode.in_direct_params_loop = true;
-        // A hybrid body binds its own `State`: an enclosing frame's captured
-        // entry state does not name it (`LoopMode::direct_params_outer_state_var`).
-        let prev_outer_state = self.loop_mode.direct_params_outer_state_var.take();
-        let result = self.generate_letrec_body_ir(body, plan);
-        self.loop_mode.direct_params_outer_state_var = prev_outer_state;
-        self.loop_mode.hybrid_readonly_field_params = prev_readonly_field_params;
-        self.loop_mode.hybrid_mutated_fields = prev_mutated_fields;
-        self.loop_mode.in_hybrid_loop = prev_hybrid;
-        self.loop_mode.in_direct_params_loop = prev_direct_params_loop;
-        result
-    }
-
     /// ADR 0111 Addendum 15: rebases the loop body's own value-type `Self`
     /// `Bind` chain onto its `produces` seed identity.
     ///
@@ -463,7 +421,7 @@ impl CoreErlangGenerator {
     /// `0`, i.e. bare `Self`) disagree with every in-body reference to the
     /// SAME incoming value (rendered at the real, nonzero version) — an
     /// unbound-variable defect `just verify-threaded-ir` caught empirically.
-    /// The fix mirrors hybrid fields' own seeding (`VersionPrefix::Gensym`
+    /// The fix seeds with a `VersionPrefix::Gensym`
     /// of the pre-minted name, version-independent by construction): the
     /// caller seeds `produces` with `Gensym(self_param_name)@0`, and this
     /// rewrites the loop body's OWN first `Self` `Bind` so its `source`
@@ -495,7 +453,7 @@ impl CoreErlangGenerator {
     /// [`Self::lower_foldl_body`]'s (now Foldl-only)
     /// per-statement dispatch, covering exactly the statement shapes reachable
     /// for `BodyKind::Letrec` there: field assignment, actor
-    /// self-send, local-var assignment (plain-let / direct-params-or-hybrid /
+    /// self-send, local-var assignment (plain-let / direct-params /
     /// `StateAcc`), destructure assignment, and the generic fallback. Tier 2
     /// value calls and inline-conditional-with-mutations statements are
     /// excluded — this function has no dispatch branch for either; both are
@@ -610,7 +568,7 @@ impl CoreErlangGenerator {
             } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
                 // BT-4439: each name is written as
                 // `lower_letrec_local_var_assignment` writes `name := ...`.
-                let write_of = self.loop_body_local_write(plan, plan.use_hybrid_params);
+                let write_of = self.loop_body_local_write(plan, false);
                 let _ = self
                     .lower_destructure_bind(pattern, value, frame, span, &mut stmts, &write_of)?;
             } else {
@@ -631,7 +589,7 @@ impl CoreErlangGenerator {
     /// `Bind`-producing lowering of a Letrec body's local-var assignment
     /// (ADR 0111 Addendum 15): a block-local not in `threaded_locals` stays a
     /// plain opaque `let` (via [`Self::try_generate_block_local_plain_let`]);
-    /// direct-params/hybrid mode reuses
+    /// direct-params mode reuses
     /// [`Self::lower_direct_var_update_in_loop_bind`]; the `StateAcc`
     /// fallback reuses [`Self::lower_local_var_assignment_bind`] verbatim.
     fn lower_letrec_local_var_assignment(
@@ -649,7 +607,7 @@ impl CoreErlangGenerator {
             stmts.extend(let_stmts);
             return Ok(());
         }
-        if plan.use_direct_params || plan.use_hybrid_params {
+        if plan.use_direct_params {
             self.lower_direct_var_update_in_loop_bind(expr, frame, span, stmts)?;
         } else {
             let _ = self.lower_local_var_assignment_bind(expr, frame, span, stmts)?;
@@ -723,8 +681,8 @@ impl CoreErlangGenerator {
                     span,
                 ));
                 stmts.push(ThreadedStmt::Bind {
-                    target: VersionedVar::new(VersionPrefix::State, target_version, frame),
-                    source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                    target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
+                    source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                     op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
                     span,
                 });
@@ -874,10 +832,6 @@ impl CoreErlangGenerator {
             // re-extracts from.
             if self.is_field_assignment(expr) {
                 self.lower_foldl_field_assignment(cx, &mut flags, &mut stmts)?;
-            } else if self.is_actor_self_send(expr) {
-                self.lower_foldl_actor_self_send(cx, &mut flags, &mut stmts)?;
-            } else if self.is_tier2_value_call(expr) {
-                self.lower_foldl_tier2_value_call(cx, &mut flags, &mut stmts)?;
             } else if Self::is_local_var_assignment(expr) {
                 self.lower_foldl_local_var_assignment(cx, &mut flags, &mut stmts)?;
             } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
@@ -1019,8 +973,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     // predicate-based selectors — bind predicate result
                     if let Some(pv) = pred_var {
                         let result_var = self.fresh_temp_var("CondVal");
@@ -1126,8 +1079,7 @@ impl CoreErlangGenerator {
         flags.has_plain_lets = true;
         // BT-4439: each name is written as the local-var assignment
         // branch above writes `name := ...`.
-        let write_of =
-            self.loop_body_local_write(plan, plan.use_tuple_acc || plan.use_hybrid_params);
+        let write_of = self.loop_body_local_write(plan, plan.use_tuple_acc);
         let (rhs_var, wrote) =
             self.lower_destructure_bind(pattern, value, frame, span, stmts, &write_of)?;
         flags.has_mutations |= wrote;
@@ -1173,11 +1125,11 @@ impl CoreErlangGenerator {
                 flags.has_mutations = true;
             }
             stmts.extend(let_stmts);
-        } else if plan.use_direct_params || plan.use_tuple_acc || plan.use_hybrid_params {
-            // Direct-params, tuple-acc, or
-            // hybrid mode. ADR 0111 Addendum 15: reuses the SAME
+        } else if plan.use_direct_params || plan.use_tuple_acc {
+            // Direct-params or tuple-acc
+            // mode. ADR 0111 Addendum 15: reuses the SAME
             // `Bind` producer `lower_letrec_local_var_assignment`'s
-            // own direct-params/hybrid branch calls
+            // own direct-params branch calls
             // (`lower_direct_var_update_in_loop_bind`, documented as
             // byte-identical to `generate_direct_var_update_in_loop`'s
             // hand-rolled `Document`). That producer binds the local
@@ -1228,94 +1180,6 @@ impl CoreErlangGenerator {
                     span,
                 );
             }
-        }
-        Ok(())
-    }
-
-    fn lower_foldl_tier2_value_call(
-        &mut self,
-        cx: FoldlStmtCx<'_>,
-        flags: &mut FoldlFlags,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let FoldlStmtCx {
-            expr,
-            is_last,
-            span,
-            kind,
-            pred_var,
-            ..
-        } = cx;
-        // a bare (non-assigned) Tier 2 `value(:...)` statement
-        // (field-stored or local-var-stored block) inside a foldl-based
-        // loop body (do:/collect:/select:/etc). Before this fix, such a
-        // statement fell through to `lower_non_assign_expr`, which treats
-        // it as an ordinary expression and emits a Tier-1-only apply —
-        // crashing with badarity for a genuinely Tier 2 (state-threading)
-        // stored block. `generate_tier2_value_call_doc` always returns a
-        // {Result, NewState} tuple — unpack it and thread the state
-        // forward, mirroring the already-working `Tier2ValueCall`
-        // handling in conditionals.rs and gen_server/methods.rs.
-        //
-        // Excluded for Letrec (whileTrue:/timesRepeat:) loop bodies:
-        // this construct's repro and matrix coverage are
-        // do:/collect:/nested-do: only.
-        flags.has_mutations = true;
-        let tuple_var = self.fresh_temp_var("T2LoopTuple");
-        let expr_doc = self.generate_tier2_value_call_doc(expr)?;
-        let new_state = self.next_state_var();
-        stmts.push(ThreadedStmt::Statement(
-            docvec![
-                form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
-                form::let_prefix(
-                    leaf::var(new_state),
-                    CarrierRef::new(tuple_var.clone()).state()
-                ),
-            ],
-            span,
-        ));
-        if is_last {
-            self.lower_tier2_value_call_last_expr(stmts, kind, pred_var, &tuple_var, span);
-        }
-        Ok(())
-    }
-
-    fn lower_foldl_actor_self_send(
-        &mut self,
-        cx: FoldlStmtCx<'_>,
-        flags: &mut FoldlFlags,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<()> {
-        let FoldlStmtCx {
-            expr,
-            is_last,
-            span,
-            frame,
-            kind,
-            pred_var,
-            ..
-        } = cx;
-        flags.has_mutations = true;
-        // Emit diagnostic for synchronous self-send in loop body.
-        self.emit_self_send_in_loop_diagnostic(expr, expr.span());
-        // BT-3809: the operands are sequenced ahead of the dispatch
-        // (the same producer `threaded_expression` and the Letrec body
-        // use), not compiled into a closed argument list.
-        let Expression::MessageSend {
-            selector,
-            arguments,
-            ..
-        } = expr
-        else {
-            return Err(CodeGenError::Internal(
-                "is_actor_self_send accepted a non-MessageSend expression".to_string(),
-            ));
-        };
-        let (prelude, dispatch_var) =
-            self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-        stmts.extend(prelude);
-        if is_last {
-            self.lower_self_send_last_expr(stmts, kind, pred_var, &dispatch_var, span);
         }
         Ok(())
     }
@@ -1413,8 +1277,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1432,143 +1295,6 @@ impl CoreErlangGenerator {
                         leaf::var(last_val.to_string()),
                         leaf::var(self.current_state_var())
                     ]),]),
-                    span,
-                ));
-            }
-        }
-    }
-
-    fn lower_self_send_last_expr(
-        &mut self,
-        stmts: &mut Vec<ThreadedStmt>,
-        kind: &BodyKind,
-        pred_var: Option<&String>,
-        dispatch_var: &str,
-        span: Span,
-    ) {
-        match kind {
-            BodyKind::FoldlDo => {
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(leaf::var(self.current_state_var())),
-                    span,
-                ));
-            }
-            BodyKind::FoldlCollect => {
-                let fs = self.current_state_var();
-                let ir = self.fresh_temp_var("ItemResult");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::tuple(vec![AccSlot::cons(&ir, ACC_LIST)], leaf::var(fs))
-                        .with_prelude(form::let_prefix(
-                            leaf::var(ir),
-                            form::element(1, leaf::var(dispatch_var.to_string())),
-                        )),
-                    span,
-                ));
-            }
-            BodyKind::FoldlFilter { .. }
-            | BodyKind::FoldlBoolPredicate { .. }
-            | BodyKind::FoldlDetect { .. }
-            | BodyKind::FoldlCount
-            | BodyKind::FoldlTakeWhile { .. }
-            | BodyKind::FoldlDropWhile { .. }
-            | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
-                if let Some(pv) = pred_var {
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(pv.clone()),
-                            form::element(1, leaf::var(dispatch_var.to_string()))
-                        ),],
-                        span,
-                    ));
-                }
-            }
-            BodyKind::FoldlInject => {
-                let fs = self.current_state_var();
-                let ar = self.fresh_temp_var("AccResult");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(docvec![
-                        form::let_prefix(
-                            leaf::var(ar.clone()),
-                            form::element(1, leaf::var(dispatch_var.to_string()))
-                        ),
-                        form::tuple([leaf::var(ar), leaf::var(fs)]),
-                    ]),
-                    span,
-                ));
-            }
-        }
-    }
-
-    /// emits the `is_last`-position tail for a bare Tier 2 `value(:...)`
-    /// loop-body statement, per `BodyKind`. `tuple_var` holds the full
-    /// `{Result, NewState}` tuple returned by `generate_tier2_value_call_doc`;
-    /// `self.current_state_var()` already reflects `NewState` (bound by the
-    /// caller before this is invoked). Mirrors `lower_self_send_last_expr`.
-    fn lower_tier2_value_call_last_expr(
-        &mut self,
-        stmts: &mut Vec<ThreadedStmt>,
-        kind: &BodyKind,
-        pred_var: Option<&String>,
-        tuple_var: &str,
-        span: Span,
-    ) {
-        match kind {
-            BodyKind::FoldlDo => {
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(leaf::var(self.current_state_var())),
-                    span,
-                ));
-            }
-            BodyKind::FoldlCollect => {
-                let fs = self.current_state_var();
-                let ir = self.fresh_temp_var("T2LoopVal");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::tuple(vec![AccSlot::cons(&ir, ACC_LIST)], leaf::var(fs))
-                        .with_prelude(form::let_prefix(
-                            leaf::var(ir),
-                            CarrierRef::new(tuple_var.to_string()).value(),
-                        )),
-                    span,
-                ));
-            }
-            BodyKind::FoldlFilter { .. }
-            | BodyKind::FoldlBoolPredicate { .. }
-            | BodyKind::FoldlDetect { .. }
-            | BodyKind::FoldlCount
-            | BodyKind::FoldlTakeWhile { .. }
-            | BodyKind::FoldlDropWhile { .. }
-            | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
-                if let Some(pv) = pred_var {
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(pv.clone()),
-                            CarrierRef::new(tuple_var.to_string()).value()
-                        ),],
-                        span,
-                    ));
-                }
-            }
-            BodyKind::FoldlInject => {
-                let fs = self.current_state_var();
-                let ar = self.fresh_temp_var("T2LoopVal");
-                stmts.push(Self::fold_accumulator(
-                    FoldCarry::StateMap,
-                    FoldAccValue::opaque(docvec![
-                        form::let_prefix(
-                            leaf::var(ar.clone()),
-                            CarrierRef::new(tuple_var.to_string()).value()
-                        ),
-                        form::tuple([leaf::var(ar), leaf::var(fs)]),
-                    ]),
                     span,
                 ));
             }
@@ -1615,8 +1341,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     if let Some(pv) = pred_var {
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
@@ -1669,8 +1394,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![
@@ -1736,8 +1460,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1845,11 +1568,7 @@ impl CoreErlangGenerator {
                     // bracketed call can select that mode for a body whose own
                     // statements advance nothing (a cast, an operator codegen proves
                     // numeric), so the raw value must not become the accumulator.
-                    let threads_here = has_mutations
-                        || has_plain_lets
-                        || (self.synced_calls_active()
-                            && !plan.use_tuple_acc
-                            && !fault!(SplitFoldStatementGate));
+                    let threads_here = has_mutations || has_plain_lets;
                     if threads_here {
                         let doc = self.bind_closed_expr_doc(expr, "_")?;
                         stmts.push(ThreadedStmt::Statement(doc, span));
@@ -1943,8 +1662,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if is_last {
                     if let Some(pv) = pred_var {
                         // This is the exact shape a `select:` predicate

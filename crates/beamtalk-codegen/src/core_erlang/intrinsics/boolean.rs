@@ -229,17 +229,6 @@ impl CoreErlangGenerator {
     ///
     /// Never fires while [`Self::decline_pure_boolean_inline`] is set (the
     /// non-Boolean fallback closures — see the field's doc comment).
-    ///
-    /// Never fires in an actor instance method when a branch block holds a
-    /// guarded operator or another call codegen brackets (see
-    /// [`Self::pure_blocks_hold_bracketed_call`]): the
-    /// arm compiles via `generate_block_body`, whose closure frame carries
-    /// the `Loop(DirectParams)` kind — and the ADR 0137 bracket machinery
-    /// reads that kind as a stateless loop, so the operator's slow path
-    /// would flag a loop marker that was never pushed (or skip its
-    /// `SyncedCall`), tripping `UnbracketedGuardedOperator`. The receiver
-    /// is exempt: it compiles in the enclosing (truthful) frame via
-    /// `compile_conditional_receiver`, so its operators bracket normally.
     fn try_generate_pure_boolean_conditional(
         &mut self,
         receiver: &Expression,
@@ -303,7 +292,6 @@ impl CoreErlangGenerator {
                 && let Expression::Block(block) = &arguments[0]
                 && block.parameters.is_empty()
                 && !self.and_or_needs_mutation_threading(receiver, block)
-                && !self.pure_blocks_hold_bracketed_call(&[block])
             {
                 let sel = if kw == Construct::And.selector() {
                     SoloBoolean::And
@@ -330,7 +318,6 @@ impl CoreErlangGenerator {
                 if let Expression::Block(block) = &arguments[0]
                     && block.parameters.is_empty()
                     && !self.conditional_needs_mutation_threading(receiver, &[block])
-                    && !self.pure_blocks_hold_bracketed_call(&[block])
                 {
                     return Some(PureBooleanShape::Solo(SoloBoolean::IfTrue, block));
                 }
@@ -339,7 +326,6 @@ impl CoreErlangGenerator {
                 if let Expression::Block(block) = &arguments[0]
                     && block.parameters.is_empty()
                     && !self.conditional_needs_mutation_threading(receiver, &[block])
-                    && !self.pure_blocks_hold_bracketed_call(&[block])
                 {
                     return Some(PureBooleanShape::Solo(SoloBoolean::IfFalse, block));
                 }
@@ -351,7 +337,6 @@ impl CoreErlangGenerator {
                     && false_block.parameters.is_empty()
                     && !self
                         .conditional_needs_mutation_threading(receiver, &[true_block, false_block])
-                    && !self.pure_blocks_hold_bracketed_call(&[true_block, false_block])
                 {
                     return Some(PureBooleanShape::IfTrueIfFalse(true_block, false_block));
                 }
@@ -360,33 +345,6 @@ impl CoreErlangGenerator {
         }
 
         None
-    }
-
-    /// BT-4070: whether pure-inline must decline `blocks` here — an actor
-    /// instance method (where calls are bracketed) with a guarded operator,
-    /// or another call codegen brackets (BT-4524, below), in a branch.
-    /// Read off [`Self::block_contains_guarded_operator`], the
-    /// same classifier the send emitter exempts, so the two cannot disagree
-    /// about what an operator is; the scope is the enclosing method's (the
-    /// arm's own scope starts empty — the arity gate admits no block
-    /// parameters — so lookups resolve identically when the arm lowers).
-    ///
-    /// BT-4524: the same holds for a call codegen brackets that the block
-    /// analysis does not see as user code (a loop, an evaluated block or a
-    /// closure `ensure:` running a block that holds a `^`,
-    /// `classify_loop`/`classify_inlined`): it too would sit in that
-    /// closure frame with no `State` to store, so the conditional declines
-    /// pure-inline ([`Self::expr_holds_bracketed_call`], the probe loop mode
-    /// selection asks).
-    fn pure_blocks_hold_bracketed_call(&self, blocks: &[&Block]) -> bool {
-        self.synced_calls_active()
-            && blocks.iter().any(|block| {
-                self.block_contains_guarded_operator(block)
-                    || block
-                        .body
-                        .iter()
-                        .any(|s| self.expr_holds_bracketed_call(&s.expression))
-            })
     }
 
     /// Whether a nil-testing conditional (`ifNil:`, `ifNotNil:`, the two-arm

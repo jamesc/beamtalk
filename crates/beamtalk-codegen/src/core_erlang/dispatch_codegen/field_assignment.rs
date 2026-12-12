@@ -54,29 +54,6 @@ impl CoreErlangGenerator {
                     value.span(),
                 ));
             }
-            // Full-extract mode — rebind field param instead of maps:put.
-            // When the field is in hybrid_mutated_fields, the field has been extracted
-            // to a direct fun parameter. We rebind it to a fresh variable and update
-            // the readonly params map so subsequent reads use the new variable.
-            if self.loop_mode.in_hybrid_loop
-                && self
-                    .loop_mode
-                    .hybrid_mutated_fields
-                    .contains(field.name.as_str())
-            {
-                // BT-3811: the one hybrid-rebind lowering
-                // (`lower_hybrid_field_rebind`), spliced as real
-                // `ThreadedStmt`s in the caller's frame and rendered
-                // here for this `Document`-returning API.
-                let frame = self.current_frame();
-                let span = expr.span();
-                let mut stmts = Vec::new();
-                let val_var =
-                    self.lower_hybrid_field_rebind(&field.name, value, frame, span, &mut stmts)?;
-                let doc = self.rendered_field_rebind_doc(&stmts, frame, span);
-                return Ok((doc, val_var));
-            }
-
             // `ValueType` gains the `Self`-threading arm it
             // lacked before this issue (see this function's own doc
             // comment) — `FieldWriteSite::for_context` is the same

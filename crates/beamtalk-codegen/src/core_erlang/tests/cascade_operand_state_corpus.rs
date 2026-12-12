@@ -35,8 +35,8 @@ fn opaque_escapes_reports_version_binds_only() {
     let prelude = vec![
         ThreadedStmt::Statement(beamtalk_cerl_doc::Document::Str("let _ = 1 in "), span),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, FrameId::ROOT),
-            source: VersionedVar::new(VersionPrefix::State, 0, FrameId::ROOT),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, FrameId::ROOT),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, FrameId::ROOT),
             op: BindOp::Direct(ValueRef::Literal("'_'")),
             span,
         },
@@ -44,7 +44,7 @@ fn opaque_escapes_reports_version_binds_only() {
     assert_eq!(
         opaque_escapes(&prelude, false),
         vec![VerifyError::StateEffectEscapesExpression {
-            prefix: VersionPrefix::State,
+            prefix: VersionPrefix::Bindings,
             at: span,
         }]
     );

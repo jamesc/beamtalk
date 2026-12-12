@@ -27,7 +27,7 @@ fn locals_less_state_acc_loop(reason: StateAccFallbackReason) -> Vec<ThreadedStm
         condition_value: ValueRef::Literal("'true'"),
         continue_arm: Document::Str("<opaque continue arm>"),
         body: Vec::new(),
-        produces: vec![VersionedVar::new(VersionPrefix::State, 0, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)],
         outer_args: Some(vec![leaf::var("State".to_string())]),
         exit_arm: Document::Str("<opaque exit>"),
         entry_line: None,
@@ -47,12 +47,46 @@ fn class_method_rejects_locals_less_state_acc_loop() {
     );
 }
 
+/// BT-6013: a cell scope never sends a loop to `StateAcc` for a self-send in its
+/// body (`LoopGuards`), so that label is a guard that was not lifted. BT-6015:
+/// a value type lifts the self-send and inline-conditional-write guards too, so
+/// both labels are rejected there as well.
+#[test]
+fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
+    let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ClassMethod),
+        vec![VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+            at: span(),
+        }]
+    );
+    // BT-6031: the inline conditional write is lifted in a cell scope too.
+    for scope in [ScopeKind::ClassMethod, ScopeKind::ValueType] {
+        for reason in [
+            StateAccFallbackReason::SelfSendInBody,
+            StateAccFallbackReason::InlineConditionalThreadedWrite,
+        ] {
+            assert!(
+                verify_in_scope(&locals_less_state_acc_loop(reason.clone()), scope).contains(
+                    &VerifyError::ActorStateInClassMethod {
+                        defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+                        at: span(),
+                    }
+                ),
+                "{scope:?} {reason:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn class_method_accepts_state_acc_loop_carrying_locals() {
     // A class-method loop that threads a local rides a `StateAcc` map seeded
     // from a fresh `maps:new()` — legitimate, and its reason is never
-    // `NoThreadedLocals`.
-    let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
+    // `NoThreadedLocals`. (BT-6013: not `SelfSendInBody`, which a cell scope
+    // never has; `ConditionStateEffects` is a reason that stays.)
+    let ir = locals_less_state_acc_loop(StateAccFallbackReason::ConditionStateEffects);
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod), Vec::new());
 }
 
@@ -115,7 +149,7 @@ fn value_type_accepts_locals_less_state_acc_fold_binding_self() {
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 0, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 0, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());
@@ -125,15 +159,15 @@ fn value_type_accepts_locals_less_state_acc_fold_binding_self() {
 fn class_method_rejects_state_family_bind() {
     let frame = FrameId::ROOT;
     let ir = vec![ThreadedStmt::Bind {
-        target: VersionedVar::new(VersionPrefix::State, 1, frame),
-        source: VersionedVar::new(VersionPrefix::State, 0, frame),
+        target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+        source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
         op: BindOp::Direct(ValueRef::Literal("'ok'")),
         span: span(),
     }];
     assert_eq!(
         verify_in_scope(&ir, ScopeKind::ClassMethod),
         vec![VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::State),
+            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::Bindings),
             at: span(),
         }]
     );
@@ -165,16 +199,16 @@ fn class_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
     // not the actor `State` family — only a method-level `State` bind is.
     let frame = FrameId::new(1);
     let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 1, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod), Vec::new());
@@ -204,8 +238,8 @@ fn o3_value_type_pre_fix_ir() -> Vec<ThreadedStmt> {
     vec![
         ThreadedStmt::Statement(docvec!["let _CF1 = <conditional tuple> in "], span()),
         ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Doc(docvec!["call 'erlang':'element'(2, _CF1)"])),
             span: span(),
         },
@@ -217,7 +251,7 @@ fn value_type_method_rejects_the_actor_state_family() {
     assert_eq!(
         verify_in_scope(&o3_value_type_pre_fix_ir(), ScopeKind::ValueType),
         vec![VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::State),
+            defect: ClassMethodDefect::FamilyVersion(VersionPrefix::Bindings),
             at: span(),
         }]
     );
@@ -261,12 +295,12 @@ fn value_type_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::State, 1, frame),
-            source: VersionedVar::new(VersionPrefix::State, 0, frame),
+            target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
+            source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),
             op: BindOp::Direct(ValueRef::Literal("'ok'")),
             span: span(),
         }],
-        produces: vec![VersionedVar::new(VersionPrefix::State, 1, frame)],
+        produces: vec![VersionedVar::new(VersionPrefix::Bindings, 1, frame)],
         span: span(),
     }];
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());

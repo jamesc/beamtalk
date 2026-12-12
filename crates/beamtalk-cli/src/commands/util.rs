@@ -107,10 +107,10 @@ pub(super) fn mtime_of(path: &Utf8Path) -> Option<SystemTime> {
 /// restore old content under a fresh mtime) or by tools that preserve or
 /// backdate mtimes on write — both of which make mtime-only staleness checks
 /// either spuriously rebuild (benign) or, worse, incorrectly skip a rebuild
-/// (a stale `.beam`). Reuses `sha2`, already a dependency of this crate and
-/// of `beamtalk-workspace`, and that crate's [`beamtalk_workspace::hex_encode`]
-/// leaf for the digest-to-hex-string step — no new hash crate, and no
-/// second copy of the hex-encoding loop, is introduced.
+/// (a stale `.beam`). Hashes through the shared
+/// [`beamtalk_package::content_hash::sha256_hex`] leaf (itself built on
+/// [`beamtalk_workspace::hex_encode`]) — no second copy of the hash or the
+/// hex-encoding loop lives in this crate.
 pub(super) fn content_hash_of(path: &Utf8Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     Some(sha256_hex(&bytes))

@@ -86,10 +86,8 @@ impl CoreErlangGenerator {
     /// [`CoreErlangGenerator::threaded_expression`]'s inline-control-flow
     /// branch (nested/argument expression position — the row that used to
     /// leak a `{Result, State}` tuple into an argument) and
-    /// [`super::super::threaded_expr`]'s Actor-body
-    /// `emit_actor_threaded_last_stmts`/`emit_actor_threaded_assign_rhs_stmts`
-    /// (an already-classified top-level `ControlFlowWithMutations`
-    /// statement) call, so a decision to inline can never disagree with
+    /// the value-type and class-method boundaries of
+    /// [`super::super::threaded_expr`] call, so a decision to inline can never disagree with
     /// what inlines — and the one place any of these six-plus-`match:`
     /// producers' preludes are built (via
     /// [`Self::control_flow_tuple_to_threaded_value`]), so no
@@ -323,21 +321,10 @@ impl CoreErlangGenerator {
     /// ADR 0111 Addendum 5 §C1: lowers a `self.field := value`
     /// conditional-branch/block-body statement to its real `Bind` sequence,
     /// appending it to `stmts` and returning the assigned value's temp var
-    /// name. Mirrors [`CoreErlangGenerator::generate_field_assignment_open`]'s
-    /// normal (non hybrid-full-extract) branch exactly — same helper calls,
-    /// same mint order, same [`FieldWriteSite`] dispatch — but
-    /// models the state mutation as a [`ThreadedStmt::Bind`] instead of a
-    /// hand-rolled `maps:put` `Document` fragment.
-    ///
-    /// The hybrid full-extract sub-branch (`in_hybrid_loop &&
-    /// hybrid_mutated_fields.contains(field)`) rebinds a direct fun parameter
-    /// instead of `maps:put`-ing into `StateAcc`; it lowers through
-    /// [`Self::lower_hybrid_field_rebind`], the one lowering
-    /// `generate_field_assignment_open`'s hybrid branch renders too.
-    /// §Scope: a mutation-carrying conditional forces `StateAcc` fallback,
-    /// mutually exclusive with hybrid mode, but `generate_block_stateful_body`
-    /// and the Letrec bodies reach this with the exclusion less directly
-    /// self-evident, so the check is real rather than assumed away.
+    /// name. Mirrors [`CoreErlangGenerator::generate_field_assignment_open`]
+    /// exactly — same helper calls, same mint order, same [`FieldWriteSite`]
+    /// dispatch — but models the state mutation as a [`ThreadedStmt::Bind`]
+    /// instead of a hand-rolled `maps:put` `Document` fragment.
     pub(in crate::core_erlang) fn lower_field_assignment_bind(
         &mut self,
         expr: &Expression,
@@ -351,15 +338,6 @@ impl CoreErlangGenerator {
         let Expression::FieldAccess { field, .. } = target.as_ref() else {
             unreachable!("field-assignment lowering requires a FieldAccess target");
         };
-        if self.loop_mode.in_hybrid_loop
-            && self
-                .loop_mode
-                .hybrid_mutated_fields
-                .contains(field.name.as_str())
-        {
-            return self.lower_hybrid_field_rebind(&field.name, value, frame, span, stmts);
-        }
-
         // ADR 0118 phase 2a: `self.log := self.log ++
         // #(self getValue)` — thread every order-safe self-send nested in
         // the RHS as real `Bind`s *before* `source_version` is read below,
@@ -380,72 +358,6 @@ impl CoreErlangGenerator {
         self.finish_precompiled_scope(thread_scope)?;
         stmts.push(ThreadedStmt::Statement(preamble, span));
         stmts.push(bind);
-        Ok(val_var)
-    }
-
-    /// The one lowering of a hybrid-loop field rebind (BT-3811): in a hybrid
-    /// loop a mutated field is extracted to a direct fun parameter, so
-    /// `self.field := value` rebinds that parameter instead of stepping the
-    /// `State` map (`let Val = <value> in let FieldN = Val in`, plus an update
-    /// of `hybrid_readonly_field_params` so later reads see the new variable),
-    /// decomposed into a real `Bind` so the field's own rebind chain is
-    /// traceable from its `produces` seed (`VersionPrefix::Gensym` of the
-    /// pre-extracted param name).
-    ///
-    /// Appends to `stmts`, in `frame`: the RHS's ahead prelude (a field
-    /// assignment or self-send nested in the RHS, threaded by
-    /// [`Self::thread_ahead`] so its steps land in the caller's statement
-    /// list, not in the RHS document), the opaque `let Val = ...`, and the
-    /// rebind `Bind`. Returns the assigned value's temp var.
-    ///
-    /// Shared by [`Self::lower_field_assignment_bind`] (every `Vec<ThreadedStmt>`
-    /// consumer: Letrec bodies, conditional arms, stateful-block bodies) and
-    /// [`CoreErlangGenerator::generate_field_assignment_open`] (the
-    /// `Document`-returning consumers, which render these statements through
-    /// [`CoreErlangGenerator::rendered_field_rebind_doc`]).
-    pub(in crate::core_erlang) fn lower_hybrid_field_rebind(
-        &mut self,
-        field: &str,
-        value: &Expression,
-        frame: FrameId,
-        span: Span,
-        stmts: &mut Vec<ThreadedStmt>,
-    ) -> Result<String> {
-        // BT-4369: a hybrid loop never brackets, but one nested in a bracketing
-        // loop would be a field write in its body (ADR 0137 §4b).
-        self.note_field_write(field, span);
-        let val_var = self.fresh_temp_var("Val");
-        let ahead_scope = self.thread_ahead(value, stmts, frame)?;
-        // `thread_ahead` above already committed any nested field
-        // assignment's update (`self.x := (self.y := 42)` keeps `y`'s new
-        // param); only the RHS's own (precompiled, value-only) compile below
-        // is scoped, so snapshot the params around it.
-        let saved_field_params = self.loop_mode.hybrid_readonly_field_params.clone();
-        let val_doc = self.expression_doc(value)?;
-        self.finish_precompiled_scope(ahead_scope)?;
-        self.loop_mode.hybrid_readonly_field_params = saved_field_params;
-        let current_field_var = self
-            .loop_mode
-            .hybrid_readonly_field_params
-            .get(field)
-            .cloned()
-            .unwrap_or_else(|| field.to_string());
-        let source = VersionedVar::new(VersionPrefix::Gensym(current_field_var), 0, frame);
-        let new_field_var =
-            self.fresh_temp_var(&format!("{}Field", Self::to_core_erlang_var(field)));
-        self.loop_mode
-            .hybrid_readonly_field_params
-            .insert(field.to_string(), new_field_var.clone());
-        stmts.push(ThreadedStmt::Statement(
-            docvec!["let ", leaf::var(val_var.clone()), " = ", val_doc, " in "],
-            span,
-        ));
-        stmts.push(ThreadedStmt::Bind {
-            target: VersionedVar::new(VersionPrefix::Gensym(new_field_var), 1, frame),
-            source,
-            op: BindOp::Direct(ValueRef::Var(val_var.clone())),
-            span,
-        });
         Ok(val_var)
     }
 
@@ -526,57 +438,6 @@ impl CoreErlangGenerator {
             return Ok(field_val_var);
         }
 
-        // C3 — Tier 2 block-call RHS returns {Result, NewStateAcc};
-        // the sanctioned Gensym two-hop (ADR 0111 Addendum 5's "opaque
-        // nested-construct state extraction feeding a maps:put" idiom).
-        // In every frame, a value that is itself a local-threading producer
-        // here is threaded ahead by C2 below instead, like a loop or fold
-        // (BT-3823). In a method frame that never changes the verdict: an
-        // evaluated block that is a producer there is not a Tier 2 call
-        // (`is_tier2_value_call` defers to `block_value_producer_in_frame`). In
-        // a REPL arm it routes the evaluated block to the REPL producer. Only
-        // the value itself counts: a Tier 2 call whose *operand* is a producer
-        // keeps this lowering, so the call's own `NewState` is never closed
-        // away by C2.
-        if self.is_tier2_value_call(value) && self.local_producer_locals(value).is_none() {
-            let t2_tuple = self.fresh_temp_var("T2");
-            let t2_state = self.fresh_temp_var("T2St");
-            let value_code = self.generate_tier2_value_call_doc(value)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(t2_tuple.clone()),
-                    " = ",
-                    value_code,
-                    " in let ",
-                    leaf::var(val_var.clone()),
-                    " = ",
-                    CarrierRef::new(t2_tuple.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            let gensym_state = VersionedVar::new(VersionPrefix::Gensym(t2_state.clone()), 1, frame);
-            stmts.push(ThreadedStmt::Bind {
-                target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
-                span,
-            });
-            self.push_local_slot_put_from(
-                stmts,
-                frame,
-                &id.name,
-                state_key,
-                &val_var,
-                gensym_state,
-                span,
-            );
-            self.bind_var(&id.name, &val_var);
-            return Ok(val_var);
-        }
-
         // C3b — RHS is itself control-flow-with-mutations (a
         // mutating list-op like `collect:`/`do:`/`select:` whose block —
         // or whose own receiver — needs state threading, or a nested
@@ -585,12 +446,8 @@ impl CoreErlangGenerator {
         // `{Value, StateAcc}` 2-tuple — the same shape C3's Tier 2 call
         // returns — which must be unwrapped exactly like C3, instead of
         // falling into C2 below (which assumes a single, non-tuple value
-        // and would bind `val_var` to the raw tuple itself). Mirrors
-        // `emit_actor_threaded_assign_rhs_stmts`, the top-level flat-body
-        // counterpart of this same `LocalAssignControlFlow` RHS shape —
-        // this body loop's C2 fallback previously had no equivalent,
-        // silently leaking the tuple as the assigned value and the
-        // branch's own result.
+        // and would bind `val_var` to the raw tuple itself), which silently
+        // leaked the tuple as the assigned value and the branch's own result.
         //
         // ADR 0131 Phase 2b: not when the RHS is a loop or fold that is a
         // local-threading producer in this body — C2 below threads it ahead
@@ -598,8 +455,7 @@ impl CoreErlangGenerator {
         // lowered by this frame's mode) and reads its unwrapped value back.
         // BT-4000: nor an inline-threaded construct (a conditional, `match:`,
         // an exception or evaluated-block producer): `thread_ahead` splices its
-        // prelude and registers its already-unwrapped value, as at the method
-        // root (`emit_actor_threaded_assign_rhs_stmts`), so C2 reads it back.
+        // prelude and registers its already-unwrapped value, so C2 reads it back.
         // Unwrapped a second time here, `element(1, ...)` of the value raised
         // `badarg` at run time.
         if self.control_flow_has_mutations(value)
@@ -629,7 +485,7 @@ impl CoreErlangGenerator {
             let gensym_state = VersionedVar::new(VersionPrefix::Gensym(cf_state.clone()), 1, frame);
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
-                source: VersionedVar::new(VersionPrefix::State, source_version, frame),
+                source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
                 op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(cf_tuple).state(),])),
                 span,
             });
@@ -716,7 +572,7 @@ impl CoreErlangGenerator {
         if !self.local_has_scratch_slot(frame, local) {
             return;
         }
-        let source = VersionedVar::new(VersionPrefix::State, self.state_version(), frame);
+        let source = VersionedVar::new(VersionPrefix::Bindings, self.state_version(), frame);
         self.push_local_slot_put_from(stmts, frame, local, state_key, val_var, source, span);
     }
 
@@ -738,7 +594,7 @@ impl CoreErlangGenerator {
         let slot = self.local_has_scratch_slot(frame, local);
         let _ = self.next_state_var();
         let target_version = self.state_version();
-        let target = VersionedVar::new(VersionPrefix::State, target_version, frame);
+        let target = VersionedVar::new(VersionPrefix::Bindings, target_version, frame);
         let op = if slot {
             // BT-4461: the binding's variable now mirrors its map key.
             if self.is_repl_mode() {

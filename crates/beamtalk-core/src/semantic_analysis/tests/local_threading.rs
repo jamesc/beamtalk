@@ -641,6 +641,62 @@ fn adr0133_rejected_fixtures_report_the_escaping_assignment() {
     }
 }
 
+/// BT-6034 (owner-approved contract change): the `bt6034sort_comparator_*.bt.rejected`
+/// fixtures hold every `sort:` comparator that used to write an outer local
+/// (the `mutation_matrix_*` sort cases in actor, class and value-type methods,
+/// the `actor_threading_corpus` and `adr0131do_producer_*` ones, and the Array
+/// `sortWriting:`). `adr0133_rejected_fixtures_report_the_escaping_assignment`
+/// already asserts one escaping-block error per method at an assignment; this
+/// pins which error it is: the comparator one, with its fix.
+#[test]
+fn bt6034_sort_comparator_fixtures_name_the_comparator() {
+    let root = beamtalk_workspace::cargo_workspace_root!().join("stdlib/test/fixtures");
+    let mut names: Vec<String> = std::fs::read_dir(&root)
+        .expect("fixtures directory")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            (name.starts_with("bt6034sort_comparator_") && name.ends_with(".bt.rejected"))
+                .then_some(name)
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 6, "{names:?}");
+    let mut total = 0;
+    for name in names {
+        let src =
+            std::fs::read_to_string(root.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let diags = adr0131_diagnostics(&src);
+        assert!(!diags.is_empty(), "{name}");
+        for d in &diags {
+            assert_eq!(
+                d.category,
+                Some(DiagnosticCategory::Tier2BlockNoReturnChannel)
+            );
+            assert!(
+                d.message.contains("used as the comparator of `sort:`"),
+                "{name}: {}",
+                d.message
+            );
+            assert!(
+                d.hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("outside the sort")),
+                "{name}: {:?}",
+                d.hint
+            );
+        }
+        total += diags.len();
+    }
+    // value-type 28 + class-side 28 + actor 8 (each column's `sortInIfElse` is
+    // split into a true-arm and a false-arm method) + actor corpus 2 +
+    // do-producer 2 + Array 2.
+    assert_eq!(
+        total,
+        28 + 28 + 8 + 2 + 2 + 2,
+        "one error per writing comparator"
+    );
+}
+
 #[test]
 fn section6_actor_non_self_send_is_still_an_error() {
     let diags = adr0131_diagnostics(&in_actor("CvA ap: [t := t + 1]\nt"));
@@ -863,6 +919,65 @@ fn operand_position_is_an_error_naming_construct_and_position() {
     );
 }
 
+/// BT-5996 (BT-5972 follow-up): a threading construct as the receiver of a
+/// dictionary fold or a counted loop, or as the limit or step of a counted
+/// loop, is rejected here, in every method context. Codegen therefore never
+/// sees these shapes from a real program: the carrier-as-value guard in the
+/// loop lowerings is reached only by the codegen-level tests that bypass this
+/// check (`repl_local_producer.rs`).
+#[test]
+fn a_threading_receiver_of_a_dictionary_fold_or_counted_loop_is_rejected() {
+    let dict = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
+    let int = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
+    for stmt in [
+        format!("{dict} keysAndValuesDo: [:k :v | t := t + v]"),
+        format!("{dict} doWithKey: [:k :v | t := t + v]"),
+        format!("{dict} do: [:v | t := t + v]"),
+        format!("{int} timesRepeat: [t := t + 1]"),
+        format!("{int} to: 5 do: [:i | t := t + i]"),
+        format!("1 to: {int} do: [:i | t := t + i]"),
+        format!("1 to: {int} by: 2 do: [:i | t := t + i]"),
+    ] {
+        let body = format!("u := 0\n{stmt}\n#[t, u]");
+        for src in [in_class(&body), in_value(&body), in_actor(&body)] {
+            let diags = adr0131_diagnostics(&src);
+            let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+            assert_eq!(errors.len(), 1, "{src}: {diags:?}");
+            assert!(
+                errors[0].message.contains("(BT-3913)"),
+                "{src}: {:?}",
+                errors[0]
+            );
+        }
+    }
+}
+
+/// BT-5996: in an actor method the same receivers are rejected in a nested
+/// frame (a loop body) with the message they get at the top; class and
+/// value-type methods accept them there (`bt5996fold_receivers_test.bt`).
+#[test]
+fn a_threading_dictionary_fold_or_counted_loop_receiver_in_an_actor_loop_body_is_rejected() {
+    let dict = "(#(1, 2) inject: #{} into: [:acc :x | u := u + 1. acc at: x put: x])";
+    let int = "(#(1, 2) inject: 0 into: [:a :x | u := u + 1. a + x])";
+    for stmt in [
+        format!("#(1, 2) do: [:j | {dict} keysAndValuesDo: [:k :v | t := t + v]]"),
+        format!("#(1, 2) do: [:j | {int} timesRepeat: [t := t + 1]]"),
+    ] {
+        let src = in_actor(&format!("u := 0\n{stmt}\n#[t, u]"));
+        let diags = adr0131_diagnostics(&src);
+        let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+        assert_eq!(errors.len(), 1, "{src}: {diags:?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("as the receiver of a message in an actor method")
+                && errors[0].message.contains("(BT-3913)"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+}
+
 #[test]
 fn statement_and_producer_assign_rhs_are_accepted() {
     // o11, s3, s5, s8.
@@ -910,7 +1025,7 @@ fn a_returned_do_inside_a_block_is_accepted_in_class_and_value_methods() {
         assert!(adr0131_diagnostics_with(&src, &["c"]).is_empty(), "{src}");
     }
     //
-    // BT-3813: in any other closure (a `detect:ifNone:` handler, a sort block)
+    // BT-3813: in any other closure (a `detect:ifNone:` handler; a `sort:` comparator is rejected, BT-6034)
     // codegen lowers the `^` value through the producer with the `Discard`
     // tail (`nlr_return_construct_value`), so the position check accepts a
     // `do:`-family loop there in class and value-type methods (the BUnit pins
@@ -920,7 +1035,6 @@ fn a_returned_do_inside_a_block_is_accepted_in_class_and_value_methods() {
         "#(1) detect: [:y | y > c] ifNone: [^#(1, 2) do: [:x | t := t + x]]\nt",
         "#(1) detect: [:y | y > c] ifNone: [^(#{#a => 1} do: [:x | t := t + x])]\nt",
         "#(1) detect: [:y | y > c] ifNone: [^#{#a => 1} keysAndValuesDo: [:k :v | t := t + v]]\nt",
-        "#(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]\nt",
     ] {
         for src in [in_class(body), in_value(body)] {
             let diags = adr0131_diagnostics_with(&src, &["c"]);
@@ -5220,9 +5334,115 @@ fn a_write_in_an_uninlined_exception_block_is_an_escape_in_every_context() {
     assert!(errors.is_empty(), "{src}: {errors:?}");
 }
 
+/// BT-6020: a list operation outside core's producer table, as a statement in
+/// a conditional arm (nested ones included), is lowered by codegen as a producer
+/// of the arm. The position check must not report it as a dropped write: its
+/// conditional is no producer by the table (the check calls
+/// `conditional_producer_writes`), but the check only reports an operand position, and
+/// an arm statement is none. Every arm kind, in a class, a value-type and an
+/// actor method.
+#[test]
+fn a_list_op_statement_in_a_conditional_arm_raises_no_position_diagnostic() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+    ];
+    for op in ops {
+        for arm in [
+            format!("f ifTrue: [{op}]"),
+            format!("f ifFalse: [{op}]"),
+            format!("f ifTrue: [{op}] ifFalse: [{op}]"),
+            format!("f ifNil: [{op}]"),
+            format!("f ifNotNil: [:v | {op}]"),
+            format!("f ifTrue: [g ifTrue: [{op}]]"),
+        ] {
+            let body = format!("f := true\ng := true\nt := 0\n{arm}\nt");
+            for (kind, source) in [
+                ("class", in_class(&body)),
+                ("value", in_value(&body)),
+                ("actor", in_actor(&body)),
+            ] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(errors.is_empty(), "{kind}: `{arm}`: {errors:?}");
+            }
+        }
+    }
+}
+
+/// BT-6022: an `on:do:` that holds a list op writing an outer local raises no
+/// position diagnostic as a statement or as an arm statement (codegen lowers it
+/// as a producer), while the same `on:do:` at the receiver of a message is still
+/// rejected (BT-3913, "the write is not threaded back"). Class and value-type
+/// methods.
+#[test]
+fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+    ];
+    for op in ops {
+        for stmt in [
+            format!("[{op}] on: Error do: [:e | nil]"),
+            format!("f ifTrue: [[{op}] on: Error do: [:e | nil]]"),
+            format!("f ifTrue: [g ifTrue: [[{op}] on: Error do: [:e | nil]]]"),
+        ] {
+            let body = format!("f := true\ng := true\nt := 0\n{stmt}\nt");
+            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(errors.is_empty(), "{kind}: `{stmt}`: {errors:?}");
+            }
+        }
+        let receiver = format!("f ifTrue: [([{op}] on: Error do: [:e | #(1)]) size]");
+        let body = format!("f := true\nt := 0\n{receiver}\nt");
+        for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+            let diags = adr0131_diagnostics(&source);
+            let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+            assert!(!errors.is_empty(), "{kind}: `{receiver}` must be rejected");
+        }
+    }
+}
+
+/// BT-6022: codegen's `exception_producer_locals` takes the list-op recogniser at
+/// any method-root site, but Phase 0 decides the position by core's table alone
+/// (`exception_producer_writes`). A list-op write inside an `on:do:` that is an
+/// assignment's value, a `^` value, a message argument or a receiver is
+/// therefore rejected here, in a class and in a value-type method, so codegen
+/// never has to lower it. Pins that the two rules cannot drift into a silent
+/// write-drop.
+#[test]
+fn a_list_op_in_an_on_do_is_rejected_at_every_non_statement_method_root_site() {
+    let ops = [
+        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
+        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
+        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
+    ];
+    for op in ops {
+        for stmt in [
+            format!("x := [{op}] on: Error do: [:e | nil]\nt"),
+            format!("^[{op}] on: Error do: [:e | nil]"),
+            format!("self foo: ([{op}] on: Error do: [:e | nil])\nt"),
+            format!("([{op}] on: Error do: [:e | #(1)]) size\nt"),
+        ] {
+            let body = format!("t := 0\n{stmt}");
+            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
+                assert!(!errors.is_empty(), "{kind}: `{stmt}` must be rejected");
+            }
+        }
+    }
+}
+
 /// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
 /// `partition:` and `sort:` are not in the producer table, and cell mode lowers
-/// them as producers at statement position only (`is_cell_list_op_statement`).
+/// them as producers at statement position only (`is_list_op_statement`).
 /// The position check must therefore keep rejecting a write of theirs in every
 /// other position, in a class, a value-type and an actor method, so no
 /// construct tuple reaches an operand.
@@ -5233,7 +5453,6 @@ fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
     ];
     for op in ops {
         for shape in [
@@ -5256,4 +5475,74 @@ fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
             }
         }
     }
+}
+
+/// BT-6034 (owner-approved contract change): a `sort:` comparator may not assign
+/// a captured local, in any context, at any position, however deeply the write
+/// is nested. `lists:sort/2` chooses the order and number of comparisons, so the
+/// write would depend on an unspecified call order; the error is reported once,
+/// at the assignment (`Tier2BlockNoReturnChannel`), with a hint to compute the
+/// value outside the sort. These are the shapes that used to be accepted as a
+/// producer (the `sort:` entries removed from the position-check tests above).
+#[test]
+fn a_sort_comparator_assigning_an_outer_local_is_rejected_in_every_context_and_position() {
+    let sort = "#(2, 1) sort: [:a :b | t := t + 1. a < b]";
+    let nested = "#(2, 1) sort: [:a :b | #(1, 2) do: [:x | t := t + x]. a < b]";
+    let returned = "#(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]";
+    for op in [sort, nested, returned] {
+        for shape in [
+            op.to_string(),
+            format!("x := {op}"),
+            format!("^{op}"),
+            format!("self foo: ({op})"),
+            format!("({op}) size"),
+            format!("f ifTrue: [{op}]"),
+            format!("f ifTrue: [{op}] ifFalse: [{op}]"),
+            format!("f ifNil: [{op}]"),
+            format!("[{op}] on: Error do: [:e | nil]"),
+        ] {
+            let body = format!("f := true\nt := 0\n{shape}\nt");
+            for (kind, source) in [
+                ("class", in_class(&body)),
+                ("value", in_value(&body)),
+                ("actor", in_actor(&body)),
+            ] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+                assert!(
+                    !errors.is_empty()
+                        && errors
+                            .iter()
+                            .all(|d| d.message.contains("`sort:`")
+                                && d.message.contains("comparator")),
+                    "{kind}: `{shape}` must be rejected as a sort comparator write: {diags:?}"
+                );
+            }
+        }
+    }
+    // The REPL root.
+    let diags = adr0131_diagnostics_with(&format!("t := 0\n{sort}"), &["t"]);
+    let errors = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+    assert_eq!(errors.len(), 1, "repl: {diags:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or_default();
+    assert!(hint.contains("outside the sort"), "{hint}");
+}
+
+/// BT-6034: a comparator that only reads captured locals, or assigns its own
+/// locals, is still accepted; and `sort:` is no longer listed among the
+/// constructs that thread assignments.
+#[test]
+fn a_sort_comparator_that_assigns_no_outer_local_is_accepted() {
+    for body in [
+        "t := 3\n#(2, 1) sort: [:a :b | a < t]",
+        "#(2, 1) sort: [:a :b | d := a - b. d < 0]",
+        "#(2, 1) sort: [:a :b | a < b]",
+    ] {
+        for src in [in_class(body), in_value(body), in_actor(body)] {
+            let diags = adr0131_diagnostics(&src);
+            assert!(diags.is_empty(), "{src}: {diags:?}");
+        }
+    }
+    let constructs = crate::state_threading_selectors::assignment_threading_constructs();
+    assert!(!constructs.collection.contains(&"sort:"), "{constructs:?}");
 }

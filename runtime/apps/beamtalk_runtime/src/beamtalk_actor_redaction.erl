@@ -253,8 +253,7 @@ redact_info_item(Item, _Slots, _Selectors) ->
     Item.
 
 %% Pending continuations to a secret selector, and secret slots in actor
-%% state still held in the dictionary (the cell, and the test-build commit
-%% check's excused carried states). Every crash path uninstalls the cell
+%% state still held in the dictionary (the cell). Every crash path uninstalls the cell
 %% before re-raising, so it is normally gone by the time proc_lib reports;
 %% redacting it anyway keeps the secretState guarantee from resting on that.
 -spec redact_dict_entry(term(), [atom()], [atom()]) -> term().

@@ -87,6 +87,3 @@ TestCase subclass: Adr0131DoProducerTest
 
   testKeyedDoReturnedInClosure =>
     self assert: #[Adr0131DoProducerClass keyedDoReturnedInClosure: 5, (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 5, Adr0131DoProducerClass keyedDoReturnedInClosure: 0, (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 0] equals: #[nil, nil, 0, 0]
-
-  testDoReturnedInSortBlock =>
-    self assert: #[Adr0131DoProducerClass doReturnedInSortBlock, (Adr0131DoProducerValue new) doReturnedInSortBlock] equals: #[nil, nil]

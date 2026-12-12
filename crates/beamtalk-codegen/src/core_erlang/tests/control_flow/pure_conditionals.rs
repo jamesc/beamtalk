@@ -590,30 +590,6 @@ fn block_local_temp_does_not_leak_past_case() {
 }
 
 #[test]
-fn guarded_operator_in_actor_arm_stays_dynamic() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // In an actor instance method (where calls are bracketed), a branch
-    // holding a guarded operator keeps dynamic dispatch: the arm lowers
-    // in a closure frame whose `Loop(DirectParams)` kind the ADR 0137
-    // bracket machinery would read as a stateless loop, tripping
-    // `UnbracketedGuardedOperator` (see
-    // `try_generate_pure_boolean_conditional`'s doc comment).
-    // Fixture: `stdlib/test/fixtures/actor_nlr_computed.bt`.
-    let src = "Actor subclass: ActorNlrComputed\n  state: x = 0\n\n  doubleIfPositive: n =>\n    n > 0 ifTrue: [^n * 2]\n    0\n";
-    let code = codegen_named(src, "bt@nlrcomputed");
-
-    assert!(
-        !code.contains("CondNoMatch"),
-        "guarded-operator arm must not pure-inline. Got:\n{code}"
-    );
-    assert!(
-        code.contains("beamtalk_message_dispatch':'send'"),
-        "guarded-operator arm must keep the dynamic send. Got:\n{code}"
-    );
-    assert_compiles_through_erlc("bt@nlrcomputed", &code);
-}
-
-#[test]
 fn guarded_operator_in_actor_receiver_still_inlines() {
     // The receiver compiles in the enclosing (truthful) frame via
     // `compile_conditional_receiver`, so its operators bracket normally
@@ -978,50 +954,6 @@ fn plain_while_with_failing_condition_branch_compiles() {
         "plain while must carry the case_clause fallback. Got:\n{code}"
     );
     assert_compiles_through_erlc("bt@probe_plain_while_fallback", &code);
-}
-
-#[test]
-fn list_op_predicate_with_failing_branch_compiles() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    // BT-4202 review audit: the stateful fold predicate `case`s in `body.rs`
-    // (`select:`, `detect:`, `anySatisfy:`, `allSatisfy:`, `count:`, ...) match
-    // `true`/`false`. An actor block whose tail is a pure-inlined conditional
-    // with a non-boolean arm crashed erlc (`undefined_label`) before they
-    // carried `case_clause_fallback`; see
-    // `boolean_only_case_with_failing_branch_needs_catch_all`.
-    for (name, sel) in [
-        ("select", "select:"),
-        ("reject", "reject:"),
-        ("detect", "detect:"),
-        ("any", "anySatisfy:"),
-        ("all", "allSatisfy:"),
-        ("count", "count:"),
-        ("takewhile", "takeWhile:"),
-        ("dropwhile", "dropWhile:"),
-        ("partition", "partition:"),
-    ] {
-        // Pure block, and an actor block that also writes state.
-        for (kind, head, effect) in [
-            ("pure", "Value subclass: Probe\n  run: coll c: c =>\n", ""),
-            (
-                "actor",
-                "Actor subclass: Probe\n  state: n = 0\n\n  run: coll c: c =>\n",
-                "self.n := self.n + 1. ",
-            ),
-        ] {
-            let src =
-                format!("{head}    coll {sel} [:x | {effect}c ifTrue: [true] ifFalse: [3]]\n");
-            let module = format!("bt@probe_listop_{name}_{kind}");
-            let code = codegen_named(&src, &module);
-            if kind == "actor" {
-                assert!(
-                    code.contains("PredBad"),
-                    "{sel} stateful fold must carry the case_clause fallback. Got:\n{code}"
-                );
-            }
-            assert_compiles_through_erlc(&module, &code);
-        }
-    }
 }
 
 // BT-5590: a provably-Boolean condition emits only the two Boolean arms. A

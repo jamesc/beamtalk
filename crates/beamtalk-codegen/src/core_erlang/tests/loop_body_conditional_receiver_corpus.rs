@@ -25,12 +25,9 @@
 //! form x conditional x arm write x loop kind x actor context: every row passes
 //! the debug verifier and compiles through `erlc`.
 //! [`loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering`] shows
-//! the verifier catches the pre-fix lowering
-//! ([`Fault::ReceiverPreludeInTuple`]) over the same rows.
+//! the fault-injection proof against the pre-fix lowering was retired, BT-5982.
 
 use super::{assert_compiles_through_erlc, assert_parses, codegen};
-#[cfg(debug_assertions)]
-use crate::core_erlang::fault::Fault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) const HELPERS: &str = "  done => false
@@ -259,40 +256,6 @@ fn loop_body_conditional_receiver_value_positions_compile() {
     );
 }
 
-/// BT-4000: with the receiver prelude rendered into the conditional's tuple
-/// again ([`Fault::ReceiverPreludeInTuple`]), the verifier reports
-/// `UnboundVersion` for every row whose conditional is a statement of a
-/// `Letrec` loop body, a conditional arm or an `on:do:`/`ensure:` body (the
-/// frames the bug reached). The check that was missing already existed, and
-/// it is what catches the pre-fix lowering, not the repro. The fold body and
-/// the method root (`LOOPS[5]`, `LOOPS[6]`) are verified with opaque version
-/// gaps, so the corpus run is their proof.
-#[cfg(debug_assertions)]
-#[test]
-fn loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering() {
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut missed = Vec::new();
-    for (name, body) in rows()
-        .into_iter()
-        .filter(|(name, _)| !name.starts_with("loop5 ") && !name.starts_with("loop6 "))
-    {
-        let src = format!("{HEADER}{HELPERS}{}", method("", 0, &body));
-        let report = super::verifier_report(&src, Some(Fault::ReceiverPreludeInTuple));
-        if !report
-            .as_deref()
-            .is_some_and(|r| r.contains("UnboundVersion"))
-        {
-            missed.push(format!("{name}: {report:?}\n{body}"));
-        }
-    }
-    assert!(
-        missed.is_empty(),
-        "{} row(s) where the verifier missed the pre-fix lowering:\n{}",
-        missed.len(),
-        missed.join("\n")
-    );
-}
-
 /// The issue's repros (BT-4000), each with a silent verifier and through
 /// `erlc`.
 #[test]
@@ -380,32 +343,6 @@ fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
     assert_rows_pass("nested-return", &rows, method, probe_source);
 }
 
-/// BT-5291: with the class cached under the span alone again
-/// ([`Fault::InlinedClassScopeBlind`]), the verifier reports
-/// `UnbracketedNlrClosure` for the issue's shape: a `Letrec` loop whose block
-/// parameter the nested `^` conditional reads.
-#[cfg(debug_assertions)]
-#[test]
-fn loop_body_conditional_receiver_nested_return_reports_the_pre_fix_lowering() {
-    // BT-5981: probes the threaded lowering's bracket machinery; an actor method with a
-    // `^` in a loop body now lowers in cell mode.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    for body in [
-        "1 to: 5 do: [:i | (self done) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
-        "1 to: 5 do: [:i | (self isAlive: n) ifTrue: [i > 2 ifTrue: [^ i * 10]]]",
-    ] {
-        let src = format!("{HEADER}{HELPERS}{}", method("", 0, body));
-        let report = super::verifier_report(&src, Some(Fault::InlinedClassScopeBlind));
-        assert!(
-            report
-                .as_deref()
-                .is_some_and(|r| r.contains("UnbracketedNlrClosure")),
-            "{body}: {report:?}"
-        );
-        assert_eq!(super::verifier_report(&src, None), None, "{body}");
-    }
-}
-
 // ─── BT-4017: every fold kind, and a non-literal block argument ─────────────
 //
 // `#(1, 2) do: [:e | (self done) ifTrue: blk]` raised `badarg` at run time:
@@ -419,8 +356,7 @@ fn loop_body_conditional_receiver_nested_return_reports_the_pre_fix_lowering() {
 // The verifier cannot see this bug: the shape of a run-time value is not in
 // the IR, the fold body's raw-tuple unpack is an opaque statement, and `erlc`
 // accepts `element(2, X)` of any `X`. The proof is a codegen-shape check
-// ([`fold_raw_tuple_unpacks`]) over the generated corpus, shown to catch the
-// pre-fix routing ([`Fault::FoldRawTupleUnpack`]), plus the runtime
+// ([`fold_raw_tuple_unpacks`]) over the generated corpus, (its fault-injection proof against the pre-fix routing was retired, BT-5982), plus the runtime
 // rows in `stdlib/test/bt4017fold_body_block_arg_test.bt`.
 
 /// Every fold kind, with the conditional statement `{S}` as the body's last
@@ -591,58 +527,6 @@ fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
     );
 }
 
-/// BT-4017: with the fold body's pre-fix routing restored
-/// ([`Fault::FoldRawTupleUnpack`]), the fold rows the pre-fix routing
-/// sent to the raw-tuple unpack are one again, which the codegen-shape check
-/// reports, while the verifier stays silent: the reason the proof is a shape
-/// check and a runtime test rather than a `VerifyError`. Under ADR 0137 a fold
-/// whose blocks only read state or call out is no longer a threaded fold but a
-/// closure on the actor-state cell, so the fault has nothing to route for those
-/// rows: the proof is that the shape check still sees the fault in the rows that
-/// still thread, and that the verifier never does.
-#[cfg(debug_assertions)]
-#[test]
-fn fold_body_block_arg_corpus_reports_the_pre_fix_routing() {
-    use crate::core_erlang::fault;
-    // BT-5980: the fault injects the threaded fold's routing, so the rows are
-    // lowered threaded; a nil arm that assigns a local is cell mode now.
-    let _pin = crate::core_erlang::tests::pin_threaded_lowering();
-    let mut verifier_saw = Vec::new();
-    let mut detected = 0usize;
-    let rows: Vec<_> = block_arg_sources("")
-        .into_iter()
-        .filter(|(name, _)| name.starts_with("fold") && name.ends_with(" raw"))
-        .collect();
-    assert!(rows.len() >= 900, "only {} rows", rows.len());
-    let total = rows.len();
-    for (name, src) in rows {
-        if let Some(report) = super::verifier_report(&src, Some(Fault::FoldRawTupleUnpack)) {
-            // BT-5974: the fold body's typed unpack rejects the plain value
-            // the pre-fix routing hands it, as the shape check does below.
-            if super::typed_site_rejection(&report) {
-                detected += 1;
-                continue;
-            }
-            verifier_saw.push(format!("{name}: the verifier saw it ({report})\n{src}"));
-            continue;
-        }
-        let code = fault::with(Fault::FoldRawTupleUnpack, || codegen(&src));
-        if fold_raw_tuple_unpacks(&code) > 0 {
-            detected += 1;
-        }
-    }
-    assert!(
-        verifier_saw.is_empty(),
-        "{} row(s) where the verifier saw the pre-fix routing:\n{}",
-        verifier_saw.len(),
-        verifier_saw.join("\n")
-    );
-    assert!(
-        detected >= 200,
-        "the shape check sees the pre-fix routing in only {detected} of {total} rows"
-    );
-}
-
 /// The issue's repro (BT-4017), with a silent verifier, through `erlc` and
 /// without a raw-tuple unpack.
 #[test]
@@ -769,6 +653,32 @@ fn scope_rows() -> Vec<(String, String)> {
     out
 }
 
+/// BT-6034: the fold-corpus row of the `sort:` comparator is `FOLDS`' last
+/// entry (`fold{N}`), and a row of it whose statement assigns the outer local
+/// `n` (`ARMS[1]`) is a compile error, an owner-approved contract change: the
+/// comparator order is `lists:sort/2`'s, so the write is order-dependent.
+fn is_sort_outer_write_row(name: &str, body: &str) -> bool {
+    name.starts_with(&format!("fold{} ", FOLDS.len() - 1)) && body.contains("n := n - 1")
+}
+
+/// BT-6034: `(sort: rows assigning `n`, field-write rows)` of the scope corpus; a row
+/// that is both counts as a sort row only.
+fn scope_row_counts(rows: &[(String, String)]) -> (usize, usize) {
+    let sort_write_rows = rows
+        .iter()
+        .filter(|(name, body)| is_sort_outer_write_row(name, body))
+        .count();
+    let field_write_rows = rows
+        .iter()
+        .filter(|(name, body)| body.contains("self.f :=") && !is_sort_outer_write_row(name, body))
+        .count();
+    assert!(
+        sort_write_rows >= 20,
+        "only {sort_write_rows} sort: rows write `n`"
+    );
+    (sort_write_rows, field_write_rows)
+}
+
 fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
     let side = if ctx.class_side { "class " } else { "" };
     format!(
@@ -785,10 +695,7 @@ fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
 #[test]
 fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
     let rows = scope_rows();
-    let field_write_rows = rows
-        .iter()
-        .filter(|(_, body)| body.contains("self.f :="))
-        .count();
+    let (sort_write_rows, field_write_rows) = scope_row_counts(&rows);
     // Guard against the corpus thinning out: exact per-context accounting
     // below only proves the rows that exist, so pin a floor on the row set
     // and on the rows every context must compile (1938 / 1235 today).
@@ -808,6 +715,7 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
     for ctx in SCOPE_CONTEXTS {
         let mut compiled = Vec::new();
         let mut rejected = 0usize;
+        let mut sort_rejected = 0usize;
         for (i, (name, body)) in rows.iter().enumerate() {
             let m = scope_method(ctx, i, body);
             let src = format!("{}{}{m}", ctx.header, ctx.helpers);
@@ -818,6 +726,16 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
                 // are immutable; a `TestCase` field write in a nested block
                 // has no channel back). (No context is class-side: a class
                 // has no slots, ADR 0153.)
+                // BT-6034: a `sort:` comparator that assigns the outer local.
+                Ok(ScopeCodegen::Rejected) if is_sort_outer_write_row(name, body) => {
+                    sort_rejected += 1;
+                }
+                Ok(ScopeCodegen::Compiles(_)) if is_sort_outer_write_row(name, body) => {
+                    failures.push(format!(
+                        "{} / {name}: a sort: comparator assigning `n` compiled\n{src}",
+                        ctx.name
+                    ));
+                }
                 Ok(ScopeCodegen::Rejected) if !ctx.class_side && body.contains("self.f :=") => {
                     rejected += 1;
                 }
@@ -835,7 +753,7 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
             }
         }
         counts.push(format!(
-            "{}: {} compile, {rejected} rejected",
+            "{}: {} compile, {rejected} rejected, {sort_rejected} sort: rejected",
             ctx.name,
             compiled.len()
         ));
@@ -843,14 +761,22 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
         // rejected field-write rows, and an instance context rejects all of
         // them (none slips through to compile), a class-side context none.
         let expected_rejected = if ctx.class_side { 0 } else { field_write_rows };
-        if compiled.len() + rejected != rows.len() || rejected != expected_rejected {
+        if sort_rejected != sort_write_rows {
             failures.push(format!(
-                "{}: {} compile + {rejected} rejected of {} rows; expected {} compile + \
-                 {expected_rejected} rejected",
+                "{}: {sort_rejected} sort: rows rejected; expected {sort_write_rows}",
+                ctx.name
+            ));
+        }
+        if compiled.len() + rejected + sort_rejected != rows.len() || rejected != expected_rejected
+        {
+            failures.push(format!(
+                "{}: {} compile + {rejected} rejected + {sort_rejected} sort: rejected of {} \
+                 rows; expected {} compile + {expected_rejected} rejected + {sort_write_rows} \
+                 sort: rejected",
                 ctx.name,
                 compiled.len(),
                 rows.len(),
-                rows.len() - expected_rejected
+                rows.len() - expected_rejected - sort_write_rows
             ));
         }
         let methods: String = compiled.iter().map(|(_, m, _)| m.as_str()).collect();

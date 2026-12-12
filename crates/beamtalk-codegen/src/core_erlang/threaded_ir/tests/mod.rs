@@ -69,7 +69,6 @@ mod method_nlr_boundary;
 mod nlr_throw;
 mod render_naming;
 mod simple_bind;
-mod synced_call;
 mod tuple_acc;
 mod verifier_diagnostic;
 mod verify_walk;

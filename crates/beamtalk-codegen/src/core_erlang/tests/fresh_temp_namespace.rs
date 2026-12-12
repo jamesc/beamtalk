@@ -188,7 +188,7 @@ fn temps_and_user_names_are_disjoint() {
 /// (`_H`, `_T`, `_Value`, `_Reason`), as parameters read only in the
 /// prologue before user code (`_ExtArgs`, `_ClassSelf`,
 /// `_InitArgs`, `_Selector`), or as tail bindings whose body is generated
-/// code only (`_Result`, `_NewState`, `_ReturnValue`).
+/// code only (`_Result`).
 ///
 /// A name added here must be hand-written (never derived from a user
 /// identifier) and must not contain [`TEMP_MARKER`].
@@ -203,6 +203,7 @@ const HAND_WRITTEN: &[&str] = &[
     "_CastResult",
     "_CastState",
     "_CastStateChanged",
+    "_CellReply",
     "_ChkVal",
     "_ClassMarker",
     "_ClassRegResult",
@@ -217,6 +218,7 @@ const HAND_WRITTEN: &[&str] = &[
     "_CtxOk",
     "_D4Other",
     "_DispatchResult",
+    "_EntryStore",
     "_Err",
     "_ExitResult",
     "_Extra",
@@ -239,13 +241,10 @@ const HAND_WRITTEN: &[&str] = &[
     "_InitType",
     "_IvaBadArgs",
     "_IvapBad",
-    // `clean_state_let`'s committed-state key pattern (BT-4113):
-    // `_Key0`, `_Key1`, ..., one per internal key and declared field.
     "_Key",
     "_Marker",
     "_Msg",
     "_NativeAnnounced",
-    "_NewState",
     "_NotDeferred",
     "_OldPdict",
     "_OldState",
@@ -265,7 +264,6 @@ const HAND_WRITTEN: &[&str] = &[
     "_RestoreOk",
     "_RestorePdict",
     "_Result",
-    "_ReturnValue",
     "_RtBadArgs",
     "_Selector",
     "_SpawnC",
@@ -669,7 +667,6 @@ fn hand_written_names_match_the_audit() {
             .collect();
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
         let options = crate::core_erlang::CodegenOptions::new(&format!("bt@audit@{i}"))
-            .with_actor_cell_mode(false)
             .with_stdlib_mode(rel.starts_with("stdlib/src/"));
         // A rejection fixture that fails to compile emits nothing to scan.
         let Ok(core) = crate::core_erlang::generate_module(&module, options) else {

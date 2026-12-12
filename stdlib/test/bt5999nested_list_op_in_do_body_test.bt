@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5999: see stdlib/test/fixtures/bt5999nested_list_op_actor.bt.
+
+TestCase subclass: Bt5999NestedListOpInDoBodyTest
+
+  testNestedDoWritesTheOuterLocal =>
+    a := Bt5999NestedListOpActor spawn
+    // (1 + 2 + 3) * 1 + (1 + 2 + 3) * 2
+    self assert: (a nestedDo: #(1, 2)) equals: 18
+
+  testNestedDoWithAReturnInTheLoop =>
+    a := Bt5999NestedListOpActor spawn
+    self assert: (a nestedDoReturn: #(1, 2)) equals: 18
+    // The `^` leaves the loop after x = 6: 6 + 36.
+    self assert: (a nestedDoReturn: #(1, 6, 2)) equals: 42
+
+  testNestedDoWritesTheOuterLocalAndAField =>
+    a := Bt5999NestedListOpActor spawn
+    self assert: (a nestedDoField: #(1, 2)) equals: #[6, 12]
+    self assert: a total equals: 12

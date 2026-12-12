@@ -19,7 +19,9 @@
 //! per-op [`FoldOp`] spec supplies the label, body kind, leading accumulator
 //! slots and post-fold epilogue.
 
-use super::super::super::threaded_ir::{self, FrameId, KeyedFoldCall};
+use super::super::super::threaded_ir::{
+    self, ACC_LIST, AccSlot, FrameId, KeyedFoldCall, bool_arm_clause as bool_arm,
+};
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
@@ -27,7 +29,7 @@ use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
+use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -66,10 +68,6 @@ pub(super) struct FoldHead {
 /// What the tuple-accumulator body lowering hands back to its epilogue.
 pub(in crate::core_erlang::control_flow) struct TupleFoldBody {
     pub(in crate::core_erlang::control_flow) body_doc: Document<'static>,
-    /// Whether the guarded-operator marker asked for a `State` bracket.
-    pub(in crate::core_erlang::control_flow) guarded_op_bracket: bool,
-    /// The pre-store to splice before the lambda (`nil` unless bracketing).
-    pub(in crate::core_erlang::control_flow) prestore: Document<'static>,
 }
 
 /// Which Core Erlang variables the fold body block's parameters bind to.
@@ -355,10 +353,43 @@ impl FoldOp<'_> {
     }
 
     /// Wraps the lowered fold body in the early-exit guard when the op has one.
-    fn guard_decided(&self, acc_state_var: &str, body: Document<'static>) -> Document<'static> {
-        match self.decided() {
-            Some((value, var)) => skip_when_decided(value, var, acc_state_var, body),
-            None => body,
+    ///
+    /// BT-5997 / BT-6008: `takeWhile:` and `dropWhile:` stop running the block
+    /// at the first false in every frame (actor cell, class, value type), as
+    /// they do when the block writes no outer local: once `StillTaking` /
+    /// `StillDropping` is false the lambda skips the block. `takeWhile:` hands
+    /// the accumulator back unchanged; `dropWhile:` keeps the item without
+    /// evaluating it.
+    fn guard_decided(
+        &self,
+        acc_state_var: &str,
+        item_var: &str,
+        body: Document<'static>,
+    ) -> Document<'static> {
+        match self {
+            Self::TakeWhile => skip_when_decided("'false'", "StillTaking", acc_state_var, body),
+            Self::DropWhile => {
+                // The keep arm of the body's own epilogue, without evaluating
+                // the block: the item consed onto slot 1, the rest unchanged.
+                let keep = form::call(
+                    "erlang",
+                    "setelement",
+                    [
+                        leaf::int_lit(1),
+                        leaf::var(acc_state_var.to_string()),
+                        AccSlot::cons(item_var, ACC_LIST).render(),
+                    ],
+                );
+                form::case_of(
+                    Document::Str("StillDropping"),
+                    [bool_arm(false, keep), bool_arm(true, body)],
+                    Layout::Flat,
+                )
+            }
+            _ => match self.decided() {
+                Some((value, var)) => skip_when_decided(value, var, acc_state_var, body),
+                None => body,
+            },
         }
     }
 
@@ -490,11 +521,11 @@ impl FoldOp<'_> {
                     reversed(3, 1),
                     "let ",
                     var(4),
-                    " = [",
-                    var(2),
-                    " | [",
-                    var(3),
-                    " | []]] in "
+                    " = ",
+                    // BT-5997 / BT-6008: the `Dictionary` `partition:` answers
+                    // when the block writes nothing.
+                    form::call("beamtalk_list", "partition_result", [var(2), var(3)]),
+                    " in "
                 ],
                 result: var(4),
             },
@@ -670,26 +701,12 @@ impl CoreErlangGenerator {
         acc_var: &str,
         index_offset: usize,
     ) -> Result<TupleFoldBody> {
-        // The marker spans the body lowering (the receiver is method-level
-        // setup, already lowered). `prestore_state` is the loop-entry `State`
-        // the pre-store captures when the marker asks for the bracket.
-        let prestore_state = self.state_var_to_store();
-        self.push_guarded_op_loop(body, None);
         self.push_scope();
         self.bind_fold_params(body, params.into());
         let lowered = self.generate_foldl_loop_body(body, plan, kind, acc_var, index_offset);
         self.pop_scope();
-        // Check the marker out before propagating a lowering error so the
-        // marker stack stays balanced.
-        let marker = self.pop_guarded_op_loop();
         let (body_doc, _) = lowered?;
-        let (guarded_op_bracket, prestore) =
-            self.checkout_guarded_op_loop_docs(marker, false, body.span, &prestore_state);
-        Ok(TupleFoldBody {
-            body_doc,
-            guarded_op_bracket,
-            prestore,
-        })
+        Ok(TupleFoldBody { body_doc })
     }
 
     /// Step 3, map-accumulator flavour: lowers `body` in a fresh scope.
@@ -886,8 +903,7 @@ impl CoreErlangGenerator {
                 &acc_state_var,
                 slot_count,
             )?;
-            docs.push(op.guard_decided(&acc_state_var, lowered.body_doc));
-            docs.insert(0, lowered.prestore);
+            docs.push(op.guard_decided(&acc_state_var, &item_var, lowered.body_doc));
 
             let fold_result = self.fresh_temp_var(op.fold_result_prefix());
             let vars = op.epilogue_vars(self);
@@ -896,8 +912,7 @@ impl CoreErlangGenerator {
             let extract_doc =
                 plan.generate_tuple_extract_suffix_doc(&fold_result, slot_count + 1, self);
             // Re-pack into StateAcc for outer method-body `maps:get` extraction.
-            let (repack_doc, stateacc) =
-                plan.append_repack_stateacc_doc(self, lowered.guarded_op_bracket);
+            let (repack_doc, stateacc) = plan.append_repack_stateacc_doc(self);
             let tail = self.fold_tail_doc(epilogue.tail, epilogue.result, &stateacc, None)?;
             docs.push(docvec![
                 keyed_fold_call(self, &lambda_var, init_tuple_doc, false, &fold_result),
@@ -940,7 +955,7 @@ impl CoreErlangGenerator {
         ]);
         let body_doc =
             self.lower_map_fold_body(body, &plan, &body_kind, params, &acc_state_var, slot_count)?;
-        docs.push(op.guard_decided(&acc_state_var, body_doc));
+        docs.push(op.guard_decided(&acc_state_var, &item_var, body_doc));
 
         let fold_result = self.fresh_temp_var(op.fold_result_prefix());
         let vars = op.epilogue_vars(self);
@@ -1139,7 +1154,6 @@ impl CoreErlangGenerator {
             let lowered =
                 self.lower_tuple_fold_body(body, &plan, &BodyKind::FoldlDo, params, &acc_var, 0)?;
             docs.push(lowered.body_doc);
-            docs.insert(0, lowered.prestore);
 
             let fold_result = self.fresh_temp_var("FoldResult");
             let extract_doc = plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self);
@@ -1150,7 +1164,7 @@ impl CoreErlangGenerator {
                 self.loop_mode.direct_params_do_open_chain = true;
                 extract_doc
             } else {
-                plan.closed_fold_tail_doc(self, extract_doc, lowered.guarded_op_bracket, discard)
+                plan.closed_fold_tail_doc(self, extract_doc, discard)
             };
             docs.push(docvec![
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),

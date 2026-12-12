@@ -4,7 +4,6 @@
 //! `on:do:` tier-1 try, the structural fallbacks and the threaded exception
 //! body lowering (split from `exception_handling.rs`).
 
-use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
 use super::super::threaded_expr::ProducerTail;
@@ -73,7 +72,6 @@ impl CoreErlangGenerator {
         // No source span: this is the generically-dispatched `onDo` body.
         self.on_do_catch_boundary(
             catch_vars,
-            "State",
             TryRegion {
                 body: docvec![
                     self.annotate_current_send_call(docvec![
@@ -172,20 +170,11 @@ impl CoreErlangGenerator {
         // method's frame). The cleanup is a closure, which writes only the
         // actor-state cell, in place, and the method a `^` returns from
         // commits the cell (ADR 0146): the throw is re-raised as it came
-        // (`ensure_nlr_relay`). `note_unwound/1` tells the test-build commit
-        // check that the cell may be ahead of it now; for any other
-        // exception it does nothing.
+        // (`ensure_nlr_relay`).
         let cleanup_apply = || docvec!["apply ", leaf::var(cleanup_param.to_string()), " ()"];
         let other = form::seq(
             self.annotate_current_send_call(cleanup_apply()),
-            form::seq(
-                actor_state_call(
-                    actor_state_helper::NOTE_UNWOUND,
-                    [leaf::var(error_var.clone())],
-                ),
-                Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone()),
-                Layout::Flat,
-            ),
+            Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone()),
             Layout::Flat,
         );
         self.ensure_catch(
@@ -550,46 +539,6 @@ impl CoreErlangGenerator {
                     // a field write answers it (`lower_field_assignment_bind`
                     // bound it to `val_var`).
                     result_var = val_var;
-                }
-            } else if self.is_actor_self_send(expr) {
-                let Expression::MessageSend {
-                    selector,
-                    arguments,
-                    ..
-                } = expr
-                else {
-                    unreachable!("is_actor_self_send guarantees a MessageSend");
-                };
-                // E2 — BT-3814: the one self-send-statement lowering
-                // (`sequenced_self_dispatch`, shared with
-                // `threaded_expression`'s producer, the Letrec body and the
-                // fold bodies): operands sequenced ahead, then the dispatch
-                // `Statement` + the `State` `Bind` (`element(2, _SD)`). This
-                // arm keeps its own `ExResult` epilogue below.
-                //
-                // `expr` stays on this path, NOT `threaded_expression`'s
-                // producer: `is_actor_self_send` (this arm's guard) is WIDER
-                // than `is_dispatching_actor_self_send` (the producer's
-                // gate) — it also matches a well-known selector (`self
-                // class`, `self hash`, …) that the dispatch call dispatches
-                // uniformly through `safe_dispatch` here (an `on:do:`/
-                // `ensure:` body's own long-standing behavior), where the
-                // producer would instead intercept it specially — a real
-                // behavior change this call site must not make.
-                let (prelude, dispatch_var) =
-                    self.sequenced_self_dispatch(selector, arguments, frame, span)?;
-                stmts.extend(prelude);
-                if is_last {
-                    // Self-dispatch result is in dispatch_var
-                    let rv = self.fresh_temp_var("ExResult");
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![form::let_prefix(
-                            leaf::var(rv.clone()),
-                            form::element(1, leaf::var(dispatch_var))
-                        )],
-                        span,
-                    ));
-                    result_var = rv;
                 }
             } else if Self::is_local_var_assignment(expr) {
                 // E3 — same shape/mint-order as C2/C3/C4; reused directly.

@@ -242,7 +242,7 @@ impl CoreErlangGenerator {
     /// expression-level entry point is [`Self::threaded_expression`], which
     /// returns the value together with the prelude of `ThreadedStmt`s
     /// (real `Bind`s) its state-effecting sub-expressions need; the Actor
-    /// method body (`lower_body_exprs_with_reply`) splices that prelude. This
+    /// method body (once; now in cell mode, ADR 0156) splices that prelude. This
     /// function stays a plain forwarder for now rather than becoming
     /// `threaded_expression(expr)?.close(..)` (§Decision 5): every consumer
     /// not yet migrated (branch arms, loop bodies, cascades, `match:`,
@@ -465,19 +465,6 @@ impl CoreErlangGenerator {
     pub(super) fn current_class<'m>(&self, module: &'m Module) -> Option<&'m ClassDefinition> {
         let current_name = self.class_name();
         module.classes.iter().find(|c| c.name.name == current_name)
-    }
-
-    /// ADR 0156 Phase 1 (BT-5975): the `beamtalk_cell_mode` module attribute,
-    /// present only when the module compiled with the cell-mode flag. The
-    /// runtime reads it (`beamtalk_actor_send:self_dispatch/2`) so one rule,
-    /// "a self-send at home keeps the cell on error", covers every spelling of
-    /// the send (aliased, `perform:`, cascade) without a per-site codegen form.
-    pub(super) fn cell_mode_attr(&self) -> Document<'static> {
-        if self.actor_cell_mode {
-            docvec![", ", atom("beamtalk_cell_mode"), " = [", atom("true"), "]"]
-        } else {
-            Document::Nil
-        }
     }
 
     /// Build the `beamtalk_source` Core Erlang attribute fragment.

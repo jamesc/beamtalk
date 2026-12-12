@@ -85,9 +85,14 @@ impl ClassHierarchy {
         chain
     }
 
-    /// Whether `class_name`'s compiled instance methods thread actor `State`
-    /// (ADR 0137 amended §1): a non-native class below `Actor` (not `Actor`
-    /// itself, whose methods are compiled without actor `State`).
+    /// Whether `class_name`'s compiled instance methods are cell-mode actor
+    /// methods (ADR 0156): a non-native class below `Actor` (not `Actor`
+    /// itself, whose methods are compiled without actor `State`). Such a method
+    /// stores the `State` it is given to the actor-state cell on entry, reads
+    /// and writes fields in the cell and answers the cell on exit, so a direct
+    /// call to it needs no store from the caller. (Before ADR 0156 the flag
+    /// meant the class threaded its own `State` and stored it before every call
+    /// that may run user code; `module_abi` 5 separates the two meanings.)
     ///
     /// The one rule behind the static `CompiledSelfSend` and `super`-send
     /// classifications and the `'threads_actor_state'` flag in

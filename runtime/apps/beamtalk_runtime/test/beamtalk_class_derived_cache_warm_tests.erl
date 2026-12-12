@@ -1,0 +1,112 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_class_derived_cache_warm_tests).
+
+%%% **DDD Context:** Object System Context
+
+-moduledoc """
+BT-5987: the `persistent_term` warm tier of `beamtalk_class_derived_cache`.
+
+A key fetched twice in one generation is served without touching the ETS
+table; a class write (a generation bump) makes it stale at once, with no
+`persistent_term` write by the writer; a `fetch/3` `Valid` failure is repaired
+in both tiers.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+
+-define(TABLE, beamtalk_class_derived_cache).
+
+setup() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok.
+
+warm_tier_test_() ->
+    {setup, fun setup/0, fun cleanup/1, [
+        {"a promoted key is served with the ETS table emptied", fun served_without_ets/0},
+        {"a generation bump makes a warm entry stale", fun bump_makes_stale/0},
+        {"a class write invalidates a warm entry and writes no persistent_term",
+            fun class_write_invalidates/0},
+        {"a failed validity check repairs the warm entry", fun valid_failure_repairs/0},
+        {"a key fetched once per generation is not promoted", fun single_fetch_not_promoted/0},
+        {"an unpromoted key still works with the table gone", fun table_gone_still_computes/0}
+    ]}.
+
+served_without_ets() ->
+    Key = key(),
+    ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
+    %% Second fetch: ETS hit, promotes.
+    ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
+    true = ets:delete_all_objects(?TABLE),
+    %% Third fetch can only be answered by the warm tier.
+    ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
+    ?assertEqual(
+        a,
+        beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end, fun(_) -> true end)
+    ).
+
+bump_makes_stale() ->
+    Key = key(),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+    ok = beamtalk_class_derived_cache:invalidate(),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end)),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)).
+
+class_write_invalidates() ->
+    Key = key(),
+    Class = 'WarmTierTestClass',
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+    PtKey = {beamtalk_class_derived_cache, warm, Key},
+    Warm = persistent_term:get(PtKey),
+    beamtalk_class_metadata:insert(Class, warm_tier_mod, [], none, false),
+    try
+        %% The writer did not touch the warm entry (no global GC): it is the
+        %% same term, now stale by generation.
+        ?assertEqual(Warm, persistent_term:get(PtKey)),
+        ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end))
+    after
+        beamtalk_class_metadata:delete(Class)
+    end.
+
+valid_failure_repairs() ->
+    Key = key(),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, stale} end),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+    ?assertEqual(
+        fresh,
+        beamtalk_class_derived_cache:fetch(
+            Key, fun() -> {cache, fresh} end, fun(V) -> V =:= fresh end
+        )
+    ),
+    %% Repaired in both tiers: neither a plain fetch nor an emptied table
+    %% brings the stale value back.
+    true = ets:delete_all_objects(?TABLE),
+    ?assertEqual(fresh, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)).
+
+single_fetch_not_promoted() ->
+    Key = key(),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end),
+    true = ets:delete_all_objects(?TABLE),
+    ?assertEqual(b, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, b} end)).
+
+table_gone_still_computes() ->
+    Key = key(),
+    true = ets:delete_all_objects(?TABLE),
+    ?assertEqual(c, beamtalk_class_derived_cache:fetch(Key, fun() -> {nocache, c} end)).
+
+%% Erase every warm entry these tests promoted, so they do not spend the
+%% tier's key budget for later suites.
+cleanup(_) ->
+    [
+        persistent_term:erase(K)
+     || {{beamtalk_class_derived_cache, warm, {warm_tier_test, _}} = K, _} <-
+            persistent_term:get()
+    ],
+    ok.
+
+key() ->
+    {warm_tier_test, make_ref()}.

@@ -68,9 +68,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::fmt::Write as _;
 use std::process::Command;
 use tracing::{debug, info, warn};
 
@@ -425,16 +423,9 @@ fn registry_cache_root(url: &str, project_root: &Utf8Path) -> Utf8PathBuf {
 /// `packages/` entries would collide), so the key is derived from the full
 /// URL rather than, say, just the host.
 fn cache_key(url: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
-    let digest = hasher.finalize();
-    digest
-        .iter()
-        .take(8)
-        .fold(String::with_capacity(16), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    let mut key = beamtalk_package::content_hash::sha256_hex(url.as_bytes());
+    key.truncate(16);
+    key
 }
 
 /// Acquire the exclusive advisory lock covering `cache_root`'s clone,
@@ -2105,6 +2096,13 @@ git = "g"
             cache_key("https://example.test/a"),
             cache_key("https://example.test/b")
         );
+    }
+
+    #[test]
+    fn test_cache_key_is_pinned_16_hex_chars_of_sha256() {
+        // The key names an on-disk cache directory: changing it orphans
+        // every existing cache, so pin the exact value.
+        assert_eq!(cache_key("https://example.test/a"), "37f58c3315be7800");
     }
 
     #[test]

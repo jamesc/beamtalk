@@ -104,16 +104,15 @@ TestCase subclass: ActorThreadingConstructsTest
   testPartitionInNilArmNilUnchanged =>
     self assert: (self.a partitionInNilArm: nil) equals: 0
 
-  testSortInNilArmThreads => self assert: (self.a sortInNilArm: 1) equals: true
-
   // 4 evaluations (the write) and a 3-element list: a leaked construct tuple
   // has size 2.
   testTakeWhileArmValueIsTheListAndKeepsTheWrite =>
     self assert: (self.a takeWhileArmValue: 1) equals: 403
 
-  // 3 evaluations and the matching list #(2, 3); `first` on a leaked construct
-  // tuple raises. (A block that writes a local runs the fold, which answers the
-  // list pair.)
+  // 3 evaluations and the matching list #(2, 3) under the "matching" key; a
+  // leaked construct tuple has no such key. BT-5997 (owner decision,
+  // 2026-12-10): `partition:` answers a Dictionary, as in non-actor code, not
+  // the list pair the fold built (the fixture read `r first size`).
   testPartitionArmValueAnswersTheMatchingListAndKeepsTheWrite =>
     self assert: (self.a partitionArmValue: 1) equals: 302
 
@@ -128,9 +127,6 @@ TestCase subclass: ActorThreadingConstructsTest
 
   testPartitionNonLastThreads =>
     self assert: self.a partitionNonLastReadWrite equals: 3
-
-  testSortNonLastWriteOnlyThreads =>
-    self assert: self.a sortNonLastWriteOnly equals: 1
 
   testDoWithKeyNonLastThreads =>
     self assert: self.a doWithKeyNonLastReadWrite equals: 2

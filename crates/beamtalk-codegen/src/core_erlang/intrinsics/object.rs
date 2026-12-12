@@ -1379,10 +1379,8 @@ impl CoreErlangGenerator {
         // Fast-path for `self` receiver in actor context.
         // Avoids sync_send(self()) → gen_server:call(self(), ...) → deadlock.
         //
-        // Method-body-level state threading is handled by
-        // lower_body_exprs_with_reply via is_self_field_at_put/
-        // lower_stmt_self_field_at_put, which intercepts before
-        // expression_doc is called. This intrinsic path is a
+        // Method-body-level writes lower through the actor-state cell
+        // (ADR 0156), before this intrinsic is reached. This path is a
         // deadlock-avoidance fallback for contexts where method-body
         // threading is unavailable (e.g., inside blocks) of a method that keeps
         // the threaded lowering. A cell-mode method (and its closures) never
@@ -1555,11 +1553,8 @@ impl CoreErlangGenerator {
         }
         // Fast-path for `self` receiver in actor instance
         // context. Avoids sync_send(self()) → deadlock.
-        // Method-body-level state threading is handled by
-        // `lower_body_exprs_with_reply`/`is_self_clear_field`/
-        // `lower_stmt_self_clear_field`, which intercepts
-        // before `expression_doc` is called. This intrinsic
-        // path is a deadlock-avoidance fallback for contexts
+        // Method-body-level writes lower through the actor-state cell
+        // (ADR 0156), before this intrinsic is reached. This path is a deadlock-avoidance fallback for contexts
         // where method-body threading is unavailable (e.g.,
         // inside blocks) of a method that keeps the threaded lowering; a
         // cell-mode method is answered by `cell_self_slot_reflection_doc`

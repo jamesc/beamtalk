@@ -24,14 +24,6 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 # rather than clobbering it, matching `resolve_epmd_address`'s own fallback.
 export ERL_EPMD_ADDRESS := env_var_or_default("ERL_EPMD_ADDRESS", "127.0.0.1")
 
-# ADR 0146 (BT-4535): every BEAM node this project's tooling starts (BUnit,
-# the stdlib corpus, the REPL and e2e suites) runs the test-build check in
-# `beamtalk_actor_state:commit/2`: an actor method's own `^` reaches its
-# boundary with the cell current. A failure is a stale-cell bug in the
-# ThreadedIr lowering that owns the scope, not something to switch off.
-# Set to 0 to run without it.
-export BEAMTALK_CHECK_NLR_COMMIT := env_var_or_default("BEAMTALK_CHECK_NLR_COMMIT", "1")
-
 # BT-5729: the EUnit recipes give the two-node tests a private epmd, never the
 # host's shared one on 4369 (`erl` maps ERL_EPMD_PORT to `-epmd_port`, and the
 # harness starts its `epmd -daemon` on that port; see
@@ -1033,6 +1025,7 @@ lint-repo: \
     test-refresh-edge \
     test-setup-cloud \
     test-sign-macos-nested-binaries \
+    test-threading-mode-histogram \
     test-uat-dispatch-payload \
     test-version-ahead \
     test-vs-elixir-nightly \
@@ -1231,6 +1224,11 @@ test-setup-cloud:
 # including that a different relative path still shows as a difference.
 test-core-diff-normalise:
     @cd scripts/ci && python3 -m unittest -q test_core_diff_normalise
+
+# Test (BT-6010): the per-method-kind table `just verify-threaded-ir` prints
+# (scripts/ci/threading-mode-histogram.py) against a fixture census file.
+test-threading-mode-histogram:
+    @cd scripts/ci && python3 -m unittest -q test_threading_mode_histogram
 
 # Test (BT-4844): the parser and the 25% time gate of the nightly vs-elixir
 # subset (scripts/ci/vs_elixir_nightly.py).
@@ -1941,7 +1939,7 @@ test-perf-smoke: build-stdlib
     echo "🧪 Perf-script smoke (tiny iteration counts)..."
     cp -R "$root/runtime/perf/self_send_bench" "$tmp/bench"
     (cd "$tmp/bench" && "$root/target/debug/beamtalk" build >/dev/null)
-    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin"
+    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin -pa $root/runtime/apps/beamtalk_stdlib/ebin"
     TMPDIR="$tmp" escript "$root/runtime/perf/bench_adr0137_gates.escript" "$tmp/bench" 3 200 >/dev/null
     escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
     escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
@@ -2701,6 +2699,14 @@ fuzz-corpus-lint CORPUS_DIRS="stdlib/test tests/repl-protocol/cases":
 # ═══════════════════════════════════════════════════════════════════════════
 # Coverage
 # ═══════════════════════════════════════════════════════════════════════════
+
+# Coverage of the REPL compile path (BT-6009): `just test-repl-protocol` under
+# `cargo llvm-cov` with `beamtalk-compiler-port` instrumented. Writes
+# target/coverage-repl/repl.json; classify with scripts/coverage-fn-classify.py.
+# Needs a built stdlib (`just build-stdlib`). Not part of `just ci`.
+[unix]
+coverage-repl: build-stdlib
+    scripts/coverage-repl.sh
 
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime

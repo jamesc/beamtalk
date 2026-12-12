@@ -105,8 +105,7 @@ pub(in crate::core_erlang) fn build_tuple_acc_unpack(
 // ─── Method-body verification with opaque version gaps ──────────
 
 /// [`verify`]s a straight-line, [`FrameId::ROOT`]-frame method-body IR (ADR
-/// 0111 Addendum 4: `gen_server/methods.rs`'s
-/// `lower_body_exprs_with_reply` output — real `Bind`s interleaved with
+/// 0111 Addendum 4: a method-body lowering's output — real `Bind`s interleaved with
 /// opaque [`ThreadedStmt::Statement`]s) whose opaque statements may have
 /// advanced the `State` version counter invisibly: a Tier-2 helper
 /// (`generate_field_assignment_open`, …) calls `next_state_var` inside its
@@ -180,7 +179,7 @@ pub(in crate::core_erlang) fn opaque_gap_families(scope: ScopeKind) -> &'static 
         // Each remaining scope backfills only the family its measured gaps
         // were in: every `Instance` and `Repl` gap was `State`, every
         // `ValueType` gap was `SelfVt`.
-        ScopeKind::Instance | ScopeKind::Repl => &[VersionPrefix::State],
+        ScopeKind::Instance | ScopeKind::Repl => &[VersionPrefix::Bindings],
         ScopeKind::ValueType => &[VersionPrefix::SelfVt],
     }
 }
@@ -217,7 +216,7 @@ pub(in crate::core_erlang) fn backfill_opaque_version_gaps(
         // exactly like a `Bind`'s (`RebindLowering::version_step`), so the
         // gap scan counts it as the producer it is.
         let step = match stmt {
-            ThreadedStmt::Bind { .. } | ThreadedStmt::SyncedCall { .. } => stmt
+            ThreadedStmt::Bind { .. } => stmt
                 .version_step()
                 .map(|(target, source, _)| (target, source)),
             ThreadedStmt::LocalRebind { lowering, .. } => lowering
@@ -427,15 +426,6 @@ pub(in crate::core_erlang) fn opaque_escapes(
                     at: *span,
                 })
             }
-            // ADR 0137: a bracket's reload is a `State` step like a `Bind`'s.
-            ThreadedStmt::SyncedCall {
-                load: Some(load),
-                span,
-                ..
-            } => Some(VerifyError::StateEffectEscapesExpression {
-                prefix: load.prefix.clone(),
-                at: *span,
-            }),
             ThreadedStmt::LocalRebind { local, span, .. } if include_locals => {
                 Some(VerifyError::StateEffectEscapesExpression {
                     prefix: VersionPrefix::Local(local.clone()),
@@ -646,7 +636,7 @@ pub(in crate::core_erlang) fn build_family_local_threading_prelude(
     mut lower: impl FnMut(&ThreadedLocalSlot, RebindShape) -> RebindLowering,
 ) -> Vec<ThreadedStmt> {
     let state_first = family_binds.iter().find_map(|stmt| match stmt {
-        ThreadedStmt::Bind { target, .. } if target.prefix == VersionPrefix::State => {
+        ThreadedStmt::Bind { target, .. } if target.prefix == VersionPrefix::Bindings => {
             Some(target.clone())
         }
         _ => None,
@@ -675,7 +665,7 @@ pub(in crate::core_erlang) fn build_family_local_threading_prelude(
         );
         if let ThreadedStmt::LocalRebind { lowering, .. } = &rebind
             && let Some((_, target)) = lowering.version_step()
-            && target.prefix == VersionPrefix::State
+            && target.prefix == VersionPrefix::Bindings
         {
             current = Some(target.clone());
         }

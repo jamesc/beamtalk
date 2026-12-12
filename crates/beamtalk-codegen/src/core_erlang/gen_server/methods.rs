@@ -9,17 +9,14 @@
 //! and reply tuples for actor (`gen_server`) methods.
 
 use super::super::method_frame::{MethodBoundary, MethodFrame};
-use super::super::sequencing::PrecompiledScope;
-use super::super::statement_kinds::{StmtCx, StmtTail};
-use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
-use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::carrier::Lowered;
-use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, join, leaf, nest};
-use beamtalk_core::ast::{Block, ClassDefinition, Expression, MethodDefinition};
+use beamtalk_core::ast::{
+    Block, ClassDefinition, Expression, ExpressionStatement, MethodDefinition,
+};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
 
@@ -43,25 +40,17 @@ pub(crate) fn extract_package_from_module_name(module_name: &str) -> Option<Stri
     }
 }
 
-/// Classification of how a method body expression should be handled for
-/// state threading.  Produced by [`CoreErlangGenerator::classify_body_expr`]
-/// and consumed by the unified [`CoreErlangGenerator::lower_body_exprs_with_reply`]
-/// and [`CoreErlangGenerator::generate_conditional_branch_inline`].
+/// Classification of how a conditional / `match:` / handler arm statement is
+/// lowered. Produced by [`CoreErlangGenerator::classify_body_expr`] and consumed
+/// only by [`CoreErlangGenerator::generate_conditional_arm_statements`]: an
+/// actor method body lowers in cell mode (ADR 0156) and does not classify.
 pub(in crate::core_erlang) enum BodyExprKind {
-    /// `^ value` — early return from method.
+    /// `^ value` — early return.
     EarlyReturn,
-    /// `self fieldAt: name put: val` — reflective field mutation.
-    SelfFieldAtPut,
-    /// `self clearField: name` — reflective field un-assign (ADR 0124 §1/B4).
-    SelfClearField,
     /// `self.field := value` — direct field assignment.
     FieldAssignment,
     /// `self.field := expr` where the RHS is control flow with mutations.
     FieldAssignmentControlFlow,
-    /// `self fieldAt: name put: expr` where the RHS is control flow with field mutations.
-    SelfFieldAtPutControlFlow,
-    /// `{a, b} := expr` where the RHS is control flow with field mutations.
-    DestructureAssignmentControlFlow,
     /// `var := expr` where the RHS is a Tier 2 `value:` call.
     LocalAssignTier2,
     /// `var := expr` where the RHS is control flow with field mutations.
@@ -72,17 +61,8 @@ pub(in crate::core_erlang) enum BodyExprKind {
     LocalAssignPure,
     /// `{a, b} := expr` — destructure assignment.
     DestructureAssignment,
-    /// `super method` — super message send.
-    SuperSend,
-    /// `self error: "..."` in an instance method — never returns (BT-4075:
-    /// only for a receiver known to be an instance).
-    ErrorSend,
-    /// Tier 2 `value:` call — returns `{Result, NewState}`.
-    Tier2ValueCall,
-    /// Control flow with field mutations — returns `{Result, State}`.
+    /// Control flow with field mutations.
     ControlFlowWithMutations,
-    /// `self userMethod` — dispatching self-send via `safe_dispatch`.
-    DispatchingSelfSend,
     /// Regular expression with no special state-threading needs.
     Pure,
 }
@@ -203,17 +183,9 @@ impl CoreErlangGenerator {
         &mut self,
         method: &MethodDefinition,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // Scope the cell-store mark to this one method body: a mark left over
-        // from an earlier (possibly failed) lowering must not leak into this
-        // body, and `with_exit_store` takes it when this body is done.
-        threaded_ir::take_cell_store_emitted();
-        // ADR 0156 Phase 1 (BT-5948): under the compile-wide flag the body
-        // lowers in cell mode, with no `State` threaded.
-        if self.actor_cell_mode_applies() {
-            return self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method));
-        }
-        let body = super::super::util::collect_body_exprs(&method.body);
-        self.lower_body_exprs_with_reply(&body, true)
+        // ADR 0156: every actor method body lowers in cell mode, with no
+        // `State` threaded.
+        self.in_method_cell_scope(|g| g.lower_cell_actor_method_body(method))
     }
 
     /// ADR 0156 Phase 1 (BT-5948): the body of an actor instance method in cell
@@ -230,8 +202,18 @@ impl CoreErlangGenerator {
         &mut self,
         method: &MethodDefinition,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
+        self.lower_cell_actor_body(&method.body, method.span)
+    }
+
+    /// The cell-mode actor body for a statement list: a method's body, or the
+    /// body of a legacy top-level `name := [block]` clause (BT-6023), which
+    /// lowers exactly as an instance method does.
+    fn lower_cell_actor_body(
+        &mut self,
+        statements: &[ExpressionStatement],
+        span: Span,
+    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
         use threaded_ir::ThreadedStmt;
-        let span = method.span;
         let mut stmts = vec![ThreadedStmt::Statement(
             form::let_prefix(
                 leaf::var("_EntryStore"),
@@ -240,11 +222,9 @@ impl CoreErlangGenerator {
             span,
         )];
         // The entry store is the only cell store of the straight-line part and
-        // every exit answers the cell: the exit store (`with_exit_store`) would
-        // put back what `take()` just read. A body that stores again marks it.
-        threaded_ir::take_cell_store_emitted();
+        // every exit answers the cell.
 
-        let mut body = super::super::util::collect_body_exprs(&method.body);
+        let mut body = super::super::util::collect_body_exprs(statements);
         // A root `^` is the method's last statement, whatever follows it.
         if let Some(at) = body
             .iter()
@@ -252,7 +232,29 @@ impl CoreErlangGenerator {
         {
             body.truncate(at + 1);
             if let Some(Expression::Return { value, .. }) = body.pop() {
-                body.push(value);
+                // BT-6023: `^ local := expr` answers the assigned value, and the
+                // assignment must bind. Lowered as the last statement the
+                // assignment would compile to its value only (a dropped write,
+                // `UnthreadedLocalAssignment`). So it lowers as a statement of
+                // its own and the reply reads the local back. BT-6037: a
+                // parenthesised `^ (t := e)` is looked through the same way (the
+                // body loop below peels the parentheses of the statement it
+                // pushes, as for every non-last statement).
+                let assigned_local = match value.unwrap_parens() {
+                    Expression::Assignment { target, .. } => match target.as_ref() {
+                        Expression::Identifier(_) => Some(target.as_ref()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(local) = assigned_local {
+                    // A non-last statement, so the body loop peels it as it does
+                    // every statement before the last.
+                    body.push(value.as_ref());
+                    body.push(local);
+                } else {
+                    body.push(value.as_ref());
+                }
             }
         }
         if body.is_empty() {
@@ -292,7 +294,7 @@ impl CoreErlangGenerator {
                     // producer at its site: the validator reports it and the
                     // write is dropped. (`flatMap:`, `takeWhile:`, `dropWhile:`,
                     // `partition:` and `sort:` are producers here as statements,
-                    // `is_cell_list_op_statement`, BT-5980.)
+                    // `is_list_op_statement`, BT-5980.)
                     let doc = if matches!(
                         kind,
                         super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
@@ -404,7 +406,7 @@ impl CoreErlangGenerator {
         // already produced the try/catch itself; the letrec is a Document-level
         // wrapper around that, unchanged from `wrap_actor_body_with_nlr_catch`'s
         // own `needs_letrec` shape.
-        let body = if needs_letrec && nlr_token_var.is_some() {
+        if needs_letrec && nlr_token_var.is_some() {
             docvec![
                 "letrec '__nlr_body'/0 = fun () ->\n",
                 rendered_body,
@@ -412,8 +414,7 @@ impl CoreErlangGenerator {
             ]
         } else {
             rendered_body
-        };
-        self.with_exit_store(body)
+        }
     }
 
     /// (ADR 0111 Addendum 4/6): lowering-only counterpart of the old
@@ -428,50 +429,28 @@ impl CoreErlangGenerator {
         &mut self,
         block: &Block,
     ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // Same per-body scoping as `lower_method_definition_body_with_reply`:
-        // legacy clauses lower through here, not through that wrapper.
-        threaded_ir::take_cell_store_emitted();
-        let body = super::super::util::collect_body_exprs(&block.body);
-        self.lower_body_exprs_with_reply(&body, false)
+        // BT-6023: a legacy clause lowers in cell mode like an instance method
+        // (the caller has set the method selector).
+        let span = block.span;
+        // The body lowers in cell mode, so its nested blocks must too
+        // (`cell_closures_apply` is the same predicate): refuse, rather than
+        // mix a cell body with threaded closures, when the clause is not in an
+        // actor method scope or is already inside a cell-mode body.
+        if !self.synced_calls_scope() || self.actor_closure.is_some() {
+            return Err(CodeGenError::Internal(format!(
+                "a top-level block body lowers in cell mode only inside an actor instance \
+                 method scope (span {span:?})"
+            )));
+        }
+        self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 
-    // ── Unified method body state-threading ──────────────────
-
-    /// BT-4310: the one lowering of the arguments of a send whose statement
-    /// lowering compiles them itself: a `self error:`, `self fieldAt:put:` or
-    /// `self clearField:` statement, at the method root (`frame` is `ROOT`)
-    /// or in an arm frame. (A `super` send's arguments are sequenced by
-    /// `super_send_producer`, BT-4318.)
-    /// Their state-effecting sub-expressions thread ahead of the send into
-    /// `stmts` (the sequencing rule), so the send reads the post-operand
-    /// `State` and an operand's rebind is not scoped away inside its closed
-    /// argument list; a loop or fold threading only `State` there
-    /// (`family_only_operand_site_exprs`) is a producer whose carrier is
-    /// unpacked ahead of the send. With no operand that needs a prelude this
-    /// compiles nothing. The returned scope goes back to
-    /// [`Self::finish_precompiled_scope`] once the send itself is compiled.
-    pub(in crate::core_erlang) fn thread_send_arguments(
-        &mut self,
-        send: &Expression,
-        frame: threaded_ir::FrameId,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<PrecompiledScope> {
-        let operands: Vec<&Expression> = if let Expression::MessageSend { arguments, .. } = send {
-            arguments.iter().collect()
-        } else {
-            Vec::new()
-        };
-        let (operand_prelude, scope) = self.sequence_children(&operands, frame)?;
-        stmts.extend(operand_prelude);
-        Ok(scope)
-    }
-
-    /// Classify a body expression for state-threading dispatch.
+    /// Classify an arm statement for state-threading dispatch.
     ///
     /// The order of checks matters: more specific patterns (e.g. field assignment)
     /// must come before general ones (e.g. pure expression).
     // Deliberately a separate classifier from `classify_vt_body_expr` and `classify_block_expr`: each classifies
-    // for a different frame (actor method body, value-type `Self` body, plain
+    // for a different frame (arm statement, value-type `Self` body, plain
     // closure body), with different kind enums and predicates (loop-threading
     // `is_*_with_vt_local_threading` vs `control_flow_has_mutations`;
     // `is_last`-driven). Only the leading shapes (`^`, field assignment, local
@@ -480,32 +459,6 @@ impl CoreErlangGenerator {
         // Early return — `^ value`
         if matches!(expr, Expression::Return { .. }) {
             return BodyExprKind::EarlyReturn;
-        }
-
-        // self fieldAt: name put: val — sub-classify by RHS for control flow with mutations
-        if self.is_self_field_at_put(expr) {
-            if let Expression::MessageSend { arguments, .. } = expr {
-                // BT-4310: a value holding a loop or fold that threads only
-                // `State` at an operand is sequenced ahead of the put
-                // (`thread_send_arguments`) by the `SelfFieldAtPut` lowering;
-                // the control-flow one would read it as a raw tuple.
-                if arguments.len() >= 2
-                    && self.control_flow_has_mutations(&arguments[1])
-                    && self.family_only_operand_site_exprs(expr).is_empty()
-                {
-                    return BodyExprKind::SelfFieldAtPutControlFlow;
-                }
-            }
-            return BodyExprKind::SelfFieldAtPut;
-        }
-
-        // self clearField: name — a write (ADR 0124 §1/B4), but its one
-        // argument is the field NAME, not a value expression that could
-        // itself embed control flow with mutations (unlike `fieldAt:put:`'s
-        // second argument), so there is no `...ControlFlow` sub-classification
-        // needed here.
-        if self.is_self_clear_field(expr) {
-            return BodyExprKind::SelfClearField;
         }
 
         // self.field := value — sub-classify by RHS for control flow with mutations
@@ -535,47 +488,14 @@ impl CoreErlangGenerator {
             return BodyExprKind::LocalAssignPure;
         }
 
-        // {a, b} := expr — sub-classify by RHS for control flow with mutations
-        if let Expression::DestructureAssignment { value, .. } = expr {
-            if self.control_flow_has_mutations(value) {
-                return BodyExprKind::DestructureAssignmentControlFlow;
-            }
+        // {a, b} := expr
+        if matches!(expr, Expression::DestructureAssignment { .. }) {
             return BodyExprKind::DestructureAssignment;
-        }
-
-        // super send
-        if Self::is_super_message_send(expr) {
-            return BodyExprKind::SuperSend;
-        }
-
-        // self error: "..." — never returns. Only when the receiver is known to
-        // be an instance (BT-4075): any other receiver may be a class object
-        // whose class-side `error:` answers a value, so it is a `Pure` send
-        // that replies with its result.
-        if Self::is_error_message_send(expr)
-            && matches!(
-                expr,
-                Expression::MessageSend { receiver, .. }
-                    if self.error_signal_receiver_kind(receiver)
-                        == crate::core_erlang::intrinsics::ErrorSignalReceiver::Instance
-            )
-        {
-            return BodyExprKind::ErrorSend;
-        }
-
-        // Tier 2 value: call
-        if self.is_tier2_value_call(expr) {
-            return BodyExprKind::Tier2ValueCall;
         }
 
         // Control flow with field mutations
         if self.control_flow_has_mutations(expr) {
             return BodyExprKind::ControlFlowWithMutations;
-        }
-
-        // Dispatching self-send
-        if self.is_dispatching_actor_self_send(expr) {
-            return BodyExprKind::DispatchingSelfSend;
         }
 
         BodyExprKind::Pure
@@ -600,1287 +520,6 @@ impl CoreErlangGenerator {
         );
         let mut ctx = threaded_ir::RenderCtx::new(self);
         threaded_ir::render(stmts, &mut ctx)
-    }
-
-    /// The shared two-hop `Bind` chain for a
-    /// `self.field := <control-flow-with-mutations>` step (both the
-    /// `BodyExprKind::FieldAssignmentControlFlow` arm and its `^`-return
-    /// variant) — the investigation-confirmed idiom for a mutation
-    /// whose map source is a computed temp rather than the prior `State`
-    /// version:
-    ///
-    /// 1. `Bind { target: Gensym(CfState), source: State(n), op:
-    ///    Direct(Doc(element(2, CfTuple))) }` — the RHS construct's returned
-    ///    state, bound to its pre-minted `_CfState{N}` temp;
-    /// 2. `Bind { target: State(n+1), source: Gensym(CfState), op: Put {
-    ///    field, CfVal } }` — the real field mutation, a genuine
-    ///    [`threaded_ir::BindOp::Put`] whose `maps:put` rendering is
-    ///    `render_bind`'s.
-    ///
-    /// `prefix_doc` (the `CfTuple`/`CfVal` unpack) precedes the chain as an
-    /// opaque `Statement`. Mint order is the caller's responsibility and
-    /// matches the original emission exactly: `CfTuple`/`CfVal`/RHS doc/
-    /// `CfState` are all minted before this is called; `next_state_var`
-    /// advances here, after them.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "two call sites share one mint-order-sensitive lowering step; a params struct would obscure the order the doc comment pins"
-    )]
-    fn lower_cf_field_assignment_binds(
-        &mut self,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-        prefix_doc: Document<'static>,
-        tuple_var: &str,
-        rhs_state: &str,
-        field_name: &str,
-        val_var: &str,
-        span: Span,
-    ) {
-        use threaded_ir::{BindOp, FrameId, ThreadedStmt, ValueRef, VersionPrefix, VersionedVar};
-
-        let source_version = self.state_version();
-        stmts.push(ThreadedStmt::Statement(prefix_doc, span));
-        let cf_state = VersionedVar::new(
-            VersionPrefix::Gensym(rhs_state.to_string()),
-            1,
-            FrameId::ROOT,
-        );
-        stmts.push(ThreadedStmt::Bind {
-            target: cf_state.clone(),
-            source: VersionedVar::new(VersionPrefix::State, source_version, FrameId::ROOT),
-            op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                2,
-                leaf::var(tuple_var.to_string())
-            )])),
-            span,
-        });
-        // BT-4369: every field write records itself for the loop checkout.
-        self.note_field_write(field_name, span);
-        self.push_state_bind(
-            stmts,
-            FrameId::ROOT,
-            cf_state,
-            BindOp::Put {
-                field: field_name.to_string(),
-                value: ValueRef::Var(val_var.to_string()),
-            },
-            span,
-        );
-    }
-
-    /// Lowers a method body to one straight-line `Vec<ThreadedStmt>` (ADR
-    /// 0111 Addendum 4 task 1): every `State`-version step this
-    /// function itself emits is a real [`threaded_ir::ThreadedStmt::Bind`]
-    /// (target/source versions read off the live counter); every ordinary
-    /// AST-directed statement — dispatch, sends, Tier-2 calls, destructure
-    /// bindings, reply epilogues — is an opaque
-    /// [`threaded_ir::ThreadedStmt::Statement`] built by the SAME codegen
-    /// call production ran before this migration (byte-identity: only the
-    /// container changed, from `Vec<Document>` to `Vec<ThreadedStmt>`).
-    /// Field writes are real `Bind`s (`lower_field_assignment_bind`,
-    /// `lower_stmt_self_field_at_put`, `lower_stmt_self_clear_field`).
-    ///
-    /// Classification happens exactly once per statement (`classify_body_expr`),
-    /// interleaved with lowering: just before a statement is lowered, so the
-    /// locals bound by the statements before it are live in scope (a catch
-    /// boundary in a loop body is judged against that scope, ADR 0131 Phase 4,
-    /// BT-3840). The mutating control-flow arms consume that decision via
-    /// `emit_actor_threaded_last_stmts`/`emit_actor_threaded_assign_rhs_stmts`,
-    /// which never decline — the earlier `verify_routing_invariant`
-    /// call sites (and `VerifyError::RoutingMismatch`) are deleted because
-    /// there is no second computation left to disagree with the first.
-    ///
-    /// `supports_early_return` controls whether `^ value` expressions are handled.
-    /// Method definitions support it; block bodies do not (NLR uses throw/catch).
-    fn lower_body_exprs_with_reply(
-        &mut self,
-        body: &[&Expression],
-        supports_early_return: bool,
-    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        // ADR 0131 Phase 2: a method body's sequenced operand sites are
-        // where a loop or fold is a local-threading producer. A legacy
-        // workspace block body (`supports_early_return: false`) has none.
-        if supports_early_return {
-            // BT-4310: the loops and folds threading only `State` at the
-            // statements' other operands (`family_only_operand_site_exprs`),
-            // read by the rule `with_local_producer_sites` registers them by,
-            // are checked against the lowered body: each one's
-            // `ConstructTuple` is a statement of the method body, never a
-            // carrier compiled in place inside an operand
-            // (`ConstructCarrierInPlace`), as every frame body checks its own.
-            let sites = self.family_only_operand_sites_of(body);
-            let stmts = self.with_local_producer_sites(body, |this| {
-                this.lower_body_exprs_with_reply_in_sites(body, supports_early_return)
-            })?;
-            self.check_family_only_operand_sites(
-                &stmts,
-                &sites,
-                "actor method root",
-                body.first().map_or_else(Span::default, |e| e.span()),
-            );
-            Ok(stmts)
-        } else {
-            // BT-3910: it still has value-position local assignments to lower.
-            self.with_value_assign_sites(body, |this| {
-                this.lower_body_exprs_with_reply_in_sites(body, supports_early_return)
-            })
-        }
-    }
-
-    /// [`Self::lower_body_exprs_with_reply`] once the local-producer sites
-    /// are set.
-    fn lower_body_exprs_with_reply_in_sites(
-        &mut self,
-        body: &[&Expression],
-        supports_early_return: bool,
-    ) -> Result<Vec<threaded_ir::ThreadedStmt>> {
-        use threaded_ir::ThreadedStmt;
-
-        if body.is_empty() {
-            let state = self.current_state_var();
-            return Ok(vec![ThreadedStmt::Statement(
-                docvec!["{'reply', Self, ", leaf::var(state), "}"],
-                Span::default(),
-            )]);
-        }
-
-        // Classify and lower each expression to ThreadedStmts, in order.
-        let mut stmts: Vec<ThreadedStmt> = Vec::with_capacity(body.len());
-        let body_len = body.len();
-
-        for (i, expr) in body.iter().enumerate() {
-            // BT-3838: INVARIANT - classification and emission see the same node (the
-            // value-type twin is BT-3830). `classify_body_expr` and most of its predicates
-            // do not look through parentheses, so a parenthesised statement was classified
-            // `Pure` while its bare form got a threading kind: `(t := t + 1)` dropped the
-            // local write. A NON-last statement's value is discarded, so `(s)` is exactly
-            // `s`: unwrap it once here, for every kind. The last statement is the method
-            // value, so it is left as written. BT-5031: that asymmetry with the value-type
-            // walker (which unwraps the last statement too) is safe, not a gap: a
-            // parenthesised last statement is classified `Pure` (`classify_body_expr`
-            // does not look through parens) and lowered by `lower_reply_pure` ->
-            // `threaded_expression`, whose `threaded_expression_core` unwraps it.
-            // `paren_statement_walkers_test.bt` pins the four shapes (local rebind,
-            // field write, field-writing conditional, field-writing loop) in last
-            // position here.
-            let expr = if i == body.len() - 1 {
-                expr
-            } else {
-                &expr.unwrap_parens()
-            };
-            // Classified here, just before the statement is lowered, so the
-            // locals bound by the statements before it are live in scope: a
-            // loop's threaded set (`threaded_locals_of`) is decided against
-            // that scope, and an upfront pass would not see it (ADR 0131
-            // Phase 4, BT-3840). Classification reads no state a lowering of
-            // an earlier statement changes other than that scope.
-            let kind = {
-                let kind = self.classify_body_expr(expr);
-                if matches!(&kind, BodyExprKind::EarlyReturn) && !supports_early_return {
-                    BodyExprKind::Pure
-                } else {
-                    kind
-                }
-            };
-            let is_last = i == body_len - 1;
-            let is_early_return = matches!(&kind, BodyExprKind::EarlyReturn);
-            let span = expr.span();
-            let cx = StmtCx::root(expr, span, is_last);
-
-            // Early return — always terminates generation regardless of position.
-            // Classify the inner value to handle super/tier2/dispatch returns.
-            if is_early_return
-                && supports_early_return
-                && let Expression::Return { value, .. } = expr
-            {
-                self.lower_reply_early_return(expr, value.as_ref(), span, &mut stmts)?;
-                return Ok(stmts);
-            }
-
-            match kind {
-                BodyExprKind::SelfFieldAtPut => {
-                    self.lower_stmt_self_field_at_put(cx, &mut StmtTail::Reply, &mut stmts)
-                }
-                BodyExprKind::SelfClearField => {
-                    self.lower_stmt_self_clear_field(cx, &mut StmtTail::Reply, &mut stmts)
-                }
-                BodyExprKind::FieldAssignment => {
-                    self.lower_stmt_field_assignment(cx, &mut StmtTail::Reply, &mut stmts)
-                }
-                BodyExprKind::FieldAssignmentControlFlow => {
-                    self.lower_reply_field_assignment_control_flow(cx, &mut stmts)
-                }
-                BodyExprKind::SelfFieldAtPutControlFlow => {
-                    self.lower_reply_self_field_at_put_control_flow(cx, &mut stmts)
-                }
-                BodyExprKind::DestructureAssignmentControlFlow => {
-                    self.lower_reply_destructure_assignment_control_flow(cx, &mut stmts)
-                }
-                BodyExprKind::LocalAssignTier2 => {
-                    self.lower_reply_local_assign_tier2(cx, &mut stmts)
-                }
-                BodyExprKind::LocalAssignControlFlow => {
-                    self.lower_reply_local_assign_control_flow(cx, &mut stmts)
-                }
-                BodyExprKind::LocalAssignSelfSend => {
-                    self.lower_reply_local_assign_self_send(cx, &mut stmts)
-                }
-                BodyExprKind::LocalAssignPure => self.lower_reply_local_assign_pure(cx, &mut stmts),
-                BodyExprKind::DestructureAssignment => {
-                    self.lower_stmt_destructure_assignment(cx, &mut StmtTail::Reply, &mut stmts)
-                }
-                BodyExprKind::SuperSend => self.lower_reply_super_send(cx, &mut stmts),
-                BodyExprKind::ErrorSend => self.lower_reply_error_send(cx, &mut stmts),
-                BodyExprKind::Tier2ValueCall => self.lower_reply_tier2_value_call(cx, &mut stmts),
-                BodyExprKind::ControlFlowWithMutations => {
-                    self.lower_reply_control_flow_with_mutations(cx, &mut stmts)
-                }
-                BodyExprKind::DispatchingSelfSend => {
-                    self.lower_stmt_dispatching_self_send(cx, &mut StmtTail::Reply, &mut stmts)
-                }
-                BodyExprKind::EarlyReturn => {
-                    return Err(CodeGenError::Internal(
-                        "EarlyReturn should be handled before match dispatch".to_string(),
-                    ));
-                }
-                BodyExprKind::Pure => self.lower_reply_pure(cx, &mut stmts),
-            }?;
-        }
-
-        Ok(stmts)
-    }
-
-    // Early return — always terminates generation regardless of position.
-    // Classify the inner value to handle super/tier2/dispatch returns.
-    fn lower_reply_early_return(
-        &mut self,
-        expr: &Expression,
-        value: &Expression,
-        span: Span,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let mut value_kind = self.classify_body_expr(value);
-        // ADR 0131 Phase 2: a `^` value that is a local-threading
-        // producer, or holds one at an operand site, is lowered
-        // through `threaded_expression` (the generic arm below),
-        // which splices the producer's prelude; the dedicated arms
-        // compile their value with plain `expression_doc` and would
-        // leak the construct tuple.
-        // BT-3982: so is an evaluated literal block that is a
-        // producer (`^[:y | self.n := y] value: 5`).
-        if matches!(
-            value_kind,
-            BodyExprKind::ControlFlowWithMutations | BodyExprKind::Pure
-        ) && (self.statement_has_local_producer(expr) || self.evaluated_block_is_producer(value))
-        {
-            value_kind = BodyExprKind::Pure;
-        }
-        match value_kind {
-            BodyExprKind::SuperSend => {
-                // BT-3819 / BT-4318: `^super take: (c ifTrue: [...])`
-                // is the `super` producer, like the statement form.
-                let tv = self.threaded_expression(value, threaded_ir::FrameId::ROOT)?;
-                stmts.extend(tv.prelude);
-                let reply = self.threaded_value_reply_doc(&tv.value);
-                stmts.push(ThreadedStmt::Statement(reply, span));
-            }
-            BodyExprKind::Tier2ValueCall => {
-                let expr_str = self.generate_tier2_value_call_doc(value)?;
-                let reply = self.emit_tuple_unpack_reply("T2Tuple", expr_str);
-                stmts.push(ThreadedStmt::Statement(reply, span));
-            }
-            BodyExprKind::DispatchingSelfSend => {
-                // ADR 0118 phase 1a: `^self log: (self nextId)` — the
-                // producer sequences its own arguments; its prelude
-                // is this body's real `Statement` + `Bind` pair.
-                let tv = self.threaded_expression(value, threaded_ir::FrameId::ROOT)?;
-                stmts.extend(tv.prelude);
-                let reply = self.threaded_value_reply_doc(&tv.value);
-                stmts.push(ThreadedStmt::Statement(reply, span));
-            }
-            BodyExprKind::ControlFlowWithMutations => {
-                let expr_str = self.lower_expression(value).map(Lowered::into_doc)?;
-                let reply = self.emit_tuple_unpack_reply("Tuple", expr_str);
-                stmts.push(ThreadedStmt::Statement(reply, span));
-            }
-            // ^ self.field := <control-flow-with-mutations>
-            BodyExprKind::FieldAssignmentControlFlow => {
-                if let Expression::Assignment {
-                    target, value: rhs, ..
-                } = value
-                    && let Expression::FieldAccess { field, .. } = target.as_ref()
-                {
-                    let tuple_var = self.fresh_temp_var("CfTuple");
-                    let val_var = self.fresh_temp_var("CfVal");
-                    let rhs_str = self.expression_doc(rhs)?;
-                    let rhs_state = self.fresh_temp_var("CfState");
-                    self.lower_cf_field_assignment_binds(
-                        stmts,
-                        docvec![
-                            form::let_prefix(leaf::var(tuple_var.clone()), rhs_str),
-                            form::let_prefix(
-                                leaf::var(val_var.clone()),
-                                CarrierRef::new(tuple_var.clone()).value()
-                            )
-                        ],
-                        &tuple_var,
-                        &rhs_state,
-                        field.name.as_str(),
-                        &val_var,
-                        span,
-                    );
-                    let field_state = self.current_state_var();
-                    stmts.push(ThreadedStmt::Statement(
-                        docvec![
-                            "{'reply', ",
-                            leaf::var(val_var),
-                            ", ",
-                            leaf::var(field_state),
-                            "}",
-                        ],
-                        span,
-                    ));
-                }
-            }
-            _ => {
-                // ADR 0118 phase 1a: `^ Array with: (self bump)`,
-                // `^ (items at: i) + (self bump)` — the value's
-                // state-effecting sub-expressions land in this
-                // body's IR as real `Bind`s (in source order, via
-                // the sequencing rule), then the reply carries the
-                // post-dispatch state.
-                //
-                // The reply's state is the one AFTER the prelude,
-                // not `current_state_var()`: the value's own compile
-                // may mint versions inside its closed document (a
-                // conditional receiver's dispatch chain) that are
-                // out of scope here — `state_var_after_prelude`.
-                let version_before = self.state_version();
-                let tv = self.threaded_expression(value, threaded_ir::FrameId::ROOT)?;
-                let final_state = self.state_var_after_prelude(&tv.prelude, version_before);
-                stmts.extend(tv.prelude);
-                let value_str = self.threaded_value_doc(&tv.value);
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![
-                        form::let_prefix(leaf::var("_ReturnValue"), value_str),
-                        form::tuple([
-                            leaf::atom("reply"),
-                            leaf::var("_ReturnValue"),
-                            leaf::var(final_state),
-                        ]),
-                    ],
-                    span,
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    // The top-level counterpart of `conditionals.rs`'s
-    // C12 catch-all — `Array with: (self bump)`, `(self
-    // recordOnce: x) and: [y]`, `"{self next}"` as a method-body
-    // statement of its own. Every order-safe nested self-send
-    // is threaded as a real `Bind` ahead of the compile, so the
-    // `post_state` read after it (and the next statement) see
-    // the dispatch's `NewState`. No-op when there is nothing to
-    // hoist.
-    //
-    // ADR 0118 phase 1a: `threaded_expression` replaces the planner
-    // here — the statement's state-effecting sub-expressions land
-    // in this body's IR as real `Bind`s in source order (the
-    // sequencing rule temp-binds whatever precedes them), and the
-    // `post_state` read after them (and the next statement) see
-    // the dispatch's `NewState`. A pure statement costs one
-    // `generate_expression` call, as before.
-    fn lower_reply_pure(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if is_last {
-            let tv = self.threaded_expression(expr, threaded_ir::FrameId::ROOT)?;
-            stmts.extend(tv.prelude);
-            let expr_str = self.threaded_value_doc(&tv.value);
-            let post_state = self.current_state_var();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    form::let_prefix(leaf::var("_Result"), expr_str),
-                    form::tuple([
-                        leaf::atom("reply"),
-                        leaf::var("_Result"),
-                        leaf::var(post_state),
-                    ]),
-                ],
-                span,
-            ));
-        } else {
-            // Mint order: `seq` before the expression, as before.
-            let tmp_var = self.fresh_temp_var("seq");
-            let tv = self.threaded_expression(expr, threaded_ir::FrameId::ROOT)?;
-            stmts.extend(tv.prelude);
-            let expr_str = self.threaded_value_doc(&tv.value);
-            stmts.push(ThreadedStmt::Statement(
-                docvec![form::let_prefix(leaf::var(tmp_var), expr_str)],
-                span,
-            ));
-        }
-        Ok(())
-    }
-
-    // Self.field := expr where RHS is control flow returning {Value, State}
-    // Not shared with the arm walker (`lower_arm_field_assignment_control_flow`); see `lower_reply_local_assign_pure`.
-    fn lower_reply_field_assignment_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::FieldAccess { field, .. } = target.as_ref()
-        {
-            // ADR 0118 phase 1a: `self.f := 1 to: (self bump)
-            // do: [..]` — the construct's own state-effecting
-            // operands thread ahead of it.
-            let producer = self.local_producer_locals(value.unwrap_parens());
-            let rhs_scope = self.thread_ahead(value, stmts, threaded_ir::FrameId::ROOT)?;
-            // ADR 0118 phase 4: when the RHS is
-            // itself an inline-threaded control-flow
-            // construct, `thread_ahead` above already
-            // spliced its real prelude into `stmts` (via
-            // `subexpr_needs_prelude`/
-            // `inline_control_flow_needs_threading`
-            // recognizing this shape) and registered its
-            // ALREADY-UNWRAPPED value for substitution —
-            // `expression_doc` below returns that value
-            // directly, not a `{Value, State}` tuple, so no
-            // further `element/1` unwrap runs. Only the
-            // field's own `maps:put` version-bump remains.
-            // See `emit_actor_threaded_last_stmts`'s matching
-            // comment. Every other `FieldAssignmentControlFlow`
-            // shape (loops, list-ops) still returns a raw
-            // tuple `Document`, unpacked by the `tuple_var`/
-            // `lower_cf_field_assignment_binds` path below.
-            let val_var = self.fresh_temp_var("CfVal");
-            // ADR 0131 Phase 2d (BT-3795): a loop or fold that
-            // is a local-threading producer (a sequenced site
-            // of this write, `sequenced_operand_sites`) was
-            // spliced by `thread_ahead` above too: its tuple
-            // is unpacked and its locals rebound in the
-            // prelude, so the value is already unwrapped.
-            if producer.is_some() || self.inline_control_flow_needs_threading(value.unwrap_parens())
-            {
-                let value_str = self.expression_doc(value)?;
-                self.finish_precompiled_scope(rhs_scope)?;
-                let source_version = self.state_version();
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(val_var.clone()), value_str)],
-                    span,
-                ));
-                // BT-4369: every field write records itself.
-                self.note_field_write(&field.name, span);
-                self.push_state_bind(
-                    stmts,
-                    threaded_ir::FrameId::ROOT,
-                    threaded_ir::VersionedVar::new(
-                        threaded_ir::VersionPrefix::State,
-                        source_version,
-                        threaded_ir::FrameId::ROOT,
-                    ),
-                    threaded_ir::BindOp::Put {
-                        field: field.name.to_string(),
-                        value: threaded_ir::ValueRef::Var(val_var.clone()),
-                    },
-                    span,
-                );
-            } else {
-                // Evaluate the RHS (returns {Value, State} tuple)
-                let tuple_var = self.fresh_temp_var("CfTuple");
-                let value_str = self.expression_doc(value)?;
-                self.finish_precompiled_scope(rhs_scope)?;
-                // Unpack the tuple: element(1) is the value, element(2) is the state
-                let rhs_state = self.fresh_temp_var("CfState");
-                self.lower_cf_field_assignment_binds(
-                    stmts,
-                    docvec![
-                        form::let_prefix(leaf::var(tuple_var.clone()), value_str),
-                        form::let_prefix(
-                            leaf::var(val_var.clone()),
-                            CarrierRef::new(tuple_var.clone()).value()
-                        )
-                    ],
-                    &tuple_var,
-                    &rhs_state,
-                    field.name.as_str(),
-                    &val_var,
-                    span,
-                );
-            }
-            let field_state = self.current_state_var();
-            // Extract threaded locals from the control flow state
-            // (e.g. ifTrue: [y := 1. y + 1] threads y via __local__ keys)
-            let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(threaded_vars) = self
-                .threaded_locals_of(value)
-                .and_then(ThreadedLocals::into_lowered)
-                .filter(|_| {
-                    producer.is_none() && !self.inline_producer_construct(value.unwrap_parens())
-                })
-            {
-                doc_parts.extend(self.rebind_threaded_locals(
-                    &threaded_vars,
-                    |_, v| Self::local_state_key(v),
-                    &field_state,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                ));
-            }
-            if !doc_parts.is_empty() {
-                stmts.push(ThreadedStmt::Statement(Document::Vec(doc_parts), span));
-            }
-            if is_last {
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![
-                        "{'reply', ",
-                        leaf::var(val_var),
-                        ", ",
-                        leaf::var(field_state),
-                        "}",
-                    ],
-                    span,
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    // Self fieldAt: name put: expr where RHS is control flow returning {Value, State}
-    //
-    // The mutation is a real Bind: the map key is a dynamic
-    // (computed) value, not a static field name, so it cannot
-    // use `BindOp::Put` (whose `field` is a literal atom) —
-    // the investigation-established `Direct(ValueRef::Doc(...))`
-    // idiom carries the whole `maps:put` expression opaquely
-    // instead (ADR 0111 Addendum 4's type-level rule: a
-    // version-mutating statement must be a `Bind`, never a
-    // `Statement`, but `Bind`'s `op` may still be opaque).
-    // Not shared with the arm walker (`lower_arm_self_field_at_put_control_flow`); see `lower_reply_local_assign_pure`.
-    fn lower_reply_self_field_at_put_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::MessageSend { arguments, .. } = expr {
-            // BT-4369: a dynamic-key field write records itself for the loop checkout.
-            self.note_field_write("<dynamic>", span);
-            let name_var = self.fresh_temp_var("Name");
-            let name_code = self.expression_doc(&arguments[0])?;
-            let tuple_var = self.fresh_temp_var("CfTuple");
-            let val_var = self.fresh_temp_var("CfVal");
-            let val_code = self.expression_doc(&arguments[1])?;
-            let rhs_state = self.fresh_temp_var("CfState");
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    form::let_prefix(leaf::var(name_var.clone()), name_code),
-                    form::let_prefix(leaf::var(tuple_var.clone()), val_code),
-                    form::let_prefix(
-                        leaf::var(val_var.clone()),
-                        CarrierRef::new(tuple_var.clone()).value()
-                    ),
-                    form::let_prefix(
-                        leaf::var(rhs_state.clone()),
-                        CarrierRef::new(tuple_var).state()
-                    )
-                ],
-                span,
-            ));
-            self.push_state_bind(
-                stmts,
-                threaded_ir::FrameId::ROOT,
-                threaded_ir::VersionedVar::new(
-                    threaded_ir::VersionPrefix::State,
-                    source_version,
-                    threaded_ir::FrameId::ROOT,
-                ),
-                threaded_ir::BindOp::Direct(threaded_ir::ValueRef::Doc(form::call(
-                    "maps",
-                    "put",
-                    [
-                        leaf::var(name_var),
-                        leaf::var(val_var.clone()),
-                        leaf::var(rhs_state),
-                    ],
-                ))),
-                span,
-            );
-            let field_state = self.current_state_var();
-            let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(threaded_vars) = self
-                .threaded_locals_of(&arguments[1])
-                .and_then(ThreadedLocals::into_lowered)
-            {
-                doc_parts.extend(self.rebind_threaded_locals(
-                    &threaded_vars,
-                    |_, v| Self::local_state_key(v),
-                    &field_state,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                ));
-            }
-            if !doc_parts.is_empty() {
-                stmts.push(ThreadedStmt::Statement(Document::Vec(doc_parts), span));
-            }
-            if is_last {
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![
-                        "{'reply', ",
-                        leaf::var(val_var),
-                        ", ",
-                        leaf::var(field_state),
-                        "}",
-                    ],
-                    span,
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    // {a, b} := expr where RHS is control flow returning {Value, State}.
-    // Element 2 of the RHS tuple becomes the next real `State` Bind
-    // (Direct — the RHS is a computed map, not a static field Put);
-    // the tuple unpack and threaded-local rebinds stay opaque Statements.
-    // Not shared with the arm walker (`lower_arm_destructure_assignment_control_flow`); see `lower_reply_local_assign_pure`.
-    fn lower_reply_destructure_assignment_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        let mut rhs_value = None;
-        if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            // Evaluate RHS (returns {Value, State} tuple)
-            let tuple_var = self.fresh_temp_var("CfTuple");
-            let actual_val = self.fresh_temp_var("CfVal");
-            let value_str = self.lower_expression(value).map(Lowered::into_doc)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    form::let_prefix(leaf::var(tuple_var.clone()), value_str),
-                    form::let_prefix(
-                        leaf::var(actual_val.clone()),
-                        CarrierRef::new(tuple_var.clone()).value()
-                    )
-                ],
-                span,
-            ));
-            self.bind_tuple_state(
-                stmts,
-                threaded_ir::FrameId::ROOT,
-                source_version,
-                &tuple_var,
-                span,
-            );
-            let new_state = self.current_state_var();
-            // Extract threaded locals
-            let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(threaded_vars) = self
-                .threaded_locals_of(value)
-                .and_then(ThreadedLocals::into_lowered)
-            {
-                doc_parts.extend(self.rebind_threaded_locals(
-                    &threaded_vars,
-                    |_, v| Self::local_state_key(v),
-                    &new_state,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                ));
-            }
-            if !doc_parts.is_empty() {
-                stmts.push(ThreadedStmt::Statement(Document::Vec(doc_parts), span));
-            }
-            // Now destructure the unpacked value
-            let binding_docs = self.generate_destructure_bindings_from_var(pattern, &actual_val)?;
-            for d in binding_docs {
-                stmts.push(ThreadedStmt::Statement(d, span));
-            }
-            rhs_value = Some(actual_val);
-        }
-        if is_last {
-            let reply = self.destructure_reply_doc(rhs_value)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    // Real state Bind: the RHS's element 2 IS the next `State`
-    // version (a computed map, not a static field — Direct, not Put).
-    // See `lower_reply_local_assign_pure`: not shared with the arm walker.
-    fn lower_reply_local_assign_tier2(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::Identifier(id) = target.as_ref()
-        {
-            let var_name = &id.name;
-            let core_var = self.resolve_local_core_var(var_name);
-            let tuple_var = self.fresh_temp_var("T2Tuple");
-            let value_str = self.generate_tier2_value_call_doc(value)?;
-            self.bind_var(var_name, &core_var);
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    form::let_prefix(leaf::var(tuple_var.clone()), value_str),
-                    // `in` follows a line break here, which `let_prefix` does not produce.
-                    "let ",
-                    leaf::var(core_var),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    "\n in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(
-                stmts,
-                threaded_ir::FrameId::ROOT,
-                source_version,
-                &tuple_var,
-                span,
-            );
-        }
-        if is_last {
-            let reply = self.local_assign_reply_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    // See `lower_reply_local_assign_pure`: not shared with the arm walker.
-    fn lower_reply_local_assign_control_flow(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        // Route the actor `var := <control-flow-with-mutations>`
-        // assign-RHS through the shared `ThreadedExpr` emitter. The Actor boundary
-        // binds the target to element 1, advances the state version to element 2
-        // (the threaded gen_server `State`, via a real Bind) and rebinds
-        // `__local__`-threaded sibling outer-locals.
-        //
-        // ADR 0111 Addendum 4: `classify_body_expr` already decided this is
-        // `LocalAssignControlFlow` (Phase 1) — `emit_actor_threaded_assign_rhs_stmts`
-        // never declines, so there is no second computation left to disagree
-        // with, and `verify_routing_invariant`/`RoutingMismatch` are deleted.
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::Identifier(id) = target.as_ref()
-        {
-            // ADR 0131 Phase 2: a loop or fold is a
-            // local-threading producer — its construct
-            // tuple, `State` `Bind` and `LocalRebind`s land
-            // in this body's IR, then the target is bound
-            // to its logical value.
-            let var_name = &id.name;
-            let core_var = self.resolve_local_core_var(var_name);
-            if let Some(tv) = self.threaded_construct_value(value, threaded_ir::FrameId::ROOT)? {
-                stmts.extend(tv.prelude);
-                let value_str = self.threaded_value_doc(&tv.value);
-                self.bind_var(var_name, &core_var);
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(core_var), value_str)],
-                    span,
-                ));
-            } else {
-                // ADR 0118 phase 1a: `x := 1 to: (self bump) do:
-                // [..]` — the construct's own state-effecting
-                // operands thread ahead of it.
-                let rhs_scope = self.thread_ahead(value, stmts, threaded_ir::FrameId::ROOT)?;
-                self.emit_actor_threaded_assign_rhs_stmts(var_name, value, stmts)?;
-                self.finish_precompiled_scope(rhs_scope)?;
-            }
-        }
-        if is_last {
-            let reply = self.local_assign_reply_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    // Var := self method — dispatch RHS, bind result to var
-    // See `lower_reply_local_assign_pure`: not shared with the arm walker.
-    fn lower_reply_local_assign_self_send(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::Identifier(id) = target.as_ref()
-        {
-            let var_name = &id.name;
-            let core_var = self.resolve_local_core_var(var_name);
-            // ADR 0118 phase 1a: `v := self log: (self nextId)`
-            // — the producer's `Statement` + real `Bind`
-            // (its arguments sequenced first), then the
-            // local bound to its pure result reference.
-            let tv = self.threaded_expression(value, threaded_ir::FrameId::ROOT)?;
-            stmts.extend(tv.prelude);
-            let value_str = self.threaded_value_doc(&tv.value);
-            self.bind_var(var_name, &core_var);
-            stmts.push(ThreadedStmt::Statement(
-                docvec![form::let_prefix(leaf::var(core_var), value_str)],
-                span,
-            ));
-        }
-        if is_last {
-            let reply = self.local_assign_reply_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    // `LocalAssign*` is deliberately NOT shared with the conditional-arm walker
-    // (`lower_arm_local_assign`, which routes every `LocalAssign*` kind through
-    // `lower_local_var_assignment_bind`). The two bodies differ in how a local
-    // lives, not only in their tail: a method body binds the local's OWN Core
-    // var (`let Count = V in`) and, for a Tier 2 call, advances the `State`
-    // version directly; an arm writes the local to its frame's scratch slot so
-    // `StateAcc` carries it out of the conditional, through a `Val` temp and a
-    // Gensym state. Unifying them renames the temps of every local assignment
-    // in every method body and changes the `ThreadedIr` shape of the Tier 2 and
-    // control-flow cases.
-    fn lower_reply_local_assign_pure(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if let Expression::Assignment { target, value, .. } = expr
-            && let Expression::Identifier(id) = target.as_ref()
-        {
-            // BT-3495: `r := (self.field := ...)` as a flat
-            // top-level method-body statement — the RHS is
-            // itself a field write, at any parenthesization
-            // depth. `classify_body_expr` hands every
-            // `LocalAssignPure` RHS here regardless of shape,
-            // and the generic `threaded_expression` compile
-            // below has no way to fold a NESTED field write's
-            // own state mutation into this body's `State`
-            // chain (it recompiles the whole `self.field :=
-            // ...` expression via plain `generate_expression`,
-            // producing an `erlc: unbound variable` crash).
-            // Lower it through the SAME real-`Bind` producer
-            // `FieldAssignment` (above) and the branch/loop
-            // lowerings use — `lower_field_assignment_bind`
-            // — then alias the local var to the identical
-            // assigned value, exactly as `:=`'s "the whole
-            // assignment evaluates to the assigned value"
-            // semantics require (mirrors
-            // `lower_local_var_assignment_bind`'s C2z fix,
-            // BT-3493, one level up at this flat top-level
-            // body instead of a branch/loop frame). Falls
-            // through to this arm's own reply behavior below
-            // (`local_assign_reply_doc`, the assigned value)
-            // when this is the body's last statement — only
-            // the RHS lowering differs.
-            if let Some(field_write) = self.local_assign_field_write(value) {
-                let field_val_var = self.lower_field_assignment_bind(
-                    field_write,
-                    threaded_ir::FrameId::ROOT,
-                    span,
-                    stmts,
-                )?;
-                self.bind_var(&id.name, &field_val_var);
-            } else {
-                let var_name = &id.name;
-                let core_var = self.resolve_local_core_var(var_name);
-                // ADR 0118 phase 1a: `ok := (self recordOnce: x)
-                // and: [y]`, `total := items size + (self bump)` —
-                // the RHS's state-effecting sub-expressions land
-                // in this body's IR as real `Bind`s, in source
-                // order, via the sequencing rule.
-                let tv = self.threaded_expression(value, threaded_ir::FrameId::ROOT)?;
-                stmts.extend(tv.prelude);
-                let value_str = self.threaded_value_doc(&tv.value);
-                self.bind_var(var_name, &core_var);
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(core_var), value_str)],
-                    span,
-                ));
-            }
-        }
-        if is_last {
-            let reply = self.local_assign_reply_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    fn lower_reply_super_send(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        // BT-3814 / BT-4318: the one `super` producer — the
-        // operands thread ahead of the dispatch (the sequencing
-        // rule), and its `State` `Bind` carries the callee's
-        // state change to the next statement or the reply.
-        let tv = self.threaded_expression(expr, threaded_ir::FrameId::ROOT)?;
-        stmts.extend(tv.prelude);
-        if is_last {
-            let reply = self.threaded_value_reply_doc(&tv.value);
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        }
-        Ok(())
-    }
-
-    fn lower_reply_error_send(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        // BT-4310: `self error: (xs inject: ...) printString` — the
-        // argument is sequenced ahead of the send, like a `super`
-        // send's.
-        let error_scope = self.thread_send_arguments(expr, threaded_ir::FrameId::ROOT, stmts)?;
-        if is_last {
-            // Error send never returns — no reply tuple needed.
-            let expr_str = self.expression_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(docvec![expr_str], span));
-        } else {
-            let tmp_var = self.fresh_temp_var("seq");
-            let expr_str = self.expression_doc(expr)?;
-            stmts.push(ThreadedStmt::Statement(
-                docvec![form::let_prefix(leaf::var(tmp_var), expr_str)],
-                span,
-            ));
-        }
-        self.finish_precompiled_scope(error_scope)?;
-        Ok(())
-    }
-
-    // Not shared with the arm walker (`lower_arm_tier2_value_call`); see `lower_reply_local_assign_pure`.
-    fn lower_reply_tier2_value_call(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if is_last {
-            let expr_str = self.generate_tier2_value_call_doc(expr)?;
-            let reply = self.emit_tuple_unpack_reply("T2Tuple", expr_str);
-            stmts.push(ThreadedStmt::Statement(reply, span));
-        } else {
-            // Real state Bind: element 2 of the Tier-2 tuple IS the
-            // next `State` version (a computed map — Direct, not Put).
-            let tuple_var = self.fresh_temp_var("T2Tuple");
-            let discard_var = self.fresh_temp_var("T2Discard");
-            let expr_str = self.generate_tier2_value_call_doc(expr)?;
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    form::let_prefix(leaf::var(tuple_var.clone()), expr_str),
-                    // `in` follows a line break here, which `let_prefix` does not produce.
-                    "let ",
-                    leaf::var(discard_var),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    "\n in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(
-                stmts,
-                threaded_ir::FrameId::ROOT,
-                source_version,
-                &tuple_var,
-                span,
-            );
-            let new_state = self.current_state_var();
-
-            // Extract captured local mutations from NewState
-            let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(mutations) = Self::get_inline_block_captured_mutations(expr) {
-                doc_parts.extend(self.rebind_threaded_locals(
-                    &mutations,
-                    |_, v| Self::local_state_key(v),
-                    &new_state,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                ));
-            }
-            if !doc_parts.is_empty() {
-                stmts.push(ThreadedStmt::Statement(Document::Vec(doc_parts), span));
-            }
-        }
-        Ok(())
-    }
-
-    // Not shared with the arm walker (`lower_arm_control_flow_with_mutations`); see `lower_reply_local_assign_pure`.
-    fn lower_reply_control_flow_with_mutations(
-        &mut self,
-        cx: StmtCx<'_>,
-        stmts: &mut Vec<threaded_ir::ThreadedStmt>,
-    ) -> Result<()> {
-        use threaded_ir::ThreadedStmt;
-        let StmtCx {
-            expr,
-            span,
-            is_last,
-            ..
-        } = cx;
-        if is_last {
-            // Route the last-position actor control-flow
-            // construct through the shared `ThreadedExpr` emitter. The Actor
-            // boundary binds element 1 (Reply) and element 2 (the threaded
-            // gen_server `State`, via a real Bind) and returns
-            // `{'reply', Reply, NewState}`.
-            //
-            // ADR 0111 Addendum 4: `classify_body_expr` already decided this
-            // is `ControlFlowWithMutations` (Phase 1) —
-            // `emit_actor_threaded_last_stmts` never declines, so
-            // `verify_routing_invariant`/`RoutingMismatch` are deleted (no
-            // second computation left to disagree with).
-            //
-            // ADR 0118 phase 1a: `1 to: (self bump) do: [..]`,
-            // `(self bump) timesRepeat: [..]` — the construct's own
-            // state-effecting operands (bounds, receiver) thread
-            // ahead of it, so it starts from their post-dispatch
-            // state.
-            let scope = self.thread_ahead(expr, stmts, threaded_ir::FrameId::ROOT)?;
-            self.emit_actor_threaded_last_stmts(expr, stmts)?;
-            self.finish_precompiled_scope(scope)?;
-        } else {
-            // Real state Bind: element 2 of the construct's tuple IS the
-            // next `State` version (a computed map — Direct, not Put).
-            let scope = self.thread_ahead(expr, stmts, threaded_ir::FrameId::ROOT)?;
-            // ADR 0118 phase 4: when `expr` is itself an
-            // inline-threaded control-flow construct, the
-            // `thread_ahead` call just above (now that
-            // `subexpr_needs_prelude` recognizes this shape) already
-            // spliced its real prelude into `stmts` and registered
-            // its already-unwrapped value — see
-            // `emit_actor_threaded_last_stmts`'s matching comment.
-            // `expression_doc` below then returns that value
-            // directly, so no further `element/2` unwrap runs.
-            // Every other `ControlFlowWithMutations` shape (loops,
-            // list-ops) still returns a raw tuple `Document` here,
-            // unpacked by the manual `Tuple`/`Bind` pair below.
-            //
-            // ADR 0131 Phase 3: that conditional is a local-threading
-            // producer, so its prelude also carries one
-            // `LocalRebind` per threaded local; only the raw tuple
-            // path below re-reads its locals from the new state.
-            let inline_conditional = self.thread_ahead_unwraps(expr);
-            if inline_conditional {
-                let expr_str = self.expression_doc(expr)?;
-                self.finish_precompiled_scope(scope)?;
-                let seq_var = self.fresh_temp_var("seq");
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(seq_var), expr_str)],
-                    span,
-                ));
-            } else {
-                let tuple_var = self.fresh_temp_var("Tuple");
-                let expr_str = self.lower_expression(expr)?.into_doc();
-                self.finish_precompiled_scope(scope)?;
-                let source_version = self.state_version();
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(tuple_var.clone()), expr_str)],
-                    span,
-                ));
-                self.bind_tuple_state(
-                    stmts,
-                    threaded_ir::FrameId::ROOT,
-                    source_version,
-                    &tuple_var,
-                    span,
-                );
-            }
-            let new_state = self.current_state_var();
-
-            // Extract threaded locals from the updated state
-            let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(threaded_vars) = self
-                .threaded_locals_of(expr)
-                .and_then(ThreadedLocals::into_lowered)
-                .filter(|_| !inline_conditional)
-            {
-                doc_parts.extend(self.rebind_threaded_locals(
-                    &threaded_vars,
-                    |_, v| Self::local_state_key(v),
-                    &new_state,
-                    RebindNaming::ReuseBound,
-                    RebindLayout::Inline,
-                ));
-            }
-            if !doc_parts.is_empty() {
-                stmts.push(ThreadedStmt::Statement(Document::Vec(doc_parts), span));
-            }
-        }
-        Ok(())
-    }
-
-    /// Emit the `{'reply', Var, State}` close for a local assignment
-    /// `x := expr` in last position, once its open let chain has bound `x`:
-    /// an assignment evaluates to the assigned value, so the method answers
-    /// it, as class and value-type methods do (BT-3882). Every caller has
-    /// bound an identifier target, so an unbound one is an internal error
-    /// rather than a silent `nil`.
-    fn local_assign_reply_doc(&mut self, expr: &Expression) -> Result<Document<'static>> {
-        let value = match expr {
-            Expression::Assignment { target, .. } => match target.as_ref() {
-                Expression::Identifier(id) => self.lookup_var(&id.name).cloned(),
-                _ => None,
-            },
-            _ => None,
-        };
-        let var = value.ok_or_else(|| {
-            CodeGenError::Internal(
-                "local_assign_reply_doc: last-statement assignment target is not a bound local"
-                    .to_string(),
-            )
-        })?;
-        let post_state = self.current_state_var();
-        Ok(docvec![
-            "{'reply', ",
-            leaf::var(var),
-            ", ",
-            leaf::var(post_state),
-            "}"
-        ])
-    }
-
-    /// Emit the `{'reply', Rhs, State}` close for a destructuring assignment
-    /// `{a, b} := expr` in last position: it evaluates to its right-hand side,
-    /// `rhs_value` the variable bound to it (BT-3889).
-    pub(in crate::core_erlang) fn destructure_reply_doc(
-        &mut self,
-        rhs_value: Option<String>,
-    ) -> Result<Document<'static>> {
-        let rhs = rhs_value.ok_or_else(|| {
-            CodeGenError::Internal(
-                "destructure_reply_doc: a destructuring arm bound no right-hand side".to_string(),
-            )
-        })?;
-        let post_state = self.current_state_var();
-        Ok(docvec![
-            "{'reply', ",
-            leaf::var(rhs),
-            ", ",
-            leaf::var(post_state),
-            "}"
-        ])
-    }
-
-    /// ADR 0118 phase 1a: the last-position reply for a spliced
-    /// [`threaded_ir::ThreadedValue`] — `{'reply', <value>, StateN}` where
-    /// `StateN` is the state after the value's prelude.
-    pub(in crate::core_erlang) fn threaded_value_reply_doc(
-        &mut self,
-        value: &threaded_ir::ValueRef,
-    ) -> Document<'static> {
-        let value_doc = self.threaded_value_doc(value);
-        let final_state = self.current_state_var();
-        docvec!["{'reply', ", value_doc, ", ", leaf::var(final_state), "}"]
-    }
-
-    /// Emit the last-position reply for an expression that returns a
-    /// `{Result, State}` tuple (Tier 2 value calls, control flow with
-    /// mutations, early returns with mutations).
-    fn emit_tuple_unpack_reply(
-        &mut self,
-        tuple_label: &str,
-        expr_doc: Document<'static>,
-    ) -> Document<'static> {
-        let tuple_var = self.fresh_temp_var(tuple_label);
-        docvec![
-            form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
-            form::let_prefix(
-                leaf::var("_Result"),
-                CarrierRef::new(tuple_var.clone()).value(),
-            ),
-            form::let_prefix(leaf::var("_NewState"), CarrierRef::new(tuple_var).state(),),
-            form::tuple([
-                leaf::atom("reply"),
-                leaf::var("_Result"),
-                leaf::var("_NewState"),
-            ]),
-        ]
     }
 
     /// Extracts source text for a method using the AST unparser.

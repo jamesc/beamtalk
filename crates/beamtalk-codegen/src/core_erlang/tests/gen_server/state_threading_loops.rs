@@ -282,7 +282,7 @@ fn test_class_method_self_send_in_block_local_assignment() {
 // `whileTrue:` body — no `:=` capturing the read — reproduced two distinct
 // missing-`in`/sequencing defects, one per loop-compilation strategy:
 //
-// - **Plain (non-hybrid) `whileTrue:`, no field mutation anywhere in the
+// - **Plain `whileTrue:`, no field mutation anywhere in the
 //   body** (`bt3562_plain_bare_field_read_in_while_loop_compiles`): the
 //   loop threads only its local counter through a direct-params `letrec`
 //   fun with NO `StateAcc` accumulator parameter at all. Field-read codegen
@@ -295,10 +295,10 @@ fn test_class_method_self_send_in_block_local_assignment() {
 //   still-in-scope pre-loop state variable name
 //   (`LoopMode::direct_params_outer_state_var`) and using it instead
 //   (`CoreErlangGenerator::current_field_read_state_var`).
-// - **Hybrid `whileTrue:` (a field mutation elsewhere in the same loop
-//   forces hybrid mode)** (`bt3562_hybrid_bare_field_read_in_while_loop_compiles`):
-//   the read-only field resolves correctly to its pre-extracted direct
-//   parameter (e.g. `_ProcField3`), but `lower_letrec_non_assign_expr`'s
+// - **`whileTrue:` with a field mutation elsewhere in the same loop**
+//   (`bt3562_bare_field_read_beside_a_field_write_in_while_loop_compiles`;
+//   written against the since-deleted `Hybrid` loop mode, which pre-extracted
+//   the read-only field into a direct parameter): `lower_letrec_non_assign_expr`'s
 //   `in_direct_params_loop` branch emitted every non-assign statement
 //   verbatim with no `let _ = … in` wrap — correct ONLY for a nested list
 //   op's own open let-chain, not for an ordinary closed-value statement
@@ -337,14 +337,14 @@ fn bt3562_plain_bare_late_field_read_in_while_loop_compiles() {
 }
 
 #[test]
-fn bt3562_hybrid_bare_field_read_in_while_loop_compiles() {
-    // Hybrid `whileTrue:` — `other` is mutated in the loop body (forcing
-    // hybrid full-extract mode) alongside a bare, discarded `self.proc`
+fn bt3562_bare_field_read_beside_a_field_write_in_while_loop_compiles() {
+    // `whileTrue:` — `other` is mutated in the loop body alongside a bare,
+    // discarded `self.proc`
     // read (never written anywhere in this method) as a non-last
     // statement mid-body.
     let src = "typed Actor subclass: CodexClient\n  state: proc :: Integer = 0\n  state: other :: Integer = 0\n\n  pump: limit =>\n    i := 0\n    [i < limit] whileTrue: [\n      self.proc\n      self.other := self.other + 1\n      i := i + 1\n    ]\n    nil\n";
-    let code = codegen_named(src, "bt3562_hybrid_bare_field_read");
-    assert_compiles_through_erlc("bt3562_hybrid_bare_field_read", &code);
+    let code = codegen_named(src, "bt3562_bare_field_read_beside_write");
+    assert_compiles_through_erlc("bt3562_bare_field_read_beside_write", &code);
 }
 
 #[test]
