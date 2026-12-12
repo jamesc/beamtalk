@@ -1877,11 +1877,8 @@ impl VerifyWalk<'_> {
         // conditional write of a threaded local. A value type's remaining
         // guard is the field write, whose label is neither.
         let lifted_reason = match self.scope {
-            ScopeKind::ClassMethod => matches!(
-                mode,
-                ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody)
-            ),
-            ScopeKind::ValueType => matches!(
+            // BT-6031: nor for an inline conditional write of a local.
+            ScopeKind::ClassMethod | ScopeKind::ValueType => matches!(
                 mode,
                 ThreadingMode::StateAcc(
                     StateAccFallbackReason::SelfSendInBody

@@ -50,3 +50,31 @@ Object subclass: CellLoopGuardLiftClass
         x
       ]
     #[acc, r]
+
+  // BT-6031: an inline conditional that writes only a threaded local.
+  class condMaxDo =>
+    m := 0
+    #(3, 9, 4) do: [:x | x > m ifTrue: [m := x]]
+    m
+
+  class condTwoArmsDo =>
+    acc := 0
+    #(1, 2, 3) do: [:x |
+      x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]
+    ]
+    acc
+
+  class condWithSend =>
+    m := 0
+    #(3, 9, 4) do: [:x | (self weigh: x) > m ifTrue: [m := self weigh: x]]
+    m
+
+  class condInject =>
+    m := 0
+    s := #(3, 9, 4)
+      inject: 0
+      into: [:a :x |
+        x > m ifTrue: [m := x]
+        a + x
+      ]
+    #[m, s]
