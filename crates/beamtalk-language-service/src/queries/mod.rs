@@ -107,8 +107,8 @@ pub(crate) fn protocols_for_module(
     Arc::new(registry)
 }
 
-/// One type-checker pass over a file, and everything the hover, completion,
-/// signature-help and definition providers read from it (BT-6041).
+/// One type-checker pass over a file, and everything the hover, completion
+/// and signature-help providers read from it (BT-6041).
 ///
 /// The pass depends only on the file's parsed module, the project hierarchy,
 /// the native type registry and the file's protocol and alias registries, so

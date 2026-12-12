@@ -261,7 +261,9 @@ struct FileData {
     /// The parser reported an error, so recovery may have dropped part of
     /// the file's declarations (BT-5188).
     has_parse_errors: bool,
-    /// The file's hover/completion type pass, for this text and the index
+    /// The file's cached type passes (the registry-aware one hover, completion
+    /// and signature help read, and go-to-definition's registry-blind map), for
+    /// this text and the index
     /// state it was computed under (BT-6041). A new `FileData` is built for
     /// every text change and dropped with the file, so the slot is bounded by
     /// the indexed files and an entry cannot outlive its text.
