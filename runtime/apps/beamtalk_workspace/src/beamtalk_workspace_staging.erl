@@ -335,9 +335,7 @@ ensure_marker(Root, Token) ->
 marker_file(Root) ->
     filename:join([Root, "_build", ".bt-flush-staging-root"]).
 
--spec has_marker_above(binary() | undefined, string()) -> boolean().
-has_marker_above(undefined, _Dir) ->
-    false;
+-spec has_marker_above(binary(), string()) -> boolean().
 has_marker_above(Token, Dir) ->
     case file:read_file(marker_file(Dir)) of
         {ok, Token} ->
