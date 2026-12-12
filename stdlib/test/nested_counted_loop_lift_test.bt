@@ -74,3 +74,15 @@ TestCase subclass: NestedCountedLoopLiftTest
 
   testClassInnerTier2Call =>
     self assert: NestedCountedLoopLiftClass innerTier2Call equals: 4
+
+  testActorInnerBlockWritesOuter =>
+    self assert: NestedCountedLoopLiftActor spawn innerBlockWritesOuter equals: 6
+
+  testClassInnerBlockWritesOuter =>
+    self assert: NestedCountedLoopLiftClass innerBlockWritesOuter equals: 6
+
+  testActorInnerListOpConditionalWrite =>
+    self assert: NestedCountedLoopLiftActor spawn innerListOpConditionalWrite equals: 8
+
+  testClassInnerListOpConditionalWrite =>
+    self assert: NestedCountedLoopLiftClass innerListOpConditionalWrite equals: 8

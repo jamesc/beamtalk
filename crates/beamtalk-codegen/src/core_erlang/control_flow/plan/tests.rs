@@ -39,6 +39,7 @@ fn clean_effects() -> BodyEffects {
         has_tier2_threaded_assign: false,
         has_non_tuple_safe_list_op: false,
         has_nested_counted_loop_mutation: false,
+        nested_counted_loop_is_state_acc: false,
         has_cf_mutations: false,
         has_conditional_threaded_writes: false,
         last_is_destructure: false,

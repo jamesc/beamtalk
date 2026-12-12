@@ -311,19 +311,25 @@ fn value_type_keeps_the_nested_counted_loop_guard() {
 /// `has_non_tuple_safe_list_op`) are about.
 const TIER2_INNERS: &[&str] = &[
     "1 to: 2 do: [:x | t := [:v | v + 1] value: t]",
-    "1 to: 2 do: [:x | t := [:v | v + x] value: t. t := t + 1]",
+    "1 to: 2 do: [:x | t := [t := t + x. t] value]",
+    "1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]",
     "2 timesRepeat: [#(1, 2) do: [:x | t := t + x. #(3) do: [:y | t := t + y]]]",
 ];
 
-/// Proof 1b: those inner shapes nested in each lifted outer form pass the
-/// verifier and `erlc`. In a cell scope none of them is `StateAcc` (an inner
-/// tier-2 or list-op loop is `DirectParams`/`TupleAcc` there), so no inner
-/// `{value, StateAcc}` result reaches a lifted outer loop; the assertion is
-/// here so that a change which makes one `StateAcc` has to revisit the lift.
-/// One method per module, so the census modes are that method's own.
+/// Proof 1b: the lift is conditional on the inner counted loop. These inner
+/// shapes trip a scope-independent guard of their own (an evaluated block that
+/// writes `t` is a tier-2 value call on a threaded local; a `do:` with a
+/// conditional write is a nested list op the tuple accumulator cannot carry),
+/// so the inner loop is `StateAcc` and returns `{value, StateAcc}`, which only a
+/// `StateAcc` outer loop unpacks. Nothing in the verifier checks a `StateAcc`
+/// loop under a `DirectParams` one, so this is the proof: in every cell, a
+/// `StateAcc` loop means no `DirectParams` loop around it, in each lifted
+/// outer form. Every cell also passes the verifier and `erlc`. One method per
+/// module, so the census modes are that method's own.
 #[test]
 fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
     let mut rows = Vec::new();
+    let mut state_acc_cells = 0;
     for &scope in CELL_SCOPES {
         for (o, outer) in OUTERS.iter().enumerate() {
             for (i, inner) in TIER2_INNERS.iter().enumerate() {
@@ -331,15 +337,19 @@ fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
                 super::assert_parses(&src);
                 assert_eq!(verifier_report(&src, None), None, "{scope:?} {o} {i}");
                 let found = modes(&src, None);
-                assert!(
-                    found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
-                    "{scope:?} {o} {i}: {found:?}"
-                );
+                let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
+                let direct = found.iter().any(|(_, m)| m == "DirectParams");
+                assert!(!(state_acc && direct), "{scope:?} {o} {i}: {found:?}");
+                state_acc_cells += usize::from(state_acc);
                 if erlc_available() {
                     rows.push((format!("{scope:?} {o} {i}"), codegen(&src)));
                 }
             }
         }
     }
+    assert!(
+        state_acc_cells >= 20,
+        "{state_acc_cells}: the shapes no longer reach StateAcc"
+    );
     assert_all_compile_through_erlc(&rows);
 }

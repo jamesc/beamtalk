@@ -279,14 +279,18 @@ impl LoopGuards {
     }
 
     /// BT-6032: a nested counted loop writing a threaded outer local forces
-    /// `StateAcc` outside a cell scope. In a cell scope the inner loop is
-    /// `DirectParams` or `TupleAcc` (its only `StateAcc` guards are the
-    /// condition and the destructure/conditional-write ones, none of which a
-    /// counted loop's own body reaches; `nested_counted_loop_lift_corpus`
-    /// checks it), so it returns its locals as a tuple that the outer loop
-    /// rebinds. A value type keeps the guard (`bt2363_nested_counted_loops`).
+    /// `StateAcc` outside a cell scope. In a cell scope an inner loop that is
+    /// `DirectParams` or `TupleAcc` returns its locals as a tuple that the outer
+    /// loop rebinds. An inner loop that is itself `StateAcc` (a tier-2 value
+    /// call on a threaded local or a nested list op, which `select_direct_params`
+    /// refuses in every scope) returns `{value, StateAcc}`, which only a
+    /// `StateAcc` outer loop unpacks; the guard stays for it
+    /// (`BodyEffects::nested_counted_loop_is_state_acc`, which looks through
+    /// the inner body: the outer body's own tier-2/list-op flags do not).
+    /// A value type keeps the guard (`bt2363_nested_counted_loops`).
     fn nested_counted_loops_need_state(self, effects: &BodyEffects) -> bool {
-        !self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation
+        (!self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation)
+            || effects.nested_counted_loop_is_state_acc
     }
 
     /// BT-6015: an inline conditional writing a threaded local forces
@@ -318,6 +322,12 @@ struct BodyEffects {
     /// tuple that must be unpacked via `element(2, …)` to thread the local back out —
     /// incompatible with direct-params mode (which has no `StateAcc` to rebuild into).
     has_nested_counted_loop_mutation: bool,
+    /// BT-6032: a nested counted loop that mutates a threaded outer local is
+    /// itself `StateAcc` for a guard that does not depend on the scope (a
+    /// tier-2 value call on a threaded local, a nested list op the tuple
+    /// accumulator cannot carry, or its own such nested loop). Its
+    /// `{value, StateAcc}` result needs a `StateAcc` outer loop in every scope.
+    nested_counted_loop_is_state_acc: bool,
     /// Body has control-flow sub-expressions with field mutations.
     has_cf_mutations: bool,
     /// Body has inline conditionals writing to threaded locals.
@@ -449,6 +459,21 @@ impl BodyEffects {
                 .any(|e| generator.expr_has_nested_counted_loop_threading(e, threaded_locals))
         });
 
+        // BT-6032: the inner loop is `StateAcc` whatever the scope when its own
+        // body trips a scope-independent guard (the same tests this function
+        // computes for it, recursively).
+        let nested_counted_loop_is_state_acc = body.body.iter().any(|s| {
+            Self::statement_and_producer_sites(generator, &s.expression)
+                .into_iter()
+                .filter_map(|e| generator.nested_counted_loop_body(e, threaded_locals))
+                .any(|(inner_body, inner_threaded)| {
+                    let inner = Self::analyze(generator, inner_body, None, &inner_threaded);
+                    inner.has_tier2_threaded_assign
+                        || inner.has_non_tuple_safe_list_op
+                        || inner.nested_counted_loop_is_state_acc
+                })
+        });
+
         // Guard: control-flow sub-expressions with field mutations (e.g.
         // `flag ifTrue: [self.n := ...]`). These generate `StateAcc`-dependent code.
         //
@@ -505,6 +530,7 @@ impl BodyEffects {
             has_tier2_threaded_assign,
             has_non_tuple_safe_list_op,
             has_nested_counted_loop_mutation,
+            nested_counted_loop_is_state_acc,
             has_cf_mutations,
             has_conditional_threaded_writes,
             last_is_destructure,
@@ -1008,7 +1034,11 @@ impl ThreadingPlan {
             // BT-6032: this mask hid the nested-counted-loop guard (a class
             // method's context is `ValueType`); name it when it is the cause.
             let diagnosed = Self::diagnose_guard_failure(guards, body_analysis, effects);
-            if diagnosed == StateAccFallbackReason::NestedCountedLoopMutation {
+            if matches!(
+                diagnosed,
+                StateAccFallbackReason::NestedCountedLoopMutation
+                    | StateAccFallbackReason::Other("nested counted loop that is itself StateAcc")
+            ) {
                 return diagnosed;
             }
             return StateAccFallbackReason::Other("ValueType context");
@@ -1034,6 +1064,8 @@ impl ThreadingPlan {
             StateAccFallbackReason::Other("tier-2 value call on threaded local")
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
+        } else if effects.nested_counted_loop_is_state_acc {
+            StateAccFallbackReason::Other("nested counted loop that is itself StateAcc")
         } else if guards.nested_counted_loops_need_state(effects) {
             StateAccFallbackReason::NestedCountedLoopMutation
         } else if guards.cf_mutations_need_state(effects) {

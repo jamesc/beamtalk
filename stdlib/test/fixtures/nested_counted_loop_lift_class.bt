@@ -72,3 +72,25 @@ Object subclass: NestedCountedLoopLiftClass
     blk := [:v | v + 1]
     2 timesRepeat: [1 to: 2 do: [:x | t := blk value: t]]
     t
+
+  class innerBlockWritesOuter =>
+    t := 0
+    2
+      timesRepeat: [
+        1
+          to: 2
+          do: [:x |
+            t := [
+              t := t + x
+              t
+            ] value
+          ]
+      ]
+    t
+
+  class innerListOpConditionalWrite =>
+    t := 0
+    2 timesRepeat: [
+      1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]
+    ]
+    t

@@ -104,3 +104,25 @@ Actor subclass: NestedCountedLoopLiftActor
     blk := [:v | v + 1]
     2 timesRepeat: [1 to: 2 do: [:x | t := blk value: t]]
     t
+
+  innerBlockWritesOuter =>
+    t := 0
+    2
+      timesRepeat: [
+        1
+          to: 2
+          do: [:x |
+            t := [
+              t := t + x
+              t
+            ] value
+          ]
+      ]
+    t
+
+  innerListOpConditionalWrite =>
+    t := 0
+    2 timesRepeat: [
+      1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]
+    ]
+    t
