@@ -165,6 +165,31 @@ differently_spelled_root_still_stages_under_build_test() ->
         end
     end).
 
+%% BT-6026: `_build` deleted while the node runs (`beamtalk clean`) takes the
+%% root marker with it; a differently spelled root must still stage under
+%% `_build/`, not in `src/`, where a hard kill leaves the file behind.
+differently_spelled_root_stages_under_build_after_build_is_deleted_test() ->
+    with_dir(fun(Dir) ->
+        Real = filename:join(Dir, "proj"),
+        ok = filelib:ensure_path(filename:join(Real, "src")),
+        ok = filelib:ensure_path(filename:join(Dir, "other")),
+        Spelled = filename:join([Dir, "other", "..", "proj"]),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Spelled)}),
+        unlink(Pid),
+        try
+            ok = file:del_dir_r(filename:join(Real, "_build")),
+            Path = filename:join([Real, "src", "a.bt"]),
+            {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
+            ?assertEqual(
+                filename:join([Spelled, "_build", "flush-staging"]), filename:dirname(Tmp)
+            ),
+            ?assertEqual([], file_names(filename:join(Real, "src"))),
+            ok = beamtalk_workspace_staging:discard(Tmp)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
 %% A sibling directory is not an ancestor, whatever the root's spelling.
 sibling_of_a_differently_spelled_root_is_staged_beside_it_test() ->
     with_dir(fun(Dir) ->
