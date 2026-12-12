@@ -191,10 +191,9 @@ impl CoreErlangGenerator {
         let mut repl_sites: Vec<(Span, Vec<String>)> = Vec::new();
 
         for (i, expr) in body.iter().enumerate() {
-            // BT-3838: a NON-last arm statement's value is discarded, so `(s)` is exactly `s`
-            // (see `lower_body_exprs_with_reply_in_sites`); the last one is the arm's value.
-            // BT-5031: same policy and same reason as the actor walker there, pinned by
-            // `paren_statement_walkers_test.bt`.
+            // BT-3838: a NON-last arm statement's value is discarded, so `(s)` is exactly `s`;
+            // the last one is the arm's value.
+            // BT-5031: pinned by `paren_statement_walkers_test.bt`.
             let expr = if i == body.len() - 1 {
                 expr
             } else {
@@ -283,41 +282,6 @@ impl CoreErlangGenerator {
                         &mut stmts,
                     )?;
                 }
-                // The kinds below threaded `State` through a producer that is
-                // gone (ADR 0156: an actor method lowers in cell mode). See
-                // `non_cell_threaded_lowering_error`.
-                BodyExprKind::FieldAssignmentControlFlow
-                | BodyExprKind::SelfFieldAtPutControlFlow
-                | BodyExprKind::DestructureAssignmentControlFlow => {
-                    return Err(Self::non_cell_threaded_lowering_error(
-                        "a field or destructuring write whose value is control flow with mutations",
-                        span,
-                    ));
-                }
-                BodyExprKind::SelfFieldAtPut => {
-                    return Err(Self::non_cell_threaded_lowering_error(
-                        "`self fieldAt:put:`",
-                        span,
-                    ));
-                }
-                BodyExprKind::SelfClearField => {
-                    return Err(Self::non_cell_threaded_lowering_error(
-                        "`self clearField:`",
-                        span,
-                    ));
-                }
-                BodyExprKind::Tier2ValueCall => {
-                    return Err(Self::non_cell_threaded_lowering_error(
-                        "a stored-block `value` call",
-                        span,
-                    ));
-                }
-                BodyExprKind::DispatchingSelfSend => {
-                    return Err(Self::non_cell_threaded_lowering_error(
-                        "a `self` send",
-                        span,
-                    ));
-                }
                 // ADR 0131 Phase 3: a loop or fold that is itself the statement of
                 // a `BranchArm` frame is a local-threading producer there. Its
                 // prelude (the construct tuple and one `LocalRebind` per local,
@@ -403,20 +367,6 @@ impl CoreErlangGenerator {
             frame,
             ..
         } = cx;
-        // `^ self otherMethod` threaded the call's `NewState` into the throw; that
-        // producer is gone (ADR 0156), so it is an error, not a `Pure` fall-through.
-        if !self.threads_no_actor_state()
-            && matches!(
-                self.classify_body_expr(value),
-                BodyExprKind::DispatchingSelfSend
-            )
-        {
-            return Err(Self::non_cell_threaded_lowering_error(
-                "a `^` return of a `self` send",
-                span,
-            ));
-        }
-
         // BT-3495: `^ (self.field := ...)` — the RHS is itself
         // a field write, at any parenthesization depth (the
         // same "value-carrying parent" shape BT-3493 fixed for
@@ -491,7 +441,6 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    // Not shared with the method walker (`lower_reply_control_flow_with_mutations`); see `lower_arm_local_assign`.
     fn lower_arm_control_flow_with_mutations(
         &mut self,
         cx: StmtCx<'_>,
@@ -556,7 +505,6 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    // Not shared with the method walker (`lower_reply_control_flow_with_mutations`); see `lower_arm_local_assign`.
     fn lower_arm_control_flow_producer(
         &mut self,
         cx: StmtCx<'_>,
@@ -584,12 +532,10 @@ impl CoreErlangGenerator {
         Ok(())
     }
 
-    // Not shared with the actor-method walker (`lower_reply_local_assign_*`):
-    // an arm writes the local to its frame's scratch slot (`push_local_slot_put`)
+    // An arm writes the local to its frame's scratch slot (`push_local_slot_put`)
     // so `StateAcc` carries it out of the conditional, and for a Tier 2 or
     // control-flow right-hand side threads the call's `NewState` through a
-    // Gensym state. A method body binds the local's own Core var and advances
-    // the `State` version directly. See `lower_reply_local_assign_pure`.
+    // Gensym state.
     fn lower_arm_local_assign(
         &mut self,
         cx: StmtCx<'_>,

@@ -521,9 +521,8 @@ impl CoreErlangGenerator {
                     if is_last && matches!(kind, VtBodyExprKind::FieldAssignment) {
                         body_parts.push(self.vt_updated_self_tail());
                     } else if is_last {
-                        body_parts.push(self.threading_result_tail(
+                        body_parts.push(Self::threading_result_tail(
                             &result_var,
-                            None,
                             super::super::threaded_expr::ThreadingBoundary::ValueType,
                         ));
                     }
@@ -569,9 +568,8 @@ impl CoreErlangGenerator {
                             value_doc,
                             " in\n",
                         ]);
-                        body_parts.push(self.threading_result_tail(
+                        body_parts.push(Self::threading_result_tail(
                             &result_var,
-                            None,
                             super::super::threaded_expr::ThreadingBoundary::ValueType,
                         ));
                         break;

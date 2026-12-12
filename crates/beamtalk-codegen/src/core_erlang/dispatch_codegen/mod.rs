@@ -193,10 +193,6 @@ pub(in crate::core_erlang) const HANDLERS: &[(&str, SendHandler)] = &[
         value_handler!(CoreErlangGenerator::try_handle_class_method_self_send),
     ),
     (
-        "self_dispatch",
-        value_handler!(CoreErlangGenerator::try_handle_self_dispatch),
-    ),
-    (
         "typed_guarded",
         value_handler!(CoreErlangGenerator::try_handle_typed_guarded_send),
     ),
@@ -357,7 +353,7 @@ impl CoreErlangGenerator {
             // class method it is a direct class-side self-send (a send
             // through the class's own gen_server would deadlock). Both take
             // the HANDLERS path
-            // (`try_handle_self_dispatch` / `try_handle_class_method_self_send`)
+            // (`try_handle_class_method_self_send`)
             // instead of the operator lowering. The threaded positions already route it through
             // `generate_self_dispatch` via `is_dispatching_actor_self_send`.
             // BT-4005: an own-class reference (`C + x` inside `C`'s class

@@ -120,7 +120,7 @@ fn verify_bind_ir_for_test(
 }
 
 // ── verify_body_with_opaque_version_gaps ──────────────────────────────
-// Pins the whole-Actor-body verification `lower_body_exprs_with_reply`
+// Pins the whole-body verification a method-body lowering
 // calls once per body: an opaque Statement standing in for a shared
 // multi-module helper (`generate_field_assignment_open`, …) may advance
 // `next_state_var`'s counter with no producing Bind of its own in this

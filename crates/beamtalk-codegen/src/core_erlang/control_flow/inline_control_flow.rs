@@ -86,10 +86,8 @@ impl CoreErlangGenerator {
     /// [`CoreErlangGenerator::threaded_expression`]'s inline-control-flow
     /// branch (nested/argument expression position — the row that used to
     /// leak a `{Result, State}` tuple into an argument) and
-    /// [`super::super::threaded_expr`]'s Actor-body
-    /// `emit_actor_threaded_last_stmts`/`emit_actor_threaded_assign_rhs_stmts`
-    /// (an already-classified top-level `ControlFlowWithMutations`
-    /// statement) call, so a decision to inline can never disagree with
+    /// the value-type and class-method boundaries of
+    /// [`super::super::threaded_expr`] call, so a decision to inline can never disagree with
     /// what inlines — and the one place any of these six-plus-`match:`
     /// producers' preludes are built (via
     /// [`Self::control_flow_tuple_to_threaded_value`]), so no
@@ -440,16 +438,6 @@ impl CoreErlangGenerator {
             return Ok(field_val_var);
         }
 
-        // C3 — a stored-block `value` call as the RHS threaded the call's
-        // `NewState`; that lowering is gone (ADR 0156). Unless the value is a
-        // local-threading producer (C2 below threads it ahead), it is an error.
-        if self.is_tier2_value_call(value) && self.local_producer_locals(value).is_none() {
-            return Err(Self::non_cell_threaded_lowering_error(
-                "a stored-block `value` call as an assigned value",
-                span,
-            ));
-        }
-
         // C3b — RHS is itself control-flow-with-mutations (a
         // mutating list-op like `collect:`/`do:`/`select:` whose block —
         // or whose own receiver — needs state threading, or a nested
@@ -458,12 +446,8 @@ impl CoreErlangGenerator {
         // `{Value, StateAcc}` 2-tuple — the same shape C3's Tier 2 call
         // returns — which must be unwrapped exactly like C3, instead of
         // falling into C2 below (which assumes a single, non-tuple value
-        // and would bind `val_var` to the raw tuple itself). Mirrors
-        // `emit_actor_threaded_assign_rhs_stmts`, the top-level flat-body
-        // counterpart of this same `LocalAssignControlFlow` RHS shape —
-        // this body loop's C2 fallback previously had no equivalent,
-        // silently leaking the tuple as the assigned value and the
-        // branch's own result.
+        // and would bind `val_var` to the raw tuple itself), which silently
+        // leaked the tuple as the assigned value and the branch's own result.
         //
         // ADR 0131 Phase 2b: not when the RHS is a loop or fold that is a
         // local-threading producer in this body — C2 below threads it ahead
@@ -471,8 +455,7 @@ impl CoreErlangGenerator {
         // lowered by this frame's mode) and reads its unwrapped value back.
         // BT-4000: nor an inline-threaded construct (a conditional, `match:`,
         // an exception or evaluated-block producer): `thread_ahead` splices its
-        // prelude and registers its already-unwrapped value, as at the method
-        // root (`emit_actor_threaded_assign_rhs_stmts`), so C2 reads it back.
+        // prelude and registers its already-unwrapped value, so C2 reads it back.
         // Unwrapped a second time here, `element(1, ...)` of the value raised
         // `badarg` at run time.
         if self.control_flow_has_mutations(value)

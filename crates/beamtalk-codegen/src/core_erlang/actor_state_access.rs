@@ -225,14 +225,6 @@ impl CoreErlangGenerator {
             .is_some_and(|closure| closure.in_cell_method)
     }
 
-    /// Whether an actor instance method compiled now lowers in cell mode: the
-    /// flag is on, and the code is an actor instance method body (the scope
-    /// of the cell protocol, [`Self::synced_calls_scope`]) not already in cell
-    /// mode.
-    pub(in crate::core_erlang) fn actor_cell_mode_applies(&self) -> bool {
-        self.synced_calls_scope() && self.actor_closure.is_none()
-    }
-
     /// Runs `lower` with the current method body marked as lowered in cell
     /// mode ([`Self::in_method_cell_mode`]), then clears the mark.
     pub(in crate::core_erlang) fn in_method_cell_scope<T>(
@@ -622,7 +614,7 @@ pub(in crate::core_erlang) enum ActorStateSource {
 impl CoreErlangGenerator {
     /// Whether the code being compiled is in the scope the cell protocol covers
     /// (an actor instance method body, closures included): the context test
-    /// behind [`Self::actor_cell_mode_applies`] (a method body) and
+    /// behind a method body's cell mode and
     /// [`Self::cell_closures_apply`] (a closure, which reads the cell directly).
     pub(in crate::core_erlang) fn synced_calls_scope(&self) -> bool {
         self.context == CodeGenContext::Actor

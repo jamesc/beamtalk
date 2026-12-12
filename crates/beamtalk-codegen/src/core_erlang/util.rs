@@ -242,7 +242,7 @@ impl CoreErlangGenerator {
     /// expression-level entry point is [`Self::threaded_expression`], which
     /// returns the value together with the prelude of `ThreadedStmt`s
     /// (real `Bind`s) its state-effecting sub-expressions need; the Actor
-    /// method body (`lower_body_exprs_with_reply`) splices that prelude. This
+    /// method body (once; now in cell mode, ADR 0156) splices that prelude. This
     /// function stays a plain forwarder for now rather than becoming
     /// `threaded_expression(expr)?.close(..)` (§Decision 5): every consumer
     /// not yet migrated (branch arms, loop bodies, cascades, `match:`,

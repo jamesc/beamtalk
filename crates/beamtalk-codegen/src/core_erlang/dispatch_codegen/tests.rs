@@ -63,16 +63,6 @@ fn dict_handler_precedes_list_handler() {
     assert!(handlers_index_of("dict") < handlers_index_of("list"));
 }
 
-/// A self-send in a `class`-side method must route through `class_send`
-/// (`class_method_self_send`), not the actor-instance direct-dispatch path
-/// (`self_dispatch`) — the two key on different `self`-binding conventions
-/// (`ClassSelf` vs `Self`), so trying `self_dispatch` first would resolve a
-/// class-method self-send against the wrong process.
-#[test]
-fn class_method_self_send_precedes_self_dispatch() {
-    assert!(handlers_index_of("class_method_self_send") < handlers_index_of("self_dispatch"));
-}
-
 /// The classifier must stay in sync with the actual reachable auto-exports
 /// on generated class modules. `class_name/0` is reachable via plain
 /// self-send and must short-circuit to a direct call; `superclass` takes the
@@ -1575,7 +1565,6 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
         in_cell_closure: false,
         class_method_selectors: &empty,
         class_name: "C".to_string(),
-        self_var_bound: false,
     };
     let class_ref = |name: &str, package: Option<&str>| Expression::ClassReference {
         name: Identifier::new(name, s()),

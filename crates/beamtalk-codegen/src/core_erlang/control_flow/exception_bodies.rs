@@ -540,13 +540,6 @@ impl CoreErlangGenerator {
                     // bound it to `val_var`).
                     result_var = val_var;
                 }
-            } else if self.is_actor_self_send(expr) {
-                // E2 — a self-send statement threaded `State` through the
-                // dispatch; that lowering is gone (ADR 0156).
-                return Err(Self::non_cell_threaded_lowering_error(
-                    "a `self` send in an `on:do:` / `ensure:` body",
-                    span,
-                ));
             } else if Self::is_local_var_assignment(expr) {
                 // E3 — same shape/mint-order as C2/C3/C4; reused directly.
                 let val_var =
