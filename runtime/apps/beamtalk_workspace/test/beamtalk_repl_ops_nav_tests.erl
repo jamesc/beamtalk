@@ -799,14 +799,7 @@ native_delegate_callers_test_() ->
 %% op must surface all three: the delegate rows alongside the FFI row
 %% (no regression). Unique class name + isolated cleanup.
 delegate_callers_setup() ->
-    XrefPid =
-        case whereis(beamtalk_xref) of
-            undefined ->
-                {ok, P} = beamtalk_xref:start_link(),
-                P;
-            P ->
-                P
-        end,
+    {_, XrefPid} = beamtalk_test_boot:ensure_server(beamtalk_xref),
     beamtalk_test_repl:clear_xref(),
     %% Load the facade so its `__beamtalk_meta/0` + `dispatch_<selector>` exports
     %% are visible to the reflection reads (and the backing-module atom interned

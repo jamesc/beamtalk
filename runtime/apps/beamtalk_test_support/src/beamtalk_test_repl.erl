@@ -52,10 +52,7 @@ xref-backed suites; pair with `clear_xref/0` in cleanup.
 """.
 -spec ensure_xref() -> ok.
 ensure_xref() ->
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    _ = beamtalk_test_boot:ensure_server(beamtalk_xref),
     clear_xref().
 
 -doc """

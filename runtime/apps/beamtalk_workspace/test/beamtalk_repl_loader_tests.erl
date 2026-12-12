@@ -779,33 +779,17 @@ loader_setup() ->
     }),
     %% A live ChangeLog server lets do_emit_change_entry / emit_new_class_entry
     %% append successfully instead of taking only their best-effort catch path.
-    case whereis(beamtalk_workspace_changelog) of
-        undefined ->
-            {ok, _} = beamtalk_workspace_changelog:start_link(#{
-                workspace_id => <<"loader_test_ws">>
-            });
-        _ ->
-            ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_changelog, [
+        #{workspace_id => <<"loader_test_ws">>}
+    ]),
     %% BT-5923: the install jobs run under their own supervisor, as in a workspace.
-    case whereis(beamtalk_workspace_install_job_sup) of
-        undefined -> {ok, _} = beamtalk_workspace_install_job_sup:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_install_job_sup),
     %% BT-5952: method save and remove queue in the single-writer executor.
-    case whereis(beamtalk_workspace_edit_executor) of
-        undefined -> {ok, _} = beamtalk_workspace_edit_executor:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor),
     %% ADR 0105 Phase 1: a live signature-generation store lets
     %% capture_signature_generation/1 actually record into the store instead
     %% of taking only its best-effort catch path (`noproc`).
-    case whereis(beamtalk_workspace_signature_store) of
-        undefined ->
-            {ok, _} = beamtalk_workspace_signature_store:start_link();
-        _ ->
-            ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
     Proj.
 
 loader_teardown(Proj) ->

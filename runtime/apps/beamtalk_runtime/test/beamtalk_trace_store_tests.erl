@@ -29,15 +29,9 @@ telemetry handler callbacks, and telemetry_poller VM stats.
 
 setup() ->
     %% Ensure telemetry is available
-    {ok, _} = application:ensure_all_started(telemetry),
-    {ok, _} = application:ensure_all_started(telemetry_poller),
+    ok = beamtalk_test_boot:telemetry(),
     %% Start the trace store if not already running
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _Pid} = beamtalk_trace_store:start_link();
-        _Pid ->
-            ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     %% Start from empty aggregates: actor sends in earlier suites (recorded
     %% directly since BT-4113) must not leak into these counts.
     beamtalk_trace_store:clear(),
@@ -686,10 +680,7 @@ take_store_direct() ->
             _:_ -> ok
         end,
     beamtalk_test_wait:until(fun() -> whereis(beamtalk_trace_store) =:= undefined end),
-    case whereis(beamtalk_ets_heir) of
-        undefined -> {ok, _} = beamtalk_ets_heir:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_ets_heir),
     {ok, _} = beamtalk_trace_store:start_link(),
     ok.
 

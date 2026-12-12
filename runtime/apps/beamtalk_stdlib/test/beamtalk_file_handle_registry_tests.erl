@@ -30,10 +30,7 @@ Covers the acceptance criteria:
 %%====================================================================
 
 setup() ->
-    case whereis(beamtalk_file_handle_registry) of
-        undefined -> {ok, _} = beamtalk_file_handle_registry:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_file_handle_registry),
     ok.
 
 teardown(_) ->

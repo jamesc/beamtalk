@@ -12,17 +12,19 @@
 use beamtalk_core::compilation::GitReference;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
-use std::process::Command;
 use tracing::{debug, info};
 
 use super::lockfile::LockEntry;
+use crate::commands::git_exec;
 
 // The URL screen lives in `beamtalk-package` so the manifest parser applies the
 // same rules (BT-5068); re-exported so existing `git::validate_git_url` call
 // sites are unchanged.
-pub use beamtalk_package::manifest::{
-    check_git_transport, insecure_git_allowed, redact_url_credentials, validate_git_reference,
-    validate_git_url,
+pub use beamtalk_package::manifest::{validate_git_reference, validate_git_url};
+
+// The transport screen is owned by the git wrapper (BT-6039).
+use crate::commands::git_exec::{
+    check_git_transport, insecure_git_allowed, redact_url_credentials,
 };
 
 /// Refuse a plaintext git URL (`http://`, `git://`) unless
@@ -208,59 +210,14 @@ pub fn resolve_git_dep(
 fn clone_repo(name: &str, url: &str, target: &Utf8Path) -> Result<()> {
     validate_git_url(name, url)?;
 
-    let Some(mut cmd) = clone_command(url, target) else {
-        miette::bail!("Invalid checkout path '{target}' for dependency '{name}'");
-    };
-    let output = cmd
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to execute 'git clone' for dependency '{name}'"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        miette::bail!(
-            "Failed to clone git dependency '{name}' from '{url}'\n\n\
-             git clone failed:\n{stderr}\n\n\
+    git_exec::clone(url, target.as_std_path(), None, git_exec::network_timeout()).map_err(|e| {
+        miette::miette!(
+            "Failed to clone git dependency '{name}' from '{url}'\n\n{e}\n\n\
              Check that the URL is correct and accessible."
-        );
-    }
+        )
+    })?;
 
     Ok(())
-}
-
-/// Build the `git clone` command for [`clone_repo`], or `None` if `target`
-/// has no final path component to clone into.
-///
-/// The command runs with an explicit `current_dir` (`target`'s parent, which
-/// the caller has already created) instead of inheriting the process cwd. The
-/// cwd is process-global and a child captures it at spawn time: if another
-/// thread has temporarily moved the cwd into a directory that it then deletes
-/// (as the `#[serial(cwd)]` unit tests do — `serial` only orders them among
-/// themselves, not against this code), the child starts in a vanished
-/// directory and git fails with "Unable to read current working directory"
-/// (BT-4016). The destination is passed relative to that `current_dir`, so it
-/// lands in the same place whether `target` is absolute or relative.
-fn clone_command(url: &str, target: &Utf8Path) -> Option<Command> {
-    let dest = target.file_name()?;
-    // An empty parent means `target` is a bare relative name, which can only
-    // be relative to the process cwd.
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_str().is_empty())
-        .unwrap_or(Utf8Path::new("."));
-
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-c",
-        "protocol.ext.allow=never",
-        "clone",
-        "--quiet",
-        "--",
-        url,
-        dest,
-    ])
-    .current_dir(parent);
-    Some(cmd)
 }
 
 /// Describe a git reference for use in an error message, e.g. `tag 'v1.0.0'`.
@@ -288,15 +245,14 @@ fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> R
         GitReference::Rev(rev) => rev.clone(),
     };
 
-    let output = Command::new("git")
-        .args(["checkout", "--quiet", "--detach", &checkout_target])
-        .current_dir(repo_path)
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to execute 'git checkout' for dependency '{name}'"))?;
+    let checkout_args = ["checkout", "--quiet", "--detach", checkout_target.as_str()];
+    let output =
+        git_exec::run_local_unchecked(&checkout_args, repo_path.as_std_path()).map_err(|e| {
+            miette::miette!("Failed to run 'git checkout' for dependency '{name}': {e}")
+        })?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success {
+        let stderr = &output.stderr;
         miette::bail!(
             "Failed to check out {ref_type} '{ref_value}' for dependency '{name}'\n\n\
              git checkout failed:\n{stderr}\n\n\
@@ -309,24 +265,20 @@ fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> R
 
 /// Resolve the current HEAD to an exact commit SHA.
 fn resolve_head_sha(name: &str, repo_path: &Utf8Path) -> Result<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repo_path)
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| {
-            format!("Failed to execute 'git rev-parse HEAD' for dependency '{name}'")
+    let output = git_exec::run_local_unchecked(&["rev-parse", "HEAD"], repo_path.as_std_path())
+        .map_err(|e| {
+            miette::miette!("Failed to run 'git rev-parse HEAD' for dependency '{name}': {e}")
         })?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success {
+        let stderr = &output.stderr;
         miette::bail!(
             "Failed to resolve commit SHA for dependency '{name}'\n\n\
              git rev-parse failed:\n{stderr}"
         );
     }
 
-    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let sha = output.stdout_trimmed().to_string();
     if sha.is_empty() {
         miette::bail!("git rev-parse HEAD returned empty SHA for dependency '{name}'");
     }
@@ -353,7 +305,9 @@ pub(super) fn verify_checkout(name: &str, repo_path: &Utf8Path, expected_sha: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
+    use std::process::Command;
     use tempfile::TempDir;
 
     /// BT-5107/BT-5135: plaintext fails on first resolve and locked builds
@@ -379,21 +333,22 @@ mod tests {
     /// a tempdir it is about to delete.
     #[test]
     fn test_clone_command_pins_cwd_to_target_parent() {
-        let cmd =
-            clone_command("file:///repo", Utf8Path::new("/project/_build/deps/my_dep")).unwrap();
-        assert_eq!(
-            cmd.get_current_dir(),
-            Some(std::path::Path::new("/project/_build/deps"))
-        );
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args.last().unwrap(), &"my_dep");
+        let plan = git_exec::clone_plan(
+            "file:///repo",
+            std::path::Path::new("/project/_build/deps/my_dep"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.cwd, std::path::Path::new("/project/_build/deps"));
+        assert_eq!(plan.args.last().unwrap(), "my_dep");
     }
 
     #[test]
     fn test_clone_command_bare_relative_target_clones_into_cwd() {
-        let cmd = clone_command("file:///repo", Utf8Path::new("my_dep")).unwrap();
-        assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new(".")));
-        assert!(clone_command("file:///repo", Utf8Path::new("/")).is_none());
+        let plan =
+            git_exec::clone_plan("file:///repo", std::path::Path::new("my_dep"), None).unwrap();
+        assert_eq!(plan.cwd, std::path::Path::new("."));
+        assert!(git_exec::clone_plan("file:///repo", std::path::Path::new("/"), None).is_none());
     }
 
     /// Create a bare git repo with a single commit, a tag, and a branch.
@@ -436,20 +391,6 @@ mod tests {
         }
         let url = format!("file://{path_str}");
         (repo_dir, url, sha)
-    }
-
-    fn run_git(dir: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
     fn get_git_sha(dir: &std::path::Path) -> String {

@@ -42,10 +42,7 @@ precheck_setup() ->
     %% ADR 0105 Phase 1: `previous/3` (the precheck's signature-diff
     %% baseline) needs a live store — without it every diff degrades to
     %% `noproc`, matching `beamtalk_repl_loader_tests.erl`'s same fixture note.
-    case whereis(beamtalk_workspace_signature_store) of
-        undefined -> {ok, _} = beamtalk_workspace_signature_store:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
     beamtalk_test_repl:clear_xref(),
     beamtalk_compiler_server:clear_classes(),
     ok.

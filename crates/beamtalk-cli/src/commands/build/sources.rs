@@ -4,7 +4,9 @@
 //! Source-file discovery, module-name computation, and per-file Core Erlang /
 //! BEAM compilation (Pass 2).
 
-use crate::beam_compiler::{BeamCompiler, CompileContext, compile_source_with_bindings};
+use crate::beam_compiler::{
+    BeamCompiler, BeamProfile, CompileContext, compile_source_with_bindings,
+};
 use beamtalk_core::file_walker::{FileWalker, collect_project_source_files};
 use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -229,6 +231,7 @@ pub(crate) fn compile_file(
 pub(crate) fn compile_to_beam(
     build_dir: &Utf8Path,
     core_files: &[Utf8PathBuf],
+    optimize_beam: bool,
     changed_count: usize,
     unchanged_count: usize,
     total_files: usize,
@@ -249,7 +252,12 @@ pub(crate) fn compile_to_beam(
     let beam_count = if core_files.is_empty() {
         0
     } else {
-        let compiler = BeamCompiler::new(build_dir.to_path_buf());
+        let compiler =
+            BeamCompiler::new(build_dir.to_path_buf()).with_beam_profile(if optimize_beam {
+                BeamProfile::Optimized
+            } else {
+                BeamProfile::Dev
+            });
         let beam_files = compiler
             .compile_batch(core_files)
             .wrap_err("Failed to compile Core Erlang to BEAM")?;

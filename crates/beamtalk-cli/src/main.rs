@@ -707,6 +707,11 @@ fn dispatch_command(command: Command) -> Result<()> {
             }
             if escript {
                 let project_root = camino::Utf8PathBuf::from(&path);
+                // An escript is a deliverable: full BEAM optimisation (BT-5993).
+                let options = beamtalk_core::CompilerOptions {
+                    optimize_beam: true,
+                    ..options
+                };
                 commands::escript::build_escript(
                     &project_root,
                     entry.as_deref(),
@@ -737,7 +742,9 @@ fn dispatch_command(command: Command) -> Result<()> {
             no_include_erts,
             upgrade_from,
         } => {
+            // A release is a deliverable: full BEAM optimisation (BT-5993).
             let options = beamtalk_core::CompilerOptions {
+                optimize_beam: true,
                 ..Default::default()
             };
             let project_root = camino::Utf8PathBuf::from(&path);

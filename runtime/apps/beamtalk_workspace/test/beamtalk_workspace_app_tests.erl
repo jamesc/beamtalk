@@ -318,13 +318,9 @@ in which case cleanup leaves it alone.
 """.
 -spec ensure_workspace_app_sup() -> owned | not_owned.
 ensure_workspace_app_sup() ->
-    case whereis(beamtalk_workspace_app_sup) of
-        undefined ->
-            {ok, Pid} = beamtalk_workspace_app_sup:start_link(),
-            true = erlang:unlink(Pid),
-            owned;
-        _Pid ->
-            not_owned
+    case beamtalk_test_boot:ensure_server(beamtalk_workspace_app_sup, [], #{unlink => true}) of
+        {started, _} -> owned;
+        {running, _} -> not_owned
     end.
 
 -doc """

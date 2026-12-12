@@ -3718,10 +3718,7 @@ unchanged_state_publishes_nothing_test_() ->
     end}.
 
 bt2717_watch_setup() ->
-    case whereis(beamtalk_object_watch) of
-        undefined -> {ok, _} = beamtalk_object_watch:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_object_watch),
     [beamtalk_object_watch:unsubscribe(P, self()) || P <- beamtalk_object_watch:watched_pids()],
     ok.
 

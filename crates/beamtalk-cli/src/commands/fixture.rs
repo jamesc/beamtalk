@@ -157,6 +157,7 @@ impl FixtureCompiler<'_> {
                     // assertions paired with `// =>` comments; skip the
                     // module-expression lint to avoid false positives.
                     skip_module_expression_lint: true,
+                    optimize_beam: false,
                     warnings_as_errors: self.warnings_as_errors,
                     current_package: None,
                     knowledge_scope: beamtalk_core::semantic_analysis::KnowledgeScope::default(),
