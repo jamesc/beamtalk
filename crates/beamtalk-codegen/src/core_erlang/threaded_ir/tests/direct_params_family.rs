@@ -30,9 +30,7 @@ fn self_bind(source: VersionedVar, target: VersionedVar) -> ThreadedStmt {
 /// `1 to: 3 do: [:i | self.m := ...; seen := seen + 1]` as a `DirectParams` loop: `Seen` is the
 /// one threaded local, `family` the extra `produces` entry (if any).
 fn loop_writing_self(mode: ThreadingMode, family: Option<VersionedVar>) -> Vec<ThreadedStmt> {
-    let seed = family
-        .clone()
-        .unwrap_or_else(|| self_var(0, FRAME));
+    let seed = family.clone().unwrap_or_else(|| self_var(0, FRAME));
     let mut produces = vec![local("seen", 0, FRAME)];
     produces.extend(family);
     vec![ThreadedStmt::ConditionalLoop {
@@ -69,7 +67,10 @@ fn not_carried() -> VerifyError {
 #[test]
 fn a_direct_params_loop_that_writes_self_without_carrying_it_is_rejected() {
     let ir = loop_writing_self(ThreadingMode::DirectParams, None);
-    assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), vec![not_carried()]);
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ValueType),
+        vec![not_carried()]
+    );
 }
 
 #[test]
