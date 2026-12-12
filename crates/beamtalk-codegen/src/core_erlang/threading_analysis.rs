@@ -136,27 +136,12 @@ impl CoreErlangGenerator {
             || self.value_block_needs_threading(&block_analysis::analyze_block(block))
     }
 
-    /// BT-3982: whether `expr` (paren-unwrapped) is an evaluated literal block
-    /// (`beamtalk_core`'s `literal_block_value_send`) inlined with its writes
-    /// threaded ([`Self::evaluated_block_inlines_with_mutations`]), outside the
-    /// REPL, whichever lowering takes it in the frame it is compiled in (the
-    /// producer, or the Tier 2 inline call). Frame-independent, so a loop's
-    /// plan, decided in the enclosing frame, reads the same answer the body's
-    /// own frame would: the body's mode is chosen for it exactly as before
-    /// BT-3982, when every such block was a Tier 2 inline call.
-    pub(in crate::core_erlang) fn is_inlined_evaluated_block(&self, expr: &Expression) -> bool {
-        !self.is_repl_mode()
-            && beamtalk_core::semantic_analysis::block_facts::literal_block_value_send(expr)
-                .is_some_and(|(block, _)| self.evaluated_block_yields_state_tuple(block))
-    }
-
     /// Whether the evaluated literal block `block` is inlined with its writes
     /// threaded AND yields a `{Value, State}` tuple
     /// ([`Self::evaluated_block_threads_writes`] outside a value-type method,
     /// which splices its body as plain `let`s instead). The one rule the
-    /// statement classifier (`is_tier2_value_call`'s literal-block arm) and the
-    /// loop plan ([`Self::is_inlined_evaluated_block`]) read; it is exactly the
-    /// rule `is_tier2_value_call` applied before BT-3982 in every context, the
+    /// statement classifier (`is_tier2_value_call`'s literal-block arm) reads;
+    /// it is exactly the rule `is_tier2_value_call` applied before BT-3982 in every context, the
     /// REPL included.
     pub(in crate::core_erlang) fn evaluated_block_yields_state_tuple(&self, block: &Block) -> bool {
         self.context != CodeGenContext::ValueType && self.evaluated_block_threads_writes(block)

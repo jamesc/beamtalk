@@ -309,35 +309,32 @@ fn value_type_keeps_the_nested_counted_loop_guard() {
 /// evaluated on a threaded local) or a list op nested in a counted loop: the
 /// shapes the other `DirectParams` guards are about. BT-6033 retired
 /// `has_non_tuple_safe_list_op`: the nested list ops here are tuple-acc folds
-/// now, and `has_tier2_threaded_assign` is what keeps the rest on `StateAcc`.
+/// now, and BT-6098 lifted the tier-2 guard that kept the rest on `StateAcc`.
 const TIER2_INNERS: &[&str] = &[
     "1 to: 2 do: [:x | t := [:v | v + 1] value: t]",
     "1 to: 2 do: [:x | t := [t := t + x. t] value]",
     "1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]",
     "2 timesRepeat: [#(1, 2) do: [:x | t := t + x. #(3) do: [:y | t := t + y]]]",
-    // BT-6033: more evaluated blocks that write `t`: the guard that stays and
-    // keeps the `StateAcc` count above the floor below.
+    // BT-6033: more evaluated blocks that write `t` (BT-6098: no guard keeps
+    // them on `StateAcc`).
     "2 timesRepeat: [t := [t := t + 1. t] value]",
     "1 to: 4 by: 2 do: [:x | t := [t := t + x. t] value]",
     "1 to: 2 do: [:y | 1 to: 2 do: [:x | t := [t := t + x. t] value]]",
     "1 to: 2 do: [:x | t := [t := t * 2. t + x] value]",
 ];
 
-/// Proof 1b: the lift is conditional on the inner counted loop. These inner
-/// shapes trip a scope-independent guard of their own (an evaluated block that
-/// writes `t` is a tier-2 value call on a threaded local; a `do:` with a
-/// conditional write was a nested list op the tuple accumulator could not
-/// carry until BT-6033), so the inner loop is `StateAcc` and returns `{value, StateAcc}`, which only a
-/// `StateAcc` outer loop unpacks. The verifier cannot see a `StateAcc` fold
-/// under a `DirectParams` loop on generated code (each fold is verified on its
-/// own), so this is the proof: in every cell, a
-/// `StateAcc` loop means no `DirectParams` loop around it, in each lifted
-/// outer form. Every cell also passes the verifier and `erlc`. One method per
-/// module, so the census modes are that method's own.
+/// Proof 1b (BT-6098): these inner shapes used to trip a scope-independent
+/// guard of their own (an evaluated block that writes `t` was a tier-2 value
+/// call on a threaded local), so the inner loop was `StateAcc` and returned
+/// `{value, StateAcc}`, which only a `StateAcc` outer loop unpacks. The guard is
+/// gone: the evaluated block hands its locals back as a tuple the loop rebinds,
+/// so in every cell, in each outer form, no loop is `StateAcc` at all, and every
+/// cell passes the verifier and `erlc`. One method per module, so the census
+/// modes are that method's own.
 #[test]
-fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
+fn tier2_inner_loops_nested_in_cell_scope_loops_are_never_state_acc() {
     let mut rows = Vec::new();
-    let mut state_acc_cells = 0;
+    let mut direct_cells = 0;
     for &scope in CELL_SCOPES {
         for (o, outer) in OUTERS.iter().enumerate() {
             for (i, inner) in TIER2_INNERS.iter().enumerate() {
@@ -345,10 +342,11 @@ fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
                 super::assert_parses(&src);
                 assert_eq!(verifier_report(&src, None), None, "{scope:?} {o} {i}");
                 let found = modes(&src, None);
-                let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
-                let direct = found.iter().any(|(_, m)| m == "DirectParams");
-                assert!(!(state_acc && direct), "{scope:?} {o} {i}: {found:?}");
-                state_acc_cells += usize::from(state_acc);
+                assert!(
+                    found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+                    "{scope:?} {o} {i}: {found:?}"
+                );
+                direct_cells += usize::from(found.iter().any(|(_, m)| m == "DirectParams"));
                 if erlc_available() {
                     rows.push((format!("{scope:?} {o} {i}"), codegen(&src)));
                 }
@@ -356,8 +354,8 @@ fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
         }
     }
     assert!(
-        state_acc_cells >= 20,
-        "{state_acc_cells}: the shapes no longer reach StateAcc"
+        direct_cells >= 20,
+        "{direct_cells}: the grid is vacuous (no cell has a DirectParams loop)"
     );
     assert_all_compile_through_erlc(&rows);
 }

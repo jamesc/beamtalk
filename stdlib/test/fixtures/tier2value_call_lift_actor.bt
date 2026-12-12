@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6098: a threaded local assigned from an evaluated block that writes it
+// (`acc := [acc := acc + x. acc] value`) is a plain loop in a cell scope: the
+// block hands its locals back as a tuple the loop rebinds, so the loop is never
+// `StateAcc` for it. The answers are asserted in
+// stdlib/test/tier2value_call_lift_test.bt (the class-side column is
+// tier2value_call_lift_class.bt); the compile-side proof is
+// `cell_loop_guard_lift_corpus` and `nested_counted_loop_lift_corpus` in
+// beamtalk-codegen.
+
+Actor subclass: Tier2ValueCallLiftActor
+  state: total = 0
+
+  toDoAssigned =>
+    acc := 0
+    1 to: 3 do: [:x | acc := [acc := acc + x. acc] value]
+    acc
+
+  toDoWithArgument =>
+    acc := 0
+    1 to: 3 do: [:x | acc := [:v | acc := acc + v. acc * 2] value: x]
+    acc
+
+  toDoValueIsNotTheLocal =>
+    acc := 0
+    1 to: 3 do: [:x | acc := [acc := acc + x. x] value]
+    acc
+
+  whileAssigned =>
+    acc := 0
+    i := 0
+    [i < 3] whileTrue: [i := i + 1. acc := [acc := acc + i. acc] value]
+    acc
+
+  withFieldWrite =>
+    acc := 0
+    1 to: 3 do: [:x | acc := [acc := acc + x. self.total := self.total + 1. acc] value]
+    #[acc, self.total]
