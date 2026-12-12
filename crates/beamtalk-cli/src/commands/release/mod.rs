@@ -96,7 +96,7 @@ pub fn build_release(
     // (ADR 0125 §1.3), and the app closure needs it and every dependency's
     // .app to already exist under `_build/`.
     eprintln!("Building...");
-    super::build::build(project_root.as_str(), options, force)?;
+    super::build::build(env, project_root.as_str(), options, force)?;
 
     let layout = BuildLayout::new(project_root);
     let release_cfg = &parsed.release;

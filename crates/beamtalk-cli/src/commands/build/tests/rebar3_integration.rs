@@ -13,6 +13,7 @@ use beamtalk_package::manifest::{self, NativeDependencyMap, NativeOverrideMap};
 
 #[test]
 fn test_generate_rebar_config_basic() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -37,7 +38,7 @@ fn test_generate_rebar_config_basic() {
     );
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
 
     assert!(config_path.exists(), "rebar.config should be created");
     let content = fs::read_to_string(&config_path).unwrap();
@@ -70,6 +71,7 @@ fn test_generate_rebar_config_basic() {
 
 #[test]
 fn test_generate_rebar_config_with_native_dir() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -89,7 +91,7 @@ fn test_generate_rebar_config_with_native_dir() {
     );
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
     let content = fs::read_to_string(&config_path).unwrap();
 
     // rebar3 only handles hex deps — native/*.erl compiled separately via erlc
@@ -105,6 +107,7 @@ fn test_generate_rebar_config_with_native_dir() {
 
 #[test]
 fn test_generate_rebar_config_with_native_include() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -126,7 +129,7 @@ fn test_generate_rebar_config_with_native_include() {
     );
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
     let content = fs::read_to_string(&config_path).unwrap();
 
     // rebar3 only handles hex deps — native/*.erl compiled separately via erlc
@@ -210,6 +213,7 @@ fn test_aggregate_native_dependencies_root_only() {
 
 #[test]
 fn test_generate_rebar_config_path_lives_in_build_tree() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -225,7 +229,7 @@ fn test_generate_rebar_config_path_lives_in_build_tree() {
     );
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
 
     // Config should be in _build/dev/native/
     let expected_suffix = Utf8PathBuf::from("_build/dev/native/rebar.config");
@@ -346,6 +350,7 @@ fn git_dep(name: &str, url: &str, reference: GitReference) -> manifest::NativeDe
 
 #[test]
 fn test_generate_rebar_config_git_deps() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -371,7 +376,7 @@ fn test_generate_rebar_config_git_deps() {
     }
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
     let content = fs::read_to_string(&config_path).unwrap();
 
     assert!(
@@ -393,6 +398,7 @@ fn test_generate_rebar_config_git_deps() {
 
 #[test]
 fn test_generate_rebar_config_overrides() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -420,7 +426,7 @@ fn test_generate_rebar_config_overrides() {
         },
     );
 
-    let config_path = generate_rebar_config(&project_path, &deps, &overrides).unwrap();
+    let config_path = generate_rebar_config(env, &project_path, &deps, &overrides).unwrap();
     let content = fs::read_to_string(&config_path).unwrap();
 
     assert!(
@@ -476,12 +482,13 @@ fn locked_git(
 
 #[test]
 fn test_generate_rebar_config_uses_manifest_sources_only() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let deps = dep_map(vec![hex_dep("gun", "~> 2.1")]);
 
     let config_path =
-        generate_rebar_config(&project_path, &deps, &NativeOverrideMap::new()).unwrap();
+        generate_rebar_config(env, &project_path, &deps, &NativeOverrideMap::new()).unwrap();
     let content = fs::read_to_string(&config_path).unwrap();
     assert!(content.contains(r#"{gun, "~> 2.1"}"#), "{content}");
 }

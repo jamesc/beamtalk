@@ -381,6 +381,7 @@ fn load_dependency_stub_registries_no_collision_for_disjoint_functions() {
 
 #[test]
 fn test_build_fails_on_broken_stub_file() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // BT-4550: a syntax-broken `stubs/` file yields error-severity
     // diagnostics — the build must fail instead of exiting 0 with errors
     // in its summary.
@@ -399,7 +400,7 @@ fn test_build_fails_on_broken_stub_file() {
         "class Foo { @@@@invalid syntax }",
     );
 
-    let err = build(project_path.as_str(), &default_options(), true)
+    let err = build(env, project_path.as_str(), &default_options(), true)
         .expect_err("build should fail on broken stub file");
     assert!(
         flat_report(&err).contains("stub declarations contain errors"),

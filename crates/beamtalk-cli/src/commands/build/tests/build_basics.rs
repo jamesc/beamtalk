@@ -201,10 +201,11 @@ fn test_compile_file_with_syntax_error() {
 
 #[test]
 fn test_build_empty_directory() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
     let err = result.expect_err("an empty project has nothing to build");
     assert!(
         err.to_string().contains("No .bt source files found"),
@@ -214,12 +215,13 @@ fn test_build_empty_directory() {
 
 #[test]
 fn test_build_single_file() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
     write_test_file(&src_path.join("main.bt"), "main := [42].");
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     // If escript is not available, the test should fail at the BEAM compilation stage
     // We allow this in CI environments
@@ -235,6 +237,7 @@ fn test_build_single_file() {
 
 #[test]
 fn test_build_multiple_files() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -242,7 +245,7 @@ fn test_build_multiple_files() {
     write_test_file(&src_path.join("file1.bt"), "test1 := [1].");
     write_test_file(&src_path.join("file2.bt"), "test2 := [2].");
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     // If escript is not available, the test should fail at the BEAM compilation stage
     // We allow this in CI environments
@@ -258,6 +261,7 @@ fn test_build_multiple_files() {
 
 #[test]
 fn test_build_with_manifest() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -267,7 +271,7 @@ fn test_build_with_manifest() {
         "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -281,6 +285,7 @@ fn test_build_with_manifest() {
 
 #[test]
 fn test_build_with_malformed_manifest() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -290,7 +295,7 @@ fn test_build_with_malformed_manifest() {
         "this is not valid toml {{{{",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
     let err = result.expect_err("Expected build to fail due to malformed manifest");
     let error_msg = crate::commands::test_support::flat_report(&err);
     assert!(

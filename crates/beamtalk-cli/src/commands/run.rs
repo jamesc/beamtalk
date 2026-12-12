@@ -157,13 +157,14 @@ pub fn run(
 
 /// Auto-build the Beamtalk runtime in dev mode if its ebin directory is missing.
 fn ensure_runtime_built(
+    env: &Env,
     runtime_dir: &std::path::Path,
     layout: repl_startup::RuntimeLayout,
     paths: &repl_startup::BeamPaths,
 ) -> Result<()> {
     if layout == repl_startup::RuntimeLayout::Dev && !paths.runtime_ebin.exists() {
         info!("Building Beamtalk runtime...");
-        let status = crate::commands::build::native::rebar3_tool_command()?
+        let status = crate::commands::build::native::rebar3_tool_command(env)?
             .arg("compile")
             .current_dir(runtime_dir)
             .status()
@@ -241,6 +242,7 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
 fn prepare_eval_environment(
+    env: &Env,
     project_root: &Utf8PathBuf,
     root_package: &str,
     class_name: &str,
@@ -250,6 +252,7 @@ fn prepare_eval_environment(
 ) -> Result<Vec<OsString>> {
     eprintln!("Building...");
     super::build::build(
+        env,
         project_root.as_str(),
         &beamtalk_core::CompilerOptions::default(),
         false,
@@ -260,7 +263,7 @@ fn prepare_eval_environment(
         layout,
         paths,
     } = repl_startup::discover_beam_paths()?;
-    ensure_runtime_built(&runtime_dir, layout, &paths)?;
+    ensure_runtime_built(env, &runtime_dir, layout, &paths)?;
 
     let layout = BuildLayout::new(project_root);
 
@@ -337,6 +340,7 @@ fn run_script(
     info!(class = %class_name, selector = %selector, "Running script");
 
     let args = prepare_eval_environment(
+        env,
         project_root,
         &pkg.name,
         class_name,
@@ -665,6 +669,7 @@ fn run_package_as_otp_application(
 
     eprintln!("Building...");
     super::build::build(
+        env,
         project_root.as_str(),
         &beamtalk_core::CompilerOptions::default(),
         false,
@@ -675,7 +680,7 @@ fn run_package_as_otp_application(
         layout,
         paths: beam_paths,
     } = repl_startup::discover_beam_paths()?;
-    ensure_runtime_built(&runtime_dir, layout, &beam_paths)?;
+    ensure_runtime_built(env, &runtime_dir, layout, &beam_paths)?;
 
     let layout = BuildLayout::new(project_root);
 

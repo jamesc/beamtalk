@@ -116,12 +116,12 @@ pub(crate) fn package_module_name(
 /// package naming convention for package builds) and the corresponding
 /// `.core` output path.
 pub(crate) fn compute_file_module_pairs(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
 ) -> Result<Vec<(Utf8PathBuf, String, Utf8PathBuf)>> {
-    let pkg_manifest = env.pkg_manifest();
+    let pkg_manifest = build_env.pkg_manifest();
     let mut pairs = Vec::new();
 
-    for file in &env.source_files {
+    for file in &build_env.source_files {
         let stem = file
             .file_stem()
             .ok_or_else(|| miette::miette!("File '{}' has no name", file))?;
@@ -137,11 +137,11 @@ pub(crate) fn compute_file_module_pairs(
         // ADR 0026: Package mode uses bt@{package}@{relative_path} naming
         // ADR 0016: Single-file mode uses bt@{module} naming
         let module_name = if let Some(pkg) = pkg_manifest {
-            package_module_name(file, env.source_root.as_deref(), &pkg.name)?
+            package_module_name(file, build_env.source_root.as_deref(), &pkg.name)?
         } else {
             crate::commands::util::bt_module_name_from_stem(stem)
         };
-        let core_file = env.build_dir.join(format!("{module_name}.core"));
+        let core_file = build_env.build_dir.join(format!("{module_name}.core"));
         pairs.push((file.clone(), module_name, core_file));
     }
 

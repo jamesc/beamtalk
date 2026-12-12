@@ -10,6 +10,7 @@ use beamtalk_core::build_layout::BuildLayout;
 
 #[test]
 fn build_succeeds_with_a_path_dependency_that_has_unknown_manifest_keys() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -35,7 +36,7 @@ fn build_succeeds_with_a_path_dependency_that_has_unknown_manifest_keys() {
     );
     write_test_file(&app.join("src/main.bt"), "main := [42].");
 
-    build(app.as_str(), &default_options(), false)
+    build(env, app.as_str(), &default_options(), false)
         .expect("a dependency's unknown manifest keys must not fail the build");
 
     let dep_ebin = BuildLayout::new(&app).dep_ebin_dir("helper");
@@ -48,6 +49,7 @@ fn build_succeeds_with_a_path_dependency_that_has_unknown_manifest_keys() {
 /// The project's *own* manifest stays strict: an unknown key there is a typo.
 #[test]
 fn build_rejects_unknown_keys_in_the_project_manifest() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(
@@ -55,6 +57,6 @@ fn build_rejects_unknown_keys_in_the_project_manifest() {
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\nnmae = \"typo\"\n",
     );
     write_test_file(&project.join("src/main.bt"), "main := [42].");
-    let err = build(project.as_str(), &default_options(), false).unwrap_err();
+    let err = build(env, project.as_str(), &default_options(), false).unwrap_err();
     assert!(format!("{err:?}").contains("nmae"), "{err:?}");
 }
