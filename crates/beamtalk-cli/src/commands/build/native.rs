@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use tracing::{debug, info, instrument, warn};
 
 use crate::commands::deps::lockfile::{NativeLockSource, NativePackageLock};
+use crate::commands::git_exec;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::compilation::GitReference;
 use beamtalk_package::manifest::{
@@ -679,10 +680,10 @@ pub(crate) fn rebar3_restricted_env_hint() -> &'static str {
 /// `beamtalk.lock`: option/helper-transport rejection plus the plaintext rule.
 fn screen_native_git_url(name: &str, url: &str) -> Result<()> {
     manifest::validate_git_url(name, url)?;
-    manifest::check_git_transport(
+    git_exec::check_git_transport(
         &format!("Native dependency '{name}'"),
         url,
-        manifest::insecure_git_allowed(),
+        git_exec::insecure_git_allowed(),
     )
 }
 
@@ -715,7 +716,7 @@ fn screen_resolved_native_git_urls(
     for pkg in packages {
         if let NativeLockSource::Git { url, .. } = &pkg.source {
             let screened = manifest::validate_git_url(&pkg.name, url).and_then(|()| {
-                manifest::check_git_transport(
+                git_exec::check_git_transport(
                     &format!("Native dependency '{}' (resolved by rebar3)", pkg.name),
                     url,
                     allow_insecure,
@@ -1197,7 +1198,7 @@ fn compile_with_rebar3(
     let abs_base_dir = beamtalk_core::paths::canonicalize(rebar_base_dir.as_std_path())
         .into_diagnostic()
         .wrap_err("Failed to canonicalize rebar base dir")?;
-    let allow_insecure = manifest::insecure_git_allowed();
+    let allow_insecure = git_exec::insecure_git_allowed();
     let locked = existing_lock.as_ref().map(|lock| &lock.native_packages);
     let git_protocols = native_git_allowed_protocols(native_deps, locked, allow_insecure);
     let rebar3_command = |subcommand: &str| {

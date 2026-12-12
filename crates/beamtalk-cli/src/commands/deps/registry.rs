@@ -71,10 +71,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
-use std::process::Command;
 use tracing::{debug, info, warn};
 
 use crate::commands::fs_retry::{remove_dir_all_retrying, rename_retrying};
+use crate::commands::git_exec;
 use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
@@ -486,7 +486,7 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
             return Ok(index_dir);
         }
 
-        info!(url = %super::git::redact_url_credentials(url), "Refreshing registry index");
+        info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
         if fast_forward_index(&index_dir) {
             return Ok(index_dir);
         }
@@ -714,11 +714,7 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
 /// Try to fast-forward an existing index clone. Returns `false` when the
 /// caller should fall back to a fresh clone.
 fn fast_forward_index(index_dir: &Utf8Path) -> bool {
-    Command::new("git")
-        .args(["pull", "--quiet", "--ff-only"])
-        .current_dir(index_dir)
-        .output()
-        .is_ok_and(|out| out.status.success())
+    git_exec::run_network(&["pull", "--quiet", "--ff-only"], index_dir.as_std_path()).is_ok()
 }
 
 /// Clone the registry index into `target`, replacing anything already there.
@@ -740,11 +736,7 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
     // can't reach `git clone`.
     super::git::validate_git_url("<registry>", url)?;
     // Same plaintext rule as dependency URLs (BT-5135).
-    super::git::check_git_transport(
-        "The registry index",
-        url,
-        super::git::insecure_git_allowed(),
-    )?;
+    git_exec::check_git_transport("The registry index", url, git_exec::insecure_git_allowed())?;
 
     if target.exists() {
         std::fs::remove_dir_all(target)
@@ -775,42 +767,23 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
     }
 
     info!(url, %target, "Cloning registry index");
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-c",
-        "protocol.ext.allow=never",
-        "clone",
-        "--quiet",
-        "--depth",
-        "1",
-        "--",
+    // The shared clone plan runs from `target`'s parent rather than the process
+    // cwd, which is global and can be changed or deleted by another thread
+    // (Windows surfaces that as a spurious "Unable to read current working
+    // directory" failure); `parent` was just created above.
+    git_exec::clone(
         url,
-        target.as_str(),
-    ]);
-    // Run from `parent` rather than inheriting the process's current
-    // directory: the process cwd is global, so a `git clone`
-    // spawned without an explicit `current_dir` can be handed a directory
-    // another thread is concurrently changing (or has since deleted) —
-    // Windows surfaces that as a spurious "Unable to read current working
-    // directory" clone failure. `parent` was just created above, so it is
-    // stable for the lifetime of this call.
-    if let Some(parent) = parent {
-        cmd.current_dir(parent);
-    }
-    let output = cmd
-        .output()
-        .into_diagnostic()
-        .wrap_err("Failed to execute 'git clone' for the registry index")?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        miette::bail!(
-            "Failed to clone the package registry from '{url}'\n\n\
-             git clone failed:\n{stderr}\n\n  \
-             Check the URL and your network connection, or point {REGISTRY_ENV_VAR} at a \
-             local registry index directory."
-        );
-    }
+        target.as_std_path(),
+        Some(1),
+        git_exec::network_timeout(),
+    )
+    .map_err(|e| {
+        miette::miette!(
+            "Failed to clone the package registry from '{url}'\n\n{e}\n\n  \
+                 Check the URL and your network connection, or point {REGISTRY_ENV_VAR} at a \
+                 local registry index directory."
+        )
+    })?;
 
     Ok(())
 }
@@ -1271,6 +1244,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::IsolatedRegistryCache;
     use super::*;
+    use crate::commands::test_support::run_git;
     use crate::commands::test_support::utf8;
     use crate::commands::util::to_forward_slash;
     use beamtalk_workspace::test_cwd::with_cwd;
@@ -1632,19 +1606,6 @@ git = "g"
     // ── Git-backed index ─────────────────────────────────────────────
     //
     // Exercised through a local `file://` repository, so still network-free.
-
-    fn run_git(dir: &std::path::Path, args: &[&str]) {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 
     /// A git repository serving as a registry index. Returns the repo dir and
     /// a `file://` URL for it.

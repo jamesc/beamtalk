@@ -28,9 +28,9 @@
 
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
-use std::process::Command;
 
 use crate::commands::deps::registry::{self, RegistryEntry, RegistryLocation};
+use crate::commands::git_exec;
 use crate::commands::toml_utils::escape_toml_string;
 use crate::commands::util::find_project_root;
 use beamtalk_package::manifest::{self, validate_exact_version};
@@ -202,15 +202,13 @@ pub fn run(dry_run: bool) -> Result<()> {
 
 /// Ensure the git working tree has no uncommitted changes (staged or unstaged).
 fn ensure_clean_working_tree(project_root: &Utf8Path) -> Result<()> {
-    let output = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(project_root)
-        .output()
-        .into_diagnostic()
-        .wrap_err("Failed to run 'git status'")?;
+    let output =
+        git_exec::run_local_unchecked(&["status", "--porcelain"], project_root.as_std_path())
+            .into_diagnostic()
+            .wrap_err("Failed to run 'git status'")?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success {
+        let stderr = &output.stderr;
         miette::bail!(
             "Failed to check git status in '{project_root}':\n{stderr}\n\n  \
              Is this a git repository?"
@@ -221,7 +219,7 @@ fn ensure_clean_working_tree(project_root: &Utf8Path) -> Result<()> {
         miette::bail!(
             "The git working tree has uncommitted changes — commit or stash them before \
              publishing:\n\n{}",
-            String::from_utf8_lossy(&output.stdout)
+            output.stdout
         );
     }
 
@@ -231,14 +229,12 @@ fn ensure_clean_working_tree(project_root: &Utf8Path) -> Result<()> {
 /// Read the `origin` remote's URL — it becomes the registry index entry's
 /// `git` field.
 fn get_origin_remote_url(project_root: &Utf8Path) -> Result<String> {
-    let output = Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .current_dir(project_root)
-        .output()
-        .into_diagnostic()
-        .wrap_err("Failed to run 'git remote get-url origin'")?;
+    let output =
+        git_exec::run_local_unchecked(&["remote", "get-url", "origin"], project_root.as_std_path())
+            .into_diagnostic()
+            .wrap_err("Failed to run 'git remote get-url origin'")?;
 
-    if !output.status.success() {
+    if !output.success {
         miette::bail!(
             "No 'origin' remote is configured for this repository.\n\n  \
              'beamtalk publish' needs a git remote named 'origin' — its URL becomes the \
@@ -246,7 +242,7 @@ fn get_origin_remote_url(project_root: &Utf8Path) -> Result<String> {
         );
     }
 
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let url = output.stdout_trimmed().to_string();
     if url.is_empty() {
         miette::bail!("The 'origin' remote has an empty URL");
     }
@@ -298,13 +294,10 @@ fn strip_url_credentials(url: &str) -> String {
 /// happens to be.
 fn get_git_identity(project_root: &Utf8Path) -> Result<(String, String)> {
     let read = |key: &str| -> Result<String> {
-        let output = Command::new("git")
-            .args(["config", key])
-            .current_dir(project_root)
-            .output()
+        let output = git_exec::run_local_unchecked(&["config", key], project_root.as_std_path())
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to run 'git config {key}'"))?;
-        if !output.status.success() {
+        if !output.success {
             miette::bail!(
                 "git has no '{key}' configured for this repository.\n\n  \
                  'beamtalk publish' commits the registry index update using your git \
@@ -312,7 +305,7 @@ fn get_git_identity(project_root: &Utf8Path) -> Result<(String, String)> {
                  git config user.email you@example.com"
             );
         }
-        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let value = output.stdout_trimmed().to_string();
         if value.is_empty() {
             miette::bail!(
                 "git's '{key}' is configured but empty.\n\n  \
@@ -361,18 +354,18 @@ fn is_entry_committed(
         RegistryLocation::LocalDir(_) => Ok(true),
         RegistryLocation::Git(_) => {
             let rel_path = format!("packages/{name}.toml");
-            let output = Command::new("git")
-                .args(["cat-file", "-e", &format!("HEAD:{rel_path}")])
-                .current_dir(index_root)
-                .output()
-                .into_diagnostic()
-                .wrap_err_with(|| {
-                    format!(
-                        "Failed to check whether '{rel_path}' is committed in the registry \
+            let output = git_exec::run_local_unchecked(
+                &["cat-file", "-e", &format!("HEAD:{rel_path}")],
+                index_root.as_std_path(),
+            )
+            .into_diagnostic()
+            .wrap_err_with(|| {
+                format!(
+                    "Failed to check whether '{rel_path}' is committed in the registry \
                          index at '{index_root}'"
-                    )
-                })?;
-            Ok(output.status.success())
+                )
+            })?;
+            Ok(output.success)
         }
     }
 }
@@ -415,34 +408,30 @@ fn ensure_tag_absent(
     location: &RegistryLocation,
     index_root: &Utf8Path,
 ) -> Result<()> {
-    let local = Command::new("git")
-        .args(["tag", "--list", tag])
-        .current_dir(project_root)
-        .output()
+    let local = git_exec::run_local_unchecked(&["tag", "--list", tag], project_root.as_std_path())
         .into_diagnostic()
         .wrap_err("Failed to list local git tags")?;
-    if !local.status.success() {
-        let stderr = String::from_utf8_lossy(&local.stderr);
+    if !local.success {
+        let stderr = &local.stderr;
         miette::bail!("Failed to check local tags:\n{stderr}");
     }
-    let local_exists = !String::from_utf8_lossy(&local.stdout).trim().is_empty();
+    let local_exists = !local.stdout_trimmed().is_empty();
 
     // Checking `origin` needs network access; a tag already known to exist
     // locally does not. When the remote check itself fails (offline, VPN
     // down) and there's a local tag to report instead, fall back to the
     // local-only verdict rather than turning what used to be an instant,
     // network-free local conflict into a network error.
-    let remote_exists = match Command::new("git")
-        .args(["ls-remote", "--tags", "origin", tag])
-        .current_dir(project_root)
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            !String::from_utf8_lossy(&output.stdout).trim().is_empty()
-        }
+    let remote_exists = match git_exec::run_network_unchecked(
+        &["ls-remote", "--tags", "origin", tag],
+        project_root.as_std_path(),
+    ) {
+        Ok(output) if output.success => !output.stdout_trimmed().is_empty(),
         Ok(output) if !local_exists => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            miette::bail!("Failed to check remote tags on 'origin':\n{stderr}");
+            miette::bail!(
+                "Failed to check remote tags on 'origin':\n{}",
+                git_exec::failed(&["ls-remote", "--tags", "origin", tag], &output)
+            );
         }
         Err(e) if !local_exists => {
             return Err(e)
@@ -506,27 +495,25 @@ fn ensure_tag_absent(
 
 /// Create an annotated tag `tag` and push it to `origin`.
 fn create_and_push_tag(project_root: &Utf8Path, tag: &str, version: &str) -> Result<()> {
-    let create = Command::new("git")
-        .args(["tag", "-a", tag, "-m", &format!("Release {version}")])
-        .current_dir(project_root)
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to create tag '{tag}'"))?;
-    if !create.status.success() {
-        let stderr = String::from_utf8_lossy(&create.stderr);
+    let create = git_exec::run_local_unchecked(
+        &["tag", "-a", tag, "-m", &format!("Release {version}")],
+        project_root.as_std_path(),
+    )
+    .into_diagnostic()
+    .wrap_err_with(|| format!("Failed to create tag '{tag}'"))?;
+    if !create.success {
+        let stderr = &create.stderr;
         miette::bail!("Failed to create annotated tag '{tag}':\n{stderr}");
     }
 
-    let push = Command::new("git")
-        .args(["push", "origin", tag])
-        .current_dir(project_root)
-        .output()
+    let push_args = ["push", "origin", tag];
+    let push = git_exec::run_network_unchecked(&push_args, project_root.as_std_path())
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to push tag '{tag}'"))?;
-    if !push.status.success() {
-        let stderr = String::from_utf8_lossy(&push.stderr);
+    if !push.success {
+        let failure = git_exec::failed(&push_args, &push);
         miette::bail!(
-            "Failed to push tag '{tag}' to origin:\n{stderr}\n\n  \
+            "Failed to push tag '{tag}' to origin:\n{failure}\n\n  \
              The tag was created locally — push it manually with `git push origin {tag}` \
              once the issue is resolved, or delete it with `git tag -d {tag}` to retry \
              `beamtalk publish` from scratch."
@@ -675,20 +662,17 @@ fn commit_and_push_index(
     // Stage only this package's entry: the index clone is a shared cache and
     // may hold unrelated files that must not be published.
     let entry_rel = format!("packages/{name}.toml");
-    let add = Command::new("git")
-        .args(["add", "--", &entry_rel])
-        .current_dir(index_root)
-        .output()
+    let add = git_exec::run_local_unchecked(&["add", "--", &entry_rel], index_root.as_std_path())
         .into_diagnostic()
         .wrap_err("Failed to stage registry index changes")?;
-    if !add.status.success() {
-        let stderr = String::from_utf8_lossy(&add.stderr);
+    if !add.success {
+        let stderr = &add.stderr;
         miette::bail!("Failed to stage registry index changes:\n{stderr}");
     }
 
     let commit_message = format!("Publish {name} v{version}");
-    let commit = Command::new("git")
-        .args([
+    let commit = git_exec::run_local_unchecked(
+        &[
             "-c",
             &format!("user.name={author_name}"),
             "-c",
@@ -698,13 +682,13 @@ fn commit_and_push_index(
             &commit_message,
             "--",
             &entry_rel,
-        ])
-        .current_dir(index_root)
-        .output()
-        .into_diagnostic()
-        .wrap_err("Failed to commit registry index changes")?;
-    if !commit.status.success() {
-        let stderr = String::from_utf8_lossy(&commit.stderr);
+        ],
+        index_root.as_std_path(),
+    )
+    .into_diagnostic()
+    .wrap_err("Failed to commit registry index changes")?;
+    if !commit.success {
+        let stderr = &commit.stderr;
         miette::bail!(
             "Failed to commit registry index changes:\n{stderr}\n\n  \
              The release tag was already pushed, but no commit was created — 'git commit' \
@@ -715,16 +699,13 @@ fn commit_and_push_index(
         );
     }
 
-    let push = Command::new("git")
-        .args(["push"])
-        .current_dir(index_root)
-        .output()
+    let push = git_exec::run_network_unchecked(&["push"], index_root.as_std_path())
         .into_diagnostic()
         .wrap_err("Failed to push registry index changes")?;
-    if !push.status.success() {
-        let stderr = String::from_utf8_lossy(&push.stderr);
+    if !push.success {
+        let failure = git_exec::failed(&["push"], &push);
         miette::bail!(
-            "Failed to push registry index changes:\n{stderr}\n\n  \
+            "Failed to push registry index changes:\n{failure}\n\n  \
              The release tag was already pushed and the index commit exists locally at \
              '{index_root}' — push it manually with `git push` once the issue is resolved."
         );
@@ -737,25 +718,13 @@ fn commit_and_push_index(
 mod tests {
     use super::*;
     use crate::commands::deps::registry::test_support::IsolatedRegistryCache;
-    use crate::commands::test_support::utf8;
+    use crate::commands::test_support::{run_git, utf8};
     use crate::commands::util::to_forward_slash;
     use beamtalk_workspace::test_cwd::with_cwd;
     use camino::Utf8PathBuf;
     use serial_test::serial;
+    use std::process::Command;
     use tempfile::TempDir;
-
-    fn run_git(dir: &std::path::Path, args: &[&str]) {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 
     /// Flatten a diagnostic's message to single-spaced text for substring
     /// assertions.

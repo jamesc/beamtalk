@@ -979,6 +979,7 @@ mod tests {
 
     use super::*;
     use crate::commands::deps::lockfile::LOCKFILE_NAME;
+    use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
     use clap::Parser;
     use std::process::Command;
@@ -1018,18 +1019,18 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
-        run_git_cmd(path, &["init"]);
-        run_git_cmd(path, &["config", "user.email", "test@test.com"]);
-        run_git_cmd(path, &["config", "user.name", "Test"]);
-        run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
+        run_git(path, &["init"]);
+        run_git(path, &["config", "user.email", "test@test.com"]);
+        run_git(path, &["config", "user.name", "Test"]);
+        run_git(path, &["config", "commit.gpgsign", "false"]);
 
         let content = format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n{tail}");
         std::fs::write(path.join("beamtalk.toml"), content).unwrap();
 
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "initial"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
-        run_git_cmd(path, &["branch", "develop"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "initial"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["branch", "develop"]);
 
         let sha = get_git_sha(path);
         // file:// URLs need forward slashes. On Windows, paths don't start with
@@ -1041,20 +1042,6 @@ mod tests {
         }
         let url = format!("file://{path_str}");
         (dir, url, sha)
-    }
-
-    fn run_git_cmd(dir: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
     fn get_git_sha(dir: &std::path::Path) -> String {

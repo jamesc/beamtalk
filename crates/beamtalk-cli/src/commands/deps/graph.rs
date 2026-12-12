@@ -921,6 +921,7 @@ fn dependency_edges(graph: &BTreeMap<String, DepNode>) -> BTreeMap<String, Vec<S
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
     use std::fs;
     use std::process::Command;
@@ -1567,16 +1568,16 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
-        run_git_cmd(path, &["init"]);
-        run_git_cmd(path, &["config", "user.email", "test@test.com"]);
-        run_git_cmd(path, &["config", "user.name", "Test"]);
-        run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
+        run_git(path, &["init"]);
+        run_git(path, &["config", "user.email", "test@test.com"]);
+        run_git(path, &["config", "user.name", "Test"]);
+        run_git(path, &["config", "commit.gpgsign", "false"]);
 
         write_manifest(path, pkg_name, version, deps);
 
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "initial"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "initial"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
 
         let sha = get_git_sha(path);
         let mut path_str = to_forward_slash(&path.display().to_string());
@@ -1599,19 +1600,19 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
-        run_git_cmd(path, &["init"]);
-        run_git_cmd(path, &["config", "user.email", "test@test.com"]);
-        run_git_cmd(path, &["config", "user.name", "Test"]);
-        run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
+        run_git(path, &["init"]);
+        run_git(path, &["config", "user.email", "test@test.com"]);
+        run_git(path, &["config", "user.name", "Test"]);
+        run_git(path, &["config", "commit.gpgsign", "false"]);
 
         write_manifest(path, pkg_name, version, "");
         // A plain non-source marker file — anything under `src/` would be
         // picked up and compiled as Beamtalk source.
         fs::write(path.join("MARKER"), marker).unwrap();
 
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "initial"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "initial"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
 
         let sha = get_git_sha(path);
         let mut path_str = to_forward_slash(&path.display().to_string());
@@ -1620,20 +1621,6 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         }
         let url = format!("file://{path_str}");
         (dir, url, sha)
-    }
-
-    fn run_git_cmd(dir: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
     fn get_git_sha(dir: &std::path::Path) -> String {
@@ -1649,9 +1636,9 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// repo at `path`, tag it `v1.0.0`, and return its `file://` URL.
     fn commit_tagged_manifest(path: &std::path::Path, pkg_name: &str, deps: &str) -> String {
         write_manifest(path, pkg_name, "0.1.0", deps);
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "initial"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "initial"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
         let mut path_str = to_forward_slash(&path.display().to_string());
         if !path_str.starts_with('/') {
             path_str.insert(0, '/');
@@ -1666,7 +1653,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
             &["config", "user.name", "Test"],
             &["config", "commit.gpgsign", "false"],
         ] {
-            run_git_cmd(dir.path(), args);
+            run_git(dir.path(), args);
         }
     }
 
@@ -1802,9 +1789,9 @@ dep_pkg = {{ path = "{dep_str}" }}"#
             "0.1.0",
             "[dependencies]\nsub = { path = 'sub' }\n",
         );
-        run_git_cmd(evil_path, &["add", "."]);
-        run_git_cmd(evil_path, &["commit", "-m", "sub"]);
-        run_git_cmd(evil_path, &["tag", "-f", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(evil_path, &["add", "."]);
+        run_git(evil_path, &["commit", "-m", "sub"]);
+        run_git(evil_path, &["tag", "-f", "-m", "v1.0.0", "v1.0.0"]);
 
         let resolved =
             resolve_dependency_graph(&root, &beamtalk_core::CompilerOptions::default()).unwrap();
@@ -2140,20 +2127,20 @@ middle = {{ path = "{middle_str}" }}"#
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
-        run_git_cmd(path, &["init"]);
-        run_git_cmd(path, &["config", "user.email", "test@test.com"]);
-        run_git_cmd(path, &["config", "user.name", "Test"]);
-        run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
+        run_git(path, &["init"]);
+        run_git(path, &["config", "user.email", "test@test.com"]);
+        run_git(path, &["config", "user.name", "Test"]);
+        run_git(path, &["config", "commit.gpgsign", "false"]);
 
         write_manifest(path, pkg_name, "1.0.0", "");
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "v1"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "v1"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
 
         write_manifest(path, pkg_name, "2.0.0", "");
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "v2"]);
-        run_git_cmd(path, &["tag", "-m", "v2.0.0", "v2.0.0"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "v2"]);
+        run_git(path, &["tag", "-m", "v2.0.0", "v2.0.0"]);
 
         let mut path_str = to_forward_slash(&path.display().to_string());
         if !path_str.starts_with('/') {
