@@ -198,11 +198,18 @@ pub(super) fn bracketed_read_sources() -> Vec<String> {
     out
 }
 
-/// The construct matrix compiled through `erlc`: a bracket must never produce
+/// The construct matrix compiled through `erlc`, one test per construct family
+/// (BT-6076, as BT-3888 did for the corpus tier): a bracket must never produce
 /// an unbound `State` version or any other `erlc` failure; failures are listed
-/// with their source.
-#[test]
-fn the_construct_matrix_compiles_through_erlc() {
+/// with their source. As one test this took 182 seconds and set the floor for
+/// a CI shard.
+///
+/// A family is one payload of [`PAYLOADS`] (every construct x prefix of it) or
+/// one read payload of [`READ_PAYLOADS`] (every bracketed construct x prefix of
+/// it). Every `BT4020_ERLC_STRIDE`-th source of the whole matrix (default 8) is
+/// compiled, counted over the unsplit list, so the families together compile
+/// exactly the sources the single test did and no assertion is dropped.
+fn check_family_compiles_through_erlc(family: impl Iterator<Item = (usize, String)>, stride: usize) {
     if !super::erlc_available() {
         return;
     }
@@ -219,17 +226,8 @@ fn the_construct_matrix_compiles_through_erlc() {
         }))
         .is_ok()
     };
-    // Every `BT4020_ERLC_STRIDE`-th construct (default 8): a full run is ~12 minutes.
-    let stride = std::env::var("BT4020_ERLC_STRIDE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(8);
     let mut failures: Vec<String> = Vec::new();
-    for src in construct_sources().into_iter().step_by(stride).chain(
-        bracketed_read_sources()
-            .into_iter()
-            .step_by(stride.div_ceil(4)),
-    ) {
+    for (_, src) in family.filter(|(i, _)| i % stride == 0) {
         let (module, _) = parse(lex_with_eof(&src));
         let Some(code) = compile(&module) else {
             continue;
@@ -244,4 +242,94 @@ fn the_construct_matrix_compiles_through_erlc() {
         failures.len(),
         failures.join("\n---\n")
     );
+}
+
+fn erlc_stride() -> usize {
+    std::env::var("BT4020_ERLC_STRIDE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8)
+}
+
+/// The sources of [`construct_sources`] that belong to `PAYLOADS[payload]`, each
+/// with its index in the whole list.
+fn construct_family(payload: usize) -> impl Iterator<Item = (usize, String)> {
+    let per_payload = CONSTRUCTS.len() * PREFIXES.len();
+    construct_sources()
+        .into_iter()
+        .enumerate()
+        .skip(payload * per_payload)
+        .take(per_payload)
+}
+
+/// The sources of [`bracketed_read_sources`] that belong to
+/// `READ_PAYLOADS[payload]`, each with its index in the whole list; every
+/// `stride.div_ceil(4)`-th of the whole list is compiled.
+fn bracketed_family(payload: usize) -> impl Iterator<Item = (usize, String)> {
+    let per_payload = BRACKETED_CONSTRUCTS.len() * PREFIXES.len();
+    bracketed_read_sources()
+        .into_iter()
+        .enumerate()
+        .skip(payload * per_payload)
+        .take(per_payload)
+}
+
+macro_rules! construct_family_tests {
+    ($($construct:ident: $payload:expr,)*) => {
+        $(
+            #[test]
+            fn $construct() {
+                check_family_compiles_through_erlc(construct_family($payload), erlc_stride());
+            }
+        )*
+        const CONSTRUCT_FAMILY_TESTS: usize = [$($payload),*].len();
+    };
+}
+
+macro_rules! bracketed_family_tests {
+    ($($bracketed:ident: $payload:expr,)*) => {
+        $(
+            #[test]
+            fn $bracketed() {
+                check_family_compiles_through_erlc(
+                    bracketed_family($payload),
+                    erlc_stride().div_ceil(4),
+                );
+            }
+        )*
+        const BRACKETED_FAMILY_TESTS: usize = [$($payload),*].len();
+    };
+}
+
+construct_family_tests! {
+    construct_matrix_compiles_through_erlc_payload_o_foo: 0,
+    construct_matrix_compiles_through_erlc_payload_o_foo_arg: 1,
+    construct_matrix_compiles_through_erlc_payload_a_plus_b: 2,
+    construct_matrix_compiles_through_erlc_payload_a_less_b: 3,
+    construct_matrix_compiles_through_erlc_payload_self_print_string: 4,
+    construct_matrix_compiles_through_erlc_payload_self_bar: 5,
+    construct_matrix_compiles_through_erlc_payload_o_foo_sum: 6,
+    construct_matrix_compiles_through_erlc_payload_xs_size: 7,
+    construct_matrix_compiles_through_erlc_payload_o_foo_compare: 8,
+}
+
+bracketed_family_tests! {
+    bracketed_matrix_compiles_through_erlc_read_self_n: 0,
+    bracketed_matrix_compiles_through_erlc_read_n: 1,
+    bracketed_matrix_compiles_through_erlc_read_assign: 2,
+    bracketed_matrix_compiles_through_erlc_read_on_do: 3,
+    bracketed_matrix_compiles_through_erlc_read_if_true: 4,
+    bracketed_matrix_compiles_through_erlc_read_if_true_false: 5,
+    bracketed_matrix_compiles_through_erlc_read_block_param: 6,
+    bracketed_matrix_compiles_through_erlc_read_block_assign: 7,
+    bracketed_matrix_compiles_through_erlc_read_return: 8,
+    bracketed_matrix_compiles_through_erlc_read_ensure: 9,
+}
+
+/// A payload added to either list needs a family test above, or its sources
+/// would silently stop being compiled.
+#[test]
+fn every_payload_has_a_family_test() {
+    assert_eq!(CONSTRUCT_FAMILY_TESTS, PAYLOADS.len(), "add a construct family test");
+    assert_eq!(BRACKETED_FAMILY_TESTS, READ_PAYLOADS.len(), "add a bracketed family test");
 }

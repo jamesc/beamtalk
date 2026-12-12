@@ -34,6 +34,7 @@ Beamtalk is a Smalltalk/Newspeak-inspired language compiling to BEAM via Rust. T
 just ci          # Full CI checks
 just build       # Build Rust + Erlang runtime
 just test        # Rust fast tier + stdlib + BUnit + runtime tests
+just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `test-rust (i)` matrix job runs it (N = `linux_rust_shards` in the Justfile; `just check-rust-linux-partition` proves the shards cover every test once)
 just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 min); run when touching compiler crates (CI: the merge queue runs it when the path gate matches; `ci:corpus` gives an early PR run)
 just test-stdlib # Compiled language feature tests (~14s)
 just test-bunit  # BUnit TestCase tests

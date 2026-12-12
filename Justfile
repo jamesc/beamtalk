@@ -1830,26 +1830,49 @@ platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-enc
 # chained after other recipes): its parameter would swallow the next recipe name.
 test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_skip_cargo_args PARTITION)
 
-# Fail unless the N `count:i/N` shards of `test-rust-platform` together list
-# exactly the tests the unsharded run lists, each in one shard only (BT-5771).
-# Needs nextest; lists (and so builds) the test binaries but runs no test.
+# The number of Linux `test-rust` shards (ADR 0159 decision 5): the one place it
+# is set. ci.yml's `test-rust` matrix lists shards 1..N and
+# scripts/ci/test_ci_platforms.py fails if it does not. The shard table of ADR
+# 0159 decision 8 (BT-6086) takes this number over.
+linux_rust_shards := "3"
+
+# Shard SHARD (1..`linux_rust_shards`) of `test-rust`: nextest's `slice:i/N` deals
+# the tests round-robin over the whole filtered list, so slow tests spread across
+# shards (`count:` buckets per binary). The doctests, which nextest cannot
+# partition, run in shard 1 only (see `_test-rust`), so every test runs exactly
+# once; `check-rust-linux-partition` proves it. Run it on its own: its parameter
+# would swallow the next recipe name.
+test-rust-shard SHARD: (_test-rust "" fast_filterset "" "slice:" + SHARD + "/" + linux_rust_shards)
+
+# Fail unless the N shards of one nextest filterset together list exactly the
+# tests the unsharded run lists, each in one shard only (BT-5771, generalised to
+# any filterset and partition mode by BT-6076). MODE is the nextest partition
+# mode (`count` or `slice`); the shards are `MODE:i/N`. Needs nextest; lists (and
+# so builds) the test binaries but runs no test.
 [unix]
-check-rust-platform-partition N:
+check-rust-partition FILTERSET MODE N:
     #!/usr/bin/env bash
     set -euo pipefail
-    filter='{{ platform_filterset }}'
+    filter='{{ FILTERSET }}'
     # stdout is the JSON listing; build errors and warnings stay on stderr.
     list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     list > "$tmp/full.json"
     shards=()
-    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
+    for i in $(seq 1 {{ N }}); do list --partition "{{ MODE }}:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
     python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
 
 [windows]
-check-rust-platform-partition N:
-    @echo "check-rust-platform-partition: Unix-only (the macOS leg runs it)"
+check-rust-partition FILTERSET MODE N:
+    @echo "check-rust-partition: Unix-only (the Linux and macOS legs run it)"
+
+# The macOS legs' proof: the N `count:i/N` shards of `test-rust-platform` cover it.
+check-rust-platform-partition N: (check-rust-partition platform_filterset "count" N)
+
+# The Linux proof: the `slice:i/N` shards of `test-rust` (N = `linux_rust_shards`)
+# cover the fast tier exactly once. ci.yml's `test-rust` job runs it in shard 2.
+check-rust-linux-partition: (check-rust-partition fast_filterset "slice" linux_rust_shards)
 
 # The cargo target kinds `--lib` and `--doc` select (a `[lib]` with a
 # `crate-type` list reports those types instead of `lib`).
