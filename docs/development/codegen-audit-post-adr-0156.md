@@ -375,13 +375,15 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    proves it (`Fault::KeepValueTypeLoopGuards`). Value-type `StateAcc` sites in the corpus:
    425 to 175 (the estimate of about 101 assumed `vnc` as well).
    **Family B done (BT-6032).** The nested counted-loop guard is lifted in a cell scope
-   (`LoopGuards::nested_counted_loops_need_state`); a value type keeps it. The case has its own
+   (`LoopGuards::nested_counted_loops_need_state`) unless the inner counted loop is itself
+   `StateAcc` (`BodyEffects::nested_counted_loop_is_state_acc`); a value type keeps it. The case has its own
    label, `StateAccFallbackReason::NestedCountedLoopMutation`, so it no longer hides as
    `ControlFlowMutations` (actor) or `Other("ValueType context")` (class);
    `StateAccLoopForLiftedGuard` rejects a cell-scope loop carrying it, and
    `nested_counted_loop_lift_corpus` proves it (`Fault::KeepNestedCountedLoopGuard`). Actor and
-   class `StateAcc` sites in the corpus: 298 to 239 (actor method 180 to 144, class method 118
-   to 95).
+   class `StateAcc` sites in the corpus: 298 to 249 (actor method 180 to 151, class method 118
+   to 98; the new fixtures add 7 and 3 `StateAcc` loops of their own, which keep the guard because
+   the inner loop is itself `StateAcc`).
 8. **Attack the residual `StateAcc` families** (L, split into one issue per family:
    `InlineConditionalThreadedWrite` 59 corpus / 8 package sites; `NestedListOpCrossScope` 36;
    `DestructureAsLastExpr` and `NotLetrec`). *Blocked by:* 6, 7.
