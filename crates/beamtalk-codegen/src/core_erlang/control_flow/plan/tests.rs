@@ -454,11 +454,12 @@ fn select_tuple_acc_cell_scope_lifts_self_sends_field_writes_and_cf_mutations() 
 }
 
 #[test]
-fn select_tuple_acc_cell_scope_keeps_the_other_guards() {
+fn select_tuple_acc_cell_scope_lifts_conditional_threaded_writes() {
+    // BT-6031: expected result flips (was `!`): the conditional write guard is lifted in a cell scope.
     let threaded = vec!["x".to_string()];
     let mut effects = clean_effects();
     effects.has_conditional_threaded_writes = true;
-    assert!(!ThreadingPlan::select_tuple_acc(
+    assert!(ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
         CodeGenContext::Actor,

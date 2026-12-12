@@ -61,3 +61,36 @@ TestCase subclass: CellLoopGuardLiftTest
 
   testClassSendCollect =>
     self assert: CellLoopGuardLiftClass sendCollect equals: #[9, #(1, 2, 3)]
+
+  // BT-6031: an inline conditional writing a threaded local (`x > m ifTrue: [m := x]`).
+  testActorCondMaxDo =>
+    self assert: CellLoopGuardLiftActor spawn condMaxDo equals: 9
+
+  testActorCondTwoArmsDo =>
+    self assert: CellLoopGuardLiftActor spawn condTwoArmsDo equals: 4
+
+  testActorCondWithFieldWrite =>
+    self assert: CellLoopGuardLiftActor spawn condWithFieldWrite equals: #[9, 3]
+
+  testActorCondWithSend =>
+    self assert: CellLoopGuardLiftActor spawn condWithSend equals: 10
+
+  testActorCondEarlyReturn =>
+    self assert: CellLoopGuardLiftActor spawn condInjectEarlyReturn equals: #[9, #early]
+
+  testActorCondInClosure =>
+    self assert: CellLoopGuardLiftActor spawn condInClosure equals: 7
+
+  testActorCondInject =>
+    self assert: CellLoopGuardLiftActor spawn condInject equals: #[9, 16]
+
+  testClassCondMaxDo => self assert: CellLoopGuardLiftClass condMaxDo equals: 9
+
+  testClassCondTwoArmsDo =>
+    self assert: CellLoopGuardLiftClass condTwoArmsDo equals: 4
+
+  testClassCondWithSend =>
+    self assert: CellLoopGuardLiftClass condWithSend equals: 10
+
+  testClassCondInject =>
+    self assert: CellLoopGuardLiftClass condInject equals: #[9, 16]
