@@ -151,6 +151,9 @@ class LinuxRustShards(unittest.TestCase):
     def test_every_shard_builds_and_runs_its_slice(self):
         s = linux_step("Build and Rust tests")
         self.assertNotIn("if", s)
+        # Scoped to this step: the fixture readers' nextest run must not overwrite its JUnit report.
+        self.assertEqual(s["env"], {"NEXTEST_PROFILE": "platform"})
+        self.assertNotIn("env", linux_job())
         self.assertEqual(s["run"].strip(), 'just build && just test-rust-shard "${{ matrix.shard }}"')
 
     def test_the_recipe_deals_slices_over_the_fast_tier(self):
@@ -169,12 +172,12 @@ class LinuxRustShards(unittest.TestCase):
         )
 
     def test_the_hermetic_home_check_runs_in_one_shard(self):
-        self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 3")
+        self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
     def test_the_doctests_run_in_shard_one(self):
         # `_test-rust` runs them only when the partition spec starts `x:1/`.
         self.assertIn("[a-z]+:1/", JUSTFILE.read_text())
-        self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 1")
+        self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 3")
 
     def test_one_shard_saves_the_shared_rust_cache(self):
         s = linux_step("Setup Beamtalk toolchain")

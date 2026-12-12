@@ -1071,14 +1071,15 @@ branch-protection rule changes.
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
   FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in
-  shard 1 (with `check-cli-reference`). Shard 2 also runs the corpus-tier fixture
-  readers. Shard 3 runs `just test-hermetic-home`.
+  shard 1, with `just test-hermetic-home` (shard 1 is the one that saves the
+  Rust cache, which that check's separately featured build can reuse). Shard 2
+  also runs the corpus-tier fixture readers. Shard 3 runs `check-cli-reference`.
 - **A test must not set a shard's floor.** Nextest runs one process per test, so
   the longest test bounds the fastest possible shard. The construct matrix that
   compiles through `erlc` (`generated_sources.rs`, BT-4020) was one 182-second
   test; it is now one test per payload family, from the same sources, with the
-  same sampling stride counted over the whole list, and a test that fails when a
-  payload has no family test.
+  same sampling stride counted over the whole list, and `per_family_tests!`'s
+  partition test, which fails when a payload has no family test or two.
 - **Where the time goes.** Each shard's job summary lists its slowest binaries and
   tests (`scripts/ci/nextest_slowest.py`, from the `platform` nextest profile's
   JUnit report). Pick the shard count from that, not from a guess; the aim is
