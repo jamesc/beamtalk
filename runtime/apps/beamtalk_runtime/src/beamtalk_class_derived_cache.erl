@@ -159,6 +159,8 @@ itself. The two tables are created together by `beamtalk_class_metadata:new/0`,
 so they share an owner and heir and are lost together.
 """.
 
+-include("beamtalk_class_derived_cache.hrl").
+
 -export([
     new/0,
     invalidate/0,
@@ -175,16 +177,16 @@ so they share an owner and heir and are lost together.
 -compile({inline, [fetch_valid/3]}).
 
 -define(TABLE, beamtalk_class_derived_cache).
--define(GEN_KEY, {?MODULE, generation}).
+-define(GEN_KEY, ?DERIVED_CACHE_GEN_KEY).
 %% BT-5987: slot 1 of the counter array is the generation, slot 2 counts the
 %% keys promoted into `persistent_term` (the warm tier, see the moduledoc).
--define(GEN_SLOT, 1).
+-define(GEN_SLOT, ?DERIVED_CACHE_GEN_SLOT).
 -define(PROMOTED_SLOT, 2).
 %% Upper bound on warm-tier keys. A key is only ever replaced, never erased
 %% (an erase is a global GC too), so this bounds the literal area a node that
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
 -define(MAX_PROMOTED, 4096).
--define(PT_KEY(Key), {?MODULE, warm, Key}).
+-define(PT_KEY(Key), ?DERIVED_CACHE_WARM_KEY(Key)).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -231,7 +233,7 @@ path, not the class table). Without the cache table or counter (before
 """.
 -spec fetch(term(), fun(() -> {cache | nocache, Value})) -> Value.
 fetch(Key, Compute) ->
-    fetch_valid(Key, Compute, always).
+    ?DERIVED_CACHE_WARM(Key, Value, Value, fetch_valid(Key, Compute, always)).
 
 -doc """
 `fetch/2` without the warm tier (BT-5987): a hit is one ETS read and the key

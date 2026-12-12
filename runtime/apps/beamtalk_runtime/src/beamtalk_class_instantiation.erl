@@ -24,10 +24,11 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-5986: the verdict read is on every compiled `new`; keep it a local fetch.
--compile({inline, [plain_constructor/1]}).
+-compile({inline, [plain_constructor/1, plain_new/2, run_plain_new/2, declared_fields/2]}).
 
 -export([
     handle_spawn/4,
@@ -416,19 +417,28 @@ current, so that read would answer the old `fields` (see
 """.
 -spec declared_fields(class_name(), map()) -> [term()].
 declared_fields(Class, BaseState) ->
-    case
-        beamtalk_class_derived_cache:fetch({declared_fields, Class}, fun() ->
-            case declared_fields_walk(Class) of
-                {ok, _} = Walked -> {cache, Walked};
-                not_found -> {nocache, not_found}
-            end
-        end)
-    of
+    Walked =
+        ?DERIVED_CACHE_WARM(
+            {declared_fields, Class},
+            Hit,
+            Hit,
+            declared_fields_fetch(Class)
+        ),
+    case Walked of
         {ok, Fields} ->
             Fields;
         not_found ->
             maps:keys(BaseState) -- beamtalk_tagged_map:internal_fields()
     end.
+
+-spec declared_fields_fetch(class_name()) -> {ok, [term()]} | not_found.
+declared_fields_fetch(Class) ->
+    beamtalk_class_derived_cache:fetch({declared_fields, Class}, fun() ->
+        case declared_fields_walk(Class) of
+            {ok, _} = Walked -> {cache, Walked};
+            not_found -> {nocache, not_found}
+        end
+    end).
 
 %% The superclass-chain walk behind `declared_fields/2`: ride the names
 %% accumulated so far inside the walked node (`{Class, Acc}`, the walker's
@@ -701,6 +711,17 @@ exports `new/0,1`) are re-checked by `plain_new/2` on every call.
 """.
 -spec plain_constructor(class_name()) -> {plain, module()} | slow.
 plain_constructor(ClassName) ->
+    %% The warm-tier hit is read here, by BIFs only (`beamtalk_class_derived_cache.hrl`);
+    %% a miss is the ordinary `fetch/2`.
+    ?DERIVED_CACHE_WARM(
+        {plain_constructor, ClassName},
+        Verdict,
+        Verdict,
+        compute_plain_constructor(ClassName)
+    ).
+
+-spec compute_plain_constructor(class_name()) -> {plain, module()} | slow.
+compute_plain_constructor(ClassName) ->
     beamtalk_class_derived_cache:fetch({plain_constructor, ClassName}, fun() ->
         case beamtalk_class_metadata:lookup_module(ClassName) of
             {ok, Module} when is_atom(Module) ->
