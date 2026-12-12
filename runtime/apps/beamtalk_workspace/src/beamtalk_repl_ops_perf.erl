@@ -159,10 +159,19 @@ profile_expression(Params, SessionPid) ->
 -spec eval_profile(io_lib:chars(), pid()) -> beamtalk_repl_ops:op_result().
 eval_profile(Expression, SessionPid) ->
     case beamtalk_repl_shell:eval(SessionPid, lists:flatten(Expression)) of
-        {ok, #{value := Value} = Report, _Output, _Warnings} ->
+        {ok, #{value := Value, wall_ms := _, methods := _} = Report, _Output, _Warnings} ->
             {value, (beamtalk_tracing:profile_json(Report))#{
                 <<"value">> => beamtalk_repl_json:term_to_json(Value)
             }};
+        {ok, _Other, Output, Warnings} ->
+            %% A `^` or an unbalanced bracket in `code` escaped the profiled block.
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Tracing',
+                    <<"'code' must be an expression; a `^` or unbalanced bracket escaped the profiled block">>
+                ),
+                Output, Warnings};
         {script_exit, _Code, _Output, _Warnings} = Exit ->
             Exit;
         {error, Reason, Output, Warnings} ->

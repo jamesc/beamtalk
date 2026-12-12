@@ -297,16 +297,20 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
         })
         .collect();
 
+    // The profile is optional: when the full document could not be encoded the
+    // runner falls back to counts only, and the run's counts still matter more.
     let profile = if profiled {
-        let json = result_json
-            .get("profile")
-            .cloned()
-            .ok_or_else(|| miette::miette!("No 'profile' in the BUnit result of a profiled run"))?;
+        let json = result_json.get("profile").cloned();
         let text = stdout
             .split_once(PROFILE_TEXT_MARKER)
-            .map(|(_, rest)| rest.trim_matches('\n').to_string())
-            .ok_or_else(|| miette::miette!("No profile text from the BUnit runner"))?;
-        Some(RunProfile { json, text })
+            .and_then(|(_, rest)| rest.split_once(PROFILE_TEXT_END))
+            .map(|(text, _)| text.trim_matches('\n').to_string());
+        if let (Some(json), Some(text)) = (json, text) {
+            Some(RunProfile { json, text })
+        } else {
+            eprintln!("warning: the runner returned no profile; showing the results only");
+            None
+        }
     } else {
         None
     };
@@ -322,6 +326,10 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
 
 /// The line before the profile's text table in the runner's stdout (BT-6061).
 const PROFILE_TEXT_MARKER: &str = "@@beamtalk-profile@@";
+
+/// The line after it, so later stdout (cover output, late logger reports) is
+/// not taken for the table.
+const PROFILE_TEXT_END: &str = "@@beamtalk-profile-end@@";
 
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
@@ -406,7 +414,7 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
                  beamtalk_test_runner:run_classes(TestClasses, {jobs}) end)"
             ),
             format!(
-                "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n\", \
+                "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n{PROFILE_TEXT_END}~n\", \
                  [beamtalk_tracing:profile_text(maps:get(profile, Result))]), "
             ),
         )
@@ -827,5 +835,26 @@ mod tests {
         let result = parse_bunit_result_json(json, "", false).unwrap();
         assert_eq!(result.tests[0].class, None);
         assert_eq!(result.tests[0].name, "testFoo");
+    }
+
+    #[test]
+    fn test_parse_profiled_result_reads_the_table_between_the_markers() {
+        let stdout = format!(
+            "{{\"total\":1,\"passed\":1,\"failed\":0,\"skipped\":0,\"duration\":0.1,\"tests\":[],\"profile\":{{\"wall_ms\":1.0,\"methods\":[]}}}}\n\
+             {PROFILE_TEXT_MARKER}\nProfile: 1.000 ms wall\n{PROFILE_TEXT_END}\nlater output\n"
+        );
+        let result = parse_bunit_result_json(&stdout, "", true).unwrap();
+        let profile = result.profile.expect("profile");
+        assert_eq!(profile.text, "Profile: 1.000 ms wall");
+        assert_eq!(profile.json["wall_ms"], 1.0);
+    }
+
+    #[test]
+    fn test_parse_profiled_result_without_a_profile_keeps_the_counts() {
+        // The runner's degraded counts-only document has no `profile`.
+        let json = r#"{"total":2,"passed":2,"failed":0,"skipped":0,"duration":0.1,"tests":[]}"#;
+        let result = parse_bunit_result_json(json, "", true).unwrap();
+        assert_eq!(result.total, 2);
+        assert!(result.profile.is_none());
     }
 }

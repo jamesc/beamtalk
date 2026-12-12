@@ -179,6 +179,10 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
 -define(PT_ENABLED, beamtalk_tracing_enabled).
 %% BT-5984: whether the `{Class, Selector}` aggregates are recorded and read.
 -define(PT_STATS, beamtalk_tracing_stats).
+%% BT-6061: present (as `false`) while a profile that found stats off is in
+%% flight. The profiles' holds live in the gen_server state; this outlives a
+%% crashed store, so `init/1` can put the flag back when the holds are lost.
+-define(PT_PROFILE_RESTORE, beamtalk_tracing_profile_restore).
 -define(PT_COUNTERS, beamtalk_trace_counters).
 -define(PT_MAX_EVENTS, beamtalk_trace_max_events).
 -define(PT_SPAN_ID_COUNTER, beamtalk_span_id_counter).
@@ -217,9 +221,11 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     %% flag's value before the first one began, or `true` (leave on) once a
     %% caller has switched stats on by hand while a profile ran.
     profile_restore :: boolean() | undefined,
-    %% Bumped whenever the class counters are zeroed (`clear/0`, a fresh stats
-    %% window), so a profile can tell its baseline no longer applies.
-    generation = 0 :: non_neg_integer()
+    %% Replaced by a new unique value whenever the class counters are zeroed
+    %% (`clear/0`, a fresh stats window), so a profile can tell its baseline no
+    %% longer applies. Unique across restarts of the store, so a baseline from
+    %% an earlier incarnation never matches.
+    generation = erlang:unique_integer([monotonic]) :: integer()
 }).
 
 %%====================================================================
@@ -331,7 +337,8 @@ difference from the baseline instead.
 Profiles may overlap, in this process or across processes. Each one reports
 everything that ran on the node during its own window. Stats go back to their
 state before the first profile began once the last one ends, or when the
-profiling process dies.
+profiling process dies, or when the store restarts (`init/1`). A profile that
+spans a restart reports everything counted since the counters were last zeroed.
 """.
 -spec profile_begin() -> {reference(), term()}.
 profile_begin() ->
@@ -839,6 +846,10 @@ handle_call({profile_begin, Pid}, _From, State0) ->
         end,
     State = start_stats_window(State0),
     persistent_term:put(?PT_STATS, true),
+    case {maps:size(Profiles), Restore} of
+        {0, false} -> persistent_term:put(?PT_PROFILE_RESTORE, false);
+        _ -> ok
+    end,
     Token = make_ref(),
     Mon = erlang:monitor(process, Pid),
     Baseline = {State#state.generation, class_snapshot()},
@@ -1089,6 +1100,15 @@ init_persistent_terms() ->
     %% env only decides the first boot: a flag already set (persistent_term
     %% outlives a crashed store) keeps the choice made at run time, so a
     %% restart never undoes a `disableStats` or an `enableStats`.
+    %% BT-6061: a store that died with a profile in flight lost its holds (the
+    %% profiling processes' monitors): put the flag back as that profile found it.
+    case persistent_term:get(?PT_PROFILE_RESTORE, undefined) of
+        undefined ->
+            ok;
+        false ->
+            persistent_term:put(?PT_STATS, false),
+            persistent_term:erase(?PT_PROFILE_RESTORE)
+    end,
     case persistent_term:get(?PT_STATS, undefined) of
         undefined ->
             persistent_term:put(
@@ -2274,6 +2294,7 @@ flight: the profile must not switch them off again behind that caller.
 """.
 -spec pin_stats(#state{}) -> #state{}.
 pin_stats(#state{profiles = Profiles} = State) when map_size(Profiles) > 0 ->
+    persistent_term:erase(?PT_PROFILE_RESTORE),
     State#state{profile_restore = true};
 pin_stats(State) ->
     State.
@@ -2291,6 +2312,7 @@ release_profile(Token, #state{profiles = Profiles} = State) ->
             erlang:demonitor(Mon, [flush]),
             case maps:size(Rest) of
                 0 ->
+                    persistent_term:erase(?PT_PROFILE_RESTORE),
                     case State#state.profile_restore of
                         false -> persistent_term:put(?PT_STATS, false);
                         _ -> ok
@@ -2343,8 +2365,8 @@ start_stats_window(State) ->
 
 -doc "Note that the class counters were zeroed (see the `generation` field).".
 -spec next_generation(#state{}) -> #state{}.
-next_generation(#state{generation = Generation} = State) ->
-    State#state{generation = Generation + 1}.
+next_generation(State) ->
+    State#state{generation = erlang:unique_integer([monotonic])}.
 
 -doc "Zero every class-stats slot in place, keeping the rows.".
 zero_class_slots() ->

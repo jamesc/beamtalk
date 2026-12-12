@@ -32,6 +32,9 @@ profile_test_() ->
         {"overlapping windows: the last one out restores", fun overlapping_windows/0},
         {"a process that dies mid-profile releases its hold", fun dead_process_releases/0},
         {"enabling stats by hand during a profile keeps them on", fun manual_enable_pins/0},
+        {"a store restart during a profile puts the flag back", fun restart_restores_the_flag/0},
+        {"a store restart does not keep a stats flag that was on",
+            fun restart_keeps_stats_that_were_on/0},
         {"clear inside the window does not break the report", fun clear_inside_the_window/0},
         {"a non-block argument is a type_error", fun non_block_rejected/0},
         {"top must be a positive integer", fun top_must_be_positive/0},
@@ -216,6 +219,26 @@ dead_process_releases() ->
 manual_enable_pins() ->
     _ = beamtalk_tracing:run_profiled(fun() -> ok = beamtalk_trace_store:enable_stats() end, 10),
     ?assert(beamtalk_trace_store:stats_enabled()).
+
+restart_restores_the_flag() ->
+    {_Token, _Baseline} = beamtalk_trace_store:profile_begin(),
+    ?assert(beamtalk_trace_store:stats_enabled()),
+    kill_store(),
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    ?assertNot(beamtalk_trace_store:stats_enabled()).
+
+restart_keeps_stats_that_were_on() ->
+    ok = beamtalk_trace_store:enable_stats(),
+    {_Token, _Baseline} = beamtalk_trace_store:profile_begin(),
+    kill_store(),
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    ?assert(beamtalk_trace_store:stats_enabled()).
+
+kill_store() ->
+    %% Stopped without a normal-exit cleanup of the profile holds: they live in
+    %% the process state, which is gone with it. (`stop` rather than `kill`: the
+    %% eunit fixture process is linked to the store.)
+    ok = gen_server:stop(whereis(beamtalk_trace_store)).
 
 clear_inside_the_window() ->
     ok = beamtalk_trace_store:enable_stats(),

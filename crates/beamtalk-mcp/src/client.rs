@@ -1034,8 +1034,8 @@ impl ReplClient {
     /// Send a `profile` operation (BT-6061): evaluate `code` under
     /// `Tracing profile:` and report its slowest methods.
     ///
-    /// Runs the code, so it is sent once, never retried, and with the test
-    /// timeout: a profiled expression can take as long as a test run.
+    /// Runs the code, so it is sent once and never retried. It waits as long as
+    /// a test run; the workspace's own 30 s eval timeout still bounds the code.
     pub async fn profile(&self, code: &str, top: Option<u32>) -> Result<ReplResponse, String> {
         self.send_once_with_timeout(&RequestBuilder::profile(code, top), test_io_timeout())
             .await
