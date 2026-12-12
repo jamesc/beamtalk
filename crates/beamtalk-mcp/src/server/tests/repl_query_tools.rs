@@ -861,6 +861,7 @@ async fn test_by_class_success() {
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();
@@ -878,6 +879,7 @@ async fn test_by_file_and_all_default() {
         .test(Parameters(TestParams {
             class: None,
             file: Some("test/counter_test.bt".to_string()),
+            profile: false,
         }))
         .await
         .unwrap();
@@ -891,6 +893,7 @@ async fn test_by_file_and_all_default() {
         .test(Parameters(TestParams {
             class: None,
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();
@@ -904,6 +907,7 @@ async fn test_rejects_class_and_file_together() {
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
             file: Some("test/counter_test.bt".to_string()),
+            profile: false,
         }))
         .await
         .unwrap();
@@ -922,6 +926,7 @@ async fn test_failures_are_reported_as_error() {
         .test(Parameters(TestParams {
             class: None,
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();
@@ -932,6 +937,55 @@ async fn test_failures_are_reported_as_error() {
     assert_eq!(run["failed"], 1);
     assert_eq!(run["tests"][1]["status"], "fail");
     assert_eq!(run["tests"][1]["error"], "boom");
+}
+
+/// BT-6061: `profile: true` is sent on to the workspace, and the profile it
+/// answers with is part of the structured run.
+#[tokio::test]
+async fn test_with_profile_asks_for_and_returns_the_profile() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req| {
+        let mut results = test_results(1, 0);
+        if req["profile"] == true {
+            results["profile"] = serde_json::json!({
+                "wall_ms": 12.5,
+                "methods": [{
+                    "class": "Counter", "selector": "increment", "calls": 3,
+                    "total_us": 30, "mean_us": 10.0, "errors": 0
+                }]
+            });
+        }
+        serde_json::json!({ "results": results })
+    }))
+    .await;
+    let profiled = mcp
+        .test(Parameters(TestParams {
+            class: None,
+            file: None,
+            profile: true,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(profiled.is_error, Some(false));
+    let run = profiled
+        .structured_content
+        .clone()
+        .expect("structuredContent");
+    assert_eq!(run["profile"]["wall_ms"], 12.5);
+    assert_eq!(run["profile"]["methods"][0]["selector"], "increment");
+    assert_eq!(run["profile"]["methods"][0]["calls"], 3);
+    assert!(call_text(&profiled).contains("\"total_us\": 30"));
+
+    // Without the flag the request does not ask, and the run has no profile.
+    let plain = mcp
+        .test(Parameters(TestParams {
+            class: Some("CounterTest".to_string()),
+            file: None,
+            profile: false,
+        }))
+        .await
+        .unwrap();
+    let run = plain.structured_content.expect("structuredContent");
+    assert!(run.get("profile").is_none(), "{run}");
 }
 
 /// BT-5410: `test` returns its run as `structuredContent` (the uat J6
@@ -951,6 +1005,7 @@ async fn test_returns_the_run_as_structured_content() {
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();
@@ -1001,6 +1056,7 @@ async fn test_results_of_another_shape_are_an_error() {
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();
@@ -1020,6 +1076,7 @@ async fn test_execution_error() {
         .test(Parameters(TestParams {
             class: Some("NoSuch".to_string()),
             file: None,
+            profile: false,
         }))
         .await
         .unwrap();

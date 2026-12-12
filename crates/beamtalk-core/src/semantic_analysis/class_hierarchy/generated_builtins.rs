@@ -134,6 +134,7 @@ pub(super) fn is_generated_builtin_class(name: &str) -> bool {
             | "Timer"
             | "Tls"
             | "Tracing"
+            | "TracingProfile"
             | "Transcript"
             | "TranscriptStream"
             | "True"
@@ -5748,6 +5749,8 @@ fn class_info_Tracing() -> ClassInfo {
                 MethodInfo { selector: "disableStats".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![], doc: Some("Stop recording the per-class aggregates. While stats are off `stats`,\n`statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer\nempty (`#{}` or `[]`, never an error). Does not stop trace capture.\n\n## Examples\n```beamtalk\nTracing disableStats\n// => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "isStatsEnabled".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![], doc: Some("Check whether the per-class aggregates are recorded.\n\n## Examples\n```beamtalk\nTracing isStatsEnabled\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "clear".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![], doc: Some("Clear all trace events and aggregate stats.\n\n## Examples\n```beamtalk\nTracing clear\n// => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "profile:".into(), arity: 1, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("TracingProfile")), param_types: vec![Some(DeclaredType::simple("Block"))], doc: Some("Profile one block: turn the per-class stats on for the duration of\n`block`, run it, put the stats back as they were (also when the block\nraises, which then re-raises), and answer a `TracingProfile` with the\nblock's value, its wall time and the 10 methods that cost the most. The\nfirst thing to reach for when asking \"what is slow?\".\n\nOnly what ran during the block is counted: earlier activity is left out\nand stats that were already on stay on, with their numbers untouched.\nProfiles that overlap each see everything that ran on the node during\ntheir own window. The table counts actor sends, as `stats` does.\n\n## Examples\n```beamtalk\nprofile := Tracing profile: [Counter spawn increment]\nprofile wallMs   // => _\nprofile methods  // => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "profile:top:".into(), arity: 2, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("TracingProfile")), param_types: vec![Some(DeclaredType::simple("Block")), Some(DeclaredType::simple("Integer"))], doc: Some("Like `profile:`, with the `n` most expensive methods in the report\ninstead of 10.\n\n## Examples\n```beamtalk\n(Tracing profile: [Counter spawn increment] top: 3) methods size <= 3  // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "traces".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], doc: Some("All captured trace events (up to buffer limit), newest first.\nReturns [] when not enabled.\n\n## Examples\n```beamtalk\nTracing traces\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "tracesFor:".into(), arity: 1, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Actor"))], doc: Some("Trace events for a specific actor.\n\n## Examples\n```beamtalk\n// Tracing tracesFor: myCounter\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "tracesFor:selector:".into(), arity: 2, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Actor")), Some(DeclaredType::simple("Symbol"))], doc: Some("Trace events for a specific actor + method.\n\n## Examples\n```beamtalk\n// Tracing tracesFor: myCounter selector: #increment\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
@@ -5761,6 +5764,51 @@ fn class_info_Tracing() -> ClassInfo {
                 MethodInfo { selector: "systemHealth".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Dictionary")), param_types: vec![], doc: Some("VM overview: scheduler count, memory breakdown, process count, run queue lengths.\n\n## Examples\n```beamtalk\nTracing systemHealth\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "maxEvents".into(), arity: 0, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Integer")), param_types: vec![], doc: Some("Current ring buffer capacity.\n\n## Examples\n```beamtalk\nTracing maxEvents\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "maxEvents:".into(), arity: 1, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::simple("Integer"))], doc: Some("Set ring buffer capacity.\n\n## Examples\n```beamtalk\nTracing maxEvents: 50000\n// => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+            ],
+            type_params: vec![],
+            type_param_bounds: vec![],
+            superclass_type_args: vec![],
+    }
+}
+
+#[allow(non_snake_case)] // named after the stdlib class
+#[allow(clippy::too_many_lines)] // auto-generated: one literal per method
+#[inline(never)] // keep each class's literal temporaries in their own frame
+#[rustfmt::skip] // preserve compact generated layout
+fn class_info_TracingProfile() -> ClassInfo {
+    ClassInfo {
+            name: "TracingProfile".into(),
+            superclass: Some("Value".into()),
+            is_sealed: true,
+            is_abstract: false,
+            is_typed: true,
+            is_internal: false,
+            package: Some("stdlib".into()),
+            is_value: true,
+            is_native: false,
+            handle_scope: None,
+            surface_incomplete: false,
+            in_caller_new1: false,
+            is_module_less: false,
+            auto_ctors: Some(AutoConstructors { keyword_constructor: Some("value:wallMs:methods:".into()) }),
+            state: vec!["value".into(), "wallMs".into(), "methods".into()],
+            state_types: HashMap::from([("value".into(), DeclaredType::simple("Object")), ("wallMs".into(), DeclaredType::simple("Float")), ("methods".into(), DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))]),
+            state_has_default: HashMap::from([("value".into(), true), ("wallMs".into(), true), ("methods".into(), true)]),
+            state_kinds: HashMap::from([("value".into(), SlotKind::Eager), ("wallMs".into(), SlotKind::Eager), ("methods".into(), SlotKind::Eager)]),
+            initialize_assigns: BTreeSet::new(),
+            has_dynamic_field_writer: false,
+            methods: vec![
+                MethodInfo { selector: "asDictionary".into(), arity: 0, defined_in: "TracingProfile".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Dictionary")), param_types: vec![], doc: Some("The profile as plain data: `#{#value => _, #wall_ms => _, #methods => _}`.\n\n## Examples\n```beamtalk\n(Tracing profile: [42]) asDictionary at: #value   // => 42\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "printString".into(), arity: 0, defined_in: "TracingProfile".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![], doc: Some("A readable table: the wall time and the value, then one row per method,\nmost expensive first. The same text `beamtalk test --profile` prints.\n\n## Examples\n```beamtalk\n(Tracing profile: [1 + 2]) printString includesSubstring: \"ms wall\"   // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "value".into(), arity: 0, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Object")), param_types: vec![], doc: Some("Returns the `value` field value. Default: `nil`.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "withValue:".into(), arity: 1, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![Some(DeclaredType::simple("Object"))], doc: Some("Returns a new `TracingProfile` with `value` set to the given value.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "wallMs".into(), arity: 0, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Float")), param_types: vec![], doc: Some("Returns the `wallMs` field value. Default: `0.0`.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "withWallMs:".into(), arity: 1, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![Some(DeclaredType::simple("Float"))], doc: Some("Returns a new `TracingProfile` with `wallMs` set to the given value.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "methods".into(), arity: 0, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], doc: Some("Returns the `methods` field value. Default: `#()`.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "withMethods:".into(), arity: 1, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))], doc: Some("Returns a new `TracingProfile` with `methods` set to the given value.\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+            ],
+            class_methods: vec![
+                MethodInfo { selector: "value:wallMs:methods:".into(), arity: 3, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("TracingProfile")), param_types: vec![Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("Float")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))], doc: Some("Creates a new `TracingProfile`. Args: value (default: nil), wallMs (default: 0.0), methods (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
             type_param_bounds: vec![],
@@ -6331,6 +6379,7 @@ pub(super) fn generated_builtin_classes() -> HashMap<EcoString, ClassInfo> {
     classes.insert("Timer".into(), class_info_Timer());
     classes.insert("Tls".into(), class_info_Tls());
     classes.insert("Tracing".into(), class_info_Tracing());
+    classes.insert("TracingProfile".into(), class_info_TracingProfile());
     classes.insert("Transcript".into(), class_info_Transcript());
     classes.insert("TranscriptStream".into(), class_info_TranscriptStream());
     classes.insert("True".into(), class_info_True());

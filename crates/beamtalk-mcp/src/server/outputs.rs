@@ -30,6 +30,51 @@ pub struct TestRun {
     pub skipped: u64,
     /// One entry per test, in run order.
     pub tests: Vec<TestOutcome>,
+    /// What the run cost, when it was started with `profile: true` (BT-6061).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
+}
+
+/// A profile report (BT-6061): the wall time of what ran and the methods that
+/// cost the most. The `profile` of a profiled [`TestRun`]; the `profile` tool's
+/// [`ProfileRun`] adds the evaluated value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Profile {
+    /// Wall time in milliseconds.
+    pub wall_ms: f64,
+    /// The most expensive `{class, selector}` pairs, by total time then call
+    /// count, at most `top` of them.
+    pub methods: Vec<MethodProfile>,
+}
+
+/// One `{class, selector}` of a [`Profile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MethodProfile {
+    /// The class the method ran in.
+    pub class: String,
+    /// The method's selector.
+    pub selector: String,
+    /// How often it ran.
+    pub calls: u64,
+    /// Total time in microseconds.
+    pub total_us: u64,
+    /// Mean time per call in microseconds.
+    pub mean_us: f64,
+    /// Calls that raised or timed out.
+    pub errors: u64,
+}
+
+/// The `profile` tool's result (BT-6061): the value of the expression, how long
+/// it took, and the methods that cost the most while it ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProfileRun {
+    /// What the expression answered, as the `evaluate` tool would show it.
+    pub value: serde_json::Value,
+    /// Wall time in milliseconds.
+    pub wall_ms: f64,
+    /// The most expensive `{class, selector}` pairs, by total time then call
+    /// count.
+    pub methods: Vec<MethodProfile>,
 }
 
 /// One test of a [`TestRun`].

@@ -9,8 +9,9 @@
 use beamtalk_repl_protocol::format::{self as fmt, Diagnostic as FmtDiagnostic};
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
+use crate::server::outputs::ProfileRun;
 use crate::server::params::{
-    ActorStatsParams, ExportTracesParams, GetTracesParams, SupervisionTreeParams,
+    ActorStatsParams, ExportTracesParams, GetTracesParams, ProfileParams, SupervisionTreeParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result, pretty_json,
@@ -163,6 +164,48 @@ impl BeamtalkMcp {
         timer.ok_text(
             "Stats disabled. actor-stats answers nothing until enable-stats or enable-tracing.",
         )
+    }
+
+    /// Profile one expression and report its slow and hot methods (BT-6061).
+    #[tool(
+        description = "Profile an expression: run it once and report what it cost. Use this to find what is slow, instead of enable-tracing or enable-stats + evaluate + actor-stats: it turns the class-level stats on for the run only, restores them after, and counts only what the expression did (earlier activity is left out). Takes 'code' (a Beamtalk expression; it runs as the body of a block, so it can read session variables but not assign them, and its brackets must pair: a stray bracket can end the block early and run the rest outside the profile) and an optional 'top' (how many methods, default 10). Returns {value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}, the methods ordered by total time then call count. Only actor sends are counted. To profile a test run, use the test tool with profile=true.",
+        annotations(read_only_hint = false, destructive_hint = false),
+        output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
+    )]
+    pub(crate) async fn profile(
+        &self,
+        Parameters(params): Parameters<ProfileParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("profile");
+        tracing::debug!(tool = "profile", top = ?params.top, "tool invoked");
+
+        let response = self
+            .client
+            .profile(&params.code, params.top)
+            .await
+            .internal_err()?;
+
+        check_response!(response, "Profile failed");
+
+        // The report is the value of `(Tracing profile: [code]) asDictionary`,
+        // so it is exactly what `Tracing profile:` built.
+        let Some(report) = response.value else {
+            return Ok(error_result(
+                "ERROR: the workspace returned no profile".to_string(),
+            ));
+        };
+        let run: ProfileRun = match serde_json::from_value(report.clone()) {
+            Ok(run) => run,
+            Err(e) => {
+                return Ok(error_result(format!(
+                    "ERROR: unexpected profile from the workspace ({e}): {report}"
+                )));
+            }
+        };
+        let structured = serde_json::to_value(&run).internal_err()?;
+        let mut result = timer.ok_text(pretty_json(&structured))?;
+        result.structured_content = Some(structured);
+        Ok(result)
     }
 
     /// Get captured trace events with optional filtering (ADR 0069).

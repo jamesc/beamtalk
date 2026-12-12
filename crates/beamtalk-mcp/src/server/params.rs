@@ -144,6 +144,12 @@ pub struct TestParams {
         description = "Optional path to a .bt source file (e.g. 'test/foo_test.bt'). Discovers and runs all TestCase subclasses defined in that file. Mutually exclusive with 'class'."
     )]
     pub file: Option<String>,
+    /// Report what the run cost (BT-6061).
+    #[schemars(
+        description = "If true, also report which methods the run spent its time in: a 'profile' with the wall time and the top methods by total time (class, selector, calls, total_us, mean_us, errors). Use it to answer 'why are my tests slow?'. Default false."
+    )]
+    #[serde(default)]
+    pub profile: bool,
 }
 
 /// Parameters for the `unload` MCP tool.
@@ -253,6 +259,19 @@ pub struct GetTracesParams {
     /// Maximum number of trace events to return. Traces are newest-first.
     #[schemars(description = "Maximum number of trace events to return. Traces are newest-first.")]
     pub limit: Option<u32>,
+}
+
+/// Parameters for the `profile` MCP tool (BT-6061).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ProfileParams {
+    /// The Beamtalk expression to profile.
+    #[schemars(
+        description = "The Beamtalk expression to profile, e.g. 'Counter spawn increment'. Several statements separated by '.' are fine. It runs as the body of a block, so it can read variables of the session but not assign them."
+    )]
+    pub code: String,
+    /// How many methods to report.
+    #[schemars(description = "How many methods to report, the most expensive first. Default 10.")]
+    pub top: Option<u32>,
 }
 
 /// Parameters for the `actor_stats` MCP tool (ADR 0069).

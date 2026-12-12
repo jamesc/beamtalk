@@ -10,6 +10,7 @@ Op handlers for tracing and performance operations (ADR 0069 Phase 4).
 
 Provides REPL protocol ops for the MCP tracing workflow:
 - enable-stats / disable-stats: record the per-class aggregates only (BT-5984)
+- profile: run an expression under `Tracing profile:` and answer the report (BT-6061)
 - enable-tracing: start trace event capture
 - disable-tracing: stop trace event capture
 - get-traces: query trace events with filtering
@@ -52,6 +53,11 @@ wrapper normalises it into the term contract, so dist clients always receive an
 """.
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
+handle_term(<<"profile">>, Params, _Msg, SessionPid) ->
+    %% BT-6061: its own clause, so the op table's `code` is read where the
+    %% table says (`beamtalk_repl_op_table_tests`). `profile_expression/2` answers
+    %% every failure as a term.
+    profile_expression(Params, SessionPid);
 handle_term(Op, Params, Msg, SessionPid) ->
     try
         do_handle_term(Op, Params, Msg, SessionPid)
@@ -117,6 +123,73 @@ do_handle_term(<<"export-traces">>, Params, _Msg, _SessionPid) ->
     end.
 
 %%% Internal helpers
+
+-doc """
+The `profile` op (BT-6061): evaluate `(Tracing profile: [ <code> ]) asDictionary`
+in the session, so it is `Tracing profile:` itself that runs, with the same
+entry point as the REPL and the other surfaces. Answers
+`{value, #{<<"value">>, <<"wall_ms">>, <<"methods">>}}`: the report as
+`beamtalk_tracing:profile_json/1` encodes it, plus the block's value as `eval`
+would show it. An error in `code` is the eval error. The optional `top` is the
+row count. The evaluation's own output and warnings are not part of the reply.
+""".
+-spec profile_expression(map(), pid()) -> beamtalk_repl_ops:op_result().
+profile_expression(Params, SessionPid) ->
+    case {maps:get(<<"code">>, Params, <<>>), maps:get(<<"top">>, Params, undefined)} of
+        {Code, _Top} when is_binary(Code), Code =/= <<>> ->
+            profile_code(Code, maps:get(<<"top">>, Params, undefined), SessionPid);
+        _ ->
+            {error, beamtalk_repl_errors:empty_expression(<<"Enter an expression to profile.">>)}
+    end.
+
+%% `code` is spliced into the block as it is: this does not check that its
+%% brackets pair (the compiler owns that rule, and a second lexer here would
+%% drift from it). A stray closer in `code` therefore ends the block early; that
+%% is the caller's own eval in their own session. Accepted: the reply is an
+%% error when the final value is not a report, but code that ends in a profile of
+%% its own can come back as a valid report that leaves the earlier work out.
+-spec profile_code(binary(), term(), pid()) -> beamtalk_repl_ops:op_result().
+profile_code(Code, Top, SessionPid) ->
+    case Top of
+        undefined ->
+            eval_profile(
+                io_lib:format("(Tracing profile: [~ts~n]) asDictionary", [Code]), SessionPid
+            );
+        N when is_integer(N), N > 0 ->
+            eval_profile(
+                io_lib:format("(Tracing profile: [~ts~n] top: ~b) asDictionary", [Code, N]),
+                SessionPid
+            );
+        _ ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Tracing',
+                    <<"'top' must be a positive integer">>
+                )}
+    end.
+
+-spec eval_profile(io_lib:chars(), pid()) -> beamtalk_repl_ops:op_result().
+eval_profile(Expression, SessionPid) ->
+    case beamtalk_repl_shell:eval(SessionPid, lists:flatten(Expression)) of
+        {ok, #{value := Value, wall_ms := _, methods := _} = Report, _Output, _Warnings} ->
+            {value, (beamtalk_tracing:profile_json(Report))#{
+                <<"value">> => beamtalk_repl_json:term_to_json(Value)
+            }};
+        {ok, _Other, Output, Warnings} ->
+            %% A `^` or an unbalanced bracket in `code` escaped the profiled block.
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Tracing',
+                    <<"'code' must be an expression; a `^` or unbalanced bracket escaped the profiled block">>
+                ),
+                Output, Warnings};
+        {script_exit, _Code, _Output, _Warnings} = Exit ->
+            Exit;
+        {error, Reason, Output, Warnings} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Reason), Output, Warnings}
+    end.
 
 -doc """
 Build export options map from REPL params.
