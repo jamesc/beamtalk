@@ -258,5 +258,6 @@ split_forms([T | Rest], Cur, Acc) ->
 
 purge_fixture() ->
     code:purge(?CLASS),
-    code:delete(?CLASS), code:purge(?CLASS),
+    code:delete(?CLASS),
+    code:purge(?CLASS),
     ok.

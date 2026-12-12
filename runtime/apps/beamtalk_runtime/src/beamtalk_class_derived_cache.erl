@@ -403,7 +403,9 @@ ensure_generation() ->
         undefined ->
             Ref = atomics:new(2, [{signed, false}]),
             %% Masked so the shifted value always fits the unsigned 64-bit cell.
-            atomics:put(Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32),
+            atomics:put(
+                Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32
+            ),
             persistent_term:put(?GEN_KEY, Ref);
         _ ->
             ok
