@@ -1281,7 +1281,6 @@ impl ThreadingPlan {
     /// path's own `StateAcc` rebuild, and class methods have no `State` to
     /// rebuild from here either.
     ///
-    ///
     /// BT-6096: a loop that also carries a storage family (`Self` of a value
     /// type) hands it back as a trailing slot, `{'nil', StateAcc, Self}`: the
     /// family is the loop's own `Gensym`-seeded fun parameter

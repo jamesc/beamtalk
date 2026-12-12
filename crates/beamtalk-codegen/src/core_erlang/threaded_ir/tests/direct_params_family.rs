@@ -79,6 +79,21 @@ fn a_direct_params_loop_that_carries_self_as_a_loop_parameter_passes() {
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());
 }
 
+/// The parameter exists but the body's first write still reads the method's live
+/// `Self`: the seed rebase (`rebase_loop_seed`) was skipped.
+#[test]
+fn a_family_parameter_the_first_write_does_not_read_is_rejected() {
+    let mut ir = loop_writing_self(ThreadingMode::DirectParams, Some(gensym_family()));
+    let ThreadedStmt::ConditionalLoop { body, .. } = &mut ir[0] else {
+        unreachable!("the fixture is one ConditionalLoop");
+    };
+    *body = vec![self_bind(self_var(0, FRAME), self_var(1, FRAME))];
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ValueType),
+        vec![not_carried()]
+    );
+}
+
 /// A loop that writes no `Self` carries no family: nothing to flag.
 #[test]
 fn a_direct_params_loop_that_writes_no_self_needs_no_family() {

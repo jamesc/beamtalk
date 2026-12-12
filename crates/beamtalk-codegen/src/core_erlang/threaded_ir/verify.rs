@@ -1386,7 +1386,8 @@ fn collect_producer_consumer_counts(
 /// `ConditionalLoop` (in `frame`): in `DirectParams` mode, a `Self` family
 /// advanced by a top-level `Bind` of the condition or body must have a
 /// `Gensym`-seeded `produces` entry, the loop parameter the recursive call
-/// and the exit arm's family slot hand on. A nested loop or fold is its own
+/// and the exit arm's family slot hand on, and the chain's first `Bind` must
+/// read that entry (the seed rebase). A nested loop or fold is its own
 /// node (its `Bind`s live in another frame), so only `frame`'s own binds count.
 /// Needs no version history.
 fn direct_params_family_not_carried(
@@ -1400,16 +1401,22 @@ fn direct_params_family_not_carried(
     if !matches!(mode, ThreadingMode::DirectParams) {
         return Vec::new();
     }
-    let advances_self = condition.iter().chain(body).any(|stmt| {
-        matches!(
-            stmt,
-            ThreadedStmt::Bind { target, .. }
-                if target.prefix == VersionPrefix::SelfVt && target.frame == frame
-        )
+    // The chain's first `Self` `Bind` in this frame (the condition runs before
+    // the body): `rebase_loop_seed` must have re-anchored it onto the loop's
+    // own `Gensym`-seeded parameter, so that parameter, not the method's live
+    // `Self`, is what the first write reads.
+    let first_self_bind = condition.iter().chain(body).find_map(|stmt| match stmt {
+        ThreadedStmt::Bind { target, source, .. }
+            if target.prefix == VersionPrefix::SelfVt && target.frame == frame =>
+        {
+            Some(source)
+        }
+        _ => None,
     });
-    let carries_self = produces
-        .iter()
-        .any(|v| matches!(v.prefix, VersionPrefix::Gensym(_)));
+    let advances_self = first_self_bind.is_some();
+    let carries_self = first_self_bind.is_none_or(|source| {
+        matches!(source.prefix, VersionPrefix::Gensym(_)) && produces.contains(source)
+    });
     if advances_self && !carries_self {
         vec![VerifyError::DirectParamsFamilyNotCarried {
             family: VersionPrefix::SelfVt,
