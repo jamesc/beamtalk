@@ -19,7 +19,7 @@
 
 use crate::server::config::preload_dirs;
 use crate::server::convert::uri_to_path;
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover};
 use beamtalk_language_service::LanguageService;
 use camino::Utf8PathBuf;
 use std::collections::HashSet;
@@ -87,7 +87,7 @@ impl Backend {
         if dirs.is_empty() {
             return Vec::new();
         }
-        let svc = self.service.lock_recover();
+        let svc = self.service.read_recover();
         let index = svc.project_index();
         index
             .indexed_files()
@@ -179,7 +179,7 @@ impl Backend {
         let mut index_changed = false;
         {
             let _sync = self.text_sync.lock_recover();
-            let mut svc = self.service.lock_recover();
+            let mut svc = self.service.write_recover();
             for action in actions {
                 match action {
                     Action::Update(path, text) => {
@@ -232,7 +232,7 @@ impl Backend {
         roots: &[std::path::PathBuf],
     ) -> Result<Vec<Action>, tokio::task::JoinError> {
         let indexed: HashSet<Utf8PathBuf> = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             candidates
                 .iter()
                 .filter(|(p, _)| svc.file_source(p).is_some())

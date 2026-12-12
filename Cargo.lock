@@ -486,8 +486,11 @@ dependencies = [
 name = "beamtalk-process"
 version = "0.9.0"
 dependencies = [
+ "beamtalk-env",
  "libc",
+ "serde_json",
  "tempfile",
+ "tracing",
  "windows-sys 0.101.0",
 ]
 

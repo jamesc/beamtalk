@@ -113,7 +113,7 @@ fn fallback_reason_display_nested_list_op() {
 #[test]
 fn fallback_reason_display_tier2_value_call() {
     assert_eq!(
-        StateAccFallbackReason::Other("tier-2 value call on threaded local").to_string(),
+        StateAccFallbackReason::Tier2ValueCallOnThreaded.to_string(),
         "tier-2 value call on threaded local"
     );
 }
@@ -638,10 +638,7 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
         &analysis,
         &effects,
     );
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::Other("tier-2 value call on threaded local")
-    );
+    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
 }
 
 #[test]
@@ -677,10 +674,7 @@ fn diagnose_tier2_threaded_assign() {
     let mut effects = clean_effects();
     effects.has_tier2_threaded_assign = true;
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(
-        reason,
-        StateAccFallbackReason::Other("tier-2 value call on threaded local")
-    );
+    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
 }
 
 #[test]

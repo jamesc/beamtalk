@@ -330,7 +330,7 @@ fn run_script(
 
     eprintln!("\nRunning {class_name}>>{selector}...");
 
-    let mut cmd = beamtalk_workspace::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe();
     cmd.arg("-noshell")
         .args(&args)
         .current_dir(project_root.as_std_path())
@@ -741,7 +741,7 @@ fn node_name_flag(node_name: &str) -> &'static str {
 /// it.
 ///
 /// A named node starts epmd if none is running, so this goes through
-/// `cookie_env::erl_command` (the resolved real `erl`, BT-5185), which pins
+/// `ErlCommand::node` (the resolved real `erl`, BT-5185), which pins
 /// epmd's bind address (BT-3987).
 fn run_hidden_client(
     args: &[OsString],
@@ -760,19 +760,19 @@ fn hidden_client_command(
     project_root: &std::path::Path,
     cookie_home: &cookie_env::CookieHome,
 ) -> Command {
-    let mut cmd = cookie_env::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::node();
     cmd.arg("-noshell")
         .arg("-hidden")
         .args(args)
         // BT-5127: pin this client's distribution listener to loopback too.
-        .args(beamtalk_workspace::loopback_dist_args())
+        .args(beamtalk_process::erl::loopback_dist_args())
         // BT-5756: a named client starts epmd when none answers; spawned in
         // the project, that epmd would hold the project directory open on
         // Windows. The client only makes RPCs with absolute paths, so it
         // needs no project cwd of its own.
         .current_dir(repl_startup::ErlSpawnDir::for_project(project_root).cwd());
     cookie_home.apply(&mut cmd);
-    cmd
+    cmd.into_command()
 }
 
 /// Probe whether the named OTP application is already running in the project's workspace.
@@ -1247,7 +1247,7 @@ mod tests {
         let pinned = cmd_argv.iter().any(|a| a == "inet_dist_use_interface");
         assert_eq!(
             pinned,
-            beamtalk_workspace::loopback_dist_args().contains(&"inet_dist_use_interface")
+            beamtalk_process::erl::loopback_dist_args().contains(&"inet_dist_use_interface")
         );
     }
 

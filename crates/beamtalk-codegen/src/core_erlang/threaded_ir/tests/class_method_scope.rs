@@ -80,6 +80,60 @@ fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
     }
 }
 
+/// BT-6019: a cell scope's `StateAcc` loop has one of two reasons:
+/// `ConditionStateEffects` (BT-6035, deferred) or the tier-2 value call
+/// family. Every other label is a guard that was not lifted, or a label
+/// hiding one (`Other("ValueType context")` hid a class method's
+/// `ConditionStateEffects`). Fails before the check exists: no error at all.
+#[test]
+fn class_method_rejects_state_acc_loop_for_an_unexpected_reason() {
+    let unexpected = vec![
+        StateAccFallbackReason::ControlFlowMutations,
+        StateAccFallbackReason::Other("ValueType context"),
+        StateAccFallbackReason::Other("not a letrec loop"),
+    ];
+    for reason in unexpected {
+        assert_eq!(
+            verify_in_scope(
+                &locals_less_state_acc_loop(reason.clone()),
+                ScopeKind::ClassMethod
+            ),
+            vec![VerifyError::ActorStateInClassMethod {
+                defect: ClassMethodDefect::StateAccLoopForUnexpectedReason,
+                at: span(),
+            }],
+            "{reason:?}"
+        );
+    }
+}
+
+/// BT-6019: the two reasons that stay are accepted in a cell scope, and a
+/// value type (whose guards stay, BT-6015) is not constrained by the check.
+#[test]
+fn class_method_accepts_the_state_acc_reasons_that_stay() {
+    for reason in [
+        StateAccFallbackReason::ConditionStateEffects,
+        StateAccFallbackReason::Tier2ValueCallOnThreaded,
+        StateAccFallbackReason::NestedLoopIsStateAcc,
+    ] {
+        assert_eq!(
+            verify_in_scope(
+                &locals_less_state_acc_loop(reason.clone()),
+                ScopeKind::ClassMethod
+            ),
+            Vec::new(),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(
+        verify_in_scope(
+            &locals_less_state_acc_loop(StateAccFallbackReason::Other("ValueType context")),
+            ScopeKind::ValueType
+        ),
+        Vec::new()
+    );
+}
+
 #[test]
 fn class_method_accepts_state_acc_loop_carrying_locals() {
     // A class-method loop that threads a local rides a `StateAcc` map seeded

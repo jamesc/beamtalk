@@ -1,0 +1,550 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! The one builder for every `erl` command line this tooling starts
+//! (BT-6055).
+//!
+//! Each site that starts a BEAM node used to decide for itself how to find
+//! the program, which environment to pass, whether epmd is pinned to
+//! loopback, whether to detach, and what to do with stdio. [`ErlCommand`]
+//! owns those decisions, and each need is a named constructor, so no site
+//! sets the underlying flags itself:
+//!
+//! | Constructor | Need |
+//! |---|---|
+//! | [`ErlCommand::probe`] | a short-lived `erl` run (`PATH`'s `erl`), epmd pinned |
+//! | [`ErlCommand::eval_probe`] | a probe that evaluates one expression and halts |
+//! | [`ErlCommand::node`] | a node booted with a private cookie home (the real `erl`) |
+//! | [`ErlCommand::detached_workspace_node`] | the detached workspace node |
+//! | [`ErlCommand::build_worker`] | the `beamtalk_build_worker` node |
+//!
+//! `Command::new("erl")` anywhere else is a banned pattern
+//! (`scripts/ci/lint-banned-patterns.sh`, id `bare-erl-command`), which
+//! replaces the grep-based `erl_spawn_lint` test: that lint saw only
+//! `beamtalk-cli`, this builder is reachable from every crate.
+//!
+//! The private cookie home itself (`CookieHome`, its `HOME` swap and restore)
+//! stays in `beamtalk-cli`'s `cookie_env`: cookie generation and storage are
+//! unchanged, and only the CLI starts nodes with one. It is applied to the
+//! command this builder returns.
+//!
+//! **DDD Context:** Shared Infrastructure
+
+pub mod epmd_pin;
+pub mod program;
+
+use std::ffi::OsStr;
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+pub use epmd_pin::{
+    CRASH_DUMP_SECONDS_VAR, DEFAULT_EPMD_ADDRESS, DEFAULT_EPMD_PORT, EPMD_ADDRESS_VAR,
+    EPMD_PORT_ENV_VAR, ERL_ARGV_ENV_VARS, disable_crash_dump, loopback_dist_args,
+    loopback_dist_for, loopback_interface_for, parse_epmd_port, pin_epmd_loopback,
+    resolve_epmd_address,
+};
+pub use program::{erl_program, find_on_path, which};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt as _;
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
+
+/// A `Command` for `erl`, configured for one named need. Dereferences to
+/// [`Command`], so a site adds its own arguments, working directory and
+/// stdio; [`ErlCommand::into_command`] hands over the `Command` (for
+/// `tokio::process::Command::from`, or the spawn gate).
+#[derive(Debug)]
+pub struct ErlCommand {
+    cmd: Command,
+}
+
+impl Deref for ErlCommand {
+    type Target = Command;
+    fn deref(&self) -> &Command {
+        &self.cmd
+    }
+}
+
+impl DerefMut for ErlCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.cmd
+    }
+}
+
+impl ErlCommand {
+    /// A short-lived `erl` run: `erl` from `PATH`, the caller's environment,
+    /// and epmd pinned to loopback with no crash dump ([`pin_epmd_loopback`]).
+    /// A node that never starts distribution ignores the pin, so every
+    /// `erl` takes it rather than telling named spawns from unnamed ones.
+    #[must_use]
+    pub fn probe() -> Self {
+        let mut cmd = Command::new("erl");
+        pin_epmd_loopback(&mut cmd);
+        Self { cmd }
+    }
+
+    /// A [`probe`](Self::probe) that evaluates `eval` and exits:
+    /// `-noshell -noinput -boot no_dot_erlang -eval <eval>`.
+    #[must_use]
+    pub fn eval_probe(eval: impl AsRef<OsStr>) -> Self {
+        let mut erl = Self::probe();
+        erl.cmd
+            .args(["-noshell", "-noinput", "-boot", "no_dot_erlang", "-eval"])
+            .arg(eval);
+        erl
+    }
+
+    /// A node booted with a private cookie home: the real `erl` launcher
+    /// ([`erl_program`], which needs no `HOME`), epmd pinned, and this
+    /// process's `~/.beamtalk` root handed over as `BEAMTALK_HOME`
+    /// ([`pin_beamtalk_root`]).
+    #[must_use]
+    pub fn node() -> Self {
+        let mut cmd = Command::new(erl_program());
+        pin_epmd_loopback(&mut cmd);
+        pin_beamtalk_root(&mut cmd);
+        Self { cmd }
+    }
+
+    /// The detached workspace node: the real `erl` with `-detached`
+    /// (Unix; Windows uses creation flags instead) and `-noshell`, a cleared
+    /// environment holding only the allowlist below, epmd and the root
+    /// pinned, null stdio, and the platform's detach settings. The caller
+    /// adds the node name, code paths and `-eval`, then applies the cookie
+    /// home last (it replaces the `HOME` forwarded here).
+    ///
+    /// With `inherit_caller_env` (`beamtalk run .`, BT-5389) the node is the
+    /// user's own service and gets the caller's environment too, less every
+    /// variable for which the filter returns `true` (those decide how the
+    /// node boots).
+    ///
+    /// Security: `env_clear()` keeps `AWS_*`, `DATABASE_URL`,
+    /// `SSH_AUTH_SOCK` and the like out of the node. Unix: umask 0077 so
+    /// workspace files are owner-only, a new session, and every inherited
+    /// descriptor above stderr close-on-exec (BT-5739).
+    #[must_use]
+    pub fn detached_workspace_node(inherit_caller_env: Option<&dyn Fn(&OsStr) -> bool>) -> Self {
+        // On Windows, `-detached` does not work reliably from a Rust spawn;
+        // `CREATE_NO_WINDOW` below keeps a console from popping up instead.
+        let mut cmd = Command::new(erl_program());
+        #[cfg(not(windows))]
+        cmd.arg("-detached");
+        cmd.arg("-noshell");
+        cmd.env_clear();
+        if let Some(is_boot_var) = inherit_caller_env {
+            for (name, value) in std::env::vars_os() {
+                if !is_boot_var(&name) {
+                    cmd.env(name, value);
+                }
+            }
+        }
+        // The variables below are set again on top, to the same values.
+        // Erlang needs PATH to find epmd and other tools.
+        forward_var(&mut cmd, "PATH");
+        // HOME is needed by epmd and Erlang's home-relative lookups.
+        forward_var(&mut cmd, "HOME");
+        // BT-5027, BT-5658: the node writes its `port` file where the CLI
+        // waits for it only if both resolve the same `~/.beamtalk`.
+        pin_beamtalk_root(&mut cmd);
+        // After `env_clear()`, which would wipe the pin. epmd is a
+        // per-user daemon, so this only governs an epmd this node starts.
+        pin_epmd_loopback(&mut cmd);
+        // Locale settings for proper string handling.
+        for var in ["LANG", "LC_ALL"] {
+            forward_var(&mut cmd, var);
+        }
+        // Terminal type (for erl console compatibility).
+        forward_var(&mut cmd, "TERM");
+        // Temp directory (used by Erlang's file module and System.getEnv:).
+        for var in ["TMPDIR", "TEMP", "TMP"] {
+            forward_var(&mut cmd, var);
+        }
+        // Windows system variables required for reliable BEAM startup.
+        // USERPROFILE is the Windows equivalent of HOME; SystemRoot, COMSPEC,
+        // PATHEXT and APPDATA are needed by Erlang and its child processes.
+        #[cfg(windows)]
+        for var in ["USERPROFILE", "SystemRoot", "COMSPEC", "PATHEXT", "APPDATA"] {
+            forward_var(&mut cmd, var);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        detach(&mut cmd);
+        Self { cmd }
+    }
+
+    /// The `beamtalk_build_worker` node: `-noshell -mode minimal -boot
+    /// no_dot_erlang`, the default logger redirected to stderr
+    /// (`logger_stderr` is the `-kernel logger` value; without it logger
+    /// output mixes into the compilation protocol on stdout), the given
+    /// `-pa` arguments, and `-s beamtalk_build_worker main`. Runs in the
+    /// temp directory with piped stdio, which the caller drives.
+    #[must_use]
+    pub fn build_worker(logger_stderr: &str, pa_args: &[String]) -> Self {
+        let mut erl = Self::probe();
+        erl.cmd
+            .args(["-noshell", "-mode", "minimal", "-boot", "no_dot_erlang"])
+            .args(["-kernel", "logger", logger_stderr])
+            .args(pa_args)
+            .args(["-s", "beamtalk_build_worker", "main"])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        erl
+    }
+
+    /// The configured `Command`.
+    #[must_use]
+    pub fn into_command(self) -> Command {
+        self.cmd
+    }
+}
+
+impl From<ErlCommand> for Command {
+    fn from(erl: ErlCommand) -> Self {
+        erl.cmd
+    }
+}
+
+/// Pass this process's `name` to `cmd` when it is set.
+fn forward_var(cmd: &mut Command, name: &str) {
+    if let Some(value) = std::env::var_os(name) {
+        cmd.env(name, value);
+    }
+}
+
+/// Hand a node this process's `~/.beamtalk` root as `BEAMTALK_HOME` (BT-5658).
+///
+/// The node writes workspace state (`port`, `metadata.json`,
+/// `workspace.log`, the changelog) under `beamtalk_platform:beamtalk_root_dir/0`
+/// and the CLI reads it under `beamtalk_env::beamtalk_root_dir`. Both give
+/// `BEAMTALK_HOME` precedence and then read `HOME`, then `USERPROFILE`
+/// (`beamtalk_env::home_dir`), so they normally agree; before that rule was
+/// shared, Rust used the Windows profile folder and ignored `HOME`, and a
+/// node wrote its port file where the CLI never looked. Handing over the
+/// root the CLI resolved still means the node never resolves its own, so an
+/// environment the node does not inherit (`env_clear`, a different `HOME`
+/// in a launcher) cannot split them. The path is made absolute first: a
+/// relative override would otherwise be resolved against the node's working
+/// directory (the project root), not the CLI's.
+///
+/// Call it after any `env_clear()`. With no home at all there is nothing to
+/// hand over (and nothing set): the CLI cannot place workspace state either.
+pub fn pin_beamtalk_root(cmd: &mut Command) {
+    pin_beamtalk_root_to(cmd, beamtalk_env::beamtalk_root_dir());
+}
+
+/// [`pin_beamtalk_root`] for a root the caller already resolved.
+pub fn pin_beamtalk_root_to(cmd: &mut Command, root: Option<PathBuf>) {
+    if let Some(root) = root {
+        let root = std::path::absolute(&root).unwrap_or(root);
+        cmd.env("BEAMTALK_HOME", root);
+    }
+}
+
+/// Windows: no console window, own process group. Unix: owner-only umask,
+/// a new session, and no inherited descriptors above stderr.
+#[allow(clippy::needless_pass_by_ref_mut)] // `cmd` is only mutated on some platforms
+fn detach(cmd: &mut Command) {
+    // CREATE_NO_WINDOW (0x0800_0000) prevents a console window popup without
+    // `-detached`; CREATE_NEW_PROCESS_GROUP (0x0000_0200) lets the process
+    // run independently.
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+
+    #[cfg(unix)]
+    {
+        // Computed here, in the parent: listing `/dev/fd` allocates, which
+        // the forked child must not do.
+        let highest_fd = highest_open_fd();
+        // SAFETY: setsid(), umask() and fcntl() are async-signal-safe per
+        // POSIX, and getrlimit() is a plain system call that does not
+        // allocate. They are safe to call in pre_exec (between fork and exec).
+        unsafe {
+            cmd.pre_exec(move || {
+                // Restrictive umask: workspace files are owner-only (0077)
+                libc::umask(0o077);
+                // New session: fully detach from controlling terminal.
+                // Note: -detached already calls setsid() internally; this is
+                // harmless (returns EPERM) but we need pre_exec for umask anyway.
+                libc::setsid();
+                // BT-5739: the node outlives this CLI, so it must not keep
+                // any descriptor the CLI inherited from its caller.
+                mark_inherited_fds_cloexec(highest_fd);
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Descriptor numbers [`mark_inherited_fds_cloexec`] checks at least, in
+/// the child, whatever the parent saw: up to the descriptor limit, capped.
+#[cfg(unix)]
+const FD_SCAN_CAP: libc::c_int = 65_536;
+
+/// The highest file descriptor open in this process when the command is
+/// built, so an inherited descriptor above [`FD_SCAN_CAP`] is still marked.
+///
+/// Reads the live descriptor table (`/proc/self/fd` on Linux, `/dev/fd`
+/// elsewhere; on macOS `/dev/fd` is the live fdescfs). Returns 2 when the
+/// listing cannot be read or shows nothing above stderr (a static devfs
+/// `/dev/fd` lists only 0-2); the child's own limit-based bound covers that.
+#[cfg(unix)]
+fn highest_open_fd() -> libc::c_int {
+    let dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
+                .max()
+        })
+        .unwrap_or(2)
+}
+
+/// The soft `RLIMIT_NOFILE`, capped at [`FD_SCAN_CAP`]: no descriptor can be
+/// opened at or above the soft limit, so this bounds any descriptor another
+/// thread opened after [`highest_open_fd`] ran. Called in the forked child:
+/// `getrlimit` is a plain system call and does not allocate.
+#[cfg(unix)]
+fn fd_limit_in_child() -> libc::c_int {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only to `lim`, which is a valid rlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+        return FD_SCAN_CAP;
+    }
+    libc::c_int::try_from(lim.rlim_cur).map_or(FD_SCAN_CAP, |n| n.min(FD_SCAN_CAP))
+}
+
+/// Mark every descriptor from 3 up close-on-exec, so the detached node starts
+/// with only stdin, stdout and stderr (BT-5739). The bound is the larger of
+/// `highest_fd` (what the parent saw open) and [`fd_limit_in_child`], taken
+/// in the child after the fork, so a pipe another thread opened in between,
+/// not yet close-on-exec, is covered too.
+///
+/// A descriptor this CLI inherited without `FD_CLOEXEC` would otherwise stay
+/// open in the node for its whole life. The case that hung macOS CI: the
+/// caller's `Command::output()` stdout pipe. On macOS Rust's std creates a
+/// pipe with `pipe()` and sets `FD_CLOEXEC` in a second call, so another
+/// thread's concurrent spawn can inherit the write end. When that spawn is
+/// `workspace create --background`, the node held the write end and the
+/// caller's `output()` never saw EOF until the node stopped.
+///
+/// Marks the descriptors rather than closing them: std's exec-error pipe
+/// (already close-on-exec) must stay usable if the exec fails. Runs in the
+/// forked child, so it calls only `getrlimit` and `fcntl`, neither of which
+/// allocates or takes a lock; on a
+/// descriptor that is not open `fcntl` fails with `EBADF`, which is ignored.
+#[cfg(unix)]
+fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
+    for fd in 3..=highest_fd.max(fd_limit_in_child() - 1) {
+        // SAFETY: fcntl on any integer is defined; an unopened fd is EBADF.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(cmd: &Command) -> Vec<String> {
+        cmd.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The value `cmd` hands its child for `name`: `None` when it sets
+    /// nothing, `Some(None)` when it removes the variable.
+    #[allow(clippy::option_option)] // the three cases are what the tests assert
+    fn env_of(cmd: &Command, name: &str) -> Option<Option<String>> {
+        // Windows environment names are case-insensitive (`Path` is `PATH`),
+        // and `Command` keeps the spelling it saw first.
+        cmd.get_envs()
+            .find(|(k, _)| {
+                if cfg!(windows) {
+                    k.to_string_lossy().eq_ignore_ascii_case(name)
+                } else {
+                    *k == OsStr::new(name)
+                }
+            })
+            .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    fn assert_epmd_pinned(cmd: &Command) {
+        assert!(
+            env_of(cmd, EPMD_ADDRESS_VAR)
+                .flatten()
+                .is_some_and(|v| !v.trim().is_empty()),
+            "ERL_EPMD_ADDRESS is pinned"
+        );
+        assert_eq!(
+            env_of(cmd, CRASH_DUMP_SECONDS_VAR),
+            Some(Some("0".to_string())),
+            "no crash dump"
+        );
+    }
+
+    #[test]
+    fn probe_is_a_bare_pinned_erl() {
+        let cmd = ErlCommand::probe().into_command();
+        assert_eq!(cmd.get_program(), "erl");
+        assert!(args(&cmd).is_empty());
+        assert_epmd_pinned(&cmd);
+        assert_eq!(env_of(&cmd, "BEAMTALK_HOME"), None, "no root pin");
+    }
+
+    #[test]
+    fn eval_probe_pins_its_arguments() {
+        let cmd = ErlCommand::eval_probe("halt().").into_command();
+        assert_eq!(cmd.get_program(), "erl");
+        assert_eq!(
+            args(&cmd),
+            [
+                "-noshell",
+                "-noinput",
+                "-boot",
+                "no_dot_erlang",
+                "-eval",
+                "halt()."
+            ]
+        );
+        assert_epmd_pinned(&cmd);
+    }
+
+    #[test]
+    fn node_pins_epmd_and_the_beamtalk_root() {
+        let cmd = ErlCommand::node().into_command();
+        assert!(args(&cmd).is_empty());
+        assert_eq!(cmd.get_program(), erl_program());
+        assert_epmd_pinned(&cmd);
+        let root = beamtalk_env::beamtalk_root_dir().expect("test machine has a home directory");
+        assert_eq!(
+            env_of(&cmd, "BEAMTALK_HOME"),
+            Some(Some(
+                std::path::absolute(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            ))
+        );
+    }
+
+    /// BT-5658: a relative root is made absolute, against the caller's cwd.
+    #[test]
+    fn the_root_pin_is_absolute() {
+        let mut cmd = Command::new("erl");
+        pin_beamtalk_root_to(&mut cmd, Some(PathBuf::from("rel-bt-home")));
+        let got = PathBuf::from(env_of(&cmd, "BEAMTALK_HOME").flatten().unwrap());
+        assert!(got.is_absolute(), "relative override kept: {got:?}");
+        assert_eq!(got, std::env::current_dir().unwrap().join("rel-bt-home"));
+
+        let mut none = Command::new("erl");
+        pin_beamtalk_root_to(&mut none, None);
+        assert_eq!(env_of(&none, "BEAMTALK_HOME"), None);
+    }
+
+    #[test]
+    fn detached_workspace_node_is_cleared_pinned_and_quiet() {
+        let cmd = ErlCommand::detached_workspace_node(None).into_command();
+        let expected: &[&str] = if cfg!(windows) {
+            &["-noshell"]
+        } else {
+            &["-detached", "-noshell"]
+        };
+        assert_eq!(args(&cmd), expected);
+        assert_epmd_pinned(&cmd);
+        assert!(
+            env_of(&cmd, "BEAMTALK_HOME").is_some() || beamtalk_env::beamtalk_root_dir().is_none()
+        );
+        // Only the allowlist is set: nothing outside it reaches the node.
+        let allowed = [
+            "PATH",
+            "HOME",
+            "BEAMTALK_HOME",
+            "ERL_EPMD_ADDRESS",
+            "ERL_EPMD_PORT",
+            "ERL_CRASH_DUMP_SECONDS",
+            "LANG",
+            "LC_ALL",
+            "TERM",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "SystemRoot",
+            "COMSPEC",
+            "PATHEXT",
+            "APPDATA",
+        ];
+        for (name, _) in cmd.get_envs() {
+            let name = name.to_string_lossy();
+            assert!(
+                allowed.contains(&name.as_ref()),
+                "unexpected variable {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn detached_workspace_node_can_inherit_the_callers_environment_less_boot_vars() {
+        let skip = |name: &OsStr| name == OsStr::new("PATH");
+        let cmd = ErlCommand::detached_workspace_node(Some(&skip)).into_command();
+        // The filter wins over the inherited copy, but the allowlist still
+        // sets PATH itself, as it did before the filter existed.
+        if std::env::var_os("PATH").is_some() {
+            assert!(env_of(&cmd, "PATH").is_some());
+        }
+        assert_epmd_pinned(&cmd);
+    }
+
+    #[test]
+    fn build_worker_pins_its_arguments() {
+        let pa = vec!["-pa".to_string(), "/x/ebin".to_string()];
+        let erl = ErlCommand::build_worker(
+            "{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}",
+            &pa,
+        );
+        let cmd = erl.into_command();
+        assert_eq!(cmd.get_program(), "erl");
+        assert_eq!(
+            args(&cmd),
+            [
+                "-noshell",
+                "-mode",
+                "minimal",
+                "-boot",
+                "no_dot_erlang",
+                "-kernel",
+                "logger",
+                "{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}",
+                "-pa",
+                "/x/ebin",
+                "-s",
+                "beamtalk_build_worker",
+                "main",
+            ]
+        );
+        assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()));
+        assert_epmd_pinned(&cmd);
+    }
+}

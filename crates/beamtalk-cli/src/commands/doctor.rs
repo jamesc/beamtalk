@@ -295,28 +295,15 @@ fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<Output> {
     }
 }
 
-/// Find an executable on PATH, returning its full path as a string.
+/// Find an executable on PATH, returning its full path as a string. The one
+/// PATH finder is `beamtalk_process::erl::which` (BT-6055).
 fn which(name: &str) -> Option<String> {
-    let cmd = if cfg!(windows) { "where" } else { "which" };
-    Command::new(cmd)
-        .arg(name)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        })
-        .filter(|s| !s.is_empty())
+    beamtalk_process::erl::which(name).map(|path| path.display().to_string())
 }
 
 /// Query the running OTP release version string (e.g. "27").
 fn get_otp_version() -> Option<String> {
-    let output = beamtalk_workspace::erl_command()
+    let output = beamtalk_process::erl::ErlCommand::probe()
         .args([
             "-noshell",
             "-eval",

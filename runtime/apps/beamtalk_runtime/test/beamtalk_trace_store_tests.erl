@@ -2508,6 +2508,53 @@ upgrade_resets_aggregates_test_() ->
                             telemetry:list_handlers([beamtalk, actor, dispatch, stop])
                     ]
                 )
+            end)},
+        {"code_change derives the stats flag a pre-BT-5984 release never wrote (BT-6091)",
+            ?_test(begin
+                Upgrade = fun() ->
+                    StorePid = whereis(beamtalk_trace_store),
+                    ok = sys:suspend(StorePid),
+                    try
+                        ?assertEqual(ok, sys:change_code(StorePid, beamtalk_trace_store, "2", []))
+                    after
+                        ok = sys:resume(StorePid)
+                    end
+                end,
+                PrevEnv = application:get_env(beamtalk_runtime, tracing_stats),
+                try
+                    %% Opt-in default: no flag, no tracing, no env -> off.
+                    beamtalk_trace_store:disable(),
+                    beamtalk_trace_store:disable_stats(),
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    application:unset_env(beamtalk_runtime, tracing_stats),
+                    Upgrade(),
+                    ?assertEqual(false, persistent_term:get(beamtalk_tracing_stats)),
+                    ?assertNot(beamtalk_trace_store:stats_enabled()),
+
+                    %% The app env turns it on.
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    application:set_env(beamtalk_runtime, tracing_stats, true),
+                    Upgrade(),
+                    ?assert(beamtalk_trace_store:stats_enabled()),
+
+                    %% A flag already set keeps the run-time choice.
+                    beamtalk_trace_store:disable_stats(),
+                    Upgrade(),
+                    ?assertNot(beamtalk_trace_store:stats_enabled()),
+
+                    %% Tracing on implies stats on: the old release had the
+                    %% aggregates always on, so keep them across the upgrade.
+                    application:unset_env(beamtalk_runtime, tracing_stats),
+                    beamtalk_trace_store:enable(),
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    Upgrade(),
+                    ?assert(beamtalk_trace_store:stats_enabled())
+                after
+                    case PrevEnv of
+                        {ok, V} -> application:set_env(beamtalk_runtime, tracing_stats, V);
+                        undefined -> application:unset_env(beamtalk_runtime, tracing_stats)
+                    end
+                end
             end)}
     ]}.
 

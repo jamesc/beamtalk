@@ -20,3 +20,4 @@ self-name	crates/beamtalk-core/src/semantic_analysis/validators/class_validators
 author-pdict-read	runtime/apps/beamtalk_runtime/src/beamtalk_refactor_support.erl	the one submitting-side reader: current_author_context/0 resolves the calling process's author and the eval-side ChangeLog warning queue lives here (ADR 0157)
 author-pdict-read	runtime/apps/beamtalk_workspace/src/beamtalk_workspace_install_job.erl	the job-side copy of the caller's eval-warnings queue that comes back with the reply (ADR 0157, BT-5923)
 bare-git-command	crates/beamtalk-cli/src/commands/git_exec.rs	the wrapper itself: the one Command::new("git") (BT-6039)
+bare-erl-command	crates/beamtalk-process/src/erl/mod.rs	the builder itself: the one Command::new("erl") (ErlCommand::probe, BT-6055)

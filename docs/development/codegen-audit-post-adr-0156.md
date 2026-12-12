@@ -206,8 +206,65 @@ sites are: `InlineConditionalThreadedWrite` 59, `NoThreadedLocals` 54, `ControlF
   most of them stay while value types need them. `NestedStateAccFallbackUnderDirectParams` and
   `ClassMethodDefect::StateAccLoopWithoutLocals` are the verifier errors tied to the mode.
   Counting references, 109 files mention `StateAcc` (1,113 mentions, mostly comments and tests).
-- A value type that needs `Self` threaded is outside this audit; merging that with the actor
+- A value type that needs `Self` threaded is outside this audit (BT-6093 measured it: [§ 7](#7-can-value-types-drop-stateacc-too-bt-6093)); merging that with the actor
   lowering needs an ADR (question 6).
+
+### 3.1 After families A to E: what is left in actor and class scopes (BT-6019)
+
+Measured on `6042a7e` (BT-6031 to BT-6034 merged) with the census body of
+`just verify-threaded-ir` (`build-stdlib`, `test-stdlib` and the stdlib `test` run, census on,
+`BEAMTALK_CORE_SNAPSHOT_ONLY=1`): 5,830 distinct `Threaded`/`ConditionalLoop` nodes.
+
+| method kind | `StateAcc` nodes | of |
+|---|--:|--:|
+| actor method | 40 | 1,891 |
+| actor closure | 0 | 381 |
+| class method | 6 | 1,387 |
+| value type | 153 | 2,171 |
+
+- **A loop is two census nodes** (a `Threaded` node and its `ConditionalLoop` node), so the 46
+  actor and class nodes are **23 loops**: 19 actor and 3 class `ConditionStateEffects` loops
+  (BT-6035's 19 and 3) and one actor nested counted loop with a tier-2 value call.
+- **All 46 are fixtures** under `stdlib/test/fixtures/` (`bt3746stateful_while_actor`,
+  `bt4584while_condition_destructure_actor`, `bt4313unary_while_*`, `bt4002while_field_condition_actor`,
+  `mutation_corpus_actor`, `self_send_position_counter`, `nested_counted_loop_lift_actor`).
+  Hand-written `stdlib/src`, `examples/` and the BUnit tests have none.
+- **The seven real packages plus `beamtalk-collections`** (shallow clones of `jamesc/beamtalk-*`,
+  `beamtalk build` and `beamtalk test` with the census on, compile only): **0** actor or class
+  `StateAcc` nodes, in source and tests. The only `StateAcc` in them is value-type test code:
+  symphony 2 nodes (`test/codex/agent_runner_test.bt`) and buccaneer 6 nodes
+  (`test/http1/bounded_stream_test.bt`).
+- **Value types: 153 nodes**, by reason. Before BT-6019's label fix: `NoThreadedLocals` 54,
+  `NestedCountedLoopMutation` 33, `ConditionStateEffects` 32, `Other` 24, `ControlFlowMutations` 10.
+  After it (same 153 nodes, the `ValueType context` mask no longer hides a named guard):
+  `ConditionStateEffects` 55, `NoThreadedLocals` 54, `NestedCountedLoopMutation` 33,
+  `ControlFlowMutations` 10, `Other` 1. The actor and class rows are unchanged in count (40 and 6)
+  and now read `ConditionStateEffects` 38 + 6, `NestedLoopIsStateAcc` 1 and
+  `Tier2ValueCallOnThreaded` 1 (previously the two actor and three class loop nodes read `Other`).
+  They keep every map-mode branch, so none of `generate_pack_prefix`, `generate_exit_stateacc`,
+  `append_repack_stateacc_doc` or the `while_loops.rs`, `counted_loops.rs`, `fold_driver.rs` and
+  `emit.rs` map branches is actor/class-only. `list_op_needs_stateacc_fallback` was retired in BT-6033.
+- **Counting.** The task that opened BT-6019 quoted 85 loops (50 actor method, 35 class method).
+  That was not reproduced: this run gives 46 nodes, 23 loops. Two nodes per loop explains the
+  23-versus-46 difference but not 85; the run the 85 came from was not identified (the corpus
+  tier, `just test-corpus`, was not run for this measurement).
+
+**Decision (owner, BT-6019): do not delete the map-mode code.** An actor or class loop may be
+`StateAcc` for two reasons only, and the verifier now says so:
+
+1. `ConditionStateEffects`: a `whileTrue:` condition that writes an outer local. Inherent until
+   BT-6035 (deferred).
+2. `Tier2ValueCallOnThreaded` (and `NestedLoopIsStateAcc` for the loop that nests it): a threaded
+   local assigned from a tier-2 value call or an inlined evaluated block. Liftable by the same
+   frame-returns-a-tuple change as BT-6035; not done.
+
+`ClassMethodDefect::StateAccLoopForUnexpectedReason` rejects any other reason in a cell scope
+(`ScopeKind::ClassMethod`, which every actor method, actor closure and class method maps to).
+Proof: `class_method_rejects_state_acc_loop_for_an_unexpected_reason` (hand-built IR; it failed
+with no error before the check) and `cell_scope_state_acc_loops_have_only_the_reasons_that_stay`
+(the generated grid of `cell_loop_guard_lift_corpus`, plus the shapes that stay).
+The class-method `Other("ValueType context")` mask is fixed: a class loop whose condition writes a
+local now reports `ConditionStateEffects`, as an actor loop does.
 
 ## 4. List ops and the fold early-exit
 
@@ -309,6 +366,208 @@ conditional lowering:
 `vt_conditional_local_rebinds`); that is [C2](#candidates). Merging the two walkers would need
 an ADR and is out of scope.
 
+## 7. Can value types drop `StateAcc` too? (BT-6093)
+
+Report only. Nothing in this section changed production code; the measurements used scratch
+branches that were **not** pushed or merged (see [Method](#71-method)).
+
+### 7.1 Method
+
+| Quantity | How it was measured |
+|---|---|
+| Census | The census body of `just verify-threaded-ir` (`build-stdlib`, `test-stdlib`, stdlib `test`; `BEAMTALK_THREADING_MODE_CENSUS`, `BEAMTALK_CORE_SNAPSHOT_ONLY=1`) on `45df8a3`: 5,830 nodes, value type 153 `StateAcc`, reproduced exactly. |
+| Real packages | The BT-3695 / § 3.1 harness: shallow clones of the seven `jamesc/beamtalk-*` packages plus `beamtalk-collections` (same SHAs as the audit: exdura `a7fade2`, symphony `4274c66`, agents `1c0a665`, http `8860cf9`, mint `63ce766`, buccaneer `158afcf`, catalina `9cfc7f4`), `beamtalk build` from a clean `_build` and `beamtalk test`, census on, compile only. |
+| REPL | The same census on `just test-repl-protocol` (14 e2e tests; the compiler port inherits the environment). The census has no REPL row in `verify-threaded-ir` because that run never compiles a REPL input. |
+| Prototype of a step | A scratch branch where the guard is lifted for value types, run with the debug verifier (it panics on a violation), then the **real** `just test-stdlib` and `just test-bunit`. |
+| Lines freed | A scratch branch where the planner no longer selects `StateAcc` for the scopes in question, then a loop of `cargo check -p beamtalk-codegen --lib`, deleting every item rustc reports dead (a small `syn` helper deletes whole items), plus the enum variants and verifier arms that only that code read, until the build is clean. Counts are `git diff --numstat` against `45df8a3` for **production** code. Test targets stopped compiling (118 errors) and were not repaired; test lines are sized separately. |
+
+### 7.2 The 153 nodes, by reason
+
+| Reason | Nodes | Shape |
+|---|--:|---|
+| `ConditionStateEffects` | 55 | `whileTrue:`/`whileFalse:` whose **condition** writes an outer local, writes a field or sends to `self` |
+| `NoThreadedLocals` | 54 | the body writes a field and no outer local, so the only thing carried is `Self` (15 `ConditionalLoop` nodes, 39 `Threaded` nodes, mostly folds) |
+| `NestedCountedLoopMutation` | 33 | a counted loop nested in a counted loop, the inner one writes an outer local |
+| `ControlFlowMutations` | 10 | local **and** field write in one loop or fold body (6 `ConditionalLoop` nodes, 4 folds) |
+| `Other` | 1 | a `do:` with a local, a field write and a `^` |
+
+All are in `stdlib/test` and its fixtures. The real packages have 8 value-type `StateAcc` nodes
+in their tests (symphony 2, buccaneer 6), **all `ConditionStateEffects`**; their source has 0.
+The other five packages have 0. So steps 1 to 3 below change the generated code of **no real
+package loop**; only the condition step touches them.
+
+### 7.3 Per reason
+
+#### `NestedCountedLoopMutation` (33): step 1
+
+```beamtalk
+testNestedTimesRepeatReadWrite =>
+  total := 0
+  3 timesRepeat: [2 timesRepeat: [total := total + 1]]
+  self assert: total equals: 6
+```
+
+(`counted_loop_mutation_test.bt`; also `adr0131loop_matrix_value` 16, `bt3947inline_block_loop_value` 4.)
+No field is written. A value type keeps this guard only because the inner loop would return
+`{value, StateAcc}`; in a cell scope BT-6032 already lets an inner `DirectParams` / `TupleAcc` loop
+return its locals as a tuple that the outer loop rebinds.
+
+- **Replacement.** The BT-6032 lowering, for value types too. No new shape.
+- **Prototype (E1).** One condition changed (`nested_counted_loops_lifted` also for `CodeGenContext::ValueType`).
+  Census: 33 value-type nodes `StateAcc` to `DirectParams`, nothing else moved, verifier clean over
+  `build-stdlib`, `test-stdlib` and `test`. **Real tests: stdlib 233 of 233, BUnit 10,854 of 10,854.**
+- **Feasible / risk.** Yes; low. It is the cell-scope change repeated.
+- **Size.** S.
+- **Lines freed after this step (measured, builds clean).** **44** production lines: `nested_counted_loops_lifted`,
+  `has_nested_counted_loop_mutation` and its computation, `expr_has_nested_counted_loop_threading`
+  (`analysis.rs` -16, `plan.rs` -24/+1, `fault.rs` -5, the `KeepNestedCountedLoopGuard` fault). Test code that
+  names the fault (`nested_counted_loop_lift_corpus.rs`, 363 lines) must be re-pointed.
+
+#### `ControlFlowMutations` (10) and `Other` (1): step 2
+
+```beamtalk
+1 to: 5 do: [:i |
+  self.total := self.total + i
+  seen := seen + 1]
+```
+
+(`value_type_mutation_matrix_test.bt:204`; the fold forms are in `value_type_fold_field_write_test.bt`;
+the `Other` is `bt4003residuals_test.bt` `vTupleAccDoReturn`: `do:` with a local, a field write and `^`.)
+The body writes a local **and** a field. The label is the `else` arm of `diagnose_guard_failure`; the
+real cause is the value-type field-write guard (`LoopGuards::field_writes_need_state`).
+
+- **Replacement.** `Self` as an extra family parameter next to the locals: a letrec `DirectParams` loop
+  already carries `SelfVt` as a separate parameter (BT-3515, `capture_loop_family_params`). A fold
+  needs a tuple accumulator that carries `Self`, which the verifier forbids today (`TupleAccWithFamily`).
+- **Prototype (E2).** Lifting the field-write guard for value types moves the 6 letrec loops
+  (`value_type_mutation_matrix_test` x5, `value_type_loop_field_body_value_position_test` x1) to
+  `DirectParams`; the verifier is clean. **The real tests then fail: 6 of 10,854 BUnit tests,
+  exactly those 6 loops, `bad argument`** (stdlib 233 of 233). So the guard hides lowering that is
+  not there: a `DirectParams` loop with locals plus a `Self` family does not thread `Self` correctly.
+  Lifting the fold guard as well (E2b) panics the verifier immediately: `TupleAccWithFamily` on
+  `bt4003residuals_test.bt`.
+- **Feasible / risk.** Yes, but it is new lowering in `ThreadedIr` (letrec emit, a tuple-acc-with-family
+  shape in `verify`/`emit`/`fold_driver`, the early-exit `^` case for `Other`). High: AGENTS.md's rule
+  applies (state the invariant, add the `VerifyError` that fails on the repro, prove it over a generated corpus).
+- **Size.** M (letrec, 6 loops) plus M (folds, 4+1 nodes); count it as one L step.
+- **Lines freed after this step alone.** About **0**. The guard narrows, nothing becomes unreachable
+  (measured: one line changed, no dead-code warning). The code goes with step 3.
+
+#### `NoThreadedLocals` (54): step 3
+
+```beamtalk
+c := 3 timesRepeat: [self.m := self.m + 1]
+r := self take: (#(1, 2, 3) do: [:e | self.m := self.m + e])
+```
+
+(`value_type_loop_field_body_value_position_test`, `value_type_fold_field_write_test`, 25 of the 54.)
+The body writes a field and no outer local. `select_direct_params` and `select_tuple_acc` both
+return `false` when `threaded_locals` is empty, and the fold carries `Self` through a `{Acc, Self}` map.
+
+- **Replacement ("self in the tuple accumulator").** A value type's `self` is immutable, so a field write
+  is a rebinding. The loop carries a zero-local `DirectParams` loop with a `SelfVt` parameter, and a fold
+  carries a tuple with the `Self` slot only. This is step 2's shape with zero locals; do it in the same
+  change, or `NoThreadedLocals` is the shape step 2 has to handle anyway.
+- **Feasible / risk.** Yes, high: the gate slots (`takeWhile:`, `detect:`, `partition:`, ...) and
+  `SELF_THREADING_FOLDS` (the folds that may carry `Self` at all) each need a verified answer, and 39 of the
+  54 nodes are folds.
+- **Size.** L.
+- **Lines freed.** With steps 1 and 2, **everything in the planner that selects `StateAcc` for a guard** (see § 7.4).
+
+#### `ConditionStateEffects` (55): step 4 (family F, BT-6035)
+
+```beamtalk
+[(t := t + 1) < 3] whileTrue                          // writes an outer local
+[(self isAlive: pid) and: [attempts < 50]] whileTrue: [...]   // sends to self (the 8 package nodes)
+```
+
+(`bt4313unary_while_test` 18, `bt4002while_field_condition_*` 21, `bt3746stateful_while_value` 8, ...; symphony
+`agent_runner_test.bt:159`, buccaneer `bounded_stream_test.bt:61,78,99`.)
+
+- **Replacement.** Family F: the condition frame hands back a tuple instead of `{Bool, StateAcc}`, for
+  every scope. 44 more nodes (22 loops) in actors and class methods wait on the same change (BT-6035).
+  A self-send alone counts as a state effect in `while_condition_has_state_effects`; 8 of 8 real-package
+  nodes are that shape. Whether a self-send in a value type needs the map at all is the question to ask
+  first: it may be a cheaper first cut than the whole family.
+- **Feasible / risk.** The deferred BT-6035 decision. Highest risk of the series: the condition runs in its own
+  closure and its writes have to reach the body and the loop's exit.
+- **Size.** XL.
+- **Lines freed after this step.** About **90** (931 minus the 841 of § 7.4): the condition frame
+  (`generate_stateful_while_condition` and its helpers) is still reached by the REPL, see § 7.5.
+
+#### The 2 actor nodes left: tier-2 value call (step 5)
+
+`Tier2ValueCallOnThreaded` + `NestedLoopIsStateAcc`, one nested counted loop in `nested_counted_loop_lift_actor`. Not a value-type reason, but the end state cannot be reached while they exist: they keep
+`has_tier2_threaded_assign`, `nested_counted_loop_is_state_acc`, `nested_counted_loop_body` and
+`is_inlined_evaluated_block` alive. BT-6019 says they lift with the same frame-returns-a-tuple change as
+BT-6035. Size M if separate. Frees about **109** lines (`analysis.rs` 95, `threading_analysis.rs` 14).
+
+### 7.4 Lines freed
+
+Two states were compiled (all dead items deleted, library build clean), one per row:
+
+| State | Production lines freed (net) | Files |
+|---|--:|---|
+| Step 1 only (E1, nested counted loop) | **44** | `analysis.rs`, `plan.rs`, `fault.rs` |
+| Steps 1 to 3 and the tier-2 lift; only a condition with state effects and the REPL still choose `StateAcc` | **841** (864 deleted, 23 added) | `plan.rs` -527, `analysis.rs` -111, `verify.rs` -152, `ir.rs` -60, `threading_analysis.rs` -14 |
+| Everything, family F too; only the REPL chooses `StateAcc` | **931** (958 deleted, 27 added) | the same five files |
+
+What is freed: `LoopGuards`, `BodyEffects`, `select_direct_params`, `select_tuple_acc`,
+`determine_fallback_reason`, `diagnose_guard_failure`, the nested-loop and tier-2 detectors, nine of the
+twelve `StateAccFallbackReason` variants, two of the `ClassMethodDefect` variants, the
+`NestedStateAccFallbackUnderDirectParams` error and most of `check_class_method_mode`.
+
+Per step, by attribution (only step 1 and the two end states were compiled separately): step 1 **44**;
+tier-2 lift about **109**; steps 2 and 3 about **688** between them, and nothing until the **last** of the
+two lands, because every guard stays while any value-type reason is open; family F about **90**.
+
+Not measured, because the compiler cannot tell they are dead: value-type-only branches guarded by a
+runtime predicate (`Self` carried through a `StateAcc` fold as `{Acc, Self}`, the `carry_self`
+`{Bool, FinalStateAcc, SelfN}` condition shape). The 931 row also removed the fresh-map branches of
+`generate_pack_prefix`, `generate_exit_stateacc` and `append_repack_stateacc_doc` by hand; the 841 row did not.
+Treat both numbers as floors.
+
+**Tests.** The three guard corpora (`cell_loop_guard_lift_corpus.rs` 848, `value_type_loop_guard_lift_corpus.rs` 248,
+`nested_counted_loop_lift_corpus.rs` 363 lines) exist to prove the guards that would no longer exist; most of
+`plan/tests.rs` (891 lines, 88 of the 118 test-target errors) and `class_method_scope.rs` (22 errors) retire
+or shrink with them. They are replaced by one corpus asserting "no non-REPL scope is `StateAcc`".
+
+### 7.5 The REPL keeps the map
+
+`beamtalk build`'s census never sees a REPL input, so § 3.1 and the issue's count of "who still uses
+`StateAcc`" left it out. `just test-repl-protocol` with the census on gives 3,896 `StateAcc` lines (raw, not
+deduplicated; a REPL input has no source path): 363 `ConditionalLoop` and 433 `Threaded` with
+`NoThreadedLocals`, 23 `Threaded` with `ConditionStateEffects`, 3,077 `StateAcc:None` conditional-arm wrappers.
+Every REPL loop and fold is `StateAcc`: its threaded set is empty and the bindings map **is** the state
+(`KeyStyle::ReplPlain`, `registered_state_acc_threads`, `repl_arm_producer_sites`).
+
+So even if value types, actors and class methods all leave it, the map-mode **lowering** (pack, unpack, exit,
+the condition frame, the `ThreadingMode::StateAcc` emit and verify arms) stays for the REPL. That is why family F
+frees only about 90 lines on top of steps 1 to 3, and why "delete `StateAcc`" is not on offer: the issue's
+estimate of 700 to 1,000 lines is right for the planner and verifier machinery (931 measured) and wrong for
+the lowering. Removing that too means giving the REPL its own threading, which is an ADR (the REPL's
+bindings are not a method's locals).
+
+### 7.6 Recommendation
+
+**Do the steps that pay: 1, 2, 3 and 5. Stop before family F (step 4) and keep the map for the REPL.**
+Steps: (1) nested counted loop, (2) local plus field write, (3) `Self`-only accumulator, (4) family F, (5) tier-2 lift.
+
+1. **Step 1** (S, 44 lines). First: it is proved on the real tests, changes no real-package code, and pays on its own.
+2. **Steps 2 and 3** (L, together about 688 lines, none until both are done). The prototype shows the guard hides
+   missing lowering (6 real test failures, a verifier panic), so write the `VerifyError` for a carried `Self` in
+   `TupleAcc` and the letrec `Self` parameter first, and prove them over a generated corpus.
+3. **Step 5** (M, about 109 lines). Needed for the 841 row, because the tier-2 detectors stay alive while those two
+   actor nodes exist. It shares the frame-returns-a-tuple idea with step 4; check whether it can be done without it.
+4. **Step 4, family F** (XL, about 90 lines). Does not pay: the riskiest step, and the REPL keeps most of the code it
+   would delete. Leave BT-6035 deferred unless it is wanted for its own sake (the 44 actor and class loops and the
+   8 real-package loops).
+
+**Total for the recommendation: 4 steps, 841 production lines freed** (measured). The full series is
+**5 steps, 931 lines**. If the verifier work in steps 2 and 3 is not wanted, stop after step 1 (**44 lines**): steps 2,
+3 and 5 free nothing until all of them land. Keeping the map code as it is costs those 841 lines of guard
+machinery and a verifier arm per reason; it does not cost the REPL anything.
+
 ## Candidates
 
 Lines are production lines that would go, excluding the unit tests that pin them (not counted;
@@ -394,6 +653,10 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
     `partition:` (the question #6257 left open); one issue for the decision, one for the code.
     *Blocked by:* the decision; BT-5997 is done.
 11. **Delete `StateAcc` for actor and class scopes** (L, (C5)). *Blocked by:* 8.
+    **Resolved differently (BT-6019).** Not deleted: value types still choose `StateAcc` for 153
+    nodes, so the map-mode branches stay (§ 3.1). Actor and class code is `StateAcc` only for
+    `ConditionStateEffects` and the tier-2 value call, in fixtures only, and a verifier check
+    enforces it.
 12. **Tidy the remaining test-only helpers** (XS, (C8)). *Blocked by:* 1.
 
 Separately noted in #6243 and not part of this audit: a `partition:` result's keys print as

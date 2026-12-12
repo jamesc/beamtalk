@@ -785,7 +785,7 @@ pub(crate) mod tests {
     /// A real beam from the installed OTP passes, and fails once truncated.
     #[test]
     fn beam_is_well_formed_accepts_a_real_otp_beam() {
-        let Ok(out) = beamtalk_workspace::erl_command()
+        let Ok(out) = beamtalk_process::erl::ErlCommand::probe()
             .args([
                 "-noshell",
                 "-eval",

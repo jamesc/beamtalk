@@ -50,6 +50,14 @@ by default, switched by `Tracing enableStats` / `disableStats` and implied by
 `Tracing enable`. `dispatch_span/5` records them directly in
 `beamtalk_trace_store`, events or not, while stats are on.
 
+With both opt-ins off (the default) a send still pays two `persistent_term`
+reads, this flag in `dispatch_span/5` and the stats flag in `run_recorded/5`
+(BT-6091). They stay: the two are independent opt-ins, so one combined read
+would need every writer of either to keep a third term in step, to save about
+a call per send. eprof, which charges every traced call a fixed overhead,
+shows them as 1.8% (sicp) to 3.2% (bank) of own time; wall time does not
+resolve them from run-to-run spread.
+
 The flag is a single `persistent_term` read on the send path. Writing a
 `persistent_term` triggers a global GC scan, which is fine here because the
 flag flips only on attach/detach/enable/disable: rare, control-plane
