@@ -729,6 +729,11 @@ fn body_effects_default_all_false() {
     assert!(!effects.cond_has_state_effects);
     assert!(!effects.has_tier2_threaded_assign);
     assert!(effects.kept_mirror.is_none());
+    // BT-6033: was `!effects.last_is_destructure`.
+    assert_ne!(
+        effects.kept_mirror,
+        Some(StateAccFallbackReason::DestructureAsLastExpr)
+    );
     assert!(!effects.has_cf_mutations);
     assert!(!effects.has_conditional_threaded_writes);
 }
