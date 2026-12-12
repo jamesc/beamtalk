@@ -111,16 +111,15 @@ fn class_method_rejects_state_acc_loop_for_an_unexpected_reason() {
 /// value type (whose guards stay, BT-6015) is not constrained by the check.
 #[test]
 fn class_method_accepts_the_state_acc_reasons_that_stay() {
-    for reason in [StateAccFallbackReason::ConditionStateEffects] {
-        assert_eq!(
-            verify_in_scope(
-                &locals_less_state_acc_loop(reason.clone()),
-                ScopeKind::ClassMethod
-            ),
-            Vec::new(),
-            "{reason:?}"
-        );
-    }
+    let reason = StateAccFallbackReason::ConditionStateEffects;
+    assert_eq!(
+        verify_in_scope(
+            &locals_less_state_acc_loop(reason.clone()),
+            ScopeKind::ClassMethod
+        ),
+        Vec::new(),
+        "{reason:?}"
+    );
     assert_eq!(
         verify_in_scope(
             &locals_less_state_acc_loop(StateAccFallbackReason::Other("ValueType context")),
