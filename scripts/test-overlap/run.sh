@@ -41,7 +41,8 @@ DRIVER_EBIN="$OUT/driver-ebin"
 # (words) and kill the offender instead of the node.
 ERL_LIMITS=(+hmax 250000000 +hmaxk true +hmaxel false)
 
-# 4373 is the Justfile's test_epmd_port default.
+# `just test-overlap` passes the Justfile's test_epmd_port; this default is
+# only for running the script directly.
 export ERL_EPMD_PORT="${ERL_EPMD_PORT:-4373}"
 export BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1
 

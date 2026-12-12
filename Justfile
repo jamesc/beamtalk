@@ -2701,7 +2701,7 @@ coverage-repl: build-stdlib
 # Cross-layer test overlap report for a slice of the runtime
 [unix]
 test-overlap +STEPS="all": build-stdlib
-    scripts/test-overlap/run.sh {{ STEPS }}
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" scripts/test-overlap/run.sh {{ STEPS }}
 
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime
