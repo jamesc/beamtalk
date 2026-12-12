@@ -1093,6 +1093,44 @@ sees another's nodes. The parity suites (`parity`, `diagnostic_parity`,
 `lsp_parity`) are one test binary, so `just test-parity` links once and boots its
 pooled workspace once.
 
+### The OTP window: one version on `main`, all of it nightly (BT-6082, ADR 0159 decision 2)
+
+The BEAM suites are `test-beam`, `test-runtime` and `test-dialyzer`. They are the
+jobs whose result depends on the OTP version; every other suite runs on the OTP in
+`.tool-versions`. `otp-support.toml` declares the window (ADR 0125 §3.1), and the
+`otp-matrix` job turns it into the matrix, with `just otp-matrix` as the one reader.
+
+| Run | OTP versions the BEAM suites run on |
+|-----|-------------------------------------|
+| Pull request | The newest in the window |
+| Pull request that changes `otp-support.toml`, `.tool-versions` or `runtime/rebar.config*` | Every one (the `otp_window` path gate in the `changes` job) |
+| Push to `main` | The newest in the window |
+| Nightly (`nightly.yml`, through `otp-window.yml`) | Every one |
+| Release (`release.yml`) | Every one: it uses the commit's green window run, or runs `otp-window.yml` itself before it creates the release |
+| Manual `ci.yml` dispatch, merge-queue entry | Every one (the queue is off; ADR 0159 open question 9 decides whether the window moves there) |
+
+**What each channel has passed.** A green `main` means one OTP version, not the window.
+
+| Channel | Has passed |
+|---------|------------|
+| A merged pull request, and `main` at any commit | The BEAM suites on the newest OTP in the window; every other suite on the `.tool-versions` OTP |
+| An edge build (`edge.yml`, every merge) | The same as `main`. It has not been tested on the older OTP |
+| A nightly build | The full window, for the commit the nightly ran on (`publish-nightly` waits for `otp-window`) |
+| A release | The full window, for the release commit |
+
+The rule that keeps ADR 0125 §3.3 true (Dialyzer on every supported major before a
+release claims both): a release is cut only from a commit whose full-window run is
+green. `window-gate` in `release.yml` runs `scripts/ci/otp_window_green.py`, which
+reads the commit's `ci.yml`, `nightly.yml` and `otp-window.yml` runs (never a pull
+request's) and needs a successful job for each suite on each OTP in the window. If
+any is missing, or the runs cannot be read, `otp-window` runs the window, and
+`prepare`, which every other release job needs, does not run unless it is green.
+A nightly failure is triaged by `ci-triage.yml`, and the issue names the OTP in the
+failing job (`otp-window-dialyzer (28)`).
+
+The suites' steps are in `.github/actions/beam-suite-{beam,runtime,dialyzer}`, called
+by `ci.yml` and `otp-window.yml` alike, so there is one definition of what each runs.
+
 ### The Linux Rust shards (BT-6076, ADR 0159 step A)
 
 `ci.yml`'s `test-rust` job is one matrix job of nextest shards, `test-rust (1)`
@@ -1234,7 +1272,7 @@ it re-queues while auto-merge is still on.
 
 | Check | Workflow | On `merge_group` |
 |-------|----------|------------------|
-| `ci-ok` | `ci.yml` | The full Linux suite, as on a push to `main`: every path gate true, every OTP in the window. Not the corpus tier: `corpus.yml` runs on `main` after the merge, and the queue run has only its fixture-reader subset |
+| `ci-ok` | `ci.yml` | The full Linux suite: every path gate true, every OTP in the window (a push to `main` runs the newest only, see § The OTP window). Not the corpus tier: `corpus.yml` runs on `main` after the merge, and the queue run has only its fixture-reader subset |
 | `Claude BeamTalk Review` | `claude-review.yml` on the PR; `claude-review-queue.yml` on `merge_group` | Reports a pass without reviewing: the review already ran on the PR |
 
 No other check may be required. The other workflows a PR starts

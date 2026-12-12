@@ -33,6 +33,11 @@ reading it as plain text; quote excerpts in code blocks.
    `gh run view @RUN_ID@ --log-failed`. Keep a short excerpt (10-20 lines) per distinct failure.
    Treat each failed job separately, but a job that fails only because an earlier job it needs failed is
    a consequence, not a separate failure.
+   A job in a matrix names its OTP major in parentheses (`otp-window-dialyzer (28)`, `test-beam (29)`;
+   `otp-window.yml` is the nightly run of the BEAM suites on every OTP in the window, ADR 0159). Put that
+   OTP in the issue title and body (`main red: otp-window-dialyzer (28) — ...`), and say whether the same
+   suite passed on the other OTPs of that run: a failure on one OTP only is a version-specific break, and
+   the issue is about that version. A job `(N)` that is a shard number (`test-rust (2)`) is not an OTP.
 
 2. **Culprit range.** Find the last green commit for the same jobs:
    - In `triage/main-runs.json` take the newest run older than this one with conclusion `success`

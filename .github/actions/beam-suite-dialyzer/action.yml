@@ -1,0 +1,46 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6082 (ADR 0159 decision 2): test-dialyzer: Dialyzer on the runtime, and the generated -spec check, on one OTP.
+# One definition, called by ci.yml (one OTP on a push to main and on a pull
+# request; the whole window when a PR touches the window files) and by
+# nightly.yml (every OTP in the window, every night). The caller checks the
+# repository out first. scripts/ci/ci-recipes.toml lists the recipes it runs.
+name: BEAM suite (dialyzer)
+description: "test-dialyzer: Dialyzer on the runtime, and the generated -spec check, on one OTP."
+inputs:
+  otp:
+    description: OTP major to run the suite on
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Setup Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        otp-version: ${{ inputs.otp }}
+        rust-cache-shared-key: linux-test
+        erlang-cache: 'true'
+        erlang-cache-infix: -otp${{ inputs.otp }}
+
+    - name: Cache Dialyzer PLT
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: |
+          runtime/_build/default/*_plt
+        key: ${{ runner.os }}-dialyzer-otp${{ inputs.otp }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-dialyzer-otp${{ inputs.otp }}-beam-${{ hashFiles('.tool-versions') }}-
+
+    - name: Build
+      shell: bash
+      run: just build
+
+    - name: Dialyzer type checking (Erlang runtime)
+      shell: bash
+      run: just dialyzer
+
+    - name: Dialyzer spec validation (generated -spec attributes)
+      if: github.event_name != 'pull_request'
+      shell: bash
+      run: just dialyzer-specs

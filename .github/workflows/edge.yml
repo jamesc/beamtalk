@@ -13,7 +13,11 @@
 #   * linux-x86_64 and macos-arm64 only. macOS is here so macOS-only regressions
 #     (BT-5264) surface within the hour, not the next night. macos-x86_64 and
 #     Windows stay in nightly.yml (daily) and release.yml (tags).
-#   * No extra test matrix — every push to `main` already passed ci.yml. Each
+#   * No extra test matrix — every push to `main` already passed ci.yml. That
+#     means ONE OTP version (BT-6082, ADR 0159 decision 2): the BEAM suites ran
+#     on the newest OTP in the window, every other suite on the .tool-versions
+#     OTP. An edge build has NOT been tested on the older OTP; the nightly and a
+#     release have (the full window). Each
 #     `build` leg only builds, smoke-tests the install and packages, with the
 #     same scripts/ci/package-release.sh nightly uses.
 #   * Runner images are pinned (ubuntu-24.04, macos-15), not `*-latest`: uat
@@ -252,6 +256,10 @@ jobs:
           > beamtalk-uat acceptance gate and by downstream package CI via
           > \`install.sh --edge\`. This build has: ${PLATFORMS}. For general
           > use, prefer a tagged release or \`--nightly\`.
+          >
+          > An edge build has passed the test suites on one Erlang/OTP version
+          > (the newest this release supports). It has not been tested on the
+          > older supported version; nightly builds and releases have.
           NOTES
 
           mapfile -t ASSETS < edge-assets.txt
