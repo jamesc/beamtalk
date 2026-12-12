@@ -215,6 +215,25 @@ fn nested_counted_loop_lift_grid_compiles_through_verifier_and_erlc() {
         let src = module(scope, &methods);
         super::assert_parses(&src);
         assert_eq!(verifier_report(&src, None), None, "{scope:?}");
+        // The inner loop is `StateAcc` for its own guard, so the outer loop
+        // must be `StateAcc` too: `DirectParams` would drop the inner rebind
+        // of `t`. Per method, a `StateAcc` loop and no `DirectParams` one.
+        let found = modes(&src, None);
+        let mut meths: Vec<&str> = found.iter().map(|(m, _)| m.as_str()).collect();
+        meths.dedup();
+        assert!(meths.len() >= 8, "{scope:?}: {found:?}");
+        for meth in meths {
+            let of_meth: Vec<&str> = found
+                .iter()
+                .filter(|(m, _)| m == meth)
+                .map(|(_, m)| m.as_str())
+                .collect();
+            assert!(
+                of_meth.iter().any(|m| m.starts_with("StateAcc"))
+                    && of_meth.iter().all(|m| *m != "DirectParams"),
+                "{scope:?} {meth}: {of_meth:?}"
+            );
+        }
         if erlc_available() {
             rows.push((format!("{scope:?}"), codegen(&src)));
         }

@@ -98,3 +98,9 @@ Actor subclass: NestedCountedLoopLiftActor
     t := 5
     1 to: 2 do: [:k | 1 to: 2 do: [:x | _u := x]]
     t
+
+  innerTier2Call =>
+    t := 0
+    blk := [:v | v + 1]
+    2 timesRepeat: [1 to: 2 do: [:x | t := blk value: t]]
+    t

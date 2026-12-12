@@ -608,6 +608,7 @@ impl ThreadingPlan {
                 && !generator.threads_no_actor_state()
                 && !fault!(KeepValueTypeLoopGuards),
             nested_counted_loops_lifted: generator.threads_no_actor_state()
+                && !fault!(KeepCellLoopGuards)
                 && !fault!(KeepNestedCountedLoopGuard),
         };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);

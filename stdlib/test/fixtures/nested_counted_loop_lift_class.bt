@@ -66,3 +66,9 @@ Object subclass: NestedCountedLoopLiftClass
     t := 0
     2 timesRepeat: [1 to: 2 do: [:x | t := t + (self weigh: x)]]
     t
+
+  class innerTier2Call =>
+    t := 0
+    blk := [:v | v + 1]
+    2 timesRepeat: [1 to: 2 do: [:x | t := blk value: t]]
+    t

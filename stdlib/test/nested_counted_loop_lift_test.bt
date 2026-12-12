@@ -68,3 +68,9 @@ TestCase subclass: NestedCountedLoopLiftTest
 
   testClassWithSelfSend =>
     self assert: NestedCountedLoopLiftClass withSelfSend equals: 10
+
+  testActorInnerTier2Call =>
+    self assert: NestedCountedLoopLiftActor spawn innerTier2Call equals: 4
+
+  testClassInnerTier2Call =>
+    self assert: NestedCountedLoopLiftClass innerTier2Call equals: 4

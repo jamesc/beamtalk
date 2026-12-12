@@ -315,7 +315,7 @@ fn value_type_lifts_self_send_for_direct_params_and_keeps_nested_counted_loop() 
 }
 
 /// BT-6032: a cell scope lifts the nested counted-loop guard; every other
-/// scope keeps it, and names it (not `ControlFlowMutations` / `ValueTypeContext`).
+/// scope keeps it, and names it (not `ControlFlowMutations` / `Other("ValueType context")`).
 #[test]
 fn cell_scope_lifts_the_nested_counted_loop_guard_and_others_name_it() {
     let threaded = vec!["x".to_string()];
