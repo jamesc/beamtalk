@@ -18,7 +18,10 @@
 //! (`Fault::KeepNestedCountedLoopGuard`), so the pre-fix behaviour can no
 //! longer be switched on for a real compile, and the
 //! `NestedCountedLoopMutation` fallback label went with it (nothing produced it
-//! any more); proof 3 pins that the label's census name never reappears.
+//! any more). A guard that came back would be labelled `Other` or
+//! `ControlFlowMutations`, which the verifier does not reject, so proofs 2 and
+//! 4 (a loop is `StateAcc` or it is not) are what catch a regression; proof 3
+//! only pins that the retired census name is never printed again.
 //!
 //! **Proofs**, over a generated grid (outer form x inner form x body shape x
 //! scope kind):
@@ -249,7 +252,9 @@ fn nested_counted_loops_are_not_state_acc_in_any_scope() {
 }
 
 /// Proof 3: no cell, in any scope, carries the retired
-/// `NestedCountedLoopMutation` census label. Cells whose inner loop writes an outer
+/// `NestedCountedLoopMutation` census label. The label no longer exists, so
+/// this cannot fail by itself: it is a name pin plus the verifier pass over
+/// the grid, and proofs 2 and 4 are the regression guards. Cells whose inner loop writes an outer
 /// local and cells that write only their own local are both counted, so the
 /// check is not vacuous.
 #[test]

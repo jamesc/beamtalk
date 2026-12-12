@@ -413,7 +413,7 @@ No field is written. A value type keeps this guard only because the inner loop w
 return its locals as a tuple that the outer loop rebinds.
 
 - **Status: done (BT-6095, PR #6318).** Census 33 to 0 as predicted; the guard, its fault and the
-  `NestedCountedLoopMutation` label are deleted (89 production lines out, 22 in). The text below is the
+  `NestedCountedLoopMutation` label are deleted (89 production lines out, 22 in; more than the 44 estimated below because the label, its verifier arm and the comments that described the guard went too). The text below is the
   plan as measured before the change.
 - **Replacement.** The BT-6032 lowering, for value types too. No new shape.
 - **Prototype (E1).** One condition changed (`nested_counted_loops_lifted` also for `CodeGenContext::ValueType`).
