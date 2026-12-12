@@ -107,24 +107,19 @@ fn class_method_rejects_state_acc_loop_for_an_unexpected_reason() {
     }
 }
 
-/// BT-6019: the two reasons that stay are accepted in a cell scope, and a
+/// BT-6019, BT-6098: the one reason that stays is accepted in a cell scope, and a
 /// value type (whose guards stay, BT-6015) is not constrained by the check.
 #[test]
 fn class_method_accepts_the_state_acc_reasons_that_stay() {
-    for reason in [
-        StateAccFallbackReason::ConditionStateEffects,
-        StateAccFallbackReason::Tier2ValueCallOnThreaded,
-        StateAccFallbackReason::NestedLoopIsStateAcc,
-    ] {
-        assert_eq!(
-            verify_in_scope(
-                &locals_less_state_acc_loop(reason.clone()),
-                ScopeKind::ClassMethod
-            ),
-            Vec::new(),
-            "{reason:?}"
-        );
-    }
+    let reason = StateAccFallbackReason::ConditionStateEffects;
+    assert_eq!(
+        verify_in_scope(
+            &locals_less_state_acc_loop(reason.clone()),
+            ScopeKind::ClassMethod
+        ),
+        Vec::new(),
+        "{reason:?}"
+    );
     assert_eq!(
         verify_in_scope(
             &locals_less_state_acc_loop(StateAccFallbackReason::Other("ValueType context")),

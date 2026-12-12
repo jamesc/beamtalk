@@ -1,0 +1,56 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6098: the class-method column of tier2value_call_lift_actor.bt (a class
+// has no fields, so no field-write cell).
+
+Object subclass: Tier2ValueCallLiftClass
+
+  class toDoAssigned =>
+    acc := 0
+    1
+      to: 3
+      do: [:x |
+        acc := [
+          acc := acc + x
+          acc
+        ] value
+      ]
+    acc
+
+  class toDoWithArgument =>
+    acc := 0
+    1
+      to: 3
+      do: [:x |
+        acc := [:v |
+          acc := acc + v
+          acc * 2
+        ] value: x
+      ]
+    acc
+
+  class toDoValueIsNotTheLocal =>
+    acc := 0
+    1
+      to: 3
+      do: [:x |
+        acc := [
+          acc := acc + x
+          x
+        ] value
+      ]
+    acc
+
+  class whileAssigned =>
+    acc := 0
+    i := 0
+    [i < 3]
+      whileTrue: [
+        i := i + 1
+        acc := [
+          acc := acc + i
+          acc
+        ] value
+      ]
+    acc
