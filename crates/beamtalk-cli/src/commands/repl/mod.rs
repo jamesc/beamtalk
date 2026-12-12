@@ -161,7 +161,11 @@ pub(crate) fn root_package_for(project_root: &Path) -> Option<String> {
 /// The "Compiled …" summary goes through [`human_line`] with `format`, so a
 /// caller that owns stdout for JSON (`workspace start --format json`) keeps it
 /// clean; `beamtalk repl` passes [`OutputFormat::Text`] and is unchanged.
-pub(crate) fn auto_compile_package(project_root: &Path, format: OutputFormat) -> Vec<PathBuf> {
+pub(crate) fn auto_compile_package(
+    env: &Env,
+    project_root: &Path,
+    format: OutputFormat,
+) -> Vec<PathBuf> {
     // Parse manifest to get package name for summary message
     let Some(project_root_utf8) = camino::Utf8Path::from_path(project_root) else {
         eprintln!("Warning: project path is not valid UTF-8, skipping auto-compile");
@@ -179,7 +183,7 @@ pub(crate) fn auto_compile_package(project_root: &Path, format: OutputFormat) ->
     };
 
     let options = beamtalk_core::CompilerOptions::default();
-    match crate::commands::build::build(project_root_utf8.as_str(), &options, false) {
+    match crate::commands::build::build(env, project_root_utf8.as_str(), &options, false) {
         Ok(()) => {
             let repl_layout = beamtalk_core::build_layout::BuildLayout::new(project_root_utf8);
             let ebin_path = repl_layout.ebin_dir();
@@ -343,7 +347,7 @@ pub fn run(
 
         // BT-5045: auto-compile the package like the workspace path, so
         // foreground starts with the package's classes loadable too.
-        let extra_code_paths = auto_compile_package(&project_root, OutputFormat::Text);
+        let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names from lockfile (includes transitive
         // deps), after auto-compile which may update beamtalk.lock.
@@ -422,7 +426,7 @@ pub fn run(
         }
 
         // Auto-compile package if beamtalk.toml is present
-        let extra_code_paths = auto_compile_package(&project_root, OutputFormat::Text);
+        let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names AFTER auto-compile, which may
         // create/update beamtalk.lock with resolved native packages.

@@ -10,6 +10,7 @@ use beamtalk_core::build_layout::BuildLayout;
 #[test]
 #[ignore = "requires erlc"]
 fn test_changed_native_spec_rechecks_unchanged_caller() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(
@@ -27,14 +28,14 @@ fn test_changed_native_spec_rechecks_unchanged_caller() {
     };
 
     erl("integer()", "1");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     let layout = BuildLayout::new(&project);
     let core = layout.ebin_dir().join("bt@spec_key@main.core");
     assert!(core.exists(), "first build writes {core}");
 
     // A no-change rebuild must not recompile main.bt.
     fs::remove_file(&core).unwrap();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(
         !core.exists(),
         "an unchanged project must not recompile main.bt"
@@ -42,7 +43,7 @@ fn test_changed_native_spec_rechecks_unchanged_caller() {
 
     // Only the native -spec changes; main.bt is byte-identical.
     erl("binary()", "<<\"x\">>");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(
         core.exists(),
         "a changed native -spec must re-check the .bt caller"
@@ -80,7 +81,7 @@ fn test_build_flag_change_forces_provenance_rebuild() {
         "[package]\nname = \"flags\"\nversion = \"0.1.0\"\n",
     );
     write_test_file(&project.join("src/main.bt"), "main := [1].");
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let plain = default_options();
     let prims = beamtalk_core::CompilerOptions {
         allow_primitives: true,
@@ -96,42 +97,45 @@ fn test_build_flag_change_forces_provenance_rebuild() {
         ..default_options()
     };
 
-    fs::create_dir_all(env.layout.stamp_path().parent().unwrap()).unwrap();
+    fs::create_dir_all(build_env.layout.stamp_path().parent().unwrap()).unwrap();
     crate::commands::build_stamp::write_stamp_with_flags(
-        &env.layout.stamp_path(),
+        &build_env.layout.stamp_path(),
         crate::commands::build_stamp::current_otp_version(),
         &env_build_flags(&plain),
     );
-    assert!(!provenance_requires_rebuild(&env, &plain));
+    assert!(!provenance_requires_rebuild(&build_env, &plain));
     assert!(
-        provenance_requires_rebuild(&env, &prims),
+        provenance_requires_rebuild(&build_env, &prims),
         "--allow-primitives"
     );
-    assert!(provenance_requires_rebuild(&env, &stdlib), "--stdlib-mode");
     assert!(
-        provenance_requires_rebuild(&env, &optimized),
+        provenance_requires_rebuild(&build_env, &stdlib),
+        "--stdlib-mode"
+    );
+    assert!(
+        provenance_requires_rebuild(&build_env, &optimized),
         "optimized BEAM profile after a dev build"
     );
 
     crate::commands::build_stamp::write_stamp_with_flags(
-        &env.layout.stamp_path(),
+        &build_env.layout.stamp_path(),
         crate::commands::build_stamp::current_otp_version(),
         &env_build_flags(&prims),
     );
-    assert!(!provenance_requires_rebuild(&env, &prims));
+    assert!(!provenance_requires_rebuild(&build_env, &prims));
     assert!(
-        provenance_requires_rebuild(&env, &plain),
+        provenance_requires_rebuild(&build_env, &plain),
         "flag dropped again"
     );
 
     crate::commands::build_stamp::write_stamp_with_flags(
-        &env.layout.stamp_path(),
+        &build_env.layout.stamp_path(),
         crate::commands::build_stamp::current_otp_version(),
         &env_build_flags(&optimized),
     );
-    assert!(!provenance_requires_rebuild(&env, &optimized));
+    assert!(!provenance_requires_rebuild(&build_env, &optimized));
     assert!(
-        provenance_requires_rebuild(&env, &plain),
+        provenance_requires_rebuild(&build_env, &plain),
         "dev build after an optimized one"
     );
 }
@@ -154,10 +158,10 @@ fn test_failed_batch_forgets_hashes_so_a_reverted_edit_is_recompiled() {
 
 /// BT-5794: a manifest-less build (output in `build/`) with one source file.
 /// Returns the project root and the `.core` file a recompile writes.
-fn manifest_less_project(temp: &TempDir) -> (Utf8PathBuf, Utf8PathBuf) {
+fn manifest_less_project(env: &Env, temp: &TempDir) -> (Utf8PathBuf, Utf8PathBuf) {
     let project = create_test_project(temp);
     write_test_file(&project.join("src/main.bt"), "main := [1].");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     let build_dir = project.join("build");
     let core = fs::read_dir(&build_dir)
         .unwrap()
@@ -166,7 +170,7 @@ fn manifest_less_project(temp: &TempDir) -> (Utf8PathBuf, Utf8PathBuf) {
         .expect("first build writes a .core file");
     // An unchanged rebuild must not recompile, or the tests below prove nothing.
     fs::remove_file(&core).unwrap();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(!core.exists(), "an unchanged build must not recompile");
     (project, core)
 }
@@ -195,15 +199,16 @@ fn rewrite_stamp_field(project: &Utf8Path, field: &str, value: &str) {
 /// cache to discard: `build_class_index` scans its sources afresh.)
 #[test]
 fn test_manifest_less_compiler_change_forces_rebuild() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
-    let (project, core) = manifest_less_project(&temp);
+    let (project, core) = manifest_less_project(env, &temp);
 
     rewrite_stamp_field(&project, "beamtalk_version", "0.0.0-another-compiler");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(core.exists(), "a compiler change must recompile main.bt");
 
     fs::remove_file(&core).unwrap();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(!core.exists(), "the rebuild restamps the scope as current");
 }
 
@@ -213,11 +218,12 @@ fn test_manifest_less_compiler_change_forces_rebuild() {
 /// writes hold only its own file, so the other file is recompiled.
 #[test]
 fn test_single_file_restamp_does_not_vouch_for_other_beams() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     write_test_file(&project.join("a.bt"), "a := [1].");
     write_test_file(&project.join("b.bt"), "b := [2].");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     let core_of = |stem: &str| {
         fs::read_dir(project.join("build"))
             .unwrap()
@@ -233,9 +239,9 @@ fn test_single_file_restamp_does_not_vouch_for_other_beams() {
         ..default_options()
     };
 
-    build(project.join("a.bt").as_str(), &prims, false).unwrap();
+    build(env, project.join("a.bt").as_str(), &prims, false).unwrap();
     fs::remove_file(&b_core).unwrap();
-    build(project.as_str(), &prims, false).unwrap();
+    build(env, project.as_str(), &prims, false).unwrap();
     assert!(
         b_core.exists(),
         "b.bt was compiled without primitives and must be recompiled"
@@ -247,20 +253,21 @@ fn test_single_file_restamp_does_not_vouch_for_other_beams() {
 /// replaying the diagnostics of the default build.
 #[test]
 fn test_manifest_less_build_flag_change_forces_rebuild() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
-    let (project, core) = manifest_less_project(&temp);
+    let (project, core) = manifest_less_project(env, &temp);
     let prims = beamtalk_core::CompilerOptions {
         allow_primitives: true,
         ..default_options()
     };
-    build(project.as_str(), &prims, false).unwrap();
+    build(env, project.as_str(), &prims, false).unwrap();
     assert!(core.exists(), "--allow-primitives must recompile main.bt");
 
     fs::remove_file(&core).unwrap();
-    build(project.as_str(), &prims, false).unwrap();
+    build(env, project.as_str(), &prims, false).unwrap();
     assert!(!core.exists(), "the same flags again must not recompile");
 
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(core.exists(), "dropping the flag must recompile main.bt");
 }
 
@@ -268,14 +275,15 @@ fn test_manifest_less_build_flag_change_forces_rebuild() {
 /// native type specs) recompiles every file.
 #[test]
 fn test_manifest_less_otp_change_forces_rebuild() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
-    let (project, core) = manifest_less_project(&temp);
+    let (project, core) = manifest_less_project(env, &temp);
     assert!(
         crate::commands::build_stamp::current_otp_version().is_some(),
         "the build tests need an OTP to probe"
     );
 
     rewrite_stamp_field(&project, "otp_release", "0-0.0.0");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(core.exists(), "an OTP change must recompile main.bt");
 }

@@ -102,19 +102,19 @@ pub(crate) struct ClassIndexResult {
 /// (BT-5786).
 #[allow(clippy::too_many_lines)] // linear merge pipeline (source + N deps); the surface-hash step is split out
 pub(crate) fn build_class_index(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     options: &beamtalk_core::CompilerOptions,
     force: bool,
 ) -> Result<ClassIndexResult> {
-    let pkg_manifest = env.pkg_manifest();
+    let pkg_manifest = build_env.pkg_manifest();
 
     // Pass 1: compute module names and build the class → module index.
     // This allows later files to resolve cross-file class references (including
     // classes in package subdirectories) during code generation.
     // Use incremental cache to skip unchanged files in Pass 1.
     let manifest_path = if pkg_manifest.is_some() {
-        let p = env.project_root.join("beamtalk.toml");
+        let p = build_env.project_root.join("beamtalk.toml");
         if p.exists() { Some(p) } else { None }
     } else {
         None
@@ -129,10 +129,10 @@ pub(crate) fn build_class_index(
         file_protocol_uses,
     ) = if let Some(pkg) = pkg_manifest {
         let result = crate::commands::build_cache::incremental_build_class_module_index(
-            &env.source_files,
-            env.source_root.as_deref(),
+            &build_env.source_files,
+            build_env.source_root.as_deref(),
             &pkg.name,
-            &env.build_dir,
+            &build_env.build_dir,
             manifest_path.as_deref(),
             force,
         )?;
@@ -219,8 +219,8 @@ pub(crate) fn build_class_index(
         && !options.stdlib_mode
     {
         let own_classes = clashing_project_classes(
-            &env.source_files,
-            &env.project_root,
+            &build_env.source_files,
+            &build_env.project_root,
             &project_class_module_index,
             &dep_registry,
         );
@@ -255,7 +255,7 @@ pub(crate) fn build_class_index(
     let (all_protocol_infos, all_protocol_defs, all_alias_infos, all_protocol_sources) =
         match package_identity(pkg_manifest, options.stdlib_mode) {
             Some(name) => {
-                let scan = collect_project_protocol_and_alias_infos(&env.source_files, name);
+                let scan = collect_project_protocol_and_alias_infos(&build_env.source_files, name);
                 (
                     collect_all_protocol_infos(&[&scan.protocol_infos, &dep_protocol_infos]),
                     [scan.protocol_defs, dep_protocol_defs].concat(),
@@ -296,7 +296,7 @@ pub(crate) fn build_class_index(
             &cached_asts,
             &all_protocol_defs,
             &project_class_module_index,
-            env.source_root.as_deref(),
+            build_env.source_root.as_deref(),
             pkg,
         );
         (analysis_surface_hash, surface_keys) = analysis_surface(&SurfaceInputs {

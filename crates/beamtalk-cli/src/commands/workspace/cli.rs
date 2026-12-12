@@ -297,7 +297,7 @@ fn run_start(
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
     } = beamtalk_cli::repl_startup::discover_beam_paths()?;
-    let extra_code_paths = auto_compile_package(&project_root, format);
+    let extra_code_paths = auto_compile_package(env, &project_root, format);
     let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
     let otp_app_name = otp_app_name_for(&project_root);
     let root_package = root_package_for(&project_root);

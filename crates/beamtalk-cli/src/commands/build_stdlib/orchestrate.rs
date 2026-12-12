@@ -23,6 +23,7 @@ use crate::beam_compiler::{
     BeamCompiler, ClassHierarchyContext, CompileContext, compile_source_with_bindings,
 };
 use crate::commands::build::build_alias_metadata;
+use beamtalk_cli::env::Env;
 use beamtalk_package::native_type_specs::extract_stdlib_type_specs;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -56,7 +57,7 @@ pub(super) const STDLIB_APP_FILE: &str = "beamtalk_stdlib.app";
 /// and writes `.beam` files to `runtime/apps/beamtalk_stdlib/ebin/`.
 /// Skips the build if all outputs are newer than all inputs (incremental).
 #[instrument(skip_all)]
-pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Result<()> {
+pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFlags) -> Result<()> {
     info!("Starting stdlib build");
 
     let lib_dir = Utf8PathBuf::from(STDLIB_SOURCE_DIR);
@@ -81,7 +82,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // see `util::core_output_dir`'s doc) always wants a full recompile —
     // its whole job is comparing freshly generated `.core` output, and an
     // incremental skip would leave its snapshot stale or empty.
-    let want_core_snapshot = std::env::var_os("BEAMTALK_CORE_SNAPSHOT_DIR").is_some();
+    let want_core_snapshot = env.is_set("BEAMTALK_CORE_SNAPSHOT_DIR");
     if !want_core_snapshot
         && is_stdlib_up_to_date(
             &ebin_dir,
@@ -103,7 +104,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc. Resolved before `ebin/` is touched so
     // its snapshot-only mode (BT-3887, below) leaves `ebin/` alone entirely.
-    let (temp_path, core_output_dir_guard) = crate::commands::util::core_output_dir()?;
+    let (temp_path, core_output_dir_guard) = crate::commands::util::core_output_dir(env)?;
 
     if !core_output_dir_guard.snapshot_only() {
         // Create ebin directory

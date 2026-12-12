@@ -46,12 +46,12 @@ impl Pkg {
         setup_build_environment(self.root.as_str()).unwrap()
     }
 
-    fn index(env: &BuildEnvironment, force: bool) -> ClassIndexResult {
+    fn index(build_env: &BuildEnvironment, force: bool) -> ClassIndexResult {
         let dep_ctx = DependencyContext {
             resolved_deps: Vec::new(),
             has_native_deps: false,
         };
-        build_class_index(env, &dep_ctx, &default_options(), force).unwrap()
+        build_class_index(build_env, &dep_ctx, &default_options(), force).unwrap()
     }
 }
 
@@ -71,7 +71,7 @@ fn edges_of(index: &ClassIndexResult) -> BuildGraphEdges {
 
 /// Compile `files` as Pass 2 does and return each file's output and consulted surface.
 fn compile_files(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     index: &ClassIndexResult,
     pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
     files: &[Utf8PathBuf],
@@ -88,7 +88,7 @@ fn compile_files(
         },
         ..CompileContext::default()
     };
-    fs::create_dir_all(&env.build_dir).unwrap();
+    fs::create_dir_all(&build_env.build_dir).unwrap();
     let mut out = Vec::new();
     for (file, module, core_file) in pairs {
         if !files.contains(file) {
@@ -123,22 +123,22 @@ fn names(files: &[Utf8PathBuf]) -> Vec<String> {
 /// save the sidecar. Returns the (changed, unchanged) file names and what the
 /// changed files produced.
 fn build(pkg: &Pkg) -> (Vec<String>, Vec<String>, Outputs) {
-    let env = pkg.env();
-    let index = Pkg::index(&env, false);
+    let build_env = pkg.env();
+    let index = Pkg::index(&build_env, false);
     let edges = edges_of(&index);
-    let pairs = compute_file_module_pairs(&env).unwrap();
-    fs::create_dir_all(&env.build_dir).unwrap();
+    let pairs = compute_file_module_pairs(&build_env).unwrap();
+    fs::create_dir_all(&build_env.build_dir).unwrap();
     let mut changes = detect_changes(
-        &env.source_files,
-        &env.build_dir,
+        &build_env.source_files,
+        &build_env.build_dir,
         &pairs,
         false,
         &index.source_hashes,
         &edges,
     );
     let mut outputs = Outputs::new();
-    for (name, text, surface) in compile_files(&env, &index, &pairs, &changes.changed_files) {
-        let file = env
+    for (name, text, surface) in compile_files(&build_env, &index, &pairs, &changes.changed_files) {
+        let file = build_env
             .source_files
             .iter()
             .find(|f| f.file_name() == Some(&name));
@@ -151,9 +151,9 @@ fn build(pkg: &Pkg) -> (Vec<String>, Vec<String>, Outputs) {
         outputs.insert(name, text);
     }
     for (_, module, _) in &pairs {
-        write_test_file(&env.build_dir.join(format!("{module}.beam")), "BEAM");
+        write_test_file(&build_env.build_dir.join(format!("{module}.beam")), "BEAM");
     }
-    save_as_build(&env.build_dir, &pairs, &changes.source_hashes);
+    save_as_build(&build_env.build_dir, &pairs, &changes.source_hashes);
     (
         names(&changes.changed_files),
         names(&changes.unchanged_files),
@@ -163,12 +163,12 @@ fn build(pkg: &Pkg) -> (Vec<String>, Vec<String>, Outputs) {
 
 /// The files the next build would rebuild, without building anything.
 fn plan(pkg: &Pkg) -> BTreeSet<String> {
-    let env = pkg.env();
-    let index = Pkg::index(&env, false);
-    let pairs = compute_file_module_pairs(&env).unwrap();
+    let build_env = pkg.env();
+    let index = Pkg::index(&build_env, false);
+    let pairs = compute_file_module_pairs(&build_env).unwrap();
     let changes = detect_changes(
-        &env.source_files,
-        &env.build_dir,
+        &build_env.source_files,
+        &build_env.build_dir,
         &pairs,
         false,
         &index.source_hashes,
@@ -179,10 +179,10 @@ fn plan(pkg: &Pkg) -> BTreeSet<String> {
 
 /// Every file compiled from scratch against the package as it is now.
 fn full_outputs(pkg: &Pkg) -> Outputs {
-    let env = pkg.env();
-    let index = Pkg::index(&env, true);
-    let pairs = compute_file_module_pairs(&env).unwrap();
-    compile_files(&env, &index, &pairs, &env.source_files)
+    let build_env = pkg.env();
+    let index = Pkg::index(&build_env, true);
+    let pairs = compute_file_module_pairs(&build_env).unwrap();
+    compile_files(&build_env, &index, &pairs, &build_env.source_files)
         .into_iter()
         .map(|(name, text, _)| (name, text))
         .collect()
@@ -507,22 +507,22 @@ fn doc_and_body_edits_rebuild_only_their_own_file() {
 fn a_file_without_a_stored_surface_keys_on_the_full_hash() {
     let pkg = Pkg::new(FIXTURE);
     build(&pkg);
-    let env = pkg.env();
-    let mut hashes = super::super::super::build_cache::load_beam_hash_cache(&env.build_dir);
+    let build_env = pkg.env();
+    let mut hashes = super::super::super::build_cache::load_beam_hash_cache(&build_env.build_dir);
     let before = hashes.len();
     hashes.retain(|key, _| !key.ends_with("\u{0}consulted"));
     assert!(
         hashes.len() < before,
         "the sidecar stores consulted surfaces"
     );
-    super::super::super::build_cache::save_beam_hash_cache(&env.build_dir, &hashes);
+    super::super::super::build_cache::save_beam_hash_cache(&build_env.build_dir, &hashes);
     // Nothing stored: the first build re-keys every file, then it is clean.
     let rebuilt = plan(&pkg);
     assert_eq!(rebuilt.len(), FIXTURE.len(), "{rebuilt:?}");
 
     build(&pkg);
-    let hashes = super::super::super::build_cache::load_beam_hash_cache(&env.build_dir);
-    let key = super::super::surface_key::consulted_key(&env.source_files[0]);
+    let hashes = super::super::super::build_cache::load_beam_hash_cache(&build_env.build_dir);
+    let key = super::super::surface_key::consulted_key(&build_env.source_files[0]);
     assert!(
         hashes.contains_key(&key),
         "re-keyed files store their surface"

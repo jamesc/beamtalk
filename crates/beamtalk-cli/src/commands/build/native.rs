@@ -5,6 +5,7 @@
 //! header, hex dependencies via bundled rebar3, `native/*.erl` via `erlc`,
 //! and the cross-package native-module collision check.
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,17 +31,18 @@ use super::environment::{BuildEnvironment, DependencyContext};
 /// for native `.erl` files to include. Also validates that native files don't
 /// contain hardcoded `bt@<pkg>@` references.
 pub(crate) fn compile_native_sources(
-    env: &BuildEnvironment,
+    env: &Env,
+    build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     class_module_index: &HashMap<String, String>,
 ) -> Result<Option<Rebar3Result>> {
-    let pkg_manifest = env.pkg_manifest();
+    let pkg_manifest = build_env.pkg_manifest();
 
     // Generate beamtalk_classes.hrl before native Erlang compilation.
     // This header provides ?BT_CLASS_MODULE macros so native .erl files can
     // reference Beamtalk class modules without hardcoding bt@<pkg>@<class> atoms.
     if pkg_manifest.is_some() {
-        let hrl_dir = env.layout.native_include_dir();
+        let hrl_dir = build_env.layout.native_include_dir();
         generate_class_header(&hrl_dir, class_module_index)?;
     }
 
@@ -50,7 +52,7 @@ pub(crate) fn compile_native_sources(
     // Moved after Pass 1 so the generated beamtalk_classes.hrl is available.
     let native_result = if pkg_manifest.is_some() && dep_ctx.has_native_deps {
         // Path B: rebar3 handles both hex deps and native/*.erl
-        let full_manifest = env.full_manifest.as_ref().unwrap();
+        let full_manifest = build_env.full_manifest.as_ref().unwrap();
 
         // Aggregate native dependencies from all packages in the dependency graph
         let aggregated = aggregate_native_dependencies(
@@ -63,7 +65,8 @@ pub(crate) fn compile_native_sources(
         }
 
         let rebar3_result = compile_with_rebar3(
-            &env.project_root,
+            env,
+            &build_env.project_root,
             &aggregated.dependencies,
             &aggregated.overrides,
             false,
@@ -81,8 +84,9 @@ pub(crate) fn compile_native_sources(
         // dependency that has since dropped its native deps) are orphans.
         // The runtime boots every locked native package, so they must go
         // (BT-4549).
-        let pruned =
-            crate::commands::deps::lockfile::Lockfile::prune_native_packages(&env.project_root)?;
+        let pruned = crate::commands::deps::lockfile::Lockfile::prune_native_packages(
+            &build_env.project_root,
+        )?;
         if !pruned.is_empty() {
             eprintln!(
                 "Pruned orphaned native package lock(s) from beamtalk.lock: {}",
@@ -94,10 +98,10 @@ pub(crate) fn compile_native_sources(
         // Uses compile_native_erlang_with_deps to also compile transitive
         // BT dependency native sources (same as Path B's post-rebar3 step).
         let native_ebin =
-            compile_native_erlang_with_deps(&env.project_root, &dep_ctx.resolved_deps)?;
+            compile_native_erlang_with_deps(&build_env.project_root, &dep_ctx.resolved_deps)?;
         let module_names = {
             use crate::beam_compiler::discover_native_modules;
-            discover_native_modules(&env.project_root)?
+            discover_native_modules(&build_env.project_root)?
         };
         match native_ebin {
             Some(ebin) => Some(Rebar3Result {
@@ -118,7 +122,7 @@ pub(crate) fn compile_native_sources(
     // Warns at compile time so moving a class between packages doesn't cause
     // silent runtime failures.
     if let Some(pkg) = pkg_manifest {
-        validate_native_class_references(&env.project_root, &pkg.name, class_module_index)?;
+        validate_native_class_references(&build_env.project_root, &pkg.name, class_module_index)?;
     }
 
     Ok(native_result)
@@ -134,15 +138,15 @@ pub(crate) fn compile_native_sources(
 /// every `.bt` file against whatever artifacts exist, so one run keeps
 /// reporting the whole error surface.
 pub(crate) fn compile_own_native_for_check(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     class_module_index: &HashMap<String, String>,
 ) {
     let result = (|| -> Result<()> {
-        if env.pkg_manifest().is_some() {
-            generate_class_header(&env.layout.native_include_dir(), class_module_index)?;
+        if build_env.pkg_manifest().is_some() {
+            generate_class_header(&build_env.layout.native_include_dir(), class_module_index)?;
         }
-        compile_native_erlang_with_deps(&env.project_root, &dep_ctx.resolved_deps)?;
+        compile_native_erlang_with_deps(&build_env.project_root, &dep_ctx.resolved_deps)?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -630,8 +634,8 @@ const REBAR3_ENV_ALLOWLIST: &[&str] = &[
 /// Clear the inherited environment of a rebar3 command, then re-add only the
 /// [`REBAR3_ENV_ALLOWLIST`] entries that are set. Returns the names passed
 /// (never values), for the `-v` log and the failure hint (BT-5103).
-fn apply_rebar3_env(cmd: &mut std::process::Command) -> Vec<&'static str> {
-    apply_rebar3_env_from(cmd, |k| std::env::var_os(k))
+fn apply_rebar3_env(cmd: &mut std::process::Command, env: &Env) -> Vec<&'static str> {
+    apply_rebar3_env_from(cmd, |k| env.var_os(k).map(std::ffi::OsStr::to_os_string))
 }
 
 fn apply_rebar3_env_from(
@@ -654,13 +658,13 @@ fn apply_rebar3_env_from(
 /// escript wrapper and the cleared, allowlisted environment, but without the
 /// git/ssh group (`SSH_AUTH_SOCK`, `GIT_*`, `SSH_ASKPASS`) — these builds
 /// fetch nothing over ssh, so the agent socket is not forwarded (BT-5134).
-pub(crate) fn rebar3_tool_command() -> Result<std::process::Command> {
+pub(crate) fn rebar3_tool_command(env: &Env) -> Result<std::process::Command> {
     let mut cmd = rebar3_base_command(&rebar3_path()?);
     apply_rebar3_env_from(&mut cmd, |k| {
         if k.starts_with("GIT_") || k.starts_with("SSH_") {
             None
         } else {
-            std::env::var_os(k)
+            env.var_os(k).map(std::ffi::OsStr::to_os_string)
         }
     });
     Ok(cmd)
@@ -1061,6 +1065,7 @@ const TEST_HEX_REPO_URL_ENV: &str = "BEAMTALK_TEST_HEX_REPO_URL";
 /// project and transitive BT dependencies are compiled separately via `erlc`
 /// in [`compile_native_erlang_with_deps`].
 pub(crate) fn generate_rebar_config(
+    env: &Env,
     project_root: &Utf8Path,
     native_deps: &NativeDependencyMap,
     overrides: &NativeOverrideMap,
@@ -1114,7 +1119,7 @@ pub(crate) fn generate_rebar_config(
     // Debug builds only: the hook disables signature verification, so
     // shipped (release) binaries must not honour it.
     let test_repo_url = if cfg!(debug_assertions) {
-        std::env::var(TEST_HEX_REPO_URL_ENV).ok()
+        env.var(TEST_HEX_REPO_URL_ENV).map(str::to_string)
     } else {
         None
     };
@@ -1152,6 +1157,7 @@ pub(crate) fn generate_rebar_config(
 /// versions from the lockfile are used instead of constraints.
 #[instrument(skip_all, fields(project_root = %project_root))]
 fn compile_with_rebar3(
+    env: &Env,
     project_root: &Utf8Path,
     native_deps: &NativeDependencyMap,
     overrides: &NativeOverrideMap,
@@ -1172,7 +1178,7 @@ fn compile_with_rebar3(
     let existing_lock = Lockfile::read(project_root)?;
 
     // Generate the rebar.config in _build/dev/native/
-    let config_path = generate_rebar_config(project_root, native_deps, overrides)?;
+    let config_path = generate_rebar_config(env, project_root, native_deps, overrides)?;
 
     let rebar_layout = BuildLayout::new(project_root);
     let rebar_base_dir = rebar_layout.native_dir();
@@ -1203,7 +1209,7 @@ fn compile_with_rebar3(
     let git_protocols = native_git_allowed_protocols(native_deps, locked, allow_insecure);
     let rebar3_command = |subcommand: &str| {
         let mut cmd = rebar3_base_command(&rebar3);
-        let passed = apply_rebar3_env(&mut cmd);
+        let passed = apply_rebar3_env(&mut cmd, env);
         debug!(subcommand, passed = ?passed, "rebar3 environment (names only)");
         cmd.env(GIT_ALLOW_PROTOCOL_ENV, &git_protocols);
         cmd.arg(subcommand);
@@ -1506,8 +1512,8 @@ pub(crate) fn collect_rebar3_ebin_paths(layout: &BuildLayout) -> Vec<Utf8PathBuf
 /// Module names of the installed Erlang/OTP, taken from its own code path so
 /// the list cannot drift from the OTP release in use. Empty (the check is then
 /// skipped, with a debug log) if `erl` cannot be run.
-fn otp_module_names() -> HashSet<String> {
-    let output = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+fn otp_module_names(env: &Env) -> HashSet<String> {
+    let output = beamtalk_process::erl::ErlCommand::probe(env)
         .args([
             "-noshell",
             "-eval",
@@ -1604,6 +1610,7 @@ pub(crate) fn native_module_owners<'a>(
 /// causing subtle runtime breakage. This check runs before compilation to
 /// fail fast with a clear error naming both packages and the conflicting module.
 pub(crate) fn check_native_module_collisions(
+    env: &Env,
     project_root: &Utf8Path,
     root_package_name: &str,
     resolved_deps: &[crate::commands::deps::path::ResolvedDependency],
@@ -1617,7 +1624,7 @@ pub(crate) fn check_native_module_collisions(
         .map(|dep| Ok((dep.name.as_str(), discover_native_modules(&dep.root)?)))
         .collect::<Result<Vec<_>>>()?;
     if !root_modules.is_empty() || dep_native_modules.iter().any(|(_, m)| !m.is_empty()) {
-        let otp = otp_module_names();
+        let otp = otp_module_names(env);
         check_native_module_names(root_package_name, &root_modules, &otp)?;
         for (dep_name, modules) in &dep_native_modules {
             check_native_module_names(dep_name, modules, &otp)?;
@@ -1689,10 +1696,11 @@ mod rebar3_env_tests {
 
     #[test]
     fn rebar3_env_is_cleared_and_limited_to_the_allowlist() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let mut cmd = std::process::Command::new("rebar3");
         // A secret set on the command before the call must not survive.
         cmd.env("AWS_SECRET_ACCESS_KEY", "leak");
-        apply_rebar3_env(&mut cmd);
+        apply_rebar3_env(&mut cmd, env);
 
         let vars = envs(&cmd);
         assert!(

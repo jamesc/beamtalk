@@ -49,7 +49,7 @@ pub(crate) fn start_beam_node(
     // Auto-build runtime if not compiled (dev mode only)
     if layout == repl_startup::RuntimeLayout::Dev && !beam_paths.runtime_ebin.exists() {
         info!("Building Beamtalk runtime...");
-        let status = crate::commands::build::native::rebar3_tool_command()?
+        let status = crate::commands::build::native::rebar3_tool_command(env)?
             .arg("compile")
             .current_dir(&runtime_dir)
             .status()

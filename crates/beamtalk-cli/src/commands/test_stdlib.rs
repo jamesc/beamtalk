@@ -518,7 +518,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     // BT-3509: `.core` files here are a throwaway intermediate to `.beam`
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc.
-    let (build_dir, core_output_dir_guard) = util::core_output_dir()?;
+    let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     // BT-3563: `test-stdlib` has no manifest/package concept at all — unlike
     // `beamtalk test`'s `TestPipeline`, every fixture here compiles fully

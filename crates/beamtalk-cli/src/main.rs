@@ -729,6 +729,7 @@ fn dispatch_command(
                     ..options
                 };
                 commands::escript::build_escript(
+                    env,
                     &project_root,
                     entry.as_deref(),
                     output.as_deref(),
@@ -743,9 +744,11 @@ fn dispatch_command(
                     );
                 }
                 match format {
-                    commands::OutputFormat::Text => commands::build::build(&path, &options, force),
+                    commands::OutputFormat::Text => {
+                        commands::build::build(env, &path, &options, force)
+                    }
                     commands::OutputFormat::Json => {
-                        commands::build::build_json(&path, &options, force)
+                        commands::build::build_json(env, &path, &options, force)
                     }
                 }
             }
@@ -777,7 +780,7 @@ fn dispatch_command(
             )
         }
         Command::BuildStdlib { quiet, warnings } => {
-            commands::build_stdlib::build_stdlib(quiet, warnings)
+            commands::build_stdlib::build_stdlib(env, quiet, warnings)
         }
         Command::Run {
             class_or_dot,
@@ -831,10 +834,10 @@ fn dispatch_command(
             format,
         } => match format {
             commands::OutputFormat::Text => {
-                commands::check::run_check(&path, &warnings.compiler_options())
+                commands::check::run_check(env, &path, &warnings.compiler_options())
             }
             commands::OutputFormat::Json => {
-                commands::check::run_check_json(&path, &warnings.compiler_options())
+                commands::check::run_check_json(env, &path, &warnings.compiler_options())
             }
         },
         Command::Fmt { paths } => commands::fmt::run_fmt(env, &paths, false),

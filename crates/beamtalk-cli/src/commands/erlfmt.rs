@@ -52,7 +52,7 @@ pub fn run_erlfmt(
 
     // Ensure erlfmt beams are available.
     if !ebin_dir.is_dir()
-        && let Err(e) = build_erlfmt(&tool_dir)
+        && let Err(e) = build_erlfmt(env, &tool_dir)
     {
         warn!("could not build erlfmt: {e}");
         eprintln!(
@@ -66,7 +66,7 @@ pub fn run_erlfmt(
 }
 
 /// Build erlfmt using rebar3 and cache the compiled beams.
-fn build_erlfmt(tool_dir: &Utf8Path) -> Result<()> {
+fn build_erlfmt(env: &Env, tool_dir: &Utf8Path) -> Result<()> {
     // Check rebar3 is available.
     if crate::commands::build::native::rebar3_path().is_err() {
         miette::bail!("rebar3 not found on PATH");
@@ -93,7 +93,7 @@ fn build_erlfmt(tool_dir: &Utf8Path) -> Result<()> {
 
     eprintln!("Building erlfmt (first time only)...");
 
-    let output = crate::commands::build::native::rebar3_tool_command()?
+    let output = crate::commands::build::native::rebar3_tool_command(env)?
         .arg("compile")
         .current_dir(tool_dir.as_std_path())
         .output()

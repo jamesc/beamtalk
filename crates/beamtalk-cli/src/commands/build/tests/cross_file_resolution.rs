@@ -511,9 +511,9 @@ fn stdlib_mode_manifest_less_build_collects_cross_file_aliases() {
              field: restart :: RestartStrategy = #temporary\n",
     );
 
-    let env = setup_build_environment(project_path.as_str()).unwrap();
+    let build_env = setup_build_environment(project_path.as_str()).unwrap();
     assert!(
-        env.pkg_manifest().is_none(),
+        build_env.pkg_manifest().is_none(),
         "test fixture must stay manifest-less to exercise the fixed path"
     );
     let dep_ctx = DependencyContext {
@@ -525,7 +525,7 @@ fn stdlib_mode_manifest_less_build_collects_cross_file_aliases() {
         stdlib_mode: true,
         ..default_options()
     };
-    let index = build_class_index(&env, &dep_ctx, &stdlib_options, true).unwrap();
+    let index = build_class_index(&build_env, &dep_ctx, &stdlib_options, true).unwrap();
     let restart_alias = index
         .all_alias_infos
         .iter()
@@ -541,7 +541,7 @@ fn stdlib_mode_manifest_less_build_collects_cross_file_aliases() {
     // Control: the same manifest-less directory *without* `--stdlib-mode`
     // keeps the pre-existing same-file-only behaviour — this fix widens
     // the scope for the stdlib build only.
-    let plain_index = build_class_index(&env, &dep_ctx, &default_options(), true).unwrap();
+    let plain_index = build_class_index(&build_env, &dep_ctx, &default_options(), true).unwrap();
     assert!(
         plain_index.all_alias_infos.is_empty(),
         "a plain manifest-less directory build has no package boundary and \
@@ -856,7 +856,7 @@ fn build_class_index_flattens_cross_file_trait_provisions() {
         "Object subclass: Caller\n  describe: w :: Widget -> String => w tag\n",
     );
 
-    let env = setup_build_environment(project_path.as_str()).unwrap();
+    let build_env = setup_build_environment(project_path.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: Vec::new(),
         has_native_deps: false,
@@ -871,7 +871,7 @@ fn build_class_index_flattens_cross_file_trait_provisions() {
     };
 
     // Cold build: every file has a `cached_asts` entry.
-    let cold = build_class_index(&env, &dep_ctx, &default_options(), true).unwrap();
+    let cold = build_class_index(&build_env, &dep_ctx, &default_options(), true).unwrap();
     assert!(
         cold.all_class_infos.iter().any(|c| c.name == "Widget"),
         "Widget must be indexed"
@@ -883,7 +883,7 @@ fn build_class_index_flattens_cross_file_trait_provisions() {
 
     // Second build: Pass 1 serves every file from its cache, so the trait
     // user is re-read from disk instead.
-    let warm = build_class_index(&env, &dep_ctx, &default_options(), false).unwrap();
+    let warm = build_class_index(&build_env, &dep_ctx, &default_options(), false).unwrap();
     assert!(
         warm.cached_asts.is_empty(),
         "second build must be cache-fresh: {:?}",
@@ -909,7 +909,7 @@ fn build_class_index_flattens_cross_file_trait_provisions() {
         &HashMap::new(),
         &warm.all_protocol_defs,
         &warm.class_module_index,
-        env.source_root.as_deref(),
+        build_env.source_root.as_deref(),
         "test_pkg",
     );
     assert!(
@@ -956,12 +956,12 @@ fn flatten_trait_user_class_infos_is_independent_of_cache_state() {
         "Object subclass: Widget\n  uses: Tagged\n  name -> String => \"b\"\n  onlyInB -> Integer => 2\n",
     );
 
-    let env = setup_build_environment(project_path.as_str()).unwrap();
+    let build_env = setup_build_environment(project_path.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: Vec::new(),
         has_native_deps: false,
     };
-    let cold = build_class_index(&env, &dep_ctx, &default_options(), true).unwrap();
+    let cold = build_class_index(&build_env, &dep_ctx, &default_options(), true).unwrap();
     let a = src_path.join("widget_a.bt");
     let b = src_path.join("widget_b.bt");
     assert!(cold.cached_asts.contains_key(&a) && cold.cached_asts.contains_key(&b));
@@ -974,7 +974,7 @@ fn flatten_trait_user_class_infos_is_independent_of_cache_state() {
             cached,
             &cold.all_protocol_defs,
             &cold.class_module_index,
-            env.source_root.as_deref(),
+            build_env.source_root.as_deref(),
             "test_pkg",
         );
         let widget = infos
@@ -1054,7 +1054,7 @@ fn flatten_trait_user_class_infos_ignores_a_shadowed_same_named_class() {
             &format!("Object subclass: Widget\n{later_uses}  name -> String => \"b\"\n"),
         );
 
-        let env = setup_build_environment(project_path.as_str()).unwrap();
+        let build_env = setup_build_environment(project_path.as_str()).unwrap();
         let dep_ctx = DependencyContext {
             resolved_deps: Vec::new(),
             has_native_deps: false,
@@ -1070,8 +1070,8 @@ fn flatten_trait_user_class_infos_ignores_a_shadowed_same_named_class() {
                 .iter()
                 .any(|m| m.selector == "tag")
         };
-        let cold = build_class_index(&env, &dep_ctx, &default_options(), true).unwrap();
-        let warm = build_class_index(&env, &dep_ctx, &default_options(), false).unwrap();
+        let cold = build_class_index(&build_env, &dep_ctx, &default_options(), true).unwrap();
+        let warm = build_class_index(&build_env, &dep_ctx, &default_options(), false).unwrap();
         assert!(warm.cached_asts.is_empty(), "second build is cache-fresh");
 
         // Incremental: only the earlier file is stale, then only the later one.
@@ -1082,9 +1082,9 @@ fn flatten_trait_user_class_infos_ignores_a_shadowed_same_named_class() {
             write_test_file(&path, &format!("{source}\n// touched\n"));
         };
         touch("widget_a.bt");
-        let only_a = build_class_index(&env, &dep_ctx, &default_options(), false).unwrap();
+        let only_a = build_class_index(&build_env, &dep_ctx, &default_options(), false).unwrap();
         touch("widget_b.bt");
-        let only_b = build_class_index(&env, &dep_ctx, &default_options(), false).unwrap();
+        let only_b = build_class_index(&build_env, &dep_ctx, &default_options(), false).unwrap();
         [
             has_tag(&cold),
             has_tag(&warm),
@@ -1145,12 +1145,12 @@ struct Pass1Snapshot {
 /// Pass 1 over `project_path` as it is on disk now: incrementally (`force`
 /// `false`, using whatever cache an earlier build left) or from scratch.
 fn pass1_snapshot(project_path: &Utf8Path, force: bool) -> Pass1Snapshot {
-    let env = setup_build_environment(project_path.as_str()).unwrap();
+    let build_env = setup_build_environment(project_path.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: Vec::new(),
         has_native_deps: false,
     };
-    let index = build_class_index(&env, &dep_ctx, &default_options(), force).unwrap();
+    let index = build_class_index(&build_env, &dep_ctx, &default_options(), force).unwrap();
     Pass1Snapshot {
         class_module_index: index.class_module_index.into_iter().collect(),
         class_superclass_index: index.class_superclass_index.into_iter().collect(),

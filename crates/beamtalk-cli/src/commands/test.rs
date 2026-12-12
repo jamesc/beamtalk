@@ -873,7 +873,7 @@ pub fn run_tests(
     // BT-3509: `.core` files here are a throwaway intermediate to `.beam`
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc.
-    let (build_dir, core_output_dir_guard) = util::core_output_dir()?;
+    let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     let mut pipeline = initialize_pipeline(
         test_path,
@@ -899,7 +899,7 @@ pub fn run_tests(
     });
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
-        build_packages(&mut pipeline)?;
+        build_packages(env, &mut pipeline)?;
         refresh_native_analysis_inputs(&mut pipeline);
     }
 
@@ -1772,7 +1772,7 @@ fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> 
 ///
 /// Ensures package-defined classes are compiled and their `on_load` hooks
 /// will register them in the class registry when loaded during the test run.
-fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
+fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
     for (pkg_root, pkg) in &pipeline.discovered_packages {
         let pkg_layout = BuildLayout::new(pkg_root);
         let ebin_dir = pkg_layout.ebin_dir();
@@ -1787,7 +1787,7 @@ fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
             suppress_warnings: pipeline.suppress_warnings,
             ..Default::default()
         };
-        super::build::build(pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
+        super::build::build(env, pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
             format!(
                 "Failed to build package '{}' before running tests",
                 pkg.name
@@ -2223,6 +2223,7 @@ mod tests {
     #[test]
     #[ignore = "requires erlc"]
     fn native_test_helpers_survive_a_concurrent_build_prune() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
@@ -2244,14 +2245,14 @@ mod tests {
         )
         .unwrap();
         let options = beamtalk_core::CompilerOptions::default();
-        super::super::build::build(root.as_str(), &options, false).unwrap();
+        super::super::build::build(env, root.as_str(), &options, false).unwrap();
 
         let helper_ebin =
             compile_native_test_erlang(&root, &root.join("native/test"), &[]).unwrap();
         assert!(helper_ebin.join("my_helper.beam").exists());
 
         // What a concurrent `beamtalk build` does to the native ebin.
-        super::super::build::build(root.as_str(), &options, false).unwrap();
+        super::super::build::build(env, root.as_str(), &options, false).unwrap();
         assert!(
             helper_ebin.join("my_helper.beam").exists(),
             "a build pruned the test helper out from under the test run"
