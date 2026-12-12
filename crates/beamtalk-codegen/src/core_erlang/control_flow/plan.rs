@@ -249,6 +249,9 @@ struct LoopGuards {
     /// BT-6015: a value-type method (`CodeGenContext::ValueType`, not a cell
     /// scope). Its field-write guard is the only one that stays.
     value_type: bool,
+    /// BT-6032: a cell scope whose nested-counted-loop guard is lifted (the
+    /// same as `cell_scope` unless [`Fault::KeepNestedCountedLoopGuard`]).
+    nested_counted_loops_lifted: bool,
 }
 
 impl LoopGuards {
@@ -273,6 +276,15 @@ impl LoopGuards {
     /// [`Self::field_writes_need_state`] in a value type).
     fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
+    }
+
+    /// BT-6032: a nested counted loop writing a threaded outer local forces
+    /// `StateAcc` outside a cell scope. In a cell scope the inner loop, if it
+    /// is `DirectParams`, returns its locals as a tuple that the outer loop
+    /// rebinds; if it is `StateAcc` it unpacks through the outer loop's own
+    /// frame. A value type keeps the guard (`bt2363_nested_counted_loops`).
+    fn nested_counted_loops_need_state(self, effects: &BodyEffects) -> bool {
+        !self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation
     }
 
     /// BT-6015: an inline conditional writing a threaded local forces
@@ -594,6 +606,8 @@ impl ThreadingPlan {
             value_type: matches!(context, CodeGenContext::ValueType)
                 && !generator.threads_no_actor_state()
                 && !fault!(KeepValueTypeLoopGuards),
+            nested_counted_loops_lifted: generator.threads_no_actor_state()
+                && !fault!(KeepNestedCountedLoopGuard),
         };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
@@ -917,10 +931,11 @@ impl ThreadingPlan {
             && !effects.cond_has_state_effects
             && !effects.has_tier2_threaded_assign
             && !effects.has_non_tuple_safe_list_op
-            // Not lifted for a value type either (BT-6015): the inner loop's
-            // `{value, StateAcc}` tuple is unpacked through this loop's own
-            // `StateAcc` (`bt2363_nested_counted_loops` pins it).
-            && !effects.has_nested_counted_loop_mutation
+            // BT-6032: lifted in a cell scope only. A value type keeps it
+            // (BT-6015): the inner loop's `{value, StateAcc}` tuple is
+            // unpacked through this loop's own `StateAcc`
+            // (`bt2363_nested_counted_loops` pins it).
+            && !guards.nested_counted_loops_need_state(effects)
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
@@ -986,6 +1001,12 @@ impl ThreadingPlan {
             return Self::diagnose_guard_failure(guards, body_analysis, effects);
         }
         if matches!(context, CodeGenContext::ValueType) {
+            // BT-6032: this mask hid the nested-counted-loop guard (a class
+            // method's context is `ValueType`); name it when it is the cause.
+            let diagnosed = Self::diagnose_guard_failure(guards, body_analysis, effects);
+            if diagnosed == StateAccFallbackReason::NestedCountedLoopMutation {
+                return diagnosed;
+            }
             return StateAccFallbackReason::Other("ValueType context");
         }
         // No field writes, not ValueType — check the specific guards that prevented optimization.
@@ -1009,6 +1030,8 @@ impl ThreadingPlan {
             StateAccFallbackReason::Other("tier-2 value call on threaded local")
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
+        } else if guards.nested_counted_loops_need_state(effects) {
+            StateAccFallbackReason::NestedCountedLoopMutation
         } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
         } else if guards.conditional_writes_need_state(effects) {

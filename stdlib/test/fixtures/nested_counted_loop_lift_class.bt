@@ -1,0 +1,59 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6032: the class-method column of nested_counted_loop_lift_actor.bt. A
+// class has no state of its own, so a nested counted loop writing an outer
+// local carries only that local. The answers are asserted in
+// stdlib/test/nested_counted_loop_lift_test.bt.
+
+Object subclass: NestedCountedLoopLiftClass
+
+  class weigh: x => x + 1
+
+  class toDoInToDo =>
+    t := 0
+    1 to: 2 do: [:k | 1 to: 2 do: [:x | t := t + x]]
+    t
+
+  class timesInTimes =>
+    t := 0
+    2 timesRepeat: [2 timesRepeat: [t := t + 1]]
+    t
+
+  class byInBy =>
+    t := 0
+    1 to: 4 by: 2 do: [:k | 1 to: 4 by: 2 do: [:x | t := t + x]]
+    t
+
+  class assignedInner =>
+    t := 0
+    1 to: 2 do: [:k | _r := 1 to: 2 do: [:x | t := t + x]]
+    t
+
+  class outerAlsoWrites =>
+    t := 0
+    2 timesRepeat: [
+      1 to: 2 do: [:x | t := t + x]
+      t := t + 10
+    ]
+    t
+
+  class threeLevels =>
+    t := 0
+    2 timesRepeat: [1 to: 2 do: [:y | 1 to: 2 do: [:x | t := t + x]]]
+    t
+
+  class whileOuter =>
+    t := 0
+    j := 0
+    [j < 2]
+      whileTrue: [
+        j := j + 1
+        1 to: 2 do: [:x | t := t + x]
+      ]
+    t
+
+  class withSelfSend =>
+    t := 0
+    2 timesRepeat: [1 to: 2 do: [:x | t := t + (self weigh: x)]]
+    t

@@ -1,0 +1,71 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6032: a counted loop nested in another loop, whose inner loop writes an
+// outer local, carries only its threaded locals in a cell scope. Every answer
+// is an exact value; the fixtures are
+// stdlib/test/fixtures/nested_counted_loop_lift_{actor,class}.bt.
+
+TestCase subclass: NestedCountedLoopLiftTest
+
+  testActorToDoInToDo =>
+    self assert: NestedCountedLoopLiftActor spawn toDoInToDo equals: 6
+
+  testActorTimesInTimes =>
+    self assert: NestedCountedLoopLiftActor spawn timesInTimes equals: 4
+
+  testActorByInBy =>
+    self assert: NestedCountedLoopLiftActor spawn byInBy equals: 8
+
+  testActorAssignedInner =>
+    self assert: NestedCountedLoopLiftActor spawn assignedInner equals: 6
+
+  testActorOuterAlsoWrites =>
+    self assert: NestedCountedLoopLiftActor spawn outerAlsoWrites equals: 26
+
+  testActorThreeLevels =>
+    self assert: NestedCountedLoopLiftActor spawn threeLevels equals: 12
+
+  testActorWhileOuter =>
+    self assert: NestedCountedLoopLiftActor spawn whileOuter equals: 6
+
+  testActorWithSelfSend =>
+    self assert: NestedCountedLoopLiftActor spawn withSelfSend equals: #[10, 2]
+
+  testActorWithFieldWrite =>
+    self assert: NestedCountedLoopLiftActor spawn withFieldWrite equals: #[6, 2]
+
+  testActorClosureNested =>
+    self assert: NestedCountedLoopLiftActor spawn closureNested equals: 6
+
+  testActorInnerWritesOwnLocalOnly =>
+    self assert: NestedCountedLoopLiftActor spawn innerWritesOwnLocalOnly equals: 5
+
+  testActorStateIsKeptAcrossCalls =>
+    a := NestedCountedLoopLiftActor spawn
+    a withFieldWrite
+    self assert: a withFieldWrite equals: #[6, 4]
+
+  testClassToDoInToDo =>
+    self assert: NestedCountedLoopLiftClass toDoInToDo equals: 6
+
+  testClassTimesInTimes =>
+    self assert: NestedCountedLoopLiftClass timesInTimes equals: 4
+
+  testClassByInBy =>
+    self assert: NestedCountedLoopLiftClass byInBy equals: 8
+
+  testClassAssignedInner =>
+    self assert: NestedCountedLoopLiftClass assignedInner equals: 6
+
+  testClassOuterAlsoWrites =>
+    self assert: NestedCountedLoopLiftClass outerAlsoWrites equals: 26
+
+  testClassThreeLevels =>
+    self assert: NestedCountedLoopLiftClass threeLevels equals: 12
+
+  testClassWhileOuter =>
+    self assert: NestedCountedLoopLiftClass whileOuter equals: 6
+
+  testClassWithSelfSend =>
+    self assert: NestedCountedLoopLiftClass withSelfSend equals: 10
