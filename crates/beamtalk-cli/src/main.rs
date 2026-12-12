@@ -846,7 +846,7 @@ fn dispatch_command(
             path,
             format,
             warnings_as_errors,
-        } => commands::lint::run_lint(&path, format, warnings_as_errors),
+        } => commands::lint::run_lint(env, &path, format, warnings_as_errors),
         Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
         Command::TestScript { path, flags } => {
             commands::test_stdlib::run_tests(env, &path, &flags.into())
@@ -867,10 +867,10 @@ fn dispatch_command(
             format,
         } => commands::test::run_tests(env, &path, warnings, jobs, quiet, raw_mfa, profile, format),
         Command::Generate { action } => commands::generate::cli::run(env, action),
-        Command::Deps { action } => commands::deps::cli::run(action),
+        Command::Deps { action } => commands::deps::cli::run(env, action),
         Command::Version { args } => commands::version::run(&args),
-        Command::Publish { dry_run } => commands::publish::run(dry_run),
-        Command::Registry { action } => commands::registry::cli::run(action),
+        Command::Publish { dry_run } => commands::publish::run(env, dry_run),
+        Command::Registry { action } => commands::registry::cli::run(env, action),
         Command::Doctor { dev } => commands::doctor::run(env, dev),
         Command::Agents { action } => commands::agents::run(&action),
         Command::Doc {
@@ -891,7 +891,14 @@ fn dispatch_command(
             format,
             at_least,
             class_filter,
-        } => commands::type_coverage::run(&path, detail, format, at_least, class_filter.as_deref()),
+        } => commands::type_coverage::run(
+            env,
+            &path,
+            detail,
+            format,
+            at_least,
+            class_filter.as_deref(),
+        ),
         Command::WarmOtpCache => commands::warm_otp_cache::run(),
         Command::SpawnOrphan { argv } => commands::workspace::run_spawn_orphan(&argv),
         Command::OtpMatrix => {

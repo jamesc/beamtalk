@@ -283,7 +283,7 @@ pub(crate) fn resolve_and_validate_dependencies(
     // Uses staleness detection: no-op when lockfile is fresh and deps are compiled.
     // Otherwise resolves the full transitive graph in topological order.
     let resolved_deps = if build_env.pkg_manifest().is_some() {
-        crate::commands::deps::ensure_deps_resolved(&build_env.project_root, options)?
+        crate::commands::deps::ensure_deps_resolved(env, &build_env.project_root, options)?
     } else {
         Vec::new()
     };

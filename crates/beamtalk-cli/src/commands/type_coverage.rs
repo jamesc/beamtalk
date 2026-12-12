@@ -13,6 +13,7 @@
 
 use crate::commands::OutputFormat;
 use crate::commands::build::collect_source_files_from_dir;
+use beamtalk_cli::env::Env;
 use beamtalk_core::semantic_analysis::CoverageReport;
 use beamtalk_language_service::{ByteOffset, Position};
 use beamtalk_package::lint_pipeline::{self, DependencyMetadata};
@@ -24,6 +25,7 @@ use miette::{IntoDiagnostic, Result};
 ///
 /// Parses all `.bt` source files, runs type inference, and reports coverage.
 pub fn run(
+    env: &Env,
     path: &str,
     detail: bool,
     format: OutputFormat,
@@ -53,7 +55,7 @@ pub fn run(
         return Err(e);
     }
     let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
-        Some(project_root) => super::lint::merge_dependency_infos(project_root),
+        Some(project_root) => super::lint::merge_dependency_infos(env, project_root),
         None => (Vec::new(), DependencyMetadata::default()),
     };
     let native_type_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
@@ -469,7 +471,7 @@ mod tests {
         print_text_report(&empty_report(), true, &parsed);
     }
 
-    // --- run() ---
+    // --- run(&Env::from_process(), ) ---
 
     fn write_minimal_bt(dir: &TempDir, name: &str, content: &str) -> Utf8PathBuf {
         let p = dir.path().join(name);
@@ -482,8 +484,16 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
         assert!(
-            run(p.as_str(), false, OutputFormat::Text, None, None).is_ok(),
-            "run() should succeed on a valid .bt file"
+            run(
+                &Env::from_process(),
+                p.as_str(),
+                false,
+                OutputFormat::Text,
+                None,
+                None
+            )
+            .is_ok(),
+            "run(&Env::from_process(), ) should succeed on a valid .bt file"
         );
     }
 
@@ -491,19 +501,40 @@ mod tests {
     fn run_json_format_on_valid_bt_file_returns_ok() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        assert!(run(p.as_str(), false, OutputFormat::Json, None, None).is_ok());
+        assert!(
+            run(
+                &Env::from_process(),
+                p.as_str(),
+                false,
+                OutputFormat::Json,
+                None,
+                None
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn run_detail_mode_on_valid_bt_file_returns_ok() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        assert!(run(p.as_str(), true, OutputFormat::Text, None, None).is_ok());
+        assert!(
+            run(
+                &Env::from_process(),
+                p.as_str(),
+                true,
+                OutputFormat::Text,
+                None,
+                None
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn run_with_nonexistent_path_returns_error() {
         let result = run(
+            &Env::from_process(),
             "/nonexistent/beamtalk/path",
             false,
             OutputFormat::Text,
@@ -520,7 +551,14 @@ mod tests {
     fn run_with_empty_dir_returns_error() {
         let dir = TempDir::new().unwrap();
         let p = Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
-        let result = run(p.as_str(), false, OutputFormat::Text, None, None);
+        let result = run(
+            &Env::from_process(),
+            p.as_str(),
+            false,
+            OutputFormat::Text,
+            None,
+            None,
+        );
         let msg = format!("{:#}", result.unwrap_err());
         assert!(
             msg.starts_with("no .bt source files found in '"),
@@ -532,8 +570,15 @@ mod tests {
     fn run_at_least_above_actual_coverage_returns_error() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        // 101% threshold is always unachievable, so run() should bail
-        let result = run(p.as_str(), false, OutputFormat::Text, Some(101.0), None);
+        // 101% threshold is always unachievable, so run(&Env::from_process(), ) should bail
+        let result = run(
+            &Env::from_process(),
+            p.as_str(),
+            false,
+            OutputFormat::Text,
+            Some(101.0),
+            None,
+        );
         assert_eq!(
             format!("{:#}", result.unwrap_err()),
             "type coverage 100.0% is below threshold 101.0%"
@@ -544,7 +589,17 @@ mod tests {
     fn run_at_least_zero_always_passes() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        assert!(run(p.as_str(), false, OutputFormat::Text, Some(0.0), None).is_ok());
+        assert!(
+            run(
+                &Env::from_process(),
+                p.as_str(),
+                false,
+                OutputFormat::Text,
+                Some(0.0),
+                None
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -552,7 +607,14 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
         // JSON output (with "passed": false) is printed before the bail check triggers
-        let result = run(p.as_str(), false, OutputFormat::Json, Some(101.0), None);
+        let result = run(
+            &Env::from_process(),
+            p.as_str(),
+            false,
+            OutputFormat::Json,
+            Some(101.0),
+            None,
+        );
         assert_eq!(
             format!("{:#}", result.unwrap_err()),
             "type coverage 100.0% is below threshold 101.0%"
@@ -564,6 +626,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
         let result = run(
+            &Env::from_process(),
             p.as_str(),
             false,
             OutputFormat::Text,
@@ -580,7 +643,17 @@ mod tests {
     fn run_class_filter_matching_class_returns_ok() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        assert!(run(p.as_str(), false, OutputFormat::Text, None, Some("Foo")).is_ok());
+        assert!(
+            run(
+                &Env::from_process(),
+                p.as_str(),
+                false,
+                OutputFormat::Text,
+                None,
+                Some("Foo")
+            )
+            .is_ok()
+        );
     }
 
     /// BT-3673: a typed call to a trait-provided method on a class whose
@@ -609,6 +682,7 @@ mod tests {
         .unwrap();
         let root = Utf8PathBuf::from_path_buf(src).unwrap();
         let result = run(
+            &Env::from_process(),
             root.as_str(),
             false,
             OutputFormat::Text,
@@ -635,6 +709,7 @@ mod tests {
         let inline_file = write_minimal_bt(&inline_dir, "Parser.bt", inline_src);
         assert!(
             run(
+                &Env::from_process(),
                 inline_file.as_str(),
                 false,
                 OutputFormat::Text,
@@ -648,6 +723,7 @@ mod tests {
         let alias_dir = TempDir::new().unwrap();
         let alias_file = write_minimal_bt(&alias_dir, "Parser.bt", alias_src);
         let result = run(
+            &Env::from_process(),
             alias_file.as_str(),
             false,
             OutputFormat::Text,
@@ -685,6 +761,7 @@ mod tests {
         .unwrap();
         let test_dir = Utf8PathBuf::from_path_buf(dir.path().join("test")).unwrap();
         let result = run(
+            &Env::from_process(),
             test_dir.as_str(),
             false,
             OutputFormat::Text,
@@ -742,6 +819,7 @@ mod tests {
             "live extraction found OTP but not zlib:open/0"
         );
         let result = run(
+            &Env::from_process(),
             root.as_str(),
             false,
             OutputFormat::Text,
@@ -802,6 +880,7 @@ mod tests {
 
         let src = consumer_root.join("src");
         let result = run(
+            &Env::from_process(),
             src.as_str(),
             false,
             OutputFormat::Text,

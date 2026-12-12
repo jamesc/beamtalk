@@ -11,7 +11,7 @@
 # Patterns are plain extended regexes applied line by line, so they only catch
 # a call written on ONE line (a chain or `try` that rustfmt/erlfmt splits across
 # lines gets past `chain-any` and `try-stop`). The `rust` kind skips tests/ dirs,
-# tests.rs, test_support.rs, `//` comment lines and every inline
+# tests.rs, *_tests.rs, test_support.rs, `//` comment lines and every inline
 # `#[cfg(test)] mod … {` block (it ends at the closing `}` in column 0, where
 # rustfmt puts a top-level module's brace). `rust-any` scans inline test modules
 # too but still skips test files. The `erl` kind scans only */test/*.erl and
@@ -85,7 +85,7 @@ files_for() { # kind pathspecs...
       { grep -z -v -E '(/test/|/beamtalk_sentinel_tags\.hrl$)' || true; }
   elif [[ "$kind" == rust ]]; then
     git ls-files -z -- "${specs[@]}" | { grep -z -E "$ext" || true; } |
-      { grep -z -v -E '(/tests/|/tests\.rs$|/test_support\.rs$)' || true; }
+      { grep -z -v -E '(/tests/|/tests\.rs$|_tests\.rs$|/test_support\.rs$)' || true; }
   else
     git ls-files -z -- "${specs[@]}" | { grep -z -E "$ext" || true; }
   fi
