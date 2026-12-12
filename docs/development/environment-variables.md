@@ -170,3 +170,4 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `MEM_N` | Benchmarks (Elixir): actor count for the memory bench; default 20000. |
 | `RED_N` | Benchmarks (Elixir): reductions bench size; default 3000. |
 | `PROFILE_CALLERS_OF` | `runtime/perf/real_programs/profile.escript` `callers` mode: comma-separated `module:function` list whose callers are tallied (BT-3695). |
+| `PERF_TRACING_STATS` | `runtime/perf/real_programs/profile.escript`: set to `1` to run the workload with the per-class tracing aggregates on (app env `{beamtalk_runtime, tracing_stats, true}`); unset measures the default, stats off (BT-5984). |

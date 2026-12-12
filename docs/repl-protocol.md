@@ -1011,6 +1011,8 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `nav-symbols` | — | `scope` | `always` | `read` | `beamtalk_repl_ops_nav_symbols` |
 | `enable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
 | `disable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `enable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `disable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
 | `get-traces` | — | `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `read` | `beamtalk_repl_ops_perf` |
 | `actor-stats` | — | `actor` | `always` | `read` | `beamtalk_repl_ops_perf` |
 | `export-traces` | — | `path`, `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `execute` | `beamtalk_repl_ops_perf` |

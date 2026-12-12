@@ -1066,10 +1066,12 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_changes` | Wraps `Workspace changes` — serialised view of the pending ChangeLog |
 | `dirty_methods` | Wraps `Workspace changes dirtyMethods` — per-class set of dirty selectors |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
-| `disable_tracing` | Disable trace event capture (aggregate stats remain) |
+| `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
+| `enable_stats` | Record the per-class aggregates only: exact counts and durations, no per-actor rows or trace events. Off by default, so actor sends do no tracing work until this or `enable_tracing` (BT-5984) |
+| `disable_stats` | Stop recording the per-class aggregates; `actor_stats` then says stats are off |
 | `get_traces` | Retrieve trace events with optional filters (actor, selector, class, outcome, duration) |
 | `export_traces` | Export trace events to a JSON file |
-| `actor_stats` | Get aggregate per-actor, per-method statistics (call counts, durations, error rates) |
+| `actor_stats` | Get aggregate per-class (and, while tracing, per-actor), per-method statistics (call counts, durations, error rates). Says so when stats are off instead of answering an empty map |
 | `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it |
 | `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures |
 | `diagnostic_summary` | Aggregated diagnostic counts by category/severity plus type-coverage stats (offline) |

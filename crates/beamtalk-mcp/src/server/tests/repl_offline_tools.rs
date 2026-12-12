@@ -196,6 +196,17 @@ async fn disable_tracing_success_and_error() {
 }
 
 #[tokio::test]
+async fn enable_and_disable_stats_success_and_error() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+    assert_eq!(mcp.enable_stats().await.unwrap().is_error, Some(false));
+    assert_eq!(mcp.disable_stats().await.unwrap().is_error, Some(false));
+
+    let (_fake2, mcp2) = fake_mcp(respond_error("nope")).await;
+    assert_eq!(mcp2.enable_stats().await.unwrap().is_error, Some(true));
+    assert_eq!(mcp2.disable_stats().await.unwrap().is_error, Some(true));
+}
+
+#[tokio::test]
 async fn get_traces_returns_value_or_placeholder() {
     let (_fake, mcp) = fake_mcp(respond(
         serde_json::json!({"value": [{"actor": "<0.1.0>"}]}),
@@ -317,6 +328,38 @@ async fn actor_stats_returns_value_or_placeholder() {
         .await
         .unwrap();
     assert_eq!(call_text(&empty), "No stats available.");
+}
+
+#[tokio::test]
+async fn actor_stats_says_so_when_stats_are_off() {
+    // BT-5984: the op answers an empty map plus a "stats are off" warning; the
+    // tool must not render that as a bare empty result.
+    // The warning text is the one `beamtalk_repl_ops_perf` replies with; both
+    // sides read the shared fixture (AGENTS.md: no cross-language string
+    // contract without one).
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("runtime/apps/beamtalk_workspace/test/fixtures/actor_stats_off.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let warning = fixture["warning"].as_str().unwrap();
+    assert!(warning.starts_with(fixture["warning_prefix"].as_str().unwrap()));
+    assert!(warning.starts_with(crate::server::tools::traces::STATS_OFF_PREFIX));
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {},
+        "warnings": [warning]
+    })))
+    .await;
+    let result = mcp
+        .actor_stats(Parameters(ActorStatsParams { actor: None }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(text.contains("stats are off"), "{text}");
+    assert!(text.contains("enable-stats"), "{text}");
 }
 
 #[tokio::test]

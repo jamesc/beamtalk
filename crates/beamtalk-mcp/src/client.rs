@@ -1004,6 +1004,16 @@ impl ReplClient {
         self.send(&RequestBuilder::disable_tracing()).await
     }
 
+    /// Send an enable-stats operation (BT-5984).
+    pub async fn enable_stats(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::enable_stats()).await
+    }
+
+    /// Send a disable-stats operation (BT-5984).
+    pub async fn disable_stats(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::disable_stats()).await
+    }
+
     /// Send a get-traces operation with optional filtering (ADR 0069).
     pub async fn get_traces(
         &self,

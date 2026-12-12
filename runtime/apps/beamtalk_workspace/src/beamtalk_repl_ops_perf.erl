@@ -9,6 +9,7 @@
 Op handlers for tracing and performance operations (ADR 0069 Phase 4).
 
 Provides REPL protocol ops for the MCP tracing workflow:
+- enable-stats / disable-stats: record the per-class aggregates only (BT-5984)
 - enable-tracing: start trace event capture
 - disable-tracing: stop trace event capture
 - get-traces: query trace events with filtering
@@ -22,6 +23,12 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+%% The reply warning of `actor-stats` while stats are off (BT-5984). The MCP
+%% `actor_stats` tool recognises it by its "stats are off" prefix.
+-define(STATS_OFF_HINT,
+    <<"stats are off; run `Tracing enableStats` (MCP: enable-stats) or `Tracing enable`">>
+).
 -export([handle/4, handle_term/4, describe_ops/0]).
 
 -doc """
@@ -61,6 +68,12 @@ do_handle_term(<<"enable-tracing">>, _Params, _Msg, _SessionPid) ->
 do_handle_term(<<"disable-tracing">>, _Params, _Msg, _SessionPid) ->
     beamtalk_tracing:disable(),
     {ok, <<"Tracing disabled">>, <<>>, []};
+do_handle_term(<<"enable-stats">>, _Params, _Msg, _SessionPid) ->
+    beamtalk_tracing:enableStats(),
+    {ok, <<"Stats enabled">>, <<>>, []};
+do_handle_term(<<"disable-stats">>, _Params, _Msg, _SessionPid) ->
+    beamtalk_tracing:disableStats(),
+    {ok, <<"Stats disabled">>, <<>>, []};
 do_handle_term(<<"get-traces">>, Params, _Msg, _SessionPid) ->
     Limit = maps:get(<<"limit">>, Params, undefined),
     Opts = build_trace_filter_opts(Params),
@@ -70,7 +83,14 @@ do_handle_term(<<"get-traces">>, Params, _Msg, _SessionPid) ->
 do_handle_term(<<"actor-stats">>, Params, _Msg, _SessionPid) ->
     Actor = maps:get(<<"actor">>, Params, undefined),
     Stats = get_stats(Actor),
-    {ok, Stats, <<>>, []};
+    %% BT-5984: an empty map from a store that is not recording is not "nothing
+    %% was called": say so, so no surface mistakes the one for the other.
+    Warnings =
+        case beamtalk_tracing:isStatsEnabled() of
+            true -> [];
+            false -> [?STATS_OFF_HINT]
+        end,
+    {ok, Stats, <<>>, Warnings};
 do_handle_term(<<"export-traces">>, Params, _Msg, _SessionPid) ->
     Opts = build_export_opts(Params),
     case beamtalk_tracing:exportTraces(Opts) of
