@@ -1046,6 +1046,8 @@ impl ThreadingPlan {
                     | StateAccFallbackReason::NestedLoopIsStateAcc
                     | StateAccFallbackReason::Tier2ValueCallOnThreaded
                     | StateAccFallbackReason::ConditionStateEffects
+                    | StateAccFallbackReason::NestedListOpCrossScope
+                    | StateAccFallbackReason::DestructureAsLastExpr
             ) {
                 return diagnosed;
             }

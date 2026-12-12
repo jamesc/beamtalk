@@ -1927,8 +1927,11 @@ impl VerifyWalk<'_> {
         // retired guards) keep their own defect and are not reported twice.
         // `None` is a hand-built frame, not a loop's fallback.
         let reported = lifted_reason || retired_reason || locals_less;
+        // `ForceStateAccFold` is the agreement corpus's oracle build: it forces
+        // every fold onto the map path on purpose, whatever the scope.
         if self.scope == ScopeKind::ClassMethod
             && !reported
+            && !fault!(ForceStateAccFold)
             && let ThreadingMode::StateAcc(reason) = mode
             && !matches!(
                 reason,

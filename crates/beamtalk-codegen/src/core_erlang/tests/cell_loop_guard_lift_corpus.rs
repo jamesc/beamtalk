@@ -382,8 +382,8 @@ const STAYING_BODIES: &[&str] = &[
     "i := 0. [i := i + 1. i < 3] whileTrue: [acc := acc + i]",
     "i := 0. [i := i + 1. i < 3] whileTrue",
     "i := 0. [i := i + 1. i > 3] whileFalse: [acc := acc + i]",
-    "1 to: 3 do: [:x | acc := [acc + x] value]",
-    "2 timesRepeat: [1 to: 2 do: [:x | acc := [acc + x] value]]",
+    "1 to: 3 do: [:x | acc := [acc := acc + x. acc] value]",
+    "2 timesRepeat: [1 to: 2 do: [:x | acc := [acc := acc + x. acc] value]]",
 ];
 
 /// BT-6019, proof 5: over the generated grid, plus the shapes that stay, no
@@ -434,18 +434,19 @@ fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
             }
         }
     }
-    // Not vacuous: both reasons that stay are reached, in an actor method and
-    // in a class method.
-    for scope in ["ActorMethod", "ClassMethod"] {
-        for reason in [
-            "StateAcc:ConditionStateEffects",
-            "StateAcc:Tier2ValueCallOnThreaded",
-        ] {
-            assert!(
-                staying.contains(&(scope.to_string(), reason.to_string())),
-                "{scope} {reason} not reached: {staying:?}"
-            );
-        }
+    // Not vacuous: both reasons that stay are reached.
+    // The tier-2 shape is reached in an actor method and closure only: a class
+    // method's evaluated block does not take that path.
+    for (scope, reason) in [
+        ("ActorMethod", "StateAcc:ConditionStateEffects"),
+        ("ClassMethod", "StateAcc:ConditionStateEffects"),
+        ("ActorMethod", "StateAcc:Tier2ValueCallOnThreaded"),
+        ("ActorClosure", "StateAcc:Tier2ValueCallOnThreaded"),
+    ] {
+        assert!(
+            staying.contains(&(scope.to_string(), reason.to_string())),
+            "{scope} {reason} not reached: {staying:?}"
+        );
     }
 }
 
@@ -483,8 +484,19 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
                 // A rejected cell never reaches `modes` (the debug verifier
                 // panics on it), so the two outcomes are counted apart.
                 if let Some(report) = verifier_report(&src, Some(Fault::KeepCellLoopGuards)) {
-                    assert!(report.contains("StateAccLoopForLiftedGuard"), "{report}");
-                    cond_write_rejected += 1;
+                    // BT-6019: a loop the guard put back on `StateAcc` under a
+                    // label no lifted-guard check names (`ControlFlowMutations`,
+                    // the default of `diagnose_guard_failure`) is rejected by the
+                    // unexpected-reason check instead: still `StateAcc` again.
+                    if report.contains("StateAccLoopForLiftedGuard") {
+                        cond_write_rejected += 1;
+                    } else {
+                        assert!(
+                            report.contains("StateAccLoopForUnexpectedReason"),
+                            "{report}"
+                        );
+                        cond_write_state_acc_again += 1;
+                    }
                 } else {
                     let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
                     if guarded.iter().any(|(_, m)| m.starts_with("StateAcc")) {
@@ -502,15 +514,29 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
             Effect::FieldWrite | Effect::CfMutation if cell.scope != Scope::ClassMethod => {
                 // Not a label the verifier can attribute to a lifted guard, but the
                 // loop is back on `StateAcc`: the lift is what moved it.
-                let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
+                // BT-6019: the verifier now rejects that loop itself (a cell
+                // scope's `StateAcc` loop may only carry the reasons that stay),
+                // and a rejected cell never reaches `modes`; either outcome
+                // shows the loop is back on `StateAcc`.
+                if let Some(report) = verifier_report(&src, Some(Fault::KeepCellLoopGuards)) {
+                    assert!(
+                        report.contains("StateAccLoopForUnexpectedReason"),
+                        "{:?} {:?}: {report}\n{}",
+                        cell.scope,
+                        cell.effect,
+                        cell.method
+                    );
+                } else {
+                    let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
+                    assert!(
+                        guarded.iter().any(|(_, m)| m.starts_with("StateAcc")),
+                        "{:?} {:?}: {guarded:?}\n{}",
+                        cell.scope,
+                        cell.effect,
+                        cell.method
+                    );
+                }
                 let lifted = modes(&src, None);
-                assert!(
-                    guarded.iter().any(|(_, m)| m.starts_with("StateAcc")),
-                    "{:?} {:?}: {guarded:?}\n{}",
-                    cell.scope,
-                    cell.effect,
-                    cell.method
-                );
                 assert!(lifted.iter().all(|(_, m)| !m.starts_with("StateAcc")));
                 state_acc_again += 1;
             }

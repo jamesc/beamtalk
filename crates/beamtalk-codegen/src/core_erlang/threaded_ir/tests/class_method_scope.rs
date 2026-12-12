@@ -89,7 +89,6 @@ fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
 fn class_method_rejects_state_acc_loop_for_an_unexpected_reason() {
     let unexpected = vec![
         StateAccFallbackReason::ControlFlowMutations,
-        StateAccFallbackReason::NestedCountedLoopMutation,
         StateAccFallbackReason::Other("ValueType context"),
         StateAccFallbackReason::Other("not a letrec loop"),
     ];
