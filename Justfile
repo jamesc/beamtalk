@@ -1834,7 +1834,7 @@ test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_s
 # is set. ci.yml's `test-rust` matrix lists shards 1..N and
 # scripts/ci/test_ci_platforms.py fails if it does not. The shard table of ADR
 # 0159 decision 8 (BT-6086) takes this number over.
-linux_rust_shards := "3"
+linux_rust_shards := "4"
 
 # Shard SHARD (1..`linux_rust_shards`) of `test-rust`: nextest's `slice:i/N` deals
 # the tests round-robin over the whole filtered list, so slow tests spread across

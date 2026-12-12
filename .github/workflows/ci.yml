@@ -497,7 +497,9 @@ jobs:
   # corpus.yml's test-corpus job). Full test-stdlib/test-bunit/test-runtime
   # run in the test-beam / test-runtime jobs.
   #
-  # BT-6076 (ADR 0159 step A): run as nextest `slice:i/N` shards, each building
+  # BT-6076 (ADR 0159 step A): run as four nextest `slice:i/N` shards (three took
+  # 5.8 minutes of tests each, over the five-minute aim; 8 threads on one runner
+  # showed no gain beyond run-to-run noise), each building
   # from the shared Rust cache. One job id, so `ci-ok` needs it as before: a
   # matrix job's result is the worst of its legs. The shard count is
   # `linux_rust_shards` in the Justfile; the matrix below lists 1..N and
@@ -507,7 +509,8 @@ jobs:
   #            this shard saves can hold;
   #   shard 2: the proof that the shards cover every test once, and the
   #            corpus-tier fixture readers;
-  #   shard 3: the CLI reference check.
+  #   shard 3: the CLI reference check;
+  #   shard 4: nothing extra.
   test-rust:
     needs: changes
     # Run even if `changes` failed (the fixture step then skips, its output is
@@ -520,7 +523,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

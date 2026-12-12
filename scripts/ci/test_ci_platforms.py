@@ -175,7 +175,8 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
     def test_the_doctests_run_in_shard_one(self):
-        # `_test-rust` runs them only when the partition spec starts `x:1/`; the
+        # The Unix `_test-rust` runs them only when the partition spec starts `x:1/`
+        # (the Linux shards are Unix-only, so the Windows copy is not pinned here); the
         # shard recipe (pinned above) passes `slice:SHARD/N`, so shard 1 alone gets them.
         recipe = JUSTFILE.read_text()
         self.assertIn("[[ \"{{ PARTITION }}\" =~ ^[a-z]+:1/ ]] || doc=()", recipe)

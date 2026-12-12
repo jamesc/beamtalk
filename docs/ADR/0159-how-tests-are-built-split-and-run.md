@@ -284,7 +284,7 @@ A test that runs past its framework's timeout fails the pull request. That means
 
 **Build and test time, measured apart.** Of the 19.2 minute step: build 4.8 minutes, nextest run 14.3 minutes, doctests 0.1. The hermetic-home step adds 2.2 minutes, 1.7 of them a recompile (Evidence 1.3).
 
-**Decision.** The fast tier runs as nextest partitions. Three to start. In step A of decision 1 each partition builds; in step B they share the archive.
+**Decision.** The fast tier runs as nextest partitions. Three were tried first; measurement (below) moved it to four. In step A of decision 1 each partition builds; in step B they share the archive.
 
 - **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job is not partitioned at all.
 - **The proof that the shards cover every test once** is `check-rust-platform-partition`, generalised to any filterset. It runs in one shard.
@@ -295,7 +295,7 @@ A test that runs past its framework's timeout fails the pull request. That means
 
 **Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners gives each a third of the work, about 5 minutes instead of 14.3.
 
-**Not yet known.** Whether the four slots were limited by CPU. 40% of the time is subprocess tests that start a BEAM node and wait. If they mostly wait, more test threads on one runner could buy part of the gain for free. The implementation issue runs the suite once with `--test-threads 8` before fixing the shard count.
+**Measured (BT-6076).** One unsharded fast-tier run on a CI runner (4 cores, 16 GB), with the default 4 test threads and with `--test-threads 8`: the 8-thread nextest run took 1,097 s; the default-thread step, which includes a rebuild, took 1,138 s. A second 8-thread run on the same runner took about 800 s, so run-to-run noise (about 35%) is larger than any effect of the thread count. The suite is CPU-bound; more threads on one runner buy nothing reliable, and the answer to open question 1 is to shard. Three `slice:i/3` shards ran 4,721, 4,720 and 4,720 tests in 347, 348 and 342 s of nextest, so `slice:` balances well. That is 5.8 minutes of tests per shard, over the five-minute aim, so the count is four (about 260 s of tests each, to be confirmed from the four-shard runs). The hermetic-home check (2.7 minutes with its recompile) sits in shard 1, which saves the Rust cache.
 
 **Alternatives.**
 
