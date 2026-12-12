@@ -46,6 +46,7 @@ PATTERNS=(
   "raw-home-env|rust-any|crates/beamtalk-cli/src|(set_var%OR%remove_var)\([[:space:]]*\"BEAMTALK_HOME\"|BeamtalkHomeOverride::new / ::with_value (commands/test_support.rs): a bare set_var/remove_var strips BEAMTALK_HOME from every concurrent real_home_guard holder, whose writes then land in the real \$HOME/.beamtalk (BT-5272)"
   "author-pdict-read|erl-src|runtime/apps|erlang:get\\('\\\$beamtalk_author%OR%'\\\$beamtalk_changelog_|take the author / warnings as an argument or result (beamtalk_refactor_support:author()); resolve the calling process's author once, where the edit enters, with beamtalk_refactor_support:current_author_context/0, and pass it on (ADR 0157; BT-5931). The caller's context is snapshotted by the one helper beamtalk_workspace_install_job:context_keys/0"
   "bare-git-command|rust|crates/beamtalk-cli/src|Command::new\(\"git\"\)|commands/git_exec.rs (BT-6039): run, run_local, run_network and clone give every git call GIT_TERMINAL_PROMPT=0, a deadline and one error shape. Test setup in test modules, test_support.rs and tests/ is exempt"
+  "bare-erl-command|rust|crates|Command::new\(\"erl(\.exe)?\"\)|beamtalk_process::erl::ErlCommand (BT-6055): probe, eval_probe, node, detached_workspace_node and build_worker give every erl one program resolution, one epmd/crash-dump pin and one environment policy. Test setup in test modules and tests/ is exempt"
   "try-stop|erl|runtime/apps|try[[:space:]]+gen_server:stop|beamtalk_test_proc:stop/1 or beamtalk_test_class:stop/1"
 )
 

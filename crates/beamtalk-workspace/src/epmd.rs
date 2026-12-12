@@ -21,21 +21,10 @@ use std::time::Duration;
 
 use miette::{IntoDiagnostic, Result, miette};
 
-/// epmd's default TCP port.
-pub const DEFAULT_EPMD_PORT: u16 = 4369;
-
-/// Environment variable Erlang tooling uses to point at a non-default epmd port.
-pub const EPMD_PORT_ENV_VAR: &str = "ERL_EPMD_PORT";
-
-/// Parse an `ERL_EPMD_PORT` value, falling back to [`DEFAULT_EPMD_PORT`] when
-/// it is unset or not a valid non-zero port.
-#[must_use]
-pub fn parse_epmd_port(value: Option<&str>) -> u16 {
-    value
-        .and_then(|v| v.trim().parse::<u16>().ok())
-        .filter(|p| *p != 0)
-        .unwrap_or(DEFAULT_EPMD_PORT)
-}
+// The port constants and parser live with the `erl` builder, which pins the
+// port on every node it starts (BT-6055); re-exported so the client and the
+// builder cannot disagree about what `ERL_EPMD_PORT` means.
+pub use beamtalk_process::erl::{DEFAULT_EPMD_PORT, EPMD_PORT_ENV_VAR, parse_epmd_port};
 
 /// The epmd port this process should talk to: `ERL_EPMD_PORT` when set to a
 /// valid port, else [`DEFAULT_EPMD_PORT`]. The BEAM nodes we start inherit the

@@ -25,11 +25,10 @@
 //!
 //! `HOME` also tells version-manager shims (mise, asdf) where their own
 //! configuration is, so an `erl` shim started with the private home cannot
-//! find its Erlang. [`erl_command`] therefore starts the real `erl` script
-//! (`<code:root_dir()>/bin/erl`, resolved once with the caller's own
-//! environment), which needs no `HOME`. Behind a shim it first asks the
-//! manager (`mise which erl`, `asdf which erl`) and boots a VM to ask only if
-//! that gives no usable answer (BT-5243).
+//! find its Erlang. `beamtalk_process::erl::ErlCommand::node` therefore starts
+//! the real `erl` script (`<code:root_dir()>/bin/erl`, resolved once with the
+//! caller's own environment), which needs no `HOME` (BT-5185, BT-5243;
+//! `beamtalk_process::erl::program`).
 //!
 //! The generated release launchers follow the same recipe; their scripts are
 //! generated from [`COOKIE_HOME_ENV`], [`ORIG_PREFIX`] and
@@ -39,7 +38,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// Environment variable naming the private cookie home (Erlang:
@@ -163,187 +162,6 @@ fn set_home_vars(cmd: &mut Command, dir: &Path) {
     }
 }
 
-/// `Command` for the real `erl` (see the module docs), with
-/// `beamtalk_workspace::pin_epmd_loopback` and [`pin_beamtalk_root`] applied:
-/// the constructor for every node started with a [`CookieHome`].
-pub(crate) fn erl_command() -> Command {
-    let mut cmd = Command::new(erl_program());
-    beamtalk_workspace::pin_epmd_loopback(&mut cmd);
-    pin_beamtalk_root(&mut cmd);
-    cmd
-}
-
-/// Hand a node this process's `~/.beamtalk` root as `BEAMTALK_HOME` (BT-5658).
-///
-/// The node writes workspace state (`port`, `metadata.json`,
-/// `workspace.log`, the changelog) under `beamtalk_platform:beamtalk_root_dir/0`
-/// and the CLI reads it under `beamtalk_env::beamtalk_root_dir`. Both give
-/// `BEAMTALK_HOME` precedence and then read `HOME`, then `USERPROFILE`
-/// (`beamtalk_env::home_dir`), so they normally agree; before that rule was
-/// shared, Rust used the Windows profile folder and ignored `HOME`, and a
-/// node wrote its port file where the CLI never looked. Handing over the
-/// root the CLI resolved still means the node never resolves its own, so an
-/// environment the node does not inherit (`env_clear`, a different `HOME`
-/// in a launcher) cannot split them. The path is made absolute first: a relative override
-/// would otherwise be resolved against the node's working directory (the
-/// project root), not the CLI's.
-///
-/// Call it after any `env_clear()`. With no home at all there is nothing to
-/// hand over (and nothing set): the CLI cannot place workspace state either.
-pub(crate) fn pin_beamtalk_root(cmd: &mut Command) {
-    if let Some(root) = beamtalk_env::beamtalk_root_dir() {
-        let root = std::path::absolute(&root).unwrap_or(root);
-        cmd.env("BEAMTALK_HOME", root);
-    }
-}
-
-/// The real `erl` launcher, or plain `erl` if it cannot be resolved.
-/// Resolved once per process.
-pub(crate) fn erl_program() -> OsString {
-    static PROGRAM: std::sync::OnceLock<OsString> = std::sync::OnceLock::new();
-    PROGRAM
-        .get_or_init(|| {
-            std::env::var_os("PATH")
-                .and_then(|path| resolve_erl_in(&path, resolve_erl_program))
-                .unwrap_or_else(|| {
-                    tracing::warn!(
-                        "could not resolve the real `erl`; starting `erl` from PATH. A version \
-                         manager's shim may not find its Erlang while a node boots with a private \
-                         cookie home (BT-5185)"
-                    );
-                    OsString::from("erl")
-                })
-        })
-        .clone()
-}
-
-/// Resolve the real `erl` for `path`, cheapest source first: an installed
-/// `erl` on `PATH` (no shim), then the version manager's own answer
-/// ([`shim_hint_in`], BT-5243), and only then `probe`, which boots a VM.
-fn resolve_erl_in(path: &OsStr, probe: impl FnOnce() -> Option<OsString>) -> Option<OsString> {
-    installed_erl_in(path)
-        .or_else(|| shim_hint_in(path))
-        .or_else(probe)
-}
-
-/// How long a version manager gets to answer `which erl`.
-const SHIM_HINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Ask `mise which erl` / `asdf which erl` (found on `path`) where the shim's
-/// Erlang is, without booting a VM (BT-5243). The answer is trusted only when
-/// it is an absolute, existing, executable file named `erl` under a `bin/`
-/// directory. Any failure (no such manager, non-zero exit, timeout, bad path)
-/// is `None`, so the caller falls back to the boot probe.
-fn shim_hint_in(path: &OsStr) -> Option<OsString> {
-    ["mise", "asdf"].into_iter().find_map(|manager| {
-        let exe = find_on_path(path, manager)?;
-        let mut cmd = Command::new(exe);
-        cmd.args(["which", "erl"]);
-        // Bounded: a grandchild holding the pipe must not stall us either.
-        let out =
-            beamtalk_process::bounded_output::output_within(&mut cmd, SHIM_HINT_TIMEOUT).ok()?;
-        if !(out.is_complete() && out.status.is_some_and(|s| s.success())) {
-            return None;
-        }
-        let line = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .next()?
-            .trim()
-            .to_owned();
-        valid_erl_hint(Path::new(&line)).then(|| OsString::from(line))
-    })
-}
-
-/// `name` (with `.exe` on Windows) as the first executable on `path`.
-fn find_on_path(path: &OsStr, name: &str) -> Option<PathBuf> {
-    let file = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_owned()
-    };
-    std::env::split_paths(path)
-        .map(|dir| dir.join(&file))
-        .find(|candidate| is_executable(candidate))
-}
-
-/// An absolute, existing, executable file named `erl` in a `bin` directory.
-fn valid_erl_hint(path: &Path) -> bool {
-    let name = if cfg!(windows) { "erl.exe" } else { "erl" };
-    path.is_absolute()
-        && path.file_name() == Some(OsStr::new(name))
-        && path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|dir| dir == "bin")
-        && is_executable(path)
-}
-
-/// The `erl` on `PATH`, when it already is an installation's own launcher
-/// (its canonical path is `<root>/bin/erl` with a `<root>/releases`
-/// directory): no shim, so no probe is needed.
-fn installed_erl_in(path: &OsStr) -> Option<OsString> {
-    let name = if cfg!(windows) { "erl.exe" } else { "erl" };
-    // The first entry the OS itself would run: it skips non-executables.
-    let found = std::env::split_paths(path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| is_executable(candidate))?;
-    let real = std::fs::canonicalize(&found).ok()?;
-    // A shim symlinked to another binary (mise's are links to `mise`) is not
-    // the launcher, whatever directory it lands in.
-    if real.file_name() != Some(OsStr::new(name)) {
-        return None;
-    }
-    let root = real.parent()?.parent()?;
-    // Windows: keep the PATH hit; `canonicalize` gives a `\\?\` path.
-    let program = if cfg!(windows) {
-        std::path::absolute(&found).unwrap_or(found)
-    } else {
-        real.clone()
-    };
-    root.join("releases")
-        .is_dir()
-        .then(|| program.into_os_string())
-}
-
-/// A regular file the OS would run (on Unix: with an execute bit set).
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// Ask `erl` (through any shim, with this process's environment) where its
-/// installation is, and return that installation's own `bin/erl`.
-fn resolve_erl_program() -> Option<OsString> {
-    // `~ts`: the root may hold characters above U+00FF.
-    let probe = "io:format(\"erl-root:~ts~n\", [code:root_dir()]), halt().";
-    let output = beamtalk_workspace::erl_command()
-        .args([
-            "-noshell",
-            "-noinput",
-            "-boot",
-            "no_dot_erlang",
-            "-eval",
-            probe,
-        ])
-        .output()
-        .ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let root = stdout
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("erl-root:"))?;
-    let program = Path::new(root)
-        .join("bin")
-        .join(if cfg!(windows) { "erl.exe" } else { "erl" });
-    program.is_file().then(|| program.into_os_string())
-}
-
 /// Prefix `eval` with [`RESTORE_HOME_EVAL`] (both are comma-separated
 /// expression sequences ending in `.` or not; this only prepends).
 pub(crate) fn restore_then(eval: &str) -> String {
@@ -353,6 +171,7 @@ pub(crate) fn restore_then(eval: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn beamtalk_home_of(cmd: &Command) -> Option<PathBuf> {
         cmd.get_envs()
@@ -367,12 +186,15 @@ mod tests {
     /// working directory differs still writes where the CLI reads.
     #[test]
     #[serial_test::serial(env_var)]
-    fn erl_command_hands_the_node_the_absolute_cli_root() {
+    fn erl_node_hands_the_node_the_absolute_cli_root() {
         use crate::commands::test_support::BeamtalkHomeOverride;
 
         let (unset, expected) = {
             let _home = BeamtalkHomeOverride::with_value(None);
-            (erl_command(), beamtalk_env::beamtalk_root_dir())
+            (
+                beamtalk_process::erl::ErlCommand::node().into_command(),
+                beamtalk_env::beamtalk_root_dir(),
+            )
         };
         let expected = expected.expect("test machine has a home directory");
         assert_eq!(
@@ -382,127 +204,11 @@ mod tests {
 
         let relative = {
             let _home = BeamtalkHomeOverride::new(Path::new("rel-bt-home"));
-            erl_command()
+            beamtalk_process::erl::ErlCommand::node()
         };
         let got = beamtalk_home_of(&relative).expect("BEAMTALK_HOME set");
         assert!(got.is_absolute(), "relative override kept: {got:?}");
         assert_eq!(got, std::env::current_dir().unwrap().join("rel-bt-home"));
-    }
-
-    /// A non-executable `erl` earlier on `PATH` is skipped, as the OS skips
-    /// it when running a bare `erl`, so both pick the same installation.
-    #[cfg(unix)]
-    #[test]
-    fn installed_erl_skips_a_non_executable_erl() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let install = |mode: u32| {
-            let root = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(root.path().join("bin")).unwrap();
-            std::fs::create_dir_all(root.path().join("releases")).unwrap();
-            let erl = root.path().join("bin").join("erl");
-            std::fs::write(&erl, "").unwrap();
-            std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(mode)).unwrap();
-            root
-        };
-        let not_runnable = install(0o644);
-        let runnable = install(0o755);
-        let path =
-            std::env::join_paths([not_runnable.path().join("bin"), runnable.path().join("bin")])
-                .unwrap();
-        let expected = std::fs::canonicalize(runnable.path().join("bin").join("erl")).unwrap();
-        assert_eq!(installed_erl_in(&path), Some(expected.into_os_string()));
-    }
-
-    /// A fake version-manager layout in a temp dir: `shims/erl` is a plain
-    /// executable (not an install), and `<manager>` prints `answer`.
-    #[cfg(unix)]
-    struct FakeShim {
-        _dir: tempfile::TempDir,
-        path: OsString,
-        real_erl: PathBuf,
-    }
-
-    #[cfg(unix)]
-    fn fake_shim(manager: &str, script_body: &str) -> FakeShim {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let exec = |p: &Path, body: &str| {
-            std::fs::write(p, body).unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let real_bin = dir.path().join("install").join("bin");
-        std::fs::create_dir_all(&real_bin).unwrap();
-        let real_erl = real_bin.join("erl");
-        exec(&real_erl, "#!/bin/sh\n");
-        let shims = dir.path().join("shims");
-        std::fs::create_dir_all(&shims).unwrap();
-        exec(&shims.join("erl"), "#!/bin/sh\n"); // a shim: no `releases` dir
-        let body = script_body.replace("@ERL@", real_erl.to_str().unwrap());
-        exec(&shims.join(manager), &format!("#!/bin/sh\n{body}\n"));
-        FakeShim {
-            path: std::env::join_paths([&shims]).unwrap(),
-            real_erl,
-            _dir: dir,
-        }
-    }
-
-    /// BT-5243: the manager's answer is used and no VM is booted.
-    #[cfg(unix)]
-    #[test]
-    fn shim_hint_is_used_without_booting_a_vm() {
-        let shim = fake_shim("mise", r#"[ "$1 $2" = "which erl" ] && echo "@ERL@""#);
-        let resolved = resolve_erl_in(&shim.path, || panic!("probe must not run"));
-        assert_eq!(resolved, Some(shim.real_erl.clone().into_os_string()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn asdf_hint_is_used_too() {
-        let shim = fake_shim("asdf", r#"echo "@ERL@""#);
-        let resolved = resolve_erl_in(&shim.path, || panic!("probe must not run"));
-        assert_eq!(resolved, Some(shim.real_erl.clone().into_os_string()));
-    }
-
-    /// Bad answers fall back to the boot probe.
-    #[cfg(unix)]
-    #[test]
-    fn bad_shim_hint_falls_back_to_the_probe() {
-        for body in [
-            "echo /nonexistent/bin/erl", // missing file
-            "echo @ERL@.txt",            // wrong name
-            "echo erl",                  // relative
-            "echo @ERL@; exit 1",        // non-zero exit
-            "echo ''",                   // empty
-            "echo /bin/sh",              // executable, not `erl`
-            "exec sleep 30",             // timeout
-        ] {
-            let shim = fake_shim("mise", body);
-            let started = std::time::Instant::now();
-            let resolved = resolve_erl_in(&shim.path, || Some(OsString::from("probed")));
-            assert_eq!(resolved, Some(OsString::from("probed")), "{body}");
-            assert!(started.elapsed() < SHIM_HINT_TIMEOUT * 3, "{body}");
-        }
-    }
-
-    /// An `erl` outside a `bin/` directory is not trusted.
-    #[cfg(unix)]
-    #[test]
-    fn hint_outside_bin_is_rejected() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let erl = dir.path().join("erl");
-        std::fs::write(&erl, "").unwrap();
-        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(!valid_erl_hint(&erl));
-    }
-
-    /// No manager on `PATH`: straight to the probe.
-    #[cfg(unix)]
-    #[test]
-    fn missing_manager_falls_back_to_the_probe() {
-        let empty = tempfile::tempdir().unwrap();
-        let resolved = resolve_erl_in(empty.path().as_os_str(), || Some(OsString::from("probed")));
-        assert_eq!(resolved, Some(OsString::from("probed")));
     }
 
     #[cfg(unix)]
@@ -592,15 +298,6 @@ mod tests {
         );
     }
 
-    /// The resolved `erl` is a real file (not a bare name left for `PATH`),
-    /// so a version-manager shim never sees the private `HOME`.
-    #[test]
-    #[ignore = "integration test — requires Erlang/OTP runtime"]
-    fn erl_program_is_the_installations_own_launcher() {
-        let program = std::path::PathBuf::from(erl_program());
-        assert!(program.is_absolute() && program.is_file(), "{program:?}");
-    }
-
     #[test]
     fn restore_then_prepends() {
         assert_eq!(
@@ -631,9 +328,9 @@ mod tests {
         ));
         let home = CookieHome::new(&cookie).unwrap();
         let private = home.path().to_path_buf();
-        let mut cmd = erl_command();
+        let mut cmd = beamtalk_process::erl::ErlCommand::node().into_command();
         cmd.args(["-noshell", "-sname", &name])
-            .args(beamtalk_workspace::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args())
             .args(beamtalk_cli::repl_startup::beam_pa_args(&runtime.paths))
             .arg("-eval")
             .arg(eval)
@@ -681,7 +378,7 @@ mod tests {
             std::process::id(),
             rand::random::<u32>()
         );
-        let out = beamtalk_workspace::erl_command()
+        let out = beamtalk_process::erl::ErlCommand::probe()
             .args([
                 "-noshell",
                 "-hidden",
@@ -690,7 +387,7 @@ mod tests {
                 "-setcookie",
                 cookie,
             ])
-            .args(beamtalk_workspace::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args())
             .arg("-eval")
             .arg(format!(
                 "io:format(\"~p\", [net_adm:ping('{node}')]), halt()."
@@ -728,9 +425,9 @@ mod tests {
             ready.display().to_string().replace('\\', "/")
         );
         let home = CookieHome::new(&cookie).unwrap();
-        let mut cmd = erl_command();
+        let mut cmd = beamtalk_process::erl::ErlCommand::node().into_command();
         cmd.args(["-noshell", "-sname", &node])
-            .args(beamtalk_workspace::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args())
             .args(beamtalk_cli::repl_startup::beam_pa_args(&runtime.paths))
             .arg("-eval")
             .arg(eval)

@@ -134,7 +134,7 @@ pub(crate) fn start_beam_node(
         spawn_dir.enter_fragment()
     ))));
 
-    let mut cmd = cookie_env::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::node();
     cookie_home.apply(&mut cmd);
     cmd.arg("-noshell")
         .args(&args)
@@ -222,7 +222,7 @@ fn node_name_args(name: &str) -> Result<Vec<OsString>> {
     };
     let mut args = vec![OsString::from(flag), OsString::from(name)];
     args.extend(
-        beamtalk_workspace::loopback_dist_args()
+        beamtalk_process::erl::loopback_dist_args()
             .into_iter()
             .map(OsString::from),
     );

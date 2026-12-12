@@ -54,7 +54,7 @@ where
 {
     use miette::{IntoDiagnostic, WrapErr};
 
-    let output = beamtalk_workspace::erl_command()
+    let output = beamtalk_process::erl::ErlCommand::probe()
         .args(["-noshell", "-noinput"])
         .args(beamtalk_cli::repl_startup::pa_args(pa_dirs))
         .arg("-eval")
