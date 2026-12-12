@@ -325,8 +325,11 @@ marked_project(Root, Dir) ->
 -spec ensure_marker(string(), binary()) -> ok.
 ensure_marker(Root, Token) ->
     case file:read_file(marker_file(Root)) of
-        {ok, Token} -> ok;
-        _ -> _ = file:write_file(marker_file(Root), Token), ok
+        {ok, Token} ->
+            ok;
+        _ ->
+            _ = file:write_file(marker_file(Root), Token),
+            ok
     end.
 
 %% The file in `<root>/_build/` that proves a directory is this workspace's
