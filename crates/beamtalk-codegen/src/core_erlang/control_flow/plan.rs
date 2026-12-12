@@ -279,10 +279,12 @@ impl LoopGuards {
     }
 
     /// BT-6032: a nested counted loop writing a threaded outer local forces
-    /// `StateAcc` outside a cell scope. In a cell scope the inner loop, if it
-    /// is `DirectParams`, returns its locals as a tuple that the outer loop
-    /// rebinds; if it is `StateAcc` it unpacks through the outer loop's own
-    /// frame. A value type keeps the guard (`bt2363_nested_counted_loops`).
+    /// `StateAcc` outside a cell scope. In a cell scope the inner loop is
+    /// `DirectParams` or `TupleAcc` (its only `StateAcc` guards are the
+    /// condition and the destructure/conditional-write ones, none of which a
+    /// counted loop's own body reaches; `nested_counted_loop_lift_corpus`
+    /// checks it), so it returns its locals as a tuple that the outer loop
+    /// rebinds. A value type keeps the guard (`bt2363_nested_counted_loops`).
     fn nested_counted_loops_need_state(self, effects: &BodyEffects) -> bool {
         !self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation
     }

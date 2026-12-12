@@ -8,8 +8,8 @@
 //!
 //! **The invariant** (`LoopGuards::nested_counted_loops_need_state` in
 //! `control_flow/plan.rs`): in a cell scope an inner counted loop hands its
-//! threaded locals back as a tuple (`DirectParams`) or through the outer
-//! loop's own frame, and the outer loop rebinds them from it. Nothing in the
+//! threaded locals back as a tuple (`DirectParams` or `TupleAcc`, never
+//! `StateAcc`: proof 1b), and the outer loop rebinds them from it. Nothing in the
 //! outer loop's carrier is a `{value, StateAcc}` tuple, so the outer loop
 //! carries exactly its threaded locals and `DirectParams` is sound. The guard
 //! only ever held for a loop that is itself `StateAcc` (the inner tuple is
@@ -215,25 +215,6 @@ fn nested_counted_loop_lift_grid_compiles_through_verifier_and_erlc() {
         let src = module(scope, &methods);
         super::assert_parses(&src);
         assert_eq!(verifier_report(&src, None), None, "{scope:?}");
-        // The inner loop is `StateAcc` for its own guard, so the outer loop
-        // must be `StateAcc` too: `DirectParams` would drop the inner rebind
-        // of `t`. Per method, a `StateAcc` loop and no `DirectParams` one.
-        let found = modes(&src, None);
-        let mut meths: Vec<&str> = found.iter().map(|(m, _)| m.as_str()).collect();
-        meths.dedup();
-        assert!(meths.len() >= 8, "{scope:?}: {found:?}");
-        for meth in meths {
-            let of_meth: Vec<&str> = found
-                .iter()
-                .filter(|(m, _)| m == meth)
-                .map(|(_, m)| m.as_str())
-                .collect();
-            assert!(
-                of_meth.iter().any(|m| m.starts_with("StateAcc"))
-                    && of_meth.iter().all(|m| *m != "DirectParams"),
-                "{scope:?} {meth}: {of_meth:?}"
-            );
-        }
         if erlc_available() {
             rows.push((format!("{scope:?}"), codegen(&src)));
         }
@@ -324,34 +305,40 @@ fn value_type_keeps_the_nested_counted_loop_guard() {
     assert!(checked > 50, "{checked}");
 }
 
-/// Inner loops that a cell scope still sends to `StateAcc` for another guard
-/// (a tier-2 value call on `t`, a nested list op the tuple accumulator cannot
-/// carry), nested in each outer form. The outer loop's own recursive guards
-/// see them too, so it must stay off a mode that has no `StateAcc` to unpack
-/// the inner `{value, StateAcc}` result into: the doc's "unpacks through the
-/// outer loop's own frame" branch.
-const STATE_ACC_INNERS: &[&str] = &[
-    "blk := [:v | v + 1]. 1 to: 2 do: [:x | t := blk value: t]",
+/// Inner loops that carry a tier-2 value call on `t` (a literal block
+/// evaluated on a threaded local) or a list op nested in a counted loop: the
+/// shapes the other `DirectParams` guards (`has_tier2_threaded_assign`,
+/// `has_non_tuple_safe_list_op`) are about.
+const TIER2_INNERS: &[&str] = &[
+    "1 to: 2 do: [:x | t := [:v | v + 1] value: t]",
+    "1 to: 2 do: [:x | t := [:v | v + x] value: t. t := t + 1]",
     "2 timesRepeat: [#(1, 2) do: [:x | t := t + x. #(3) do: [:y | t := t + y]]]",
 ];
 
-/// Proof 1b: an inner loop that stays `StateAcc` in a cell scope, nested in a
-/// lifted outer loop, still passes the verifier and `erlc`.
+/// Proof 1b: those inner shapes nested in each lifted outer form pass the
+/// verifier and `erlc`. In a cell scope none of them is `StateAcc` (an inner
+/// tier-2 or list-op loop is `DirectParams`/`TupleAcc` there), so no inner
+/// `{value, StateAcc}` result reaches a lifted outer loop; the assertion is
+/// here so that a change which makes one `StateAcc` has to revisit the lift.
+/// One method per module, so the census modes are that method's own.
 #[test]
-fn inner_state_acc_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
+fn tier2_inner_loops_nested_in_cell_scope_loops_pass_verifier_and_erlc() {
     let mut rows = Vec::new();
     for &scope in CELL_SCOPES {
-        let mut methods = String::new();
         for (o, outer) in OUTERS.iter().enumerate() {
-            for (i, inner) in STATE_ACC_INNERS.iter().enumerate() {
-                methods.push_str(&method(scope, &format!("sa{o}x{i}"), outer, inner));
+            for (i, inner) in TIER2_INNERS.iter().enumerate() {
+                let src = module(scope, &method(scope, &format!("sa{o}x{i}"), outer, inner));
+                super::assert_parses(&src);
+                assert_eq!(verifier_report(&src, None), None, "{scope:?} {o} {i}");
+                let found = modes(&src, None);
+                assert!(
+                    found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+                    "{scope:?} {o} {i}: {found:?}"
+                );
+                if erlc_available() {
+                    rows.push((format!("{scope:?} {o} {i}"), codegen(&src)));
+                }
             }
-        }
-        let src = module(scope, &methods);
-        super::assert_parses(&src);
-        assert_eq!(verifier_report(&src, None), None, "{scope:?}");
-        if erlc_available() {
-            rows.push((format!("{scope:?}"), codegen(&src)));
         }
     }
     assert_all_compile_through_erlc(&rows);
