@@ -27,9 +27,6 @@ Actor subclass: Bt6034SortComparatorActorCorpus
       ]
     n > 0
 
-  // BT-5980: the op is the last statement of a nil arm whose value is used. The
-  // arm answers the op's value, not its construct tuple, and the write survives.
-
   // sort: comparator runs an algorithm-dependent number of times, so thread a
   // write-only flag (set to a constant) rather than a counter for a deterministic
   // result: at least one comparison runs for a 3-element list.

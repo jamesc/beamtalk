@@ -143,6 +143,8 @@ Actor subclass: ActorThreadingCorpus
       ]
     n
 
+  // BT-5980: the op is the last statement of a nil arm whose value is used. The
+  // arm answers the op's value, not its construct tuple, and the write survives.
   takeWhileArmValue: c =>
     n := 0
     r := c

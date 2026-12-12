@@ -104,6 +104,8 @@ TestCase subclass: ActorThreadingConstructsTest
   testPartitionInNilArmNilUnchanged =>
     self assert: (self.a partitionInNilArm: nil) equals: 0
 
+  // 4 evaluations (the write) and a 3-element list: a leaked construct tuple
+  // has size 2.
   testTakeWhileArmValueIsTheListAndKeepsTheWrite =>
     self assert: (self.a takeWhileArmValue: 1) equals: 403
 

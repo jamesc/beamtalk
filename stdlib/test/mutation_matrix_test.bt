@@ -396,6 +396,7 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 6
     tally stop
 
+  // P3-7: groupBy: with field mutation in key block (BT-1487)
   testGroupByMutation =>
     count := self.a groupByMutation: #(1, -2, 3, -4)
     self assert: count equals: 4
@@ -831,6 +832,9 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
+  // BT-6020: an outer-local write in a list-op block inside a conditional arm
+  // survives. The arm taken answers the number of block evaluations (also the
+  // outer local's final value); the arm not taken evaluates the block 0 times.
   testValueTakeWhileInIfTrue =>
     tally := MutationMatrixTally spawn
     v := MutationMatrixValue new
@@ -1211,6 +1215,9 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
+  // BT-6020: an outer-local write in a list-op block inside a conditional arm
+  // survives. The arm taken answers the number of block evaluations (also the
+  // outer local's final value); the arm not taken evaluates the block 0 times.
   testActorTakeWhileInIfTrue =>
     self assert: (self.a takeWhileInIfTrue: #(1, 2, 30, 4) flag: true) equals: 3
     self assert: (self.a takeWhileInIfTrue: #(1, 2, 30, 4) flag: false) equals: 0
@@ -1291,6 +1298,7 @@ TestCase subclass: MutationMatrixTest
     self assert: (self.a flatMapInIfNotNil: #(1, 2, 3) flag: 7) equals: 3
     self assert: (self.a flatMapInIfNotNil: #(1, 2, 3) flag: nil) equals: 0
 
+  // BT-6020: a list op two conditional arms deep.
   testClassTakeWhileInNestedIfs =>
     tally := MutationMatrixTally spawn
     self
@@ -1977,6 +1985,7 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: c
     tally stop
 
+  // BT-6022: the construct as the last expression answers the op value.
   testClassTakeWhileResultInOnDo =>
     tally := MutationMatrixTally spawn
     r := MutationMatrixClass takeWhileResultInOnDo: #(1, 2, 30, 4) tally: tally
@@ -2073,6 +2082,7 @@ TestCase subclass: MutationMatrixTest
     self assert: tally count equals: 3
     tally stop
 
+  // BT-6022: handler, non-last protected-body statement, nested on:do:, partition result.
   testClassTakeWhileInHandler =>
     tally := MutationMatrixTally spawn
     n := MutationMatrixClass takeWhileInHandler: #(1, 2, 30, 4) tally: tally

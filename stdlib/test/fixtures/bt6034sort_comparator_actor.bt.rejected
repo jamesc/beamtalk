@@ -104,10 +104,6 @@ Actor subclass: Bt6034SortComparatorActor
       ]
     n
 
-  // BT-6020: the list op is the arm's last statement and the conditional is the
-  // method's last expression: the method answers the op's value (nil when the arm
-  // is not taken), never the fold's internal tuple.
-
   sortResultInIfTrue: items flag: f =>
     n := 0
     f

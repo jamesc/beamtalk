@@ -89,6 +89,8 @@ Value subclass: MutationMatrixValue
         #(x, x)
       ]
 
+  // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
+  // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:tally:` answers the outer local's final value.
   takeWhileInIfTrue: items flag: f tally: tally =>
     n := 0
     f
@@ -674,6 +676,9 @@ Value subclass: MutationMatrixValue
       ]
     n
 
+  // BT-6022: the list op inside `on:do:` / `Result tryDo:` as the method's LAST
+  // expression: the method answers the construct's value (BT-6008 answered an
+  // internal tuple at this spot).
   takeWhileResultInOnDo: items tally: tally =>
     n := 0
     [
@@ -743,6 +748,8 @@ Value subclass: MutationMatrixValue
           ]
       ]
 
+  // BT-6022: a list op in the handler, as a non-last statement of the protected
+  // body, and in a nested `on:do:` statement.
   takeWhileInHandler: items tally: tally =>
     n := 0
     [Error signal: "boom"]
