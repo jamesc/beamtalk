@@ -235,16 +235,7 @@ delegate_callers_test_() ->
 %% into xref so `delegate_row/2` resolves their header lines. Unique class name per
 %% invocation, isolated cleanup — mirrors `browse_setup/0` (no global xref clears).
 delegate_setup() ->
-    XrefPid =
-        case whereis(beamtalk_xref) of
-            undefined ->
-                case beamtalk_xref:start_link() of
-                    {ok, P} -> P;
-                    {error, {already_started, P}} -> P
-                end;
-            P ->
-                P
-        end,
+    {_, XrefPid} = beamtalk_test_boot:ensure_server(beamtalk_xref),
     %% Load the facade so its `__beamtalk_meta/0` + `dispatch_<selector>` exports
     %% are visible to the reflection reads, regardless of test ordering.
     {module, beamtalk_test_native_facade} = code:ensure_loaded(beamtalk_test_native_facade),
@@ -1186,20 +1177,9 @@ browse_setup() ->
     %% name per invocation (below) isolates this fixture from any other class /
     %% xref state, and cleanup purges only this class — so the fixture is
     %% order-independent and safe to run alongside a populated index.
-    XrefPid =
-        case whereis(beamtalk_xref) of
-            undefined ->
-                %% start-or-get: another fixture may win the race between the
-                %% whereis/1 above and start_link/0 here.
-                case beamtalk_xref:start_link() of
-                    {ok, P} ->
-                        P;
-                    {error, {already_started, P}} ->
-                        P
-                end;
-            P ->
-                P
-        end,
+    %% ensure_server/1 is start-or-get: another fixture may win the race between
+    %% the whereis/1 and start_link/0 inside it.
+    {_, XrefPid} = beamtalk_test_boot:ensure_server(beamtalk_xref),
 
     %% Unique class name + module per invocation. `erlang:unique_integer/1`
     %% (positive, monotonic) guarantees no collision with a previous run, a
@@ -2147,16 +2127,7 @@ protocol_browse_test_() ->
     {setup, fun protocol_setup/0, fun protocol_cleanup/1, fun protocol_tests/1}.
 
 protocol_setup() ->
-    _ =
-        case whereis(beamtalk_xref) of
-            undefined ->
-                case beamtalk_xref:start_link() of
-                    {ok, _} -> ok;
-                    {error, {already_started, _}} -> ok
-                end;
-            _ ->
-                ok
-        end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     beamtalk_protocol_registry:init(),
     Uniq = beamtalk_test_unique:id(),
     ProtoName = list_to_atom("BrowseProto_" ++ Uniq),

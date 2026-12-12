@@ -27,6 +27,10 @@ process is already registered, and `beamtalk_stdlib:init/0` is itself
 idempotent (a normal stdlib load skips a module whose on_load already ran).
 """.
 
+-export_type([server/0]).
+
+-type server() :: {started, pid()} | {running, pid()}.
+
 -export([
     boot_real_stdlib/1,
     boot_transcript_stream/0,
@@ -38,6 +42,11 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     app_owned_table/1,
     no_compiler/0,
     telemetry/0,
+    ensure_server/1,
+    ensure_server/2,
+    ensure_server/3,
+    stop_server/1,
+    skip_if_runtime_supervised/2,
     load_runtime_modules/0,
     workspace/1,
     clear_compiler_classes/0
@@ -65,15 +74,7 @@ canary), without re-booting.
 -spec boot_real_stdlib(atom()) -> ok.
 boot_real_stdlib(CanaryClass) ->
     {ok, _} = start_app(beamtalk_runtime),
-    case whereis(beamtalk_bootstrap) of
-        undefined ->
-            case beamtalk_bootstrap:start_link() of
-                {ok, _} -> ok;
-                {error, {already_started, _}} -> ok
-            end;
-        _ ->
-            ok
-    end,
+    _ = ensure_server(beamtalk_bootstrap),
     beamtalk_stdlib:init(),
     ok = repair_class_pid_index(),
     case class_registered_within(CanaryClass, 500) of
@@ -383,6 +384,80 @@ telemetry() ->
     {ok, _} = application:ensure_all_started(telemetry),
     {ok, _} = application:ensure_all_started(telemetry_poller),
     ok.
+
+-doc """
+Make sure the server registered as `Name` is running: when nothing is registered
+under `Name`, start it with `Name:start_link()` (the module shares its registered
+name, as `beamtalk_test_proc:restart/1` assumes). Replaces the hand-written
+`case whereis(Name) of undefined -> {ok, _} = Name:start_link(); _ -> ok end`
+(BT-6052). Returns `{started, Pid}` when this call started it and `{running, Pid}`
+when it was already up (a supervised child, or an earlier suite's leftover), so
+setup and teardown stay symmetric: pass the result to `stop_server/1`, which stops
+only what this call started.
+
+The server is linked to the calling process, as `start_link/0` leaves it. A start
+that loses a race with another process registering the name counts as running; any
+other start failure crashes the setup.
+""".
+-spec ensure_server(atom()) -> server().
+ensure_server(Name) ->
+    ensure_server(Name, []).
+
+-doc """
+Like `ensure_server/1`, calling `Name:start_link(Args...)` (`Args` is the argument
+list, e.g. `[#{workspace_id => <<"ws">>}]`).
+""".
+-spec ensure_server(atom(), [term()]) -> server().
+ensure_server(Name, Args) ->
+    ensure_server(Name, Args, #{}).
+
+-doc """
+Like `ensure_server/2`, with options:
+  * `unlink` (default `false`) — unlink a server this call started, so it outlives
+    the (short-lived) EUnit fixture process that started it.
+""".
+-spec ensure_server(atom(), [term()], #{unlink => boolean()}) -> server().
+ensure_server(Name, Args, Opts) ->
+    case whereis(Name) of
+        undefined ->
+            case erlang:apply(Name, start_link, Args) of
+                {ok, Pid} ->
+                    maps:get(unlink, Opts, false) andalso unlink(Pid),
+                    {started, Pid};
+                {error, {already_started, Pid}} ->
+                    {running, Pid};
+                Other ->
+                    error({ensure_server_failed, Name, Other})
+            end;
+        Pid ->
+            {running, Pid}
+    end.
+
+-doc """
+Stop what `ensure_server/1,2,3` started: a `{started, Pid}` server is stopped with
+`beamtalk_test_proc:stop/1`, a `{running, _}` one (not ours) is left running.
+""".
+-spec stop_server(server()) -> ok.
+stop_server({started, Pid}) ->
+    beamtalk_test_proc:stop(Pid);
+stop_server({running, _Pid}) ->
+    ok.
+
+-doc """
+For a EUnit test generator that needs exclusive control of a server the live
+runtime supervises: when `beamtalk_runtime_sup` is running, return a test that
+does nothing and is labelled `Description` (name the skip in it), otherwise return
+`Impl()`. Replaces the `case whereis(beamtalk_runtime_sup) of ...` guard repeated in
+the announcement-bus heir tests (BT-6052).
+""".
+-spec skip_if_runtime_supervised(string(), fun(() -> term())) -> term().
+skip_if_runtime_supervised(Description, Impl) ->
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) ->
+            {Description, fun() -> ok end};
+        undefined ->
+            Impl()
+    end.
 
 -doc """
 Establish "no compiler running": stop the compiler application and wait until

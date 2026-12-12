@@ -21,16 +21,10 @@ invalid arguments, and graceful degradation when trace store is not running.
 
 setup() ->
     %% Ensure telemetry is available
-    {ok, _} = application:ensure_all_started(telemetry),
-    {ok, _} = application:ensure_all_started(telemetry_poller),
+    ok = beamtalk_test_boot:telemetry(),
     %% Start the trace store if not already running
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _Pid} = beamtalk_trace_store:start_link(),
-            ok;
-        _Pid ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    ok.
 
 cleanup(_State) ->
     try

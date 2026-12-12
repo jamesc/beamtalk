@@ -29,13 +29,10 @@ Returns `{started, Pid}` when we started it, `{existing, Pid}` if already runnin
 setup_trace_store() ->
     %% telemetry must be running before start_link because init/1 calls
     %% attach_telemetry_handlers which calls gen_server:call(telemetry_handler_table, ...).
-    {ok, _} = application:ensure_all_started(telemetry),
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, Pid} = beamtalk_trace_store:start_link(),
-            {started, Pid};
-        Pid ->
-            {existing, Pid}
+    ok = beamtalk_test_boot:telemetry(),
+    case beamtalk_test_boot:ensure_server(beamtalk_trace_store) of
+        {started, _} = Started -> Started;
+        {running, Pid} -> {existing, Pid}
     end.
 
 cleanup_trace_store({started, Pid}) ->

@@ -16,18 +16,11 @@ passes it to a `*_known` function. `beamtalk_object_instances` is deleted
 -define(CLASS_STATS_KEY(Class), {beamtalk_string, <<"class:", Class/binary>>}).
 
 setup() ->
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     {module, telemetry} = code:ensure_loaded(telemetry),
-    Started =
-        case whereis(beamtalk_trace_store) of
-            undefined ->
-                {ok, _} = beamtalk_trace_store:start_link(),
-                true;
-            _ ->
-                false
-        end,
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     beamtalk_trace_store:clear(),
-    Started.
+    Kind =:= started.
 
 %% A bare `beamtalk_trace_store` left running makes the next module's
 %% `ensure_all_started(beamtalk_runtime)` fail with `already_started` (BT-4962).

@@ -1931,13 +1931,8 @@ class_remove_selector_absent_raises_selector_not_found_test_() ->
 %% runs outside the supervised application (mirrors beamtalk_xref_tests.erl's
 %% own setup/0).
 ensure_xref_started() ->
-    case whereis(beamtalk_xref) of
-        undefined ->
-            {ok, _} = beamtalk_xref:start_link(),
-            ok;
-        _ ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
+    ok.
 
 class_remove_selector_protocol_provided_refused_test_() ->
     {foreach, fun setup/0, fun teardown/1, [

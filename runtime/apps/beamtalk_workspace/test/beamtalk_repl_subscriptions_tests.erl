@@ -202,13 +202,8 @@ bus_test_() ->
 %% Start the announcements bus if it is not already running (it is a supervised
 %% worker in the full runtime; standalone in EUnit).
 ensure_bus() ->
-    case whereis(beamtalk_announcements) of
-        undefined ->
-            {ok, _} = beamtalk_announcements:start_link(),
-            ok;
-        _ ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    ok.
 
 %% Spawn a process that forwards every announcement message it receives to the
 %% test process tagged `{got, Msg}`, until told to stop.
