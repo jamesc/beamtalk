@@ -316,6 +316,73 @@ fn remove_class_answers_on_a_console_bt_5968() {
     );
 }
 
+/// BT-6025: the whole beamtalk-uat J6 journey on a console. BT-5968's test
+/// removes a class that was never renamed or flushed; the journey removes
+/// `Tally` after a method rename and a class rename have each been flushed, with
+/// a live actor left by the declined removal. Its last step
+/// (`:remove-class` n, y, then `:flush-destructive` y) exceeded the journey's
+/// 60 s hang guard on Windows. The last step is timed against that same guard.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn journey_remove_class_after_flushed_renames_on_a_console_bt_6025() {
+    let project = cli_common::fixture_project();
+    let src = project.path().join("src");
+    let file = src.join("Counter.bt");
+    std::fs::write(&file, COUNTER_SOURCE).expect("write src/Counter.bt");
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut repl = ConsoleRepl::start(project.path());
+    let within = Duration::from_mins(1);
+    let src_has = |text: &str| {
+        std::fs::read_dir(&src)
+            .unwrap()
+            .any(|e| std::fs::read_to_string(e.unwrap().path()).is_ok_and(|c| c.contains(text)))
+    };
+
+    let out = repl.confirm(":rename-method Counter increment bump", "y", within);
+    assert!(!out.contains("Error"), "{out:?}");
+    let out = repl.confirm(":flush-destructive", "y", within);
+    assert!(!out.to_lowercase().contains("conflict"), "{out:?}");
+    assert!(src_has("bump ->"), "{}", repl.shown());
+
+    let out = repl.confirm(":rename-class Counter Tally", "y", within);
+    assert!(!out.contains("Error"), "{out:?}");
+    let spawned = repl.eval("Tally spawn bump", within);
+    assert!(spawned.contains('1'), "{spawned:?}");
+    let out = repl.confirm(":flush-destructive", "y", within);
+    assert!(!out.to_lowercase().contains("conflict"), "{out:?}");
+    assert!(src_has("Actor subclass: Tally"), "{}", repl.shown());
+
+    // The journey's last step, under its 60 s guard.
+    let started = Instant::now();
+    let declined = repl.confirm(":remove-class Tally", "n", within);
+    assert!(declined.contains("Aborted"), "{declined:?}");
+    let still = repl.eval("Tally spawn", within);
+    assert!(still.contains("Actor(Tally"), "{still:?}");
+    repl.confirm(":remove-class Tally", "y", within);
+    let gone = repl.eval("Tally spawn", within);
+    assert!(
+        gone.contains("not found") || gone.contains("Unresolved") || gone.contains("Error"),
+        "{gone:?}"
+    );
+    repl.confirm(":flush-destructive", "y", within);
+    assert!(
+        !src_has("subclass: Tally"),
+        "the file is deleted:\n{}",
+        repl.shown()
+    );
+    assert!(
+        started.elapsed() < Duration::from_mins(1),
+        "the last journey step took {:?}, over beamtalk-uat's 60 s guard",
+        started.elapsed()
+    );
+}
+
 /// BT-5971: Ctrl-C at the console interrupts an evaluation that never ends,
 /// and the REPL answers the next line.
 #[test]
