@@ -326,7 +326,7 @@ fn closed_user_fixture(
         // Indexed but not open: no `versions` entry, like a preloaded file.
         backend
             .service
-            .lock_recover()
+            .write_recover()
             .update_file(user.clone(), indexed_text.to_string());
         uri
     };
@@ -357,7 +357,7 @@ async fn rename_refuses_when_a_closed_file_changed_on_disk() {
     );
     // The index was refreshed from disk, so a retry plans against fresh text.
     assert_eq!(
-        backend.service.lock_recover().file_source(&user).as_deref(),
+        backend.service.read_recover().file_source(&user).as_deref(),
         Some("-- pulled\n\nx := Counter new increment\n")
     );
     let retry = backend
@@ -414,7 +414,7 @@ async fn rename_edit_version_matches_the_text_after_a_did_change() {
         let _sync = backend.text_sync.lock().unwrap();
         backend
             .service
-            .lock()
+            .write()
             .unwrap()
             .update_file(path.clone(), format!("{USER}Counter new\n"));
         backend.versions.lock().unwrap().insert(path, 7);

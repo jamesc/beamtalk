@@ -14,11 +14,11 @@
 use super::ReloadDiagnosticsByUriAndOrigin;
 use super::convert::{path_to_stdlib_uri, path_to_uri, uri_to_path};
 use super::reload::compute_publish_diagnostics;
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover};
 use beamtalk_language_service::SimpleLanguageService;
 use camino::Utf8PathBuf;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tower_lsp::Client;
 use tower_lsp::lsp_types::Url;
 
@@ -31,7 +31,7 @@ const CROSS_FILE_REPUBLISH_DELAY: std::time::Duration = std::time::Duration::fro
 #[derive(Clone)]
 pub(in crate::server) struct Publisher {
     pub(in crate::server) client: Client,
-    pub(in crate::server) service: Arc<Mutex<SimpleLanguageService>>,
+    pub(in crate::server) service: Arc<RwLock<SimpleLanguageService>>,
     pub(in crate::server) versions: Arc<Mutex<HashMap<Utf8PathBuf, i32>>>,
     pub(in crate::server) stdlib_paths: Arc<Mutex<HashSet<Utf8PathBuf>>>,
     pub(in crate::server) reload_diagnostics: Arc<Mutex<ReloadDiagnosticsByUriAndOrigin>>,
@@ -159,7 +159,7 @@ impl Publisher {
         // guarantee this method relies on — `republish_open_diagnostics`
         // resends every open path once preload completes — covers them too.
         {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             if svc.is_preload_in_progress() {
                 return;
             }
@@ -167,12 +167,13 @@ impl Publisher {
         let version = self.file_version_for_uri(uri);
         #[cfg(test)]
         self.analysis_probe.before_analysis(uri);
-        // BT-5078: analysis runs outside the lock; only the open-check plus
+        // BT-5078/BT-6042: analysis runs on the blocking pool under a shared read
+        // lock (never across an `.await`); only the open-check plus
         // the send is serialised with `did_close`'s clearing publish, so a
         // publish that raced a close can't resurrect diagnostics on the
         // closed tab, and a slow analysis never blocks a close.
         let Some(diagnostics) =
-            compute_publish_diagnostics(&self.service, &self.reload_diagnostics, uri)
+            compute_publish_diagnostics(&self.service, &self.reload_diagnostics, uri).await
         else {
             return;
         };

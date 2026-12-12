@@ -8,7 +8,7 @@ use super::super::convert::{path_to_uri, span_to_folding_range, span_to_range, t
 use super::super::nav::{
     class_source_is_stdlib, runtime_class_to_document_symbol, runtime_class_to_workspace_symbol,
 };
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -62,7 +62,7 @@ impl Backend {
         // runtime returns an error, or the request is for a buffer the
         // runtime can't answer correctly (see the doc comment above).
         let ast_fallback = || -> Vec<tower_lsp::lsp_types::DocumentSymbol> {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             let Some(src) = svc.file_source(&path) else {
                 return Vec::new();
             };
@@ -164,7 +164,7 @@ impl Backend {
         };
 
         let ranges = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             let Some(src) = svc.file_source(&path) else {
                 return Ok(None);
             };
@@ -211,7 +211,7 @@ impl Backend {
         // regardless of the runtime-delegate flag.
         let query_for_fallback = query_lower.clone();
         let ast_fallback = || -> Vec<SymbolInformation> {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             let mut out: Vec<SymbolInformation> = Vec::new();
             let files: Vec<Utf8PathBuf> = svc
                 .project_index()
