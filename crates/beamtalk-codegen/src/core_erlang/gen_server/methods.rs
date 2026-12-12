@@ -236,8 +236,8 @@ impl CoreErlangGenerator {
                 // assignment must bind. Lowered as the last statement the
                 // assignment would compile to its value only (a dropped write,
                 // `UnthreadedLocalAssignment`). So it lowers as a statement of
-                // its own and the reply reads the local back. A parenthesised
-                // BT-6037: `^ (t := e)` is looked through the same way (the
+                // its own and the reply reads the local back. BT-6037: a
+                // parenthesised `^ (t := e)` is looked through the same way (the
                 // body loop below peels the parentheses of the statement it
                 // pushes, as for every non-last statement).
                 let assigned_local = match value.unwrap_parens() {
