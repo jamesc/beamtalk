@@ -209,6 +209,63 @@ sites are: `InlineConditionalThreadedWrite` 59, `NoThreadedLocals` 54, `ControlF
 - A value type that needs `Self` threaded is outside this audit; merging that with the actor
   lowering needs an ADR (question 6).
 
+### 3.1 After families A to E: what is left in actor and class scopes (BT-6019)
+
+Measured on `6042a7e` (BT-6031 to BT-6034 merged) with the census body of
+`just verify-threaded-ir` (`build-stdlib`, `test-stdlib` and the stdlib `test` run, census on,
+`BEAMTALK_CORE_SNAPSHOT_ONLY=1`): 5,830 distinct `Threaded`/`ConditionalLoop` nodes.
+
+| method kind | `StateAcc` nodes | of |
+|---|--:|--:|
+| actor method | 40 | 1,891 |
+| actor closure | 0 | 381 |
+| class method | 6 | 1,387 |
+| value type | 153 | 2,171 |
+
+- **A loop is two census nodes** (a `Threaded` node and its `ConditionalLoop` node), so the 46
+  actor and class nodes are **23 loops**: 19 actor and 3 class `ConditionStateEffects` loops
+  (BT-6035's 19 and 3) and one actor nested counted loop with a tier-2 value call.
+- **All 46 are fixtures** under `stdlib/test/fixtures/` (`bt3746stateful_while_actor`,
+  `bt4584while_condition_destructure_actor`, `bt4313unary_while_*`, `bt4002while_field_condition_actor`,
+  `mutation_corpus_actor`, `self_send_position_counter`, `nested_counted_loop_lift_actor`).
+  Hand-written `stdlib/src`, `examples/` and the BUnit tests have none.
+- **The seven real packages plus `beamtalk-collections`** (shallow clones of `jamesc/beamtalk-*`,
+  `beamtalk build` and `beamtalk test` with the census on, compile only): **0** actor or class
+  `StateAcc` nodes, in source and tests. The only `StateAcc` in them is value-type test code:
+  symphony 2 nodes (`test/codex/agent_runner_test.bt`) and buccaneer 6 nodes
+  (`test/http1/bounded_stream_test.bt`).
+- **Value types: 153 nodes**, by reason. Before BT-6019's label fix: `NoThreadedLocals` 54,
+  `NestedCountedLoopMutation` 33, `ConditionStateEffects` 32, `Other` 24, `ControlFlowMutations` 10.
+  After it (same 153 nodes, the `ValueType context` mask no longer hides a named guard):
+  `ConditionStateEffects` 55, `NoThreadedLocals` 54, `NestedCountedLoopMutation` 33,
+  `ControlFlowMutations` 10, `Other` 1. The actor and class rows are unchanged in count (40 and 6)
+  and now read `ConditionStateEffects` 38 + 6, `NestedLoopIsStateAcc` 1 and
+  `Tier2ValueCallOnThreaded` 1 (previously the two actor and three class loop nodes read `Other`).
+  They keep every map-mode branch, so none of `generate_pack_prefix`, `generate_exit_stateacc`,
+  `append_repack_stateacc_doc` or the `while_loops.rs`, `counted_loops.rs`, `fold_driver.rs` and
+  `emit.rs` map branches is actor/class-only. `list_op_needs_stateacc_fallback` was retired in BT-6033.
+- **Counting.** The task that opened BT-6019 quoted 85 loops (50 actor method, 35 class method).
+  That was not reproduced: this run gives 46 nodes, 23 loops. Two nodes per loop explains the
+  23-versus-46 difference but not 85; the run the 85 came from was not identified (the corpus
+  tier, `just test-corpus`, was not run for this measurement).
+
+**Decision (owner, BT-6019): do not delete the map-mode code.** An actor or class loop may be
+`StateAcc` for two reasons only, and the verifier now says so:
+
+1. `ConditionStateEffects`: a `whileTrue:` condition that writes an outer local. Inherent until
+   BT-6035 (deferred).
+2. `Tier2ValueCallOnThreaded` (and `NestedLoopIsStateAcc` for the loop that nests it): a threaded
+   local assigned from a tier-2 value call or an inlined evaluated block. Liftable by the same
+   frame-returns-a-tuple change as BT-6035; not done.
+
+`ClassMethodDefect::StateAccLoopForUnexpectedReason` rejects any other reason in a cell scope
+(`ScopeKind::ClassMethod`, which every actor method, actor closure and class method maps to).
+Proof: `class_method_rejects_state_acc_loop_for_an_unexpected_reason` (hand-built IR; it failed
+with no error before the check) and `cell_scope_state_acc_loops_have_only_the_reasons_that_stay`
+(the generated grid of `cell_loop_guard_lift_corpus`, plus the shapes that stay).
+The class-method `Other("ValueType context")` mask is fixed: a class loop whose condition writes a
+local now reports `ConditionStateEffects`, as an actor loop does.
+
 ## 4. List ops and the fold early-exit
 
 Checked on `6ebaa89` (BT-5997 merged).
@@ -394,6 +451,10 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
     `partition:` (the question #6257 left open); one issue for the decision, one for the code.
     *Blocked by:* the decision; BT-5997 is done.
 11. **Delete `StateAcc` for actor and class scopes** (L, (C5)). *Blocked by:* 8.
+    **Resolved differently (BT-6019).** Not deleted: value types still choose `StateAcc` for 153
+    nodes, so the map-mode branches stay (§ 3.1). Actor and class code is `StateAcc` only for
+    `ConditionStateEffects` and the tier-2 value call, in fixtures only, and a verifier check
+    enforces it.
 12. **Tidy the remaining test-only helpers** (XS, (C8)). *Blocked by:* 1.
 
 Separately noted in #6243 and not part of this audit: a `partition:` result's keys print as
