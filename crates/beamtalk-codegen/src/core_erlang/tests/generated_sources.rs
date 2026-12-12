@@ -209,7 +209,10 @@ pub(super) fn bracketed_read_sources() -> Vec<String> {
 /// it). Every `BT4020_ERLC_STRIDE`-th source of the whole matrix (default 8) is
 /// compiled, counted over the unsplit list, so the families together compile
 /// exactly the sources the single test did and no assertion is dropped.
-fn check_family_compiles_through_erlc(family: impl Iterator<Item = (usize, String)>, stride: usize) {
+fn check_family_compiles_through_erlc(
+    family: impl Iterator<Item = (usize, String)>,
+    stride: usize,
+) {
     if !super::erlc_available() {
         return;
     }
@@ -330,6 +333,14 @@ bracketed_family_tests! {
 /// would silently stop being compiled.
 #[test]
 fn every_payload_has_a_family_test() {
-    assert_eq!(CONSTRUCT_FAMILY_TESTS, PAYLOADS.len(), "add a construct family test");
-    assert_eq!(BRACKETED_FAMILY_TESTS, READ_PAYLOADS.len(), "add a bracketed family test");
+    assert_eq!(
+        CONSTRUCT_FAMILY_TESTS,
+        PAYLOADS.len(),
+        "add a construct family test"
+    );
+    assert_eq!(
+        BRACKETED_FAMILY_TESTS,
+        READ_PAYLOADS.len(),
+        "add a bracketed family test"
+    );
 }
