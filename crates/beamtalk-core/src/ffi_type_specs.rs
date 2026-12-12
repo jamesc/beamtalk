@@ -968,7 +968,11 @@ fn extract_specs_from_child(
 /// Returns an error if the `erl` process fails to spawn.
 pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child> {
     // The pinned `erl` and the worker's flags come from the one builder (BT-6055).
-    let mut cmd = beamtalk_process::erl::ErlCommand::build_worker(KERNEL_LOGGER_STDERR, pa_args);
+    let mut cmd = beamtalk_process::erl::ErlCommand::build_worker(
+        &beamtalk_process::erl::Env::from_process(),
+        KERNEL_LOGGER_STDERR,
+        pa_args,
+    );
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     beamtalk_process::spawn_gate::spawn(&mut cmd).into_diagnostic()
 }
@@ -1240,7 +1244,10 @@ fn probe_otp_version() -> Option<String> {
     // polluted by that noise would never match a recorded stamp — turning every
     // build into a full rebuild.
     let probe = "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().";
-    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(probe);
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
+        &beamtalk_process::erl::Env::from_process(),
+        probe,
+    );
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     let output = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
 
@@ -1343,7 +1350,10 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
          lists:foreach(fun(M) -> io:format(\"known-mod:~s~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(&probe);
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
+        &beamtalk_process::erl::Env::from_process(),
+        &probe,
+    );
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
     let output = beamtalk_process::spawn_gate::output(&mut cmd)
         .into_diagnostic()
@@ -2561,6 +2571,7 @@ mod tests {
     /// for root location that also works behind a version-manager shim.
     fn probe_root_dir() -> Option<std::path::PathBuf> {
         let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
+            &beamtalk_process::erl::Env::from_process(),
             "io:format(\"root:~s~n\", [code:root_dir()]), halt().",
         );
         let out = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;

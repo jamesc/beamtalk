@@ -10,6 +10,7 @@
 //! provides the shared transport layer with cookie-based authentication.
 
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, frame_limit, handshake};
@@ -55,32 +56,45 @@ fn is_transport_error(e: &WsError) -> bool {
 /// # Errors
 /// The workspace's port file names another port, is missing, or (without
 /// `allow_legacy`) has no nonce: the cookie must not be sent.
-fn expected_identity(port: u16, cookie: &str, allow_legacy: bool) -> Result<Option<String>> {
-    let owners = beamtalk_workspace::workspaces_base_dir()
-        .map(|root| beamtalk_workspace::workspaces_with_cookie_in(&root, cookie))
-        .unwrap_or_default();
+fn expected_identity(
+    workspaces_root: Option<&Path>,
+    port: u16,
+    cookie: &str,
+    allow_legacy: bool,
+) -> Result<Option<String>> {
+    let base = workspaces_root.map_or_else(
+        || beamtalk_workspace::workspaces_base_dir().ok(),
+        |root| Some(root.to_path_buf()),
+    );
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let owners = beamtalk_workspace::workspaces_with_cookie_in(&base, cookie);
+    let port_file = |id: &str| beamtalk_workspace::read_port_file_under(&base, id);
     // More than one owner only for a copied workspace directory: prefer the
     // one whose port file names this port, else the first by id.
     let Some(id) = owners
         .iter()
-        .find(|id| matches!(beamtalk_workspace::read_port_file(id), Ok(Some((p, _))) if p == port))
+        .find(|id| matches!(port_file(id), Ok(Some((p, _))) if p == port))
         .or_else(|| owners.first())
     else {
         return Ok(None);
     };
     if allow_legacy
         && matches!(
-            beamtalk_workspace::read_port_file(id),
+            port_file(id),
             Ok(Some((file_port, None))) if file_port == port
         )
     {
         return Ok(None);
     }
-    handshake::expected_nonce(Some(id), port).map_err(|e| miette!("{e}"))
+    handshake::nonce_for_dialled_port(id, port_file(id).ok().flatten(), port)
+        .map(Some)
+        .map_err(|e| miette!("{e}"))
 }
 
 /// How `connect_impl` performs the handshake.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct HandshakeOpts {
     /// Verify the node's `describe` versions after auth.
     verify_versions: bool,
@@ -90,6 +104,10 @@ struct HandshakeOpts {
     timeout: Duration,
     /// The `resume` id is a strict `join` of a live session (BT-5768).
     join: bool,
+    /// The `workspaces/` directory the identity check reads port files from.
+    /// `None` resolves it from the environment (BT-6056: the one command
+    /// group still doing that; tests inject a temp directory).
+    workspaces_root: Option<PathBuf>,
 }
 
 /// Whether a handshake failure was the read deadline expiring.
@@ -139,6 +157,8 @@ pub struct ProtocolClient {
     /// exempts from its auth gate and restricts to the `shutdown` op):
     /// killing a stale node must work precisely when versions mismatch.
     verify_versions: bool,
+    /// Where the identity check reads port files (see [`HandshakeOpts`]).
+    workspaces_root: Option<PathBuf>,
     /// Client surface tag sent in the `auth` frame (`"repl"` everywhere,
     /// except `"shutdown"` for the version-exempt admin surface).
     client_surface: &'static str,
@@ -211,6 +231,7 @@ impl ProtocolClient {
                 client_surface: "repl",
                 timeout: handshake_timeout,
                 join: false,
+                workspaces_root: None,
             },
         )
     }
@@ -239,11 +260,39 @@ impl ProtocolClient {
                 client_surface: "repl",
                 timeout: HANDSHAKE_TIMEOUT,
                 join: true,
+                workspaces_root: None,
             },
         )
     }
 
-    /// Connect for workspace shutdown (BT-4327).
+    /// [`connect`](Self::connect) with the identity check reading port files
+    /// under `workspaces_root` instead of the environment's `~/.beamtalk`
+    /// (BT-6056: tests, and callers that already hold a `BeamtalkPaths`).
+    pub fn connect_in(
+        workspaces_root: &Path,
+        host: &str,
+        port: u16,
+        cookie: &str,
+        read_timeout: Option<Duration>,
+    ) -> Result<Self> {
+        Self::connect_impl(
+            host,
+            port,
+            cookie,
+            read_timeout,
+            None,
+            HandshakeOpts {
+                verify_versions: true,
+                client_surface: "repl",
+                timeout: HANDSHAKE_TIMEOUT,
+                join: false,
+                workspaces_root: Some(workspaces_root.to_path_buf()),
+            },
+        )
+    }
+
+    /// Connect for workspace shutdown (BT-4327), the identity check reading
+    /// port files under `workspaces_root` as [`connect_in`](Self::connect_in).
     ///
     /// The `shutdown` admin surface is exempt from the version lock on both
     /// sides: the server skips its auth gate for it (and restricts the
@@ -251,7 +300,8 @@ impl ProtocolClient {
     /// compilation or eval capability), and this client skips the post-auth
     /// `describe` check. Stopping a stale node must succeed precisely when
     /// its versions do not match this client's.
-    pub fn connect_for_shutdown(
+    pub fn connect_for_shutdown_in(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
@@ -268,6 +318,7 @@ impl ProtocolClient {
                 client_surface: "shutdown",
                 timeout: HANDSHAKE_TIMEOUT,
                 join: false,
+                workspaces_root: Some(workspaces_root.to_path_buf()),
             },
         )
     }
@@ -287,6 +338,7 @@ impl ProtocolClient {
             client_surface,
             timeout: handshake_timeout,
             join,
+            workspaces_root,
         } = opts;
         let addr = format!("{host}:{port}");
         let tcp_stream = TcpStream::connect_timeout(
@@ -321,6 +373,7 @@ impl ProtocolClient {
             cookie: cookie.to_string(),
             read_timeout,
             verify_versions,
+            workspaces_root,
             client_surface,
             transcript_bol: true,
             print_transcript: true,
@@ -373,7 +426,12 @@ impl ProtocolClient {
         // accepts a port file without any nonce (a node too old to write
         // one); a node that writes a nonce but predates `identify` is
         // refused, and `workspace stop` falls back to its pid-verified kill.
-        if let Some(nonce) = expected_identity(self.port, &self.cookie, !self.verify_versions)? {
+        if let Some(nonce) = expected_identity(
+            self.workspaces_root.as_deref(),
+            self.port,
+            &self.cookie,
+            !self.verify_versions,
+        )? {
             auth = auth.with_identity_check(&nonce, &handshake::fresh_challenge());
         }
         self.session_id = loop {
@@ -482,6 +540,7 @@ impl ProtocolClient {
                 client_surface: self.client_surface,
                 timeout: HANDSHAKE_TIMEOUT,
                 join: false,
+                workspaces_root: None,
             },
         ) {
             Ok(c) => c,
@@ -1384,10 +1443,16 @@ mod tests {
             (port, seen)
         }
 
-        /// A workspace under the overridden home owning `cookie`, whose port
-        /// file names `port` (with `nonce`, if any).
-        fn seed_workspace(id: &str, cookie: &str, port: u16, nonce: Option<&str>) {
-            let dir = beamtalk_workspace::workspace_dir(id).expect("workspace dir");
+        /// A workspace under `root` owning `cookie`, whose port file names
+        /// `port` (with `nonce`, if any).
+        fn seed_workspace(
+            root: &std::path::Path,
+            id: &str,
+            cookie: &str,
+            port: u16,
+            nonce: Option<&str>,
+        ) {
+            let dir = beamtalk_workspace::workspace_dir_in(root, id).expect("workspace dir");
             std::fs::create_dir_all(&dir).expect("mkdir");
             std::fs::write(dir.join("cookie"), cookie).expect("cookie");
             let port_file = match nonce {
@@ -1410,11 +1475,18 @@ mod tests {
         #[test]
         fn connect_verifies_the_workspace_identity_before_sending_the_cookie() {
             let tmp = tempfile::TempDir::new().expect("tempdir");
-            let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+            let root = tmp.path().join("workspaces");
 
             let (port, seen) = spawn_identity_server("someone-else");
-            seed_workspace("ws-impostor", "cookie-impostor", port, Some("the-nonce"));
-            let Err(err) = ProtocolClient::connect("127.0.0.1", port, "cookie-impostor", None)
+            seed_workspace(
+                &root,
+                "ws-impostor",
+                "cookie-impostor",
+                port,
+                Some("the-nonce"),
+            );
+            let Err(err) =
+                ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-impostor", None)
             else {
                 panic!("an impostor must fail the identity check");
             };
@@ -1422,8 +1494,8 @@ mod tests {
             assert!(!sent_cookie(&seen), "the cookie was not sent");
 
             let (port, seen) = spawn_identity_server("the-nonce");
-            seed_workspace("ws-real", "cookie-real", port, Some("the-nonce"));
-            ProtocolClient::connect("127.0.0.1", port, "cookie-real", None)
+            seed_workspace(&root, "ws-real", "cookie-real", port, Some("the-nonce"));
+            ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-real", None)
                 .expect("the real workspace authenticates");
             let frames = seen.lock().unwrap().clone();
             assert_eq!(frames[0]["type"], "identify", "{frames:?}");
@@ -1438,24 +1510,32 @@ mod tests {
         #[test]
         fn legacy_port_file_fails_closed_except_for_shutdown() {
             let tmp = tempfile::TempDir::new().expect("tempdir");
-            let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+            let root = tmp.path().join("workspaces");
 
             let (port, seen) = spawn_identity_server("unused");
-            seed_workspace("ws-legacy", "cookie-legacy", port, None);
-            let Err(err) = ProtocolClient::connect("127.0.0.1", port, "cookie-legacy", None) else {
+            seed_workspace(&root, "ws-legacy", "cookie-legacy", port, None);
+            let Err(err) =
+                ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-legacy", None)
+            else {
                 panic!("a nonce-less port file must fail closed");
             };
             assert!(err.to_string().contains("no nonce"), "{err}");
             assert!(seen.lock().unwrap().is_empty(), "nothing was sent: {err}");
 
             let (port, seen) = spawn_identity_server("unused");
-            seed_workspace("ws-legacy-stop", "cookie-legacy-stop", port, None);
-            ProtocolClient::connect_for_shutdown("127.0.0.1", port, "cookie-legacy-stop", None)
-                .expect("shutdown reaches a legacy node");
+            seed_workspace(&root, "ws-legacy-stop", "cookie-legacy-stop", port, None);
+            ProtocolClient::connect_for_shutdown_in(
+                &root,
+                "127.0.0.1",
+                port,
+                "cookie-legacy-stop",
+                None,
+            )
+            .expect("shutdown reaches a legacy node");
             assert!(sent_cookie(&seen));
 
             let (port, seen) = spawn_identity_server("unused");
-            ProtocolClient::connect("127.0.0.1", port, "explicit-cookie", None)
+            ProtocolClient::connect_in(&root, "127.0.0.1", port, "explicit-cookie", None)
                 .expect("an explicit cookie is not verified");
             assert_eq!(seen.lock().unwrap()[0]["type"], "auth");
         }

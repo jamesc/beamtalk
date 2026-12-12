@@ -545,14 +545,16 @@ pub mod test_support {
         static OTP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
         let release = OTP
             .get_or_init(|| {
-                let out = beamtalk_process::erl::ErlCommand::probe()
-                    .args([
-                        "-noshell",
-                        "-eval",
-                        "io:put_chars(erlang:system_info(otp_release)), halt().",
-                    ])
-                    .output()
-                    .ok()?;
+                let out = beamtalk_process::erl::ErlCommand::probe(
+                    &beamtalk_process::erl::Env::from_process(),
+                )
+                .args([
+                    "-noshell",
+                    "-eval",
+                    "io:put_chars(erlang:system_info(otp_release)), halt().",
+                ])
+                .output()
+                .ok()?;
                 let release = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 (out.status.success() && !release.is_empty()).then_some(release)
             })

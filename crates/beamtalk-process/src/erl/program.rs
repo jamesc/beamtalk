@@ -15,34 +15,56 @@
 //!
 //! **DDD Context:** Shared Infrastructure
 
+use beamtalk_env::Env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// `name` as the first executable on this process's `PATH`.
+/// `name` as the first executable on `env`'s `PATH`.
 #[must_use]
-pub fn which(name: &str) -> Option<PathBuf> {
-    find_on_path(&std::env::var_os("PATH")?, name)
+pub fn which(env: &Env, name: &str) -> Option<PathBuf> {
+    find_on_path(env.var_os("PATH")?, name)
 }
 
-/// The real `erl` launcher, or plain `erl` if it cannot be resolved.
-/// Resolved once per process.
-pub fn erl_program() -> OsString {
-    static PROGRAM: std::sync::OnceLock<OsString> = std::sync::OnceLock::new();
-    PROGRAM
-        .get_or_init(|| {
-            std::env::var_os("PATH")
-                .and_then(|path| resolve_erl_in(&path, resolve_erl_program))
-                .unwrap_or_else(|| {
-                    tracing::warn!(
-                        "could not resolve the real `erl`; starting `erl` from PATH. A version \
-                         manager's shim may not find its Erlang while a node boots with a private \
-                         cookie home (BT-5185)"
-                    );
-                    OsString::from("erl")
-                })
-        })
-        .clone()
+/// The real `erl` launcher for `env`'s `PATH`, or plain `erl` if it cannot be
+/// resolved. Resolved once per distinct `PATH`: the answer for a path never
+/// changes within a process, and the slow cases (a version manager's answer, a
+/// booted VM) are worth keeping.
+pub fn erl_program(env: &Env) -> OsString {
+    static RESOLVED: std::sync::Mutex<Vec<(OsString, OsString)>> =
+        std::sync::Mutex::new(Vec::new());
+    let cached = |path: &OsStr| {
+        RESOLVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, program)| program.clone())
+    };
+    let Some(path) = env.var_os("PATH") else {
+        tracing::warn!(
+            "could not resolve the real `erl` (no PATH); starting `erl` from PATH. A version \
+             manager's shim may not find its Erlang while a node boots with a private \
+             cookie home (BT-5185)"
+        );
+        return OsString::from("erl");
+    };
+    if let Some(program) = cached(path) {
+        return program;
+    }
+    let program = resolve_erl_in(path, || resolve_erl_program(env)).unwrap_or_else(|| {
+        tracing::warn!(
+            "could not resolve the real `erl`; starting `erl` from PATH. A version \
+             manager's shim may not find its Erlang while a node boots with a private \
+             cookie home (BT-5185)"
+        );
+        OsString::from("erl")
+    });
+    RESOLVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((path.to_os_string(), program.clone()));
+    program
 }
 
 /// Resolve the real `erl` for `path`, cheapest source first: an installed
@@ -147,10 +169,10 @@ pub fn is_executable(path: &Path) -> bool {
 
 /// Ask `erl` (through any shim, with this process's environment) where its
 /// installation is, and return that installation's own `bin/erl`.
-fn resolve_erl_program() -> Option<OsString> {
+fn resolve_erl_program(env: &Env) -> Option<OsString> {
     // `~ts`: the root may hold characters above U+00FF.
     let probe = "io:format(\"erl-root:~ts~n\", [code:root_dir()]), halt().";
-    let output = super::ErlCommand::eval_probe(probe).output().ok()?;
+    let output = super::ErlCommand::eval_probe(env, probe).output().ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let root = stdout
         .lines()
@@ -286,7 +308,7 @@ mod tests {
     #[test]
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     fn erl_program_is_the_installations_own_launcher() {
-        let program = std::path::PathBuf::from(erl_program());
+        let program = std::path::PathBuf::from(erl_program(&Env::from_process()));
         assert!(program.is_absolute() && program.is_file(), "{program:?}");
     }
 }

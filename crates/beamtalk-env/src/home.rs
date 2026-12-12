@@ -35,7 +35,12 @@ pub fn home_dir() -> Option<PathBuf> {
     )
 }
 
-fn home_dir_from(
+/// [`home_dir`] for values the caller already read: the `HOME` and
+/// `USERPROFILE` variables, and the OS home directory consulted last. The
+/// one copy of the precedence rule (BT-6056): `beamtalk-cli` resolves the
+/// environment once in `main` and calls this, rather than reading the
+/// process environment from deep inside a command.
+pub fn home_dir_from(
     home: Option<OsString>,
     profile: Option<OsString>,
     os_home: impl FnOnce() -> Option<PathBuf>,
@@ -62,12 +67,22 @@ fn home_dir_from(
 /// Callers that need a `Result` (e.g. `beamtalk-workspace`) should wrap the
 /// `None` case with their preferred error type.
 pub fn beamtalk_root_dir() -> Option<PathBuf> {
-    if let Ok(override_dir) = std::env::var("BEAMTALK_HOME")
+    beamtalk_root_dir_from(std::env::var_os("BEAMTALK_HOME"), home_dir())
+}
+
+/// [`beamtalk_root_dir`] for values the caller already read: the
+/// `BEAMTALK_HOME` override (empty, or not valid Unicode, counts as unset) and
+/// the resolved [`home_dir`].
+pub fn beamtalk_root_dir_from(
+    beamtalk_home: Option<OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(override_dir) = beamtalk_home.and_then(|v| v.into_string().ok())
         && !override_dir.is_empty()
     {
         return Some(PathBuf::from(override_dir));
     }
-    home_dir().map(|h| h.join(".beamtalk"))
+    home.map(|h| h.join(".beamtalk"))
 }
 
 #[cfg(test)]
@@ -142,5 +157,23 @@ mod tests {
         // SAFETY: guarded by ENV_LOCK above.
         unsafe { std::env::remove_var("BEAMTALK_HOME") };
         assert_eq!(dir, home_dir().map(|h| h.join(".beamtalk")));
+    }
+
+    #[test]
+    fn beamtalk_root_dir_from_prefers_a_non_empty_override() {
+        let home = Some(PathBuf::from("/h"));
+        assert_eq!(
+            beamtalk_root_dir_from(Some(os("/over")), home.clone()),
+            Some(PathBuf::from("/over"))
+        );
+        assert_eq!(
+            beamtalk_root_dir_from(Some(os("")), home.clone()),
+            Some(PathBuf::from("/h/.beamtalk"))
+        );
+        assert_eq!(
+            beamtalk_root_dir_from(None, home),
+            Some(PathBuf::from("/h/.beamtalk"))
+        );
+        assert_eq!(beamtalk_root_dir_from(None, None), None);
     }
 }

@@ -2379,8 +2379,8 @@ test-bunit *ARGS: build-stdlib
 
 # Hermeticity check (BT-5035): run the beamtalk-cli unit tests with HOME pointing
 # at an empty directory and fail if anything was written under it. A CLI test that
-# touches the real `~/.beamtalk` instead of a `BeamtalkHomeOverride` /
-# `real_home_guard()` temp home leaves a `.beamtalk` behind and fails here.
+# touches the real `~/.beamtalk` instead of a `BeamtalkPaths` rooted in a temp
+# directory (`test_support::TestHome`) leaves a `.beamtalk` behind and fails here.
 test-hermetic-home:
     #!/usr/bin/env bash
     set -euo pipefail

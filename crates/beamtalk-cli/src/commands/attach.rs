@@ -19,6 +19,7 @@
 //! shares that session's bindings and eval queue, and the session lives until
 //! its last shell disconnects. [`JOIN_NOTE`] says so on attach.
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use miette::{Result, miette};
 
 use super::repl::client::ReplClient;
@@ -56,13 +57,15 @@ impl<'a> Join<'a> {
 /// Resolves a workspace to connect to (by name/ID, by port, or by current
 /// directory lookup), validates it is running, and enters the shared REPL loop.
 pub fn run(
+    paths: &BeamtalkPaths,
+    env: &Env,
     name_or_id: Option<&str>,
     port: Option<u16>,
     cookie: Option<&str>,
     session: Option<&str>,
     no_color: bool,
 ) -> Result<()> {
-    color::init(no_color);
+    color::init(env, no_color);
     let join = Join::from_flag(session);
 
     if let Some(port) = port {
@@ -74,18 +77,23 @@ pub fn run(
             )
         })?;
 
-        connect_and_run("127.0.0.1", port, &connect_cookie, join)
+        connect_and_run(paths, env, "127.0.0.1", port, &connect_cookie, join)
     } else {
         // Resolve by name/ID or current directory (same as `workspace stop`/`status`)
-        attach_by_workspace_id(name_or_id, join)
+        attach_by_workspace_id(paths, env, name_or_id, join)
     }
 }
 
 /// Attach to a workspace resolved by name/ID or current directory.
-fn attach_by_workspace_id(name_or_id: Option<&str>, join: Join<'_>) -> Result<()> {
-    let workspace_id = super::workspace::lifecycle::resolve_workspace_id_or_cwd(name_or_id)?;
+fn attach_by_workspace_id(
+    paths: &BeamtalkPaths,
+    env: &Env,
+    name_or_id: Option<&str>,
+    join: Join<'_>,
+) -> Result<()> {
+    let workspace_id = super::workspace::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
-    if !workspace::workspace_exists(&workspace_id)? {
+    if !workspace::workspace_exists(paths, &workspace_id)? {
         return Err(match name_or_id {
             Some(name) => miette!(
                 "Workspace '{name}' does not exist. \
@@ -99,25 +107,25 @@ fn attach_by_workspace_id(name_or_id: Option<&str>, join: Join<'_>) -> Result<()
         });
     }
 
-    let node_info = get_node_info(&workspace_id)?
+    let node_info = get_node_info(paths, &workspace_id)?
         .ok_or_else(|| workspace_not_running(&workspace_id, name_or_id))?;
 
-    if !workspace::is_node_running(&node_info, Some(&workspace_id)) {
+    if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
         return Err(workspace_not_running(&workspace_id, name_or_id));
     }
 
-    let cookie = read_workspace_cookie(&workspace_id)?;
+    let cookie = read_workspace_cookie(paths, &workspace_id)?;
 
     let host = node_info.connect_host();
 
     println!("Attaching to workspace: {workspace_id}");
-    if let Ok(metadata) = workspace::get_workspace_metadata(&workspace_id) {
+    if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
         println!("  Project: {}", metadata.project_path.display());
     }
     println!("  Port:    {}", node_info.port);
     println!();
 
-    connect_and_run(host, node_info.port, &cookie, join)
+    connect_and_run(paths, env, host, node_info.port, &cookie, join)
 }
 
 /// Error for when a workspace exists but is not running.
@@ -131,7 +139,14 @@ fn workspace_not_running(workspace_id: &str, name_or_id: Option<&str>) -> miette
 }
 
 /// Connect to a REPL backend and enter the interactive loop.
-fn connect_and_run(host: &str, port: u16, cookie: &str, join: Join<'_>) -> Result<()> {
+fn connect_and_run(
+    paths: &BeamtalkPaths,
+    env: &Env,
+    host: &str,
+    port: u16,
+    cookie: &str,
+    join: Join<'_>,
+) -> Result<()> {
     let mut client = match join {
         Join::Own => ReplClient::connect(host, port, cookie).map_err(|e| {
             miette!(
@@ -171,21 +186,22 @@ fn connect_and_run(host: &str, port: u16, cookie: &str, join: Join<'_>) -> Resul
 
     println!();
 
-    super::repl::repl_loop(&mut client, host, port, cookie)
+    super::repl::repl_loop(paths, env, &mut client, host, port, cookie)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::test_support::{
-        BeamtalkHomeOverride, WorkspaceFixture, closed_port, real_home_guard,
-    };
+    use crate::commands::test_support::{WorkspaceFixture, closed_port};
 
     // --- run(): --port without --cookie ---
 
     #[test]
     fn run_with_port_requires_cookie() {
-        let err = run(None, Some(9999), None, None, false).unwrap_err();
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let err = run(paths, env, None, Some(9999), None, None, false).unwrap_err();
         assert!(
             err.to_string()
                 .contains("When using --port, a --cookie is required"),
@@ -195,10 +211,13 @@ mod tests {
 
     #[test]
     fn run_with_port_and_unreachable_cookie_fails_to_connect() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // A cookie is provided, so we reach connect_and_run — but nothing is
         // listening on the port, so the connect itself fails.
         let port = closed_port();
-        let err = run(None, Some(port), Some("cookie"), None, false).unwrap_err();
+        let err = run(paths, env, None, Some(port), Some("cookie"), None, false).unwrap_err();
         assert!(err.to_string().contains("Failed to connect"), "got: {err}");
     }
 
@@ -206,14 +225,16 @@ mod tests {
 
     #[test]
     fn attach_by_workspace_id_missing_named_workspace() {
+        let env = &Env::from_process();
         let tmp = std::env::temp_dir().join(format!(
             "bt3375-attach-missing-named-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&tmp).expect("create tempdir");
-        let _override = BeamtalkHomeOverride::new(&tmp);
+        let home_paths = BeamtalkPaths::for_root(&tmp);
+        let paths = &home_paths;
 
-        let err = attach_by_workspace_id(Some("nope"), Join::Own).unwrap_err();
+        let err = attach_by_workspace_id(paths, env, Some("nope"), Join::Own).unwrap_err();
         assert!(
             err.to_string().contains("Workspace 'nope' does not exist"),
             "got: {err}"
@@ -224,12 +245,14 @@ mod tests {
 
     #[test]
     fn attach_by_workspace_id_missing_cwd_workspace() {
+        let env = &Env::from_process();
         let tmp =
             std::env::temp_dir().join(format!("bt3375-attach-missing-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).expect("create tempdir");
-        let _override = BeamtalkHomeOverride::new(&tmp);
+        let home_paths = BeamtalkPaths::for_root(&tmp);
+        let paths = &home_paths;
 
-        let err = attach_by_workspace_id(None, Join::Own).unwrap_err();
+        let err = attach_by_workspace_id(paths, env, None, Join::Own).unwrap_err();
         assert!(
             err.to_string()
                 .contains("No workspace found for current directory"),
@@ -262,8 +285,12 @@ mod tests {
 
     #[test]
     fn join_with_port_to_nothing_listening_fails_to_connect() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = closed_port();
         let err = run(
+            paths,
+            &Env::from_process(),
             None,
             Some(port),
             Some("cookie"),
@@ -276,11 +303,14 @@ mod tests {
 
     #[test]
     fn join_on_a_missing_workspace_reports_the_workspace_first() {
+        let env = &Env::from_process();
         let tmp = std::env::temp_dir().join(format!("bt5768-join-missing-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).expect("create tempdir");
-        let _override = BeamtalkHomeOverride::new(&tmp);
+        let home_paths = BeamtalkPaths::for_root(&tmp);
+        let paths = &home_paths;
 
-        let err = attach_by_workspace_id(Some("nope"), Join::Session("session_1_ab")).unwrap_err();
+        let err = attach_by_workspace_id(paths, env, Some("nope"), Join::Session("session_1_ab"))
+            .unwrap_err();
         assert!(
             err.to_string().contains("Workspace 'nope' does not exist"),
             "got: {err}"
@@ -312,10 +342,13 @@ mod tests {
 
     #[test]
     fn attach_by_workspace_id_reports_not_running() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = closed_port();
-        let fixture = WorkspaceFixture::new("attach-not-running", port, 999_999);
+        let fixture = WorkspaceFixture::new(paths, "attach-not-running", port, 999_999);
 
-        let err = attach_by_workspace_id(Some(&fixture.id), Join::Own).unwrap_err();
+        let err = attach_by_workspace_id(paths, env, Some(&fixture.id), Join::Own).unwrap_err();
         assert!(err.to_string().contains("is not running"), "got: {err}");
     }
 
@@ -323,18 +356,13 @@ mod tests {
 
     #[test]
     fn connect_and_run_fails_with_hint_when_unreachable() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &Env::from_process();
         let port = closed_port();
-        let err = connect_and_run("127.0.0.1", port, "cookie", Join::Own).unwrap_err();
+        let err = connect_and_run(paths, env, "127.0.0.1", port, "cookie", Join::Own).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Failed to connect to"), "{msg}");
         assert!(msg.contains("is a workspace running"), "{msg}");
-    }
-
-    // Ensure `real_home_guard` stays referenced: `WorkspaceFixture` already
-    // holds it internally, but importing it here documents the invariant
-    // for readers scanning this module's test imports.
-    #[test]
-    fn real_home_guard_is_available_for_direct_use() {
-        let _guard = real_home_guard();
     }
 }
