@@ -5,7 +5,7 @@
 //! (split from `conditionals.rs`).
 
 use super::super::gen_server::BodyExprKind;
-use super::super::statement_kinds::{StmtCx, StmtTail};
+use super::super::statement_kinds::StmtCx;
 use super::super::threaded_ir::{
     self, FrameId, RebindFrame, RebindFrameKind, ThreadedStmt, ThreadingMode, ValueRef,
     VersionPrefix, VersionedVar,
@@ -258,9 +258,7 @@ impl CoreErlangGenerator {
                 BodyExprKind::FieldAssignment => {
                     self.lower_stmt_field_assignment(
                         cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
+                        &mut last_result,
                         &mut stmts,
                     )?;
                 }
@@ -276,9 +274,7 @@ impl CoreErlangGenerator {
                 BodyExprKind::DestructureAssignment => {
                     self.lower_stmt_destructure_assignment(
                         cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
+                        &mut last_result,
                         &mut stmts,
                     )?;
                 }

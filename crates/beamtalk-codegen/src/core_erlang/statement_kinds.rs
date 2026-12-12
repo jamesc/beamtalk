@@ -8,9 +8,10 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
-//! A kind lowers here once, parameterised by [`StmtTail`] (what a last
-//! statement's value becomes) and the [`StmtCx::frame`] it is lowered in (the
-//! arm's branch frame).
+//! A kind lowers here once, parameterised by `last_result` (where a last
+//! statement's value is recorded: the arm's result, closed later by the arm's
+//! `Return` node) and the [`StmtCx::frame`] it is lowered in (the arm's branch
+//! frame).
 
 use super::control_flow::LocalWrite;
 use super::threaded_ir::{ThreadedStmt, ValueRef};
@@ -18,15 +19,6 @@ use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::threaded_ir::FrameId;
 use beamtalk_core::ast::Expression;
 use beamtalk_core::source_analysis::Span;
-
-/// What the value of a body's LAST statement becomes.
-pub(super) enum StmtTail<'a> {
-    /// A conditional arm: the value is recorded as the arm's result, closed
-    /// later by the arm's `Return` node.
-    Arm {
-        last_result: &'a mut Option<ValueRef>,
-    },
-}
 
 /// The statement a shared lowerer is lowering, and where.
 #[derive(Clone, Copy)]
@@ -43,30 +35,26 @@ impl CoreErlangGenerator {
     pub(super) fn lower_stmt_field_assignment(
         &mut self,
         cx: StmtCx<'_>,
-        tail: &mut StmtTail<'_>,
+        last_result: &mut Option<ValueRef>,
         stmts: &mut Vec<ThreadedStmt>,
     ) -> Result<()> {
         let val_var = self.lower_field_assignment_bind(cx.expr, cx.frame, cx.span, stmts)?;
         if cx.is_last {
-            let StmtTail::Arm { last_result } = tail;
-            **last_result = Some(ValueRef::Var(val_var));
+            *last_result = Some(ValueRef::Var(val_var));
         }
         Ok(())
     }
 
     /// `BodyExprKind::DestructureAssignment`: `{a, b} := expr`.
     ///
-    /// How the body writes the names it binds follows from the tail: the
-    /// method root binds them with the extraction's `let`s alone
-    /// ([`LocalWrite::Plain`]); an arm also writes each to its frame's slot
+    /// An arm writes each name it binds to its frame's slot
     /// ([`LocalWrite::Slot`], BT-4439). A destructuring whose right-hand side
-    /// is itself a field write (`{a, b} := (self.x := ...)`, BT-3495) lowers,
-    /// in an arm, the write as its own real `Bind`, then destructures the
-    /// assigned value; a method body leaves it to `thread_ahead`.
+    /// is itself a field write (`{a, b} := (self.x := ...)`, BT-3495) lowers
+    /// the write as its own real `Bind`, then destructures the assigned value.
     pub(super) fn lower_stmt_destructure_assignment(
         &mut self,
         cx: StmtCx<'_>,
-        tail: &mut StmtTail<'_>,
+        last_result: &mut Option<ValueRef>,
         stmts: &mut Vec<ThreadedStmt>,
     ) -> Result<()> {
         let StmtCx {
@@ -102,8 +90,7 @@ impl CoreErlangGenerator {
                 .0
         };
         if is_last {
-            let StmtTail::Arm { last_result } = tail;
-            **last_result = Some(ValueRef::Var(rhs_var));
+            *last_result = Some(ValueRef::Var(rhs_var));
         }
         Ok(())
     }

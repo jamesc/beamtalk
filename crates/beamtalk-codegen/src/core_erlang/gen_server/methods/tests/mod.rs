@@ -37,3 +37,20 @@ pub(crate) fn simple_unary_method(selector: &str) -> MethodDefinition {
 
 mod dispatch_generation;
 mod source_extraction;
+
+/// BT-6036: a top-level block body lowers in cell mode only inside an actor
+/// instance method scope (the predicate `cell_closures_apply` shares); anywhere
+/// else it is a compile error, not a body mixed with threaded closures.
+#[test]
+fn lower_method_body_with_reply_refuses_outside_actor_method_scope() {
+    let mut generator = CoreErlangGenerator::new("test");
+    assert!(!generator.synced_calls_scope());
+    let block = beamtalk_core::ast::Block::new(Vec::new(), Vec::new(), s());
+    let err = generator
+        .lower_method_body_with_reply(&block)
+        .expect_err("a block body outside an actor method scope must be refused");
+    assert!(
+        matches!(&err, CodeGenError::Internal(msg) if msg.contains("cell mode")),
+        "expected an Internal cell-mode refusal, got: {err:?}"
+    );
+}
