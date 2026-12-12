@@ -14,6 +14,7 @@
 //! OTP's `kernel`/`stdlib`/`sasl`/`crypto` (`+compiler`) versions and the
 //! building ERTS version.
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 
@@ -298,6 +299,7 @@ pub fn generate_vm_args(
 /// `systools:make_script/2` fails (e.g. a `.rel` omitting a declared
 /// dependency), or `release_handler:create_RELEASES/4` fails.
 pub fn write_rel_and_boot_script(
+    env: &Env,
     release_dir: &Utf8Path,
     release_name: &str,
     release_vsn: &str,
@@ -329,6 +331,7 @@ pub fn write_rel_and_boot_script(
     );
 
     let output = run_erl_eval(
+        env,
         &eval,
         "assemble the release (.rel / start.boot / RELEASES; is Erlang/OTP installed?)",
     )?;
@@ -628,8 +631,9 @@ pub(crate) fn absolutize(path: &Utf8Path) -> Result<Utf8PathBuf> {
 /// # Errors
 ///
 /// Returns an error if `erl` cannot be spawned or exits non-zero.
-pub fn discover_erts_info() -> Result<(Utf8PathBuf, String)> {
+pub fn discover_erts_info(env: &Env) -> Result<(Utf8PathBuf, String)> {
     let output = run_erl_eval(
+        env,
         "io:format(\"~s~n~s~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
         "discover the ERTS root/version",
     )?;
@@ -995,7 +999,7 @@ fn copy_dir_recursive(src: &Utf8Path, dest: &Utf8Path) -> Result<()> {
 ///
 /// Returns an error if `erl` cannot be spawned or `beam_lib:strip_release/1`
 /// reports a failure.
-pub fn strip_release_beams(release_dir: &Utf8Path) -> Result<()> {
+pub fn strip_release_beams(env: &Env, release_dir: &Utf8Path) -> Result<()> {
     let release_dir_abs = absolutize(release_dir)?;
     let eval = format!(
         "case beam_lib:strip_release(\"{dir}\") of \
@@ -1007,7 +1011,7 @@ pub fn strip_release_beams(release_dir: &Utf8Path) -> Result<()> {
          halt(0).",
         dir = escape_erlang_string(&to_forward_slash(release_dir_abs.as_str())),
     );
-    run_erl_eval(&eval, "strip release beams")?;
+    run_erl_eval(env, &eval, "strip release beams")?;
     Ok(())
 }
 
@@ -1026,7 +1030,12 @@ pub fn strip_release_beams(release_dir: &Utf8Path) -> Result<()> {
 ///
 /// Returns an error if `erl` cannot be spawned, `systools:make_tar/2`
 /// fails, or the resulting file cannot be stat'd.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env travels as an explicit argument (BT-6056)"
+)]
 pub fn make_tarball(
+    env: &Env,
     release_dir: &Utf8Path,
     release_name: &str,
     release_vsn: &str,
@@ -1066,7 +1075,7 @@ pub fn make_tarball(
         rel_file_no_ext = escape_erlang_string(&to_forward_slash(rel_file_no_ext.as_str())),
         tar_out_dir = escape_erlang_string(&to_forward_slash(tar_out_dir.as_str())),
     );
-    run_erl_eval(&eval, "build the release tarball")?;
+    run_erl_eval(env, &eval, "build the release tarball")?;
 
     // `systools:make_tar/2` names the tarball after `RelFileNoExt`'s
     // basename (the .rel's own name, e.g. `orders.tar.gz`) inside
@@ -1349,10 +1358,9 @@ fn write_tarball_with_appended(
 /// # Errors
 ///
 /// Returns an error if the binary is found but cannot be copied.
-pub fn stage_compiler_port_binary(release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
-    let found =
-        beamtalk_cli::compiler_port::compiler_port_binary(&beamtalk_cli::env::Env::from_process())
-            .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
+pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
+    let found = beamtalk_cli::compiler_port::compiler_port_binary(env)
+        .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
 
     let Some(src) = found else {
         miette::bail!(
@@ -1403,6 +1411,7 @@ pub fn stage_compiler_port_binary(release_dir: &Utf8Path) -> Result<Utf8PathBuf>
 /// (ADR 0130: the extractor prints each refused module, naming it and saying
 /// to recompile, and the release build fails).
 pub fn write_shapes_json(
+    env: &Env,
     runtime_lib_dirs: &[Utf8PathBuf],
     emit_lib_dirs: &[Utf8PathBuf],
     out_path: &Utf8Path,
@@ -1438,6 +1447,7 @@ pub fn write_shapes_json(
     // registered* during extraction; this `-pa` is for the extractor module
     // itself, needed before the eval string can even start running.
     run_erl_eval_with_pa(
+        env,
         runtime_lib_dirs.iter().map(|d| d.as_std_path()),
         &eval,
         "extract shapes.json (is the runtime built?)",

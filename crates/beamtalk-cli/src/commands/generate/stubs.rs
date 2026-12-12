@@ -22,6 +22,7 @@
 //! beamtalk generate stubs lists -o `my_stubs`/
 //! ```
 
+use beamtalk_cli::env::Env;
 use beamtalk_core::semantic_analysis::type_checker::FunctionSignature;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -31,7 +32,7 @@ use std::fmt::Write as _;
 ///
 /// Locates `.beam` files for the requested modules, extracts `-spec` attributes
 /// via the build worker, and writes `.bt` stub files to the output directory.
-pub fn run(modules: &[String], native_dir: Option<&str>, output: &str) -> Result<()> {
+pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str) -> Result<()> {
     if modules.is_empty() && native_dir.is_none() {
         miette::bail!(
             "No modules specified.\n\
@@ -45,7 +46,7 @@ pub fn run(modules: &[String], native_dir: Option<&str>, output: &str) -> Result
 
     // Resolve named modules via OTP code path.
     for module in modules {
-        match locate_beam_file(module)? {
+        match locate_beam_file(env, module)? {
             BeamLocation::Found(path) => {
                 eprintln!("Reading {module}.beam ...");
                 beam_files.push((module.clone(), path));
@@ -166,7 +167,7 @@ enum BeamLocation {
 /// Locate the `.beam` file for a named module via the Erlang code path.
 ///
 /// Uses `erl -eval 'code:which(Module)'` to find the absolute path.
-fn locate_beam_file(module_name: &str) -> Result<BeamLocation> {
+fn locate_beam_file(env: &Env, module_name: &str) -> Result<BeamLocation> {
     // Validate module name: must be a valid Erlang atom (lowercase start, alnum + _)
     if !beamtalk_core::source_analysis::is_valid_erlang_module_name(module_name) {
         miette::bail!("Invalid module name: '{module_name}' — must be a valid Erlang atom");
@@ -181,7 +182,7 @@ fn locate_beam_file(module_name: &str) -> Result<BeamLocation> {
          end."
     );
 
-    let output = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+    let output = beamtalk_process::erl::ErlCommand::probe(env)
         .arg("-noshell")
         .arg("-noinput")
         .arg("-boot")
@@ -544,19 +545,20 @@ mod tests {
 
     #[test]
     fn locate_beam_file_rejects_invalid_names() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Starting with uppercase
-        assert!(locate_beam_file("Lists").is_err());
+        assert!(locate_beam_file(env, "Lists").is_err());
         // Empty
-        assert!(locate_beam_file("").is_err());
+        assert!(locate_beam_file(env, "").is_err());
         // Special chars
-        assert!(locate_beam_file("foo-bar").is_err());
+        assert!(locate_beam_file(env, "foo-bar").is_err());
     }
 
     // --- run(): argument-validation bail branches (no `erl`/build-worker calls) ---
 
     #[test]
     fn run_rejects_no_modules_and_no_native_dir() {
-        let err = run(&[], None, "stubs").unwrap_err();
+        let err = run(&Env::default(), &[], None, "stubs").unwrap_err();
         assert!(
             err.to_string().contains("No modules specified"),
             "got: {err}"
@@ -567,7 +569,7 @@ mod tests {
     fn run_rejects_missing_native_dir() {
         let dir = ScratchDir::new("missing-native-dir");
         let missing = dir.path.join("does-not-exist");
-        let err = run(&[], Some(missing.as_str()), "stubs").unwrap_err();
+        let err = run(&Env::default(), &[], Some(missing.as_str()), "stubs").unwrap_err();
         assert!(err.to_string().contains("does not exist"), "got: {err}");
     }
 
@@ -577,7 +579,13 @@ mod tests {
         std::fs::write(dir.path.join("readme.txt").as_std_path(), b"not a beam")
             .expect("write stub file");
         let output_dir = dir.path.join("stubs-out");
-        let err = run(&[], Some(dir.path.as_str()), output_dir.as_str()).unwrap_err();
+        let err = run(
+            &Env::default(),
+            &[],
+            Some(dir.path.as_str()),
+            output_dir.as_str(),
+        )
+        .unwrap_err();
         assert!(
             err.to_string()
                 .contains("No .beam files found for the requested modules"),

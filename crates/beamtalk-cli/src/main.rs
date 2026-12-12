@@ -758,6 +758,8 @@ fn dispatch_command(
             };
             let project_root = camino::Utf8PathBuf::from(&path);
             commands::release::build_release(
+                paths,
+                env,
                 &project_root,
                 output.as_deref(),
                 &options,
@@ -828,8 +830,8 @@ fn dispatch_command(
                 commands::check::run_check_json(&path, &warnings.compiler_options())
             }
         },
-        Command::Fmt { paths } => commands::fmt::run_fmt(&paths, false),
-        Command::FmtCheck { paths } => commands::fmt::run_fmt(&paths, true),
+        Command::Fmt { paths } => commands::fmt::run_fmt(env, &paths, false),
+        Command::FmtCheck { paths } => commands::fmt::run_fmt(env, &paths, true),
         Command::Lint {
             path,
             format,
@@ -837,11 +839,13 @@ fn dispatch_command(
         } => commands::lint::run_lint(&path, format, warnings_as_errors),
         Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
         Command::TestScript { path, flags } => {
-            commands::test_stdlib::run_tests(&path, &flags.into())
+            commands::test_stdlib::run_tests(env, &path, &flags.into())
         }
-        Command::TestDocs { path, flags } => commands::test_docs::run_tests(&path, &flags.into()),
+        Command::TestDocs { path, flags } => {
+            commands::test_docs::run_tests(env, &path, &flags.into())
+        }
         Command::TestMetamorphic { path, flags } => {
-            commands::test_metamorphic::run_tests(&path, &flags.into())
+            commands::test_metamorphic::run_tests(env, &path, &flags.into())
         }
         Command::Test {
             path,
@@ -850,13 +854,13 @@ fn dispatch_command(
             quiet,
             raw_mfa,
             format,
-        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
-        Command::Generate { action } => commands::generate::cli::run(action),
+        } => commands::test::run_tests(env, &path, warnings, jobs, quiet, raw_mfa, format),
+        Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(action),
         Command::Version { args } => commands::version::run(&args),
         Command::Publish { dry_run } => commands::publish::run(dry_run),
         Command::Registry { action } => commands::registry::cli::run(action),
-        Command::Doctor { dev } => commands::doctor::run(dev),
+        Command::Doctor { dev } => commands::doctor::run(env, dev),
         Command::Agents { action } => commands::agents::run(&action),
         Command::Doc {
             path,

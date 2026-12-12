@@ -24,6 +24,7 @@
 //! testable Rust function instead of a second Erlang module with its own
 //! `erl -eval` round trip.
 
+use beamtalk_cli::env::Env;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::process::Command;
@@ -116,6 +117,7 @@ pub struct UpgradeReport {
 /// `releases/<vsn>/` directory, or (when its `shapes.json` is missing) the
 /// on-the-fly extractor fails.
 pub fn run_upgrade_preflight(
+    env: &Env,
     prev_release_arg: &Utf8Path,
     new_release_root: &Utf8Path,
     release_name: &str,
@@ -137,7 +139,7 @@ pub fn run_upgrade_preflight(
     let prev_shapes = if prev_shapes_path.is_file() {
         read_shapes_doc(&prev_shapes_path)?
     } else {
-        extract_prev_shapes_on_the_fly(&prev_root, &prev_vsn)?
+        extract_prev_shapes_on_the_fly(env, &prev_root, &prev_vsn)?
     };
 
     let new_release_config_dir = new_release_root.join("releases").join(new_vsn);
@@ -262,18 +264,21 @@ fn read_provenance_doc(path: &Utf8Path) -> Option<ProvenanceDoc> {
 /// for both the runtime-closure (`RuntimeLibDirs`) and project (`EmitLibDirs`)
 /// splits — an old release's own beams are what must actually load to
 /// extract its own `__beamtalk_meta/0` values.
-fn extract_prev_shapes_on_the_fly(prev_root: &Utf8Path, prev_vsn: &str) -> Result<ShapesDoc> {
+fn extract_prev_shapes_on_the_fly(
+    env: &Env,
+    prev_root: &Utf8Path,
+    prev_vsn: &str,
+) -> Result<ShapesDoc> {
     let (runtime_dirs, emit_dirs) = discover_prev_release_lib_dirs(prev_root)?;
     let (_dir, guard) = fresh_scratch_dir("extract")?;
     let out_path = guard.0.join("shapes.json");
-    assembly::write_shapes_json(&runtime_dirs, &emit_dirs, &out_path, prev_vsn).wrap_err_with(
-        || {
+    assembly::write_shapes_json(env, &runtime_dirs, &emit_dirs, &out_path, prev_vsn)
+        .wrap_err_with(|| {
             format!(
                 "'{prev_root}' has no releases/{prev_vsn}/shapes.json (it predates ADR 0125) \
                  and the on-the-fly extractor failed"
             )
-        },
-    )?;
+        })?;
     read_shapes_doc(&out_path)
 }
 

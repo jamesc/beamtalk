@@ -12,6 +12,7 @@
 //! behaviour is unchanged.
 
 use super::{TestPipeline, util};
+use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
@@ -88,19 +89,19 @@ pub(super) struct TestResults {
 /// Runs `BUnit` tests via `beamtalk_test_runner:run_all(Jobs)` if any `BUnit`
 /// tests were compiled, then runs native `EUnit` test modules if any were
 /// discovered in `native/test/`.
-pub(super) fn execute_tests(pipeline: &TestPipeline) -> Result<TestResults> {
+pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestResults> {
     crate::commands::human_line(pipeline.format, "Running tests...\n");
 
     let bunit = if pipeline.compiled_tests.is_empty() && pipeline.compiled_doc_test_classes == 0 {
         None
     } else {
-        Some(run_bunit_tests(pipeline)?)
+        Some(run_bunit_tests(env, pipeline)?)
     };
 
     let native = if pipeline.native_test_modules.is_empty() {
         None
     } else {
-        Some(run_native_eunit_tests(pipeline)?)
+        Some(run_native_eunit_tests(env, pipeline)?)
     };
 
     Ok(TestResults { bunit, native })
@@ -192,11 +193,12 @@ fn build_class_list_command(pipeline: &TestPipeline) -> Result<String> {
 ///
 /// Shared by both `BUnit` and native `EUnit` test runners.
 fn build_beam_test_command(
+    env: &Env,
     pipeline: &TestPipeline,
     pa_args: &[std::ffi::OsString],
     eval_cmd: &str,
 ) -> std::process::Command {
-    let mut cmd = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process());
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
     // Run the node from the canonical project directory, as `beamtalk run`
     // does (BT-4839). Stack frames show a source file relative to the node's
     // cwd, and the compiler records canonical paths. The inherited cwd can be
@@ -300,10 +302,11 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
 /// result is exported to `_build/test/cover/bunit.coverdata` so the
 /// `coverage-all` wildcard merge folds it into the badge.
 fn bunit_cover_fragments(
+    env: &Env,
     beam_paths: &beamtalk_cli::repl_startup::BeamPaths,
     runtime_dir: &std::path::Path,
 ) -> (String, String) {
-    if std::env::var("BUNIT_COVER").is_err() {
+    if !env.is_set("BUNIT_COVER") {
         return (String::new(), String::new());
     }
 
@@ -336,7 +339,7 @@ fn bunit_cover_fragments(
 /// Calls the `BUnit` runner directly, bypassing `EUnit` wrappers. The runner
 /// discovers test classes, executes them with the specified concurrency level,
 /// and returns aggregated results as JSON.
-fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
+fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     debug!("Running BUnit tests with jobs={}", pipeline.jobs);
 
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
@@ -362,7 +365,7 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
     // contributes to the Erlang coverage badge — mirroring the existing
     // STDLIB_COVER / E2E_COVER passes. The exported bunit.coverdata is picked
     // up by `just coverage-all`'s wildcard merge.
-    let (cover_preamble, cover_epilogue) = bunit_cover_fragments(&beam_paths, &runtime_dir);
+    let (cover_preamble, cover_epilogue) = bunit_cover_fragments(env, &beam_paths, &runtime_dir);
 
     // `beamtalk test` runs no workspace supervisor, so nothing registers the
     // workspace callback. Register `beamtalk_workspace_callback_impl` when its code is loadable so
@@ -388,7 +391,7 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
         raw_mfa = pipeline.raw_mfa
     );
 
-    let mut cmd = build_beam_test_command(pipeline, &pa_args, &eval_cmd);
+    let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
     let output = cmd
         .output()
@@ -559,7 +562,7 @@ fn parse_eunit_module_sections(
 /// Executes `eunit:test/2` for each discovered native test module and
 /// collects per-module pass/fail counts by parsing `EUnit`'s verbose
 /// summary output.
-fn run_native_eunit_tests(pipeline: &TestPipeline) -> Result<NativeEunitResult> {
+fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEunitResult> {
     debug!(
         count = pipeline.native_test_modules.len(),
         "Running native EUnit tests"
@@ -607,7 +610,7 @@ fn run_native_eunit_tests(pipeline: &TestPipeline) -> Result<NativeEunitResult> 
          init:stop(case HasFailed of true -> 1; false -> 0 end)."
     );
 
-    let mut cmd = build_beam_test_command(pipeline, &pa_args, &eval_cmd);
+    let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
     let output = cmd
         .output()

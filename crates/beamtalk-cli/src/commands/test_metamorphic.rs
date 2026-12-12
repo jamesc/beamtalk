@@ -48,6 +48,7 @@ use crate::commands::test_stdlib::{
     parse_test_file, run_all_eunit_tests,
 };
 use crate::commands::util;
+use beamtalk_cli::env::Env;
 use beamtalk_core::ast::{
     BinarySegment, Block, Expression, ExpressionStatement, Identifier, MatchArm, MessageSelector,
     Module, Pattern, StringSegment,
@@ -955,7 +956,7 @@ fn process_test_file(
 /// transformed variant evaluates to the same expected result as the
 /// original -- via the same compile-to-Core-Erlang + `EUnit` pipeline
 /// `test_stdlib` uses for the originals.
-pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
+pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     let test_path = Utf8PathBuf::from(path);
     if !test_path.exists() {
         miette::bail!("Test path '{}' not found", test_path);
@@ -1039,6 +1040,7 @@ pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
     }
 
     let eunit_result = run_all_eunit_tests(
+        env,
         &test_module_names,
         &all_fixture_modules,
         &build_dir,
