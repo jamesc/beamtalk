@@ -1780,7 +1780,7 @@ mod transitive_screen_tests {
         let none = NativeDependencyMap::new();
         let pkgs = [git_pkg("dep", "http://example.test/dep.git")];
         let err = screen_resolved_native_git_urls(&pkgs, &none, false).unwrap_err();
-        let msg = format!("{err:?}");
+        let msg = crate::commands::test_support::flat_report(&err);
         assert!(msg.contains("plaintext git URL"), "{msg}");
         assert!(
             msg.contains("[native.dependencies]"),

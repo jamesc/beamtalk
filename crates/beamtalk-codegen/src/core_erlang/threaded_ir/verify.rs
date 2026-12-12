@@ -1877,21 +1877,22 @@ impl VerifyWalk<'_> {
         // conditional write of a threaded local. A value type's remaining
         // guard is the field write, whose label is neither.
         let lifted_reason = match self.scope {
-            // BT-6032: nor for a nested counted loop writing an outer local.
-            ScopeKind::ClassMethod => matches!(
-                mode,
-                ThreadingMode::StateAcc(
-                    StateAccFallbackReason::SelfSendInBody
-                        | StateAccFallbackReason::NestedCountedLoopMutation
-                )
-            ),
-            ScopeKind::ValueType => matches!(
-                mode,
-                ThreadingMode::StateAcc(
-                    StateAccFallbackReason::SelfSendInBody
-                        | StateAccFallbackReason::InlineConditionalThreadedWrite
-                )
-            ),
+            // BT-6031: nor for an inline conditional write of a local.
+            // BT-6032: in a cell scope, nor for a nested counted loop writing
+            // an outer local.
+            ScopeKind::ClassMethod | ScopeKind::ValueType => {
+                matches!(
+                    mode,
+                    ThreadingMode::StateAcc(
+                        StateAccFallbackReason::SelfSendInBody
+                            | StateAccFallbackReason::InlineConditionalThreadedWrite
+                    )
+                ) || (self.scope == ScopeKind::ClassMethod
+                    && matches!(
+                        mode,
+                        ThreadingMode::StateAcc(StateAccFallbackReason::NestedCountedLoopMutation)
+                    ))
+            }
             ScopeKind::Instance | ScopeKind::Repl => false,
         };
         if lifted_reason {

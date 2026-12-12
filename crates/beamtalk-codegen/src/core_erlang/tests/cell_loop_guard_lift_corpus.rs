@@ -1,6 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+//! BT-6031: an inline conditional that writes a threaded local
+//! (`x > m ifTrue: [m := x]`) is lifted on the same argument: it rebinds a
+//! local, which a tuple accumulator carries. `Effect::CondWrite` cells cover it.
+//!
 //! BT-6013 (codegen audit 6): a self-send, a field write or a control-flow
 //! mutation in a loop body does not send the loop to `StateAcc` in a cell
 //! scope (an actor method, an actor closure, a class method).
@@ -70,6 +74,8 @@ enum Effect {
     SelfSend,
     FieldWrite,
     CfMutation,
+    /// BT-6031: an inline conditional that writes only a threaded local.
+    CondWrite,
     All,
     Plain,
 }
@@ -93,6 +99,15 @@ const EFFECTS: &[(Effect, &str)] = &[
     (
         Effect::CfMutation,
         "x > 1 ifTrue: [self.total := self.total + 1] ifFalse: [self.total := 0]. acc := acc + x",
+    ),
+    (Effect::CondWrite, "x > acc ifTrue: [acc := x]"),
+    (
+        Effect::CondWrite,
+        "x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]",
+    ),
+    (
+        Effect::CondWrite,
+        "acc := acc + 1. x > 2 ifTrue: [acc := acc * 2]",
     ),
     (
         Effect::All,
@@ -205,7 +220,9 @@ fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
 }
 
 fn is_lifted_reason(mode: &str) -> bool {
-    mode == "StateAcc:SelfSendInBody" || mode == "StateAcc:ControlFlowMutations"
+    mode == "StateAcc:SelfSendInBody"
+        || mode == "StateAcc:ControlFlowMutations"
+        || mode == "StateAcc:InlineConditionalThreadedWrite"
 }
 
 /// Proof 1: the whole grid compiles through the verifier and `erlc`.
@@ -282,6 +299,8 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
 fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
     let mut rejected = 0;
     let mut state_acc_again = 0;
+    let mut cond_write_rejected = 0;
+    let mut cond_write_state_acc_again = 0;
     for cell in cells(CELL_SCOPES) {
         let src = module(cell.scope, &cell.method);
         match cell.effect {
@@ -300,6 +319,29 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
                     cell.method
                 );
                 rejected += 1;
+            }
+            Effect::CondWrite => {
+                // BT-6031: the guard put back sends a fold to `StateAcc` (a
+                // counted loop stays direct-params, which carries locals), and
+                // an actor/closure loop labelled for the guard is rejected.
+                // A rejected cell never reaches `modes` (the debug verifier
+                // panics on it), so the two outcomes are counted apart.
+                if let Some(report) = verifier_report(&src, Some(Fault::KeepCellLoopGuards)) {
+                    assert!(report.contains("StateAccLoopForLiftedGuard"), "{report}");
+                    cond_write_rejected += 1;
+                } else {
+                    let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
+                    if guarded.iter().any(|(_, m)| m.starts_with("StateAcc")) {
+                        cond_write_state_acc_again += 1;
+                    }
+                }
+                let lifted = modes(&src, None);
+                assert!(
+                    lifted.iter().all(|(_, m)| !m.starts_with("StateAcc")),
+                    "{:?}: {lifted:?}\n{}",
+                    cell.scope,
+                    cell.method
+                );
             }
             Effect::FieldWrite | Effect::CfMutation if cell.scope != Scope::ClassMethod => {
                 // Not a label the verifier can attribute to a lifted guard, but the
@@ -322,6 +364,10 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
     assert!(
         rejected > 30 && state_acc_again > 30,
         "{rejected} {state_acc_again}"
+    );
+    assert!(
+        cond_write_state_acc_again + cond_write_rejected > 20 && cond_write_rejected > 0,
+        "BT-6031: {cond_write_state_acc_again} conditional-write loops back on StateAcc, {cond_write_rejected} rejected"
     );
 }
 

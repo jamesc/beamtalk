@@ -282,7 +282,7 @@ terminate(_Reason, _State) ->
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case in_project(Root, Dir, Path) andalso filelib:ensure_path(Dir) =:= ok of
+            case in_project(Root, Path) andalso filelib:ensure_path(Dir) =:= ok of
                 true -> filename:join(Dir, filename:basename(Path));
                 false -> Path
             end;
@@ -298,13 +298,55 @@ staging_name(Path) ->
 %% must not send the staging file into `src/`, where a hard kill (Windows
 %% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878). A marker,
 %% not an inode: OTP reports inode 0 on Windows. The target's directory must be
-%% on the staging directory's device, or the commit could not be one rename.
--spec in_project(string(), string(), string()) -> boolean().
-in_project(Root, Dir, Path) ->
+%% on the project's device (the staging directory was checked against it at start),
+%% or the commit could not be one rename.
+-spec in_project(string(), string()) -> boolean().
+in_project(Root, Path) ->
     beamtalk_workspace_file:path_inside(Root, Path) orelse
         (not lists:member("..", filename:split(Path)) andalso
-            same_device(filename:dirname(Path), Dir) andalso
-            has_marker_above(root_token(), filename:dirname(Path))).
+            same_device(filename:dirname(Path), Root) andalso
+            marked_project(Root, filename:dirname(Path))).
+
+%% `has_marker_above/2` after making sure the marker exists. `_build` is not
+%% ours to keep: `beamtalk clean` (or anything else) deletes it while the node
+%% runs, and with the marker gone every differently spelled path would stage
+%% beside its target, in `src/`, for a hard kill to leave behind (BT-6026).
+%% `staging_name/1` has just recreated the staging directory, so the marker
+%% is written back with the token the node already holds.
+-spec marked_project(string(), string()) -> boolean().
+marked_project(Root, Dir) ->
+    case root_token() of
+        undefined ->
+            false;
+        Token ->
+            ensure_marker(Root, Token),
+            has_marker_above(Token, Dir)
+    end.
+
+-spec ensure_marker(string(), binary()) -> ok.
+ensure_marker(Root, Token) ->
+    Marker = marker_file(Root),
+    case file:read_file(Marker) of
+        {ok, Token} ->
+            ok;
+        _ ->
+            %% Stages run in their callers, so another may be reading the marker
+            %% now: write a temp file and rename it over, never truncate in place.
+            Tmp = Marker ++ "." ++ integer_to_list(erlang:unique_integer([positive])) ++ ".tmp",
+            _ = filelib:ensure_path(filename:dirname(Marker)),
+            case file:write_file(Tmp, Token) of
+                ok ->
+                    case file:rename(Tmp, Marker) of
+                        ok ->
+                            ok;
+                        {error, _} ->
+                            _ = file:delete(Tmp),
+                            ok
+                    end;
+                {error, _} ->
+                    ok
+            end
+    end.
 
 %% The file in `<root>/_build/` that proves a directory is this workspace's
 %% project root: it holds the random token this node wrote at start.
@@ -312,9 +354,7 @@ in_project(Root, Dir, Path) ->
 marker_file(Root) ->
     filename:join([Root, "_build", ".bt-flush-staging-root"]).
 
--spec has_marker_above(binary() | undefined, string()) -> boolean().
-has_marker_above(undefined, _Dir) ->
-    false;
+-spec has_marker_above(binary(), string()) -> boolean().
 has_marker_above(Token, Dir) ->
     case file:read_file(marker_file(Dir)) of
         {ok, Token} ->
