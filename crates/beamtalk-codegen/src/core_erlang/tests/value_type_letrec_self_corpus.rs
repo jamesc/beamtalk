@@ -174,8 +174,8 @@ impl Kind {
     }
 
     /// The final state, or the early `^` answer.
-    fn oracle(self, body: &[Stmt]) -> Result<State, i64> {
-        let mut state = START;
+    fn oracle(self, from: State, body: &[Stmt]) -> Result<State, i64> {
+        let mut state = from;
         for e in self.elements() {
             for stmt in body {
                 if let Some(answer) = stmt.run(*e, &mut state) {
@@ -219,24 +219,71 @@ struct Program {
     direct: bool,
 }
 
+/// What runs before the loop. A loop that does not start from the method's
+/// first `Self` version (`Self1`, `Self2`, ...) is the case the seed rebase
+/// (`rebase_loop_seed`) exists for: the fun parameter, the outer argument
+/// and a `while` condition's read must all name the same live version.
+#[derive(Clone, Copy, Debug)]
+enum Before {
+    /// The loop is the method's first `Self` writer (`Self` is version 0).
+    Nothing,
+    /// A field write first, so the loop starts from a later `Self` version.
+    FieldWrite,
+    /// The same loop twice back to back: the second starts from the first's result.
+    SameLoopTwice,
+}
+
+impl Before {
+    const ALL: [Self; 3] = [Self::Nothing, Self::FieldWrite, Self::SameLoopTwice];
+
+    fn setup(self, lp: &str) -> String {
+        match self {
+            Self::Nothing => lp.to_string(),
+            Self::FieldWrite => format!("self.m := self.m + 100\n    {lp}"),
+            Self::SameLoopTwice => format!("{lp}\n    {lp}"),
+        }
+    }
+
+    /// The oracle for `body` run in `kind`'s loop after this setup.
+    fn oracle(self, kind: Kind, body: &[Stmt]) -> Result<State, i64> {
+        match self {
+            Self::Nothing => kind.oracle(START, body),
+            Self::FieldWrite => kind.oracle(
+                State {
+                    m: START.m + 100,
+                    ..START
+                },
+                body,
+            ),
+            Self::SameLoopTwice => {
+                let first = kind.oracle(START, body)?;
+                kind.oracle(first, body)
+            }
+        }
+    }
+}
+
 fn grid_programs() -> Vec<Program> {
     let mut out = Vec::new();
     for kind in Kind::ALL {
         for body in bodies() {
-            let name = format!("probe{}", out.len());
-            let lp = kind.source(&body);
-            let method = format!("  {name} =>\n    t := 0\n    {lp}\n    #(self.m, self.n, t)\n");
-            let expected = match kind.oracle(&body) {
-                Ok(end) => format!("[{},{},{}]", end.m, end.n, end.t),
-                Err(answer) => answer.to_string(),
-            };
-            let direct = kind.threads_a_local_of_its_own() || body.contains(&Stmt::AddToT);
-            out.push(Program {
-                name,
-                method,
-                expected,
-                direct,
-            });
+            for before in Before::ALL {
+                let name = format!("probe{}", out.len());
+                let lp = before.setup(&kind.source(&body));
+                let method =
+                    format!("  {name} =>\n    t := 0\n    {lp}\n    #(self.m, self.n, t)\n");
+                let expected = match before.oracle(kind, &body) {
+                    Ok(end) => format!("[{},{},{}]", end.m, end.n, end.t),
+                    Err(answer) => answer.to_string(),
+                };
+                let direct = kind.threads_a_local_of_its_own() || body.contains(&Stmt::AddToT);
+                out.push(Program {
+                    name,
+                    method,
+                    expected,
+                    direct,
+                });
+            }
         }
     }
     out
@@ -328,11 +375,6 @@ fn generated_field_writing_letrec_loops_are_direct_params_and_agree_with_the_ora
         "only {} generated programs: the corpus has thinned out",
         programs.len()
     );
-    let src = module(&programs);
-    super::assert_parses(&src);
-    // Debug codegen: the `ThreadedIr` verifier is on and panics on any finding.
-    let core = codegen(&src);
-
     // Census: no local-writing loop is `StateAcc`; the rest stay the
     // `NoThreadedLocals` shape.
     for p in &programs {
@@ -347,6 +389,16 @@ fn generated_field_writing_letrec_loops_are_direct_params_and_agree_with_the_ora
         }
     }
 
+    assert_agree_with_the_oracle(&programs);
+}
+
+/// Compiles `programs` through the debug verifier and `erlc`, runs each on a BEAM
+/// and asserts every observation equals its oracle's.
+fn assert_agree_with_the_oracle(programs: &[Program]) {
+    let src = module(programs);
+    super::assert_parses(&src);
+    // Debug codegen: the `ThreadedIr` verifier is on and panics on any finding.
+    let core = codegen(&src);
     let names: Vec<String> = programs.iter().map(|p| p.name.clone()).collect();
     let self_map = format!("#{{m => {}, n => {}}}", START.m, START.n);
     let Some(observed) = run_probes(&core, &names, &self_map) else {
@@ -373,6 +425,24 @@ fn generated_field_writing_letrec_loops_are_direct_params_and_agree_with_the_ora
         programs.len(),
         mismatches.join("\n")
     );
+}
+
+/// A nested *read* of `Self` after a top-level write must see the iteration's
+/// `Self`, not the loop parameter or the pre-loop one (nested writes are
+/// rejected, nested reads are not).
+#[test]
+fn a_nested_fold_reading_self_after_a_write_sees_the_iterations_self() {
+    let method = |name: &str, lp: &str| Program {
+        name: name.to_string(),
+        method: format!("  {name} =>\n    t := 0\n    {lp}\n    #(self.m, self.n, t)\n"),
+        // m: 7 -> 8 -> 10 -> 13; t sums m after each write: 8 + 10 + 13.
+        expected: "[13,20,31]".to_string(),
+        direct: true,
+    };
+    assert_agree_with_the_oracle(&[method(
+        "probe0",
+        "1 to: 3 do: [:e | self.m := self.m + e. #(1) do: [:x | t := t + self.m]]",
+    )]);
 }
 
 /// Proof 3: dropping the family's loop parameter is the verifier's catch, in
