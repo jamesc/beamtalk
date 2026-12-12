@@ -2604,7 +2604,9 @@ adopt_without_row_test_() ->
                         ?assert(is_process_alive(OncePid)),
                         ?assertEqual(OncePid, beamtalk_announcements:delivery_pid(Once)),
                         %% The bus tracks only the consumed `doOnce`.
-                        ?assertEqual([Once], beamtalk_announcements:tracked_deliveries()),
+                        ok = beamtalk_test_wait:until(fun() ->
+                            beamtalk_announcements:tracked_deliveries() =:= [Once]
+                        end),
                         stop_idle(Sub)
                     after
                         stop_heir_process(FakeSup)
