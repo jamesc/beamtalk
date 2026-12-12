@@ -879,11 +879,13 @@ jobs:
 
   test-dialyzer:
     needs: [changes, otp-matrix]
-    # The whole job only runs when runtime/ changed. That is always true on a
+    # The whole job only runs when runtime/ changed, or when the OTP window
+    # files did (`otp_window`: a bump of otp-support.toml or .tool-versions must
+    # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
     # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
     # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
     # once in the lint job instead (see the comment there, BT-4379).
-    if: needs.changes.outputs.runtime == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
     strategy:
       fail-fast: false
       matrix:
