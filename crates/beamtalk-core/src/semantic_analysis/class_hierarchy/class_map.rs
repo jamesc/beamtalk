@@ -86,10 +86,11 @@ impl ClassMap {
         self.0.get_mut(name).map(Arc::make_mut)
     }
 
-    pub(super) fn insert(&mut self, name: EcoString, info: ClassInfo) -> Option<ClassInfo> {
-        self.0
-            .insert(name, Arc::new(info))
-            .map(Arc::unwrap_or_clone)
+    /// Replaces the entry for `name`. The previous entry is handed back as
+    /// the shared `Arc`, not unwrapped, so a caller that drops it does not
+    /// deep-copy a `ClassInfo` that something else still shares.
+    pub(super) fn insert(&mut self, name: EcoString, info: ClassInfo) -> Option<Arc<ClassInfo>> {
+        self.0.insert(name, Arc::new(info))
     }
 
     /// Inserts `info` under `name` unless the name is taken; whether it did.
@@ -103,11 +104,22 @@ impl ClassMap {
         }
     }
 
-    pub(super) fn remove(&mut self, name: &str) -> Option<ClassInfo> {
-        self.0.remove(name).map(Arc::unwrap_or_clone)
+    /// Removes `name`'s entry, handing back the shared `Arc` (see [`Self::insert`]).
+    pub(super) fn remove(&mut self, name: &str) -> Option<Arc<ClassInfo>> {
+        self.0.remove(name)
     }
 
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&EcoString, &mut ClassInfo)> {
-        self.0.iter_mut().map(|(k, v)| (k, Arc::make_mut(v)))
+    /// The entries for which `keep` holds, mutably. `keep` sees the entry
+    /// before it is copied: only a selected entry that is still shared with
+    /// another hierarchy is deep-copied (`Arc::make_mut`), so skipping the
+    /// shared builtins costs nothing.
+    pub(super) fn iter_mut_where<'a>(
+        &'a mut self,
+        mut keep: impl FnMut(&EcoString, &ClassInfo) -> bool + 'a,
+    ) -> impl Iterator<Item = (&'a EcoString, &'a mut ClassInfo)> {
+        self.0
+            .iter_mut()
+            .filter(move |(k, v)| keep(k, v))
+            .map(|(k, v)| (k, Arc::make_mut(v)))
     }
 }

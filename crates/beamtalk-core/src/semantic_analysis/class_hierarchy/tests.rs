@@ -3170,3 +3170,14 @@ fn with_inferred_return_types_overlays_without_copying_other_classes() {
         overlay.get_class("Counter").unwrap()
     ));
 }
+#[test]
+fn stamp_package_does_not_copy_shared_builtin_classes() {
+    let base = ClassHierarchy::with_builtins();
+    let mut derived = base.clone();
+    derived.stamp_package("app");
+    // Builtins are skipped before they are copied, so they stay shared.
+    assert!(std::ptr::eq(
+        base.get_class("Object").unwrap(),
+        derived.get_class("Object").unwrap()
+    ));
+}

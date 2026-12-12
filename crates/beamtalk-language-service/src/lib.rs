@@ -279,6 +279,10 @@ struct AnalysisKey {
 
 /// One file's cached analysis behind `&self` queries. `Clone` yields an
 /// *empty* slot: a cloned service must not share entries with the original.
+///
+/// An analysis from an older index generation stays in its slot until that
+/// file's next request or text change, keeping its overlay alive; the total is
+/// bounded by the number of indexed files.
 #[derive(Debug, Default)]
 struct AnalysisSlot(
     std::sync::Mutex<Option<(AnalysisKey, std::sync::Arc<crate::queries::FileAnalysis>)>>,

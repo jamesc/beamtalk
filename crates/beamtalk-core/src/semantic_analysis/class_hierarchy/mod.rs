@@ -724,19 +724,21 @@ impl ClassHierarchy {
     /// already carry their own package from the `__beamtalk_meta/0` map.
     pub fn stamp_package(&mut self, package: &str) {
         let pkg: EcoString = EcoString::from(package);
-        for (name, info) in self.classes.iter_mut() {
-            if info.package.is_none() && !Self::is_builtin_class(name) {
-                info.package = Some(pkg.clone());
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, info| info.package.is_none() && !Self::is_builtin_class(name))
+        {
+            info.package = Some(pkg.clone());
         }
     }
     /// Rewrites every non-builtin class in place (BT-4778: expanding a
     /// dependency's internal aliases in the signatures the LSP indexes).
     pub fn map_class_infos(&mut self, mut f: impl FnMut(&mut ClassInfo)) {
-        for (name, info) in self.classes.iter_mut() {
-            if !Self::is_builtin_class(name) {
-                f(info);
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, _| !Self::is_builtin_class(name))
+        {
+            f(info);
         }
     }
     /// Extract `ClassInfo` entries from a parsed module without diagnostics.
@@ -812,8 +814,8 @@ impl ClassHierarchy {
     /// Insert (or replace) a class entry under `name`. A write: not recorded.
     ///
     /// **Important:** call [`rebuild_all_indexes()`](Self::rebuild_all_indexes) afterwards.
-    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) -> Option<ClassInfo> {
-        self.classes.insert(name, info)
+    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) {
+        self.classes.insert(name, info);
     }
     /// Merge another hierarchy's user-defined classes into this one.
     ///
