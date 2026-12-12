@@ -116,6 +116,11 @@ init_arg_errors_unchanged() ->
                 #{error := #beamtalk_error{kind = unknown_field, class = ?CLASS}},
                 self_new([Bad])
             ),
+            %% Several undeclared keys: the error names the alphabetically first.
+            ?assertError(
+                #{error := #beamtalk_error{kind = unknown_field, details = #{key := alpha}}},
+                self_new([#{zeta => 1, alpha => 2, a => 3}])
+            ),
             ?assertError(
                 #{error := #beamtalk_error{kind = type_error}}, self_new([not_a_map])
             ),

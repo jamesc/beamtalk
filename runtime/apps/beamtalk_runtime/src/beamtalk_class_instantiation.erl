@@ -343,13 +343,24 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
     is_map(BaseState), is_map(InitArgs)
 ->
     Declared = declared_fields(Class, BaseState),
-    %% NOTE: parenthesised — `--` is right-associative, so an unparenthesised
-    %% `Keys -- Declared -- ExtraAllowed` would read as
-    %% `Keys -- (Declared -- ExtraAllowed)` and never subtract the extras.
-    case lists:sort((maps:keys(InitArgs) -- Declared) -- ExtraAllowed) of
+    %% BT-5986: the all-declared case (every valid call) is one membership
+    %% test per key, with no key list built or sorted; only a failure sorts the
+    %% undeclared keys, so the error still names the first one alphabetically.
+    Undeclared = maps:fold(
+        fun(Key, _, Acc) ->
+            case lists:member(Key, Declared) orelse lists:member(Key, ExtraAllowed) of
+                true -> Acc;
+                false -> [Key | Acc]
+            end
+        end,
+        [],
+        InitArgs
+    ),
+    case Undeclared of
         [] ->
             InitArgs;
-        [Bad | _] ->
+        _ ->
+            [Bad | _] = lists:sort(Undeclared),
             SortedDeclared = lists:usort(Declared),
             Error0 = beamtalk_error:new(unknown_field, Class, Selector),
             Error1 = beamtalk_error:with_message(
