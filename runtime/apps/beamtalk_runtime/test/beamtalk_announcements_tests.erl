@@ -43,14 +43,7 @@ setup() ->
     %% Use an already-running supervised server when one exists (the runtime app
     %% starts the bus under the supervisor); otherwise stand a fresh one up for
     %% tests that run outside the application.
-    Pid =
-        case whereis(beamtalk_announcements) of
-            undefined ->
-                {ok, P} = beamtalk_announcements:start_link(),
-                P;
-            P ->
-                P
-        end,
+    {_, Pid} = beamtalk_test_boot:ensure_server(beamtalk_announcements),
     clear_all_subscriptions(),
     Pid.
 
@@ -1029,18 +1022,16 @@ announce_with_remote_subscriber_test_() ->
 %% their own setup that ensures a fresh bus exists after the test completes,
 %% avoiding interference with other test fixtures.
 heir_crash_survival_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% The live runtime is supervising the singleton bus. This test needs
-            %% exclusive control of the bus lifecycle (stop + kill + restart),
-            %% which would fight the supervisor (restart intensity, already_started
-            %% races) and orphan the heir'd tables onto the real supervisor,
-            %% destabilising sibling children. Exercised in the standalone EUnit
-            %% context where no supervisor owns the bus.
-            {"heir crash-survival (skipped: live runtime supervises the bus)", ?_test(ok)};
-        undefined ->
-            heir_crash_survival_impl()
-    end.
+    %% The live runtime is supervising the singleton bus. This test needs
+    %% exclusive control of the bus lifecycle (stop + kill + restart),
+    %% which would fight the supervisor (restart intensity, already_started
+    %% races) and orphan the heir'd tables onto the real supervisor,
+    %% destabilising sibling children. Exercised in the standalone EUnit
+    %% context where no supervisor owns the bus.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir crash-survival (skipped: live runtime supervises the bus)",
+        fun heir_crash_survival_impl/0
+    ).
 
 heir_crash_survival_impl() ->
     {timeout, 15,
@@ -1129,14 +1120,10 @@ heir_crash_survival_impl() ->
 %% Verifies that a subscriber which dies *after* restart is still auto-pruned via
 %% the re-armed monitor. This confirms re-arm actually wires up working monitors.
 heir_rearm_monitor_fires_on_later_death_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% See heir_crash_survival_test_/0 — skipped under the live runtime;
-            %% exercised in the standalone EUnit context.
-            {"heir re-arm monitor (skipped: live runtime supervises the bus)", ?_test(ok)};
-        undefined ->
-            heir_rearm_monitor_fires_on_later_death_impl()
-    end.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir re-arm monitor (skipped: live runtime supervises the bus)",
+        fun heir_rearm_monitor_fires_on_later_death_impl/0
+    ).
 
 heir_rearm_monitor_fires_on_later_death_impl() ->
     {timeout, 15,
@@ -1202,15 +1189,10 @@ heir_rearm_monitor_fires_on_later_death_impl() ->
 %% in init. The remote row is re-monitored (cross-node monitor) and left to the
 %% `DOWN` for cleanup; the live local subscription must survive and keep working.
 heir_rearm_with_remote_subscriber_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% See heir_crash_survival_test_/0 — skipped under the live runtime;
-            %% exercised in the standalone EUnit context.
-            {"heir re-arm with remote subscriber (skipped: live runtime supervises the bus)",
-                ?_test(ok)};
-        undefined ->
-            heir_rearm_with_remote_subscriber_impl()
-    end.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir re-arm with remote subscriber (skipped: live runtime supervises the bus)",
+        fun heir_rearm_with_remote_subscriber_impl/0
+    ).
 
 heir_rearm_with_remote_subscriber_impl() ->
     {timeout, 15,
@@ -1433,13 +1415,8 @@ stop_idle(Pid) ->
 %% Ensure the bus process is registered and running. Used by the heir tests that
 %% operate independently of the `{setup, ...}` fixtures.
 ensure_bus() ->
-    case whereis(beamtalk_announcements) of
-        undefined ->
-            {ok, _} = beamtalk_announcements:start_link(),
-            ok;
-        _Pid ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    ok.
 
 %% Stop any running bus and delete existing ETS tables so a fresh bus can be
 %% started with the correct heir. Used by heir tests that need to control the
@@ -1472,13 +1449,9 @@ stop_existing_bus() ->
 %% app running), returns `existing` and `stop_heir_process/1` is a no-op.
 %% Otherwise starts one, unlinked from the test process.
 ensure_heir_process() ->
-    case whereis(beamtalk_ets_heir) of
-        undefined ->
-            {ok, Pid} = beamtalk_ets_heir:start_link(),
-            unlink(Pid),
-            {started, Pid};
-        _Pid ->
-            existing
+    case beamtalk_test_boot:ensure_server(beamtalk_ets_heir, [], #{unlink => true}) of
+        {started, _} = Started -> Started;
+        {running, _} -> existing
     end.
 
 stop_heir_process(existing) ->

@@ -388,7 +388,7 @@ test_field_migration_typed_no_default_class_adds_new_field() ->
 %% only for real actor spawns, and firing it during a code_change would
 %% double-report actor starts.
 test_field_migration_initialize_class_no_telemetry() ->
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     %% The start/stop events are opt-in (BT-4997): without this the test would
     %% pass whatever the migration did.
     ok = beamtalk_telemetry:enable_lifecycle_events(),

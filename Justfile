@@ -1014,6 +1014,7 @@ lint-repo: \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
+    lint-test-hygiene \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
     lint-removed-facade-names \
@@ -1355,6 +1356,19 @@ lint-duplicate-erlang-modules:
 [windows]
 lint-duplicate-erlang-modules:
     @echo "lint-duplicate-erlang-modules: skipped on Windows (covered by Linux CI)"
+
+# Guard (BT-6052): Erlang tests (a) never hand-write a "start the named server if it
+# is not running" block (use beamtalk_test_boot:ensure_server/1,2,3), and (b) do not
+# add `sys:replace_state` or `ets:insert/delete` on a runtime-owned table (existing
+# sites are counted in scripts/ci/test-hygiene-allowlist.txt, which only shrinks).
+# Unix-only; Linux CI covers it.
+[unix]
+lint-test-hygiene:
+    @escript scripts/ci/lint-test-hygiene.escript
+
+[windows]
+lint-test-hygiene:
+    @echo "lint-test-hygiene: skipped on Windows (covered by Linux CI)"
 
 # Guard (BT-4616): no old-style `catch Expr` in runtime/perf/benchmark Erlang
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.

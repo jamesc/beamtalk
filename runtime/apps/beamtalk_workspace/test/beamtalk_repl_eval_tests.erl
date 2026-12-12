@@ -1610,10 +1610,7 @@ eval_setup() ->
     }),
     %% precheck_method/4's signature-diff baseline (previous/3) needs a live
     %% store — without it every diff exits `noproc`.
-    case whereis(beamtalk_workspace_signature_store) of
-        undefined -> {ok, _} = beamtalk_workspace_signature_store:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
     ok.
 
 eval_teardown(_) ->

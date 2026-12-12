@@ -98,10 +98,7 @@ setup() ->
         created_at => erlang:system_time(second),
         mode => run
     }),
-    case whereis(beamtalk_workspace_signature_store) of
-        undefined -> {ok, _} = beamtalk_workspace_signature_store:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
     #{clog => ClogPid, meta => MetaPid, tmp => Tmp, old_home => OldHome}.
 
 cleanup(#{clog := ClogPid, meta := MetaPid, tmp := Tmp, old_home := OldHome}) ->
@@ -659,15 +656,8 @@ collect_changelog_warnings_returns_queued_and_cleans_up() ->
 with_session(Meta, Fun) ->
     ok = beamtalk_session_table:new(),
     %% Stop only a supervisor this helper started.
-    {Sup, Owned} =
-        case whereis(beamtalk_session_sup) of
-            undefined ->
-                {ok, Started} = beamtalk_session_sup:start_link(),
-                unlink(Started),
-                {Started, true};
-            Running ->
-                {Running, false}
-        end,
+    {SupKind, Sup} = beamtalk_test_boot:ensure_server(beamtalk_session_sup, [], #{unlink => true}),
+    Owned = SupKind =:= started,
     {ok, Session} = beamtalk_repl_ops:start_session(
         iolist_to_binary(["edit-author-", beamtalk_test_unique:id()]), Meta
     ),

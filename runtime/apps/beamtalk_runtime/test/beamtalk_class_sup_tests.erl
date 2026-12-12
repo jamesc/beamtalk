@@ -27,14 +27,8 @@ setup() ->
 %% its own budget opts; teardown restores it via supervisor:restart_child.
 setup(MonitorOpts) ->
     beamtalk_test_boot:registry(),
-    {SupPid, SupOwned} =
-        case whereis(beamtalk_class_sup) of
-            undefined ->
-                {ok, P} = beamtalk_class_sup:start_link(),
-                {P, true};
-            P ->
-                {P, false}
-        end,
+    {SupKind, SupPid} = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
+    SupOwned = SupKind =:= started,
     RestoreMonitor = displace_registered_monitor(),
     {ok, MonPid} = beamtalk_class_monitor:start_link(MonitorOpts),
     #{sup => SupPid, sup_owned => SupOwned, monitor => MonPid, restore_monitor => RestoreMonitor}.

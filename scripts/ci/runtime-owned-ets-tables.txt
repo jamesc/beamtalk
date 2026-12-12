@@ -1,0 +1,52 @@
+# Named ETS tables the runtime owns (BT-6052), read by scripts/ci/lint-test-hygiene.escript.
+# A test must reach these through the runtime's API, not `ets:insert/delete` them
+# directly. One table name per line. `-name` marks a name found in a runtime
+# `src/` file that is NOT a runtime-owned table (a user-facing/generic name); it
+# is listed so the drift check (every atom/macro table name in `src/` must appear
+# here) still passes. A table a test creates itself is never in this list.
+beamtalk_abi_refusals
+beamtalk_agg_class_stats
+beamtalk_agg_free_slots
+beamtalk_agg_pid
+beamtalk_agg_pid_keys
+beamtalk_announcement_by_class
+beamtalk_announcement_subs
+beamtalk_backing_module_index
+beamtalk_class_derived_cache
+beamtalk_class_metadata
+beamtalk_class_method_funs
+beamtalk_class_method_records
+beamtalk_class_pids
+beamtalk_class_static_call_keys
+beamtalk_class_subclass_index
+beamtalk_class_warnings
+beamtalk_debug_targets
+beamtalk_fifo_locks
+beamtalk_install_job_commits
+beamtalk_loaded_classes
+beamtalk_object_watch_pids
+beamtalk_pending_load_errors
+beamtalk_protocol_conforms_cache
+beamtalk_protocol_registry
+beamtalk_protocol_users
+beamtalk_protocol_uses
+beamtalk_remote_type_cache
+beamtalk_root_supervisor
+beamtalk_sessions
+beamtalk_sup_child_capacity
+beamtalk_supervisor_init_gates
+beamtalk_trace_events
+beamtalk_wi_user_bindings
+beamtalk_workspace_install_journal
+beamtalk_workspace_registry
+beamtalk_workspace_staging
+beamtalk_ws_conn_cap
+beamtalk_ws_log_subscribers
+beamtalk_xref_methods
+beamtalk_xref_references
+beamtalk_xref_senders
+beamtalk_xref_state_vars
+ssl_dist_opts
+xref_class_gen
+xref_gen_epoch
+-beamtalk_ets

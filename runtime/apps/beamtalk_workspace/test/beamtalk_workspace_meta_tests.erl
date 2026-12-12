@@ -303,13 +303,8 @@ spawned_actor_announcement_is_handled_test() ->
 
 %% True when this call started the bus (and so must stop it again).
 ensure_bus() ->
-    case whereis(beamtalk_announcements) of
-        undefined ->
-            {ok, _} = beamtalk_announcements:start_link(),
-            true;
-        _ ->
-            false
-    end.
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    Kind =:= started.
 
 register_module_when_not_started_test() ->
     stop_if_running(),
