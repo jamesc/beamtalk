@@ -9,7 +9,7 @@
 //! and reply tuples for actor (`gen_server`) methods.
 
 use super::super::method_frame::{MethodBoundary, MethodFrame};
-use super::super::{CoreErlangGenerator, Result, threaded_ir};
+use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -236,12 +236,11 @@ impl CoreErlangGenerator {
                 // assignment must bind. Lowered as the last statement the
                 // assignment would compile to its value only (a dropped write,
                 // `UnthreadedLocalAssignment`). So it lowers as a statement of
-                // its own and the reply reads the local back. A parenthesised
-                // `^ (t := e)` is not looked through (a new `unwrap_parens` would
-                // raise the paren-peel ceiling): it keeps the value-only lowering,
-                // which answers the right value, and `Bt6023RootAssignTest
-                // testActorParenthesisedRoot` pins that.
-                let assigned_local = match value.as_ref() {
+                // its own and the reply reads the local back. BT-6037: a
+                // parenthesised `^ (t := e)` is looked through the same way (the
+                // body loop below peels the parentheses of the statement it
+                // pushes, as for every non-last statement).
+                let assigned_local = match value.unwrap_parens() {
                     Expression::Assignment { target, .. } => match target.as_ref() {
                         Expression::Identifier(_) => Some(target.as_ref()),
                         _ => None,
@@ -433,6 +432,16 @@ impl CoreErlangGenerator {
         // BT-6023: a legacy clause lowers in cell mode like an instance method
         // (the caller has set the method selector).
         let span = block.span;
+        // The body lowers in cell mode, so its nested blocks must too
+        // (`cell_closures_apply` is the same predicate): refuse, rather than
+        // mix a cell body with threaded closures, when the clause is not in an
+        // actor method scope or is already inside a cell-mode body.
+        if !self.synced_calls_scope() || self.actor_closure.is_some() {
+            return Err(CodeGenError::Internal(format!(
+                "a top-level block body lowers in cell mode only inside an actor instance \
+                 method scope (span {span:?})"
+            )));
+        }
         self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 

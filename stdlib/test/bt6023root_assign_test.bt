@@ -16,6 +16,16 @@ TestCase subclass: Bt6023RootAssignTest
     self assert: (a parenRoot: 0) equals: 1
     a stop
 
+  testActorParenReadInReply =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a parenReadInReply: 2) equals: 7
+    a stop
+
+  testActorParenNested =>
+    a := Bt6023RootAssignActor spawn
+    self assert: (a parenNested: 0) equals: 1
+    a stop
+
   testActorReadInReply =>
     a := Bt6023RootAssignActor spawn
     self assert: (a readInReply: 2) equals: 7
@@ -43,6 +53,18 @@ TestCase subclass: Bt6023RootAssignTest
 
   testClassReadInReply =>
     self assert: (Bt6023RootAssignClass readInReply: 2) equals: 7
+
+  testClassParenPlain =>
+    self assert: (Bt6023RootAssignClass parenPlain: 0) equals: 1
+
+  testClassParenReadInReply =>
+    self assert: (Bt6023RootAssignClass parenReadInReply: 2) equals: 7
+
+  testValueParenPlain =>
+    self assert: (Bt6023RootAssignValue new parenPlain: 0) equals: 1
+
+  testValueParenReadInReply =>
+    self assert: (Bt6023RootAssignValue new parenReadInReply: 2) equals: 7
 
   testValuePlain => self assert: (Bt6023RootAssignValue new plain: 0) equals: 1
 

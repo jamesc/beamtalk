@@ -5,7 +5,7 @@
 //! (split from `conditionals.rs`).
 
 use super::super::gen_server::BodyExprKind;
-use super::super::statement_kinds::{StmtCx, StmtTail};
+use super::super::statement_kinds::StmtCx;
 use super::super::threaded_ir::{
     self, FrameId, RebindFrame, RebindFrameKind, ThreadedStmt, ThreadingMode, ValueRef,
     VersionPrefix, VersionedVar,
@@ -256,13 +256,7 @@ impl CoreErlangGenerator {
             match kind {
                 // C1
                 BodyExprKind::FieldAssignment => {
-                    self.lower_stmt_field_assignment(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
+                    self.lower_stmt_field_assignment(cx, &mut last_result, &mut stmts)?;
                 }
                 // C2/C3/C4
                 BodyExprKind::LocalAssignPure
@@ -274,13 +268,7 @@ impl CoreErlangGenerator {
                 // C5 — exempt from Bind modeling: no state version is
                 // produced or consumed, every binding is a plain local.
                 BodyExprKind::DestructureAssignment => {
-                    self.lower_stmt_destructure_assignment(
-                        cx,
-                        &mut StmtTail::Arm {
-                            last_result: &mut last_result,
-                        },
-                        &mut stmts,
-                    )?;
+                    self.lower_stmt_destructure_assignment(cx, &mut last_result, &mut stmts)?;
                 }
                 // ADR 0131 Phase 3: a loop or fold that is itself the statement of
                 // a `BranchArm` frame is a local-threading producer there. Its
