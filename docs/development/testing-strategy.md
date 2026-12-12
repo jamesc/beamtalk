@@ -32,6 +32,8 @@ cargo build --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 just test-rust           # fast tier: cargo-nextest over every test binary (minus the corpus tier) + doctests
+just test-rust-shard 2   # one `slice:2/N` shard of the fast tier, as CI's `test-rust (2)` runs it (N = `linux_rust_shards` in the Justfile)
+just check-rust-linux-partition  # proves the N shards together run every fast-tier test exactly once
 just test-benches-smoke  # criterion benches in test mode, one pass each (~1-2 min serial); nightly only, not in `ci` (BT-3886)
 just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059); nightly only, not in `ci`
 just test-corpus         # slow tier: the state-threading agreement/corpus proofs (~10 min); `ci-changed` and CI run it only when the compiler crates, `stdlib/`, `examples/` or the runtime's shared test fixtures change (`scripts/ci/corpus-gate.sh`)
@@ -1049,6 +1051,39 @@ just ci
 #   just test-bunit      # BUnit TestCase tests (grows continuously — see "BUnit Tests" above for a count command)
 #   just test-repl-protocol  # REPL TCP-protocol tests (~50s)
 ```
+
+### The Linux Rust shards (BT-6076, ADR 0159 step A)
+
+`ci.yml`'s `test-rust` job is one matrix job of nextest shards, `test-rust (1)`
+to `test-rust (N)`. Each shard checks out, builds from the shared Rust cache
+(one shard, shard 1, saves it on `main`) and runs `just test-rust-shard i`,
+which is `_test-rust` with the nextest partition `slice:i/N`. `slice:` deals the
+filtered list round-robin, so the slow tests spread over the shards; `count:`,
+which the macOS legs use, buckets per binary. `ci-ok` needs the one job id
+`test-rust`, so a failed or skipped shard fails it as the single job did, and no
+branch-protection rule changes.
+
+- **The count** is `linux_rust_shards` in the `Justfile`, one number. The matrix
+  lists shards `1..N`, and `scripts/ci/test_ci_platforms.py` fails if it does not.
+  The shard table of ADR 0159 decision 8 will own it.
+- **Every test runs once.** `just check-rust-linux-partition` (shard 2) lists the
+  unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
+  fails on a gap, an overlap or a stray test. It is `check-rust-partition
+  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
+- **Where the extras run.** Doctests, which nextest cannot partition, run in
+  shard 1, with `just test-hermetic-home` (shard 1 is the one that saves the
+  Rust cache, which that check's separately featured build can reuse). Shard 2
+  also runs the corpus-tier fixture readers. Shard 3 runs `check-cli-reference`.
+- **A test must not set a shard's floor.** Nextest runs one process per test, so
+  the longest test bounds the fastest possible shard. The construct matrix that
+  compiles through `erlc` (`generated_sources.rs`, BT-4020) was one 182-second
+  test; it is now one test per payload family, from the same sources, with the
+  same sampling stride counted over the whole list, and `per_family_tests!`'s
+  partition test, which fails when a payload has no family test or two.
+- **Where the time goes.** Each shard's job summary lists its slowest binaries and
+  tests (`scripts/ci/nextest_slowest.py`, from the `platform` nextest profile's
+  JUnit report). Pick the shard count from that, not from a guess; the aim is
+  under five minutes of tests per shard.
 
 ### Opt-in CI checks
 
