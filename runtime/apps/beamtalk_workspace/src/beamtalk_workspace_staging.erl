@@ -282,7 +282,7 @@ terminate(_Reason, _State) ->
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case in_project(Root, Dir, Path) andalso filelib:ensure_path(Dir) =:= ok of
+            case filelib:ensure_path(Dir) =:= ok andalso in_project(Root, Dir, Path) of
                 true -> filename:join(Dir, filename:basename(Path));
                 false -> Path
             end;
@@ -304,7 +304,30 @@ in_project(Root, Dir, Path) ->
     beamtalk_workspace_file:path_inside(Root, Path) orelse
         (not lists:member("..", filename:split(Path)) andalso
             same_device(filename:dirname(Path), Dir) andalso
-            has_marker_above(root_token(), filename:dirname(Path))).
+            marked_project(Root, filename:dirname(Path))).
+
+%% `has_marker_above/2` after making sure the marker exists. `_build` is not
+%% ours to keep: `beamtalk clean` (or anything else) deletes it while the node
+%% runs, and with the marker gone every differently spelled path would stage
+%% beside its target, in `src/`, for a hard kill to leave behind (BT-6026).
+%% `staging_name/1` has just recreated the staging directory, so the marker
+%% is written back with the token the node already holds.
+-spec marked_project(string(), string()) -> boolean().
+marked_project(Root, Dir) ->
+    case root_token() of
+        undefined ->
+            false;
+        Token ->
+            ensure_marker(Root, Token),
+            has_marker_above(Token, Dir)
+    end.
+
+-spec ensure_marker(string(), binary()) -> ok.
+ensure_marker(Root, Token) ->
+    case file:read_file(marker_file(Root)) of
+        {ok, Token} -> ok;
+        _ -> _ = file:write_file(marker_file(Root), Token), ok
+    end.
 
 %% The file in `<root>/_build/` that proves a directory is this workspace's
 %% project root: it holds the random token this node wrote at start.
