@@ -2212,7 +2212,7 @@ test-all: test-rust test-stdlib test-bunit test-integration test-mcp test-repl-p
 
 # Smoke test installed layout (install to temp dir, verify binary + compiler work)
 [unix]
-test-install: build-release build-stdlib
+test-install: build-release build-stdlib build-corpus
     #!/usr/bin/env bash
     set -euo pipefail
     echo "🧪 Smoke-testing installed layout..."
@@ -2220,7 +2220,11 @@ test-install: build-release build-stdlib
     cleanup() { rm -rf "$TMPDIR"; }
     trap cleanup EXIT
 
-    just install "$TMPDIR"
+    # BT-6047: `install`'s own dependencies (build-release build-stdlib build-corpus)
+    # are this recipe's, so they have already run; `just ci` runs this recipe with
+    # --no-deps after its own `build`, and a second pass would rebuild the Erlang
+    # runtime and stdlib beams the other ci groups are using.
+    just --no-deps install "$TMPDIR"
 
     # 1. Verify binary runs
     "$TMPDIR/bin/beamtalk" --version
