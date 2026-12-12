@@ -262,9 +262,6 @@ struct LoopGuards {
     /// BT-6015: a value-type method (`CodeGenContext::ValueType`, not a cell
     /// scope). Its field-write guard is the only one that stays.
     value_type: bool,
-    /// BT-6032: a cell scope whose nested-counted-loop guard is lifted (the
-    /// same as `cell_scope` unless [`Fault::KeepNestedCountedLoopGuard`]).
-    nested_counted_loops_lifted: bool,
 }
 
 impl LoopGuards {
@@ -289,16 +286,6 @@ impl LoopGuards {
     /// [`Self::field_writes_need_state`] in a value type).
     fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
-    }
-
-    /// BT-6032: a nested counted loop writing a threaded outer local forces
-    /// `StateAcc` outside a cell scope. In a cell scope an inner loop is
-    /// `DirectParams` or `TupleAcc` and returns its locals as a tuple that the
-    /// outer loop rebinds (BT-6098: every inner loop is one there, a tier-2
-    /// value call on a threaded local included). A value type keeps the guard
-    /// (`bt2363_nested_counted_loops`).
-    fn nested_counted_loops_need_state(self, effects: &BodyEffects) -> bool {
-        !self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation
     }
 
     /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
@@ -328,11 +315,6 @@ struct BodyEffects {
     /// mutation, or a destructure as the last expression). Always `None`
     /// outside that fault: both shapes lower in tuple-acc / direct-params.
     kept_mirror: Option<StateAccFallbackReason>,
-    /// Body has a nested counted loop (`timesRepeat:`/`to:do:`/`to:by:do:`)
-    /// that mutates a threaded outer local. The inner loop returns a `{value, StateAcc}`
-    /// tuple that must be unpacked via `element(2, …)` to thread the local back out —
-    /// incompatible with direct-params mode (which has no `StateAcc` to rebuild into).
-    has_nested_counted_loop_mutation: bool,
     /// Body has control-flow sub-expressions with field mutations.
     has_cf_mutations: bool,
     /// Body has inline conditionals writing to threaded locals.
@@ -413,16 +395,6 @@ impl BodyEffects {
         let cond_has_state_effects =
             condition.is_some_and(|c| condition_has_state_effects(generator, c, Some(body)));
 
-        // Detect a nested counted loop that mutates a threaded outer local.
-        // Outside a cell scope such an inner loop returns a `{value, StateAcc}` tuple that
-        // only a `StateAcc` outer loop can unpack; a cell scope lifts it
-        // (`LoopGuards::nested_counted_loops_need_state`).
-        let has_nested_counted_loop_mutation = body.body.iter().any(|s| {
-            Self::statement_and_producer_sites(generator, &s.expression)
-                .into_iter()
-                .any(|e| generator.expr_has_nested_counted_loop_threading(e, threaded_locals))
-        });
-
         // Guard: control-flow sub-expressions with field mutations (e.g.
         // `flag ifTrue: [self.n := ...]`). These generate `StateAcc`-dependent code.
         //
@@ -488,7 +460,6 @@ impl BodyEffects {
         Self {
             cond_has_state_effects,
             kept_mirror,
-            has_nested_counted_loop_mutation,
             has_cf_mutations,
             has_conditional_threaded_writes,
             has_nlr,
@@ -577,9 +548,6 @@ impl ThreadingPlan {
             value_type: matches!(context, CodeGenContext::ValueType)
                 && !generator.threads_no_actor_state()
                 && !fault!(KeepValueTypeLoopGuards),
-            nested_counted_loops_lifted: generator.threads_no_actor_state()
-                && !fault!(KeepCellLoopGuards)
-                && !fault!(KeepNestedCountedLoopGuard),
         };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
@@ -902,14 +870,18 @@ impl ThreadingPlan {
         if !allow_direct_params || threaded_locals.is_empty() {
             return false;
         }
+        // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
+        // threaded outer local does not force `StateAcc`. In a cell scope and
+        // a value type every inner loop is `DirectParams` or `TupleAcc` and
+        // returns its locals as a tuple that this loop rebinds. The other
+        // scopes cannot put this loop over a `StateAcc` one: a REPL input
+        // never lowers a loop as `DirectParams`
+        // (`nested_counted_loop_lift_corpus` proof 5), and a `state:` default
+        // compiles no loop
+        // (`loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none`).
         !guards.body_needs_state(body_analysis)
             && !effects.cond_has_state_effects
             && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
-            // BT-6032: lifted in a cell scope only. A value type keeps it
-            // (BT-6015): the inner loop's `{value, StateAcc}` tuple is
-            // unpacked through this loop's own `StateAcc`
-            // (`bt2363_nested_counted_loops` pins it).
-            && !guards.nested_counted_loops_need_state(effects)
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
@@ -979,8 +951,7 @@ impl ThreadingPlan {
             let diagnosed = Self::diagnose_guard_failure(guards, body_analysis, effects);
             if matches!(
                 diagnosed,
-                StateAccFallbackReason::NestedCountedLoopMutation
-                    | StateAccFallbackReason::ConditionStateEffects
+                StateAccFallbackReason::ConditionStateEffects
                     | StateAccFallbackReason::NestedListOpCrossScope
                     | StateAccFallbackReason::DestructureAsLastExpr
             ) {
@@ -1007,8 +978,6 @@ impl ThreadingPlan {
             reason.clone()
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
-        } else if guards.nested_counted_loops_need_state(effects) {
-            StateAccFallbackReason::NestedCountedLoopMutation
         } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
         } else if guards.conditional_writes_need_state(effects) {

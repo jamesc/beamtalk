@@ -1,42 +1,50 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6032 (`StateAcc` family B): a counted loop nested in another loop, whose
-//! body writes an outer local the outer loop threads, does not send the outer
-//! loop to `StateAcc` in a cell scope (an actor method, an actor closure, a
-//! class method).
+//! BT-6032 (`StateAcc` family B), BT-6095: a counted loop nested in another
+//! loop, whose body writes an outer local the outer loop threads, does not send
+//! the outer loop to `StateAcc` in any scope: a cell scope (an actor method, an
+//! actor closure, a class method; BT-6032) or a value type (BT-6095).
 //!
-//! **The invariant** (`LoopGuards::nested_counted_loops_need_state` in
-//! `control_flow/plan.rs`): in a cell scope an inner counted loop hands its
-//! threaded locals back as a tuple (`DirectParams` or `TupleAcc`, never
-//! `StateAcc`: proof 1b), and the outer loop rebinds them from it. Nothing in the
-//! outer loop's carrier is a `{value, StateAcc}` tuple, so the outer loop
-//! carries exactly its threaded locals and `DirectParams` is sound. The guard
-//! only ever held for a loop that is itself `StateAcc` (the inner tuple is
-//! unpacked through the outer `StateAcc`), which a value type still is
-//! (`bt2363_nested_counted_loops` pins it; BT-6015).
+//! **The invariant** (`ThreadingPlan::select_direct_params` in
+//! `control_flow/plan.rs`): an inner counted loop hands its threaded locals
+//! back as a tuple (`DirectParams` or `TupleAcc`, never `StateAcc`: proof 1b),
+//! and the outer loop rebinds them from it. Nothing in the outer loop's carrier
+//! is a `{value, StateAcc}` tuple, so the outer loop carries exactly its
+//! threaded locals and `DirectParams` is sound. BT-6095 lifted the value-type
+//! half and deleted the guard and its fault
+//! (`Fault::KeepNestedCountedLoopGuard`), so the pre-fix behaviour can no
+//! longer be switched on for a real compile, and the
+//! `NestedCountedLoopMutation` fallback label went with it (nothing produced it
+//! any more). A guard that came back would be labelled `Other` or
+//! `ControlFlowMutations`, which the verifier does not reject, so proofs 2 and
+//! 4 (a loop is `StateAcc` or it is not) are what catch a regression; proof 3
+//! only pins that the retired census name is never printed again.
 //!
 //! **Proofs**, over a generated grid (outer form x inner form x body shape x
 //! scope kind):
 //!
 //! 1. every cell compiles through the debug `ThreadedIr` verifier and each
 //!    module through `erlc`;
-//! 2. in a cell scope no loop is `StateAcc` at all, so none for
-//!    `NestedCountedLoopMutation` (the label this guard now has, instead of the
-//!    `ControlFlowMutations` / `Other("ValueType context")` masks it used to fall into);
-//! 3. with the guard put back ([`Fault::KeepNestedCountedLoopGuard`], the
-//!    pre-fix behaviour) every cell whose inner loop writes an outer local is
-//!    rejected by the verifier (`StateAccLoopForLiftedGuard`), the check that
-//!    fails before the change; a cell whose inner loop writes only its own
-//!    local is not rejected, so the grid is not vacuous;
-//! 4. the guard that stays, stays: the same shapes in a value type are
-//!    `StateAcc` for `NestedCountedLoopMutation`.
+//! 2. in every scope, a cell scope and a value type alike, no loop is
+//!    `StateAcc` at all, so none for `NestedCountedLoopMutation` (the label
+//!    this guard had, instead of the `ControlFlowMutations` /
+//!    `Other("ValueType context")` masks it used to fall into);
+//! 3. no cell carries the retired census label
+//!    (`StateAcc:NestedCountedLoopMutation`) and every cell passes the
+//!    verifier: cells whose inner loop writes an outer local and cells whose
+//!    inner loop writes only its own local are both counted, so the grid is
+//!    not vacuous;
+//! 4. a value type's nested-write cells are lowered the way a cell scope's
+//!    are (`DirectParams` or `TupleAcc`), which `bt2363_nested_counted_loops`
+//!    pinned as `StateAcc` before BT-6095;
+//! 5. the REPL, the one other scope, never lowers a loop as `DirectParams`, so
+//!    no outer loop sits over a `StateAcc` inner loop there.
 //!
 //! The runtime answers are `BUnit` cells:
 //! `stdlib/test/nested_counted_loop_lift_test.bt`.
 
 use super::{assert_all_compile_through_erlc, codegen, erlc_available, verifier_report};
-use crate::core_erlang::fault::Fault;
 use crate::core_erlang::threaded_ir::census::capture;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,13 +191,9 @@ fn cells(scopes: &[Scope]) -> Vec<Cell> {
 }
 
 /// The census lines of the loops of `src`: the (`meth=`, `mode=`) pairs.
-fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
-    let run = || capture(|| codegen(src)).1;
-    let lines = match fault {
-        Some(f) => crate::core_erlang::fault::with(f, run),
-        None => run(),
-    };
-    lines
+fn modes(src: &str) -> Vec<(String, String)> {
+    capture(|| codegen(src))
+        .1
         .iter()
         .filter_map(|l| {
             let meth = l.split("meth=").nth(1)?.split(' ').next()?.to_string();
@@ -222,15 +226,15 @@ fn nested_counted_loop_lift_grid_compiles_through_verifier_and_erlc() {
     assert_all_compile_through_erlc(&rows);
 }
 
-/// Proof 2: in a cell scope no loop is `StateAcc` (per cell, so a regression
+/// Proof 2: in every scope no loop is `StateAcc` (per cell, so a regression
 /// names its shape).
 #[test]
-fn cell_scope_nested_counted_loops_are_not_state_acc() {
+fn nested_counted_loops_are_not_state_acc_in_any_scope() {
     let mut loops_seen = 0;
-    for cell in cells(CELL_SCOPES) {
+    for cell in cells(ALL_SCOPES) {
         let src = module(cell.scope, &cell.method);
         super::assert_parses(&src);
-        let found = modes(&src, None);
+        let found = modes(&src);
         for (meth, mode) in &found {
             loops_seen += 1;
             assert!(
@@ -247,62 +251,114 @@ fn cell_scope_nested_counted_loops_are_not_state_acc() {
     );
 }
 
-/// Proof 3: the pre-fix guard (`KeepNestedCountedLoopGuard`) puts every
-/// nested-write cell back on `StateAcc`, which the verifier rejects.
+/// Proof 3: no cell, in any scope, carries the retired
+/// `NestedCountedLoopMutation` census label. The label no longer exists, so
+/// this cannot fail by itself: it is a name pin plus the verifier pass over
+/// the grid, and proofs 2 and 4 are the regression guards. Cells whose inner
+/// loop writes an outer local and cells that write only their own local are
+/// both counted, so the check is not vacuous.
 #[test]
-fn pre_fix_nested_counted_loop_guard_is_rejected_by_the_verifier() {
-    let mut rejected = 0;
-    let mut accepted = 0;
-    for cell in cells(CELL_SCOPES) {
+fn no_cell_carries_the_retired_nested_counted_loop_label() {
+    let mut writes_outer = 0;
+    let mut own_local = 0;
+    for cell in cells(ALL_SCOPES) {
         let src = module(cell.scope, &cell.method);
-        let report = verifier_report(&src, Some(Fault::KeepNestedCountedLoopGuard));
+        let found = modes(&src);
+        assert!(
+            found.iter().all(|(_, m)| m != NESTED_REASON),
+            "{:?}: {found:?}\n{}",
+            cell.scope,
+            cell.method
+        );
+        assert_eq!(
+            verifier_report(&src, None),
+            None,
+            "{:?}\n{}",
+            cell.scope,
+            cell.method
+        );
         if cell.writes_outer {
-            let report = report.unwrap_or_else(|| {
-                panic!(
-                    "{:?}: pre-fix guard not rejected\n{}",
-                    cell.scope, cell.method
-                )
-            });
-            assert!(
-                report.contains("StateAccLoopForLiftedGuard"),
-                "{:?}: {report}\n{}",
-                cell.scope,
-                cell.method
-            );
-            rejected += 1;
+            writes_outer += 1;
         } else {
-            assert_eq!(report, None, "{:?}\n{}", cell.scope, cell.method);
-            accepted += 1;
+            own_local += 1;
         }
     }
-    assert!(rejected > 200 && accepted > 5, "{rejected} {accepted}");
+    assert!(
+        writes_outer > 200 && own_local > 5,
+        "{writes_outer} {own_local}"
+    );
 }
 
-/// Proof 4: the guard that stays, stays. A value type's outer loop is still
-/// `StateAcc` for the nested counted loop (`bt2363_nested_counted_loops`), and
-/// now says so.
+/// Proof 4: a value type's nested-write cells are lowered like a cell scope's:
+/// `DirectParams` or `TupleAcc`, never `StateAcc` (it was `StateAcc` before
+/// BT-6095, `bt2363_nested_counted_loops`).
 #[test]
-fn value_type_keeps_the_nested_counted_loop_guard() {
+fn value_type_lowers_the_nested_counted_loop_like_a_cell_scope() {
     let mut checked = 0;
     for cell in cells(&[Scope::ValueType]) {
-        let src = module(cell.scope, &cell.method);
-        let found = modes(&src, None);
-        if cell.writes_outer {
-            assert!(
-                found.iter().any(|(_, m)| m == NESTED_REASON),
-                "{found:?}\n{}",
-                cell.method
-            );
-            checked += 1;
-        } else {
-            assert!(
-                found.iter().all(|(_, m)| m != NESTED_REASON),
-                "{found:?}\n{}",
-                cell.method
-            );
+        if !cell.writes_outer {
+            continue;
         }
+        let src = module(cell.scope, &cell.method);
+        let found = modes(&src);
+        assert!(!found.is_empty(), "{}", cell.method);
+        assert!(
+            found
+                .iter()
+                .all(|(_, m)| m == "DirectParams" || m == "TupleAcc"),
+            "{found:?}\n{}",
+            cell.method
+        );
+        checked += 1;
     }
     assert!(checked > 50, "{checked}");
+}
+
+/// Inner loops whose own guard (an inline conditional write of the outer
+/// local) is not lifted outside a cell scope or a value type: the shape that
+/// could make an inner loop `StateAcc` under a lifted outer loop.
+const CONDITIONAL_INNERS: &[&str] = &[
+    "2 timesRepeat: [true ifTrue: [t := t + 1]]",
+    "1 to: 2 do: [:x | x > 1 ifTrue: [t := t + x]]",
+    "1 to: 2 do: [:y | 1 to: 2 do: [:x | x > 1 ifTrue: [t := t + x]]]",
+];
+
+/// Proof 5 (REPL scope, the one scope that is neither a cell scope nor a value
+/// type): a REPL input's loops thread bindings, not locals, so no loop is ever
+/// `DirectParams`, and an outer loop cannot be `DirectParams` over a `StateAcc`
+/// inner loop. Every nested-write shape of the grid, plus inner loops with a
+/// conditional write, compiles as a REPL input (verifier on), as a top-level
+/// statement and inside a block literal that declares its own local, and none is
+/// `DirectParams`.
+#[test]
+fn repl_nested_counted_loops_are_never_direct_params() {
+    let mut loops = 0;
+    for outer in OUTERS {
+        for inner in INNERS.iter().chain(CONDITIONAL_INNERS) {
+            let body = outer.replace("{s}", inner);
+            for src in [
+                format!("t := 0.\n{body}.\nt\n"),
+                format!("[:ys | t := 0. {body}. t] value: 1\n"),
+            ] {
+                let (result, lines) = capture(|| super::ensure_relay_corpus::compile_repl(&src));
+                if let Err(e) = result {
+                    // A form the REPL itself rejects (parse) is not a counterexample.
+                    assert!(e.starts_with("parse error"), "{src}: {e}");
+                    continue;
+                }
+                for line in &lines {
+                    loops += 1;
+                    let mode = line
+                        .split("mode=")
+                        .nth(1)
+                        .unwrap_or_else(|| panic!("census line without mode=: {line}"))
+                        .trim();
+                    assert!(!mode.starts_with("DirectParams"), "{src}: {line}");
+                }
+            }
+        }
+    }
+    assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
 }
 
 /// Inner loops that carry a tier-2 value call on `t` (a literal block
@@ -341,7 +397,7 @@ fn tier2_inner_loops_nested_in_cell_scope_loops_are_never_state_acc() {
                 let src = module(scope, &method(scope, &format!("sa{o}x{i}"), outer, inner));
                 super::assert_parses(&src);
                 assert_eq!(verifier_report(&src, None), None, "{scope:?} {o} {i}");
-                let found = modes(&src, None);
+                let found = modes(&src);
                 assert!(
                     found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
                     "{scope:?} {o} {i}: {found:?}"

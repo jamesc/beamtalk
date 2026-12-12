@@ -208,8 +208,7 @@ mod registry {
         /// BT-6015: put the value-type loop guards back, so a self-send, a
         /// control-flow mutation or a conditional threaded-local write in a
         /// value-type loop body sends the loop to `StateAcc` (`LoopGuards` in
-        /// `plan.rs`; `StateAccLoopForLiftedGuard`). The nested counted-loop
-        /// guard was never lifted.
+        /// `plan.rs`; `StateAccLoopForLiftedGuard`).
         KeepValueTypeLoopGuards,
         /// BT-6033: put the retired list-op fallback mirror back, so a loop
         /// whose body holds a nested list op with a cross-scope mutation, or a
@@ -217,11 +216,6 @@ mod registry {
         /// (`NestedListOpCrossScope` / `DestructureAsLastExpr`;
         /// `StateAccLoopForLiftedGuard`).
         KeepListOpFallbackMirror,
-        /// BT-6032: put the nested-counted-loop guard back in a cell scope, so
-        /// a counted loop whose inner counted loop writes an outer local
-        /// sends the outer loop to `StateAcc` (`LoopGuards` in `plan.rs`;
-        /// `StateAccLoopForLiftedGuard`).
-        KeepNestedCountedLoopGuard,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).
