@@ -33,15 +33,13 @@
 use std::path::{Path, PathBuf};
 
 use beamtalk_parity_tests::drivers::{lsp::LspDriver, mcp::McpDriver};
-use beamtalk_parity_tests::pool::shared_repl;
+use beamtalk_parity_tests::pool::SharedRepl;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "lsp parity — run via `just test-parity`"]
-async fn lsp_capability_parity() {
+/// The LSP capability suite, run against the pooled workspace by `parity_suites`.
+pub async fn lsp_capability_parity(repl: &SharedRepl) {
     let staged = stage_widget_project().expect("stage widget project");
 
-    let repl = shared_repl().expect("start shared workspace");
-    let mut mcp = McpDriver::spawn(&repl).await.expect("spawn mcp driver");
+    let mut mcp = McpDriver::spawn(repl).await.expect("spawn mcp driver");
 
     // The MCP-side surfaces (docs / list_classes / complete) need the
     // project loaded into the shared workspace. Use `force=true` so a
@@ -83,7 +81,6 @@ async fn lsp_capability_parity() {
 
     lsp.close().await;
     mcp.close().await;
-    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),

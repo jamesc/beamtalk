@@ -96,7 +96,11 @@ ci: build
         names+=("$group")
         (
             start=$SECONDS
-            if ERL_EPMD_PORT="$epmd_port" just "$group" > "target/ci-logs/$group.log" 2>&1; then rc=0; else rc=$?; fi
+            # The two CPU-bound Rust groups yield to the groups that start BEAM nodes,
+            # whose tests have timeouts (a compiler-port call, a node boot) that a
+            # starved process misses.
+            case "$group" in ci-group-rust|ci-group-release|ci-group-relocation) prio="nice -n 10" ;; *) prio="" ;; esac
+            if ERL_EPMD_PORT="$epmd_port" $prio just "$group" > "target/ci-logs/$group.log" 2>&1; then rc=0; else rc=$?; fi
             echo "$rc $((SECONDS - start))" > "target/ci-logs/$group.status"
             exit "$rc"
         ) &
@@ -104,6 +108,7 @@ ci: build
         echo "▶ started $group (epmd port $epmd_port, log target/ci-logs/$group.log)"
     }
     ci_group ci-group-rust 4380
+    ci_group ci-group-release 4385
     ci_group ci-group-static 4381
     ci_group ci-group-lang 4382
     ci_group ci-group-erlang {{ test_epmd_port }}
@@ -113,6 +118,11 @@ ci: build
     for i in "${!pids[@]}"; do
         wait "${pids[$i]}" || true
     done
+    # core-diff-relocation builds a relocated worktree into this checkout's target/
+    # dir, overwriting the debug binaries and test executables every other group is
+    # using, so it runs alone, once they are done.
+    ci_group ci-group-relocation 4386
+    wait "${pids[-1]}" || true
     echo
     for group in "${names[@]}"; do
         read -r rc secs < "target/ci-logs/$group.status" || { rc=1; secs=0; }
@@ -143,18 +153,36 @@ ci-serial: build
     set -euo pipefail
     ci_group() { ERL_EPMD_PORT="$2" just "$1"; }
     ci_group ci-group-rust 4380
+    ci_group ci-group-release 4385
     ci_group ci-group-static 4381
     ci_group ci-group-lang 4382
     ci_group ci-group-erlang {{ test_epmd_port }}
     ci_group ci-group-workspace 4383
     ci_group ci-group-cluster 4384
+    ci_group ci-group-relocation 4386
 
-# ci group (BT-6047): the Rust test tiers and release-build checks. No BEAM node
-# at test time; the release-mode builds use their own target dirs.
+# ci group (BT-6047): the Rust test tiers. No BEAM node at test time. Every group runs
+# one `just` per recipe: several recipes take *ARGS, which would swallow the names
+# after them.
 [unix]
 ci-group-rust:
     just test-rust
-    just --no-deps test-corpus test-hermetic-home check-release-build core-diff-modes core-diff-relocation
+    just --no-deps test-corpus
+    just --no-deps test-hermetic-home
+
+# ci group (BT-6047): the release-build and Core Erlang snapshot checks, each of which
+# builds in its own target dir or worktree.
+[unix]
+ci-group-release:
+    just --no-deps check-release-build
+    just --no-deps core-diff-modes
+
+# ci group (BT-6047): `core-diff-relocation` alone. It points CARGO_TARGET_DIR at this
+# checkout's target/ while building a worktree at another path, which rewrites the
+# binaries and test executables in it, so `ci` runs it after every other group.
+[unix]
+ci-group-relocation:
+    just --no-deps core-diff-relocation
 
 # ci group (BT-6047): the checks that read generated files or sources, and the
 # editor-extension tests. `build` already ran, hence verify-generated-builtins
@@ -162,13 +190,24 @@ ci-group-rust:
 [unix]
 ci-group-static:
     just check-cli-reference
-    just --no-deps verify-generated-builtins check-codegen-boundary check-surface-drift test-grammar test-github-extension test-vscode
+    just --no-deps verify-generated-builtins
+    just --no-deps check-codegen-boundary
+    just --no-deps check-surface-drift
+    just --no-deps test-grammar
+    just --no-deps test-github-extension
+    just --no-deps test-vscode
 
 # ci group (BT-6047): the Beamtalk-language suites (`beamtalk test` and friends),
 # the examples and the learning guide.
 [unix]
 ci-group-lang:
-    just --no-deps test-stdlib test-bunit test-metamorphic test-examples build-examples test-learn verify-threaded-ir
+    just --no-deps test-stdlib
+    just --no-deps test-bunit
+    just --no-deps test-metamorphic
+    just --no-deps test-examples
+    just --no-deps build-examples
+    just --no-deps test-learn
+    just --no-deps verify-threaded-ir
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
 # is here because it runs Dialyzer (lint-erlang), as do EUnit and the install smoke
@@ -182,7 +221,10 @@ ci-group-erlang:
 # ci group (BT-6047): the suites that boot a workspace.
 [unix]
 ci-group-workspace:
-    just --no-deps test-integration test-mcp test-parity test-repl-protocol
+    just --no-deps test-integration
+    just --no-deps test-mcp
+    just --no-deps test-parity
+    just --no-deps test-repl-protocol
 
 # ci group (BT-6047): the same-host cluster e2e, which starts and stops its own epmd.
 [unix]
