@@ -115,6 +115,7 @@ pub(crate) mod fixture;
 pub mod fmt;
 pub(crate) mod fs_retry;
 pub mod generate;
+pub(crate) mod git_exec;
 pub mod lint;
 pub mod logs;
 pub mod new;

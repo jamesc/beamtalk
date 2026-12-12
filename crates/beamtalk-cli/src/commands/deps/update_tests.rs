@@ -9,12 +9,12 @@
 use super::cli::run_update;
 use super::graph::resolve_dependency_graph;
 use super::lockfile::{LockEntry, Lockfile};
+use crate::commands::test_support::run_git as git;
 use beamtalk_core::compilation::GitReference;
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::process::Command;
 use tempfile::TempDir;
 
 /// `name = "version"` lines for a `[dependencies]` table.
@@ -23,19 +23,6 @@ fn dep_lines(deps: &[(&str, &str)]) -> String {
         let _ = writeln!(out, "{n} = \"{v}\"");
         out
     })
-}
-
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// A registry index plus one git repo per published package.
