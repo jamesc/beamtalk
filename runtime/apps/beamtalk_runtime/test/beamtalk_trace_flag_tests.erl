@@ -45,10 +45,7 @@ setup() ->
     {ok, _} = application:ensure_all_started(telemetry),
     {ok, _} = application:ensure_all_started(telemetry_poller),
     {module, telemetry} = code:ensure_loaded(telemetry),
-    case whereis(beamtalk_trace_store) of
-        undefined -> {ok, _} = beamtalk_trace_store:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     ok = beamtalk_trace_store:disable(),
     ok = beamtalk_trace_store:disable_stats(),
     ok = beamtalk_trace_store:clear().
@@ -203,40 +200,35 @@ restart_keeps_the_runtime_choice_over_the_env() ->
     %% store restart even with the env set.
     application:set_env(beamtalk_runtime, tracing_stats, true),
     ok = beamtalk_trace_store:disable_stats(),
-    ok = beamtalk_test_proc:stop_if_bare(beamtalk_trace_store),
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _} = beamtalk_trace_store:start_link();
-        Old ->
-            MRef = erlang:monitor(process, Old),
-            exit(Old, kill),
-            receive
-                {'DOWN', MRef, process, Old, _} -> ok
-            end,
-            ok = wait_restart(Old)
-    end,
+    ok = restart_store(),
     ?assertNot(beamtalk_trace_store:stats_enabled()).
 
 app_env_turns_stats_on() ->
-    ok = beamtalk_test_proc:stop_if_bare(beamtalk_trace_store),
     persistent_term:erase(beamtalk_tracing_stats),
     application:set_env(beamtalk_runtime, tracing_stats, true),
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _} = beamtalk_trace_store:start_link();
-        Old ->
-            %% Started by the application: kill it and wait for the
-            %% supervisor's replacement to boot with the env set.
-            MRef = erlang:monitor(process, Old),
-            exit(Old, kill),
-            receive
-                {'DOWN', MRef, process, Old, _} -> ok
-            end,
-            ok = wait_restart(Old)
-    end,
+    ok = restart_store(),
     ?assert(beamtalk_trace_store:stats_enabled()),
     send(),
     ?assertEqual(1, served_calls()).
+
+%% Restart the trace store so init/1 runs again: a bare store is stopped and
+%% started afresh, a supervised one is killed and its replacement awaited.
+restart_store() ->
+    case beamtalk_test_proc:stop_if_bare(beamtalk_trace_store) of
+        ok ->
+            case whereis(beamtalk_trace_store) of
+                undefined ->
+                    _ = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+                    ok;
+                Old ->
+                    MRef = erlang:monitor(process, Old),
+                    exit(Old, kill),
+                    receive
+                        {'DOWN', MRef, process, Old, _} -> ok
+                    end,
+                    wait_restart(Old)
+            end
+    end.
 
 wait_restart(Old) ->
     wait_restart(Old, 100).
