@@ -713,8 +713,14 @@ tail(Bin, _) -> Bin.
 %% Counts from the surefire XML eunit wrote for the module (and its `_tests`
 %% companion, which eunit:test/2 on a module atom also runs).
 read_surefire(Dir, Mod) ->
-    Files = filelib:wildcard(filename:join(Dir, "TEST-" ++ Mod ++ "*.xml")) ++
-        filelib:wildcard(filename:join(Dir, "TEST-" ++ Mod ++ "_tests.xml")),
+    Files = [
+        F
+     || F <- [
+            filename:join(Dir, "TEST-" ++ Mod ++ ".xml"),
+            filename:join(Dir, "TEST-" ++ Mod ++ "_tests.xml")
+        ],
+        filelib:is_regular(F)
+    ],
     Xmls = [X || F <- lists:usort(Files), {ok, X} <- [file:read_file(F)]],
     Tests = lists:sum([attr(X, "tests") || X <- Xmls]),
     Fails = lists:sum([attr(X, "failures") + attr(X, "errors") || X <- Xmls]),
