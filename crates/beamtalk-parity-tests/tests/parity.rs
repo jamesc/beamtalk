@@ -8,6 +8,11 @@
 //!
 //! All `#[test]`s here are gated behind `#[ignore]` because they spawn real
 //! workspaces and child binaries. Invoke via `just test-parity`.
+//!
+//! BT-6047: the diagnostic and LSP parity suites are modules of this one test
+//! binary (they used to be the `diagnostic_parity` and `lsp_parity` binaries), so
+//! `just test-parity` links once and boots the pooled workspace
+//! (`pool::shared_repl`, one per process) once for all three.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,9 +23,57 @@ use beamtalk_parity_tests::drivers::{
 };
 use beamtalk_parity_tests::pool::{SharedRepl, shared_repl};
 
+#[path = "parity/diagnostic_parity.rs"]
+mod diagnostic_parity;
+#[path = "parity/lsp_parity.rs"]
+mod lsp_parity;
+
+/// The three suites share one pooled workspace and run one after another, so a suite
+/// that panics must not stop the others from running, and the workspace is stopped
+/// once, after the last. A filtered `cargo test` run is not supported: run the whole
+/// binary (`just test-parity`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "parity harness — run via `just test-parity`"]
-async fn parity_suite() {
+async fn parity_suites() {
+    use futures_util::FutureExt;
+    use std::panic::AssertUnwindSafe;
+
+    let repl = shared_repl().expect("start shared workspace");
+    let mut failed = Vec::new();
+    for (name, outcome) in [
+        (
+            "parity",
+            AssertUnwindSafe(parity_suite(&repl)).catch_unwind().await,
+        ),
+        (
+            "diagnostic_parity",
+            AssertUnwindSafe(diagnostic_parity::diagnostic_parity_corpus(&repl))
+                .catch_unwind()
+                .await,
+        ),
+        (
+            "lsp_parity",
+            AssertUnwindSafe(lsp_parity::lsp_capability_parity(&repl))
+                .catch_unwind()
+                .await,
+        ),
+    ] {
+        if outcome.is_err() {
+            failed.push(name);
+        }
+    }
+    // Stop the parity workspace so its loaded classes don't linger in BEAM
+    // node memory and bleed into other test runs (the workspace would
+    // otherwise stay alive for the 5-minute idle timeout).
+    beamtalk_parity_tests::pool::stop_workspace(&repl);
+    assert!(
+        failed.is_empty(),
+        "parity suites failed: {failed:?} (panic messages above)"
+    );
+}
+
+/// The value/load/lint/test corpus (`tests/parity/cases/*.parity.bt`).
+async fn parity_suite(repl: &SharedRepl) {
     let cases_dir = parity_root().join("cases");
     let case_paths = discover(&cases_dir).expect("discover parity cases");
     assert!(
@@ -29,11 +82,10 @@ async fn parity_suite() {
         cases_dir.display()
     );
 
-    let repl = shared_repl().expect("start shared workspace");
     // The MCP driver is shared across cases too — re-using a single child
     // process keeps wall-clock down.
-    let mut mcp = McpDriver::spawn(&repl).await.expect("spawn mcp driver");
-    let mut repl_driver = ReplDriver::connect(&repl)
+    let mut mcp = McpDriver::spawn(repl).await.expect("spawn mcp driver");
+    let mut repl_driver = ReplDriver::connect(repl)
         .await
         .expect("connect repl driver");
 
@@ -89,7 +141,7 @@ async fn parity_suite() {
                 staged_test_runner.as_deref(),
                 staged_mixed.as_deref(),
             );
-            let outcome = run_step(step, &resolved, &mut repl_driver, &mut mcp, &repl).await;
+            let outcome = run_step(step, &resolved, &mut repl_driver, &mut mcp, repl).await;
             if let Err(msg) = outcome {
                 failures.push(format!(
                     "[{}:{}] {} — {}",
@@ -103,11 +155,6 @@ async fn parity_suite() {
     }
 
     mcp.close().await;
-
-    // Stop the parity workspace so its loaded classes don't linger in BEAM
-    // node memory and bleed into other test runs (the workspace would
-    // otherwise stay alive for the 5-minute idle timeout).
-    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),

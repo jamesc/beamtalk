@@ -31,7 +31,8 @@ Beamtalk is a Smalltalk/Newspeak-inspired language compiling to BEAM via Rust. T
 ## CI Commands
 
 ```bash
-just ci          # Full CI checks
+just ci          # Everything ci.yml runs (minus the CI-only list in scripts/ci/ci-recipes.toml), independent groups in parallel
+just ci-serial   # The same groups one after another
 just build       # Build Rust + Erlang runtime
 just test        # Rust fast tier + stdlib + BUnit + runtime tests
 just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `test-rust (i)` matrix job runs it (N = `linux_rust_shards` in the Justfile; `just check-rust-linux-partition` proves the shards cover every test once)
