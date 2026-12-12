@@ -29,7 +29,10 @@ on who the callee is. Each caller maps `other` to its own error:
   is re-raised unchanged.
 """.
 
+-include("beamtalk.hrl").
+
 -export([classify/2, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
+-export([remote_call_timeout/0]).
 
 -export_type([classification/0, erpc_error/0, gone_opts/0]).
 
@@ -60,6 +63,16 @@ unreachable_node({nodedown, Node}, _Default) when is_atom(Node) -> Node;
 unreachable_node(_Reason, Default) -> Default.
 
 -type erpc_error() :: {node_down, node()} | timeout | {other, term()}.
+
+-doc """
+The timeout (ms) of a bounded call to a peer node (`?BT_REMOTE_CALL_TIMEOUT`):
+5000 unless the `beamtalk_runtime` application variable `remote_call_timeout_ms`
+says otherwise. A test of a timeout path sets it to a few hundred milliseconds
+rather than waiting out the default (BT-6081).
+""".
+-spec remote_call_timeout() -> pos_integer().
+remote_call_timeout() ->
+    application:get_env(beamtalk_runtime, remote_call_timeout_ms, ?BT_REMOTE_CALL_TIMEOUT_DEFAULT).
 
 -doc """
 `erpc:call/5` with its failure modes folded into one tagged result, so the

@@ -824,13 +824,21 @@ supervised_children_of(Module, Pids) ->
         instance_pids()
     ).
 
+%% How long `children_or_unreachable/1` waits for a supervisor to answer, in ms:
+%% 5000 unless the `beamtalk_runtime` application variable
+%% `which_children_timeout_ms` says otherwise. The override is for tests of the
+%% unreachable path (BT-6081); nothing sets it in production.
+-spec which_children_timeout() -> pos_integer().
+which_children_timeout() ->
+    application:get_env(beamtalk_runtime, which_children_timeout_ms, 5000).
+
 %% `which_children` with a bounded timeout. `dead` only for a gone supervisor.
 -spec children_or_unreachable(pid()) -> [tuple()] | dead | unreachable.
 children_or_unreachable(SupPid) when SupPid =:= self() ->
     unreachable;
 children_or_unreachable(SupPid) ->
     try
-        gen_server:call(SupPid, which_children, 5000)
+        gen_server:call(SupPid, which_children, which_children_timeout())
     catch
         exit:{noproc, _} ->
             dead;

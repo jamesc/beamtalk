@@ -27,7 +27,7 @@ runtime.
   before any new default seeds it (`migrate_state/3`'s read-before-seed,
   BT-3534), strip/re-attach the internal keys `beamtalk_shape_migration`
   never sees, and let a migration failure propagate as `{error, _}` so
-  `try_change_code/3`'s existing suspend-on-failure path (BT-3534) catches
+  `try_change_code/4`'s existing suspend-on-failure path (BT-3534) catches
   it — unchanged from before this delegation.
 
 **References:**
@@ -39,7 +39,7 @@ runtime.
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
-%% How long `try_change_code/3` waits for one actor before reporting `timeout`
+%% How long `try_change_code/4` waits for one actor before reporting `timeout`
 %% (the previous `sys` default of 5 s).
 -define(CHANGE_WAIT_MS, 5000).
 %% Bounds the resume after a successful change (BT-5084). The suspend and the
@@ -56,6 +56,7 @@ runtime.
     code_change/3,
     trigger_code_change/2,
     trigger_code_change/3,
+    trigger_code_change/4,
     failures_left_suspended/1
 ]).
 
@@ -130,18 +131,29 @@ Extra can be `#{module := Module}` to enable field migration (ADR 0123
 Phase 0, BT-3534). Calls sys:change_code/4 for each actor PID. Failures
 are collected but do not prevent other actors from being upgraded — and,
 per BT-3534, a failed actor is left **suspended** rather than resumed
-onto new code with its old-shaped state (see `try_change_code/3`).
+onto new code with its old-shaped state (see `try_change_code/4`).
 """.
 -spec trigger_code_change(atom(), [pid()], term()) ->
     {ok, non_neg_integer(), [{pid(), term()}]}.
 trigger_code_change(Module, Pids, Extra) ->
+    trigger_code_change(Module, Pids, Extra, #{}).
+
+-doc """
+`trigger_code_change/3` with options. `change_wait_ms` is how long to wait for one
+actor's change before reporting `timeout` (default 5000). A test of the timeout
+path passes a short one rather than waiting for the default to expire (BT-6081).
+""".
+-spec trigger_code_change(atom(), [pid()], term(), #{change_wait_ms => pos_integer()}) ->
+    {ok, non_neg_integer(), [{pid(), term()}]}.
+trigger_code_change(Module, Pids, Extra, Opts) ->
+    WaitMs = maps:get(change_wait_ms, Opts, ?CHANGE_WAIT_MS),
     PidCount = length(Pids),
     ?LOG_DEBUG("Triggering code_change", #{
         module => Module, actor_count => PidCount, domain => [beamtalk, runtime]
     }),
     Result = lists:foldl(
         fun(Pid, {ok, Upgraded, Failures}) ->
-            case try_change_code(Pid, Module, Extra) of
+            case try_change_code(Pid, Module, Extra, WaitMs) of
                 ok ->
                     {ok, Upgraded + 1, Failures};
                 {error, Reason} ->
@@ -239,7 +251,7 @@ finally overlaying `migrate/3`'s returned `ToVersion` as the new
 
 A migration failure (a raising `migrateFromVN:` hook, or a typed field left
 unset — see `beamtalk_shape_migration:migrate/3`) returns `{error, _}`
-unchanged: `code_change/3`'s caller, `try_change_code/3`, already treats any
+unchanged: `code_change/3`'s caller, `try_change_code/4`, already treats any
 non-`{ok, _}` return as "leave this pid suspended, state intact" (BT-3534) —
 the same suspend-on-failure contract the migration hook napkin spike
 (BT-3535) exercised, generalised here to the whole chain.
@@ -342,8 +354,8 @@ starts while the first migration is still running waits behind it, then retries.
 Only a migration that returned `{error, _}` stays suspended; it is logged at
 ERROR by the worker, and the reload reports those pids (`instances_suspended`).
 """.
--spec try_change_code(pid(), atom(), term()) -> ok | {error, term()}.
-try_change_code(Pid, Module, Extra) ->
+-spec try_change_code(pid(), atom(), term(), pos_integer()) -> ok | {error, term()}.
+try_change_code(Pid, Module, Extra, WaitMs) ->
     %% BT-5084: the suspend / change / resume sequence runs in its own process,
     %% so the suspension has an owner that outlives the caller's wait. If the
     %% reloading process dies or stops waiting (timeout), the worker still
@@ -363,7 +375,7 @@ try_change_code(Pid, Module, Extra) ->
             ok ->
                 CallerMon = erlang:monitor(process, Caller),
                 Alias ! {Alias, Result},
-                await_result_received(Module, Pid, Result, Alias, CallerMon);
+                await_result_received(Module, Pid, Result, Alias, CallerMon, WaitMs);
             _ ->
                 report_late_failure(Module, Pid, Result)
         end
@@ -380,7 +392,7 @@ try_change_code(Pid, Module, Extra) ->
                 #{reason => Other, domain => [beamtalk, runtime]}
             ),
             {error, {Other, worker_crashed}}
-    after ?CHANGE_WAIT_MS ->
+    after WaitMs ->
         erlang:demonitor(Mon, [flush]),
         case atomics:compare_exchange(Claim, 1, 0, 2) of
             ok ->
@@ -407,7 +419,7 @@ try_change_code(Pid, Module, Extra) ->
                     {Alias, LateResult} ->
                         Worker ! {result_received, Alias},
                         LateResult
-                after ?CHANGE_WAIT_MS ->
+                after WaitMs ->
                     unalias(Alias),
                     {error, timeout}
                 end
@@ -419,11 +431,13 @@ try_change_code(Pid, Module, Extra) ->
 %% acks a result it read; a failure with no ack and a dead caller is reported
 %% here. A caller that is alive yet never acks (it answered `timeout` in the
 %% instant the worker claimed) is covered by the bounded wait.
--spec await_result_received(atom(), pid(), ok | {error, term()}, reference(), reference()) -> ok.
-await_result_received(_Module, _Pid, ok, _Alias, CallerMon) ->
+-spec await_result_received(
+    atom(), pid(), ok | {error, term()}, reference(), reference(), pos_integer()
+) -> ok.
+await_result_received(_Module, _Pid, ok, _Alias, CallerMon, _WaitMs) ->
     erlang:demonitor(CallerMon, [flush]),
     ok;
-await_result_received(Module, Pid, Failure, Alias, CallerMon) ->
+await_result_received(Module, Pid, Failure, Alias, CallerMon, WaitMs) ->
     receive
         {result_received, Alias} ->
             erlang:demonitor(CallerMon, [flush]),
@@ -435,7 +449,7 @@ await_result_received(Module, Pid, Failure, Alias, CallerMon) ->
             after 0 ->
                 report_late_failure(Module, Pid, Failure)
             end
-    after ?CHANGE_WAIT_MS * 2 ->
+    after WaitMs * 2 ->
         erlang:demonitor(CallerMon, [flush]),
         report_late_failure(Module, Pid, Failure)
     end.
@@ -465,7 +479,7 @@ report_late_failure(_Module, _Pid, _Result) ->
     ok.
 
 %% The suspend / change_code / resume sequence for one actor. Runs in the
-%% `try_change_code/3` worker.
+%% `try_change_code/4` worker.
 %%
 %% Both `sys` calls wait with `infinity` the caller's wait is bounded on its own
 %% (?CHANGE_WAIT_MS), and a dead actor exits either call with `noproc`. A timeout
