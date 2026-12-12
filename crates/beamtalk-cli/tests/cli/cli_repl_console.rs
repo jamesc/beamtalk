@@ -383,6 +383,123 @@ fn journey_remove_class_after_flushed_renames_on_a_console_bt_6025() {
     );
 }
 
+/// The beamtalk-uat `counter_live` fixture's `src/counter.bt` (lower-case file
+/// name, a `count` reader), with its `test/counter_test.bt`.
+const UAT_COUNTER_SOURCE: &str = "// Copyright 2026 James Casey\n\
+// SPDX-License-Identifier: Apache-2.0\n\
+\n\
+/// J6's live counter: one actor whose state must survive a hot reload.\n\
+Actor subclass: Counter\n\
+  state: count :: Integer = 0\n\
+\n\
+  /// Add one and answer the new count.\n\
+  increment -> Integer => self.count := self.count + 1\n\
+\n\
+  /// The current count.\n\
+  count -> Integer => self.count\n";
+
+const UAT_COUNTER_TEST: &str = "// Copyright 2026 James Casey\n\
+// SPDX-License-Identifier: Apache-2.0\n\
+\n\
+TestCase subclass: CounterTest\n\
+\n\
+  testIncrement =>\n\
+    c := Counter spawn\n\
+    c increment\n\
+    self assert: c count equals: 1\n";
+
+/// BT-6025: the J6 step sequence exactly as beamtalk-uat sends it: its
+/// `counter_live` fixture (file `src/counter.bt`, not `Counter.bt`), every `n`
+/// answer before its `y`, `:changes` and `:dirty` before the flush, and the
+/// REPL must still be alive and answering after each confirmation prompt (the
+/// uat Windows run saw the REPL process exit with code 1 right after the
+/// `:remove-class Tally` prompt).
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn journey_exact_sequence_keeps_the_repl_alive_bt_6025() {
+    let project = cli_common::fixture_project();
+    let src = project.path().join("src");
+    std::fs::write(src.join("counter.bt"), UAT_COUNTER_SOURCE).expect("write counter.bt");
+    std::fs::create_dir_all(project.path().join("test")).unwrap();
+    std::fs::write(
+        project.path().join("test").join("counter_test.bt"),
+        UAT_COUNTER_TEST,
+    )
+    .unwrap();
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut repl = ConsoleRepl::start(project.path());
+    let within = Duration::from_mins(1);
+    let src_has = |text: &str| {
+        std::fs::read_dir(&src)
+            .unwrap()
+            .any(|e| std::fs::read_to_string(e.unwrap().path()).is_ok_and(|c| c.contains(text)))
+    };
+    let alive = |repl: &mut ConsoleRepl, what: &str| {
+        assert_eq!(
+            repl.eval("1 + 1", within).trim(),
+            "2",
+            "the REPL is not answering after {what}:\n{}",
+            repl.shown()
+        );
+    };
+
+    let out = repl.eval(":remove-method Counter nope", within);
+    assert!(out.contains("does not define #nope"), "{out:?}");
+
+    let out = repl.confirm(":rename-method Counter increment bump", "n", within);
+    assert!(out.contains("Aborted"), "{out:?}");
+    alive(&mut repl, "declining :rename-method");
+    let out = repl.confirm(":rename-method Counter increment bump", "y", within);
+    assert!(
+        !out.contains("Aborted") && !out.contains("Error"),
+        "{out:?}"
+    );
+    assert_eq!(repl.eval("Counter spawn bump", within).trim(), "1");
+
+    let out = repl.confirm(":flush-destructive", "n", within);
+    assert!(out.contains("Aborted"), "{out:?}");
+    assert!(src_has("increment ->"));
+    let out = repl.confirm(":flush-destructive", "y", within);
+    assert!(!out.to_lowercase().contains("conflict"), "{out:?}");
+    assert!(src_has("bump ->") && !src_has("increment ->"));
+
+    let out = repl.confirm(":rename-class Counter Tally", "n", within);
+    assert!(out.contains("Aborted"), "{out:?}");
+    let out = repl.confirm(":rename-class Counter Tally", "y", within);
+    assert!(
+        !out.contains("Aborted") && !out.contains("Error"),
+        "{out:?}"
+    );
+    assert_eq!(repl.eval("Tally spawn bump", within).trim(), "1");
+    assert!(src_has("Actor subclass: Counter"));
+    repl.eval(":changes", within);
+    let dirty = repl.eval(":dirty", within);
+    assert!(dirty.contains("Tally"), "{dirty:?}");
+    let out = repl.confirm(":flush-destructive", "y", within);
+    assert!(!out.to_lowercase().contains("conflict"), "{out:?}");
+    assert!(src_has("Actor subclass: Tally"));
+
+    let declined = repl.confirm(":remove-class Tally", "n", within);
+    assert!(declined.contains("Aborted"), "{declined:?}");
+    alive(&mut repl, "declining :remove-class");
+    let still = repl.eval("Tally spawn", within);
+    assert!(still.contains("Actor(Tally"), "{still:?}");
+    repl.confirm(":remove-class Tally", "y", within);
+    let gone = repl.eval("Tally spawn", within);
+    assert!(
+        gone.contains("not found") || gone.contains("Unresolved") || gone.contains("Error"),
+        "{gone:?}"
+    );
+    repl.confirm(":flush-destructive", "y", within);
+    assert!(!src_has("subclass: Tally"), "{}", repl.shown());
+}
+
 /// BT-5971: Ctrl-C at the console interrupts an evaluation that never ends,
 /// and the REPL answers the next line.
 #[test]
