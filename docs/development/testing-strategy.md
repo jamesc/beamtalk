@@ -646,7 +646,8 @@ shared helpers:
   runtime, it reads an application variable that defaults to the production value
   (`initialize_timeout_ms`, `remote_call_timeout_ms`, ...), and the test sets it for the
   call under test with `beamtalk_test_boot:with_app_env/4`, which restores it. Do not add
-  an `application:get_env` to a hot path for this. A converted test must still check the
+  an `application:get_env` to a per-message path (a plain sync send) for this; the spawn
+  and remote-call paths above do one per call, which their own cost dwarfs. A converted test must still check the
   same outcome and fail when the timeout path is broken.
 - `beamtalk_test_class:ensure_fixture_loaded/2` (replaces a stray class of the
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`

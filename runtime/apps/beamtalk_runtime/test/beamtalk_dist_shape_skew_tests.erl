@@ -1174,7 +1174,7 @@ timed_out_round_retried(Peer, PeerNode) ->
     try
         %% BT-6081: a short remote-call timeout on this node (the peer's first
         %% answer takes longer than it), set only for the round under test.
-        beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 300, fun() ->
+        beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 1000, fun() ->
             beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
             beamtalk_test_wait:until(
                 fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
@@ -1235,8 +1235,8 @@ fake_class_shape_entry_slow_once() ->
     ok = meck:expect(beamtalk_release_shapes, class_shape_entry, fun(C) ->
         case atomics:compare_exchange(Slow, 1, 0, 1) of
             ok ->
-                %% sleep: outlast the caller's shortened (300 ms) remote-call timeout once.
-                timer:sleep(1000);
+                %% sleep: outlast the caller's shortened (1 s) remote-call timeout once.
+                timer:sleep(2500);
             _Already ->
                 ok
         end,

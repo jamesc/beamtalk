@@ -33,20 +33,22 @@
 %%    only shrinks: more sites than the count fails (a new one), fewer fails too (lower
 %%    or delete the entry).
 %%
-%% 4. A test sleeps only to prove that something does NOT happen (BT-6081, ADR 0159
-%%    decision 4). A `timer:sleep/1` call, or a bare `receive after N -> ok end` (a
-%%    receive with no message clause), needs a `%% sleep: <why>` note on the same line
-%%    or in the comment block directly above it. Anything else that waits for a
-%%    condition uses `beamtalk_test_wait` (`until`, `value`, `sync`, `dead`, `class`);
-%%    a test of a timeout path passes a short timeout into the code under test.
-%%    A `receive` with a message clause and an `after` is a bounded wait for a message
-%%    and is not flagged. Existing un-noted sites are counted per file as kind `sleep`
-%%    in `test-hygiene-allowlist.txt`; that list only shrinks, like the others.
-%%
 %% 3. Drift check: every atom (or macro-resolved atom) table named in a runtime `src/`
 %%    `ets:` call must appear in `runtime-owned-ets-tables.txt`, so the list cannot
 %%    silently go stale. (Tables whose name only reaches `ets:new/2` through a variable
 %%    are not seen; add them by hand.)
+%%
+%% 4. A test sleeps only to prove that something does NOT happen (BT-6081, ADR 0159
+%%    decision 4). A `timer:sleep/1` call, or a `receive after N -> ok end` that is only a
+%%    wait (no message clause), needs a `%% sleep: <why>` note on the same line
+%%    or in the comment block directly above it. Anything else that waits for a
+%%    condition uses `beamtalk_test_wait` (`until`, `value`, `sync`, `dead`, `class`);
+%%    a test of a timeout path passes a short timeout into the code under test.
+%%    A `receive` with a message clause is flagged only when its `after N` clause
+%%    answers just `ok` (a wait to show no such message arrives); one whose `after`
+%%    raises or returns something else is a bounded wait for a message, not a sleep.
+%%    Existing un-noted sites are counted per file as kind `sleep` in
+%%    `test-hygiene-allowlist.txt`; that list only shrinks, like the others.
 
 -mode(compile).
 
