@@ -234,8 +234,13 @@ Measured on `6042a7e` (BT-6031 to BT-6034 merged) with the census body of
   `StateAcc` nodes, in source and tests. The only `StateAcc` in them is value-type test code:
   symphony 2 nodes (`test/codex/agent_runner_test.bt`) and buccaneer 6 nodes
   (`test/http1/bounded_stream_test.bt`).
-- **Value types: 153 nodes**, by reason, before BT-6019's label fix: `NoThreadedLocals` 54,
+- **Value types: 153 nodes**, by reason. Before BT-6019's label fix: `NoThreadedLocals` 54,
   `NestedCountedLoopMutation` 33, `ConditionStateEffects` 32, `Other` 24, `ControlFlowMutations` 10.
+  After it (same 153 nodes, the `ValueType context` mask no longer hides a named guard):
+  `ConditionStateEffects` 55, `NoThreadedLocals` 54, `NestedCountedLoopMutation` 33,
+  `ControlFlowMutations` 10, `Other` 1. The actor and class rows are unchanged in count (40 and 6)
+  and now read `ConditionStateEffects` 38 + 6, `NestedLoopIsStateAcc` 1 and
+  `Tier2ValueCallOnThreaded` 1 (previously the two actor and three class loop nodes read `Other`).
   They keep every map-mode branch, so none of `generate_pack_prefix`, `generate_exit_stateacc`,
   `append_repack_stateacc_doc` or the `while_loops.rs`, `counted_loops.rs`, `fold_driver.rs` and
   `emit.rs` map branches is actor/class-only. `list_op_needs_stateacc_fallback` was retired in BT-6033.
