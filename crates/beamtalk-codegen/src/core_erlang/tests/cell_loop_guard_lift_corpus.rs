@@ -681,3 +681,29 @@ fn repl_loops_are_never_direct_params_over_a_nested_fold() {
     }
     assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
 }
+
+/// BT-6033 tripwire: the one scope with no guard left is a non-cell,
+/// non-value-type, non-REPL `Actor` context (code compiled with no method
+/// selector, e.g. a `state:` default). No loop compiles there today, nested or
+/// not (`generate_expression: a state-threading construct answered a carrier`),
+/// so a `DirectParams` loop over a `StateAcc` fold cannot be built in it. If a
+/// loop in a `state:` default starts to compile, this fails: add the
+/// scope to the census above (and a guard if a pairing shows up).
+#[test]
+fn loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none() {
+    for body in [
+        "acc := 0. 1 to: 3 do: [:i | acc := acc + i]. acc",
+        "acc := 0. #(1, 2) do: [:x | acc := acc + x]. acc",
+        "acc := 0. 1 to: 3 do: [:i | #(1, 2) do: [:x | x > acc ifTrue: [acc := x]]]. acc",
+    ] {
+        let src = format!(
+            "Actor subclass: P\n  state: m = ([:items | {body}] value: #(1, 2))\n\n  get => self.m\n"
+        );
+        let report = verifier_report(&src, None)
+            .unwrap_or_else(|| panic!("a loop in a state default now compiles; census it:\n{src}"));
+        assert!(
+            report.contains("a state-threading construct answered a carrier"),
+            "{report}"
+        );
+    }
+}

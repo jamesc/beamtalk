@@ -233,8 +233,10 @@ impl LoopFamilyParam {
 /// its threaded locals.
 ///
 /// BT-6033: nor does a nested list op whose block mutates an outer local (in a
-/// cell scope or a value type it is a tuple-acc fold, its locals rebound
-/// through this loop's frame; a REPL loop is never direct-params), nor a
+/// cell scope or a value type it is a tuple-acc fold unless its own
+/// scope-independent guards, e.g. a tier-2 value call, say otherwise; its locals
+/// are rebound through this loop's frame; a REPL loop is never direct-params),
+/// nor a
 /// fold body ending in a destructure (its locals ride the tuple accumulator
 /// like a trailing `name := value`). The verifier rejects a `StateAcc` loop
 /// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
@@ -698,15 +700,15 @@ impl ThreadingPlan {
         // statement has its mode's shape (`FoldAccShapeMismatch`).
 
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
-        // In a cell scope or a value type a nested list op is a tuple-acc
-        // fold; a REPL input's loops never thread locals (`NoThreadedLocals`,
-        // so never direct-params). The one scope left is a non-cell,
-        // non-value-type, non-REPL `Actor` context (code compiled with no
-        // method selector, e.g. a `state:` default): no loop in the stdlib or
-        // BUnit census, nor any form tried, reaches it, and that is asserted
-        // by nothing but the census. Nothing else is left to guard. The
-        // census assertions in the loop-guard corpora prove no generated
-        // method pairs `StateAcc` under `DirectParams`;
+        // In a cell scope or a value type an inner fold that mutates an outer
+        // local is tuple-acc unless a scope-independent guard of its own
+        // (`has_tier2_threaded_assign`) keeps it on `StateAcc`; a REPL loop
+        // never threads locals, so is never direct-params. The one scope left
+        // is a non-cell, non-value-type, non-REPL `Actor` context (no method
+        // selector, e.g. a `state:` default): no loop compiles there at all
+        // today, which `loops_do_not_compile_in_a_state_default_...` pins as
+        // a tripwire. The census assertions in the loop-guard corpora prove no
+        // generated method pairs `StateAcc` under `DirectParams`;
         // `VerifyError::NestedStateAccFallbackUnderDirectParams` pins it over
         // hand-built IR.
 
