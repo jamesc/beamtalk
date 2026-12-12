@@ -9,7 +9,7 @@
 //! and reply tuples for actor (`gen_server`) methods.
 
 use super::super::method_frame::{MethodBoundary, MethodFrame};
-use super::super::{CoreErlangGenerator, Result, threaded_ir};
+use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -433,6 +433,16 @@ impl CoreErlangGenerator {
         // BT-6023: a legacy clause lowers in cell mode like an instance method
         // (the caller has set the method selector).
         let span = block.span;
+        // The body lowers in cell mode, so its nested blocks must too
+        // (`cell_closures_apply` is the same predicate): refuse, rather than
+        // mix a cell body with threaded closures, when the clause is not in an
+        // actor method scope or is already inside a cell-mode body.
+        if !self.synced_calls_scope() || self.actor_closure.is_some() {
+            return Err(CodeGenError::Internal(format!(
+                "a top-level block body lowers in cell mode only inside an actor instance \
+                 method scope (span {span:?})"
+            )));
+        }
         self.in_method_cell_scope(|g| g.lower_cell_actor_body(&block.body, span))
     }
 
