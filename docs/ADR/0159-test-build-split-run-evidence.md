@@ -26,7 +26,7 @@ This file holds the measurements behind [ADR 0159](0159-how-tests-are-built-spli
 
 All runs are successful runs. The pull-request sample is the 20 most recent successful runs that ran the code jobs (docs-only runs are left out).
 
-A limit of the pull-request sample: the `changes` job compares the run's merge commit against `github.event.pull_request.base.sha`. When that base lags `main`, the comparison includes commits the pull request did not make, and path-gated jobs start that its own diff does not call for. One such run was seen (`48996698170`, a docs-only pull request that ran the code jobs). The sample was not checked for this, so its medians may be too high. It is measured again once the bug is fixed.
+A limit of the pull-request sample: the `changes` job compares the run's merge commit against `github.event.pull_request.base.sha`. When that base lags `main`, the comparison includes commits the pull request did not make, and path-gated jobs start that its own diff does not call for. One such run was seen (`48996698170`, a docs-only pull request that ran the code jobs). The sample was not checked for this, so its medians may be too high. It is measured again once the bug is fixed (BT-6070).
 
 `corpus.yml` runs beside `ci.yml` on every push to `main`. Over 12 runs it used a median of 36.4 runner-minutes (shard 1: 20.0 min, shard 2: 14.8 min). So one merge costs about 166 runner-minutes on `main`.
 
