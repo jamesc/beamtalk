@@ -185,13 +185,13 @@ _match := (Erlang binary) match: _origBody with: _prevSource
 // => _
 
 _spanStart := _match at: 1
-// => _
+// => 53
 
 _spanLen := _match at: 2
-// => _
+// => 39
 
 _spanEnd := _spanStart + _spanLen
-// => _
+// => 92
 
 // The new method body. Same shape (selector + arrow + body), different
 // arithmetic — what the splice will write into the span on disk.
