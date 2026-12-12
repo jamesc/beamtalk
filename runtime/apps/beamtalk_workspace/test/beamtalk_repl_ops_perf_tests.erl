@@ -156,6 +156,32 @@ actor_stats_test_() ->
                 %% Verify response includes a value (empty map serialized by term_to_json)
                 ?assert(maps:is_key(<<"value">>, Decoded))
             end},
+            {"actor-stats warns that stats are off, as the shared fixture says", fun() ->
+                %% BT-5984: the MCP `actor_stats` tool matches this warning by
+                %% its prefix; the Rust side reads the same fixture.
+                Fixture = beamtalk_test_corpus:load_json_fixture([
+                    "runtime",
+                    "apps",
+                    "beamtalk_workspace",
+                    "test",
+                    "fixtures",
+                    "actor_stats_off.json"
+                ]),
+                #{<<"warning">> := Warning, <<"warning_prefix">> := Prefix} = Fixture,
+                Msg = beamtalk_test_repl:make_msg(<<"actor-stats">>, <<"test-1">>, <<"session-1">>),
+                ok = beamtalk_trace_store:disable_stats(),
+                ?assertMatch(
+                    {ok, _, <<>>, [Warning]},
+                    beamtalk_repl_ops_perf:handle_term(<<"actor-stats">>, #{}, Msg, self())
+                ),
+                ?assertEqual(Prefix, binary:part(Warning, 0, byte_size(Prefix))),
+                ok = beamtalk_trace_store:enable_stats(),
+                ?assertMatch(
+                    {ok, _, <<>>, []},
+                    beamtalk_repl_ops_perf:handle_term(<<"actor-stats">>, #{}, Msg, self())
+                ),
+                ok = beamtalk_trace_store:disable_stats()
+            end},
             {"actor-stats with actor filter", fun() ->
                 PidStr = list_to_binary(pid_to_list(self())),
                 Result = beamtalk_repl_ops_perf:handle(

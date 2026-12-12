@@ -334,9 +334,23 @@ async fn actor_stats_returns_value_or_placeholder() {
 async fn actor_stats_says_so_when_stats_are_off() {
     // BT-5984: the op answers an empty map plus a "stats are off" warning; the
     // tool must not render that as a bare empty result.
+    // The warning text is the one `beamtalk_repl_ops_perf` replies with; both
+    // sides read the shared fixture (AGENTS.md: no cross-language string
+    // contract without one).
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("runtime/apps/beamtalk_workspace/test/fixtures/actor_stats_off.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let warning = fixture["warning"].as_str().unwrap();
+    assert!(warning.starts_with(fixture["warning_prefix"].as_str().unwrap()));
+    assert!(warning.starts_with(crate::server::tools::traces::STATS_OFF_PREFIX));
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
         "value": {},
-        "warnings": ["stats are off; run `Tracing enableStats` (MCP: enable-stats) or `Tracing enable`"]
+        "warnings": [warning]
     })))
     .await;
     let result = mcp
@@ -344,7 +358,7 @@ async fn actor_stats_says_so_when_stats_are_off() {
         .await
         .unwrap();
     let text = call_text(&result);
-    assert!(text.contains("Stats are off"), "{text}");
+    assert!(text.contains("stats are off"), "{text}");
     assert!(text.contains("enable-stats"), "{text}");
 }
 

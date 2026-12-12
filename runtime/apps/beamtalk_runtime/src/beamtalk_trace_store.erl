@@ -248,8 +248,10 @@ enable_stats() ->
 
 -doc """
 Stop recording the aggregates. Sends then do no ETS or atomics work for
-tracing. The recorded numbers are kept but not served while stats are off
-(`stats_enabled/0`). Does not stop trace capture (`disable/0` does that).
+tracing, and the numbers are not served while stats are off
+(`stats_enabled/0`). Switching stats on again starts a fresh window: the
+counters are zeroed. Does not stop trace capture (`disable/0` does that): with
+tracing on and stats off the per-actor rows are not written either.
 """.
 -spec disable_stats() -> ok.
 disable_stats() ->
@@ -781,6 +783,7 @@ init([]) ->
     {ok, #state{sweep_timer = TimerRef}}.
 
 handle_call(enable_stats, _From, State) ->
+    start_stats_window(),
     persistent_term:put(?PT_STATS, true),
     ?LOG_INFO("Trace stats enabled", #{}),
     {reply, ok, State};
@@ -790,6 +793,7 @@ handle_call(disable_stats, _From, State) ->
     {reply, ok, State};
 handle_call(enable, _From, State) ->
     %% Tracing implies stats (BT-5984).
+    start_stats_window(),
     persistent_term:put(?PT_STATS, true),
     persistent_term:put(?PT_ENABLED, true),
     %% Trace capture needs the dispatch events' causal IDs (BT-4113).
@@ -1027,16 +1031,17 @@ fresh_counters() ->
 
 -doc "Initialise persistent_term defaults.".
 init_persistent_terms() ->
-    %% BT-5984: stats are off unless the app env turns them on at boot; a flag
-    %% left on by a crashed store (persistent_term outlives it) stays on.
-    case application:get_env(beamtalk_runtime, tracing_stats, false) of
-        true -> persistent_term:put(?PT_STATS, true);
-        _ -> ok
-    end,
+    %% BT-5984: stats are off unless the app env turns them on at boot. The
+    %% env only decides the first boot: a flag already set (persistent_term
+    %% outlives a crashed store) keeps the choice made at run time, so a
+    %% restart never undoes a `disableStats` or an `enableStats`.
     try persistent_term:get(?PT_STATS) of
         _ -> ok
     catch
-        error:badarg -> persistent_term:put(?PT_STATS, false)
+        error:badarg ->
+            persistent_term:put(
+                ?PT_STATS, application:get_env(beamtalk_runtime, tracing_stats, false) =:= true
+            )
     end,
     try persistent_term:get(?PT_ENABLED) of
         _ -> ok
@@ -2173,6 +2178,19 @@ do_clear() ->
     zero_class_slots(),
     drop_pid_data(),
     ok.
+
+-doc """
+Begin a fresh stats window when stats go from off to on (BT-5984): numbers
+recorded before an unrecorded gap would otherwise be merged with the new
+ones. Zeroes the class slots in place, as `clear/0` does (a send racing it
+lands in a zeroed slot, the tolerance `clear/0` already has). Nothing to do
+when stats are already on.
+""".
+start_stats_window() ->
+    case stats_enabled() of
+        true -> ok;
+        false -> zero_class_slots()
+    end.
 
 -doc "Zero every class-stats slot in place, keeping the rows.".
 zero_class_slots() ->

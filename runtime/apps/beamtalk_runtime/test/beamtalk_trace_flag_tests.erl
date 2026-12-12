@@ -31,6 +31,8 @@ flag_test_() ->
         {"enableStats while a send is in flight", fun enabled_during_in_flight_send/0},
         {"disableStats while a send is in flight", fun disabled_during_in_flight_send/0},
         {"the app env turns stats on at boot", fun app_env_turns_stats_on/0},
+        {"a restart keeps the runtime choice over the env",
+            fun restart_keeps_the_runtime_choice_over_the_env/0},
         {"the Tracing shim switches the flag", fun shim_switches_flag/0},
         {"a non-atom class or selector drops the sample", fun malformed_metadata_dropped/0},
         {"lifecycle aggregates follow the flag", fun lifecycle_follows_flag/0}
@@ -122,10 +124,13 @@ disable_stats_stops() ->
     ?assertEqual(1, raw_class_calls()),
     %% Not served while off, even though the number is kept.
     ?assertEqual(0, served_calls()),
+    %% Switching stats back on starts a fresh window: the numbers from before
+    %% the gap are not merged with the new ones.
     ok = beamtalk_trace_store:enable_stats(),
+    ?assertEqual(0, raw_class_calls()),
     send(),
-    ?assertEqual(2, raw_class_calls()),
-    ?assertEqual(2, served_calls()).
+    ?assertEqual(1, raw_class_calls()),
+    ?assertEqual(1, served_calls()).
 
 enable_implies_stats() ->
     ok = beamtalk_trace_store:enable(),
@@ -185,6 +190,25 @@ disabled_during_in_flight_send() ->
     ?assertEqual(1, raw_class_calls()),
     send(),
     ?assertEqual(1, raw_class_calls()).
+
+restart_keeps_the_runtime_choice_over_the_env() ->
+    %% The env decides the first boot only: a runtime disableStats survives a
+    %% store restart even with the env set.
+    application:set_env(beamtalk_runtime, tracing_stats, true),
+    ok = beamtalk_trace_store:disable_stats(),
+    ok = beamtalk_test_proc:stop_if_bare(beamtalk_trace_store),
+    case whereis(beamtalk_trace_store) of
+        undefined ->
+            {ok, _} = beamtalk_trace_store:start_link();
+        Old ->
+            MRef = erlang:monitor(process, Old),
+            exit(Old, kill),
+            receive
+                {'DOWN', MRef, process, Old, _} -> ok
+            end,
+            ok = wait_restart(Old)
+    end,
+    ?assertNot(beamtalk_trace_store:stats_enabled()).
 
 app_env_turns_stats_on() ->
     ok = beamtalk_test_proc:stop_if_bare(beamtalk_trace_store),

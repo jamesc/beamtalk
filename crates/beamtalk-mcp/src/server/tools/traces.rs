@@ -16,6 +16,12 @@ use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result, pretty_json,
 };
 
+/// How the `actor-stats` reply's warning starts while the runtime's per-class
+/// aggregates are off (BT-5984). The text is `beamtalk_repl_ops_perf`'s
+/// `?STATS_OFF_HINT`; both sides are pinned to
+/// `runtime/apps/beamtalk_workspace/test/fixtures/actor_stats_off.json`.
+pub(crate) const STATS_OFF_PREFIX: &str = "stats are off";
+
 #[tool_router(router = traces_tool_router, vis = "pub(crate)")]
 impl BeamtalkMcp {
     /// List all running actors in the workspace.
@@ -282,11 +288,9 @@ impl BeamtalkMcp {
         let stats_off = response
             .warnings
             .as_ref()
-            .and_then(|w| w.iter().find(|m| m.starts_with("stats are off")));
+            .and_then(|w| w.iter().find(|m| m.starts_with(STATS_OFF_PREFIX)));
         let text = match (stats_off, response.value) {
-            (Some(hint), _) => {
-                format!("Stats are off, so nothing was recorded. {hint}.")
-            }
+            (Some(hint), _) => format!("No stats were recorded: {hint}."),
             (None, Some(ref v)) => pretty_json(v),
             (None, None) => "No stats available.".to_string(),
         };

@@ -1,0 +1,4 @@
+{
+  "warning_prefix": "stats are off",
+  "warning": "stats are off; run `Tracing enableStats` (MCP: enable-stats) or `Tracing enable`"
+}
