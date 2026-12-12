@@ -10,11 +10,7 @@
 //! binding, and the loop kind. Every input the Phase 0 check accepts generates
 //! with the debug verifier on (a finding panics) and compiles through `erlc`.
 
-use crate::common::erlc_batched_in_temp_dir;
-use beamtalk_core::semantic_analysis::{AnalysisContext, analyse_full};
-use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
-use beamtalk_repl::codegen::generate_repl_expressions;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use crate::common::{erlc_batched_in_temp_dir, generate};
 
 const RECEIVERS: &[&str] = &[
     "(c isAlive: n)",
@@ -60,50 +56,13 @@ fn inputs() -> Vec<String> {
     out
 }
 
-/// `Some(code)` for an input the Phase 0 check accepts; `None` when it rejects
-/// it. Panics (the debug verifier, or a codegen error) fail the row.
-fn generate(src: &str, module: &str) -> Result<Option<String>, String> {
-    let (parsed, diags) = parse(lex_with_eof(src));
-    if !diags.is_empty() {
-        return Err(format!("parse: {diags:?}"));
-    }
-    let known = ["c", "n", "t"];
-    let analysis = analyse_full(&parsed, AnalysisContext::default().with_known_vars(&known));
-    if analysis
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-    {
-        return Ok(None);
-    }
-    let expressions: Vec<_> = parsed
-        .expressions
-        .into_iter()
-        .map(|s| s.expression)
-        .collect();
-    match catch_unwind(AssertUnwindSafe(|| {
-        generate_repl_expressions(&expressions, module)
-    })) {
-        Ok(Ok(code)) => Ok(Some(code)),
-        Ok(Err(e)) => Err(format!("codegen: {e:?}")),
-        Err(payload) => Err(format!(
-            "panic: {}",
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                .unwrap_or_default()
-        )),
-    }
-}
-
 #[test]
 fn repl_loop_body_conditional_receiver_corpus_compiles() {
     let mut failures = Vec::new();
     let mut compiled = Vec::new();
     for (i, src) in inputs().iter().enumerate() {
         let module = format!("bt4000_repl_{i}");
-        match generate(src, &module) {
+        match generate(src, &module, &["c", "n", "t"]) {
             Ok(Some(code)) => compiled.push((module, code, src.clone())),
             Ok(None) => {}
             Err(e) => failures.push(format!("{src}: {e}")),

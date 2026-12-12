@@ -20,11 +20,7 @@
 //! (exit by an error and by `^`) are pinned in the REPL protocol suite
 //! (`tests/repl-protocol/cases/bt4589_repeat_binding.btscript`).
 
-use crate::common::erlc_batched_in_temp_dir;
-use beamtalk_core::semantic_analysis::{AnalysisContext, analyse_full};
-use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
-use beamtalk_repl::codegen::generate_repl_expressions;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use crate::common::{erlc_batched_in_temp_dir, generate};
 
 /// Loop bodies (`EXIT` ends the loop): the issue's repro, a body that reads
 /// one binding into another, writes in a conditional arm, a fold, a counted
@@ -57,42 +53,6 @@ const POSITIONS: &[&str] = &[
 
 const KNOWN: &[&str] = &["cw", "ck", "x", "r"];
 
-/// `Ok(Some(code))` for an input the Phase 0 check accepts; `Ok(None)` when
-/// it rejects it. Panics (the debug verifier) and codegen errors are `Err`.
-fn generate(src: &str, module: &str) -> Result<Option<String>, String> {
-    let (parsed, diags) = parse(lex_with_eof(src));
-    if !diags.is_empty() {
-        return Err(format!("parse: {diags:?}"));
-    }
-    let analysis = analyse_full(&parsed, AnalysisContext::default().with_known_vars(KNOWN));
-    if analysis
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-    {
-        return Ok(None);
-    }
-    let expressions: Vec<_> = parsed
-        .expressions
-        .into_iter()
-        .map(|s| s.expression)
-        .collect();
-    match catch_unwind(AssertUnwindSafe(|| {
-        generate_repl_expressions(&expressions, module)
-    })) {
-        Ok(Ok(code)) => Ok(Some(code)),
-        Ok(Err(e)) => Err(format!("codegen: {e:?}")),
-        Err(payload) => Err(format!(
-            "panic: {}",
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                .unwrap_or_default()
-        )),
-    }
-}
-
 /// Every row as `(repeat input, whileTrue: twin)`.
 fn rows() -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -123,7 +83,10 @@ fn repl_repeat_agrees_with_while_true() {
     let mut rejected = 0;
     for (i, (repeat, twin)) in rows().iter().enumerate() {
         let module = format!("bt4589_repl_{i}");
-        match (generate(repeat, &module), generate(twin, &module)) {
+        match (
+            generate(repeat, &module, KNOWN),
+            generate(twin, &module, KNOWN),
+        ) {
             (Ok(Some(code)), Ok(Some(twin_code))) => {
                 if code != twin_code {
                     failures.push(format!(
@@ -171,7 +134,7 @@ fn repl_repeat_agrees_with_while_true() {
 #[test]
 fn bt4589_repro_threads_the_bindings() {
     let src = "cw := 0\n[cw := cw + 1. cw >= 3 ifTrue: [Error signal: \"done\"]] repeat";
-    let code = generate(src, "bt4589_repro")
+    let code = generate(src, "bt4589_repro", KNOWN)
         .expect("generates")
         .expect("Phase 0 accepts the repro");
     assert!(

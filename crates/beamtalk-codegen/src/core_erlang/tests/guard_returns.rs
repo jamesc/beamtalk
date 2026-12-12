@@ -9,20 +9,6 @@
 
 use super::*;
 
-fn codegen(src: &str) -> String {
-    let (module, diagnostics) = parse_normalised(src);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
-        "fixture failed to parse: {diagnostics:?}"
-    );
-    let code = generate_module(&module, CodegenOptions::new("guards").with_source(src))
-        .expect("codegen should succeed");
-    assert_compiles_through_erlc("guards", &code);
-    code
-}
-
 fn assert_no_nlr_frame(code: &str) {
     for marker in ["make_ref", "NlrToken"] {
         assert!(
@@ -34,11 +20,12 @@ fn assert_no_nlr_frame(code: &str) {
 
 #[test]
 fn canonical_class_side_guard_has_no_try() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: Canon\n\
          \x20 class sealed canon: bytes :: Binary -> Binary =>\n\
          \x20   (bytes class) name =:= #Binary ifTrue: [^bytes]\n\
          \x20   Binary fromIolist: bytes\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -49,12 +36,13 @@ fn canonical_class_side_guard_has_no_try() {
 
 #[test]
 fn object_method_guard_has_no_try() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: G\n\
          \x20 sign: x =>\n\
          \x20   x > 0 ifTrue: [^1]\n\
          \x20   x < 0 ifTrue: [^-1]\n\
          \x20   0\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert_eq!(
@@ -68,20 +56,21 @@ fn object_method_guard_has_no_try() {
 
 #[test]
 fn value_method_guard_has_no_try() {
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: V\n\
          \x20 state: n :: Integer = 0\n\
          \x20 clamp: x :: Integer =>\n\
          \x20   x < 0 ifTrue: [^self]\n\
          \x20   x ifNil: [^self]\n\
          \x20   self withN: x\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
 }
 
 #[test]
 fn actor_method_guard_has_no_try() {
-    let code = codegen(
+    let code = codegen_checked(
         "Actor subclass: A\n\
          \x20 state: count :: Integer = 0\n\
          \x20 bump: x :: Integer =>\n\
@@ -89,6 +78,7 @@ fn actor_method_guard_has_no_try() {
          \x20   x > 10 ifTrue: [^#big]\n\
          \x20   self.count := self.count + x\n\
          \x20   #small\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
 }
@@ -97,7 +87,7 @@ fn actor_method_guard_has_no_try() {
 fn expect_directive_in_absorbed_statements_compiles() {
     // The statements after a guard move into its falling branch, a
     // statement-level `@expect` directive with them.
-    let code = codegen(
+    let code = codegen_checked(
         "Actor subclass: E\n\
          \x20 state: value = 0\n\
          \x20 bump => self.value := self.value + 1\n\
@@ -105,6 +95,7 @@ fn expect_directive_in_absorbed_statements_compiles() {
          \x20   n <= 0 ifTrue: [^\"skipped\"]\n\
          \x20   @expect lint \"trailing ^ under test\"\n\
          \x20   ^self bump\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
 }
@@ -114,12 +105,13 @@ fn typed_comparison_guard_needs_no_helper() {
     // BT-4452: a literal left operand and a proven numeric right one lower
     // `0 < 5` to a bare BIF, a Boolean by construction, so the condition
     // needs no helper.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: G\n\
          \x20 sign: x :: Integer =>\n\
          \x20   0 < 5 ifTrue: [^1]\n\
          \x20   0 > 2.5 ifTrue: [^-1]\n\
          \x20   x\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(!code.contains("beamtalk_guard_return"), "{code}");
@@ -131,12 +123,13 @@ fn literal_receiver_guard_with_an_unproven_right_operand_is_decided_by_the_helpe
     // not trusted) and sends a non-number its reflected hook, which may
     // answer a non-Boolean. The guard stays a direct return, its condition
     // decided by `beamtalk_guard_return` as on a declared receiver.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: G\n\
          \x20 sign: x :: Integer =>\n\
          \x20   0 < x ifTrue: [^1]\n\
          \x20   0 > x ifTrue: [^-1]\n\
          \x20   0\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -152,12 +145,13 @@ fn declared_param_guard_clause_keeps_the_direct_return() {
     // guard and its dispatching arm may answer a non-Boolean. The guard
     // clause is still a direct return, with the condition decided by
     // `beamtalk_guard_return`, even though `^self one` has effects.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: G\n\
          \x20 class sealed one => 1\n\
          \x20 class sealed guard: x :: Integer =>\n\
          \x20   x > 0 ifTrue: [^self one]\n\
          \x20   2\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -171,11 +165,12 @@ fn declared_param_guard_clause_keeps_the_direct_return() {
 fn declared_param_two_branch_and_tail_guards_keep_their_frame() {
     // Not a Boolean by construction, and no helper decides a two-branch
     // conditional: the frame stays (BT-4823).
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: W\n\
          \x20 field: n :: Integer = 0\n\
          \x20 clamp: x :: Integer =>\n\
          \x20   x > 100 ifTrue: [^self withN: 100] ifFalse: [self withN: x]\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -184,12 +179,13 @@ fn declared_param_two_branch_and_tail_guards_keep_their_frame() {
 fn guard_with_effectful_return_on_non_boolean_receiver_keeps_its_frame() {
     // `self withN: 0` would run outside the receiver's own `ifTrue:` once
     // rewritten, so only a Boolean by construction may take this shape.
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: W\n\
          \x20 field: n :: Integer = 0\n\
          \x20 clamp: x =>\n\
          \x20   x < 0 ifTrue: [^self withN: 0]\n\
          \x20   self withN: x\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -199,12 +195,13 @@ fn guard_with_effectful_return_on_typed_comparison_has_no_frame() {
     // BT-4452: with a literal left operand and a proven numeric right one,
     // `0 > 1` is a bare BIF, so the effectful `^self withN: 0` (and every
     // other guard shape) is exact as rewritten.
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: W\n\
          \x20 field: n :: Integer = 0\n\
          \x20 clamp: x :: Integer =>\n\
          \x20   0 > 1 ifTrue: [^self withN: 0]\n\
          \x20   100 < $a ifTrue: [^self withN: 100] ifFalse: [self withN: x]\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(!code.contains("beamtalk_guard_return"), "{code}");
@@ -215,12 +212,13 @@ fn literal_receiver_two_branch_guard_with_an_unproven_right_operand_keeps_its_fr
     // ADR 0116 § Addendum (BT-5176): `100 < x` is no longer a Boolean by
     // construction, and no helper decides a two-branch conditional whose
     // values have effects, so the frame stays, as on a declared receiver.
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: W\n\
          \x20 field: n :: Integer = 0\n\
          \x20 clamp: x :: Integer =>\n\
          \x20   0 > x ifTrue: [^self withN: 0]\n\
          \x20   100 < x ifTrue: [^self withN: 100] ifFalse: [self withN: x]\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -230,11 +228,12 @@ fn untyped_receiver_guard_is_decided_by_the_helper() {
     // BT-4244: a receiver that is not a Boolean may implement `ifTrue:`
     // itself and must still be sent it, with a block that returns from the
     // method; `beamtalk_guard_return` does that without an NLR frame.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: U\n\
          \x20 sign: x =>\n\
          \x20   x ifFalse: [^1]\n\
          \x20   0\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -245,12 +244,13 @@ fn untyped_receiver_guard_is_decided_by_the_helper() {
 
 #[test]
 fn closure_nlr_keeps_its_frame() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: F\n\
          \x20 find: x in: items =>\n\
          \x20   x isNil ifTrue: [^nil]\n\
          \x20   items do: [:e | e =:= x ifTrue: [^e]]\n\
          \x20   nil\n",
+        "guards",
     );
     assert!(
         code.contains("call 'erlang':'throw'") && code.contains("make_ref"),
@@ -280,7 +280,7 @@ fn reflected_source_keeps_the_guard_as_written() {
                \x20 sign: x :: Integer =>\n\
                \x20   x > 0 ifTrue: [^1]\n\
                \x20   0\n";
-    let code = codegen(src);
+    let code = codegen_checked(src, "guards");
     assert_no_nlr_frame(&code);
     let texts = binary_literal_texts(&code);
     assert!(
@@ -293,11 +293,12 @@ fn reflected_source_keeps_the_guard_as_written() {
 fn xref_pairs_receiver_types_with_the_sends_as_written() {
     // An `ifFalse:` guard's rewrite swaps the branch order; xref must still
     // pair each send with its own receiver.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: X\n\
          \x20 m: x =>\n\
          \x20   x == 1 ifFalse: [^3 printString]\n\
          \x20   \"abc\" size\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     for (selector, recv_type) in [("printString", "Integer"), ("size", "String")] {
@@ -321,24 +322,26 @@ fn typed_comparison_guard_on_every_method_kind_has_no_frame() {
     // comparison bare, so every guard shape compiles as a direct return. A
     // number literal receiver needs a proven right operand too (ADR 0116
     // § Addendum, BT-5176); with a declared one the helper decides it.
-    let class_side = codegen(
+    let class_side = codegen_checked(
         "Object subclass: K\n\
          \x20 class sealed one => 1\n\
          \x20 class sealed pick: x :: Integer =>\n\
          \x20   0 < 1 ifTrue: [^self one]\n\
          \x20   x\n",
+        "guards",
     );
     assert_no_nlr_frame(&class_side);
     assert!(
         !class_side.contains("beamtalk_guard_return"),
         "{class_side}"
     );
-    let class_side_tested = codegen(
+    let class_side_tested = codegen_checked(
         "Object subclass: K\n\
          \x20 class sealed one => 1\n\
          \x20 class sealed pick: x :: Integer =>\n\
          \x20   0 < x ifTrue: [^self one]\n\
          \x20   2\n",
+        "guards",
     );
     assert_no_nlr_frame(&class_side_tested);
     assert!(
@@ -346,11 +349,12 @@ fn typed_comparison_guard_on_every_method_kind_has_no_frame() {
         "{class_side_tested}"
     );
 
-    let literal_left = codegen(
+    let literal_left = codegen_checked(
         "Object subclass: L\n\
          \x20 pick: s =>\n\
          \x20   \"m\" < s ifTrue: [^s size]\n\
          \x20   0\n",
+        "guards",
     );
     assert_no_nlr_frame(&literal_left);
     assert!(
@@ -364,11 +368,12 @@ fn shadowed_typed_parameter_keeps_its_frame() {
     // A block parameter named like the typed parameter makes it untrusted
     // (`trusted_param_types`), so `x > 0` may dispatch and the effectful
     // guard keeps its NLR frame.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: S\n\
          \x20 pick: x :: Integer =>\n\
          \x20   x > 0 ifTrue: [^x abs]\n\
          \x20   x ifNotNil: [:x | x]\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -404,7 +409,10 @@ fn dispatched_typed_comparison_is_reported() {
 fn same_file_extension_guard_compiles() {
     // A same-file `X >> m` is folded into X (BT-4721) and lowered like a body
     // method; before BT-4452 its recorded guards made the compile fail.
-    codegen("Object subclass: X\n  n => 1\nX >> pick: x =>\n    x > 0 ifTrue: [^1]\n    2\n");
+    codegen_checked(
+        "Object subclass: X\n  n => 1\nX >> pick: x =>\n    x > 0 ifTrue: [^1]\n    2\n",
+        "guards",
+    );
 }
 
 #[test]
@@ -426,12 +434,13 @@ fn and_or_guard_of_booleans_has_no_frame() {
     // BT-4496: an inlined `and:`/`or:` of Booleans by construction (here
     // `=:=`, `==` and literal-receiver comparisons) is a Boolean, so every guard shape
     // on it compiles as a direct return with no helper.
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: A\n\
          \x20 field: n :: Integer = 0\n\
          \x20 clamp: x :: Integer =>\n\
          \x20   (0 > 1 or: [100 < 2.5]) ifTrue: [^self withN: 0]\n\
          \x20   (x =:= 5 and: [x == 5]) ifTrue: [^self withN: 5] ifFalse: [self withN: x]\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(!code.contains("beamtalk_guard_return"), "{code}");
@@ -439,12 +448,13 @@ fn and_or_guard_of_booleans_has_no_frame() {
 
 #[test]
 fn and_guard_with_non_boolean_operand_keeps_its_frame() {
-    let code = codegen(
+    let code = codegen_checked(
         "Value subclass: A\n\
          \x20 field: n :: Integer = 0\n\
          \x20 pick: x =>\n\
          \x20   (x =:= 0 and: [x foo]) ifTrue: [^self withN: 0]\n\
          \x20   self withN: 1\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -482,7 +492,7 @@ fn two_branch_tail_returns_have_no_frame_on_every_method_kind() {
              \x20   x ifTrue: [^#yes] ifFalse: [^#no]\n",
         ),
     ] {
-        let code = codegen(src);
+        let code = codegen_checked(src, "guards");
         assert_no_nlr_frame(&code);
         assert!(
             !code.contains("call 'erlang':'throw'"),
@@ -501,9 +511,10 @@ fn two_branch_tail_returns_have_no_frame_on_every_method_kind() {
 
 #[test]
 fn two_branch_tail_if_false_if_true_sends_the_selector_as_written() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 both: x => x ifFalse: [^1] ifTrue: [^2]\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -515,10 +526,11 @@ fn two_branch_tail_if_false_if_true_sends_the_selector_as_written() {
 
 #[test]
 fn two_branch_tail_nested_in_an_inlined_conditional_has_no_frame() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 nested: x inner: y =>\n\
          \x20   x =:= 1 ifTrue: [y ifTrue: [^1] ifFalse: [^2]] ifFalse: [^3]\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(
@@ -529,9 +541,10 @@ fn two_branch_tail_nested_in_an_inlined_conditional_has_no_frame() {
 
 #[test]
 fn two_branch_tail_on_a_boolean_by_construction_needs_no_helper() {
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 both: x => x =:= 1 ifTrue: [^#yes] ifFalse: [^#no]\n",
+        "guards",
     );
     assert_no_nlr_frame(&code);
     assert!(!code.contains("beamtalk_guard_return"), "{code}");
@@ -542,10 +555,11 @@ fn two_branch_tail_with_a_send_value_keeps_its_frame() {
     // The residue BT-4998 leaves for the owner (options A/B): a value with a
     // send is evaluated inside the block a non-Boolean receiver calls, which
     // the helper cannot do without a closure and a frame.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 foo: n => n\n\
          \x20 both: x => x ifTrue: [^self foo: 1] ifFalse: [^self foo: 2]\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -553,11 +567,12 @@ fn two_branch_tail_with_a_send_value_keeps_its_frame() {
 #[test]
 fn two_branch_tail_with_a_non_tail_conditional_keeps_its_frame() {
     // Not in tail position: the receiver's answer is not the method's result.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 both: x =>\n\
          \x20   x ifTrue: [^#yes] ifFalse: [^#no]\n\
          \x20   #unreachable\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
 }
@@ -567,9 +582,10 @@ fn two_branch_tail_with_a_class_reference_keeps_its_frame() {
     // A class reference is a registry lookup that raises `class_not_found`;
     // the helper evaluates both values before sending, which would move that
     // error ahead of the receiver's own `does_not_understand`.
-    let code = codegen(
+    let code = codegen_checked(
         "Object subclass: T\n\
          \x20 both: x => x ifTrue: [^Object] ifFalse: [^nil]\n",
+        "guards",
     );
     assert!(code.contains("make_ref"), "{code}");
     assert!(!code.contains("two_branch"), "{code}");
