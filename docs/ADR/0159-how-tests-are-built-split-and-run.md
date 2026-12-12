@@ -286,8 +286,8 @@ A test that runs past its framework's timeout fails the pull request. That means
 
 **Decision.** The fast tier runs as nextest partitions. Three were tried first; measurement (below) moved it to four. In step A of decision 1 each partition builds; in step B they share the archive.
 
-- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job is not partitioned at all.
-- **The proof that the shards cover every test once** is `check-rust-platform-partition`, generalised to any filterset. It runs in one shard.
+- **Partition mode `slice:i/N`.** It deals tests round-robin over the whole filtered list, so slow tests spread across shards. The macOS platform shards and the corpus tier use `count:i/N` today, which buckets per binary; nextest's documentation recommends `slice:`. The Linux `test-rust` job was not partitioned before BT-6076; it now uses `slice:`.
+- **The proof that the shards cover every test once** is `check-rust-partition FILTERSET MODE N`, the old `check-rust-platform-partition` generalised to any filterset and mode; `check-rust-platform-partition` (macOS, `count:`) and `check-rust-linux-partition` (`slice:`) both call it. It runs in one shard.
 - **Doctests** run in shard 1 while shards build (step A), and in the build job once they do not (step B).
 - **The hermetic-home check** runs in one shard. In step B it runs from the archive, so it does not recompile.
 - **The 182-second test** (`the_construct_matrix_compiles_through_erlc`) is split per construct family, as BT-3888 did for the corpus tier. One test must not set the floor for a shard.
@@ -401,7 +401,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 | Job | Today | Step A | Step B | How |
 |---|---|---|---|---|
 | `build` | none | none | 6.5 | 4.8 build and test compile, doctests, about 1.5 to pack and upload |
-| Rust shards | 22.4 | 3 × 10.2 + 2.2 (estimate); 38.0 measured in one run with 4 shards (11.3, 11.1, 8.0, 7.6) | 3 × 6 + 0.5 | 14.3 of tests in three; each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
+| Rust shards | 22.4 | 3 × 10.2 + 2.2 (estimate); 38.0 measured in one run with 4 shards (11.3, 11.1, 8.0, 7.6) | 3 × 6 + 0.5 (the three-shard estimate; to be restated for four from the ten-run measurement) | 14.3 of tests in three (estimate); each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
 | EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests; full build (A) or download and test-profile compile (B) |
 | `test-beam` | 9.5 | 9.5 | 6 | no build in B |
 | Integration, two jobs | 14.6 | 2 × 9.5 | 2 × 6.5 | split so neither is the longest job; each builds in A |
@@ -409,7 +409,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 | `test-install` | 9.9 | 9.9 | 9.9 | unchanged |
 | Path-gated jobs, weighted by how often they run | 6.9 | 6.9 | 5.4 | `check-release-build`, `test-cluster`, `test-dialyzer`, `test-desktop`, `core-diff-modes` |
 | `otp-matrix`, `changes`, `docs-checks`, `ci-ok` | 2.4 | 2.4 | 2.4 | unchanged |
-| **Runner-minutes** | **86.9** | **about 97** | **about 75** | |
+| **Runner-minutes** | **86.9** | **about 97** (three-shard estimate) | **about 75** (three-shard estimate) | |
 | **Wall-clock** | **23.1** | **about 12.5** | **about 13.5** | A: the longest shard. B: the build, then the longest consumer |
 
 The per-job column for today adds up to the measured median only roughly; job medians do not sum to a run median.
