@@ -501,7 +501,11 @@ pub(in crate::core_erlang) enum VerifyError {
     /// (`extract_vt_loop_family_slot`), fails with `badarg` on `element/2`
     /// (`erlc`-clean). **Invariant (every scope):** the families a loop's
     /// condition and body produce are the families its `produces` list
-    /// carries, in `DirectParams` mode as in `StateAcc` mode.
+    /// carries, in `DirectParams` mode as in `StateAcc` mode. The check is
+    /// the *entry* half only (the chain's first `Bind` reads the loop's own
+    /// parameter); that the recursive call and the exit arm hand on the
+    /// chain's last version is the emitter's (`final_loop_arg_identities`),
+    /// not a whole-chain check.
     DirectParamsFamilyNotCarried { family: VersionPrefix, at: Span },
 
     /// BT-3863 (ADR 0131 §4): a fold frame that threads outer locals

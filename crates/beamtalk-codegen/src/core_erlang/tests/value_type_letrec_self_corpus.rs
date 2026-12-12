@@ -34,6 +34,8 @@
 //! 3. with the family's loop parameter dropped ([`Fault::DropLetrecFamilyParam`])
 //!    the verifier rejects every `DirectParams` cell with
 //!    `DirectParamsFamilyNotCarried`: the check that fails before the fix;
+//! 3b. a `while` whose *condition* reads a field its body writes ends, so the
+//!    condition sees the carried `Self` ([`condition_programs`]);
 //! 4. with the guards put back ([`Fault::KeepValueTypeLoopGuards`]) every such
 //!    loop is `StateAcc` again: the lift is what moved them.
 
@@ -216,7 +218,7 @@ struct Program {
     direct: bool,
 }
 
-fn programs() -> Vec<Program> {
+fn grid_programs() -> Vec<Program> {
     let mut out = Vec::new();
     for kind in Kind::ALL {
         for body in bodies() {
@@ -236,6 +238,76 @@ fn programs() -> Vec<Program> {
             });
         }
     }
+    out
+}
+
+/// Bodies that always raise `m` (so a loop on `m` ends), for the field-reading
+/// conditions of [`condition_programs`].
+fn condition_bodies() -> Vec<Vec<Stmt>> {
+    vec![
+        vec![Stmt::AddToM],
+        vec![Stmt::AddToM, Stmt::AddToT],
+        vec![Stmt::AddToT, Stmt::AddToM],
+        vec![Stmt::SetMFromN],
+        vec![Stmt::AddToM, Stmt::EarlyReturn],
+        vec![Stmt::SetNToE, Stmt::AddToM, Stmt::ReadM],
+    ]
+}
+
+/// A `while` loop whose *condition reads a field the body writes*: the
+/// condition must see the iteration's carried `Self`, not the pre-loop one
+/// (a stale read never ends the loop). `negate` is `whileFalse:`.
+fn condition_programs(first_index: usize) -> Vec<Program> {
+    let mut out = Vec::new();
+    for negate in [false, true] {
+        for body in condition_bodies() {
+            let name = format!("probe{}", first_index + out.len());
+            let stmts = body
+                .iter()
+                .map(|s| s.source().replace("{e}", "i"))
+                .collect::<Vec<_>>()
+                .join(". ");
+            let head = if negate {
+                "[self.m >= 20] whileFalse:"
+            } else {
+                "[self.m < 20] whileTrue:"
+            };
+            let method = format!(
+                "  {name} =>\n    t := 0\n    i := 0\n    {head} [i := i + 1. {stmts}]\n    #(self.m, self.n, t)\n"
+            );
+            // The oracle: run until the condition ends the loop.
+            let mut state = START;
+            let mut i = 0;
+            let mut answer = None;
+            'outer: while state.m < 20 && i < 50 {
+                i += 1;
+                for stmt in &body {
+                    if let Some(a) = stmt.run(i, &mut state) {
+                        answer = Some(a);
+                        break 'outer;
+                    }
+                }
+            }
+            assert!(i < 50, "the oracle loop must end:\n{method}");
+            let expected = answer.map_or_else(
+                || format!("[{},{},{}]", state.m, state.n, state.t),
+                |a| a.to_string(),
+            );
+            out.push(Program {
+                name,
+                method,
+                expected,
+                direct: true,
+            });
+        }
+    }
+    out
+}
+
+fn programs() -> Vec<Program> {
+    let mut out = grid_programs();
+    let conditions = condition_programs(out.len());
+    out.extend(conditions);
     out
 }
 
