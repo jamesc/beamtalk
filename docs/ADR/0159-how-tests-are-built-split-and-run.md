@@ -486,7 +486,6 @@ A queue run tests a batch. `testing-strategy.md` proposes two to four pull reque
 The full OTP window could move to the queue the same way. The owner has decided nightly (decision 2), and that stands.
 
 ## Prior Art
-## Prior Art
 
 **Build once, test from an archive.** nextest's archive is built for this: `cargo nextest archive` packs the test binaries, and `cargo nextest run --archive-file` runs them on a machine with the same source revision and no cargo. Gleam's CI builds the `gleam` binary in one job, uploads it as an artifact, and a separate `test-projects` job downloads it to run the language suites. We adopt both ideas.
 
