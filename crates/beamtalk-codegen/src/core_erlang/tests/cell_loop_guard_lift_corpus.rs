@@ -707,3 +707,28 @@ fn loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none() {
         );
     }
 }
+
+/// Proof 2b (BT-6033, value type): the same pairing census for a value type,
+/// the scope the retired `nested_non_producer_map_acc_list_op` branch was for.
+/// A method with a nested list op (tier-2 inner folds included) never holds a
+/// `DirectParams` loop beside a `StateAcc` one, and none carries a retired label.
+#[test]
+fn value_type_nested_list_ops_never_pair_state_acc_under_direct_params() {
+    let mut seen = 0;
+    for cell in cells(&[Scope::ValueType])
+        .into_iter()
+        .filter(|c| matches!(c.effect, Effect::NestedListOp | Effect::NestedTier2))
+    {
+        let src = module(cell.scope, &cell.method);
+        let found = modes(&src, None);
+        let direct = found.iter().any(|(_, m)| m == "DirectParams");
+        let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
+        assert!(!(direct && state_acc), "{found:?}\n{}", cell.method);
+        assert!(found.iter().all(|(_, m)| !is_lifted_reason(m)), "{found:?}");
+        seen += found.len();
+    }
+    assert!(
+        seen > 50,
+        "{seen} value-type loops seen: the grid is vacuous"
+    );
+}

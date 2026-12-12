@@ -133,3 +133,15 @@ TestCase subclass: CellLoopGuardLiftTest
 
   testClassNestedTier2ReadFold =>
     self assert: CellLoopGuardLiftClass nestedTier2ReadFold equals: 9
+
+  testValueNestedTimesDo =>
+    self assert: CellLoopGuardLiftValue new nestedTimesDo equals: 12
+
+  testValueNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftValue new nestedTier2ReadFold equals: 9
+
+  testValueDestructureCollect =>
+    self assert: CellLoopGuardLiftValue new destructureCollect equals: #[4, 2]
+
+  testValueDestructureDo =>
+    self assert: CellLoopGuardLiftValue new destructureDo equals: 4

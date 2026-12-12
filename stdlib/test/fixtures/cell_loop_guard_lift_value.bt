@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6033: the value-type column of stdlib/test/cell_loop_guard_lift_{actor,class}.bt.
+// A nested list op and a destructure-last fold in a value-type method; the
+// answers are asserted in stdlib/test/cell_loop_guard_lift_test.bt.
+
+Value subclass: CellLoopGuardLiftValue
+
+  plain => 0
+
+  nestedTimesDo =>
+    t := 0
+    2 timesRepeat: [#(1, 2, 3) do: [:y | t := t + y]]
+    t
+
+  nestedTier2ReadFold =>
+    acc := 0
+    1 to: 3 do: [:x | #(1, 2) do: [:y | acc := [acc + y] value]]
+    acc
+
+  destructureCollect =>
+    t := 0
+    r := #(1, 3)
+      collect: [:x |
+        t := t + x
+        #(_a, _b) := #(x, t)
+      ]
+    #[t, r size]
+
+  destructureDo =>
+    t := 0
+    #(1, 3)
+      do: [:x |
+        t := t + x
+        #(_a, _b) := #(x, t)
+      ]
+    t
