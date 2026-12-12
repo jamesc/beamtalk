@@ -13,11 +13,12 @@ plus a VS Code extension for the integrated development experience.
   - macOS (Intel): Homebrew only supports Intel Macs at Tier 3 and publishes no `erlang` or `erlang@N` bottles for them, so `brew install erlang@28` fails with `no bottle available!`. Use a prebuilt OTP from [erlef/otp_builds](https://github.com/erlef/otp_builds/releases) (takes seconds; pick a supported `OTP-<version>` from the releases page):
     ```bash
     OTP_VERSION=<version>   # e.g. a 28.x or 29.x release from the page above
-    mkdir -p "$HOME/.erlang/otp-$OTP_VERSION"
-    curl -fsSL "https://github.com/erlef/otp_builds/releases/download/OTP-$OTP_VERSION/OTP-$OTP_VERSION-macos-amd64.tar.gz" | tar xz -C "$HOME/.erlang/otp-$OTP_VERSION"
-    export PATH="$HOME/.erlang/otp-$OTP_VERSION/bin:$PATH"   # add to your shell profile
+    mkdir -p "$HOME/.otp/otp-$OTP_VERSION"
+    curl -fsSL "https://github.com/erlef/otp_builds/releases/download/OTP-$OTP_VERSION/OTP-$OTP_VERSION-macos-amd64.tar.gz" | tar xz -C "$HOME/.otp/otp-$OTP_VERSION"
+    export PATH="$HOME/.otp/otp-$OTP_VERSION/bin:$PATH"   # add to your shell profile
     erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
     ```
+    Do not extract into `~/.erlang`: `erl` reads a *file* named `.erlang` in your home directory at startup, so a directory of that name makes every `erl` start log `file:path_eval(...): illegal operation on a directory` (and `erl -eval` output then starts with that error report). `~/.otp` is not read by Erlang.
     asdf (below) also works on Intel Macs, but it **compiles OTP from source** (30 minutes or more), as does `brew install --build-from-source erlang`; prefer the prebuilt archive unless you need a version manager.
   - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
   - Windows: download the `otp_win64_*.exe` installer from [erlang.org/downloads](https://www.erlang.org/downloads). The installer does **not** put `erl` on PATH (`choco install erlang` is the alternative route). Add the installed `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH, preferably via System Properties → Environment Variables → Path → Edit → New, as for Beamtalk's own `bin\` below. From PowerShell instead (this rewrites the user PATH as plain text, so prefer the GUI if it holds `%VAR%` entries):
