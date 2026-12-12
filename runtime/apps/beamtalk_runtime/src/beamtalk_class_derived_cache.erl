@@ -165,6 +165,7 @@ so they share an owner and heir and are lost together.
     delete_module_code/1,
     fetch/2,
     fetch/3,
+    fetch_cold/2,
     generation/0,
     inherits_from/2
 ]).
@@ -233,6 +234,27 @@ fetch(Key, Compute) ->
     fetch_valid(Key, Compute, always).
 
 -doc """
+`fetch/2` without the warm tier (BT-5987): a hit is one ETS read and the key
+is never promoted into `persistent_term`.
+
+For a caller that pins its per-call read budget. The in-caller class-send
+owner memo (`{ClassPid, Selector}`, BT-5267) reads exactly the generation and
+the defining class's derived flag from `persistent_term`
+(`beamtalk_class_in_caller_tests`), and its key space is one row per class
+process and selector, which would also churn the warm tier whenever a class
+process restarts.
+""".
+-spec fetch_cold(term(), fun(() -> {cache | nocache, Value})) -> Value.
+fetch_cold(Key, Compute) ->
+    case persistent_term:get(?GEN_KEY, undefined) of
+        undefined ->
+            {_, Value} = Compute(),
+            Value;
+        Ref ->
+            fetch_ets(Key, atomics:get(Ref, ?GEN_SLOT), Ref, Compute, always, cold)
+    end.
+
+-doc """
 `fetch/2` with a validity check on hits: a cached value for which
 `Valid(Value)` is false is recomputed (and, if `Compute` says `cache`,
 overwritten), so a stale entry is repaired once rather than re-derived on
@@ -264,23 +286,28 @@ fetch_valid(Key, Compute, Valid) ->
                         false -> recompute(Key, Gen, Ref, Compute)
                     end;
                 _ ->
-                    fetch_ets(Key, Gen, Ref, Compute, Valid)
+                    fetch_ets(Key, Gen, Ref, Compute, Valid, warm)
             end
     end.
 
 %% The ETS tier: a hit promotes the key into the warm tier.
 -spec fetch_ets(
-    term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value}), term()
+    term(),
+    integer(),
+    atomics:atomics_ref(),
+    fun(() -> {cache | nocache, Value}),
+    term(),
+    warm | cold
 ) -> Value.
-fetch_ets(Key, Gen, Ref, Compute, Valid) ->
+fetch_ets(Key, Gen, Ref, Compute, Valid, Tier) ->
     try ets:lookup(?TABLE, Key) of
         [{_, Gen, Value}] when Valid =:= always ->
-            promote(Key, Gen, Ref, Value),
+            promote(Tier, Key, Gen, Ref, Value),
             Value;
         [{_, Gen, Value}] ->
             case Valid(Value) of
                 true ->
-                    promote(Key, Gen, Ref, Value),
+                    promote(Tier, Key, Gen, Ref, Value),
                     Value;
                 false ->
                     recompute(Key, Gen, Ref, Compute)
@@ -303,7 +330,7 @@ recompute(Key, Gen, Ref, Compute) ->
             catch
                 error:badarg -> ok
             end,
-            promote(Key, Gen, Ref, Value),
+            promote(warm, Key, Gen, Ref, Value),
             Value;
         {nocache, Value} ->
             Value
@@ -313,8 +340,10 @@ recompute(Key, Gen, Ref, Compute) ->
 %% `?MAX_PROMOTED`; an existing (stale) key is always replaced. `Gen` is the
 %% generation read before `Value` was derived, so a write that lands now makes
 %% the entry stale on arrival.
--spec promote(term(), integer(), atomics:atomics_ref(), term()) -> ok.
-promote(Key, Gen, Ref, Value) ->
+-spec promote(warm | cold, term(), integer(), atomics:atomics_ref(), term()) -> ok.
+promote(cold, _Key, _Gen, _Ref, _Value) ->
+    ok;
+promote(warm, Key, Gen, Ref, Value) ->
     PtKey = ?PT_KEY(Key),
     case persistent_term:get(PtKey, undefined) of
         undefined ->
