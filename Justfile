@@ -82,8 +82,8 @@ ci: build clippy fmt-check-rust test test-corpus verify-threaded-ir test-integra
 
 # Run local CI checks, skipping the slow workspace/MCP/REPL-protocol/parity
 # suites when the diff (vs origin/main, plus uncommitted changes) doesn't touch
-# paths that could affect them. GitHub Actions runs test-integration and
-# test-parity as their own jobs in parallel with everything else regardless —
+# paths that could affect them. GitHub Actions runs these suites in the
+# test-integration-a and test-integration-b jobs, in parallel with everything else, regardless —
 # skipping them here trades a same-machine safety net for faster local
 # iteration, not a coverage gap. Force `just ci` instead when in doubt.
 [unix]
@@ -147,13 +147,13 @@ ci-changed:
       just test-mcp
       just test-repl-protocol
     else
-      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration job still runs them)"
+      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration-a/-b jobs still run them)"
     fi
 
     if matches_any "${PARITY_PATTERNS[@]}"; then
       just test-parity
     else
-      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration job still runs it)"
+      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration-b job still runs it)"
     fi
 
     # The Rust corpus tier (`test-corpus`, ~10 min on 4 cores) runs only when
@@ -816,7 +816,7 @@ build-corpus: build-rust
 check-generated-builtins: build verify-generated-builtins
 
 # The diff half of check-generated-builtins, without the `build` dependency, for
-# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration).
+# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration-a/-b).
 [unix]
 verify-generated-builtins:
     #!/usr/bin/env bash
