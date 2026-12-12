@@ -10,13 +10,13 @@
 //! split out of `control_flow/mod.rs`, no logic changes.
 
 use super::super::threaded_ir::{
-    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind,
+    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind, RenderCtx,
     StateAccFallbackReason, ThreadingMode, VerifyError, VersionPrefix, VersionedVar,
 };
 use super::super::threaded_rebind::RebindNaming;
 use super::super::{CodeGenContext, CoreErlangGenerator, block_analysis};
 use super::analysis::ThreadedFamilies;
-use super::family_slots::FoldFamilySlots;
+use super::family_slots::{FoldFamilySlots, append_family_slots};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
@@ -241,11 +241,19 @@ impl LoopFamilyParam {
 /// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
 ///
 /// So a value-type loop whose body writes no field carries exactly its
-/// threaded locals; one that writes a field carries `SelfVt` and stays on
-/// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
+/// threaded locals.
+///
+/// BT-6096: a value-type *letrec* loop whose body writes a field carries
+/// `SelfVt` as a trailing fun parameter next to its locals, in `DirectParams`
+/// mode (the family-carrying shape of `StateAcc` mode). **Invariant:** a
+/// loop's carried families are those its condition and body produce, in
+/// every threading mode; the verifier backs it for `DirectParams` with
+/// `DirectParamsFamilyNotCarried`. A *fold* whose body writes a field keeps
+/// `StateAcc` for now (a tuple accumulator carries locals only,
+/// `TupleAccWithFamily`).
 ///
 /// A value type's `Self` is an immutable value that a field write *rebinds*,
-/// so the field-write guard stays. So does the condition guard
+/// so the field-write guard stays for folds. So does the condition guard
 /// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
 /// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
 ///
@@ -274,9 +282,21 @@ impl LoopGuards {
         !self.cell_scope && !self.value_type && body.has_self_sends
     }
 
-    /// A field write in the body forces `StateAcc` (only outside a cell scope).
+    /// A field write in a *fold* body forces `StateAcc` (only outside a cell
+    /// scope; a letrec loop reads [`Self::letrec_field_writes_need_state`]).
     fn field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
         !self.cell_scope && !body.field_writes.is_empty()
+    }
+
+    /// BT-6096: a field write in a *letrec* loop body forces `StateAcc` only
+    /// outside a cell scope and a value-type method. A value-type letrec loop
+    /// carries the rebound `Self` as a trailing fun parameter next to its
+    /// locals (`capture_loop_family_params`), in `DirectParams` mode as in
+    /// `StateAcc` mode; the verifier's `DirectParamsFamilyNotCarried` rejects
+    /// a loop that advances `Self` and does not. A fold's accumulator carries
+    /// no family yet, so a fold keeps [`Self::field_writes_need_state`].
+    fn letrec_field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+        !self.cell_scope && !self.value_type && !body.field_writes.is_empty()
     }
 
     /// Self-sends or field writes: the body touches the `State` family.
@@ -902,7 +922,8 @@ impl ThreadingPlan {
         if !allow_direct_params || threaded_locals.is_empty() {
             return false;
         }
-        !guards.body_needs_state(body_analysis)
+        !guards.self_sends_need_state(body_analysis)
+            && !guards.letrec_field_writes_need_state(body_analysis)
             && !effects.cond_has_state_effects
             && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
             // BT-6032: lifted in a cell scope only. A value type keeps it
@@ -1260,14 +1281,41 @@ impl ThreadingPlan {
     /// path's own `StateAcc` rebuild, and class methods have no `State` to
     /// rebuild from here either.
     ///
+    ///
+    /// BT-6096: a loop that also carries a storage family (`Self` of a value
+    /// type) hands it back as a trailing slot, `{'nil', StateAcc, Self}`: the
+    /// family is the loop's own `Gensym`-seeded fun parameter
+    /// (`family_params`, in `frame`), which its consumer reads with
+    /// `extract_vt_loop_family_slot`. The same tuple the `StateAcc` letrec
+    /// builds (`append_family_slots`).
     pub fn generate_exit_stateacc(
         &self,
         param_names: &[String],
+        family_params: &[LoopFamilyParam],
+        frame: FrameId,
         generator: &mut CoreErlangGenerator,
     ) -> Document<'static> {
         let starts_from_fresh_map = self.packs_from_fresh_map(generator);
+        let with_families = |base: Document<'static>, generator: &mut CoreErlangGenerator| {
+            let ctx = RenderCtx::new(generator);
+            append_family_slots(
+                base,
+                &self.threaded_families,
+                |prefix| {
+                    family_params
+                        .iter()
+                        .find(|p| &p.prefix == prefix)
+                        .expect("a plan's threaded family has a captured loop parameter")
+                        .gensym_seed(frame)
+                },
+                &ctx,
+            )
+        };
         if self.threaded_locals.is_empty() && !starts_from_fresh_map {
-            return docvec!["{'nil', ", leaf::var(self.initial_state_var.clone()), "}",];
+            return with_families(
+                docvec!["{'nil', ", leaf::var(self.initial_state_var.clone())],
+                generator,
+            );
         }
         let mut docs: Vec<Document<'static>> = Vec::new();
         // Value-type methods and class methods have no actor State
@@ -1299,7 +1347,10 @@ impl ThreadingPlan {
             ]);
             current = next_var;
         }
-        docs.push(docvec!["{'nil', ", leaf::var(current), "}",]);
+        docs.push(with_families(
+            docvec!["{'nil', ", leaf::var(current)],
+            generator,
+        ));
         Document::Vec(docs)
     }
 

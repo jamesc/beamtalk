@@ -490,6 +490,20 @@ pub(in crate::core_erlang) enum VerifyError {
     /// to every fold of every kind; checked by [`verify_fold_family_carried`].
     FoldFamilyNotCarried { family: VersionPrefix, at: Span },
 
+    /// BT-6096: a `DirectParams` letrec loop whose condition or body advances
+    /// the value-type `Self` family (`family`, a top-level `Bind` in the
+    /// loop's own frame) but whose frame does not carry it. A letrec loop
+    /// carries a storage family as its own trailing fun parameter, a
+    /// `Gensym`-seeded `produces` entry
+    /// (`ThreadingPlan::capture_loop_family_params`); without one the body's
+    /// `Self{N}` rebind dies with the iteration, the exit arm hands back no
+    /// `Self` slot, and the loop's consumer, which reads that slot
+    /// (`extract_vt_loop_family_slot`), fails with `badarg` on `element/2`
+    /// (`erlc`-clean). **Invariant (every scope):** the families a loop's
+    /// condition and body produce are the families its `produces` list
+    /// carries, in `DirectParams` mode as in `StateAcc` mode.
+    DirectParamsFamilyNotCarried { family: VersionPrefix, at: Span },
+
     /// BT-3863 (ADR 0131 §4): a fold frame that threads outer locals
     /// (`threads`, non-empty) does not end its lambda body in the
     /// accumulator its mode carries them in: its last statement is not a
@@ -1368,6 +1382,44 @@ fn collect_producer_consumer_counts(
     }
 }
 
+/// BT-6096, [`VerifyError::DirectParamsFamilyNotCarried`] over one
+/// `ConditionalLoop` (in `frame`): in `DirectParams` mode, a `Self` family
+/// advanced by a top-level `Bind` of the condition or body must have a
+/// `Gensym`-seeded `produces` entry, the loop parameter the recursive call
+/// and the exit arm's family slot hand on. A nested loop or fold is its own
+/// node (its `Bind`s live in another frame), so only `frame`'s own binds count.
+/// Needs no version history.
+fn direct_params_family_not_carried(
+    mode: &ThreadingMode,
+    condition: &[ThreadedStmt],
+    body: &[ThreadedStmt],
+    produces: &[VersionedVar],
+    frame: FrameId,
+    at: Span,
+) -> Vec<VerifyError> {
+    if !matches!(mode, ThreadingMode::DirectParams) {
+        return Vec::new();
+    }
+    let advances_self = condition.iter().chain(body).any(|stmt| {
+        matches!(
+            stmt,
+            ThreadedStmt::Bind { target, .. }
+                if target.prefix == VersionPrefix::SelfVt && target.frame == frame
+        )
+    });
+    let carries_self = produces
+        .iter()
+        .any(|v| matches!(v.prefix, VersionPrefix::Gensym(_)));
+    if advances_self && !carries_self {
+        vec![VerifyError::DirectParamsFamilyNotCarried {
+            family: VersionPrefix::SelfVt,
+            at,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Whether a locals-less `StateAcc` loop/fold node carries a storage family
 /// (BT-3999), so its seed is a fresh map rather than the ambient `State`.
 ///
@@ -2031,6 +2083,9 @@ impl VerifyWalk<'_> {
                 ..
             } => {
                 self.check_class_method_mode(mode, produces, body, *span);
+                self.errors.extend(direct_params_family_not_carried(
+                    mode, condition, body, produces, *frame, *span,
+                ));
                 self.errors.extend(condition_families_not_carried(
                     condition_families,
                     condition,

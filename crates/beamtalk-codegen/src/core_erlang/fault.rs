@@ -211,6 +211,11 @@ mod registry {
         /// `plan.rs`; `StateAccLoopForLiftedGuard`). The nested counted-loop
         /// guard was never lifted.
         KeepValueTypeLoopGuards,
+        /// BT-6096: a `DirectParams` letrec loop that advances the value-type
+        /// `Self` drops the family's `produces` entry (its trailing fun
+        /// parameter), the shape the planner guard used to hide
+        /// (`DirectParamsFamilyNotCarried`).
+        DropLetrecFamilyParam,
         /// BT-6033: put the retired list-op fallback mirror back, so a loop
         /// whose body holds a nested list op with a cross-scope mutation, or a
         /// fold whose body ends in a destructure, is sent to `StateAcc`

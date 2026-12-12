@@ -448,6 +448,31 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// The `produces` entries a Letrec loop's captured storage families
+    /// contribute (BT-3515, BT-6096): one `Gensym`-seeded loop parameter per
+    /// family, after rebasing the body's own first `Bind` of that family onto
+    /// it ([`Self::rebase_loop_seed`]). The one place both letrec shapes
+    /// (`StateAcc` and `DirectParams`) turn `family_params` into the
+    /// `produces` the verifier's carried-family checks read.
+    pub(super) fn carried_family_produces(
+        body_stmts: &mut [ThreadedStmt],
+        family_params: &[super::plan::LoopFamilyParam],
+        frame: FrameId,
+    ) -> Vec<VersionedVar> {
+        family_params
+            .iter()
+            .map(|param| {
+                // ADR 0111 Addendum 15: see `Self::rebase_loop_seed` for why
+                // this entry is `Gensym`-seeded, never the method's live
+                // (possibly nonzero) version.
+                let real_seed = param.real_seed(frame);
+                let gensym_seed = param.gensym_seed(frame);
+                Self::rebase_loop_seed(body_stmts, &real_seed, &gensym_seed);
+                gensym_seed
+            })
+            .collect()
+    }
+
     /// The per-statement lowering pass behind [`Self::generate_letrec_body_ir`]
     /// — the `Vec<ThreadedStmt>`-producing sibling of
     /// [`Self::lower_foldl_body`]'s (now Foldl-only)
