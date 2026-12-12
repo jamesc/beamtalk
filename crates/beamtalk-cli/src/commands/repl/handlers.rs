@@ -449,7 +449,8 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
     }
 }
 
-/// Prompt `message` followed by ` [y/N] ` and read the answer from stdin,
+/// Print `message` on its own line, ask `Continue? [y/N] ` and read the
+/// answer from stdin (see [`confirmation_prompt`]),
 /// returning `true` only for an explicit `y`/`yes` (case-insensitive). Any
 /// other answer — including a blank line, end of input, or a read error —
 /// declines, so a destructive REPL command (`:remove-class`,
