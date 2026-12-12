@@ -334,7 +334,9 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
             );
         }
         if matches!(cell.effect, Effect::NestedListOp | Effect::NestedTier2) {
-            // BT-6033: one loop nest per module here, so a `StateAcc` loop
+            // BT-6033: one probe method (one loop nest) per module here, so a
+            // per-method check is per nesting; a multi-method refactor must
+            // scope it. A `StateAcc` loop
             // beside a `DirectParams` one would be the pairing the retired mirror
             // kept apart. Generated code is where this is proved (the verifier
             // sees each fold on its own).
@@ -712,6 +714,10 @@ fn loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none() {
 /// the scope the retired `nested_non_producer_map_acc_list_op` branch was for.
 /// A method with a nested list op (tier-2 inner folds included) never holds a
 /// `DirectParams` loop beside a `StateAcc` one, and none carries a retired label.
+///
+/// Like Proof 2's pairing check, this is per method, not per nesting: it is
+/// sound only because each module here holds a single probe method. A
+/// multi-method refactor must scope the check to one loop nest.
 #[test]
 fn value_type_nested_list_ops_never_pair_state_acc_under_direct_params() {
     let mut seen = 0;
