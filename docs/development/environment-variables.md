@@ -13,6 +13,8 @@ Each row describes the read site, not an end-to-end run; rows for test knobs wer
 
 Read by shipped binaries and the runtime. Unset means the default behaviour.
 
+`beamtalk` takes one snapshot of its environment in `main` (`beamtalk_env::Env`) and derives its directories from it once (`beamtalk_cli::env::BeamtalkPaths`); the commands that have been converted receive both as arguments instead of reading the process environment themselves, and the `env-read-in-commands` banned pattern (`scripts/ci/lint-banned-patterns.sh`) keeps that from regressing. Precedence for the directory variables is `BEAMTALK_HOME` (an empty value counts as unset), then `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder; the table in `crates/beamtalk-cli/src/env.rs` lists the rest. A node the CLI starts gets its environment from the same resolved value (`beamtalk_process::erl::ErlCommand`), never from a second read.
+
 | Variable | Meaning |
 |---|---|
 | `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. The CLI always sets it on the BEAM nodes it starts, to the absolute root it resolved itself, so a node never resolves its own (BT-5658). Without it, both sides use `<home>/.beamtalk`, with `<home>` = `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder (Rust only), on every platform: `beamtalk_env::home_dir` and `beamtalk_platform:home_dir/0`, pinned by `beamtalk_root_dir_conformance.json`. Code running in a workspace therefore sees `BEAMTALK_HOME` set, and any `beamtalk` it starts inherits that root. |

@@ -92,8 +92,8 @@ enum Effect {
     /// BT-6033: a nested list op whose block mutates an outer local.
     NestedListOp,
     /// BT-6033: a nested fold with a tier-2 value call on a threaded local. It
-    /// stays `StateAcc` in every scope (`has_tier2_threaded_assign`), so it is
-    /// the shape that could pair a `StateAcc` fold with a `DirectParams` loop.
+    /// was the shape that could pair a `StateAcc` fold with a `DirectParams`
+    /// loop; BT-6098 lifted the guard, so no cell-scope loop of it is `StateAcc`.
     NestedTier2,
     All,
     Plain,
@@ -156,10 +156,10 @@ const EFFECTS: &[(Effect, &str)] = &[
         Effect::NestedListOp,
         "#(1, 2) inject: 0 into: [:a :y | acc := acc + y. a + y]",
     ),
-    // A tier-2 value call (an evaluated block) on a threaded local keeps the
-    // inner fold on `StateAcc` in every scope: the census must see it. (The
-    // write form `acc := [acc := ...] value` is a compile error, so only the
-    // read form is user-reachable.)
+    // A tier-2 value call (an evaluated block) on a threaded local: BT-6098
+    // lifted the guard that kept this inner fold on `StateAcc`; the census must
+    // see it as a tuple-acc fold in every cell scope (`NestedTier2` is no longer
+    // exempt from the no-`StateAcc` check below).
     (
         Effect::NestedTier2,
         "#(1, 2) do: [:y | acc := [acc + y] value]",
@@ -349,9 +349,8 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
-        if !matches!(cell.effect, Effect::All | Effect::NestedTier2) {
+        if !matches!(cell.effect, Effect::All) {
             // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
-            // `NestedTier2`: a tier-2 value call on a threaded local keeps its inner fold on `StateAcc` in every scope.
             assert!(
                 found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
                 "{:?} {:?}: {found:?}\n{}",
@@ -367,12 +366,10 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
     );
 }
 
-/// The reasons a cell-scope loop is still `StateAcc` (BT-6019): the verifier's
-/// `StateAccLoopForUnexpectedReason` allows exactly these.
+/// The one reason a cell-scope loop is still `StateAcc` (BT-6019, BT-6098): the
+/// verifier's `StateAccLoopForUnexpectedReason` allows exactly this.
 fn is_staying_reason(mode: &str) -> bool {
     mode == "StateAcc:ConditionStateEffects"
-        || mode == "StateAcc:Tier2ValueCallOnThreaded"
-        || mode == "StateAcc:NestedLoopIsStateAcc"
 }
 
 /// Loops whose condition writes an outer local (BT-6035) and a threaded
@@ -382,9 +379,65 @@ const STAYING_BODIES: &[&str] = &[
     "i := 0. [i := i + 1. i < 3] whileTrue: [acc := acc + i]",
     "i := 0. [i := i + 1. i < 3] whileTrue",
     "i := 0. [i := i + 1. i > 3] whileFalse: [acc := acc + i]",
+];
+
+/// BT-6098: the tier-2 shapes that used to stay `StateAcc` in a cell scope (a
+/// threaded local assigned from an evaluated block that writes it, alone and
+/// under a nested counted loop). They are lifted: the block's locals come back
+/// as a tuple the loop rebinds.
+const LIFTED_TIER2_BODIES: &[&str] = &[
     "1 to: 3 do: [:x | acc := [acc := acc + x. acc] value]",
     "2 timesRepeat: [1 to: 2 do: [:x | acc := [acc := acc + x. acc] value]]",
+    "1 to: 3 do: [:x | acc := [:v | acc := acc + v. acc] value: x]",
+    "1 to: 3 do: [:x | acc := [acc := acc + x. x] value]",
+    "i := 0. [i < 3] whileTrue: [i := i + 1. acc := [acc := acc + i. acc] value]",
 ];
+
+/// BT-6098: a threaded local assigned from an evaluated block that writes it is
+/// no longer a reason for `StateAcc` in any cell scope: every loop of every shape
+/// is `DirectParams`, passes the verifier and `erlc`. (Before: `Tier2ValueCallOnThreaded` /
+/// `NestedLoopIsStateAcc` in an actor method and closure.)
+#[test]
+fn tier2_value_call_on_a_threaded_local_is_not_state_acc_in_a_cell_scope() {
+    let mut loops_seen = 0;
+    let mut rows = Vec::new();
+    for (n, body) in LIFTED_TIER2_BODIES.iter().enumerate() {
+        for scope in CELL_SCOPES {
+            let lines = match scope {
+                Scope::ActorClosure => {
+                    format!("blk := [:ys | acc := 0\n{body}\nacc]\nblk value: 1")
+                }
+                _ => format!("acc := 0\n{body}\nacc"),
+            };
+            let side = if *scope == Scope::ClassMethod {
+                "class "
+            } else {
+                ""
+            };
+            let indented = lines
+                .lines()
+                .map(|l| format!("    {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let m = format!("  {side}lifted{n} =>\n{indented}\n\n");
+            let src = module(*scope, &m);
+            super::assert_parses(&src);
+            assert_eq!(super::verifier_report(&src, None), None, "{scope:?}\n{m}");
+            for (meth, mode) in modes(&src, None) {
+                loops_seen += 1;
+                assert_eq!(mode, "DirectParams", "{scope:?}: {meth}\n{m}");
+            }
+            if super::erlc_available() {
+                rows.push((format!("{scope:?} {n}"), super::codegen(&src)));
+            }
+        }
+    }
+    assert!(
+        loops_seen >= 15,
+        "{loops_seen} loops seen: the grid is vacuous"
+    );
+    super::assert_all_compile_through_erlc(&rows);
+}
 
 /// BT-6019, proof 5: over the generated grid, plus the shapes that stay, no
 /// cell-scope `StateAcc` loop carries any reason but the ones that stay, and
@@ -434,14 +487,11 @@ fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
             }
         }
     }
-    // Not vacuous: both reasons that stay are reached.
-    // The tier-2 shape is reached in an actor method and closure only: a class
-    // method's evaluated block does not take that path.
+    // Not vacuous: the reason that stays is reached in every cell scope.
     for (scope, reason) in [
         ("ActorMethod", "StateAcc:ConditionStateEffects"),
+        ("ActorClosure", "StateAcc:ConditionStateEffects"),
         ("ClassMethod", "StateAcc:ConditionStateEffects"),
-        ("ActorMethod", "StateAcc:Tier2ValueCallOnThreaded"),
-        ("ActorClosure", "StateAcc:Tier2ValueCallOnThreaded"),
     ] {
         assert!(
             staying.contains(&(scope.to_string(), reason.to_string())),

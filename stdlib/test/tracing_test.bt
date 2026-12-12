@@ -305,3 +305,135 @@ TestCase subclass: TracingTest
 
   testMaxEventsRequiresPositiveInteger =>
     self should: [Tracing maxEvents: 0] raise: #type_error
+
+  // === Profile (BT-6061) ===
+  profiledRow: profile selector: sel :: Symbol =>
+    profile methods detect: [:m | (m at: #selector) =:= sel] ifNone: [nil]
+
+  testProfileAnswersTheBlocksValue =>
+    profile := Tracing profile: [6 * 7]
+    self assert: profile value equals: 42
+    self assert: profile class equals: TracingProfile
+    self assert: profile wallMs >= 0
+
+  testProfileReportsTheMethodsTheBlockRan =>
+    c := Counter spawn
+    profile := Tracing
+      profile: [
+        c increment
+        c increment
+        c increment
+      ]
+    row := self profiledRow: profile selector: #increment
+    self deny: row isNil
+    self assert: (row at: #calls) equals: 3
+    self assert: (row at: #class) equals: "Counter"
+    self assert: (row at: #errors) equals: 0
+    self assert: (row at: #total_us) >= 0
+    self assert: (row at: #mean_us) >= 0
+    c stop
+
+  testProfileExcludesEarlierActivity =>
+    c := Counter spawn
+    Tracing enableStats
+    c increment
+    c increment
+    profile := Tracing profile: [c increment]
+    row := self profiledRow: profile selector: #increment
+    self assert: (row at: #calls) equals: 1
+    c stop
+
+  testProfileLeavesAlreadyEnabledStatsOnAndUntouched =>
+    c := Counter spawn
+    Tracing enableStats
+    c increment
+    c increment
+    Tracing profile: [c increment]
+    self assert: Tracing isStatsEnabled
+    counter := (Tracing stats at: "class:Counter") at: "methods"
+    self assert: ((counter at: "increment") at: "calls") equals: 3
+    c stop
+
+  testProfileRestoresStatsOffAfterANormalReturn =>
+    self deny: Tracing isStatsEnabled
+    Tracing profile: [1 + 1]
+    self deny: Tracing isStatsEnabled
+
+  testProfileRestoresStatsOffWhenTheBlockRaises =>
+    self deny: Tracing isStatsEnabled
+    self should: [Tracing profile: [self error: "boom"]] raise: #user_error
+    self deny: Tracing isStatsEnabled
+
+  testProfileRestoresStatsAfterNestedProfiles =>
+    // The inner profile ends first: stats stay on for the outer block.
+    outer := Tracing profile: [
+      #((Tracing profile: [1 + 1]) value, Tracing isStatsEnabled)
+    ]
+    self assert: outer value equals: #(2, true)
+    self deny: Tracing isStatsEnabled
+
+  testProfileKeepsStatsOnWhenSwitchedOnDuringTheBlock =>
+    Tracing profile: [Tracing enableStats]
+    self assert: Tracing isStatsEnabled
+
+  testProfileLeavesFullTracingOn =>
+    Tracing enable
+    Tracing profile: [1 + 1]
+    self assert: Tracing isEnabled
+    self assert: Tracing isStatsEnabled
+
+  testProfileCountsRaisingCalls =>
+    a := ErrorSendActor spawn
+    profile := Tracing profile: [
+      [a raise: "bad" via: 42] on: Exception do: [:e | nil]
+    ]
+    row := self profiledRow: profile selector: #raise:via:
+    self deny: row isNil
+    self assert: (row at: #calls) equals: 1
+    self assert: (row at: #errors) equals: 1
+    a stop
+
+  testProfileTopLimitsTheRows =>
+    c := Counter spawn
+    profile := Tracing
+      profile: [
+        c increment
+        c getValue
+        c decrement
+      ]
+      top: 1
+    self assert: profile methods size equals: 1
+    c stop
+
+  testProfileRowsAreOrderedByTotalTime =>
+    c := Counter spawn
+    profile := Tracing
+      profile: [
+        c increment
+        c increment
+        c getValue
+      ]
+    totals := profile methods collect: [:m | m at: #total_us]
+    self assert: totals equals: (totals sort: [:a :b | a >= b])
+    c stop
+
+  testProfileRejectsANonBlock =>
+    @expect type
+    self should: [Tracing profile: 42] raise: #type_error
+
+  testProfileTopRequiresPositiveInteger =>
+    self should: [Tracing profile: [1] top: 0] raise: #type_error
+
+  testProfilePrintsATable =>
+    c := Counter spawn
+    text := (Tracing profile: [c increment]) printString
+    self assert: (text includesSubstring: "Counter>>increment")
+    self assert: (text includesSubstring: "calls")
+    self assert: (text includesSubstring: "ms wall")
+    c stop
+
+  testProfileAsDictionaryHasTheStructuredKeys =>
+    d := (Tracing profile: [5]) asDictionary
+    self assert: (d at: #value) equals: 5
+    self assert: (d includesKey: #wall_ms)
+    self assert: (d includesKey: #methods)

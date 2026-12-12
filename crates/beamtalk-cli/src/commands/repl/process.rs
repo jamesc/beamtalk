@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** REPL — Process Management
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -26,6 +27,8 @@ use crate::commands::cookie_env;
 /// outside it and moves in at boot (BT-5756, `repl_startup::ErlSpawnDir`).
 #[allow(clippy::too_many_lines)] // BEAM node startup involves many sequential setup steps
 pub(crate) fn start_beam_node(
+    paths: &BeamtalkPaths,
+    env: &Env,
     node_name: Option<&String>,
     project_root: &Path,
     extra_code_paths: &[std::path::PathBuf],
@@ -39,12 +42,12 @@ pub(crate) fn start_beam_node(
     let repl_startup::DiscoveredRuntime {
         runtime_dir,
         layout,
-        paths,
+        paths: beam_paths,
     } = repl_startup::discover_beam_paths()?;
     info!("Using runtime at: {}", runtime_dir.display());
 
     // Auto-build runtime if not compiled (dev mode only)
-    if layout == repl_startup::RuntimeLayout::Dev && !paths.runtime_ebin.exists() {
+    if layout == repl_startup::RuntimeLayout::Dev && !beam_paths.runtime_ebin.exists() {
         info!("Building Beamtalk runtime...");
         let status = crate::commands::build::native::rebar3_tool_command()?
             .arg("compile")
@@ -61,11 +64,11 @@ pub(crate) fn start_beam_node(
     }
 
     // In installed mode, runtime must already be present
-    if layout == repl_startup::RuntimeLayout::Installed && !paths.runtime_ebin.exists() {
+    if layout == repl_startup::RuntimeLayout::Installed && !beam_paths.runtime_ebin.exists() {
         return Err(miette!(
             "Installed runtime not found at {}.\n\
             Reinstall Beamtalk using your original installation method, or set BEAMTALK_RUNTIME_DIR.",
-            paths.runtime_ebin.display()
+            beam_paths.runtime_ebin.display()
         ));
     }
 
@@ -75,7 +78,7 @@ pub(crate) fn start_beam_node(
     );
 
     // Warn if stdlib is not compiled (directory may exist without .beam files)
-    if !repl_startup::has_beam_files(&paths.stdlib_ebin) {
+    if !repl_startup::has_beam_files(&beam_paths.stdlib_ebin) {
         warn!("Stdlib not compiled — run `beamtalk build-stdlib` to enable stdlib classes in REPL");
     }
 
@@ -108,7 +111,7 @@ pub(crate) fn start_beam_node(
 
     // Start erl with beamtalk_workspace running
     // The receive loop keeps the BEAM VM alive while REPL is running
-    let mut args = repl_startup::beam_pa_args(&paths);
+    let mut args = repl_startup::beam_pa_args(&beam_paths);
     // Package ebin from auto-compile, as the detached-workspace path adds.
     args.extend(repl_startup::pa_args(extra_code_paths));
 
@@ -123,7 +126,7 @@ pub(crate) fn start_beam_node(
     let cookie_home = cookie_env::CookieHome::new(&cookie)
         .into_diagnostic()
         .wrap_err("Failed to create the private cookie directory")?;
-    args.extend(foreground_dist_args(node_name)?);
+    args.extend(foreground_dist_args(env, node_name)?);
 
     // BT-5756: spawned outside the project, moving into it first thing (the
     // prelude reads the cwd as the project path); see `ErlSpawnDir`.
@@ -134,8 +137,8 @@ pub(crate) fn start_beam_node(
         spawn_dir.enter_fragment()
     ))));
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::node();
-    cookie_home.apply(&mut cmd);
+    let mut cmd = beamtalk_process::erl::ErlCommand::node(env, paths.root().ok());
+    cookie_home.apply(&mut cmd, env);
     cmd.arg("-noshell")
         .args(&args)
         // Redirect OTP default logger to stderr from boot. The startup
@@ -153,7 +156,7 @@ pub(crate) fn start_beam_node(
     // Tell the compiler app where to find the compiler port binary.
     // In installed mode, it lives next to the beamtalk binary in bin/.
     // In dev mode, it lives in target/{debug,release}/.
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary() {
+    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
         cmd.env(
             beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
             compiler_port,
@@ -183,7 +186,7 @@ pub(crate) struct ForegroundNode {
 
 /// VM flags that make the foreground node distributed under a private cookie:
 /// the node name (generated when the user gave none) and loopback pin.
-fn foreground_dist_args(node_name: Option<&String>) -> Result<Vec<OsString>> {
+fn foreground_dist_args(env: &Env, node_name: Option<&String>) -> Result<Vec<OsString>> {
     // Distribution must be alive for the cookie to take effect, so an
     // unnamed node gets a generated name. Naming (and the loopback pin on the
     // distribution listener, BT-5067) is `node_name_args`'s single rule.
@@ -198,13 +201,13 @@ fn foreground_dist_args(node_name: Option<&String>) -> Result<Vec<OsString>> {
         );
         generated.as_str()
     };
-    node_name_args(name)
+    node_name_args(env, name)
 }
 
 /// `erl` flags naming the foreground REPL node, plus the loopback pin on its
 /// distribution listener (BT-5067). Distribution only exists once the node is
 /// named, so the pin travels with the name.
-fn node_name_args(name: &str) -> Result<Vec<OsString>> {
+fn node_name_args(env: &Env, name: &str) -> Result<Vec<OsString>> {
     let flag = if let Some((local, host)) = name.split_once('@') {
         // Full node name with host — always use -name
         if local.is_empty() || host.is_empty() {
@@ -222,7 +225,7 @@ fn node_name_args(name: &str) -> Result<Vec<OsString>> {
     };
     let mut args = vec![OsString::from(flag), OsString::from(name)];
     args.extend(
-        beamtalk_process::erl::loopback_dist_args()
+        beamtalk_process::erl::loopback_dist_args(env)
             .into_iter()
             .map(OsString::from),
     );
@@ -364,11 +367,11 @@ pub(crate) const DEFAULT_REPL_PORT: u16 = 0;
 
 /// Resolve the REPL port from CLI arg and environment variable.
 /// Priority: CLI flag > `BEAMTALK_REPL_PORT` env var > default (0 = OS-assigned)
-pub(crate) fn resolve_port(port_arg: Option<u16>) -> Result<u16> {
+pub(crate) fn resolve_port(env: &Env, port_arg: Option<u16>) -> Result<u16> {
     if let Some(p) = port_arg {
         // CLI flag explicitly set
         Ok(p)
-    } else if let Ok(env_port) = std::env::var("BEAMTALK_REPL_PORT") {
+    } else if let Some(env_port) = env.var("BEAMTALK_REPL_PORT") {
         // Use env var if set
         env_port
             .parse()
@@ -381,21 +384,23 @@ pub(crate) fn resolve_port(port_arg: Option<u16>) -> Result<u16> {
 
 /// Resolve the node name from CLI arg and environment variable.
 /// Priority: CLI flag > `BEAMTALK_NODE_NAME` env var > None
-pub(crate) fn resolve_node_name(node_arg: Option<String>) -> Option<String> {
-    node_arg.or_else(|| std::env::var("BEAMTALK_NODE_NAME").ok())
+pub(crate) fn resolve_node_name(env: &Env, node_arg: Option<String>) -> Option<String> {
+    node_arg.or_else(|| env.var("BEAMTALK_NODE_NAME").map(str::to_string))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     #[test]
     fn named_repl_node_pins_distribution_to_loopback() {
-        let args: Vec<String> = node_name_args("repl_node")
+        let env = &beamtalk_cli::env::Env::from_process();
+        let args: Vec<String> = node_name_args(env, "repl_node")
             .unwrap()
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         // An operator-exported ERL_EPMD_ADDRESS deliberately opts out.
-        if std::env::var("ERL_EPMD_ADDRESS").is_err() {
+        if env.var("ERL_EPMD_ADDRESS").is_none() {
             assert_eq!(
                 args,
                 [
@@ -411,7 +416,8 @@ mod tests {
 
     #[test]
     fn node_name_args_rejects_empty_host() {
-        assert!(node_name_args("a@").is_err());
+        let env = &beamtalk_cli::env::Env::from_process();
+        assert!(node_name_args(env, "a@").is_err());
     }
 
     use super::*;
@@ -537,31 +543,23 @@ mod tests {
     #[test]
     fn resolve_port_uses_explicit_arg() {
         // CLI flag wins regardless of environment.
-        let result = resolve_port(Some(4242));
+        let result = resolve_port(&Env::default(), Some(4242));
         assert_eq!(result.expect("should succeed"), 4242);
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_port_uses_env_var() {
         // Uses BEAMTALK_REPL_PORT=9090 when no CLI flag is given.
-        // SAFETY: Test is serialized with #[serial(env_var)]; env var is removed before returning.
-        unsafe { std::env::set_var("BEAMTALK_REPL_PORT", "9090") };
-        let result = resolve_port(None);
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
+        let env = Env::from_pairs([("BEAMTALK_REPL_PORT", "9090")]);
+        let result = resolve_port(&env, None);
         assert_eq!(result.expect("should succeed"), 9090);
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_port_rejects_invalid_env_var() {
         // Non-numeric BEAMTALK_REPL_PORT must produce an error.
-        // SAFETY: Test is serialized with #[serial(env_var)]; env var is removed before returning.
-        unsafe { std::env::set_var("BEAMTALK_REPL_PORT", "not_a_port") };
-        let result = resolve_port(None);
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
+        let env = Env::from_pairs([("BEAMTALK_REPL_PORT", "not_a_port")]);
+        let result = resolve_port(&env, None);
         let err = result.expect_err("expected parse error for invalid env port");
         assert!(
             err.to_string()
@@ -571,55 +569,42 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_port_returns_default_without_arg_or_env() {
         // With no CLI flag and no env var, must return the OS-assigned sentinel (0).
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
-        let result = resolve_port(None);
+        let result = resolve_port(&Env::default(), None);
         assert_eq!(result.expect("should succeed"), DEFAULT_REPL_PORT);
     }
 
     #[test]
     fn resolve_node_name_returns_explicit_arg() {
-        let result = resolve_node_name(Some("mynode".to_string()));
+        let result = resolve_node_name(&Env::default(), Some("mynode".to_string()));
         assert_eq!(result, Some("mynode".to_string()));
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_node_name_falls_back_to_env_var() {
-        // SAFETY: Test is serialized with #[serial(env_var)]; env var is removed before returning.
-        unsafe { std::env::set_var("BEAMTALK_NODE_NAME", "envnode") };
-        let result = resolve_node_name(None);
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
+        let env = Env::from_pairs([("BEAMTALK_NODE_NAME", "envnode")]);
+        let result = resolve_node_name(&env, None);
         assert_eq!(result, Some("envnode".to_string()));
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_node_name_returns_none_when_nothing_set() {
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
-        let result = resolve_node_name(None);
+        let result = resolve_node_name(&Env::default(), None);
         assert_eq!(result, None);
     }
 
     #[test]
-    #[serial_test::serial(env_var)]
     fn resolve_node_name_prefers_explicit_arg_over_env() {
-        // SAFETY: Test is serialized with #[serial(env_var)]; env var is removed before returning.
-        unsafe { std::env::set_var("BEAMTALK_NODE_NAME", "envnode") };
-        let result = resolve_node_name(Some("clinode".to_string()));
-        // SAFETY: Test is serialized with #[serial(env_var)].
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
+        let env = Env::from_pairs([("BEAMTALK_NODE_NAME", "envnode")]);
+        let result = resolve_node_name(&env, Some("clinode".to_string()));
         assert_eq!(result, Some("clinode".to_string()));
     }
 
     #[test]
     fn foreground_dist_args_generates_name() {
-        let args = foreground_dist_args(None).unwrap();
+        let env = &beamtalk_cli::env::Env::from_process();
+        let args = foreground_dist_args(env, None).unwrap();
         assert_eq!(args[0], OsString::from("-sname"));
         assert!(args[1].to_string_lossy().starts_with("beamtalk_fg_"));
         // The cookie never travels in these args (BT-5126).
@@ -633,6 +618,9 @@ mod tests {
     #[test]
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     fn foreground_node_cookie_not_visible_in_ps() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let project = crate::commands::test_support::stable_project_dir();
         let config = crate::commands::workspace::WorkspaceConfig {
             port: 0,
@@ -649,7 +637,7 @@ mod tests {
             mut child,
             cookie,
             cookie_home: _cookie_home,
-        } = start_beam_node(None, &project, &[], &config).unwrap();
+        } = start_beam_node(paths, env, None, &project, &[], &config).unwrap();
         let port = read_port_from_child(&mut child);
         let pid = child.id();
         let checked = std::panic::catch_unwind(|| {
@@ -663,8 +651,9 @@ mod tests {
 
     #[test]
     fn foreground_dist_args_keeps_explicit_node_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let n = "ws@host.example.com".to_string();
-        let args = foreground_dist_args(Some(&n)).unwrap();
+        let args = foreground_dist_args(env, Some(&n)).unwrap();
         assert_eq!(args[0], OsString::from("-name"));
         assert_eq!(args[1], OsString::from("ws@host.example.com"));
     }

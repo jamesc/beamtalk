@@ -109,6 +109,29 @@ pub mod test_support {
         parse_rejecting("parse_ok", source, |d| d.severity != Severity::Lint)
     }
 
+    /// Parses `source` and returns the [`Module`] AST, panicking on **any**
+    /// diagnostic (Lint included).
+    ///
+    /// Strictness: stricter than [`parse_ok`], which accepts Lints. For
+    /// fixtures that must parse completely clean.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` produces any diagnostic.
+    pub fn parse_clean(source: &str) -> Module {
+        parse_rejecting("parse_clean", source, |_| true)
+    }
+
+    /// Parses `source` and returns the [`Module`] AST together with every
+    /// parse diagnostic, asserting nothing. For tests that inspect the
+    /// diagnostics themselves; [`parse_source`] is the variant that discards
+    /// them.
+    pub fn parse_with_diagnostics(
+        source: &str,
+    ) -> (Module, Vec<crate::source_analysis::Diagnostic>) {
+        parse(lex_with_eof(source))
+    }
+
     /// `value`'s `Debug` form with every span erased, so two trees that
     /// differ only in source positions compare equal. Shares the
     /// formatter's round-trip span eraser (BT-5183).
@@ -522,14 +545,16 @@ pub mod test_support {
         static OTP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
         let release = OTP
             .get_or_init(|| {
-                let out = beamtalk_process::erl::ErlCommand::probe()
-                    .args([
-                        "-noshell",
-                        "-eval",
-                        "io:put_chars(erlang:system_info(otp_release)), halt().",
-                    ])
-                    .output()
-                    .ok()?;
+                let out = beamtalk_process::erl::ErlCommand::probe(
+                    &beamtalk_process::erl::Env::from_process(),
+                )
+                .args([
+                    "-noshell",
+                    "-eval",
+                    "io:put_chars(erlang:system_info(otp_release)), halt().",
+                ])
+                .output()
+                .ok()?;
                 let release = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 (out.status.success() && !release.is_empty()).then_some(release)
             })

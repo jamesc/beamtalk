@@ -33,9 +33,7 @@ fn plain_generator() -> CoreErlangGenerator {
 fn clean_effects() -> BodyEffects {
     BodyEffects {
         cond_has_state_effects: false,
-        has_tier2_threaded_assign: false,
         kept_mirror: None,
-        nested_counted_loop_is_state_acc: false,
         has_cf_mutations: false,
         has_conditional_threaded_writes: false,
         has_nlr: false,
@@ -103,14 +101,6 @@ fn fallback_reason_display_nested_list_op() {
     assert_eq!(
         StateAccFallbackReason::NestedListOpCrossScope.to_string(),
         "nested list op with cross-scope mutation"
-    );
-}
-
-#[test]
-fn fallback_reason_display_tier2_value_call() {
-    assert_eq!(
-        StateAccFallbackReason::Tier2ValueCallOnThreaded.to_string(),
-        "tier-2 value call on threaded local"
     );
 }
 
@@ -222,17 +212,6 @@ fn select_direct_params_blocked_by_cond_state_effects() {
 }
 
 #[test]
-fn select_direct_params_blocked_by_tier2() {
-    let threaded = vec!["x".to_string()];
-    let analysis = clean_body_analysis();
-    let mut effects = clean_effects();
-    effects.has_tier2_threaded_assign = true;
-    assert!(!ThreadingPlan::select_direct_params(
-        true, &threaded, NOT_CELL, &analysis, &effects
-    ));
-}
-
-#[test]
 fn select_direct_params_blocked_by_nested_list_op() {
     let threaded = vec!["x".to_string()];
     let analysis = clean_body_analysis();
@@ -277,11 +256,11 @@ fn select_direct_params_cell_scope_keeps_the_condition_guard() {
     ));
 }
 
-/// BT-6015, BT-6095: a value-type loop lifts the self-send, the nested
-/// counted-loop and (for a tuple accumulator) control-flow and
-/// conditional-write guards, and keeps the field-write and condition guards.
+/// BT-6015: a value-type loop lifts the self-send and (for a tuple
+/// accumulator) control-flow and conditional-write guards, and keeps the
+/// field-write and condition guards.
 #[test]
-fn value_type_lifts_self_send_and_nested_counted_loop_for_direct_params() {
+fn value_type_lifts_self_send_for_direct_params() {
     let threaded = vec!["x".to_string()];
     let effects = clean_effects();
     assert!(ThreadingPlan::select_direct_params(
@@ -298,66 +277,22 @@ fn value_type_lifts_self_send_and_nested_counted_loop_for_direct_params() {
         &body_with_self_sends(),
         &effects
     ));
-    // BT-6095: the nested counted-loop guard is lifted in a value type too: an
-    // inner loop that writes an outer local is `DirectParams`-compatible. What
-    // stays is an inner loop that is itself `StateAcc`.
-    assert!(ThreadingPlan::select_direct_params(
-        true,
-        &threaded,
-        VALUE_TYPE,
-        &clean_body_analysis(),
-        &effects
-    ));
-    let mut inner_state_acc = clean_effects();
-    inner_state_acc.nested_counted_loop_is_state_acc = true;
-    assert!(!ThreadingPlan::select_direct_params(
-        true,
-        &threaded,
-        VALUE_TYPE,
-        &clean_body_analysis(),
-        &inner_state_acc
-    ));
 }
 
-/// BT-6032, BT-6095: no scope keeps the nested counted-loop guard for a loop
-/// that writes an outer local; an inner loop that is itself `StateAcc` keeps
-/// it in every scope, and names it (not `ControlFlowMutations` /
-/// `Other("ValueType context")`).
+/// BT-6032, BT-6095: a nested counted loop writing an outer local is not a
+/// `BodyEffects` input any more: with nothing else in the body, every scope
+/// selects `DirectParams` (the inner loop's tuple is rebound by this loop).
 #[test]
-fn nested_counted_loop_guard_stays_only_for_an_inner_state_acc_loop() {
+fn nested_counted_loop_is_not_a_guard_in_any_scope() {
     let threaded = vec!["x".to_string()];
-    let clean = clean_effects();
-    let mut inner_state_acc = clean_effects();
-    inner_state_acc.nested_counted_loop_is_state_acc = true;
-    for guards in [CELL, VALUE_TYPE] {
+    for guards in [CELL, NOT_CELL, VALUE_TYPE] {
         assert!(ThreadingPlan::select_direct_params(
             true,
             &threaded,
             guards,
             &clean_body_analysis(),
-            &clean
+            &clean_effects()
         ));
-    }
-    for guards in [CELL, NOT_CELL, VALUE_TYPE] {
-        assert!(!ThreadingPlan::select_direct_params(
-            true,
-            &threaded,
-            guards,
-            &clean_body_analysis(),
-            &inner_state_acc
-        ));
-        assert_eq!(
-            ThreadingPlan::determine_fallback_reason(
-                false,
-                true,
-                &threaded,
-                CodeGenContext::ValueType,
-                guards,
-                &clean_body_analysis(),
-                &inner_state_acc
-            ),
-            StateAccFallbackReason::NestedLoopIsStateAcc
-        );
     }
 }
 
@@ -638,7 +573,7 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
     // Field writes present but no self-sends — should delegate to diagnose_guard_failure.
     let analysis = body_with_field_writes(&["n"]);
     let mut effects = clean_effects();
-    effects.has_tier2_threaded_assign = true;
+    effects.cond_has_state_effects = true;
     let reason = ThreadingPlan::determine_fallback_reason(
         false,
         true,
@@ -648,7 +583,7 @@ fn fallback_reason_field_writes_delegates_to_diagnose() {
         &analysis,
         &effects,
     );
-    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
+    assert_eq!(reason, StateAccFallbackReason::ConditionStateEffects);
 }
 
 #[test]
@@ -676,15 +611,6 @@ fn diagnose_nested_list_op() {
     effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
     let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
     assert_eq!(reason, StateAccFallbackReason::NestedListOpCrossScope);
-}
-
-#[test]
-fn diagnose_tier2_threaded_assign() {
-    let analysis = clean_body_analysis();
-    let mut effects = clean_effects();
-    effects.has_tier2_threaded_assign = true;
-    let reason = ThreadingPlan::diagnose_guard_failure(NOT_CELL, &analysis, &effects);
-    assert_eq!(reason, StateAccFallbackReason::Tier2ValueCallOnThreaded);
 }
 
 #[test]
@@ -746,7 +672,6 @@ fn diagnose_guard_priority_order() {
     let analysis = body_with_self_sends();
     let mut effects = clean_effects();
     effects.kept_mirror = Some(StateAccFallbackReason::NestedListOpCrossScope);
-    effects.has_tier2_threaded_assign = true;
     effects.cond_has_state_effects = true;
     // nested list op (`Other`) has highest priority in diagnose_guard_failure,
     // ahead of `ConditionStateEffects`
@@ -772,7 +697,6 @@ fn diagnose_default_is_control_flow_mutations() {
 fn body_effects_default_all_false() {
     let effects = clean_effects();
     assert!(!effects.cond_has_state_effects);
-    assert!(!effects.has_tier2_threaded_assign);
     assert!(effects.kept_mirror.is_none());
     // BT-6033: was `!effects.last_is_destructure`.
     assert_ne!(

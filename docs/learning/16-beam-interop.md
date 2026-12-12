@@ -1,9 +1,9 @@
 ## BEAM Interop
 
-Beamtalk is a first-class BEAM citizen. Beamtalk actors are standard OTP
-gen_servers — callable from Erlang, Elixir, or Gleam without any wrapper.
-Going the other way, you can call any Erlang module from Beamtalk using
-the `Erlang` global object.
+Beamtalk is a first-class BEAM citizen. You can call any Erlang module from
+Beamtalk using the `Erlang` global object. Going the other way, Erlang (or
+Elixir, or Gleam) code calls Beamtalk objects through one supported module,
+`beamtalk_native_api`.
 
 This chapter covers:
 
@@ -61,22 +61,31 @@ TestCase subclass: Ch16ErlangCalls
 
 ## 2. Erlang type mapping
 
-All BEAM-native types cross the boundary transparently. No wrapping needed.
+Most Beamtalk values are plain BEAM terms and cross the boundary unchanged.
 
 | Beamtalk value | Erlang representation |
 |----------------|-----------------------|
 | Integer        | integer               |
 | Float          | float                 |
-| String         | binary (UTF-8)        |
 | Symbol         | atom                  |
 | Boolean        | atom (true/false)     |
 | Nil            | atom (nil)            |
-| Array `#[...]` | list                  |
+| List `#(...)`  | list                  |
 | Dictionary `#{}` | map                 |
-| Actor          | pid (gen_server)      |
+| Tuple `{...}`  | tuple                 |
+| String         | `{beamtalk_string, Binary}`; see below |
+| Array `#[...]`, `Set`, `Result`, a `Value` instance | a tagged map |
+| Actor          | a `#beamtalk_object{}` record holding its pid |
 
-So when you call an Erlang function that expects a list, pass a Beamtalk Array.
+So when you call an Erlang function that expects a list, pass a Beamtalk List.
 When it returns an Erlang atom, you get a Beamtalk Symbol.
+
+A `String` is a tagged term, not a bare binary. When you call an Erlang
+function, the boundary unwraps each **top-level** `String` argument to its
+UTF-8 binary, so `Erlang string length: "héllo"` works as it would in Erlang.
+A `String` nested inside a list, tuple or map argument stays tagged, and a
+binary an Erlang function returns is a Beamtalk `Binary`, not a `String`.
+See `docs/beamtalk-native-erlang.md` § Strings at the FFI boundary.
 
 ```beamtalk
 TestCase subclass: Ch16TypeMapping
@@ -112,28 +121,40 @@ TestCase subclass: Ch16TypeMapping
 
 ## 3. Calling Beamtalk from Erlang
 
-Beamtalk actors are standard gen_servers. Their module name follows this
-convention: `bt_<class_name_snake_case>`
+Erlang code calls Beamtalk through `beamtalk_native_api`. It is the only
+supported entry point for this direction. A typical caller is a callback
+module you hand to an Erlang library (an HTTP adapter, a telemetry handler)
+that needs a Beamtalk class to do its work.
 
-Example: an actor `MyService` compiles to module `bt_my_service`.
+| Function | Does |
+|---|---|
+| `send(Receiver, Selector, Args)` | Send a message to any Beamtalk object (an instance, an actor or a class) and return the result |
+| `send(Receiver, Selector, Args, Timeout)` | The same, with a bound on the wait for another process |
+| `class_named(Name)` | `{ok, Class}` for a loaded class, or a `class_not_found` error |
+| `string_from_binary/1`, `string_to_binary/1` | Convert between UTF-8 binaries and Beamtalk `String`s |
+| `result_from_tuple/1`, `result_to_tuple/1` | Convert between `{ok, V} \| {error, R}` and Beamtalk `Result`s |
 
-From Erlang:
+Selectors are atoms spelled as in Beamtalk (`increment`, `'at:put:'`), and
+`Args` has one element per keyword part. For a `Counter` actor with an
+`increment` method:
 
 ```erlang
-{ok, Pid} = gen_server:start(bt_counter, #{value => 0}, []),
-1 = gen_server:call(Pid, increment),
-2 = gen_server:call(Pid, increment).
+{ok, Counter} = beamtalk_native_api:class_named('Counter'),
+C = beamtalk_native_api:send(Counter, spawn, []),
+1 = beamtalk_native_api:send(C, increment, []),
+2 = beamtalk_native_api:send(C, increment, []).
 ```
 
-Value types (`Value subclass:`) compile to plain Erlang maps:
+A send raises what the Beamtalk method raises. Build `String` arguments with
+`string_from_binary/1`, since a bare binary is a Beamtalk `Binary`.
 
-```erlang
-Point = bt_point:new(#{x => 3, y => 4}),
-3 = maps:get(x, Point).
-```
-
-Because Beamtalk compiles to standard BEAM, there is zero FFI overhead —
-calling a Beamtalk actor from Erlang is identical to calling any gen_server.
+Do not call a compiled module's functions (`bt@<package>@<class>`, its
+`class_*` functions) or build Beamtalk values such as class objects by hand.
+Their names and shapes are runtime internals and change between releases.
+Where you can, pass the class in from the Beamtalk side instead of looking it
+up by name: the Beamtalk code then decides which class the Erlang code uses,
+and a test can hand in a stub. `docs/beamtalk-native-erlang.md` § Calling
+Beamtalk from native code has a worked example.
 
 ## 4. Practical patterns
 
@@ -229,10 +250,11 @@ Erlang maps merge: d1 with: d2
 proxy := Erlang moduleName   -- cached proxy
 ```
 
-Type mapping is transparent — no wrapping or conversion needed.
+Most values cross the boundary unchanged. A top-level `String` argument is
+unwrapped to a binary, and a returned binary is a `Binary`.
 
-Beamtalk actors are gen_servers — callable from any BEAM language with
-`gen_server:call(Pid, message)`.
+Call Beamtalk from Erlang with `beamtalk_native_api:send(Receiver, Selector,
+Args)`, getting a class with `beamtalk_native_api:class_named/1`.
 
 Erlang exceptions → Beamtalk `Error` subclasses (catchable with `on:do:`): `TypeError` for wrong-type arguments, `RuntimeError` for a missing function.
 

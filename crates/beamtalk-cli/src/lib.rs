@@ -18,6 +18,7 @@
 //!   shared with `tests/repl_protocol.rs`
 
 pub mod compiler_port;
+pub mod env;
 pub mod erlc;
 pub mod otp_support;
 pub mod path_util;

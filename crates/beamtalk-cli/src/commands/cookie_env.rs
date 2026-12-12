@@ -36,6 +36,7 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::Env;
 use std::ffi::{OsStr, OsString};
 use std::io::Write as _;
 use std::path::Path;
@@ -107,18 +108,18 @@ impl CookieHome {
     /// values replaced so [`RESTORE_HOME_EVAL`] can put them back. Call it
     /// after anything else that sets a home variable on `cmd`. For a `cmd`
     /// that inherits this process's environment.
-    pub(crate) fn apply(&self, cmd: &mut Command) {
-        self.apply_with(cmd, true);
+    pub(crate) fn apply(&self, cmd: &mut Command, env: &Env) {
+        self.apply_with(cmd, Some(env));
     }
 
     /// [`CookieHome::apply`] for a `cmd` whose environment was cleared
     /// (`env_clear()`): a home variable it does not set itself is recorded as
     /// unset, never taken from this process.
     pub(crate) fn apply_cleared(&self, cmd: &mut Command) {
-        self.apply_with(cmd, false);
+        self.apply_with(cmd, None);
     }
 
-    fn apply_with(&self, cmd: &mut Command, inherits: bool) {
+    fn apply_with(&self, cmd: &mut Command, inherits: Option<&Env>) {
         for var in HOME_VARS {
             let explicit = cmd
                 .get_envs()
@@ -126,8 +127,9 @@ impl CookieHome {
                 .map(|(_, v)| v.map(OsStr::to_os_string));
             let original = match explicit {
                 Some(value) => value,
-                None if inherits => std::env::var_os(var),
-                None => None,
+                None => inherits
+                    .and_then(|env| env.var_os(var))
+                    .map(OsStr::to_os_string),
             };
             let mut recorded = OsString::new();
             match original {
@@ -171,6 +173,7 @@ pub(crate) fn restore_then(eval: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_cli::env::BeamtalkPaths;
     use std::path::PathBuf;
 
     fn beamtalk_home_of(cmd: &Command) -> Option<PathBuf> {
@@ -180,32 +183,34 @@ mod tests {
             .map(PathBuf::from)
     }
 
-    /// BT-5658: every cookie-home node is handed the root this process
-    /// resolved, as an absolute path, so a node whose own resolution differs
-    /// (Windows: Erlang reads `HOME`, Rust the profile folder) or whose
-    /// working directory differs still writes where the CLI reads.
+    /// BT-5658: every cookie-home node is handed the root the CLI resolved,
+    /// as an absolute path, so a node whose own resolution differs (Windows:
+    /// Erlang reads `HOME`, Rust the profile folder) or whose working
+    /// directory differs still writes where the CLI reads.
     #[test]
-    #[serial_test::serial(env_var)]
     fn erl_node_hands_the_node_the_absolute_cli_root() {
-        use crate::commands::test_support::BeamtalkHomeOverride;
-
-        let (unset, expected) = {
-            let _home = BeamtalkHomeOverride::with_value(None);
-            (
-                beamtalk_process::erl::ErlCommand::node().into_command(),
-                beamtalk_env::beamtalk_root_dir(),
-            )
+        let node_for = |env: &Env| {
+            let paths = BeamtalkPaths::resolve(env);
+            beamtalk_process::erl::ErlCommand::node(env, paths.root().ok()).into_command()
         };
-        let expected = expected.expect("test machine has a home directory");
+
+        // No override: the node gets `<home>/.beamtalk`, which the CLI itself
+        // resolves from the same environment.
+        let unset_env = Env::from_pairs([("HOME", "/the/home")]);
+        let unset = node_for(&unset_env);
+        let expected = BeamtalkPaths::resolve(&unset_env)
+            .root()
+            .unwrap()
+            .to_path_buf();
         assert_eq!(
             beamtalk_home_of(&unset),
             Some(std::path::absolute(&expected).unwrap())
         );
+        assert_eq!(expected, Path::new("/the/home/.beamtalk"));
 
-        let relative = {
-            let _home = BeamtalkHomeOverride::new(Path::new("rel-bt-home"));
-            beamtalk_process::erl::ErlCommand::node()
-        };
+        // A relative override is made absolute against the CLI's working
+        // directory, not left for the node to resolve against its own.
+        let relative = node_for(&Env::from_pairs([("BEAMTALK_HOME", "rel-bt-home")]));
         let got = beamtalk_home_of(&relative).expect("BEAMTALK_HOME set");
         assert!(got.is_absolute(), "relative override kept: {got:?}");
         assert_eq!(got, std::env::current_dir().unwrap().join("rel-bt-home"));
@@ -232,7 +237,7 @@ mod tests {
         let home = CookieHome::new("s3cr3t").unwrap();
         let mut cmd = Command::new("not-spawned");
         cmd.env_clear().env("HOME", "/real/home");
-        home.apply(&mut cmd);
+        home.apply(&mut cmd, &Env::default());
         let env = |k: &str| {
             cmd.get_envs()
                 .find(|(n, _)| *n == OsStr::new(k))
@@ -316,6 +321,9 @@ mod tests {
     fn real_node_boots_with_cookie_and_restores_home() {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
+        let env = Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
         let runtime = beamtalk_cli::repl_startup::discover_beam_paths().unwrap();
         let cookie = crate::commands::workspace::storage::generate_cookie();
@@ -328,16 +336,17 @@ mod tests {
         ));
         let home = CookieHome::new(&cookie).unwrap();
         let private = home.path().to_path_buf();
-        let mut cmd = beamtalk_process::erl::ErlCommand::node().into_command();
+        let mut cmd =
+            beamtalk_process::erl::ErlCommand::node(&env, paths.root().ok()).into_command();
         cmd.args(["-noshell", "-sname", &name])
-            .args(beamtalk_process::erl::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args(&env))
             .args(beamtalk_cli::repl_startup::beam_pa_args(&runtime.paths))
             .arg("-eval")
             .arg(eval)
             .env("HOME", "/the/real/home")
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        home.apply(&mut cmd);
+        home.apply(&mut cmd, &Env::from_process());
         let mut child = cmd.spawn().expect("spawn erl");
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let reported = lines.next().and_then(Result::ok).unwrap_or_default();
@@ -373,12 +382,13 @@ mod tests {
     /// Ping `node` from a throwaway hidden node holding `cookie`.
     #[cfg(target_os = "linux")]
     fn ping_with(node: &str, cookie: &str) -> String {
+        let env = Env::from_process();
         let probe = format!(
             "bt5185_probe_{}_{}",
             std::process::id(),
             rand::random::<u32>()
         );
-        let out = beamtalk_process::erl::ErlCommand::probe()
+        let out = beamtalk_process::erl::ErlCommand::probe(&env)
             .args([
                 "-noshell",
                 "-hidden",
@@ -387,7 +397,7 @@ mod tests {
                 "-setcookie",
                 cookie,
             ])
-            .args(beamtalk_process::erl::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args(&env))
             .arg("-eval")
             .arg(format!(
                 "io:format(\"~p\", [net_adm:ping('{node}')]), halt()."
@@ -406,6 +416,9 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     fn argv_cookie_never_reaches_a_booting_node() {
         use std::process::Stdio;
+        let env = Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
         let runtime = beamtalk_cli::repl_startup::discover_beam_paths().unwrap();
         let cookie = crate::commands::workspace::storage::generate_cookie();
@@ -425,15 +438,16 @@ mod tests {
             ready.display().to_string().replace('\\', "/")
         );
         let home = CookieHome::new(&cookie).unwrap();
-        let mut cmd = beamtalk_process::erl::ErlCommand::node().into_command();
+        let mut cmd =
+            beamtalk_process::erl::ErlCommand::node(&env, paths.root().ok()).into_command();
         cmd.args(["-noshell", "-sname", &node])
-            .args(beamtalk_process::erl::loopback_dist_args())
+            .args(beamtalk_process::erl::loopback_dist_args(&env))
             .args(beamtalk_cli::repl_startup::beam_pa_args(&runtime.paths))
             .arg("-eval")
             .arg(eval)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        home.apply(&mut cmd);
+        home.apply(&mut cmd, &Env::from_process());
         let mut child = cmd.spawn().expect("spawn erl");
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // Readiness: the node is up and parked in its first `-eval`.

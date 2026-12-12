@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6098: a threaded local assigned from an evaluated block that writes it.
+// Every answer is an exact value; the fixtures are
+// stdlib/test/fixtures/tier2value_call_lift_{actor,class}.bt.
+
+TestCase subclass: Tier2ValueCallLiftTest
+
+  testActorToDoAssigned =>
+    self assert: Tier2ValueCallLiftActor spawn toDoAssigned equals: 6
+
+  testActorToDoWithArgument =>
+    self assert: Tier2ValueCallLiftActor spawn toDoWithArgument equals: 22
+
+  testActorToDoValueIsNotTheLocal =>
+    self assert: Tier2ValueCallLiftActor spawn toDoValueIsNotTheLocal equals: 3
+
+  testActorWhileAssigned =>
+    self assert: Tier2ValueCallLiftActor spawn whileAssigned equals: 6
+
+  testActorWithFieldWrite =>
+    self assert: Tier2ValueCallLiftActor spawn withFieldWrite equals: #[6, 3]
+
+  testClassToDoAssigned =>
+    self assert: Tier2ValueCallLiftClass toDoAssigned equals: 6
+
+  testClassToDoWithArgument =>
+    self assert: Tier2ValueCallLiftClass toDoWithArgument equals: 22
+
+  testClassToDoValueIsNotTheLocal =>
+    self assert: Tier2ValueCallLiftClass toDoValueIsNotTheLocal equals: 3
+
+  testClassWhileAssigned =>
+    self assert: Tier2ValueCallLiftClass whileAssigned equals: 6

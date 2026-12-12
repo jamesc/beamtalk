@@ -11,6 +11,7 @@
 //! **DDD Context:** CLI
 
 use super::storage::{NodeInfo, read_port_file};
+use beamtalk_cli::env::BeamtalkPaths;
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -46,7 +47,7 @@ pub(super) const PID_DISCOVERY_MAX_RETRIES: usize = 60;
 /// workspace directory (O(1)). When `None`, all workspace directories are
 /// scanned to find a matching port file (O(N) fallback for callers that do
 /// not have the workspace ID available).
-pub fn is_node_running(info: &NodeInfo, workspace_id: Option<&str>) -> bool {
+pub fn is_node_running(paths: &BeamtalkPaths, info: &NodeInfo, workspace_id: Option<&str>) -> bool {
     let host = info.connect_host();
     let addr = format!("{host}:{}", info.port);
     let Ok(addr) = addr.parse::<std::net::SocketAddr>() else {
@@ -64,7 +65,7 @@ pub fn is_node_running(info: &NodeInfo, workspace_id: Option<&str>) -> bool {
             // Fast path: read port file directly from the known workspace directory.
             // Verify the port matches before using the nonce — if the port file
             // belongs to a different startup, comparing nonces is meaningless.
-            match read_port_file(id).ok().flatten() {
+            match read_port_file(paths, id).ok().flatten() {
                 Some((port, _)) if port != info.port => return false, // stale node.info
                 Some((_, nonce)) => nonce,
                 None => None,
@@ -72,7 +73,7 @@ pub fn is_node_running(info: &NodeInfo, workspace_id: Option<&str>) -> bool {
         } else {
             // Fallback: scan all workspace directories (O(N)).
             // If the workspaces root cannot be resolved, trust the TCP probe.
-            super::storage::workspaces_base_dir()
+            super::storage::workspaces_base_dir(paths)
                 .ok()
                 .as_deref()
                 .and_then(|root| beamtalk_workspace::read_port_file_nonce_in(root, info.port))
@@ -102,13 +103,13 @@ pub fn is_node_running(info: &NodeInfo, workspace_id: Option<&str>) -> bool {
 /// is treated as live, because the cost of a wrong "live" is a skipped or
 /// refused CLI write (retried later), while the cost of a wrong "stopped" is
 /// a lost update.
-pub fn workspace_node_may_be_live(workspace_id: &str) -> bool {
-    let info = match super::storage::get_node_info(workspace_id) {
+pub fn workspace_node_may_be_live(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    let info = match super::storage::get_node_info(paths, workspace_id) {
         Ok(Some(info)) => info,
         Ok(None) => return false,
         Err(_) => return true,
     };
-    if is_node_running(&info, Some(workspace_id)) {
+    if is_node_running(paths, &info, Some(workspace_id)) {
         return true;
     }
     is_process_alive(info.pid)
@@ -136,7 +137,7 @@ pub(super) use beamtalk_workspace::pid_liveness::is_process_alive;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::test_support::{BeamtalkHomeOverride, closed_port, real_home_guard};
+    use crate::commands::test_support::closed_port;
     use std::net::TcpListener;
     use std::path::Path;
 
@@ -166,30 +167,36 @@ mod tests {
 
     #[test]
     fn is_node_running_false_for_unparseable_connect_host() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `connect_host()` returns `bind_addr` verbatim for anything other than
         // "0.0.0.0"/None, so a non-IP value makes the SocketAddr parse fail —
         // the very first bail branch, before any TCP connect is attempted.
         let mut info = base_node_info(12345);
         info.bind_addr = Some("not-an-ip-address".to_string());
-        assert!(!is_node_running(&info, None));
+        assert!(!is_node_running(paths, &info, None));
     }
 
     #[test]
     fn is_node_running_false_when_port_not_listening() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `closed_port` never has a listener (BT-4058): no bind/drop window
         // for a parallel test to steal the port through.
         let info = base_node_info(closed_port());
-        assert!(!is_node_running(&info, None));
+        assert!(!is_node_running(paths, &info, None));
     }
 
     #[test]
     fn is_node_running_true_when_listening_and_no_nonce() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // No nonce means the function trusts the TCP probe alone (the final
         // `else { true }` branch) without ever touching a port file.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
 
-        assert!(is_node_running(&base_node_info(port), None));
+        assert!(is_node_running(paths, &base_node_info(port), None));
         drop(listener);
     }
 
@@ -197,16 +204,17 @@ mod tests {
 
     #[test]
     fn is_node_running_fast_path_nonce_matches() {
-        let _guard = real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let ws_id = format!("bt3401-node-state-match-{}", std::process::id());
-        let base = super::super::storage::workspaces_base_dir().unwrap();
+        let base = super::super::storage::workspaces_base_dir(paths).unwrap();
         write_port_file(&base, &ws_id, port, Some("nonce-abc"));
 
         let mut info = base_node_info(port);
         info.nonce = Some("nonce-abc".to_string());
-        assert!(is_node_running(&info, Some(&ws_id)));
+        assert!(is_node_running(paths, &info, Some(&ws_id)));
 
         drop(listener);
         let _ = std::fs::remove_dir_all(base.join(&ws_id));
@@ -214,17 +222,18 @@ mod tests {
 
     #[test]
     fn is_node_running_fast_path_nonce_mismatch() {
-        let _guard = real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let ws_id = format!("bt3401-node-state-mismatch-{}", std::process::id());
-        let base = super::super::storage::workspaces_base_dir().unwrap();
+        let base = super::super::storage::workspaces_base_dir(paths).unwrap();
         write_port_file(&base, &ws_id, port, Some("nonce-on-disk"));
 
         let mut info = base_node_info(port);
         info.nonce = Some("nonce-expected".to_string());
         assert!(
-            !is_node_running(&info, Some(&ws_id)),
+            !is_node_running(paths, &info, Some(&ws_id)),
             "mismatched nonce must be treated as a stale/different node"
         );
 
@@ -234,19 +243,20 @@ mod tests {
 
     #[test]
     fn is_node_running_fast_path_stale_port_in_file_returns_false() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // The port file on disk belongs to a different (newer) startup than
         // the port recorded in `info` — comparing nonces would be meaningless,
         // so this must short-circuit to false without even reading the nonce.
-        let _guard = real_home_guard();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let ws_id = format!("bt3401-node-state-stale-port-{}", std::process::id());
-        let base = super::super::storage::workspaces_base_dir().unwrap();
+        let base = super::super::storage::workspaces_base_dir(paths).unwrap();
         write_port_file(&base, &ws_id, port.wrapping_add(1), Some("whatever"));
 
         let mut info = base_node_info(port);
         info.nonce = Some("whatever".to_string());
-        assert!(!is_node_running(&info, Some(&ws_id)));
+        assert!(!is_node_running(paths, &info, Some(&ws_id)));
 
         drop(listener);
         let _ = std::fs::remove_dir_all(base.join(&ws_id));
@@ -254,19 +264,20 @@ mod tests {
 
     #[test]
     fn is_node_running_fast_path_no_port_file_trusts_probe() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // A running-but-nonce-carrying `info` with no port file at all for this
         // workspace ID (e.g. the file has not been written yet) must fall back
         // to trusting the TCP probe rather than treating "no file" as stale.
-        let _guard = real_home_guard();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let ws_id = format!("bt3401-node-state-no-port-file-{}", std::process::id());
-        let base = super::super::storage::workspaces_base_dir().unwrap();
+        let base = super::super::storage::workspaces_base_dir(paths).unwrap();
         std::fs::create_dir_all(base.join(&ws_id)).unwrap();
 
         let mut info = base_node_info(port);
         info.nonce = Some("whatever".to_string());
-        assert!(is_node_running(&info, Some(&ws_id)));
+        assert!(is_node_running(paths, &info, Some(&ws_id)));
 
         drop(listener);
         let _ = std::fs::remove_dir_all(base.join(&ws_id));
@@ -276,39 +287,35 @@ mod tests {
 
     #[test]
     fn is_node_running_none_fallback_scans_workspaces_base_dir() {
-        // Hermetic `BeamtalkHomeOverride`, *not* `real_home_guard`: unlike
+        // A `BeamtalkPaths` rooted in this test's own temp directory: unlike
         // every other test in this file, this one exercises the O(N)
         // `read_port_file_nonce` scan, which walks *every* subdirectory of
         // `workspaces_base_dir()` and returns on the first `port` file whose
         // recorded port matches — it does not check which workspace ID that
-        // file belongs to. `real_home_guard` only serializes against a
-        // `BeamtalkHomeOverride`; it deliberately lets other real-directory
-        // tests run concurrently against the *same* real `~/.beamtalk/workspaces`
-        // tree (safe for them, since each reads/writes only its own uniquely
-        // named `ws_id` subdirectory via the `Some(id)` fast path). This test
-        // has no such isolation: if another concurrently-running test's
-        // OS-assigned ephemeral port happens to match this test's port before
-        // this test's own directory is reached in listing order, the scan
-        // matches that unrelated entry (with a different nonce) instead and
-        // `is_node_running` returns `false` — a directory-listing-order race
-        // that widens under the slower, more heavily loaded parallel test
-        // execution seen on macOS CI runners. `BeamtalkHomeOverride`
-        // points the scan at a fresh, exclusive temp directory instead, so no
-        // other test's entries can ever be present during the scan.
+        // file belongs to. Against a shared tree, if another concurrently
+        // running test's OS-assigned ephemeral port happened to match this
+        // test's port before this test's own directory was reached in listing
+        // order, the scan would match that unrelated entry (with a different
+        // nonce) instead and `is_node_running` would return `false` — a
+        // directory-listing-order race that widened under the heavily loaded
+        // parallel execution seen on macOS CI runners. A fresh, exclusive temp
+        // directory means no other test's entries can ever be present during
+        // the scan. Every test now has such a home, so none shares a tree.
         let tmp = tempfile::TempDir::new().unwrap();
-        let _override = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let ws_id = format!("bt3401-node-state-fallback-{}", std::process::id());
-        let base = super::super::storage::workspaces_base_dir().unwrap();
+        let base = super::super::storage::workspaces_base_dir(paths).unwrap();
         write_port_file(&base, &ws_id, port, Some("fallback-nonce"));
 
         let mut info = base_node_info(port);
         info.nonce = Some("fallback-nonce".to_string());
         // workspace_id is None: exercises the O(N) `workspaces_base_dir` scan
         // fallback rather than the fast per-workspace `read_port_file` path.
-        assert!(is_node_running(&info, None));
+        assert!(is_node_running(paths, &info, None));
 
         drop(listener);
     }

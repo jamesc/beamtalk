@@ -89,9 +89,13 @@ handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
     handle_list_classes(Params);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
-    beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_test(Params) end);
+    beamtalk_repl_test_runs:run(run_param(Params), fun() ->
+        profiled(Params, fun() -> handle_test(Params) end)
+    end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
-    beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_test_op(undefined) end);
+    beamtalk_repl_test_runs:run(run_param(Params), fun() ->
+        profiled(Params, fun() -> run_test_op(undefined) end)
+    end);
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
     %% BT-5934: an alias of `interrupt {target}` for a run id; a connection that
     %% did not opt in to request jobs has none registered, so only the run is stopped.
@@ -565,6 +569,34 @@ handle_list_classes(Params) ->
 -spec run_param(map()) -> term().
 run_param(Params) ->
     maps:get(<<"run">>, Params, undefined).
+
+%% BT-6061: with `profile: true` the run is profiled and a `test_results` reply
+%% carries the report (`beamtalk_test_runner:attach_profile/2`), the same table
+%% `beamtalk test --profile` prints. Anything else (an error) is answered as is.
+-spec profiled(map(), fun(() -> beamtalk_repl_ops:op_result())) -> beamtalk_repl_ops:op_result().
+profiled(Params, Run) ->
+    case maps:get(<<"profile">>, Params, false) of
+        false ->
+            Run();
+        true ->
+            Report = beamtalk_tracing:run_profiled(Run, beamtalk_tracing:default_profile_top()),
+            case maps:get(value, Report) of
+                {test_results, Result} ->
+                    {test_results, beamtalk_test_runner:attach_profile(Result, Report)};
+                Other ->
+                    Other
+            end;
+        Other ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'TestRunner',
+                    iolist_to_binary([
+                        <<"'profile' must be true or false, got: ">>,
+                        io_lib:format("~tp", [Other])
+                    ])
+                )}
+    end.
 
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(Params) ->

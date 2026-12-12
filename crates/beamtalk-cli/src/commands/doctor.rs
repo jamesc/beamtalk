@@ -298,12 +298,13 @@ fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<Output> {
 /// Find an executable on PATH, returning its full path as a string. The one
 /// PATH finder is `beamtalk_process::erl::which` (BT-6055).
 fn which(name: &str) -> Option<String> {
-    beamtalk_process::erl::which(name).map(|path| path.display().to_string())
+    beamtalk_process::erl::which(&beamtalk_cli::env::Env::from_process(), name)
+        .map(|path| path.display().to_string())
 }
 
 /// Query the running OTP release version string (e.g. "27").
 fn get_otp_version() -> Option<String> {
-    let output = beamtalk_process::erl::ErlCommand::probe()
+    let output = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .args([
             "-noshell",
             "-eval",

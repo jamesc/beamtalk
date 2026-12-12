@@ -519,3 +519,40 @@ error_handling_test_() ->
             end}
         ]
     end}.
+
+%%====================================================================
+%% profile tests (BT-6061)
+%%====================================================================
+
+profile_op_arguments_test_() ->
+    Msg = beamtalk_test_repl:make_msg(<<"profile">>, <<"test-1">>, <<"session-1">>),
+    [
+        {"an empty expression is an error", fun() ->
+            ?assertMatch(
+                {error, #beamtalk_error{kind = empty_expression}},
+                beamtalk_repl_ops_perf:handle_term(
+                    <<"profile">>, #{<<"code">> => <<>>}, Msg, self()
+                )
+            ),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = empty_expression}},
+                beamtalk_repl_ops_perf:handle_term(<<"profile">>, #{}, Msg, self())
+            )
+        end},
+        {"top must be a positive integer", fun() ->
+            lists:foreach(
+                fun(Top) ->
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = invalid_argument, class = 'Tracing'}},
+                        beamtalk_repl_ops_perf:handle_term(
+                            <<"profile">>,
+                            #{<<"code">> => <<"1 + 1">>, <<"top">> => Top},
+                            Msg,
+                            self()
+                        )
+                    )
+                end,
+                [0, -1, <<"3">>, 1.5]
+            )
+        end}
+    ].

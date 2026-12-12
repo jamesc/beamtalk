@@ -23,6 +23,8 @@ CARGO_EXEMPT = {"OUT_DIR", "CARGO_MANIFEST_DIR", "CARGO_PKG_VERSION",
 NAME = r'"([A-Z][A-Z0-9_]{2,})"'
 READS = [
     re.compile(r'(?:env::var(?:_os)?|env!|option_env!)\(\s*' + NAME),
+    # `Env` accessors (beamtalk-env, BT-6056): the environment snapshot `main` takes.
+    re.compile(r'\benv\.(?:var|var_os|is_set)\(\s*' + NAME),
     re.compile(r'os:getenv\(\s*' + NAME),
     re.compile(r'System\.(?:get_env|fetch_env!?|put_env)\(\s*' + NAME),
     re.compile(r'(?:get_env|getenv)\(\s*' + NAME),

@@ -496,14 +496,34 @@ jobs:
   # The fast Rust tier on Linux (everything but the corpus tier, which is
   # corpus.yml's test-corpus job). Full test-stdlib/test-bunit/test-runtime
   # run in the test-beam / test-runtime jobs.
+  #
+  # BT-6076 (ADR 0159 step A): run as four nextest `slice:i/N` shards (three took
+  # 5.8 minutes of tests each, over the five-minute aim; 8 threads on one runner
+  # showed no gain beyond run-to-run noise), each building
+  # from the shared Rust cache. One job id, so `ci-ok` needs it as before: a
+  # matrix job's result is the worst of its legs. The shard count is
+  # `linux_rust_shards` in the Justfile; the matrix below lists 1..N and
+  # scripts/ci/test_ci_platforms.py fails if it does not. What runs where:
+  #   shard 1: the doctests (in `just test-rust-shard`) and the hermetic-home
+  #            check, whose feature-distinct dependency build only the cache
+  #            this shard saves can hold;
+  #   shard 2: the proof that the shards cover every test once, and the
+  #            corpus-tier fixture readers;
+  #   shard 3: the CLI reference check;
+  #   shard 4: nothing extra.
   test-rust:
     needs: changes
     # Run even if `changes` failed (the fixture step then skips, its output is
     # empty): a skipped test-rust would read as passing to branch protection.
     # Skipped only for a docs-only PR (`code` is exactly 'false').
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    name: test-rust (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -513,6 +533,9 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
+          # One shard saves the cache the shards share: two racing to save
+          # would keep whichever ended first.
+          rust-cache-save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
           erlang-cache: 'true'
 
       - name: Install cargo-nextest
@@ -520,10 +543,26 @@ jobs:
 
       # build first: the CLI integration tests exec the real `beamtalk` binary
       # against the built runtime and stdlib.
+      # NEXTEST_PROFILE is .config/nextest.toml's `platform` profile: the default
+      # one plus a JUnit report, summarised by the "Slowest tests" step. Set on
+      # this step only, so the fixture readers' own nextest run cannot overwrite
+      # the shard's report.
+      - name: Build and Rust tests (shard)
+        env:
+          NEXTEST_PROFILE: platform
+        run: just build && just test-rust-shard "${{ matrix.shard }}"
+
       # BT-5089: docs/cli-workspace.md is the CLI's own help text, so a CLI change
       # that does not regenerate it fails here (this job has the built binary).
-      - name: Build and Rust tests
-        run: just build test-rust check-cli-reference
+      - name: CLI reference is current (BT-5089)
+        if: matrix.shard == 3
+        run: just check-cli-reference
+
+      # The shards run every test of the fast tier exactly once (BT-6076): the
+      # `slice:i/N` listings are disjoint and together equal the unsharded one.
+      - name: Shards cover every test once (BT-6076)
+        if: matrix.shard == 2
+        run: just check-rust-linux-partition
 
       # BT-5033: the corpus tier is corpus.yml's and runs on a PR only with the
       # `ci:corpus` label, but its tests that read the runtime's shared
@@ -534,16 +573,30 @@ jobs:
       # queue in `test-corpus` (BT-5915). This subset gives a PR the early
       # signal without the label (BT-5247).
       - name: Corpus-tier tests that read the shared runtime fixtures
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.fixture_readers == 'true'
+        if: matrix.shard == 2 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.fixture_readers == 'true'
         run: just test-fixture-readers
 
       # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
-      # test writes under it instead of a BeamtalkHomeOverride temp home.
+      # test writes under it instead of a BeamtalkPaths temp home.
       # Builds `beamtalk-cli`'s unit-test binary (the nextest run above builds
       # it with the whole workspace's features, so cargo may rebuild it) and
       # runs ~1,700 tests in about 20 s.
       - name: CLI tests do not touch the real HOME
+        if: matrix.shard == 1
         run: just test-hermetic-home
+
+      - name: Slowest tests (nextest JUnit)
+        # Where the shard's time goes, so the shard count is chosen from a
+        # measurement. Never fails the job.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          junit=target/nextest/platform/junit.xml
+          if [ ! -f "$junit" ]; then
+            echo "No nextest JUnit report found"
+            exit 0
+          fi
+          python3 -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust, shard ${{ matrix.shard }})" --binaries 5 --tests 10 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ─── VS Code extension: type-check, lint, tests (BT-5033) ──────────────
   # CI used to run only `npm run test:grammar` (2 of the extension's test

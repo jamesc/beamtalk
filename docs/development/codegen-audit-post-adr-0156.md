@@ -505,6 +505,15 @@ return `false` when `threaded_locals` is empty, and the fold carries `Self` thro
 `is_inlined_evaluated_block` alive. BT-6019 says they lift with the same frame-returns-a-tuple change as
 BT-6035. Size M if separate. Frees about **109** lines (`analysis.rs` 95, `threading_analysis.rs` 14).
 
+**Done (BT-6098), without family F.** The evaluated-block producer already hands the locals an
+evaluated block writes back through a `LocalRebind` prelude, and a direct-params loop body already threads
+such a producer ahead (`lower_direct_var_update_in_loop_bind`), so `acc := [acc := acc + x. acc] value` is a
+plain `DirectParams` loop in a cell scope, as it always was in a class method. Only the planner guard
+(`has_tier2_threaded_assign`) kept it on `StateAcc`; no new lowering was needed. The detectors, the two
+reasons and the verifier's allowance for them are deleted: `StateAccLoopForUnexpectedReason` now allows
+`ConditionStateEffects` only. `has_cf_mutations` also stopped reading `is_inlined_evaluated_block` (a no-op:
+the flag is only consulted outside a cell scope and a value type, where that function is false).
+
 ### 7.4 Lines freed
 
 Two states were compiled (all dead items deleted, library build clean), one per row:
