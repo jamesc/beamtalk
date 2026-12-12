@@ -1,7 +1,7 @@
 # ADR 0159: How Tests Are Built, Split and Run in CI and Locally
 
 ## Status
-Proposed (2026-12-12)
+Accepted (2026-12-12)
 
 The measurements are in a companion file, [ADR 0159 Evidence](0159-test-build-split-run-evidence.md). Section numbers below such as "Evidence 1.3" point into it.
 
@@ -673,6 +673,12 @@ Not decided by this ADR, because each changes what "green" means (see decision 1
 Outside the scope of this ADR:
 
 10. **Does BUnit's compile time (224 of 245 seconds) deserve its own issue?** It is the largest part of `test-beam`.
+
+## Implementation Tracking
+
+**Epic:** BT-6071
+**Issues:** BT-6076 (phase 1: Rust shards), BT-6077 (phase 1: integration in two jobs), BT-6078 (phase 2: EUnit node-group mode and shadow runs), BT-6084 (phase 2: switch `just test-runtime` over), BT-6085 (phase 3: proof step), BT-6086 (phase 4: the shard table), BT-6089 (phase 4: run-only recipes), BT-6090 (phase 5: build once), BT-6079 (phase 6: nextest timeout and the EUnit timeout allowlist), BT-6080 (phase 6: BUnit per-test timeout and slowest-test summaries), BT-6081 (phase 7: timeout-path tests and sleeps), BT-6087 (phase 8: budget check and job timeouts), BT-6082 (phase 9: OTP window to nightly), BT-6083 (phase 10: docs say the queue is not active yet), BT-6088 (phase 11: turn on the merge queue). Phase 12 (docs for each phase) is part of each issue. BT-6070 (the path-gate bug) is done first, so the measurements are not inflated.
+**Status:** Planned
 
 ## Migration Path
 
