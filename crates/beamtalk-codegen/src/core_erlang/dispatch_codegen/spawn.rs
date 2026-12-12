@@ -16,7 +16,7 @@ use super::ClassSendArgs;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::ast::{Expression, Literal, MessageSelector};
 
 /// A named-registration spawn sent to `self` in a class method
 /// (`spawnAs:` / `spawnWith:as:`), lowered to a
@@ -167,6 +167,38 @@ impl CoreErlangGenerator {
         Ok(None)
     }
 
+    /// BT-6058: the keys of a lone map-literal argument when every key is a
+    /// symbol literal (`#{#a => x, #b => y}`), in source order and
+    /// de-duplicated; `None` for anything else (a variable, a computed key, a
+    /// non-literal argument, an empty map). Only then is the init-key set
+    /// known at the call site.
+    pub(in crate::core_erlang) fn literal_atom_keys(
+        arguments: ClassSendArgs<'_>,
+    ) -> Option<Vec<String>> {
+        let ClassSendArgs::Exprs([Expression::MapLiteral { pairs, .. }]) = arguments else {
+            return None;
+        };
+        if pairs.is_empty() {
+            return None;
+        }
+        let mut keys: Vec<String> = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            let Expression::Literal(Literal::Symbol(name), _) = &pair.key else {
+                return None;
+            };
+            if !keys.iter().any(|k| k.as_str() == name.as_str()) {
+                keys.push(name.to_string());
+            }
+        }
+        Some(keys)
+    }
+
+    /// A Core Erlang list of atom literals: `['a', 'b']`.
+    pub(in crate::core_erlang) fn atom_list_doc(atoms: &[String]) -> Document<'static> {
+        let items: Vec<Document<'static>> = atoms.iter().map(|a| leaf::atom(a.clone())).collect();
+        docvec!["[", Self::join_docs_with_commas(items), "]"]
+    }
+
     /// Lowers instantiation-like selectors (`new`, `spawn`, `spawnAs:`, ...) into
     /// direct calls on `beamtalk_class_instantiation`, bypassing the class
     /// `gen_server` to avoid deadlock from within a class method.
@@ -201,8 +233,28 @@ impl CoreErlangGenerator {
         }
         match selector_atom {
             "new" | "new:" => {
+                // BT-6058: `self new: #{#a => x, #b => y}` — every key an atom
+                // literal. The runtime proves the keys declared for the receiving
+                // class once per class generation, then skips `check_init_args/5`.
+                let literal_keys = if selector_atom == "new:" {
+                    Self::literal_atom_keys(arguments)
+                } else {
+                    None
+                };
                 // Hoist the arguments' preludes ahead of the call.
                 let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
+                if let Some(keys) = literal_keys {
+                    let call_doc = docvec![
+                        "call 'beamtalk_class_instantiation':'class_self_new_declared'(",
+                        Self::class_self_name_doc(),
+                        ", ",
+                        Self::atom_list_doc(&keys),
+                        ", ",
+                        args_doc,
+                        ")"
+                    ];
+                    return Ok(Some(self.close_prelude(&args_preamble, call_doc, "NewRes")));
+                }
                 let call_doc = docvec![
                     "call 'beamtalk_class_instantiation':'class_self_new'(",
                     Self::class_self_name_doc(),

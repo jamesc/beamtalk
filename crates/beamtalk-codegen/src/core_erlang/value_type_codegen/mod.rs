@@ -451,6 +451,10 @@ impl CoreErlangGenerator {
         // (which emits 'new'/1 itself via its Self parameter).
         if !has_explicit_new_with && !has_explicit_new {
             parts.push(Document::Str("'new'/1"));
+            // BT-6058: the unvalidated twin, emitted with the validating one.
+            if Self::new_with_args_is_checked(class) {
+                parts.push(Document::Str("'new_unchecked'/1"));
+            }
         }
 
         // Add instance method exports (each takes Self as first parameter)
@@ -775,7 +779,7 @@ impl CoreErlangGenerator {
         docvec![
             "'new'/1 = fun (InitArgs) ->\n",
             "    let DefaultState = call '",
-            leaf::var(module_name),
+            leaf::var(module_name.clone()),
             "':'new'() in\n",
             // BT-4030: validate against the declared fields (resolved from
             // metadata at runtime, so inherited fields stay accepted).
@@ -789,6 +793,14 @@ impl CoreErlangGenerator {
             ),
             " in\n",
             "    call 'maps':'merge'(DefaultState, CheckedArgs)\n",
+            "\n",
+            // BT-6058: the same merge without the validation, for call sites
+            // whose keys `beamtalk_class_instantiation` has proven declared.
+            "'new_unchecked'/1 = fun (InitArgs) ->\n",
+            "    let DefaultState = call '",
+            leaf::var(module_name.clone()),
+            "':'new'() in\n",
+            "    call 'maps':'merge'(DefaultState, InitArgs)\n",
             "\n",
         ]
     }
@@ -919,6 +931,19 @@ impl CoreErlangGenerator {
     /// Generates `new/1` for Dictionary: returns `InitArgs` directly.
     fn generate_collection_new_with_args() -> Document<'static> {
         docvec!["'new'/1 = fun (InitArgs) ->\n", "    InitArgs\n", "\n",]
+    }
+
+    /// BT-6058: whether `generate_value_type_new_with_args` emits the
+    /// validating `new/1` (and so its `new_unchecked/1` twin) rather than one
+    /// of its special shapes (primitive error, `Dictionary`, empty collection,
+    /// opaque `native:`). One predicate for the body and the export list; a
+    /// test pins that it agrees with what the body emits.
+    fn new_with_args_is_checked(class: &ClassDefinition) -> bool {
+        let name = class.name.name.as_str();
+        !Self::is_non_instantiable_primitive(name)
+            && name != "Dictionary"
+            && Self::collection_empty_value(name).is_none()
+            && !has_opaque_native_representation(class)
     }
 
     /// Returns true if the class is a non-instantiable primitive type.

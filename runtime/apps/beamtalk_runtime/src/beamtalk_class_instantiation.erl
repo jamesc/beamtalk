@@ -28,13 +28,25 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-5986: the verdict read is on every compiled `new`; keep it a local fetch.
--compile({inline, [plain_constructor/1, plain_new/2, run_plain_new/2, declared_fields/2]}).
+-compile(
+    {inline, [
+        plain_constructor/1,
+        plain_new/2,
+        run_plain_new/3,
+        run_unchecked_new/2,
+        declared_fields/2,
+        declared_fast/2
+    ]}
+).
 
 -export([
     handle_spawn/4,
     handle_new/4,
     class_self_new/3,
+    class_self_new_declared/3,
+    new_declared/4,
     plain_constructor/1,
+    declared_fast/2,
     class_self_spawn/3,
     class_self_spawn/4,
     class_self_spawn_monitored/4,
@@ -699,6 +711,115 @@ class_self_new(ClassName, Module, Args) ->
     end.
 
 -doc """
+BT-6058: `self new: #{#a => ..., #b => ...}` where the compiler saw a map
+literal whose every key is an atom literal (`Keys`, the literal's keys).
+
+The compiler proves the keys are *static*; whether they are *declared* depends
+on the receiving class (`self` may be a subclass) and on its current
+definition (hot reload, redefinition), so the declared-field proof is
+`declared_fast/2`: one generation-keyed verdict per `{Class, Keys}`, read like
+the plain-constructor verdict (a warm hit is BIFs only). A `{fast, Module}`
+verdict skips `class_self_new/3`'s module resolution and
+`check_init_args/5`: it calls the generated `Module:new_unchecked/1`.
+
+Anything else — a class that changed, an undeclared key, a slow class, a
+module that does not (any longer) export `new_unchecked/1` — runs exactly the
+call the compiler emitted before this change
+(`class_self_new(Class, resolve_module_or_raise(Class, 'new:'), [Map])`), so
+an undeclared key raises the same structured `unknown_field` error naming the
+same first key.
+""".
+-spec class_self_new_declared(class_name(), [atom()], map()) -> term().
+class_self_new_declared(ClassName, Keys, InitMap) when is_map(InitMap) ->
+    case declared_fast(ClassName, Keys) of
+        {fast, Module} ->
+            case erlang:function_exported(Module, new_unchecked, 1) of
+                true -> run_unchecked_new(Module, InitMap);
+                false -> class_self_new_checked(ClassName, InitMap)
+            end;
+        slow ->
+            class_self_new_checked(ClassName, InitMap)
+    end.
+
+%% The fast `self new:`: `Module:new_unchecked/1` with the error wrapping
+%% `run_plain_new/3` gives `Module:new/0,1` (a direct call, no argument list).
+-spec run_unchecked_new(module(), map()) -> term().
+run_unchecked_new(Module, InitMap) ->
+    try
+        Module:new_unchecked(InitMap)
+    catch
+        error:Error ->
+            error(beamtalk_exception_handler:ensure_wrapped(Error))
+    end.
+
+-spec class_self_new_checked(class_name(), map()) -> term().
+class_self_new_checked(ClassName, InitMap) ->
+    class_self_new(ClassName, resolve_module_or_raise(ClassName, 'new:'), [InitMap]).
+
+-doc """
+BT-6058: the keyword constructor of a sub-subclass (`class x: a y: b`,
+auto-generated) builds `#{x => A, y => B}` for its own class and calls its own
+module's `new/1`. `Module` is that module and `Keys` the literal's keys: when
+`declared_fast/2` says every key is declared for `ClassName` and the verdict's
+module is `Module`, call `Module:new_unchecked/1`; otherwise `Module:new/1`,
+the call the generated code made before.
+""".
+-spec new_declared(class_name(), module(), [atom()], map()) -> term().
+new_declared(ClassName, Module, Keys, InitMap) when is_map(InitMap) ->
+    case declared_fast(ClassName, Keys) of
+        {fast, Module} ->
+            case erlang:function_exported(Module, new_unchecked, 1) of
+                true -> Module:new_unchecked(InitMap);
+                false -> Module:new(InitMap)
+            end;
+        _ ->
+            Module:new(InitMap)
+    end.
+
+-doc """
+BT-6058: `{fast, Module}` when, as of the current derived-cache generation,
+`ClassName` has a plain-constructor verdict (`plain_constructor/1`) and every
+atom in `Keys` is one of its declared fields (`declared_fields/2`'s walk); else
+`slow`.
+
+Cached per `{ClassName, Keys}`, so a hit is two `persistent_term:get` and one
+`atomics:get`. Every input is written by a path that already invalidates the
+cache (see `plain_constructor/1` and the `declared_fields/2` walk), so a hot
+reload or redefinition that removes a key's field makes the next call `slow`,
+and one that adds it makes it `fast`. A class whose declared fields cannot be
+walked (`not_found`) or that has no plain verdict is never cached. Whether
+`Module` is loaded and exports `new_unchecked/1` is not cached: callers probe
+it on every call.
+""".
+-spec declared_fast(class_name(), [atom()]) -> {fast, module()} | slow.
+declared_fast(ClassName, Keys) ->
+    ?DERIVED_CACHE_WARM(
+        {declared_fast, ClassName, Keys},
+        Verdict,
+        Verdict,
+        compute_declared_fast(ClassName, Keys)
+    ).
+
+-spec compute_declared_fast(class_name(), [atom()]) -> {fast, module()} | slow.
+compute_declared_fast(ClassName, Keys) ->
+    beamtalk_class_derived_cache:fetch({declared_fast, ClassName, Keys}, fun() ->
+        case plain_constructor(ClassName) of
+            {plain, Module} ->
+                case declared_fields_fetch(ClassName) of
+                    {ok, Declared} ->
+                        case lists:all(fun(Key) -> lists:member(Key, Declared) end, Keys) of
+                            true -> {cache, {fast, Module}};
+                            false -> {cache, slow}
+                        end;
+                    not_found ->
+                        {nocache, slow}
+                end;
+            slow ->
+                {nocache, slow}
+        end
+    end).
+
+-doc """
 BT-5986: the per-class "plain constructor" verdict, `{plain, Module}` or `slow`.
 
 `{plain, Module}` says that, as of the current `beamtalk_class_derived_cache`
@@ -762,21 +883,21 @@ plain_new(Module, Args) ->
         true ->
             case Args of
                 [] ->
-                    {ok, run_plain_new(Module, [])};
+                    {ok, run_plain_new(Module, new, [])};
                 [InitMap] when is_map(InitMap) ->
                     case erlang:function_exported(Module, new, 1) of
-                        true -> {ok, run_plain_new(Module, [InitMap])};
-                        false -> {ok, run_plain_new(Module, [])}
+                        true -> {ok, run_plain_new(Module, new, [InitMap])};
+                        false -> {ok, run_plain_new(Module, new, [])}
                     end;
                 _ ->
                     slow
             end
     end.
 
--spec run_plain_new(module(), list()) -> term().
-run_plain_new(Module, Args) ->
+-spec run_plain_new(module(), new, list()) -> term().
+run_plain_new(Module, Function, Args) ->
     try
-        erlang:apply(Module, new, Args)
+        erlang:apply(Module, Function, Args)
     catch
         error:Error ->
             error(beamtalk_exception_handler:ensure_wrapped(Error))

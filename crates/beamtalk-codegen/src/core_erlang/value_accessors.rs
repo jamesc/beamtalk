@@ -226,7 +226,7 @@ impl CoreErlangGenerator {
     /// from the parent are included:
     /// ```erlang
     /// 'class_y:'/2 = fun (_ClassSelf, SlotArg0) ->
-    ///     call 'child':'new'(~{'y' => SlotArg0}~)
+    ///     call 'beamtalk_class_instantiation':'new_declared'('Child', 'child', ['y'], ~{'y' => SlotArg0}~)
     /// ```
     pub(in crate::core_erlang) fn generate_keyword_constructor_fn(
         class_name: &str,
@@ -271,14 +271,21 @@ impl CoreErlangGenerator {
                 ]);
             }
 
+            // BT-6058: every key is an own slot, so the runtime can prove them
+            // declared once per class generation and skip `check_init_args/5`;
+            // anything it cannot prove calls `Module:new/1` as before.
             return docvec![
                 leaf::fname(safe_fn_name, arity),
                 " = fun (_ClassSelf",
                 concat(slot_param_docs),
                 ") ->\n",
-                "    call ",
+                "    call 'beamtalk_class_instantiation':'new_declared'(",
+                leaf::atom(class_name.to_string()),
+                ", ",
                 leaf::atom(module_name.to_string()),
-                ":'new'(~{",
+                ", ",
+                CoreErlangGenerator::atom_list_doc(slots),
+                ", ~{",
                 concat(map_parts),
                 "}~)\n",
                 "\n",
