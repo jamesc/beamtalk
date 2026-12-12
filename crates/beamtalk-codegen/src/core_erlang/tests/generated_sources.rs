@@ -206,7 +206,8 @@ pub(super) fn bracketed_read_sources() -> Vec<String> {
 ///
 /// A family is one payload of [`PAYLOADS`] (every construct x prefix of it) or
 /// one read payload of [`READ_PAYLOADS`] (every bracketed construct x prefix of
-/// it). Every `BT4020_ERLC_STRIDE`-th source of the whole matrix (default 8) is
+/// it). Every `BT4020_ERLC_STRIDE`-th source of the whole matrix (default 8; every
+/// `stride.div_ceil(4)`-th of the bracketed list) is
 /// compiled, counted over the unsplit list, so the families together compile
 /// exactly the sources the single test did and no assertion is dropped.
 fn check_family_compiles_through_erlc(

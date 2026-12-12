@@ -293,7 +293,7 @@ A test that runs past its framework's timeout fails the pull request. That means
 - **The 182-second test** (`the_construct_matrix_compiles_through_erlc`) is split per construct family, as BT-3888 did for the corpus tier. One test must not set the floor for a shard.
 - **The number of shards** is whatever keeps a shard's test time under five minutes. It is one number in the shard table (decision 8).
 
-**Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners gives each a third of the work, about 5 minutes instead of 14.3.
+**Reason.** The tests' own times add up to 3,097 seconds and the run took 778, so four tests were running at any moment: nextest's four slots stayed full. Splitting the list across three runners was the first estimate: a third of the work each, about 5 minutes instead of 14.3. Measurement replaced it (below): three runners took 5.8 minutes of tests each, so the count is four.
 
 **Measured (BT-6076).** One unsharded fast-tier run on a CI runner (4 cores, 16 GB), with the default 4 test threads and with `--test-threads 8`: the 8-thread nextest run took 1,097 s; the default-thread step, which includes a rebuild, took 1,138 s. A second 8-thread run on the same runner took about 800 s, so run-to-run noise (about 35%) is larger than any effect of the thread count. The suite is CPU-bound; more threads on one runner buy nothing reliable, and the answer to open question 1 is to shard. Three `slice:i/3` shards ran 4,721, 4,720 and 4,720 tests in 347, 348 and 342 s of nextest, so `slice:` balances well. That is 5.8 minutes of tests per shard, over the five-minute aim, so the count is four (about 260 s of tests each, to be confirmed from the four-shard runs). The hermetic-home check (2.7 minutes with its recompile) sits in shard 1, which saves the Rust cache.
 
@@ -542,7 +542,7 @@ The usual personas (newcomer, Smalltalk developer, BEAM developer, operator) are
 ### Keep one build per job
 
 - **Contributor:** "Each job stands alone. I can re-run one failed job at any time, and a broken artifact upload cannot fail ten jobs at once."
-- **Maintainer:** "It is the simplest graph and the fastest wall-clock. Three building Rust shards finish in about 10 minutes. A build job is a single point of failure in front of everything, and it needs run-only recipes, three artifacts and special handling for doctests and the integration suites."
+- **Maintainer:** "It is the simplest graph and the fastest wall-clock. Four building Rust shards finish in about 12 to 13 minutes (three were measured at 13 to 15). A build job is a single point of failure in front of everything, and it needs run-only recipes, three artifacts and special handling for doctests and the integration suites."
 - **Answer.** This argument is why the design does it first (decision 1, step A). Step B is then a separate choice: about 20 runner-minutes saved on every pull request, and a shard added later costs a minute instead of five, against the machinery listed. The proof step decides with numbers.
 
 ### Keep the full OTP window on every merge
