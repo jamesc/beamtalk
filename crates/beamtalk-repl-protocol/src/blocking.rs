@@ -348,6 +348,12 @@ fn with_id(request: &serde_json::Value) -> serde_json::Value {
     request
 }
 
+/// One turn of [`Blocking::drive`]: a queued frame, or the call finished.
+enum Step<R> {
+    Frame(serde_json::Value),
+    Done(R),
+}
+
 /// A blocking REPL connection. See the module docs for how pushes are
 /// delivered.
 #[allow(missing_debug_implementations, reason = "owns a runtime")]
@@ -458,10 +464,6 @@ impl Blocking {
         // `on_frame` runs here, between `block_on`s, never inside one: it may
         // itself call back into this client (answering a prompt is a `write`),
         // and a runtime cannot be entered from within itself.
-        enum Step<R> {
-            Frame(serde_json::Value),
-            Done(R),
-        }
         let mut fut = std::pin::pin!(fut);
         let result = loop {
             let step = self.rt.block_on(async {
