@@ -461,6 +461,12 @@ pub(crate) fn diagnostics_ok_response(
                     },
                 ),
                 (
+                    atom("subject"),
+                    d.subject
+                        .as_ref()
+                        .map_or_else(|| atom("undefined"), subject_term),
+                ),
+                (
                     atom("start"),
                     Term::from(eetf::FixInteger::from(
                         i32::try_from(d.start).unwrap_or(i32::MAX),
@@ -483,6 +489,45 @@ pub(crate) fn diagnostics_ok_response(
             Term::from(List::from(build_referenced_alias_terms(referenced_aliases))),
         ),
     ]))
+}
+
+/// Encode a diagnostic's typed subject (BT-6062) as a map `#{kind := Atom, ...}`
+/// with binary-valued fields, the structured form `beamtalk_recheck` reads.
+///
+/// The `match` is exhaustive on purpose: a new `DiagnosticSubject` variant
+/// fails to compile here until it is given a wire form.
+fn subject_term(subject: &beamtalk_core::source_analysis::DiagnosticSubject) -> Term {
+    use beamtalk_core::source_analysis::DiagnosticSubject as S;
+    let names = |classes: &[ecow::EcoString]| {
+        Term::from(List::from(
+            classes.iter().map(|c| binary(c)).collect::<Vec<Term>>(),
+        ))
+    };
+    let fields: Vec<(Term, Term)> = match subject {
+        S::UnresolvedClass(class) => vec![
+            (atom("kind"), atom("unresolved_class")),
+            (atom("class"), binary(class)),
+        ],
+        S::PreLoadedAliasCollision => vec![(atom("kind"), atom("pre_loaded_alias_collision"))],
+        S::UnknownSelector { selector } => vec![
+            (atom("kind"), atom("unknown_selector")),
+            (atom("selector"), binary(selector)),
+        ],
+        S::StateKey { class, key } => vec![
+            (atom("kind"), atom("state_key")),
+            (atom("class"), binary(class)),
+            (atom("key"), binary(key)),
+        ],
+        S::MatchScrutinee { classes } => vec![
+            (atom("kind"), atom("match_scrutinee")),
+            (atom("classes"), names(classes)),
+        ],
+    };
+    Term::from(Map::from(
+        fields
+            .into_iter()
+            .collect::<std::collections::HashMap<Term, Term>>(),
+    ))
 }
 
 /// Build a response map for a simple string error (protocol-level errors, not diagnostics).

@@ -67,6 +67,12 @@ impl PackageContext {
         Arc::new(Self::default())
     }
 
+    /// This context behind the `Arc` every file shares it through.
+    #[must_use]
+    pub fn into_shared(self) -> Arc<Self> {
+        Arc::new(self)
+    }
+
     /// The classes, taking ownership (each is wrapped once, here).
     #[must_use]
     pub fn with_classes(mut self, classes: Vec<ClassInfo>) -> Self {

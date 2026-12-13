@@ -42,13 +42,14 @@ fn every_file_of_a_build_analyses_against_the_one_shared_package_context() {
         hierarchy: ClassHierarchyContext {
             class_module_index,
             class_superclass_index,
-            pre_loaded_classes: all_class_infos,
-            ..ClassHierarchyContext::default()
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_classes(all_class_infos)
+                .into_shared(),
         },
         ..CompileContext::default()
     };
 
-    let package = Arc::clone(ctx.hierarchy.package());
+    let package = Arc::clone(&ctx.hierarchy.package);
     assert_eq!(package.classes().len(), 3);
     for (name, _) in &files {
         let (_source, _module, diagnostics, analysed) =
@@ -58,7 +59,7 @@ fn every_file_of_a_build_analyses_against_the_one_shared_package_context() {
 
         // One context for the whole build, however many files ran.
         assert!(
-            Arc::ptr_eq(&package, ctx.hierarchy.package()),
+            Arc::ptr_eq(&package, &ctx.hierarchy.package),
             "{name}: the package context was rebuilt"
         );
         // The classes the file did not declare itself are the package's own

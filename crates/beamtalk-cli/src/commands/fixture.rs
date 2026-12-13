@@ -169,7 +169,9 @@ impl FixtureCompiler<'_> {
                         beamtalk_core::ffi_type_specs::collect_installed_erlang_modules(),
                 };
                 let hierarchy = ClassHierarchyContext {
-                    pre_loaded_aliases: pre_loaded_aliases.to_vec(),
+                    package: beamtalk_core::semantic_analysis::PackageContext::new()
+                        .with_aliases(pre_loaded_aliases.to_vec())
+                        .into_shared(),
                     ..Default::default()
                 };
                 (options, hierarchy)

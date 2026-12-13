@@ -830,6 +830,12 @@ impl ClassHierarchy {
             .cloned()
             .collect()
     }
+    /// Iterate every class as the shared entry it is stored as, so a caller can
+    /// hand a class on (a [`PackageContext`](crate::semantic_analysis::PackageContext))
+    /// without copying it. Records a whole-hierarchy scan (BT-4586).
+    pub fn iter_shared_classes(&self) -> impl Iterator<Item = (&EcoString, &Arc<ClassInfo>)> {
+        self.classes.iter_shared()
+    }
     /// Iterate every class. Records a whole-hierarchy scan (BT-4586).
     pub fn iter_classes(&self) -> impl Iterator<Item = (&EcoString, &ClassInfo)> {
         self.classes.iter()

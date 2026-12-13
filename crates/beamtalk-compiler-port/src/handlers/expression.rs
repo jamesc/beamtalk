@@ -6,7 +6,7 @@
 use beamtalk_etf::{map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
-use super::analysis_prelude::{AmbientContext, analyse_module};
+use super::analysis_prelude::{AmbientContext, analyse_module, codegen_package, share_classes};
 use crate::decode::{
     extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
     extract_protocol_registry,
@@ -17,6 +17,7 @@ use crate::respond::{
     method_definition_ok_response, method_signature_terms, trace_expression_ok_response,
     with_verifier_warnings,
 };
+use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
 
 use super::inline_definitions::{
     handle_inline_class_definition, handle_inline_protocol_definition,
@@ -59,7 +60,9 @@ use super::inline_definitions::{
 pub(crate) fn parse_and_check_expression(
     source: &str,
     known_vars: &[String],
-    pre_class_hierarchy: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
+    pre_class_hierarchy: &[std::sync::Arc<
+        beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo,
+    >],
     pre_loaded_protocols: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
     pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
 ) -> Result<
@@ -93,20 +96,21 @@ pub(crate) fn parse_and_check_expression(
     // BT-4325). Only file-backed requests (`compile`, `compile_method`,
     // `diagnostics` with a path) take a project scope.
     let scope = crate::project_context::RequestScope::for_source(None, None);
+    // No wire representation for a full cross-file protocol AST on this entry
+    // point (ADR 0127 §10a, BT-3593): a bare expression or an inline
+    // class/protocol definition typed at the REPL cannot itself carry a
+    // `uses:` referencing a protocol outside its own module, so there is
+    // nothing to thread here yet.
+    let analysis_package = PackageContext::new()
+        .with_shared_classes(pre_class_hierarchy.to_vec())
+        .with_protocols(pre_loaded_protocols)
+        .with_aliases(scope.aliases(pre_loaded_aliases));
     let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
         AmbientContext {
             known_vars: &known_var_refs,
-            class_hierarchy: pre_class_hierarchy,
-            protocols: pre_loaded_protocols,
-            // No wire representation for a full cross-file protocol AST on
-            // this entry point (ADR 0127 §10a, BT-3593) — a bare expression
-            // or an inline class/protocol definition typed at the REPL
-            // cannot itself carry a `uses:` referencing a protocol outside
-            // its own module, so there is nothing to thread here yet.
-            protocol_defs: Vec::new(),
-            aliases: scope.aliases(pre_loaded_aliases),
+            package: &analysis_package,
             scope: &scope,
             stdlib_mode: false,
             stdlib_shadowing: false,
@@ -234,14 +238,14 @@ fn compile_expression_request(
         Ok(map) => map,
         Err(resp) => return resp,
     };
-    let pre_class_hierarchy = extract_class_hierarchy(request);
+    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
     let pre_loaded_protocols = extract_protocol_registry(request);
     let pre_loaded_aliases = extract_known_type_aliases(request);
 
     let (module, warnings, analysis) = match parse_and_check_expression(
         &source,
         &known_vars,
-        pre_class_hierarchy.clone(),
+        &pre_class_hierarchy,
         pre_loaded_protocols,
         pre_loaded_aliases.clone(),
     ) {
@@ -282,8 +286,11 @@ fn compile_expression_request(
             &warnings,
             &class_superclass_index,
             class_module_index,
-            pre_class_hierarchy,
-            pre_loaded_aliases,
+            codegen_package(
+                &pre_class_hierarchy,
+                pre_loaded_aliases,
+                ProtocolSourceMap::new(),
+            ),
             module_name_override.as_deref(),
             &referenced_aliases,
             analysis,
@@ -337,8 +344,11 @@ fn compile_expression_request(
             &warnings,
             &class_superclass_index,
             class_module_index,
-            pre_class_hierarchy,
-            pre_loaded_aliases,
+            codegen_package(
+                &pre_class_hierarchy,
+                pre_loaded_aliases,
+                ProtocolSourceMap::new(),
+            ),
             module_name_override.as_deref(),
             false, // REPL expressions are never stdlib
             &referenced_aliases,

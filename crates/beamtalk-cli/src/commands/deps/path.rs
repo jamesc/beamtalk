@@ -456,17 +456,18 @@ fn compile_dependency_with_context(
         hierarchy: crate::beam_compiler::ClassHierarchyContext {
             class_module_index: class_module_index.clone(),
             class_superclass_index: class_superclass_index.clone(),
-            pre_loaded_classes: all_class_infos.clone(),
             // Same-package cross-file protocol resolution within the
             // dependency's own multi-file compile (BT-3673): a `uses:` of a
             // trait declared in a sibling file, or in one of the
             // dependency's own dependencies (BT-3678), must resolve and
             // flatten.
-            pre_loaded_protocols: dep_metadata.protocol_infos,
-            pre_loaded_protocol_defs: dep_metadata.protocol_defs,
-            pre_loaded_protocol_sources: dep_metadata.protocol_sources,
-            pre_loaded_aliases: dep_metadata.alias_infos,
-            ..crate::beam_compiler::ClassHierarchyContext::default()
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_classes(all_class_infos.clone())
+                .with_protocols(dep_metadata.protocol_infos)
+                .with_protocol_defs(dep_metadata.protocol_defs)
+                .with_protocol_sources(dep_metadata.protocol_sources)
+                .with_aliases(dep_metadata.alias_infos)
+                .into_shared(),
         },
         dep_registry: None, // No collision detection within dependency compilation
         strict_deps: false, // Dependencies use their own strict-deps setting, not root's
@@ -530,7 +531,7 @@ fn compile_dependency_with_context(
         &module_names,
         &DepAppClasses {
             own: &own_class_infos,
-            hierarchy: &all_class_infos,
+            hierarchy: compile_ctx.hierarchy.package.classes(),
             own_class_module_index: &own_class_module_index,
         },
         &source_files,
@@ -788,7 +789,7 @@ struct DepAppClasses<'a> {
     own: &'a [beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
     /// `own` plus the classes it compiled against, so a class's kind
     /// resolves through a cross-package superclass chain.
-    hierarchy: &'a [beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
+    hierarchy: &'a [std::sync::Arc<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>],
     own_class_module_index: &'a HashMap<String, String>,
 }
 

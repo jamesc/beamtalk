@@ -93,8 +93,10 @@ fn test_cross_file_alias_resolution_seeds_pre_loaded_aliases() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_classes: pre_loaded_classes.clone(),
-                pre_loaded_aliases: pre_loaded_aliases.clone(),
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(pre_loaded_classes.clone())
+                    .with_aliases(pre_loaded_aliases.clone())
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             ..CompileContext::default()
@@ -122,8 +124,10 @@ fn test_cross_file_alias_resolution_seeds_pre_loaded_aliases() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_classes,
-                // No pre_loaded_aliases — reproduces the unresolved-alias gap.
+                // No pre_loaded_aliases — reproduces the unresolved-alias gap.,
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(pre_loaded_classes)
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             ..CompileContext::default()
@@ -213,7 +217,9 @@ fn test_internal_alias_resolves_cross_file_within_stdlib() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_aliases: pre_loaded_aliases.clone(),
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_aliases(pre_loaded_aliases.clone())
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             ..CompileContext::default()
@@ -342,7 +348,9 @@ fn test_cross_file_protocol_resolution_seeds_pre_loaded_protocols() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_protocols: protocol_infos.clone(),
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_protocols(protocol_infos.clone())
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             ..CompileContext::default()
@@ -447,7 +455,9 @@ fn test_cross_file_trait_flattening_seeds_pre_loaded_protocol_defs() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_protocol_defs: protocol_defs.clone(),
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_protocol_defs(protocol_defs.clone())
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             ..CompileContext::default()

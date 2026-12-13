@@ -13,6 +13,7 @@ use crate::decode::{
 use crate::diagnostics::{DiagInfo, diag_category};
 use crate::project_context::RequestScope;
 use crate::respond::{diagnostics_ok_response, error_response};
+use beamtalk_core::semantic_analysis::PackageContext;
 
 /// Handle a `diagnostics` request (syntax/semantic check only).
 ///
@@ -88,17 +89,18 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
         // the saved copy's own aliases give way to the buffer's.
         let source_path = map_get(request, "source_path").and_then(term_to_string);
         let scope = RequestScope::for_source(source_path.as_deref(), None);
+        // Diagnostics-only: no codegen follows, so no flattened output a
+        // missing cross-file protocol AST could corrupt; no protocol ASTs.
+        let package = PackageContext::new()
+            .with_classes(pre_class_hierarchy)
+            .with_protocols(pre_loaded_protocols)
+            .with_aliases(scope.whole_file_aliases(session_aliases));
         let (diagnostics, analysis) =
             beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
                 &module,
                 parse_diagnostics,
                 &[],
-                pre_class_hierarchy,
-                pre_loaded_protocols,
-                // Diagnostics-only: no codegen follows, so no flattened
-                // output a missing cross-file protocol AST could corrupt.
-                Vec::new(),
-                scope.whole_file_aliases(session_aliases),
+                &package,
                 scope.diagnostics_table(),
                 scope.analysis_project(),
                 &beamtalk_core::CompilerOptions::default(),
@@ -120,6 +122,7 @@ pub(crate) fn diag_info(d: &beamtalk_core::source_analysis::Diagnostic) -> DiagI
         hint: d.hint.as_ref().map(ToString::to_string),
         severity: d.severity.as_str().to_string(),
         category: diag_category(d),
+        subject: d.subject.clone(),
         start: d.span.start(),
         end: d.span.end(),
     }

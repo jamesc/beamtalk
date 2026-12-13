@@ -78,8 +78,7 @@ pub(crate) fn handle_inline_class_definition(
     warnings: &[Warning],
     class_superclass_index: &std::collections::HashMap<String, String>,
     class_module_index: std::collections::HashMap<String, String>,
-    pre_class_hierarchy: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
+    package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     module_name_override: Option<&str>,
     referenced_aliases: &[ecow::EcoString],
     analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
@@ -162,8 +161,7 @@ pub(crate) fn handle_inline_class_definition(
         .with_source(source)
         .with_class_superclass_index(class_superclass_index.clone())
         .with_class_module_index(class_module_index)
-        .with_class_hierarchy(pre_class_hierarchy)
-        .with_pre_loaded_aliases(pre_loaded_aliases);
+        .with_package(package);
     let generated = if let Some(mut analysis) = analysis {
         // Lower the analysed (prepared) tree at the driver boundary; codegen
         // compiles it as is.
@@ -232,8 +230,7 @@ pub(crate) fn handle_inline_protocol_definition(
     warnings: &[Warning],
     class_superclass_index: &std::collections::HashMap<String, String>,
     class_module_index: std::collections::HashMap<String, String>,
-    pre_class_hierarchy: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
+    package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     module_name_override: Option<&str>,
     stdlib_mode: bool,
     referenced_aliases: &[ecow::EcoString],
@@ -253,8 +250,7 @@ pub(crate) fn handle_inline_protocol_definition(
         .with_source(source)
         .with_class_superclass_index(class_superclass_index.clone())
         .with_class_module_index(class_module_index)
-        .with_class_hierarchy(pre_class_hierarchy)
-        .with_pre_loaded_aliases(pre_loaded_aliases);
+        .with_package(package);
     // No lowering needed here — both callers only reach this function once
     // `module.classes` is confirmed empty (a protocol-only compile), and the
     // writeback trio only ever touches `module.classes`, so it would be a

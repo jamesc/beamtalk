@@ -12,6 +12,8 @@
 //! diverging when the protocol evolves.
 
 #[cfg(feature = "ws-client")]
+pub mod blocking;
+#[cfg(feature = "ws-client")]
 pub mod call;
 #[cfg(feature = "ws-client")]
 pub mod connection;

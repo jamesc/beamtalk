@@ -379,11 +379,11 @@ pub struct AnalysisContext<'a> {
     /// visible.
     pub package: Option<&'a PackageContext>,
     /// Whether the package's classes named like a class this module declares are
-    /// left out of the cross-file view. The build, lint and language-service
-    /// callers set this ([`Self::excluding_own_classes`]): a file's own classes
-    /// come from its own AST, and a same-named entry of another package must not
-    /// count as cross-file knowledge about it. Callers whose package list
-    /// already omits the module (the compiler port) leave it off.
+    /// left out of the cross-file view. The build and lint callers set this
+    /// ([`Self::excluding_own_classes`]): a file's own classes come from its own
+    /// AST, and a same-named entry of another package must not count as
+    /// cross-file knowledge about it. Callers whose class list already omits the
+    /// module (the language service, the compiler port) leave it off.
     pub exclude_own_classes: bool,
     /// Known package names for package-qualifier validation (ADR 0070
     /// Phase 2). `None` skips the check entirely.

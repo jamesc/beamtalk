@@ -664,7 +664,7 @@ fn fold_writing_position_must_be_rejected(
     // BT-3912 (BT-3854): a conditional arm is a frame whose fold producers carry
     // `Self`, proven on a BEAM against an oracle over every generated fold in
     // every arm form, selector and position
-    // (`generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run`).
+    // (`generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunkN`).
     let arm_proven = matches!(
         shape_name,
         "conditional_arm" | "local_threading_conditional_arm"
