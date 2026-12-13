@@ -168,12 +168,14 @@ class_metadata_new_test_() ->
                 %% Table didn't exist before; delete if we created it and we own it
                 case ets:info(beamtalk_class_metadata, owner) of
                     undefined -> ok;
+                    %% White-box on purpose: table-lifecycle test; drops the metadata table `new/0` created.
                     Owner when Owner =:= self() -> ets:delete(beamtalk_class_metadata);
                     _ -> ok
                 end;
             ({exists, Saved}) ->
                 %% Restore original entries
                 ets:delete_all_objects(beamtalk_class_metadata),
+                %% White-box on purpose: table-lifecycle test; puts back the metadata rows it saved.
                 ets:insert(beamtalk_class_metadata, Saved),
                 %% A raw restore bypasses the metadata API, so drop derived
                 %% facts cached against the test rows (BT-4064).
@@ -194,20 +196,13 @@ module_to_class_lookup_test_() ->
     {setup,
         fun() ->
             beamtalk_class_metadata:new(),
-            Saved = {
-                ets:tab2list(beamtalk_class_metadata),
-                ets:tab2list(beamtalk_class_subclass_index)
-            },
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             ets:delete_all_objects(beamtalk_class_metadata),
             Saved
         end,
-        fun({Saved, SavedEdges}) ->
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:insert(beamtalk_class_metadata, Saved),
+        fun(Saved) ->
             %% The test inserts write subclass edges too; restore the index.
-            ets:delete_all_objects(beamtalk_class_subclass_index),
-            ets:insert(beamtalk_class_subclass_index, SavedEdges),
-            beamtalk_class_derived_cache:invalidate()
+            beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
             {"known and unknown modules", fun() ->
@@ -267,7 +262,7 @@ inherits_from_test_() ->
     {setup,
         fun() ->
             beamtalk_class_metadata:new(),
-            Saved = ets:tab2list(beamtalk_class_metadata),
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             ets:delete_all_objects(beamtalk_class_metadata),
             beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
             beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
@@ -275,12 +270,7 @@ inherits_from_test_() ->
             Saved
         end,
         fun(Saved) ->
-            %% Restore original state
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:insert(beamtalk_class_metadata, Saved),
-            %% A raw restore bypasses the metadata API, so drop derived
-            %% facts cached against the test rows (BT-4064).
-            beamtalk_class_derived_cache:invalidate()
+            beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
             {"same class", fun() ->
@@ -311,30 +301,23 @@ direct_subclasses_test_() ->
     {setup,
         fun() ->
             beamtalk_class_metadata:new(),
-            Saved = ets:tab2list(beamtalk_class_metadata),
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             %% direct_subclasses/1 reads beamtalk_class_subclass_index,
             %% a table separate from beamtalk_class_metadata. Wiping only the main
             %% table (as before) leaves this test's real, currently-loaded classes
             %% still indexed, so 'Object'/'Actor' would resolve to their genuine
             %% subclasses instead of this fixture's synthetic ones — must be
             %% cleared/restored in lockstep with the main table.
-            SavedIndex = ets:tab2list(beamtalk_class_subclass_index),
             ets:delete_all_objects(beamtalk_class_metadata),
             ets:delete_all_objects(beamtalk_class_subclass_index),
             beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
             beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
             beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
             beamtalk_class_metadata:insert('Timer', undefined, undefined, 'Actor', undefined),
-            {Saved, SavedIndex}
+            Saved
         end,
-        fun({Saved, SavedIndex}) ->
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:delete_all_objects(beamtalk_class_subclass_index),
-            ets:insert(beamtalk_class_metadata, Saved),
-            %% A raw restore bypasses the metadata API, so drop derived
-            %% facts cached against the test rows (BT-4064).
-            beamtalk_class_derived_cache:invalidate(),
-            ets:insert(beamtalk_class_subclass_index, SavedIndex)
+        fun(Saved) ->
+            beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
             {"direct children of Actor", fun() ->
@@ -360,26 +343,19 @@ all_subclasses_test_() ->
     {setup,
         fun() ->
             beamtalk_class_metadata:new(),
-            Saved = ets:tab2list(beamtalk_class_metadata),
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             %% See direct_subclasses_test_/0's setup for why the
             %% subclass index must be cleared/restored alongside the main table.
-            SavedIndex = ets:tab2list(beamtalk_class_subclass_index),
             ets:delete_all_objects(beamtalk_class_metadata),
             ets:delete_all_objects(beamtalk_class_subclass_index),
             beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
             beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
             beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
             beamtalk_class_metadata:insert('Timer', undefined, undefined, 'Actor', undefined),
-            {Saved, SavedIndex}
+            Saved
         end,
-        fun({Saved, SavedIndex}) ->
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:delete_all_objects(beamtalk_class_subclass_index),
-            ets:insert(beamtalk_class_metadata, Saved),
-            %% A raw restore bypasses the metadata API, so drop derived
-            %% facts cached against the test rows (BT-4064).
-            beamtalk_class_derived_cache:invalidate(),
-            ets:insert(beamtalk_class_subclass_index, SavedIndex)
+        fun(Saved) ->
+            beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
             {"all subclasses of Object", fun() ->
@@ -681,10 +657,10 @@ loaded_class_index_drops_dead_pid_test() ->
         {'DOWN', Ref, process, DeadPid, _} -> ok
     after 1000 -> ok
     end,
-    ets:insert(beamtalk_loaded_classes, {Class, DeadPid}),
+    ok = beamtalk_class_registry:record_loaded_class(Class, DeadPid),
     ?assertNot(sets:is_element(Class, beamtalk_class_registry:loaded_class_names())),
     ?assertNot(lists:keymember(Class, 1, beamtalk_class_registry:loaded_class_entries())),
-    ets:delete(beamtalk_loaded_classes, Class).
+    ok = beamtalk_class_registry:forget_loaded_class(Class, DeadPid).
 
 %% A reload (same name, new pid) overwrites the row; the dying old process must
 %% not clobber the replacement — forget_loaded_class/2 is guarded on the pid.
@@ -695,12 +671,18 @@ loaded_class_index_reload_keeps_new_pid_test() ->
     NewPid = list_to_pid("<0.9992.0>"),
     %% Record the "new" generation's pid, then have the "old" generation try to
     %% forget itself. The guard must leave the new pid's row intact.
-    ets:insert(beamtalk_loaded_classes, {Class, NewPid}),
+    ok = beamtalk_class_registry:record_loaded_class(Class, NewPid),
     ok = beamtalk_class_registry:forget_loaded_class(Class, OldPid),
-    ?assertEqual([{Class, NewPid}], ets:lookup(beamtalk_loaded_classes, Class)),
+    ?assertEqual(
+        {Class, NewPid},
+        lists:keyfind(Class, 1, beamtalk_class_registry:loaded_class_entries())
+    ),
     %% Forgetting with the matching pid removes it.
     ok = beamtalk_class_registry:forget_loaded_class(Class, NewPid),
-    ?assertEqual([], ets:lookup(beamtalk_loaded_classes, Class)).
+    ?assertEqual(
+        false,
+        lists:keyfind(Class, 1, beamtalk_class_registry:loaded_class_entries())
+    ).
 
 %%% ============================================================================
 %%% backing-module reverse index tests
@@ -839,7 +821,9 @@ backing_module_index_reload_keeps_new_pid_test() ->
     Backing = bt_backing_pid_guard_2736,
     OldPid = list_to_pid("<0.9993.0>"),
     NewPid = list_to_pid("<0.9994.0>"),
-    ets:insert(beamtalk_backing_module_index, {Backing, Class, NewPid}),
+    ok = beamtalk_class_registry:record_backing_module_entry(
+        Class, #{backing_module => Backing}, NewPid
+    ),
     ok = beamtalk_class_registry:forget_backing_module_entries(Class, OldPid),
     ?assertEqual([Class], beamtalk_class_registry:classes_backing_module(Backing)),
     ok = beamtalk_class_registry:forget_backing_module_entries(Class, NewPid),
@@ -857,7 +841,7 @@ get_method_return_type_test_() ->
             %% BT-3826: return types are read from the class's published metadata
             %% row, so the hierarchy edges below are merged into it (`insert/5`
             %% would overwrite the whole row, wiping the published reflection).
-            Saved = ets:tab2list(beamtalk_class_metadata),
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             ets:delete_all_objects(beamtalk_class_metadata),
             %% Create a simple hierarchy: Child -> Parent -> Object
             {ok, ObjPid} = beamtalk_object_class:start('TestObject1002', #{
@@ -895,11 +879,7 @@ get_method_return_type_test_() ->
                 end,
                 Pids
             ),
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:insert(beamtalk_class_metadata, Saved),
-            %% A raw restore bypasses the metadata API, so drop derived
-            %% facts cached against the test rows (BT-4064).
-            beamtalk_class_derived_cache:invalidate()
+            beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
             {"local hit", fun() ->
@@ -1018,6 +998,7 @@ pid_table_survives_owner_death_test_() ->
                     %% persistent process (the correct state).
                     case ets:info(beamtalk_class_pids, owner) of
                         Owner when Owner =:= self() ->
+                            %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
                             ets:delete(beamtalk_class_pids),
                             {owned, Saved};
                         _ ->
@@ -1032,6 +1013,7 @@ pid_table_survives_owner_death_test_() ->
             ({owned, Saved}) ->
                 %% Restore table and entries
                 beamtalk_class_registry:ensure_pid_table(),
+                %% White-box: puts back the pid rows the heir test dropped.
                 ets:insert(beamtalk_class_pids, Saved);
             ({foreign, _Saved}) ->
                 ok
@@ -1053,6 +1035,7 @@ pid_table_survives_owner_death_test_() ->
                         _ ->
                             case ets:info(beamtalk_class_pids, owner) =:= self() of
                                 true ->
+                                    %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
                                     ets:delete(beamtalk_class_pids);
                                 false ->
                                     %% Can't delete a table we don't own;
@@ -1067,8 +1050,7 @@ pid_table_survives_owner_death_test_() ->
                             %% Create table from a transient process
                             TestPid = self(),
                             Spawned = spawn(fun() ->
-                                beamtalk_class_registry:ensure_pid_table(),
-                                ets:insert(beamtalk_class_pids, {self(), 'TestHeirClass'}),
+                                ok = beamtalk_class_registry:record_class_pid(self(), 'TestHeirClass'),
                                 TestPid ! {table_created, ets:info(beamtalk_class_pids, heir)},
                                 receive
                                     stop -> ok
@@ -1116,7 +1098,7 @@ restart_class_recovery_test_() ->
             beamtalk_class_registry:ensure_pg_started(),
             beamtalk_class_metadata:new(),
             beamtalk_class_registry:ensure_pid_table(),
-            HierSaved = ets:tab2list(beamtalk_class_metadata),
+            HierSaved = beamtalk_test_class_row:snapshot_tables(),
             %% Start a class, then kill it to test recovery
             ClassInfo = #{
                 module => beamtalk_class_bt,
@@ -1141,11 +1123,7 @@ restart_class_recovery_test_() ->
                         _:_ -> ok
                     end)
             end,
-            ets:delete_all_objects(beamtalk_class_metadata),
-            ets:insert(beamtalk_class_metadata, HierSaved),
-            %% A raw restore bypasses the metadata API, so drop derived
-            %% facts cached against the test rows (BT-4064).
-            beamtalk_class_derived_cache:invalidate()
+            beamtalk_test_class_row:restore_tables(HierSaved)
         end,
         [
             {"kill and restart class", fun() ->
@@ -1207,7 +1185,7 @@ class_name_for_pid_test_() ->
                     {ok, 'PidLookupTest1888'}, beamtalk_class_registry:class_name_for_pid(Pid)
                 ),
                 %% Clean up
-                ets:delete(beamtalk_class_pids, Pid)
+                ok = beamtalk_class_registry:forget_class_pids(Pid, 'PidLookupTest1888')
             end},
             {"not found for unknown pid", fun() ->
                 FakePid = list_to_pid("<0.99999.0>"),
@@ -1498,6 +1476,7 @@ bt1982_drain_pending_errors_no_table_test() ->
     %% Delete the table first if it exists.
     case ets:info(beamtalk_pending_load_errors) of
         undefined -> ok;
+        %% White-box on purpose: drops the pending-errors table to reach the no-table branch.
         _ -> ets:delete(beamtalk_pending_load_errors)
     end,
     ?assertEqual(
@@ -1564,6 +1543,7 @@ bt1982_restart_class_recovers_dead_process_test_() ->
 bt1982_class_name_for_pid_no_table_test() ->
     case ets:info(beamtalk_class_pids) of
         undefined -> ok;
+        %% White-box on purpose: drops the pid table to reach the no-table branch.
         _ -> ets:delete(beamtalk_class_pids)
     end,
     ?assertEqual(
@@ -1632,6 +1612,7 @@ bt1982_get_method_return_type_walks_on_process_exit_test_() ->
 bt1982_drain_warnings_qualified_no_table_test() ->
     case ets:info(beamtalk_class_warnings) of
         undefined -> ok;
+        %% White-box on purpose: drops the warnings table to reach the no-table branch.
         _ -> ets:delete(beamtalk_class_warnings)
     end,
     ?assertEqual(
@@ -2206,8 +2187,8 @@ bt4552_rename_class_pids_moves_rows_test() ->
         ?assertEqual({ok, New}, beamtalk_class_registry:class_name_for_pid(DeadPid)),
         ?assertEqual({ok, Old}, beamtalk_class_registry:class_name_for_pid(Live))
     after
-        ets:delete(beamtalk_class_pids, DeadPid),
-        ets:delete(beamtalk_class_pids, Live)
+        ok = beamtalk_class_registry:forget_class_pids(DeadPid, New),
+        ok = beamtalk_class_registry:forget_class_pids(Live, Old)
     end.
 
 %%% ============================================================================
@@ -2666,6 +2647,7 @@ bt4808_delete_if_owner_without_row_drops_own_dependents_test() ->
     Name = 'BT4808NoRow',
     Pid = bt4808_builder_class(Name, 'Object'),
     ok = beamtalk_class_monitor:unwatch(Name),
+    %% White-box on purpose: removes the class row directly to reach the "row already gone" teardown path.
     true = ets:delete(beamtalk_class_metadata, Name),
     ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, Pid)),
     ?assertEqual([], ets:match_object(beamtalk_class_method_funs, {{Name, '_'}, '_', '_'})),

@@ -108,6 +108,7 @@ init({simple_one_for_one, ChildSpec}) ->
 %% production helpers, not a reimplementation. This clause must precede the
 %% plain-limit clause below, which would otherwise match first.
 init({simple_one_for_one, ChildSpec, {capped, MaxChildren}}) ->
+    %% White-box: stores the `'$beamtalk_max_children'` process-dictionary key and capacity state exactly as `dynamic_init/3` does.
     put('$beamtalk_max_children', MaxChildren),
     Capacity = beamtalk_supervisor:init_child_capacity(MaxChildren),
     {CapTid, CapMon} = Capacity,
@@ -1062,20 +1063,12 @@ stale_handle_stop_test() ->
 root_registry_returns_nil_when_empty_test() ->
     %% get_root/0 returns nil when no root has been registered.
     %% Delete the table first so we start from a clean state.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     ?assertEqual(nil, beamtalk_supervisor:get_root()).
 
 root_registry_roundtrip_test() ->
     %% register_root/1 followed by get_root/0 returns the same tuple.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     FakePid = self(),
     SupTuple = {beamtalk_supervisor, 'AppSup', 'bt@my_app@app_sup', FakePid},
     ok = beamtalk_supervisor:register_root(SupTuple),
@@ -1083,11 +1076,7 @@ root_registry_roundtrip_test() ->
 
 root_registry_overwrite_test() ->
     %% A second register_root/1 call replaces the previous entry.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     Pid1 = self(),
     Pid2 = spawn(fun() -> ok end),
     beamtalk_supervisor:register_root({beamtalk_supervisor, 'Old', old_mod, Pid1}),
@@ -1096,11 +1085,7 @@ root_registry_overwrite_test() ->
 
 clear_root_removes_entry_test() ->
     %% clear_root/0 removes the root entry so get_root returns nil.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     SupTuple = {beamtalk_supervisor, 'ClearMe', clear_mod, self()},
     ok = beamtalk_supervisor:register_root(SupTuple),
     ?assertEqual(SupTuple, beamtalk_supervisor:get_root()),
@@ -1109,6 +1094,7 @@ clear_root_removes_entry_test() ->
 
 clear_root_idempotent_test() ->
     %% clear_root/0 does not crash when called with no entry.
+    %% White-box: drops the root-registry table so `ensure_root_table/0` has to create it.
     (try
         ets:delete(beamtalk_root_supervisor)
     catch
@@ -1122,6 +1108,7 @@ clear_root_idempotent_test() ->
 ensure_root_table_idempotent_test() ->
     %% Multiple calls to get_root (which calls ensure_root_table)
     %% do not crash — table creation is idempotent.
+    %% White-box: drops the root-registry table so `ensure_root_table/0` has to create it.
     (try
         ets:delete(beamtalk_root_supervisor)
     catch
@@ -1426,6 +1413,7 @@ dynamic_init_reads_per_instance_config_test() ->
             {ok, P1} = beamtalk_bt3963_sup_fixture:start_link(#{max => 7, shutdown => 1234}),
             {ok, P2} = beamtalk_bt3963_sup_fixture:start_link(#{max => 2, shutdown => infinity}),
             try
+                %% White-box on purpose: pins the `'$beamtalk_max_children'` / `'$beamtalk_child_class'` process-dictionary entries `dynamic_init/3` writes (read by `startChild`).
                 ?assertEqual(
                     {{dictionary, '$beamtalk_max_children'}, 7},
                     erlang:process_info(P1, {dictionary, '$beamtalk_max_children'})
@@ -2649,7 +2637,12 @@ start_dynamic_supervisor_with_nullary_child() ->
 %% `set_child_class/1` stores it for the next supervisor this module's
 %% `init/1` starts.
 set_child_class(SupPid, Obj) ->
-    Entry = child_class_entry(Obj),
+    plant_child_class(SupPid, child_class_entry(Obj)).
+
+%% White-box: plants the `'$beamtalk_child_class'` process-dictionary entry
+%% (ADR 0135) in a running plain OTP supervisor; only `dynamic_init/3` writes
+%% it otherwise, and these tests do not start a Beamtalk supervisor.
+plant_child_class(SupPid, Entry) ->
     _ = sys:replace_state(SupPid, fun(S) ->
         put('$beamtalk_child_class', Entry),
         S
@@ -3531,6 +3524,7 @@ startChild_max_children_restart_replays_original_args_test() ->
         _C2New = await_pool_child(SupPid, [C1Pid, C2Pid, C1New]),
         ?assertEqual([#{n => 7}], last_fake_child_args()),
         ?assertEqual({ok, 2}, beamtalk_supervisor:countChildren(Self)),
+        %% White-box: finds the capacity table through the `'$beamtalk_max_children_state'` process-dictionary entry; no public accessor returns it.
         {{dictionary, '$beamtalk_max_children_state'}, {Tid, _MonPid}} =
             erlang:process_info(SupPid, {dictionary, '$beamtalk_max_children_state'}),
         ok = await_capacity_count(Tid, 2)
@@ -3557,6 +3551,7 @@ dynamic_init_installs_capacity_state_test() ->
         with_bt3963_class('BT3963Pool', Config, fun() ->
             {ok, P} = beamtalk_bt3963_sup_fixture:start_link(nil),
             try
+                %% White-box: finds the capacity table through the `'$beamtalk_max_children_state'` process-dictionary entry; no public accessor returns it.
                 {{dictionary, '$beamtalk_max_children_state'}, {Tid, MonPid}} =
                     erlang:process_info(P, {dictionary, '$beamtalk_max_children_state'}),
                 ?assert(is_pid(MonPid)),
@@ -3600,6 +3595,7 @@ dynamic_init_failing_child_releases_slot_test() ->
         with_bt3963_class('BT3963Pool', Config, fun() ->
             {ok, P} = beamtalk_bt3963_sup_fixture:start_link(nil),
             try
+                %% White-box: finds the capacity table through the `'$beamtalk_max_children_state'` process-dictionary entry; no public accessor returns it.
                 {{dictionary, '$beamtalk_max_children_state'}, {Tid, _MonPid}} =
                     erlang:process_info(P, {dictionary, '$beamtalk_max_children_state'}),
                 Self = bt3963_sup('BT3963Pool', P),
@@ -4642,7 +4638,7 @@ orphaned_init_gate_is_reclaimed_test() ->
     %% A proc_lib process stands in for the never-initialised supervisor so
     %% that stop_failed_supervisor/1 (proc_lib:stop) can stop it.
     {ok, Sup} = gen_event:start(),
-    ets:insert(beamtalk_supervisor_init_gates, {Sup, gate}),
+    ok = beamtalk_supervisor_init_gate:arm_init_gate(Sup),
     try
         SupTuple = {beamtalk_supervisor, 'BT3759Orphan', undefined, Sup},
         ?assertBtError(
@@ -4654,6 +4650,7 @@ orphaned_init_gate_is_reclaimed_test() ->
         ?assertEqual(ok, beamtalk_supervisor_init_gate:await_initialized(SupTuple))
     after
         application:unset_env(beamtalk_runtime, init_wait_timeout_ms),
+        %% White-box: no public call drops a gate row; clears what the test armed.
         ets:delete(beamtalk_supervisor_init_gates, Sup),
         try
             exit(Sup, kill)
@@ -4669,6 +4666,7 @@ stray_waiter_rows_do_not_hold_gate_test() ->
     application:set_env(beamtalk_runtime, init_wait_timeout_ms, 300),
     {ok, Sup} = gen_event:start(),
     Stray = {Sup, waiter, self(), make_ref()},
+    %% White-box on purpose: plants a leftover `{Pid, waiter, WaiterPid, Ref}` gate row, which no public call can leave behind.
     ets:insert(beamtalk_supervisor_init_gates, Stray),
     try
         SupTuple = {beamtalk_supervisor, 'BT3759Stray', undefined, Sup},
@@ -4676,6 +4674,7 @@ stray_waiter_rows_do_not_hold_gate_test() ->
         ?assert(is_process_alive(Sup))
     after
         application:unset_env(beamtalk_runtime, init_wait_timeout_ms),
+        %% White-box: clears the stray row planted above.
         ets:delete(beamtalk_supervisor_init_gates, Sup),
         try
             gen_event:stop(Sup)
@@ -4782,11 +4781,7 @@ bt4033_failing_initialize_on_restart_counts_against_intensity_test() ->
 %% Record a `dynamic_init/3`-style entry with a cached spawn kind (3-tuple).
 set_child_class_with_kind(SupPid, Obj, Kind) ->
     {Name, Module} = child_class_entry(Obj),
-    _ = sys:replace_state(SupPid, fun(S) ->
-        put('$beamtalk_child_class', {Name, Module, Kind}),
-        S
-    end),
-    ok.
+    plant_child_class(SupPid, {Name, Module, Kind}).
 
 startChild_cached_kind_actor_test() ->
     SupPid = start_dynamic_supervisor_with_nullary_child(),
@@ -4860,6 +4855,7 @@ startChild_cached_kind_capped_test() ->
     end.
 
 wait_until_slots_used(SupPid, N) ->
+    %% White-box: finds the capacity table through the `'$beamtalk_max_children_state'` process-dictionary entry; no public accessor returns it.
     {{dictionary, '$beamtalk_max_children_state'}, {Tid, _MonPid}} =
         erlang:process_info(SupPid, {dictionary, '$beamtalk_max_children_state'}),
     await_capacity_count(Tid, N).
