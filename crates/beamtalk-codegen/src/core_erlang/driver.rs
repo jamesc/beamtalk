@@ -201,7 +201,7 @@ fn generate_prepared(
     // answer through `ShadowedClassNames::is_shadowed`.
     let own_package = generator.own_package_id();
     let shadowed = beamtalk_core::semantic_analysis::shadowed_class_names_in_scope(
-        options.package.classes().iter().map(|ci| ci.as_ref()),
+        options.package.classes().iter().map(|ci| &**ci),
         module,
         own_package.declaring_package(),
         &hierarchy,
@@ -394,7 +394,9 @@ fn configured_generator(
     generator.current_literal_comments = module.literal_comments.clone();
     generator.source_text = options.source_text.take();
     generator.set_stdlib_mode(options.stdlib_mode);
-    generator.protocol_sources = options.package.protocol_sources().clone();
+    generator
+        .protocol_sources
+        .clone_from(options.package.protocol_sources());
     generator.local_protocol_names = module
         .protocols
         .iter()

@@ -670,22 +670,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     // No package is the conservative default: no cross-file knowledge.
     let empty_package = PackageContext::default();
     let package = package.unwrap_or(&empty_package);
-    // The package's classes as this file sees them: shared entries, never
-    // copies. A file's own classes come from its own AST.
-    let cross_file_classes: Vec<&Arc<class_hierarchy::ClassInfo>> = if exclude_own_classes {
-        let own: HashSet<&str> = module
-            .classes
-            .iter()
-            .map(|c| c.name.name.as_str())
-            .collect();
-        package
-            .classes()
-            .iter()
-            .filter(|ci| !own.contains(ci.name.as_str()))
-            .collect()
-    } else {
-        package.classes().iter().collect()
-    };
+    let cross_file_classes = cross_file_class_view(package, module, exclude_own_classes);
 
     // The module as written, before flattening replaces `module` (see
     // `flatten_module`). Checks about what the author *wrote* (the package
@@ -783,6 +768,30 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         peeled_parens,
         stdlib_protocol_uses: trait_expansion::stdlib_uses_of(&resolved_uses),
         result,
+    }
+}
+
+/// The package's classes as `module` sees them: shared entries, never copies.
+/// A file's own classes come from its own AST, so with `exclude_own_classes`
+/// the package's entries named like one of them are left out.
+fn cross_file_class_view<'p>(
+    package: &'p PackageContext,
+    module: &Module,
+    exclude_own_classes: bool,
+) -> Vec<&'p Arc<class_hierarchy::ClassInfo>> {
+    if exclude_own_classes {
+        let own: HashSet<&str> = module
+            .classes
+            .iter()
+            .map(|c| c.name.name.as_str())
+            .collect();
+        package
+            .classes()
+            .iter()
+            .filter(|ci| !own.contains(ci.name.as_str()))
+            .collect()
+    } else {
+        package.classes().iter().collect()
     }
 }
 
@@ -916,7 +925,7 @@ fn collect_provision_scope(
     trait_expansion::resolve_provision_names(
         &mut external_protocols,
         protocol_sources,
-        cross_file_classes.iter().map(|ci| ci.as_ref()),
+        cross_file_classes.iter().map(|ci| &***ci),
         current_package,
     );
 
@@ -1069,7 +1078,7 @@ fn inject_cross_file_classes(
     // scope the codegen driver uses, so the block-escape validators ask
     // `class_reference_send_runs_in_caller` with the shadowing codegen sees.
     let shadowed = shadowed_class_names_in_scope(
-        pre_loaded_classes.iter().map(|ci| ci.as_ref()),
+        pre_loaded_classes.iter().map(|ci| &***ci),
         module,
         current_package,
         &result.class_hierarchy,
@@ -1080,7 +1089,7 @@ fn inject_cross_file_classes(
     if !pre_loaded_classes.is_empty() {
         result
             .class_hierarchy
-            .add_shared_classes(pre_loaded_classes.into_iter());
+            .add_shared_classes(pre_loaded_classes);
         // Re-propagate class kind after cross-file classes are injected.
         // Both module-local classes (whose superclass is in another file) and
         // cross-file classes (whose is_value wasn't set at extraction time) may
