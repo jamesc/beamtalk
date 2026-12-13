@@ -1467,10 +1467,16 @@ mod tests {
             code.contains("letrec"),
             "whileTrue: should generate a letrec for the loop. Got:\n{code}"
         );
-        // Simple variant evaluates condition via case apply (distinguishing it from repeat)
+        // BT-6136: the simple variant binds the condition's value with `let` and
+        // scrutinises that variable (distinguishing it from repeat); the
+        // condition and body are plain expressions, not per-iteration funs.
         assert!(
-            code.contains("case apply"),
-            "whileTrue: should evaluate condition via case apply. Got:\n{code}"
+            code.contains("= 'false' in case _CondVal"),
+            "whileTrue: should bind the condition expression and case on it. Got:\n{code}"
+        );
+        assert!(
+            !code.contains("case apply") && !code.contains("_CondFun") && !code.contains("_BodyFun"),
+            "whileTrue: must not apply a per-iteration condition or body fun. Got:\n{code}"
         );
         assert!(
             code.contains("<'true'> when 'true'"),

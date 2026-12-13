@@ -674,8 +674,13 @@ mod tests {
             "repeat should generate a letrec. Got:\n{code}"
         );
         assert!(
-            code.contains("fun () -> 'true'"),
-            "repeat's condition should be a constant `true`. Got:\n{code}"
+            code.contains("= 'true' in case _CondVal"),
+            "repeat's condition should be a constant `true`, bound with `let`. Got:\n{code}"
+        );
+        // BT-6136: no per-iteration condition fun.
+        assert!(
+            !code.contains("fun () -> 'true'") && !code.contains("_CondFun"),
+            "repeat's condition must not be a per-iteration fun. Got:\n{code}"
         );
     }
 
