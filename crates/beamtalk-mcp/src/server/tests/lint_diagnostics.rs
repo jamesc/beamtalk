@@ -210,7 +210,7 @@ fn run_lint_structured_multiple_near_miss_dividers_get_distinct_correctly_attrib
 
 /// ADR 0127 §10a / BT-3591: `lint_pipeline::analyse_file`'s `pre_loaded_protocol_defs`
 /// argument must actually reach
-/// `AnalysisContext::with_pre_loaded_protocol_defs`, so a dependency-sourced
+/// `PackageContext::with_protocol_defs`, so a dependency-sourced
 /// trait (a provision-bearing protocol) can flatten into a `uses:` class
 /// during MCP `lint`/`diagnostic_summary` instead of reporting "unknown
 /// protocol". `trait_expansion`'s "unknown protocol"/"no source available"
@@ -238,8 +238,10 @@ fn analysis_pre_loaded_protocol_defs_flattens_cross_package_uses() {
     let (module, _parse_diags) = parse(tokens);
 
     let has_unknown_protocol = |defs: Vec<beamtalk_core::ast::ProtocolDefinition>| {
-        let analysis_ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
-            .with_pre_loaded_protocol_defs(defs);
+        let package =
+            beamtalk_core::semantic_analysis::PackageContext::new().with_protocol_defs(defs);
+        let analysis_ctx =
+            beamtalk_core::semantic_analysis::AnalysisContext::default().with_package(&package);
         let result = beamtalk_core::semantic_analysis::analyse_full(&module, analysis_ctx);
         result
             .diagnostics

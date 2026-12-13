@@ -1425,6 +1425,7 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
         pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
         pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
         pre_loaded_aliases: pipeline.all_alias_infos.clone(),
+        ..ClassHierarchyContext::default()
     };
     let fixtures_package = pipeline.current_package_for(&fixtures_dir);
     let precompiled = compile_fixtures_directory(
@@ -1616,6 +1617,7 @@ fn compile_single_test_file(
         pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
         pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
         pre_loaded_aliases: pipeline.all_alias_infos.clone(),
+        ..ClassHierarchyContext::default()
     };
 
     // Handle deprecated @load directives as fallback.

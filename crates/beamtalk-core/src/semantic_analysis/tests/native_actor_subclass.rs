@@ -24,9 +24,11 @@ fn same_package(src: &str) -> Vec<Diagnostic> {
 
 /// `parent_src` is a dependency's class, `src` the module under analysis.
 fn from_dependency(parent_src: &str, src: &str) -> Vec<Diagnostic> {
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(declared_by("dep", parent_src));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by("dep", parent_src));
+        .with_package(&package);
     analyse_full(&parse_bt(src), ctx).result.diagnostics
 }
 
@@ -282,9 +284,10 @@ fn dependency_class_without_the_native_flag_is_not_checked() {
     for info in &mut infos {
         info.is_native = false;
     }
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(infos);
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(infos);
+        .with_package(&package);
     let d = analyse_full(&parse_bt("Counter subclass: Sub\n  extra => 1\n"), ctx)
         .result
         .diagnostics;

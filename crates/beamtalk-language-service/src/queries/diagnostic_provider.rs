@@ -152,9 +152,11 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
     pre_loaded_classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
     diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
 ) -> Vec<Diagnostic> {
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_classes(pre_loaded_classes);
     let ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_known_vars(known_vars)
-        .with_pre_loaded_classes(pre_loaded_classes);
+        .with_package(&package);
     let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
     let mut diagnostics = parse_diagnostics;
     diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
@@ -185,10 +187,12 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
     pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
     diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
 ) -> Vec<Diagnostic> {
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(pre_loaded_classes)
+        .with_aliases(pre_loaded_aliases);
     let ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_known_vars(known_vars)
-        .with_pre_loaded_classes(pre_loaded_classes)
-        .with_pre_loaded_aliases(pre_loaded_aliases);
+        .with_package(&package);
     let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
     let mut diagnostics = parse_diagnostics;
     diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
@@ -242,13 +246,15 @@ pub fn compute_diagnostics_and_analysis(
     options: &beamtalk_core::CompilerOptions,
     pre_checks: PreChecks<'_>,
 ) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(pre_loaded_classes)
+        .with_protocols(pre_loaded_protocols)
+        .with_protocol_defs(pre_loaded_protocol_defs)
+        .with_aliases(pre_loaded_aliases);
     let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_options(options)
         .with_known_vars(known_vars)
-        .with_pre_loaded_classes(pre_loaded_classes)
-        .with_pre_loaded_protocols(pre_loaded_protocols)
-        .with_pre_loaded_protocol_defs(pre_loaded_protocol_defs)
-        .with_pre_loaded_aliases(pre_loaded_aliases)
+        .with_package(&package)
         .with_native_type_registry(project.native_type_registry.clone())
         .with_known_erlang_modules(project.known_erlang_modules.clone());
     if let Some(package) = project.package_name.as_deref() {
@@ -1957,8 +1963,10 @@ Object subclass: Helper
         let (user_module, parse_diags) = parse(user_tokens);
 
         // With cross-file classes: Helper is known, `greet` resolves cleanly.
+        let package =
+            beamtalk_core::semantic_analysis::PackageContext::new().with_classes(helper_infos);
         let ctx = ProjectDiagnosticContext {
-            cross_file_classes: helper_infos,
+            package: Some(&package),
             ..Default::default()
         };
         let diagnostics = compute_project_diagnostics(&user_module, user_source, parse_diags, &ctx);

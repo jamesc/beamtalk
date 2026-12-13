@@ -736,9 +736,10 @@ fn decoded_native_actor_parent_rejects_a_subclass_without_native() {
         let infos = parse_class_hierarchy_from_term(&term);
         let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let package = beamtalk_core::semantic_analysis::PackageContext::new().with_classes(infos);
         let ctx = AnalysisContext::default()
             .with_current_package("app")
-            .with_pre_loaded_classes(infos);
+            .with_package(&package);
         analyse_full(&module, ctx)
             .diagnostics
             .iter()

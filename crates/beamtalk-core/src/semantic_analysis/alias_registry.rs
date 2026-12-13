@@ -520,7 +520,7 @@ impl AliasRegistry {
     /// the collision checks below are harmless in that context since a
     /// caller is expected to have already filtered out any name the current
     /// turn itself redeclares (current turn wins — see
-    /// `AnalysisContext::pre_loaded_aliases`), and `current_package` is
+    /// `PackageContext::aliases`), and `current_package` is
     /// `None` for a REPL/script session, which — per the seeding-boundary
     /// rule below — makes every carried-over `internal` alias visible again
     /// (there is no package boundary to enforce in an open-world REPL).
@@ -1361,7 +1361,7 @@ mod tests {
     // `handle_compile_method`/`handle_diagnostics`), not here: a class- or
     // protocol-defining compile never threaded `known_type_aliases` through
     // to `compute_diagnostics_with_known_vars_and_classes`, so
-    // `AnalysisContext::pre_loaded_aliases` was always empty for that path
+    // `PackageContext::aliases` was always empty for that path
     // even when a session-local `type Foo = ...` existed from an earlier
     // REPL turn — meaning `AliasRegistry::add_pre_loaded`'s *existing*
     // `hierarchy.has_class`/`protocol_registry.has_protocol` collision check

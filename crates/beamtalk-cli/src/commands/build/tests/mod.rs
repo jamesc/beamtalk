@@ -76,4 +76,5 @@ mod native_erlang_build;
 mod native_erlang_compile;
 mod per_file_surface_key;
 mod rebar3_integration;
+mod shared_package_context;
 mod stub_registry;

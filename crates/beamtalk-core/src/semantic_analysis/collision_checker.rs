@@ -190,8 +190,8 @@ pub fn shadowed_class_names<'a>(
 ///
 /// [`analyse_full`]: crate::semantic_analysis::analyse_full
 #[must_use]
-pub fn shadowed_class_names_in_scope(
-    pre_loaded: &[ClassInfo],
+pub fn shadowed_class_names_in_scope<'c>(
+    pre_loaded: impl IntoIterator<Item = &'c ClassInfo>,
     module: &Module,
     own_package: Option<&str>,
     own_hierarchy: &ClassHierarchy,
@@ -208,7 +208,7 @@ pub fn shadowed_class_names_in_scope(
     };
     shadowed_class_names(
         pre_loaded
-            .iter()
+            .into_iter()
             .map(|info| {
                 let package = if is_own_declaration(info) {
                     own_package

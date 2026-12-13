@@ -18,12 +18,13 @@ use crate::source_analysis::Diagnostic;
 fn same_file_extension_shadowing_internal_method_warns_once() {
     // A same-file extension is folded into the class body, so the inline path
     // reports it; the standalone path must not report it a second time.
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(declared_by(
+        "app",
+        "Object subclass: Base\n  internal helper => 1\n",
+    ));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by(
-            "app",
-            "Object subclass: Base\n  internal helper => 1\n",
-        ));
+        .with_package(&package);
     let src = "Base subclass: Sub\n  go => 2\nSub >> helper => 2\n";
     let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     let hits = d
@@ -35,8 +36,9 @@ fn same_file_extension_shadowing_internal_method_warns_once() {
 
 #[test]
 fn same_file_child_specs_extension_warns_once() {
-    let ctx = AnalysisContext::default()
-        .with_pre_loaded_classes(declared_by("app", "Actor subclass: Worker\n  go => nil\n"));
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(declared_by("app", "Actor subclass: Worker\n  go => nil\n"));
+    let ctx = AnalysisContext::default().with_package(&package);
     let src = "Supervisor subclass: MySup\n  go => nil\nMySup >> childSpecs => #(Worker)\n";
     let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     let hits = d

@@ -201,7 +201,7 @@ fn generate_prepared(
     // answer through `ShadowedClassNames::is_shadowed`.
     let own_package = generator.own_package_id();
     let shadowed = beamtalk_core::semantic_analysis::shadowed_class_names_in_scope(
-        &options.pre_class_hierarchy,
+        options.package.classes().iter().map(|ci| ci.as_ref()),
         module,
         own_package.declaring_package(),
         &hierarchy,
@@ -215,12 +215,12 @@ fn generate_prepared(
     // classes the handed-off analysis hierarchy already carries (both calls
     // insert only into vacant entries) — the common case, since a driver that
     // hands off analysis typically fed the same cross-file class metadata to
-    // `AnalysisContext::with_pre_loaded_classes`. `class_superclass_index`
+    // `AnalysisContext::with_package`. `class_superclass_index`
     // is codegen-only and has no `AnalysisContext` counterpart, so it
     // can still add genuinely new stub entries analysis never saw; both calls
     // report whether they did so the lowering step below knows whether the
     // handed-off AST preparation is still trustworthy.
-    let added_beam_meta = hierarchy.add_from_beam_meta(options.pre_class_hierarchy);
+    let added_beam_meta = hierarchy.add_shared_classes(options.package.classes());
 
     // Backfill missing cross-file superclass stubs (only for classes not
     // already present from build() or BEAM metadata).
@@ -234,7 +234,7 @@ fn generate_prepared(
     // analysis's hierarchy didn't have), codegen compiles the tree as it is.
     //
     // What remains of the stale-hand-off branch (BT-6043): the enrichment
-    // above adds stub classes (`pre_class_hierarchy`, `class_superclass_index`)
+    // above adds stub classes (`CodegenOptions::package`, `class_superclass_index`)
     // that exist only in codegen's inputs, never in `AnalysisContext`, so
     // analysis inferred return types against a narrower hierarchy than
     // generation sees. In that case `lower_for_generation` re-infers over the
@@ -261,7 +261,7 @@ fn generate_prepared(
     generator.alias_registry =
         beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::from_module_declarations_with_pre_loaded(
             module,
-            &options.pre_loaded_aliases,
+            options.package.aliases(),
         );
 
     // ADR 0065: Set Server subclass flag for handle_info codegen dispatch.
@@ -394,7 +394,7 @@ fn configured_generator(
     generator.current_literal_comments = module.literal_comments.clone();
     generator.source_text = options.source_text.take();
     generator.set_stdlib_mode(options.stdlib_mode);
-    generator.protocol_sources = std::mem::take(&mut options.protocol_sources);
+    generator.protocol_sources = options.package.protocol_sources().clone();
     generator.local_protocol_names = module
         .protocols
         .iter()

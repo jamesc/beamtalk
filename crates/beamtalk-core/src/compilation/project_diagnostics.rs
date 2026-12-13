@@ -32,32 +32,21 @@ use crate::source_analysis::Diagnostic;
 pub struct ProjectDiagnosticContext<'a> {
     /// Compiler options (`stdlib_mode`, `warnings_as_errors`, etc.).
     pub options: crate::CompilerOptions,
-    /// Cross-file class metadata from other compilation units.
-    /// Injected into the class hierarchy before type checking so that
-    /// cross-file method resolution works.
-    pub cross_file_classes: Vec<crate::semantic_analysis::class_hierarchy::ClassInfo>,
-    /// Pre-loaded protocol definitions from other source files.
-    pub pre_loaded_protocols: Vec<crate::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of provision-bearing protocols from other source files or
-    /// dependency packages (ADR 0127 §10a; BT-3591) — carries the actual
-    /// provided-method bodies `trait_expansion::expand_module` needs to
-    /// flatten a cross-file/cross-package `uses:`, unlike `pre_loaded_protocols`
-    /// above (name/signature metadata only). Empty for a caller with no
-    /// cross-file/cross-package carrying to offer.
-    pub pre_loaded_protocol_defs: Vec<crate::ast::ProtocolDefinition>,
-    /// Source identity (file and declaring package) of the protocols in
-    /// `pre_loaded_protocol_defs` (ADR 0127 §3) — analysis resolves a
-    /// provision's free class names in the protocol's package. Empty keeps
-    /// resolution in the user's package.
-    pub pre_loaded_protocol_sources: crate::semantic_analysis::ProtocolSourceMap,
-    /// Pre-loaded type alias definitions from other source files in the same
-    /// package (ADR 0108). Mirrors `pre_loaded_protocols` — seeded
-    /// into the `AliasRegistry` before the current module's own aliases are
-    /// registered, so a `type Name = ...` declared in a different file
-    /// resolves cross-file the same way a cross-file class reference already
-    /// does. Empty for callers that don't (yet) supply project-wide alias
-    /// metadata — the pipeline degrades to today's same-file-only resolution.
-    pub pre_loaded_aliases: Vec<crate::semantic_analysis::AliasInfo>,
+    /// The package-level knowledge the file is analysed against, built once
+    /// per package and shared by every file: the classes, protocols (metadata
+    /// and the ASTs `uses:` flattening needs), protocol sources and type
+    /// aliases of the other files and of the dependencies. `None` for a caller
+    /// with no cross-file knowledge to offer — the pipeline degrades to
+    /// same-file-only resolution.
+    ///
+    pub package: Option<&'a crate::semantic_analysis::PackageContext>,
+    /// Whether the package's classes named like a class the file declares itself
+    /// are left out of what analysis sees
+    /// ([`AnalysisContext::excluding_own_classes`]). A caller that hands over
+    /// the whole package's list (`beamtalk build`, `beamtalk lint`) sets it
+    /// rather than filtering a copy of the list per file; the language service,
+    /// whose list already omits the file's own contribution, leaves it off.
+    pub exclude_own_classes: bool,
     /// Native type registry for FFI call inference (ADR 0075).
     pub native_type_registry:
         Option<std::sync::Arc<crate::semantic_analysis::type_checker::NativeTypeRegistry>>,
@@ -99,18 +88,16 @@ pub struct ProjectDiagnosticContext<'a> {
 /// calling [`finalize_with_context`].
 #[must_use]
 pub fn analyse_with_context(module: &Module, ctx: &ProjectDiagnosticContext<'_>) -> AnalysedModule {
-    // `pre_loaded_aliases` is threaded through so a cross-file/package type
-    // alias resolves the way a cross-file class reference does — see
-    // `AnalysisContext::pre_loaded_aliases`'s doc.
-    let analysis_ctx = AnalysisContext::default()
+    let mut analysis_ctx = AnalysisContext::default()
         .with_options(&ctx.options)
-        .with_pre_loaded_classes(ctx.cross_file_classes.clone())
-        .with_pre_loaded_protocols(ctx.pre_loaded_protocols.clone())
-        .with_pre_loaded_protocol_defs(ctx.pre_loaded_protocol_defs.clone())
-        .with_protocol_sources(ctx.pre_loaded_protocol_sources.clone())
-        .with_pre_loaded_aliases(ctx.pre_loaded_aliases.clone())
         .with_native_type_registry(ctx.native_type_registry.clone())
         .with_is_stub_file(ctx.is_stub_file);
+    if let Some(package) = ctx.package {
+        analysis_ctx = analysis_ctx.with_package(package);
+    }
+    if ctx.exclude_own_classes {
+        analysis_ctx = analysis_ctx.excluding_own_classes();
+    }
     analyse_full(module, analysis_ctx)
 }
 

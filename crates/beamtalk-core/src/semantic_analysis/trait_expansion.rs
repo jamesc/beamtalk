@@ -842,12 +842,13 @@ fn stamp_origin(class_info: &mut ClassInfo, selector: &EcoString, protocol_name:
 ///
 /// [`ProtocolSource::package`]: crate::semantic_analysis::ProtocolSource::package
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
-pub fn resolve_provision_names(
+pub fn resolve_provision_names<'c>(
     protocols: &mut HashMap<EcoString, ProtocolDefinition>,
     sources: &ProtocolSourceMap,
-    classes: &[ClassInfo],
+    classes: impl IntoIterator<Item = &'c ClassInfo, IntoIter: Clone>,
     current_package: Option<&str>,
 ) {
+    let classes = classes.into_iter();
     for protocol in protocols.values_mut() {
         // The stamp on the definition is authoritative: `sources` is keyed by
         // bare name, so it cannot tell two same-named protocols apart.
@@ -862,7 +863,7 @@ pub fn resolve_provision_names(
             continue;
         }
         let in_package: HashSet<&EcoString> = classes
-            .iter()
+            .clone()
             .filter(|c| c.package.as_ref() == Some(&package))
             .map(|c| &c.name)
             .collect();
