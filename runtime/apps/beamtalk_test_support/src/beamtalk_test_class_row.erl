@@ -25,9 +25,50 @@ the funs a test wants gated must be installed first
 when the class has at least one.
 """.
 
--export([put_reflection/2, put_flags/2, put_class_doc/2, set_runtime_class_methods/2]).
+-export([
+    put_reflection/2,
+    put_flags/2,
+    put_class_doc/2,
+    set_runtime_class_methods/2,
+    snapshot_tables/0,
+    restore_tables/1
+]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
+
+-doc """
+Save the class-metadata tables (rows, class-method funs, subclass index) so a
+test that rewrites them can put them back with `restore_tables/1`.
+
+White-box: reads the tables directly. For tests of the tables themselves and
+of registry code that reads them; a test that only needs a class row should use
+the public `beamtalk_class_metadata` / `beamtalk_class_registry` API.
+""".
+-spec snapshot_tables() -> {list(), list(), list()}.
+snapshot_tables() ->
+    beamtalk_class_metadata:new(),
+    {
+        ets:tab2list(beamtalk_class_metadata),
+        ets:tab2list(?FUN_TABLE),
+        ets:tab2list(beamtalk_class_subclass_index)
+    }.
+
+-doc """
+Put the tables back as `snapshot_tables/0` saw them (recreating any a test
+dropped) and drop derived facts cached against the test's rows, which a raw
+restore bypasses (BT-4064).
+""".
+-spec restore_tables({list(), list(), list()}) -> ok.
+restore_tables({Meta, Funs, Index}) ->
+    beamtalk_class_metadata:new(),
+    ets:delete_all_objects(beamtalk_class_metadata),
+    ets:delete_all_objects(?FUN_TABLE),
+    ets:delete_all_objects(beamtalk_class_subclass_index),
+    ets:insert(beamtalk_class_metadata, Meta),
+    ets:insert(?FUN_TABLE, Funs),
+    ets:insert(beamtalk_class_subclass_index, Index),
+    beamtalk_class_derived_cache:invalidate(),
+    ok.
 
 -doc "Replace the reflection facts (instance methods, ivars, return-type maps).".
 -spec put_reflection(atom(), #{

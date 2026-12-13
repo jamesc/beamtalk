@@ -4,12 +4,11 @@
 # Classifying each site, and converting the ones that should use the public API, is BT-6066.
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_readers_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_tests.erl	1	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	3	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	9	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_dispatch_tests.erl	2	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_instantiation_tests.erl	1	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_metadata_tests.erl	20	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	26	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_metadata_tests.erl	6	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	9	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_debug_actor_watcher_tests.erl	4	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_ets_heir_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_fifo_lock_tests.erl	1	pre-existing; to be classified in BT-6066
@@ -19,9 +18,9 @@ ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_module_abi_tests.erl	1	pre
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_node_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_primitive_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_protocol_registry_tests.erl	1	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	10	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	5	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_telemetry_tests.erl	1	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	8	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	7	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_stdlib/test/beamtalk_interface_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_stdlib/test/beamtalk_program_tests.erl	3	pre-existing; to be classified in BT-6066
@@ -40,13 +39,14 @@ ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_interface_prim
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_shape_store_tests.erl	20	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_signature_store_tests.erl	4	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_ws_handler_tests.erl	1	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_test_support/src/beamtalk_test_class_row.erl	3	white-box on purpose: restore_tables puts back the class-metadata tables a test rewrote (BT-6066 batch 2)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_activity_tracking_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_state_otp_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_node_monitor_tests.erl	1	white-box on purpose: monitor_state/update_monitor_state pin the #state{} record (BT-6066 batch 1)
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	2	pre-existing; to be classified in BT-6066
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	1	white-box on purpose: plant_child_class pins the child-class process-dictionary entry (BT-6066 batch 2)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	2	clear_xref (pre-existing); inject_shell_worker is white-box on purpose: pins the repl shell {SessionId, State, Worker} tuple (BT-6066 batch 1)
