@@ -240,6 +240,7 @@ save_method_records_author() ->
 %% BT-5206: a ChangeLog append that fails for a patch that is already live is
 %% returned as `warnings`, as `save-class` does, instead of being dropped. The
 %% ChangeLog server is unregistered for the call, so the append exits `noproc`.
+%% White-box: reads the `'$beamtalk_changelog_eval'` process-dictionary queue to check the warning is consumed; the queue is private to the changelog.
 save_method_reports_changelog_warning() ->
     define_class(<<"EditOpsClogWarn">>),
     Clog = whereis(beamtalk_workspace_changelog),
@@ -266,6 +267,7 @@ save_method_reports_changelog_warning() ->
 %% BT-5206: MCP stamps its saves `agent` (ADR 0082); `save-class` takes the same
 %% `author` / `author_kind` params as `save-method`, so a new class is recorded
 %% as the agent's too, and the stamp does not leak onto the calling process.
+%% White-box: reads the `'$beamtalk_author'` / `'$beamtalk_author_kind'` process-dictionary stamp the op leaves; there is no public reader.
 save_class_records_author() ->
     {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
     Path = filename:join(Project, <<"EditOpsAuthorNew.bt">>),
@@ -617,6 +619,7 @@ reload_file_bad_paths() ->
      || Path <- [<<"/etc/passwd">>, <<"../x.bt">>, <<"src/../../x.bt">>, <<"src/Counter.erl">>]
     ].
 
+%% White-box: reads the `'$beamtalk_changelog_eval'` process-dictionary queue to check it was left empty; the queue is private to the changelog.
 save_class_clean_has_no_warnings() ->
     %% A clean create replies with the path alone: no `warnings` key.
     {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
@@ -635,6 +638,7 @@ save_class_clean_has_no_warnings() ->
     }),
     ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval')).
 
+%% White-box: reads the `'$beamtalk_changelog_eval'` process-dictionary queue to check it is emptied; the queue is private to the changelog.
 collect_changelog_warnings_returns_queued_and_cleans_up() ->
     ?assertEqual(
         {done, [<<"w1">>, <<"w2">>]},
@@ -720,6 +724,7 @@ session_info_hides_the_author() ->
 %% A process-bound class method runs in its class process with the caller's
 %% `beamtalk_session_meta` (`beamtalk_class_session`), not its
 %% `'$beamtalk_author'`: the meta alone must name the author.
+%% White-box: plants the `'$beamtalk_author'` stamp and `beamtalk_session_meta` process-dictionary entries that `current_author_context/0` reads, which is the behaviour under test.
 author_context_reads_session_meta() ->
     Prev = erase(beamtalk_session_meta),
     try

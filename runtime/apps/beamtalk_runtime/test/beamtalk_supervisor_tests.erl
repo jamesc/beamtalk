@@ -1228,6 +1228,7 @@ static_init_args_nil_for_registered_start_and_stale_after_stop_test() ->
         )
     end).
 
+%% White-box: reads and clears the `'$beamtalk_sup_args'` / `'$beamtalk_sup_flags'` process-dictionary slots `static_init` leaves for the supervisor `init/1`.
 static_init_old_two_argument_form_passes_nil_args_test() ->
     %% ADR 0125: modules compiled before ADR 0135 call static_init/2.
     with_bt3963_class('BT3963Sup', bt3963_static_config(#{}), fun() ->
@@ -1639,6 +1640,7 @@ raised_beamtalk_error(Fun) ->
         error:#beamtalk_error{} = E -> E
     end.
 
+%% White-box: the test is that `start_child_via_class_method` leaves the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys cleared.
 start_child_via_class_method_cleans_process_dict_test() ->
     %% Process dictionary entries are cleaned up even on success.
     FakeClassPid = setup_fake_class('BT1875Cleanup'),
@@ -1655,6 +1657,7 @@ start_child_via_class_method_cleans_process_dict_test() ->
         cleanup_fake_class('BT1875Cleanup', FakeClassPid)
     end.
 
+%% White-box: the test is that `start_child_via_class_method` leaves the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys cleared on error.
 start_child_via_class_method_cleans_process_dict_on_error_test() ->
     %% Process dictionary entries are cleaned up even when the class method
     %% returns an invalid value.
@@ -1869,6 +1872,7 @@ start_child_via_class_method_returns_supervisor_tuple_test() ->
         cleanup_fake_class('BT1960SupReturn', FakeClassPid)
     end.
 
+%% White-box: reads the `beamtalk_class_is_abstract` process-dictionary key to check it is cleared after the abstract-class refusal.
 start_child_via_class_method_rejects_abstract_class_test() ->
     %% an abstract class's `self new` — dispatched, via a class method
     %% run through start_child_via_class_method/4, in the SUPERVISOR process
@@ -2668,6 +2672,7 @@ child_class_entry(Obj) ->
 
 %% Called from this module's supervisor init/1: plant the child-class entry a
 %% test stored with set_child_class/1, as dynamic_init/3 would.
+%% White-box: plants the `'$beamtalk_child_class'` process-dictionary entry that `dynamic_init/3` writes and `startChild` reads.
 put_pending_child_class() ->
     case ets:info(beamtalk_supervisor_tests_child_cell, id) of
         undefined ->
@@ -4672,6 +4677,7 @@ unwrap_raised(Other) -> Other.
 
 %%% BT-3759 review: an armed gate that nobody claims must not wedge `supervise`.
 
+%% White-box: reads the init-gate table to check the orphaned gate rows are gone; the table has no public reader.
 orphaned_init_gate_is_reclaimed_test() ->
     beamtalk_supervisor_init_gate:ensure_init_gate_table(),
     application:set_env(beamtalk_runtime, init_wait_timeout_ms, 300),

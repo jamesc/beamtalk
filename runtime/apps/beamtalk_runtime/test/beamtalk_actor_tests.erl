@@ -1349,6 +1349,7 @@ safe_spawn_named_still_links_caller_test() ->
     ?assert(lists:member(Pid, CallerLinks)),
     gen_server:stop(Pid).
 
+%% White-box: plants the `'$bt_supervisor_spawn_context'` process-dictionary flag a supervisor sets around a child spawn; that flag is what the test varies.
 safe_spawn_links_caller_when_supervisor_spawn_context_set_test() ->
     %% When
     %% beamtalk_supervisor:start_child_via_class_method/4 is on the call
@@ -1564,6 +1565,7 @@ safe_spawn_monitored_live_actor_keeps_monitor_and_no_link_test() ->
     ?awaitMessage({'DOWN', MonRef, process, Pid, Reason}),
     ?assertEqual(normal, Reason).
 
+%% White-box: plants the `'$bt_supervisor_spawn_context'` process-dictionary flag a supervisor sets around a child spawn; that flag is what the test varies.
 safe_spawn_monitored_ignores_supervisor_spawn_context_test() ->
     %% Unlike safe_spawn/2, a monitored start never links, even in a
     %% `withClassMethod:` supervisor factory's context.
@@ -1778,6 +1780,7 @@ safe_spawn_without_ack_target_falls_back_to_sys_test() ->
     ?assertEqual(no_stray_ack, stray_ack()),
     gen_server:stop(Pid).
 
+%% White-box: clears the `'$bt_init_ack'` process-dictionary slot that holds the init-ack target, so the test starts from an empty slot.
 take_init_ack_author_test() ->
     Ref = make_ref(),
     Held = fun() -> beamtalk_refactor_support:session_author() end,
@@ -1901,6 +1904,7 @@ set_and_get_trace_context_test() ->
     ?assertEqual(#{workflowId => <<"wf-1">>}, Ctx),
     beamtalk_actor_ctx:clear_trace_context().
 
+%% White-box: clears the `'$beamtalk_trace_ctx'` process-dictionary key to test the unset case.
 get_trace_context_empty_when_unset_test() ->
     %% get_trace_context returns #{} when no context is set
     erase('$beamtalk_trace_ctx'),
@@ -1932,6 +1936,7 @@ set_trace_context_merges_test() ->
 %%% Causal trace context tests
 %%% ============================================================================
 
+%% White-box: clears the causal-id process-dictionary keys (`'$beamtalk_trace_id'` / `'$beamtalk_span_id'` / `'$beamtalk_parent_span_id'`) to test the unset case.
 get_causal_ctx_empty_when_unset_test() ->
     erase('$beamtalk_trace_id'),
     erase('$beamtalk_span_id'),
@@ -1946,6 +1951,7 @@ get_causal_ctx_with_trace_id_only_test() ->
     ?assertEqual(#{trace_id => 42}, beamtalk_actor_ctx:get_causal_ctx()),
     erase('$beamtalk_trace_id').
 
+%% White-box: plants and clears the causal-id process-dictionary keys that `get_causal_ctx/0` reads; there is no public setter.
 get_causal_ctx_with_all_ids_test() ->
     put('$beamtalk_trace_id', 100),
     put('$beamtalk_span_id', 200),
@@ -1960,6 +1966,7 @@ get_causal_ctx_with_all_ids_test() ->
 %%% Propagated context tests
 %%% ============================================================================
 
+%% White-box: clears the `'$beamtalk_trace_id'` process-dictionary key after the call so no causal id leaks.
 get_propagated_ctx_includes_trace_context_test() ->
     beamtalk_actor_ctx:clear_trace_context(),
     erase('$beamtalk_trace_id'),
@@ -1968,6 +1975,7 @@ get_propagated_ctx_includes_trace_context_test() ->
     ?assertEqual(#{reqId => <<"r-1">>}, maps:get(trace_ctx, Ctx)),
     beamtalk_actor_ctx:clear_trace_context().
 
+%% White-box: plants and clears the causal-id process-dictionary keys that `get_propagated_ctx/0` copies; there is no public setter.
 get_propagated_ctx_includes_causal_when_set_test() ->
     beamtalk_actor_ctx:clear_trace_context(),
     put('$beamtalk_trace_id', 42),
@@ -1977,6 +1985,7 @@ get_propagated_ctx_includes_causal_when_set_test() ->
     erase('$beamtalk_trace_id'),
     erase('$beamtalk_span_id').
 
+%% White-box: clears the `'$beamtalk_trace_id'` process-dictionary key to test the unset case.
 get_propagated_ctx_no_causal_when_unset_test() ->
     erase('$beamtalk_trace_id'),
     Ctx = beamtalk_actor_send:get_propagated_ctx(),
@@ -1984,6 +1993,7 @@ get_propagated_ctx_no_causal_when_unset_test() ->
 
 %% BT-5842: a send made for a session author carries it; the receiver acts for
 %% it while handling that message and drops it on the next message that has none.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry the propagated context copies the author from.
 propagated_ctx_carries_the_session_author_test() ->
     erase('$beamtalk_trace_id'),
     ?assertNot(maps:is_key(author, beamtalk_actor_send:get_propagated_ctx())),
@@ -2074,6 +2084,7 @@ class_call_context_carries_the_author_test() ->
 
 %% BT-5842: the spawn wrapper `fork`, timers and `Parallel` use hands the
 %% author to the new process, and is the plain fun when there is none.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry `with_session_author` captures from the calling process; that entry is the author source.
 with_session_author_test() ->
     Self = self(),
     Report = fun() -> Self ! {author, beamtalk_refactor_support:session_author()} end,
@@ -2798,6 +2809,7 @@ ffi_do_spawn_with_selector_does_not_link_class_process_test() ->
             end
     end.
 
+%% White-box: plants the `'$bt_supervisor_spawn_context'` process-dictionary flag a supervisor sets around a child spawn; that flag is what the test varies.
 ffi_do_spawn_with_selector_stays_linked_in_supervisor_context_test() ->
     %% Symmetric case: when `?BT_SUPERVISOR_SPAWN_CONTEXT_KEY` IS set (see
     %% `safe_spawn_links_caller_when_supervisor_spawn_context_set_test/0`
@@ -4511,6 +4523,7 @@ bt3968_mailbox_continuation_check_test() ->
 %%% BT-4090: deferred reply (`self deferReply` / `ReplyTo`)
 %%% ====================================================================
 
+%% White-box: erases the `'$bt_call_from'` process-dictionary key left by an earlier call, so each case starts clean.
 bt4090_clean() ->
     _ = erase('$bt_call_from'),
     ok.

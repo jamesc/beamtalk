@@ -1573,6 +1573,7 @@ map_type_unknown_form_test() ->
 
 %% Local user_type resolution: a type alias resolves to its definition.
 %% Uses process dictionary directly to simulate what read_specs does.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` / `beamtalk_type_depth` process-dictionary state `read_specs` sets up, to resolve a type without reading a beam.
 resolve_user_type_local_test() ->
     %% -type my_int() :: integer().
     %% user_type my_int should resolve to Integer
@@ -1603,6 +1604,7 @@ resolve_user_type_beamtalk_object_test() ->
     ).
 
 %% Chained user_type resolution: type aliases referencing other type aliases.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` / `beamtalk_type_depth` process-dictionary state `read_specs` sets up, to resolve a type without reading a beam.
 resolve_user_type_chained_test() ->
     %% -type base() :: atom().
     %% -type alias() :: base().
@@ -1626,6 +1628,7 @@ resolve_user_type_chained_test() ->
     end.
 
 %% User_type referencing a union resolves correctly.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` / `beamtalk_type_depth` process-dictionary state `read_specs` sets up, to resolve a type without reading a beam.
 resolve_user_type_union_test() ->
     %% -type my_result() :: {ok, binary()} | {error, atom()}.
     Registry = #{
@@ -1651,6 +1654,7 @@ resolve_user_type_union_test() ->
     end.
 
 %% Opaque types remain Dynamic even when definition is available.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` / `beamtalk_type_depth` process-dictionary state `read_specs` sets up, to resolve a type without reading a beam.
 resolve_opaque_stays_dynamic_test() ->
     %% -opaque my_opaque() :: integer().
     Registry = #{{my_opaque, 0} => {type, 1, integer, []}},
@@ -1670,6 +1674,7 @@ resolve_opaque_stays_dynamic_test() ->
     end.
 
 %% Recursive type hits depth limit and returns Dynamic.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` state and reads back `beamtalk_type_depth` to pin the recursion depth limit; no public accessor.
 resolve_recursive_type_depth_limit_test() ->
     %% -type tree() :: {node, tree(), tree()} | leaf.
     Registry = #{
@@ -2048,6 +2053,7 @@ parse_type_text(Text) ->
     Type.
 
 %% A map type reached through a named `-type` keeps its shape.
+%% White-box: plants the `beamtalk_type_registry` / `beamtalk_opaque_set` / `beamtalk_type_depth` process-dictionary state `read_specs` sets up, to resolve a type without reading a beam.
 map_type_shape_through_named_type_test() ->
     Registry = #{{point, 0} => parse_type_text("#{x := integer(), y => integer()}")},
     put(beamtalk_type_registry, Registry),
@@ -2099,6 +2105,7 @@ map_type_remote_well_known_opaque_test_() ->
 
 %% A module's own local reference (`-spec open() -> zstream().` inside zlib)
 %% resolves through the table keyed by the module being read.
+%% White-box: plants the `beamtalk_spec_module` process-dictionary key that names the module being read, which `map_type/1` resolves local types against.
 map_type_local_well_known_opaque_test() ->
     put(beamtalk_spec_module, zlib),
     try
