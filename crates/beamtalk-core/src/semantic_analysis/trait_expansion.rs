@@ -81,6 +81,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use ecow::EcoString;
 
@@ -128,7 +129,7 @@ pub type OriginMap = HashMap<(EcoString, EcoString), EcoString>;
 #[allow(clippy::implicit_hasher)] // concrete HashMap (every caller builds one the same way) is simpler for callers
 pub fn expand_module(
     module: &mut Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
 ) -> (Vec<Diagnostic>, OriginMap) {
     expand_module_in_package(module, external_protocols, None)
 }
@@ -155,7 +156,7 @@ pub fn known_package(current_package: Option<&str>) -> Option<&str> {
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn expand_module_in_package(
     module: &mut Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> (Vec<Diagnostic>, OriginMap) {
     let (diagnostics, origins, _stdlib_uses) =
@@ -185,7 +186,7 @@ pub type ResolvedUses = HashMap<(EcoString, EcoString), EcoString>;
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn expand_module_with_stdlib_uses(
     module: &mut Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> (Vec<Diagnostic>, OriginMap, StdlibUses) {
     let (diagnostics, origins, resolved) =
@@ -211,7 +212,7 @@ pub fn stdlib_uses_of(resolved: &ResolvedUses) -> StdlibUses {
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn expand_module_with_resolved_uses(
     module: &mut Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> (Vec<Diagnostic>, OriginMap, ResolvedUses) {
     let mut diagnostics = Vec::new();
@@ -268,7 +269,7 @@ pub fn expand_module_with_resolved_uses(
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn extract_flattened_class_infos(
     module: &Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> Vec<ClassInfo> {
     if !module.classes.iter().any(|c| !c.uses.is_empty()) {
@@ -580,19 +581,26 @@ pub fn carried_protocols(module: &Module, package: Option<&str>) -> Vec<Protocol
 /// to two entries per carried protocol: resolve through [`protocol_use_key`],
 /// and do not iterate it as a list of protocols.
 #[must_use]
-pub fn first_wins_protocol_map(
-    defs: impl IntoIterator<Item = ProtocolDefinition>,
-) -> HashMap<EcoString, ProtocolDefinition> {
+pub fn first_wins_protocol_map<D: Into<Arc<ProtocolDefinition>>>(
+    defs: impl IntoIterator<Item = D>,
+) -> ProtocolDefMap {
     let mut map = HashMap::new();
     for def in defs {
+        let def: Arc<ProtocolDefinition> = def.into();
         if let Some(package) = &def.package {
             map.entry(qualified_protocol_key(package, &def.name.name))
-                .or_insert_with(|| def.clone());
+                .or_insert_with(|| Arc::clone(&def));
         }
         map.entry(def.name.name.clone()).or_insert(def);
     }
     map
 }
+
+/// The carried protocols a `uses:` line can resolve to: a definition per key
+/// (see [`first_wins_protocol_map`]), shared. A file that flattens a `uses:`
+/// reads these in place; only a definition whose names must be rewritten for
+/// that file ([`resolve_provision_names`]) is copied.
+pub type ProtocolDefMap = HashMap<EcoString, Arc<ProtocolDefinition>>;
 
 /// Every protocol a module's `uses:` lines may resolve to, keyed as
 /// [`first_wins_protocol_map`] keys them, plus the package being compiled when
@@ -609,7 +617,7 @@ impl<'a> ProtocolLookup<'a> {
     /// [`expand_module`]'s doc).
     fn new(
         module_protocols: &'a [ProtocolDefinition],
-        external_protocols: &'a HashMap<EcoString, ProtocolDefinition>,
+        external_protocols: &'a ProtocolDefMap,
         current_package: Option<&'a str>,
     ) -> Self {
         // `external_protocols` is inserted first so the current module's own
@@ -617,7 +625,7 @@ impl<'a> ProtocolLookup<'a> {
         // overwrite any same-named external entry.
         let mut protocols: HashMap<EcoString, &'a ProtocolDefinition> = external_protocols
             .iter()
-            .map(|(key, def)| (key.clone(), def))
+            .map(|(key, def)| (key.clone(), &**def))
             .collect();
         protocols.extend(module_protocols.iter().map(|p| (p.name.name.clone(), p)));
         Self {
@@ -645,7 +653,7 @@ impl<'a> ProtocolLookup<'a> {
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub(crate) fn stdlib_resolved_uses(
     module: &Module,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> StdlibUses {
     if !module.classes.iter().any(|c| !c.uses.is_empty()) {
@@ -688,6 +696,7 @@ pub(crate) fn resolve_stdlib_protocol(
         current_package,
         |p| p.package.is_none(),
     )
+    .map(|p| &**p)
 }
 
 /// The one rule by which a [`protocol_use_key`] finds its protocol in a map
@@ -727,11 +736,11 @@ fn resolve_protocol_entry<'a, T>(
 #[must_use]
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn resolve_protocol_key<'a>(
-    external_protocols: &'a HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &'a ProtocolDefMap,
     key: &str,
     current_package: Option<&str>,
 ) -> Option<&'a ProtocolDefinition> {
-    resolve_use_key(external_protocols, key, current_package, |p| p)
+    resolve_use_key(external_protocols, key, current_package, |p| &**p)
 }
 
 /// The one `uses:` resolution rule every surface applies (BT-3915): the
@@ -843,7 +852,7 @@ fn stamp_origin(class_info: &mut ClassInfo, selector: &EcoString, protocol_name:
 /// [`ProtocolSource::package`]: crate::semantic_analysis::ProtocolSource::package
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
 pub fn resolve_provision_names<'c>(
-    protocols: &mut HashMap<EcoString, ProtocolDefinition>,
+    protocols: &mut ProtocolDefMap,
     sources: &ProtocolSourceMap,
     classes: impl IntoIterator<Item = &'c ClassInfo, IntoIter: Clone>,
     current_package: Option<&str>,
@@ -870,6 +879,28 @@ pub fn resolve_provision_names<'c>(
         if in_package.is_empty() {
             continue;
         }
+        // Rewrite a copy only when something needs it: the definition is shared
+        // with the package and every other file that carries it.
+        let mut needs_rewrite = false;
+        for method in &protocol.provided_methods {
+            for stmt in &method.body {
+                walk_expression(&stmt.expression, &mut |expr| {
+                    if let Expression::ClassReference {
+                        name,
+                        package: None,
+                        ..
+                    } = expr
+                        && in_package.contains(&name.name)
+                    {
+                        needs_rewrite = true;
+                    }
+                });
+            }
+        }
+        if !needs_rewrite {
+            continue;
+        }
+        let protocol = Arc::make_mut(protocol);
         for method in &mut protocol.provided_methods {
             for stmt in &mut method.body {
                 walk_expression_mut(&mut stmt.expression, &mut |expr| {
@@ -1540,7 +1571,7 @@ pub fn check_after_hierarchy(
     module: &Module,
     hierarchy: &ClassHierarchy,
     protocol_registry: &ProtocolRegistry,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();

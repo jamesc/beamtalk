@@ -124,7 +124,7 @@ fn test_cross_file_alias_resolution_seeds_pre_loaded_aliases() {
         &bindings,
         &CompileContext {
             hierarchy: ClassHierarchyContext {
-                // No pre_loaded_aliases — reproduces the unresolved-alias gap.,
+                // No `with_aliases` — reproduces the unresolved-alias gap.
                 package: beamtalk_core::semantic_analysis::PackageContext::new()
                     .with_classes(pre_loaded_classes)
                     .into_shared(),

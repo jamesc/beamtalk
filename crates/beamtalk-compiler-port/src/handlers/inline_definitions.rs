@@ -212,12 +212,13 @@ pub(crate) fn handle_inline_class_definition(
 /// class-defining compile gets. Both callers (the REPL
 /// `compile_expression` path and `handle_compile`'s file-compile path)
 /// pass a genuinely-computed set, never a hardcoded empty one.
-/// Accepts `pre_loaded_aliases` — mirrors the `.with_pre_loaded_aliases(...)`
-/// wiring applied to the other three `CodegenOptions` call sites in this
-/// file (`handle_inline_class_definition`, `handle_compile`'s class path,
-/// `handle_compile_method`) — so a protocol method signature referencing a
-/// cross-module alias resolves to a `user_type` reference in the generated
-/// `-type` attributes instead of silently dropping the alias (empty registry).
+/// Accepts `package` — the request's classes and aliases, built by
+/// `analysis_prelude::codegen_package` and handed to `CodegenOptions::with_package`
+/// exactly as the other three call sites do (`handle_inline_class_definition`,
+/// `handle_compile`'s class path, `handle_compile_method`) — so a protocol
+/// method signature referencing a cross-module alias resolves to a `user_type`
+/// reference in the generated `-type` attributes instead of silently dropping
+/// the alias (empty registry).
 /// Accepts `analysis` — mirrors `handle_inline_class_definition`'s
 /// identical parameter; both callers pass their own already-computed
 /// [`AnalysedModule`](beamtalk_core::semantic_analysis::AnalysedModule)

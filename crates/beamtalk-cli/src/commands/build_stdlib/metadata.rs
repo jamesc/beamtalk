@@ -597,10 +597,7 @@ pub(super) fn is_protocol_only_file(path: &Utf8Path) -> Result<bool> {
 pub(super) fn extract_class_metadata(
     path: &Utf8Path,
     module_name: &str,
-    external_protocols: &std::collections::HashMap<
-        ecow::EcoString,
-        beamtalk_core::ast::ProtocolDefinition,
-    >,
+    external_protocols: &beamtalk_core::semantic_analysis::trait_expansion::ProtocolDefMap,
 ) -> Result<ClassMeta> {
     let source = fs::read_to_string(path)
         .into_diagnostic()
