@@ -589,6 +589,7 @@ failures, time) and exits non-zero on any failure:
 | `reverse` | the whole suite in reverse module order |
 | `random` | the whole suite in a shuffled order; the seed is printed, `--seed S` reproduces it |
 | `forward` | the whole suite in sorted order (a control for the other two) |
+| `groups` | the whole suite as N fresh nodes at once (BT-6078, below) |
 | `culprit M` | runs `[X, M]` in a fresh node for every other module X and lists the X after which `M` fails: who leaves state behind |
 
 `--only M1,M2` narrows a mode to named modules and `--skip-prepare` reuses the
@@ -601,6 +602,41 @@ reported but does not fail the run yet; reproduce a failing seed with
 `just test-isolation random --seed S`, list its order with `--print-order`, and
 shrink it with `forward --order <modules>` (`--order` runs exactly those modules,
 in that order, in one node) or `culprit <module>`.
+
+##### Node groups (BT-6078, ADR 0159 decision 3)
+
+`just test-isolation groups` runs the whole suite as N fresh `erl` nodes at once
+on one runner. `rebar3` starts once, to compile the test build. N is the number of
+cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
+group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
+does not move any other. `--group I` runs only group I of N.
+
+- **The module set** is the one `runtime/rebar.config.script` computes for
+  `rebar3 eunit` (`eunit_tests`, `EunitApps`, `EunitExcluded`) plus the stdlib test
+  suites of `rebar3 eunit --dir=apps/beamtalk_stdlib/test`. The script exposes it as
+  `beamtalk_eunit_modules`; `eunit-isolation.escript` reads it and has no discovery
+  of its own, so every mode (`alone`, `reverse`, `random`, `forward`, `groups`) runs
+  the same modules. `--only` takes a suite or its `M_tests` companion.
+- **Each node has its own working directory**, `runtime/_build/isolation/group_I/cwd`,
+  for the files the test `sys.config` writes by relative path
+  (`beamtalk_test_warnings.log`). The nightly job uploads them all on failure.
+- **A failure** prints the group, the module, `just test-isolation groups --groups N
+  --group I` to rerun the group and `just test-isolation alone --only M` for the module.
+- **Same cases as `rebar3 eunit`:** `just test-isolation-groups-shadow` runs `rebar3
+  eunit` (both halves of `test-runtime`) with `BEAMTALK_EUNIT_SUREFIRE_DIR` set, which
+  makes `rebar.config.script` add a surefire XML per module; then the node groups with
+  `--check-cases DIR`, which compares the multiset of `<testcase name>` of both. A
+  different count or name fails the run and lists the first 20 on each side.
+- **Shadow only.** `just test-runtime` still runs `rebar3 eunit` in one node (BT-6084
+  switches it over). The nightly `eunit-isolation` job has a `groups` leg that runs the
+  shadow recipe with `continue-on-error`, so it cannot fail the night; its result,
+  wall time, per-group table and case check are in the job summary
+  (`runtime/_build/isolation/groups-summary.md`).
+- Windows, `coverage-runtime` and `test-runtime-paths` keep the one-node run.
+
+First measurement (4 local cores, 2026-12-13): `rebar3 eunit` 605s; node groups 183s
+plus 22s for the one `rebar3` start; 14,374 cases, the same names in both. The CI
+runner time is recorded in the pull request for BT-6078.
 
 A test must set up and tear down what it needs and assert its own
 preconditions; never skip or quarantine a test to make this check pass. The

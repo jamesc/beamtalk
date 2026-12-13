@@ -2865,6 +2865,9 @@ test-runtime-paths: build-stdlib
 #   random   the whole suite in a shuffled order; the seed is printed and
 #            `--seed S` (in ARGS) reproduces it
 #   forward  the whole suite in sorted order (control for the other modes)
+#   groups   the whole suite as N fresh nodes at once (N = cores; ARGS:
+#            --groups N, --group I to rerun one group, --check-cases DIR);
+#            shadow only, `test-runtime` still runs `rebar3 eunit` (BT-6078)
 # Prints a table (module, tests, failures, time); exits non-zero if any module
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
@@ -2874,6 +2877,33 @@ test-runtime-paths: build-stdlib
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib
     ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
+
+# Shadow run of the EUnit node-group runner (BT-6078): the `rebar3 eunit` run
+# `test-runtime` does, with a surefire XML per module, then the same suite as node
+# groups (`test-isolation groups`), then a check that both ran the same test cases
+# (same count, same names). Times of both land in
+# `_build/isolation/groups-summary.md` for the CI job summary. Exits non-zero if
+# either run fails or the case check does. Nightly (nightly.yml); not a PR check.
+[unix]
+[working-directory: 'runtime']
+test-isolation-groups-shadow *ARGS: build-stdlib
+    #!/usr/bin/env bash
+    set -uo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
+    export BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1
+    ref="$PWD/_build/isolation/reference"
+    rm -rf "$ref" && mkdir -p "$ref"
+    echo "== rebar3 eunit, one node (the reference run) =="
+    start=$SECONDS
+    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false; rc_main=$?
+    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test; rc_stdlib=$?
+    serial=$((SECONDS - start))
+    echo "rebar3 eunit (runtime+workspace+compiler+test_support, then stdlib): ${serial}s, exit $rc_main/$rc_stdlib"
+    echo "== node groups =="
+    escript ../scripts/ci/eunit-isolation.escript groups --check-cases "$ref" {{ARGS}}; rc_groups=$?
+    printf '\nOne-node `rebar3 eunit` on the same runner: **%ss** (exit %s/%s). Reference XML: `runtime/_build/isolation/reference`.\n' \
+        "$serial" "$rc_main" "$rc_stdlib" >> _build/isolation/groups-summary.md
+    [ "$rc_main" -eq 0 ] && [ "$rc_stdlib" -eq 0 ] && [ "$rc_groups" -eq 0 ]
 
 # Every isolation mode in turn (alone, reverse, random); exits non-zero if any fails.
 [unix]
