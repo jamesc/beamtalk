@@ -9,12 +9,11 @@ unnoticed. The Justfile keeps a one-line dispatch:
     python scripts/ci/just_recipes.py <command> [args...]
 
 Commands: runtime, runtime-paths, corpus, slow-cli, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules.
+check-path-modules, list-path-modules, unix-only.
 
-Behaviour is the pre-BT-6048 behaviour of each platform's body. Where the Unix and
-Windows bodies had drifted, the difference is kept and marked `DRIFT(BT-6048)`
-with the branch that each platform takes, so choosing which one wins is a one-line
-edit (see the pull request that introduced this file for the list).
+Each recipe behaves the same on every platform. Where the old Unix and Windows
+bodies had drifted, one side was chosen (see "Behaviour changes" in the BT-6048
+pull requests).
 """
 
 import argparse
@@ -98,63 +97,47 @@ def eunit_summary(label, text):
     )
 
 
-def eunit_unix(label, args, env):
-    """Capture the run; print the last two lines on success, everything on failure."""
-    rc, text = capture(["rebar3", "eunit", "--cover=false", *args], env=env)
-    body = text.rstrip("\n")
-    if rc == 0:
-        out("\n".join(body.split("\n")[-2:]))
-        return 0
-    out(body)
-    eunit_summary(label, body + "\n")
-    return 1
+def eunit(label, args, env):
+    """One `rebar3 eunit` half, the same on every platform (BT-6048).
 
-
-def eunit_windows(label, args, env):
-    """Stream each line as it arrives (BT-4775, BT-5865), keep it for the summary."""
-    proc = subprocess.Popen(
-        resolve(["rebar3", "eunit", "--cover=false", *args]),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="replace",
-    )
-    lines = []
-    for line in proc.stdout:
-        line = line.rstrip("\r\n")
-        lines.append(line)
-        out(line)
-    rc = proc.wait()
+    With BEAMTALK_EUNIT_PROGRESS set, each line is printed as it arrives and kept
+    for the failure summary: a run cancelled at its timeout still shows how far it
+    got, and beamtalk_eunit_progress names a stuck test (BT-4775, BT-5865). Without
+    it the run is buffered; the last two lines are printed on success and everything
+    on failure. On failure the summary names every failed test and rebar3's own exit
+    code is returned.
+    """
+    cmd = resolve(["rebar3", "eunit", "--cover=false", *args])
+    if env.get("BEAMTALK_EUNIT_PROGRESS") not in (None, "", "0"):
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                encoding="utf-8", errors="replace")
+        lines = []
+        for line in proc.stdout:
+            line = line.rstrip("\r\n")
+            lines.append(line)
+            out(line)
+        rc = proc.wait()
+        text = "\n".join(lines)
+    else:
+        rc, text = capture(cmd, env=env)
+        text = text.rstrip("\n")
+        if rc == 0:
+            out("\n".join(text.split("\n")[-2:]))
+        else:
+            out(text)
     if rc != 0:
-        eunit_summary(label, "\n".join(lines))
+        eunit_summary(label, text + "\n")
     return rc
 
 
 def cmd_runtime(args):
     """`test-runtime`: both EUnit halves; run from `runtime/` (the recipe's working dir)."""
-    epmd = args.epmd_port
-    base = {"BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1"}
+    env = {**os.environ, "BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1"}
+    env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
     out("🧪 Running Erlang runtime unit tests...")
-    if not IS_WINDOWS:
-        env = {**os.environ, **base}
-        env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or epmd
-        # DRIFT(BT-6048): Unix sets ERL_EPMD_PORT for both halves and does not set
-        # BEAMTALK_EUNIT_PROGRESS; Windows (below) sets the port for the first half
-        # only (its two recipe lines were separate shells) and turns progress on.
-        if eunit_unix("EUnit runtime+workspace+compiler", [], env) != 0:
-            return 1
-        if eunit_unix("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"], env) != 0:
-            return 1
-    else:
-        first = {**os.environ, **base, "BEAMTALK_EUNIT_PROGRESS": "1"}
-        if not first.get("ERL_EPMD_PORT"):
-            first["ERL_EPMD_PORT"] = epmd
-        rc = eunit_windows("EUnit runtime+workspace+compiler", [], first)
-        if rc != 0:
-            return rc
-        second = {**os.environ, **base, "BEAMTALK_EUNIT_PROGRESS": "1"}
-        rc = eunit_windows("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"], second)
+    for label, extra in (("EUnit runtime+workspace+compiler", []),
+                         ("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"])):
+        rc = eunit(label, extra, env)
         if rc != 0:
             return rc
     out("✅ Runtime tests complete")
@@ -231,9 +214,7 @@ def cmd_corpus(args):
         if rc != 0:
             return rc
     else:
-        # DRIFT(BT-6048): the Unix message starts with "⏭️  ", the Windows one does not.
-        prefix = "" if IS_WINDOWS else "⏭️  "
-        out(prefix + "cargo-nextest not found: the corpus tier already ran inside "
+        out("cargo-nextest not found: the corpus tier already ran inside "
             "test-rust's cargo test fallback (no tiering without nextest)")
     out("✅ Rust corpus tier complete")
     return 0
@@ -297,7 +278,7 @@ def cmd_fixture_readers(args):
         if rc != 0:
             return rc
     else:
-        out("⏭️  cargo-nextest not found: these tests already ran inside test-rust's cargo test fallback")
+        out("cargo-nextest not found: these tests already ran inside test-rust's cargo test fallback")
     out("✅ Shared-fixture reader tests complete")
     return 0
 
@@ -366,22 +347,45 @@ def cmd_rust(args):
             return rc
         fallback = None
     else:
-        # DRIFT(BT-6048): the Unix message adds "; runs the corpus tier and the bench
-        # smoke too"; Unix puts SKIP_CARGO_ARGS before `--quiet`, Windows after the
-        # package arguments (cargo reads both the same).
-        if IS_WINDOWS:
-            out("cargo-nextest not found; falling back to cargo test (serial per binary, slower)")
-            fallback = ["--all-targets", "--quiet", *pkg, *skip]
-        else:
-            out("⚠️  cargo-nextest not found; falling back to cargo test (serial per binary, "
-                "slower; runs the corpus tier and the bench smoke too)")
-            fallback = ["--all-targets", *skip, "--quiet", *pkg]
+        out("cargo-nextest not found; falling back to cargo test (serial per binary, "
+            "slower; runs the corpus tier and the bench smoke too)")
+        fallback = ["--all-targets", *skip, "--quiet", *pkg]
     passes = ([fallback] if fallback else []) + ([["--doc", "--quiet", *pkg]] if doc else [])
     for extra in passes:
         rc = cargo_summary(["cargo", "test", *extra])
         if rc != 0:
             return rc
     out("✅ Rust tests complete")
+    return 0
+
+
+# ── unix-only recipes ──────────────────────────────────────────────────────────
+
+AND = "--and"
+
+
+def cmd_unix_only(args):
+    """Run the commands (separated by `--and`) on Unix; on Windows say the recipe is skipped.
+
+    These recipes shell out to bash or escript, so Windows has never run them and
+    Linux CI covers them. The skip message is the one the hand-written
+    `[windows]` twins printed.
+    """
+    if IS_WINDOWS:
+        out(f"{args.name}: skipped on Windows (covered by Linux CI)")
+        return 0
+    commands, current = [], []
+    for token in args.command:
+        if token == AND:
+            commands.append(current)
+            current = []
+        else:
+            current.append(token)
+    commands.append(current)
+    for cmd in commands:
+        rc = run(cmd)
+        if rc != 0:
+            return rc
     return 0
 
 
@@ -414,6 +418,10 @@ def main(argv=None):
     s.add_argument("done")
     s.add_argument("cargo_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_cargo_summary)
+    s = sub.add_parser("unix-only")
+    s.add_argument("name")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_unix_only)
     s = sub.add_parser("rust")
     s.add_argument("--crate", default="")
     s.add_argument("--filterset", required=True)

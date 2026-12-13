@@ -78,6 +78,107 @@ class RustDoctests(unittest.TestCase):
         self.assertEqual(self.doc_runs(""), 1)
 
 
+class EunitRun(unittest.TestCase):
+    """`test-runtime` behaves the same on every platform (BT-6048)."""
+
+    def run_runtime(self, rc, env_extra=None, text="a\nb\nc\n"):
+        seen = []
+
+        def fake_capture(cmd, env=None, cwd=None):
+            seen.append((cmd, env))
+            return rc, text
+
+        args = j.argparse.Namespace(epmd_port="4373")
+        patched = {k: v for k, v in (env_extra or {}).items()}
+        with mock.patch.dict(j.os.environ, patched, clear=False), \
+                mock.patch.object(j, "capture", side_effect=fake_capture), \
+                mock.patch.object(j, "eunit_summary") as summary, \
+                mock.patch.object(j, "out") as out:
+            code = j.cmd_runtime(args)
+        return code, seen, summary, [c.args[0] for c in out.call_args_list]
+
+    def test_epmd_port_is_set_for_both_halves(self):
+        with mock.patch.dict(j.os.environ, {}, clear=False):
+            j.os.environ.pop("ERL_EPMD_PORT", None)
+            code, seen, _, _ = self.run_runtime(0)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["ERL_EPMD_PORT"] for _, e in seen], ["4373", "4373"])
+
+    def test_an_epmd_port_already_set_wins(self):
+        _, seen, _, _ = self.run_runtime(0, {"ERL_EPMD_PORT": "9999"})
+        self.assertEqual([e["ERL_EPMD_PORT"] for _, e in seen], ["9999", "9999"])
+
+    def test_success_prints_the_last_two_lines_of_each_half(self):
+        _, _, _, lines = self.run_runtime(0)
+        self.assertEqual(lines.count("b\nc"), 2)
+
+    def test_failure_returns_rebar3s_exit_code_and_summarises(self):
+        code, seen, summary, _ = self.run_runtime(5)
+        self.assertEqual(code, 5)
+        self.assertEqual(len(seen), 1)  # the stdlib half does not run
+        summary.assert_called_once()
+
+    def test_progress_env_streams_instead_of_buffering(self):
+        proc = mock.MagicMock()
+        proc.stdout = iter(["one\n", "two\n"])
+        proc.wait.return_value = 0
+        args = j.argparse.Namespace(epmd_port="4373")
+        with mock.patch.dict(j.os.environ, {"BEAMTALK_EUNIT_PROGRESS": "1"}), \
+                mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(j, "capture") as cap, \
+                mock.patch.object(j, "out") as out:
+            proc.stdout = iter(["one\n", "two\n"])
+            self.assertEqual(j.eunit("x", [], dict(j.os.environ)), 0)
+        popen.assert_called_once()
+        cap.assert_not_called()
+        self.assertEqual([c.args[0] for c in out.call_args_list], ["one", "two"])
+
+
+class ProgressSwitch(unittest.TestCase):
+    """BEAMTALK_EUNIT_PROGRESS is off when unset, empty or 0, like rebar.config.script."""
+
+    def streams(self, value):
+        env = {} if value is None else {"BEAMTALK_EUNIT_PROGRESS": value}
+        proc = mock.MagicMock()
+        proc.stdout = iter([])
+        proc.wait.return_value = 0
+        with mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(j, "capture", return_value=(0, "x")), \
+                mock.patch.object(j, "out"):
+            j.eunit("x", [], env)
+        return popen.called
+
+    def test_off_values_buffer(self):
+        for v in (None, "", "0"):
+            self.assertFalse(self.streams(v), v)
+
+    def test_other_values_stream(self):
+        self.assertTrue(self.streams("1"))
+
+
+class UnixOnly(unittest.TestCase):
+    def run_cmd(self, windows, command):
+        args = j.argparse.Namespace(name="lint-x", command=command)
+        calls = []
+        with mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "run", side_effect=lambda c: calls.append(c) or (3 if c == ["bad"] else 0)), \
+                mock.patch.object(j, "out") as out:
+            rc = j.cmd_unix_only(args)
+        return rc, calls, [c.args[0] for c in out.call_args_list]
+
+    def test_windows_prints_the_skip_message_and_runs_nothing(self):
+        self.assertEqual(self.run_cmd(True, ["bash", "x.sh"]),
+                         (0, [], ["lint-x: skipped on Windows (covered by Linux CI)"]))
+
+    def test_unix_runs_each_command_in_order(self):
+        rc, calls, _ = self.run_cmd(False, ["bash", "x.sh", "--self-test", "--and", "bash", "x.sh"])
+        self.assertEqual((rc, calls), (0, [["bash", "x.sh", "--self-test"], ["bash", "x.sh"]]))
+
+    def test_unix_stops_at_the_first_failure(self):
+        rc, calls, _ = self.run_cmd(False, ["bad", "--and", "bash", "never"])
+        self.assertEqual((rc, calls), (3, [["bad"]]))
+
+
 class Resolve(unittest.TestCase):
     def test_program_resolved_through_which(self):
         with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
