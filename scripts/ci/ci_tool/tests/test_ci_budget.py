@@ -1,0 +1,204 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for ci_tool.ci_budget (BT-6087): the median, the threshold, the paging, recorded API responses, and ci.yml's timeouts against the budgets file."""
+
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from ci_tool import ci_budget as b
+from ci_tool import core
+
+FIXTURE = Path(__file__).parent / "fixtures/ci_budget/recorded.json"
+RECORDED = json.loads(FIXTURE.read_text(encoding="utf-8"))
+# What the recording holds: two first-attempt code runs and a re-run (attempt 2); a third code run is added below.
+CODE_RUNS = [49132267199, 49131674430, 49128337062]
+RERUN = 49132321912
+
+
+class FakeApi:
+    """Serves the recorded runs and jobs the way the REST API pages them, and logs every request."""
+
+    def __init__(self, runs, jobs):
+        self.runs, self.jobs, self.requests = runs, jobs, []
+
+    def __call__(self, path, params):
+        self.requests.append((path, dict(params)))
+        per, page = params["per_page"], params["page"]
+        window = slice((page - 1) * per, page * per)
+        if path.endswith("/runs"):
+            return {"workflow_runs": self.runs[window]}
+        run_id = path.split("/")[-2]
+        return {"jobs": self.jobs[run_id][window]}
+
+
+def recorded_api():
+    return FakeApi(copy.deepcopy(RECORDED["runs"]), copy.deepcopy(RECORDED["jobs"]))
+
+
+class Statistics(unittest.TestCase):
+    def test_median_of_odd_and_even_counts(self):
+        self.assertEqual(b.median([5, 1, 3]), 3)
+        self.assertEqual(b.median([4, 1, 3, 2]), 2.5)
+
+    def test_median_of_nothing_is_an_error(self):
+        with self.assertRaises(ValueError):
+            b.median([])
+
+    def test_percentile_is_nearest_rank(self):
+        values = list(range(1, 21))  # 20 values: p90 is the 18th
+        self.assertEqual(b.percentile(values, 90), 18)
+        self.assertEqual(b.percentile([7], 90), 7)
+        self.assertEqual(b.percentile(values, 100), 20)
+
+    def test_job_family_drops_the_matrix_suffix(self):
+        self.assertEqual(b.job_family("test-rust (3)"), "test-rust")
+        self.assertEqual(b.job_family("test-beam (29)"), "test-beam")
+        self.assertEqual(b.job_family("lint"), "lint")
+
+
+class Threshold(unittest.TestCase):
+    def test_at_or_under_target_is_ok(self):
+        self.assertEqual(b.status(14.0, 14.0, 10), ("ok", False))
+        self.assertEqual(b.status(10.0, 14.0, 10), ("ok", False))
+
+    def test_over_target_within_tolerance_warns_but_passes(self):
+        text, fails = b.status(15.0, 14.0, 10)  # +7%
+        self.assertFalse(fails)
+        self.assertIn("+7%", text)
+
+    def test_exactly_the_tolerance_passes_and_past_it_fails(self):
+        self.assertFalse(b.status(15.4, 14.0, 10)[1])  # +10.0%
+        text, fails = b.status(15.6, 14.0, 10)  # the issue's example: +11%
+        self.assertEqual((text, fails), ("OVER (+11%)", True))
+
+    def test_render_reports_a_failure_per_median_over_tolerance(self):
+        budget = {"targets": {"wall_clock_minutes": 14.0, "runner_minutes": 78.0, "tolerance_pct": 10},
+                  "jobs": {"test-rust": {"budget": 6.0}}}
+        stat = {"id": 1, "started": "2026-12-20T10:00:00Z", "wall": 15.6, "runner": 73.2,
+                "jobs": {"test-rust (2)": 9.8, "lint": 3.0}}
+        lines, failures = b.render([stat], budget)
+        self.assertEqual(failures, ["PR wall-clock median is 11% over target."])
+        text = "\n".join(lines)
+        self.assertIn("slowest job: test-rust (2)  9.8 min  (budget 6)", text)
+        self.assertIn("runner-minutes", text)
+        self.assertIn("over budget", text)
+        stat["runner"] = 90.0
+        self.assertEqual(len(b.render([stat], budget)[1]), 2)
+
+
+class Paging(unittest.TestCase):
+    def test_paged_follows_pages_until_a_short_one(self):
+        api = FakeApi([{"id": n} for n in range(7)], {})
+        got = list(b.paged(api, "repos/x/actions/workflows/ci.yml/runs", "workflow_runs", {}, per_page=3))
+        self.assertEqual([r["id"] for r in got], list(range(7)))
+        self.assertEqual([p["page"] for _, p in api.requests], [1, 2, 3])
+        self.assertTrue(all(p["per_page"] == 3 for _, p in api.requests))
+
+    def test_a_full_last_page_asks_for_one_more(self):
+        api = FakeApi([{"id": n} for n in range(6)], {})
+        list(b.paged(api, "x/runs", "workflow_runs", {}, per_page=3))
+        self.assertEqual([p["page"] for _, p in api.requests], [1, 2, 3])
+
+    def test_paged_stops_at_max_pages(self):
+        api = FakeApi([{"id": n} for n in range(100)], {})
+        list(b.paged(api, "x/runs", "workflow_runs", {}, per_page=3, max_pages=2))
+        self.assertEqual(len(api.requests), 2)
+
+    def test_collect_pages_over_runs_to_find_enough_code_runs(self):
+        api = recorded_api()
+        stats = b.collect(api, "o/r", 3, per_page=1)
+        # per_page=1: the re-run (not counted) sits on its own page, and every request names its page.
+        self.assertEqual([s["id"] for s in stats], CODE_RUNS)
+        run_pages = [p["page"] for path, p in api.requests if path.endswith("/runs")]
+        self.assertEqual(run_pages, [1, 2, 3])
+        self.assertTrue(all("page" in p and "per_page" in p for _, p in api.requests))
+
+    def test_the_jobs_of_a_run_are_paged_too(self):
+        api = recorded_api()
+        b.collect(api, "o/r", 1, per_page=5)
+        job_pages = [p["page"] for path, p in api.requests if path.endswith("/jobs")]
+        self.assertGreater(len(job_pages), 1)
+        self.assertEqual(job_pages, list(range(1, len(job_pages) + 1)))
+
+
+class RecordedResponses(unittest.TestCase):
+    def test_a_rerun_is_not_counted(self):
+        stats = b.collect(recorded_api(), "o/r", 20)
+        self.assertNotIn(RERUN, [s["id"] for s in stats])
+        self.assertEqual([s["id"] for s in stats], CODE_RUNS)
+
+    def test_a_docs_only_run_is_not_counted(self):
+        api = recorded_api()
+        docs = copy.deepcopy(api.runs[0])
+        docs["id"] = 1
+        api.runs.insert(0, docs)
+        api.jobs["1"] = [dict(j, conclusion="skipped", started_at=j["completed_at"]) if j["name"].startswith("test-rust") else j
+                         for j in api.jobs[str(CODE_RUNS[0])]]
+        stats = b.collect(api, "o/r", 20)
+        self.assertNotIn(1, [s["id"] for s in stats])
+
+    def test_the_run_is_measured_from_its_recording(self):
+        stats = {s["id"]: s for s in b.collect(recorded_api(), "o/r", 20)}
+        s = stats[49132267199]  # run started 16:09:57, last updated 16:44:23
+        self.assertAlmostEqual(s["wall"], 34 + 26 / 60, places=2)
+        self.assertAlmostEqual(s["jobs"]["test-rust (1)"], 15 + 21 / 60, places=2)  # 16:22:50 .. 16:38:11
+        self.assertNotIn("test-corpus", s["jobs"])  # skipped: no runner
+        self.assertAlmostEqual(s["runner"], sum(s["jobs"].values()))
+
+    def test_medians_over_the_recording(self):
+        stats = b.collect(recorded_api(), "o/r", 20)
+        self.assertEqual(len(stats), 3)
+        self.assertEqual(b.median([s["wall"] for s in stats]), sorted(s["wall"] for s in stats)[1])
+
+    def test_a_run_wanted_count_is_honoured(self):
+        self.assertEqual(len(b.collect(recorded_api(), "o/r", 2)), 2)
+
+    def test_run_exit_code_follows_the_threshold(self):
+        stats = b.collect(recorded_api(), "o/r", 20)
+        with tempfile.TemporaryDirectory() as d:
+            for wall_target, expected in ((1000.0, 0), (14.0, 1)):
+                path = Path(d) / "budget.toml"
+                path.write_text(f"[targets]\nwall_clock_minutes = {wall_target}\nrunner_minutes = 1000.0\n"
+                                "tolerance_pct = 10\n[jobs]\n", encoding="utf-8")
+                _, failures = b.render(stats, b.load_budget(path))
+                self.assertEqual(1 if failures else 0, expected)
+
+
+class BudgetsFile(unittest.TestCase):
+    """scripts/ci/ci-budget.toml against .github/workflows/ci.yml."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.budget = b.load_budget()
+        cls.jobs = core.load_jobs(core.REPO_ROOT / core.CI_WORKFLOW)
+
+    def test_targets_are_the_adr_numbers(self):
+        t = self.budget["targets"]
+        self.assertEqual((t["wall_clock_minutes"], t["runner_minutes"], t["tolerance_pct"]), (14.0, 78.0, 10))
+
+    def test_every_ci_job_with_a_timeout_has_a_budget_and_back(self):
+        in_ci = {name for name, job in self.jobs.items() if "timeout-minutes" in job}
+        self.assertEqual(sorted(in_ci ^ set(self.budget["jobs"])), [])
+
+    def test_a_2x_job_times_out_at_twice_its_budget(self):
+        for name, entry in self.budget["jobs"].items():
+            self.assertIn(entry["timeout"], ("2x", "generous"), name)
+            if entry["timeout"] == "2x":
+                self.assertEqual(self.jobs[name]["timeout-minutes"], 2 * entry["budget"], name)
+
+    def test_every_test_job_is_2x(self):
+        for name in self.jobs:
+            if name.startswith("test-"):
+                self.assertEqual(self.budget["jobs"][name]["timeout"], "2x", name)
+
+    def test_a_generous_timeout_is_not_tighter_than_its_budget(self):
+        for name, entry in self.budget["jobs"].items():
+            if entry["timeout"] == "generous":
+                self.assertGreater(self.jobs[name]["timeout-minutes"], entry["budget"], name)
+
+
+if __name__ == "__main__":
+    unittest.main()

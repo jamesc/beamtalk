@@ -1,0 +1,99 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The pull-request time target and the per-job budgets (BT-6087, ADR 0159 decision 9).
+# Read by `bt-ci ci-budget` (`just ci-budget`; nightly.yml runs it daily) and checked
+# against ci.yml's `timeout-minutes` by scripts/ci/ci_tool/tests/test_ci_budget.py.
+# Change a number in a pull request; docs/development/testing-strategy.md says how.
+
+[targets]
+# A pull request that touches code, on Linux, median of the last 20 successful runs.
+wall_clock_minutes = 14.0
+runner_minutes = 78.0
+# The check fails (exit 1) when either median is more than this far over target.
+tolerance_pct = 10
+
+# One entry per ci.yml job id (a matrix's legs share it: `test-rust (3)` is `test-rust`).
+# budget  = minutes the job should take, one leg of it, on a loaded runner.
+# timeout = "2x":      ci.yml's `timeout-minutes` is exactly twice the budget (a hang fails by name);
+#           "generous": ci.yml's `timeout-minutes` is kept as it was and is not derived from the
+#                       budget: a job that builds cold (a Cargo.toml change misses the cache),
+#                       or one that is not a test job.
+#
+# A "2x" budget is max(ceil(1.25 x p90), 5) of the job's minutes over the 28 successful
+# first-attempt PR runs of 2026-12-13 that touched code and ran the current job layout
+# (after BT-6076 and BT-6077, before BT-6049's removal of test-install and test-cluster
+# from the pull request). The 1.25 keeps the budget above the busiest day seen, not above
+# the median. Re-measure and edit after build-once lands (ADR 0159 step B).
+[jobs.test-rust]          # p90 12.8, max 16.2 (112 legs)
+budget = 16
+timeout = "2x"
+
+[jobs.test-runtime]       # p90 17.2, max 17.6
+budget = 22
+timeout = "2x"
+
+[jobs.test-runtime-order] # p90 15.4, max 15.4 (8 runs: path-gated)
+budget = 20
+timeout = "2x"
+
+[jobs.test-beam]          # p90 10.9, max 11.0
+budget = 14
+timeout = "2x"
+
+[jobs.test-dialyzer]      # p90 6.5, max 6.5 (5 runs: path-gated)
+budget = 9
+timeout = "2x"
+
+[jobs.test-integration-a] # p90 11.4, max 11.8
+budget = 15
+timeout = "2x"
+
+[jobs.test-integration-b] # p90 12.6, max 12.8
+budget = 16
+timeout = "2x"
+
+[jobs.test-desktop]       # p90 4.3, max 4.3 (8 runs: path-gated)
+budget = 5
+timeout = "2x"
+
+[jobs.test-vscode]        # p90 0.4, max 0.4 (9 runs: path-gated)
+budget = 5
+timeout = "2x"
+
+[jobs.test-corpus]        # no measurement: it runs on a PR only with the `ci:corpus` label.
+budget = 15               # Half its current timeout, so the timeout does not move until it is measured.
+timeout = "2x"
+
+# Not test jobs: reported against a budget, timeout unchanged.
+[jobs.core-diff-modes]    # p90 19.9, max 20.2: builds a base worktree cold
+budget = 25
+timeout = "generous"
+
+[jobs.check-release-build] # p90 3.5, max 3.6: a release build
+budget = 5
+timeout = "generous"
+
+[jobs.lint]               # p90 8.3, max 8.4
+budget = 11
+timeout = "generous"
+
+[jobs.otp-matrix]         # p90 1.7
+budget = 3
+timeout = "generous"
+
+[jobs.check-exec-windows] # p90 0.5
+budget = 2
+timeout = "generous"
+
+[jobs.docs-checks]        # p90 0.2
+budget = 2
+timeout = "generous"
+
+[jobs.changes]            # p90 0.2
+budget = 2
+timeout = "generous"
+
+[jobs.ci-ok]              # p90 0.2
+budget = 2
+timeout = "generous"

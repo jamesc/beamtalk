@@ -1092,7 +1092,7 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1132,6 +1132,13 @@ test-publish-guard:
 # exactly, and the workflows honour `off` on the legacy and promote paths.
 test-vscode-marketplace:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-vscode-marketplace bash scripts/ci/test-vscode-marketplace.sh
+
+# Report (BT-6087, ADR 0159 decision 9): median wall-clock and runner-minutes of the last 20
+# successful pull-request runs of ci.yml that touched code, against the target and the
+# per-job budgets in scripts/ci/ci-budget.toml. Exits 1 when either median is more than
+# 10% over. Needs `gh` signed in. nightly.yml runs it daily; it is not part of `just ci`.
+ci-budget *ARGS:
+    @python3 scripts/ci/bt-ci ci-budget {{ARGS}}
 
 # Test (BT-5315, `bt-ci promote-verify`): the verifier refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
