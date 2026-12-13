@@ -157,3 +157,45 @@ fn changing_the_package_drops_its_alias_seeding() {
     });
     assert!(seeding.diagnostics.is_empty(), "stale seeding was reused");
 }
+
+/// A run that compiles files of several packages against one context keeps each
+/// package's seeding: switching away and back reuses it instead of rebuilding.
+#[test]
+fn switching_packages_reuses_each_packages_alias_seeding() {
+    let pkg = package();
+    let file = "Object subclass: Gamma\n  go => 1\n";
+    for current_package in [Some("app"), Some("dep"), None] {
+        let _ = outcome(&pkg, file, current_package);
+    }
+    // Every package seen so far is cached: none of these may build again, and
+    // each comes back as the one that was built, not a copy.
+    let never = || -> crate::semantic_analysis::package_context::AliasSeeding {
+        panic!("a package's alias seeding was built twice")
+    };
+    let app = pkg.alias_seeding(Some("app"), never);
+    let dep = pkg.alias_seeding(Some("dep"), never);
+    let none = pkg.alias_seeding(None, never);
+    for current_package in [Some("app"), Some("dep"), None, Some("app"), Some("dep")] {
+        let _ = outcome(&pkg, file, current_package);
+    }
+    assert!(Arc::ptr_eq(&app, &pkg.alias_seeding(Some("app"), never)));
+    assert!(Arc::ptr_eq(&dep, &pkg.alias_seeding(Some("dep"), never)));
+    assert!(Arc::ptr_eq(&none, &pkg.alias_seeding(None, never)));
+    // They are different seedings: a dependency's `internal` alias is seeded
+    // for its own package and left out for the others.
+    assert!(!Arc::ptr_eq(&app, &dep));
+}
+
+/// A comparison that panics must not leave replay switched off for the next
+/// test that runs on this thread.
+#[test]
+fn a_panicking_comparison_restores_replay() {
+    let panicked = std::panic::catch_unwind(|| {
+        without_alias_seeding_replay(|| panic!("a failing comparison"));
+    });
+    assert!(panicked.is_err());
+    assert!(
+        !crate::semantic_analysis::REPLAY_DISABLED.with(std::cell::Cell::get),
+        "replay stayed switched off after a panic"
+    );
+}

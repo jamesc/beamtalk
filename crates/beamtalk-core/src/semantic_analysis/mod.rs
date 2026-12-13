@@ -1360,12 +1360,19 @@ thread_local! {
 }
 
 /// Runs `f` with every file seeding its own aliases (see `REPLAY_DISABLED`).
+/// The switch is restored even if `f` panics, so a failing comparison cannot
+/// leave replay off for later tests on the same thread.
 #[cfg(test)]
 fn without_alias_seeding_replay<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REPLAY_DISABLED.with(|d| d.set(false));
+        }
+    }
     REPLAY_DISABLED.with(|d| d.set(true));
-    let out = f();
-    REPLAY_DISABLED.with(|d| d.set(false));
-    out
+    let _restore = Restore;
+    f()
 }
 
 /// Seeds an alias registry with `package`'s aliases the way a file with no

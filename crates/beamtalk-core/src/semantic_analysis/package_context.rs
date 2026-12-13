@@ -25,7 +25,7 @@
 //! [`AnalysisContext::with_package`]: crate::semantic_analysis::AnalysisContext::with_package
 //! [`ClassHierarchy::add_shared_classes`]: crate::semantic_analysis::ClassHierarchy::add_shared_classes
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ecow::EcoString;
@@ -82,8 +82,10 @@ pub(crate) struct AliasSeeding {
 /// The derived facts of a [`PackageContext`], see its `caches` field.
 #[derive(Debug, Default)]
 struct DerivedFacts {
-    /// The package alias seeding, for the `current_package` it was built for.
-    alias_seeding: Mutex<Option<(Option<EcoString>, Arc<AliasSeeding>)>>,
+    /// The package alias seeding, one per `current_package` it was asked for
+    /// (a `beamtalk test` run compiles files of several packages against one
+    /// context, and each package's seeding is built once).
+    alias_seeding: Mutex<HashMap<Option<EcoString>, Arc<AliasSeeding>>>,
     /// The names of the package's classes.
     class_names: OnceLock<HashSet<EcoString>>,
 }
@@ -104,25 +106,24 @@ impl PackageContext {
     }
 
     /// The package's alias seeding for `current_package`: built by `build` the
-    /// first time it is asked for and handed out from then on, to every file
-    /// of the package, from any thread.
+    /// first time it is asked for that package and handed out from then on, to
+    /// every file, from any thread.
     pub(crate) fn alias_seeding(
         &self,
         current_package: Option<&str>,
         build: impl FnOnce() -> AliasSeeding,
     ) -> Arc<AliasSeeding> {
-        let mut slot = self
+        let mut seedings = self
             .caches
             .alias_seeding
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((package, seeding)) = slot.as_ref()
-            && package.as_deref() == current_package
-        {
+        let key = current_package.map(EcoString::from);
+        if let Some(seeding) = seedings.get(&key) {
             return Arc::clone(seeding);
         }
         let seeding = Arc::new(build());
-        *slot = Some((current_package.map(EcoString::from), Arc::clone(&seeding)));
+        seedings.insert(key, Arc::clone(&seeding));
         seeding
     }
 
