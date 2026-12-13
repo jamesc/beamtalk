@@ -503,6 +503,59 @@ ws_conn_cap_flood_does_not_refuse_an_authenticating_client_test() ->
 
 %% A process that takes a pre-auth slot, then promotes when told to (its auth
 %% frame arriving) and reports the result; `stop` releases.
+%% BT-6133: a flood of new sockets never gets one refused while an
+%% unauthenticated holder exists to evict. `evict_oldest_preauth/0` used to
+%% walk one snapshot of the victims: when the evictors all raced for the same
+%% few rows, the losers ran off the end of that stale list and got
+%% `{error, at_capacity}` although the winners had just inserted fresh rows.
+%% All evictors are released at once (`go`) so they overlap; many rounds make
+%% the overlap certain. Before the fix this fails within a few rounds.
+ws_conn_cap_concurrent_flood_never_refuses_test() ->
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, 2}], fun() ->
+        Seed = holder(self(), false),
+        ?assertEqual({ok, skipped}, held(Seed)),
+        [flood_round(32) || _ <- lists:seq(1, 50)],
+        %% Every holder has released: no count leaked, none double-given-back.
+        ?assertEqual(0, beamtalk_ws_conn_cap:count()),
+        Seed ! stop,
+        ok = beamtalk_test_wait:dead([Seed])
+    end).
+
+%% Release `N` fresh acquirers together, require every one admitted, then let
+%% them all go before the next round.
+flood_round(N) ->
+    Parent = self(),
+    Gate = make_ref(),
+    Pids = [
+        spawn_link(fun() ->
+            receive
+                {Gate, go} -> ok
+            end,
+            Parent ! {Gate, self(), beamtalk_ws_conn_cap:acquire()},
+            holder_loop(Parent)
+        end)
+     || _ <- lists:seq(1, N)
+    ],
+    [P ! {Gate, go} || P <- Pids],
+    [
+        receive
+            {Gate, P, R} -> ?assertEqual(ok, R)
+        after 2000 -> error(timeout)
+        end
+     || P <- Pids
+    ],
+    [P ! stop || P <- Pids],
+    ok = beamtalk_test_wait:dead(Pids),
+    flush_evicted_notices().
+
+%% Drop the `{Pid, {beamtalk_ws_conn_cap, evicted}}` notices `holder_loop/1`
+%% forwards, so one round's evictions never reach the next.
+flush_evicted_notices() ->
+    receive
+        {_, {beamtalk_ws_conn_cap, evicted}} -> flush_evicted_notices()
+    after 0 -> ok
+    end.
+
 pending_auth(Parent) ->
     Pid = spawn_link(fun() ->
         ok = beamtalk_ws_conn_cap:acquire(),
