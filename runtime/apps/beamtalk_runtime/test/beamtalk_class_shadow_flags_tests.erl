@@ -1281,6 +1281,7 @@ bounded_lock_wait_test_() ->
                     ok = beamtalk_class_shadow_flags:invalidate(Name),
                     Parent ! erased
                 end),
+                %% sleep: proves the eraser is still blocked after the send path's bound
                 receive
                     erased -> error(eraser_gave_up_or_skipped_the_lock)
                 after 400 -> ok

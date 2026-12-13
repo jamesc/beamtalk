@@ -415,6 +415,7 @@ test_field_migration_initialize_class_no_telemetry() ->
         {ok, _NewState} = beamtalk_hot_reload:code_change(
             v1, OldState, #{module => 'bt@init_hook_counter'}
         ),
+        %% sleep: proves code_change/3 emits no telemetry event
         receive
             {telemetry_event, _, _, _} ->
                 ?assert(false)

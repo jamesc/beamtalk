@@ -1463,6 +1463,7 @@ meta_fast_path_reflection_test_() ->
             ActorPid = spawn(fun() ->
                 erlang:put('$beamtalk_actor', ClassName),
                 Parent ! {ready, self()},
+                %% sleep: bounds the fake actor's life if the test dies before sending stop
                 receive
                     stop -> ok
                 after 10000 -> ok

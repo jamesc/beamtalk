@@ -637,6 +637,7 @@ invalidation_test_() ->
                 end),
                 try
                     %% With no flag installed, the erase still waits for the lock.
+                    %% sleep: proves the erase stays blocked on the lock the installer holds
                     receive
                         written -> error(erase_skipped_the_lock)
                     after 300 -> ok
