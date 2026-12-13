@@ -43,6 +43,7 @@ use beamtalk_core::unparse::escape_string_literal;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, Warning, handshake};
 use serial_test::serial;
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
@@ -323,29 +324,30 @@ impl CoverFiles {
 /// killed mid-export can never leave a truncated file at `<export>` (BT-3785).
 /// The non-cover path delegates to the shared `repl_startup` module
 /// so the E2E startup matches production exactly.
-fn beam_eval_cmd(
-    cover: bool,
-    ebin: &str,
-    workspace_ebin: &str,
-    signal: &str,
-    export: &str,
-) -> String {
+fn beam_eval_cmd(cover: bool, cover_dirs: &[&Path], signal: &str, export: &str) -> String {
     if cover {
         // Cover mode wraps instrumentation BEFORE starting the workspace.
         // Cover-compiling must happen before the workspace supervisor spawns
         // the acceptor process, otherwise spawned closures use uninstrumented code.
         // Port 0 = OS-assigned ephemeral port; actual port is reported on stdout.
         let prelude = repl_startup::startup_prelude(0, None, "info");
+        let compile_dirs = cover_dirs
+            .iter()
+            .enumerate()
+            .fold(String::new(), |mut out, (i, dir)| {
+            let dir = dir.display();
+            let _ = write!(
+                out,
+                "case cover:compile_beam_directory(\"{dir}\") of \
+                     {{error, R{i}}} -> io:format(standard_error, \"Cover compile of {dir} failed: ~p~n\", [R{i}]), halt(1); \
+                     _ -> ok \
+                 end, "
+            );
+            out
+        });
         format!(
             "cover:start(), \
-             case cover:compile_beam_directory(\"{ebin}\") of \
-                 {{error, R}} -> io:format(standard_error, \"Cover compile failed: ~p~n\", [R]), halt(1); \
-                 _ -> ok \
-             end, \
-             case cover:compile_beam_directory(\"{workspace_ebin}\") of \
-                 {{error, R2}} -> io:format(standard_error, \"Cover compile workspace failed: ~p~n\", [R2]), halt(1); \
-                 _ -> ok \
-             end, \
+             {compile_dirs}\
              {prelude}, \
              {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
              io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
@@ -488,14 +490,7 @@ impl ProcessManager {
         let _ = fs::remove_file(cover_signal_path);
         let eval_cmd = beam_eval_cmd(
             cover_enabled,
-            paths
-                .runtime_ebin
-                .to_str()
-                .expect("ebin path must be UTF-8"),
-            paths
-                .workspace_ebin
-                .to_str()
-                .expect("workspace ebin path must be UTF-8"),
+            &repl_startup::cover_ebin_dirs(&paths),
             cover_signal_path
                 .to_str()
                 .expect("signal path must be UTF-8"),
