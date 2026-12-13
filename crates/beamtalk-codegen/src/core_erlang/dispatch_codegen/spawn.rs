@@ -189,11 +189,10 @@ impl CoreErlangGenerator {
             let Expression::Literal(Literal::Symbol(name), _) = &pair.key else {
                 return None;
             };
-            if !keys.iter().any(|k| k.as_str() == name.as_str()) {
-                keys.push(name.to_string());
-            }
+            keys.push(name.to_string());
         }
         keys.sort();
+        keys.dedup();
         Some(keys)
     }
 

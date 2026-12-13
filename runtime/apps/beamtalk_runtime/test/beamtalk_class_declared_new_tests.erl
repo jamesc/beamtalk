@@ -209,13 +209,12 @@ with_class(Defaults, Fun) ->
     with_class('Object', Defaults, Fun).
 
 with_class(Parent, Defaults, Fun) ->
-    Pid = register_class(?CLASS, Parent, Defaults),
+    _ = register_class(?CLASS, Parent, Defaults),
     load_fixture(Defaults, with_unchecked),
     try
         Fun()
     after
         stop_class(?CLASS),
-        _ = Pid,
         purge_fixture()
     end.
 
