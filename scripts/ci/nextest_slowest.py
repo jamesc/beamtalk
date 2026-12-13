@@ -90,7 +90,8 @@ def render(
     units = {"binary": "binaries", "class": "classes"}.get(unit, f"{unit}s")
     out = [f"### {title}", ""]
     if n_binaries:
-        head = f"| {unit_title} | Tests | Summed time (s) |"
+        time_col = "Summed time (s)" if unit == "binary" else "Time (s)"
+        head = f"| {unit_title} | Tests | {time_col} |"
         rule = "|---|---|---|"
         if binary_budget is not None:
             head, rule = head + " Budget |", rule + "---|"

@@ -34,7 +34,7 @@ runs:
       shell: bash
       env:
         BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ runner.temp }}/eunit-surefire
-      run: just test-runtime
+      run: mkdir -p "$BEAMTALK_EUNIT_SUREFIRE_DIR" && just test-runtime
 
     - name: Slowest EUnit tests and modules
       if: always()
