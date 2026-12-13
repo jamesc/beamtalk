@@ -16,7 +16,8 @@ here:
   bt-ci ci-table match GATE      changed paths on stdin -> true|false for one gate (`just
                                  ci-changed`'s skips; a failure prints nothing and exits non-zero)
   bt-ci ci-table check [ROOT]    the table agrees with ci.yml, the other workflows that run
-                                 the same shards, the Justfile and the composite actions
+                                 the same shards, the Justfile (its `run-` recipes included)
+                                 and the composite actions
 """
 
 import argparse
@@ -153,6 +154,27 @@ def check(table: Table, jobs: Mapping[str, Any], root: Path = core.REPO_ROOT) ->
         problems.append(f"the `changes` job must emit a `{SHARDS_OUTPUT}` output")
     problems += check_other_workflows(table, root)
     problems += check_readers(table, root)
+    problems += check_run_only(table, root)
+    return problems
+
+
+def check_run_only(table: Table, root: Path) -> list[str]:
+    """BT-6089: each row's `run_only` names the Justfile's run-only forms of its `recipes`."""
+    justfile = root / "Justfile"
+    if not justfile.exists():
+        return []
+    defined = set(re.findall(r"^(run-[\w-]+)(?=[ :])(?!\s*:=)", justfile.read_text(encoding="utf-8"), re.M))
+    problems = []
+    for name, row in sorted(table["job"].items()):
+        run_only = row.get("run_only", [])
+        for recipe in run_only:
+            if not recipe.startswith("run-") or recipe[len("run-"):] not in row["recipes"]:
+                problems.append(f"{name}: run_only `{recipe}` is not `run-` + a recipe of the row")
+            if recipe not in defined:
+                problems.append(f"{name}: run_only `{recipe}` is not a recipe in the Justfile")
+        for recipe in row["recipes"]:
+            if f"run-{recipe}" in defined and f"run-{recipe}" not in run_only:
+                problems.append(f"{name}: `{recipe}` has a run-only form `run-{recipe}` the row does not list in run_only")
     return problems
 
 

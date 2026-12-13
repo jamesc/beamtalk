@@ -98,7 +98,10 @@ fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_
 slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_output_in_place_after_stop_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test"
 slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_test_names, '(\S+)', 'test(=${1})'), ") test(", ") | test(") + ")"
 
-# Run local CI checks: everything ci.yml runs, except the recipes listed CI-only
+# Run local CI checks (BT-6089, ADR 0159 decision 8): `build` once, `pack-build` the result
+# (the nextest archive, `bins`, `beam`: what CI's build job uploads), then run the groups'
+# run-only forms (`run-test-*`) against it. Nothing after the pack builds.
+# Everything ci.yml runs, except the recipes listed CI-only
 # (with a reason) in scripts/ci/ci-recipes.toml, which also maps each CI job to its
 # recipes; `just check-ci-recipes` (part of `lint`) fails when ci.yml calls a recipe
 # that is neither reachable from `ci` nor on that list (BT-6047).
@@ -112,7 +115,7 @@ slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_
 # `epmd -kill` or node-name check never sees another's. `just ci-serial` runs the
 # same groups one after another, for bisecting a failure that only shows in parallel.
 [unix]
-ci: build
+ci: build pack-build
     #!/usr/bin/env bash
     set -uo pipefail
     mkdir -p target/ci-logs
@@ -176,7 +179,7 @@ ci: build
 # The same groups as `ci`, one after another (BT-6047): `just ci-serial` is what
 # `just ci` used to be, for telling a real failure from one that needs the overlap.
 [unix]
-ci-serial: build
+ci-serial: build pack-build
     #!/usr/bin/env bash
     set -euo pipefail
     ci_group() { ERL_EPMD_PORT="$2" just "$1"; }
@@ -194,10 +197,12 @@ ci-serial: build
 # after them.
 [unix]
 ci-group-rust:
-    just test-rust
-    just --no-deps test-corpus
-    just --no-deps test-cli-slow
-    just --no-deps test-hermetic-home
+    just --no-deps run-test-rust
+    just --no-deps run-test-corpus
+    just --no-deps run-check-slow-cli-tier
+    just --no-deps run-test-cli-slow
+    just --no-deps run-test-hermetic-home
+    just --no-deps test-doctests
 
 # ci group (BT-6047): the release-build and Core Erlang snapshot checks, each of which
 # builds in its own target dir or worktree.
@@ -218,7 +223,7 @@ ci-group-relocation:
 # (the diff) rather than check-generated-builtins (build, then the diff).
 [unix]
 ci-group-static:
-    just check-cli-reference
+    just --no-deps check-cli-reference
     just --no-deps verify-generated-builtins
     just --no-deps check-codegen-boundary
     just --no-deps check-surface-drift
@@ -230,12 +235,12 @@ ci-group-static:
 # the examples and the learning guide.
 [unix]
 ci-group-lang:
-    just --no-deps test-stdlib
-    just --no-deps test-bunit
-    just --no-deps test-metamorphic
-    just --no-deps test-examples
-    just --no-deps build-examples
-    just --no-deps test-learn
+    just --no-deps run-test-stdlib
+    just --no-deps run-test-bunit
+    just --no-deps run-test-metamorphic
+    just --no-deps run-test-examples
+    just --no-deps run-build-examples
+    just --no-deps run-test-learn
     just --no-deps verify-threaded-ir
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
@@ -246,17 +251,17 @@ ci-group-lang:
 [unix]
 ci-group-erlang:
     just lint
-    just --no-deps test-runtime
+    just --no-deps run-test-runtime
     just build-rust-release
     just --no-deps test-install
 
 # ci group (BT-6047): the suites that boot a workspace.
 [unix]
 ci-group-workspace:
-    just --no-deps test-integration
-    just --no-deps test-mcp
-    just --no-deps test-parity
-    just --no-deps test-repl-protocol
+    just --no-deps run-test-integration
+    just --no-deps run-test-mcp
+    just --no-deps run-test-parity
+    just --no-deps run-test-repl-protocol
 
 # ci group (BT-6047): the same-host cluster e2e, which starts and stops its own epmd.
 [unix]
@@ -268,7 +273,7 @@ ci-group-cluster:
 # reaches that this list does not is named, with a reason, under [[windows_ci_skips]] in
 # scripts/ci/ci-recipes.toml; `just check-ci-recipes` fails when the two lists drift.
 [windows]
-ci: build clippy fmt-check-rust test test-corpus test-cli-slow verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
+ci: build pack-build clippy fmt-check-rust run-test-rust test-doctests run-test-stdlib run-test-bunit run-test-runtime run-test-metamorphic run-test-corpus run-check-slow-cli-tier run-test-cli-slow verify-threaded-ir run-test-integration run-test-mcp run-test-parity run-test-repl-protocol check-surface-drift
 
 # Run local CI checks, skipping the slow suites when the diff (vs origin/main,
 # plus uncommitted changes) doesn't touch paths that could affect them. Names every
@@ -394,6 +399,41 @@ clean: clean-rust clean-erlang clean-vscode
 
 # Build all targets (Rust + Erlang + stdlib + the MCP example corpus)
 build: build-stdlib build-corpus
+
+# ── Build once, run only (BT-6089, ADR 0159 step B) ─────────────────────────────
+# `pack-build` turns a finished `just build` into three artifacts and `unpack-build` puts
+# them back, on this machine or another checked out at the same path:
+#   rust-tests.tar.zst  the nextest archive (every test binary)
+#   bins.tar            beamtalk and the other shipped binaries, a plain `cargo build --bins`
+#   beam.tar            runtime/_build, the stdlib ebin, runtime/.rebar3-compile.lock
+# Every `run-*` recipe is the run-only form of the recipe named without it: it tests the build
+# in the tree, fails naming what is missing when there is none, and never calls `cargo build`,
+# `build-stdlib` or `rebar3 compile`. `just test-x` is "build, then `just run-test-x`".
+# Use a run-only recipe when the build is already there (a CI job that downloaded it,
+# `just ci`); use the plain recipe otherwise. See docs/development/testing-strategy.md.
+build_artifacts := env_var_or_default("BEAMTALK_BUILD_ARTIFACTS", "target/ci-build")
+rust_archive := env_var_or_default("BEAMTALK_RUST_ARCHIVE", build_artifacts + "/rust-tests.tar.zst")
+
+# The shipped binaries without the dev-dependency `test` features (BT-4749). `cargo build
+# --all-targets` (`build-rust`) turns them on in `target/debug/beamtalk`; `beamtalk test`
+# must run the binary that ships. `run-test-bunit` and the other run-only recipes that run
+# `beamtalk` take it as given, so the plain recipes build it first.
+build-bins:
+    @cargo build --bins --quiet
+
+# The nextest archive of every test binary: builds them (a relink after `just build`).
+pack-rust-tests:
+    @{{py}} -I scripts/ci/just_recipes.py pack-rust-tests '{{ rust_archive }}'
+
+# Pack the finished `just build` into DIR: rust-tests.tar.zst, bins.tar, beam.tar (tar, so
+# symlinks and file modes survive an upload). Builds nothing but the archive and `--bins`.
+pack-build DIR=build_artifacts:
+    @{{py}} -I scripts/ci/just_recipes.py pack-build '{{ DIR }}'
+
+# Unpack `bins` and `beam` from DIR into this checkout, which must be at the path the build
+# was made at. The nextest archive is extracted by the run-only Rust recipes themselves.
+unpack-build DIR=build_artifacts:
+    @{{py}} -I scripts/ci/just_recipes.py unpack-build '{{ DIR }}'
 
 # Build Rust workspace
 build-rust:
@@ -733,46 +773,21 @@ coverage-build: build-erlang
 # Build all example programs (examples/**/*.bt → BEAM)
 # Unix-only (bash loop); not available on Windows — use `beamtalk build examples/<pkg>` per package there.
 [unix]
-build-examples: build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔨 Building examples..."
-    # Each example is its own package: build per package so cross-file class
-    # lookups resolve (a manifest-less `build examples/` has no class index; BT-4747).
-    for dir in examples/*/; do
-        if [ -f "${dir}beamtalk.toml" ]; then
-            echo "  Building $(basename "$dir")..."
-            cargo run --bin beamtalk --quiet -- build "${dir%/}"
-        fi
-    done
-    echo "✅ Examples build complete"
+build-examples: build-stdlib build-bins run-build-examples
+
+# Run-only form of `build-examples`: the built `beamtalk`, no cargo.
+[unix]
+run-build-examples:
+    @{{py}} -I scripts/ci/just_recipes.py run-examples --build
 
 # Run tests for every example package that has a test/ directory
 [unix]
-test-examples: build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🧪 Testing examples..."
-    failed=0
-    passed=0
-    for dir in examples/*/; do
-        name=$(basename "$dir")
-        if [ ! -d "${dir}test" ]; then
-            continue
-        fi
-        echo "  Testing ${name}..."
-        if (cd "${dir}" && cargo run --bin beamtalk --quiet -- test --warnings-as-errors 2>&1); then
-            passed=$((passed + 1))
-        else
-            echo "❌ ${name} tests failed"
-            failed=$((failed + 1))
-        fi
-    done
-    if [ "$failed" -gt 0 ]; then
-        echo "❌ ${failed} example(s) failed, ${passed} passed"
-        exit 1
-    fi
-    echo "✅ All example tests passed (${passed} packages)"
+test-examples: build-stdlib build-bins run-test-examples
+
+# Run-only form of `test-examples`: the built `beamtalk`, no cargo.
+[unix]
+run-test-examples:
+    @{{py}} -I scripts/ci/just_recipes.py run-examples
 
 # Multi-node end-to-end run of examples/cluster (BT-5143): starts three release
 # nodes on this host, runs the scenario, asserts it, removes the nodes.
@@ -1547,25 +1562,37 @@ test-rust-crate CRATE: (_test-rust CRATE)
 # PARTITION is an optional nextest `--partition` spec (e.g. `count:1/2`) so CI can
 # shard the tier across jobs; empty runs the whole tier.
 # The slow tier (see `test-rust`). Linux-only in CI; no platform subset.
-test-corpus PARTITION="":
-    @{{py}} -I scripts/ci/just_recipes.py corpus '--filterset={{ corpus_tests }}' '--partition={{ PARTITION }}'
+test-corpus PARTITION="": pack-rust-tests (run-test-corpus PARTITION)
+
+# Run-only form of `test-corpus`: nextest from the archive (`pack-rust-tests`, or the downloaded one).
+run-test-corpus PARTITION="":
+    @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-corpus' '--title=🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)' '--done=Rust corpus tier complete' '--archive={{ rust_archive }}' '--filterset={{ corpus_tests }}' '--partition={{ PARTITION }}'
 
 # The slow `beamtalk-cli` end-to-end tier (see `slow_cli_tests`). Needs `just build`
 # (the stdlib beams) and nextest. Runs `check-slow-cli-tier` first.
-test-cli-slow: check-slow-cli-tier
-    @{{py}} -I scripts/ci/just_recipes.py slow-cli '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+test-cli-slow: check-slow-cli-tier run-test-cli-slow
+
+# Run-only form of `test-cli-slow`: nextest from the archive.
+run-test-cli-slow:
+    @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-cli-slow' '--title=🐢 Running the slow beamtalk-cli end-to-end tier (release build and boot tests)' '--done=Slow beamtalk-cli tier complete' '--archive={{ rust_archive }}' '--filterset={{ slow_cli_tests }}'
 
 # Fails if a name in `slow_cli_test_names` matches no test (no test runs). The fast
 # tier excludes the slow one by name, so a rename would quietly put the test back
 # in the fast tier. Lists (and so builds) the test binaries, like `check-rust-partition`.
-check-slow-cli-tier:
-    @{{py}} -I scripts/ci/just_recipes.py slow-cli --check-only '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+check-slow-cli-tier: pack-rust-tests run-check-slow-cli-tier
+
+# Run-only form of `check-slow-cli-tier`: lists the archive's tests.
+run-check-slow-cli-tier:
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli --check-only '--archive={{ rust_archive }}' '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
 
 # The corpus-tier tests that read the runtime's shared fixtures (see
 # `fixture_reader_tests`). Run after `test-rust` in CI when a fixture or one of
 # its Rust readers changed; needs nextest, like `test-corpus`.
-test-fixture-readers:
-    @{{py}} -I scripts/ci/just_recipes.py fixture-readers '--filterset={{ fixture_reader_tests }}'
+test-fixture-readers: pack-rust-tests run-test-fixture-readers
+
+# Run-only form of `test-fixture-readers`: nextest from the archive.
+run-test-fixture-readers:
+    @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-fixture-readers' '--title=🧬 Running the corpus-tier tests that read the shared runtime fixtures' '--done=Shared-fixture reader tests complete' '--archive={{ rust_archive }}' '--filterset={{ fixture_reader_tests }}'
 
 # The platform-sensitive subset of the Rust tests: every crate except the pure
 # compiler crates whose tests are platform-independent and dominate the run
@@ -1637,7 +1664,25 @@ linux_rust_shards := shell(py + " scripts/ci/bt-ci ci-table count test-rust")
 # partition, run in shard 1 only (see `_test-rust`), so every test runs exactly
 # once; `check-rust-linux-partition` proves it. Run it on its own: its parameter
 # would swallow the next recipe name.
-test-rust-shard SHARD: (_test-rust "" fast_filterset "" "slice:" + SHARD + "/" + linux_rust_shards)
+test-rust-shard SHARD: pack-rust-tests (run-test-rust-shard SHARD) (test-doctests SHARD)
+
+# Run-only form of `test-rust-shard` (BT-6089): shard SHARD of the fast tier from the nextest
+# archive, which the consumer extracts into the checkout (same path: `env!` paths are baked in).
+# It does not run the doctests (nextest cannot, and `cargo test --doc` needs the full target
+# directory): `test-doctests` is the build job's.
+run-test-rust-shard SHARD:
+    @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-rust-shard' '--title=🧪 Running Rust tests (fast, shard {{ SHARD }}/{{ linux_rust_shards }})' '--done=Rust tests complete' '--archive={{ rust_archive }}' '--filterset={{ fast_filterset }}' '--partition=slice:{{ SHARD }}/{{ linux_rust_shards }}'
+
+# The whole fast tier, unsharded, from the nextest archive (what `just ci` runs).
+run-test-rust:
+    @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-rust' '--title=🧪 Running Rust tests (fast)' '--done=Rust tests complete' '--archive={{ rust_archive }}' '--filterset={{ fast_filterset }}'
+
+# Doctests of every package, with `cargo test --doc` (needs the full target directory, so it is
+# a build step: the build job runs it for every package, the integration packages included,
+# since running their archived test binaries directly skips them). With SHARD, only shard 1 runs
+# them, which is how the sharded `test-rust-shard` keeps each test running once.
+test-doctests SHARD="":
+    @{{py}} -I scripts/ci/just_recipes.py doctests '--shard={{ SHARD }}'
 
 # Fail unless the N shards of one nextest filterset together list exactly the
 # tests the unsharded run lists, each in one shard only (BT-5771, generalised to
@@ -1647,12 +1692,19 @@ test-rust-shard SHARD: (_test-rust "" fast_filterset "" "slice:" + SHARD + "/" +
 check-rust-partition FILTERSET MODE N:
     @{{py}} -I scripts/ci/just_recipes.py unix-only --message "check-rust-partition: Unix-only (the Linux and macOS legs run it)" check-rust-partition bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
 
+# Run-only form of `check-rust-partition`: lists the nextest archive's tests (no build).
+run-check-rust-partition FILTERSET MODE N:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "run-check-rust-partition: Unix-only" run-check-rust-partition env 'BEAMTALK_NEXTEST_ARCHIVE={{ rust_archive }}' bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
+
 # The macOS legs' proof: the N `count:i/N` shards of `test-rust-platform` cover it.
 check-rust-platform-partition N: (check-rust-partition platform_filterset "count" N)
 
 # The Linux proof: the `slice:i/N` shards of `test-rust` (N = `linux_rust_shards`)
 # cover the fast tier exactly once. ci.yml's `test-rust` job runs it in shard 2.
 check-rust-linux-partition: (check-rust-partition fast_filterset "slice" linux_rust_shards)
+
+# Run-only form of `check-rust-linux-partition`.
+run-check-rust-linux-partition: (run-check-rust-partition fast_filterset "slice" linux_rust_shards)
 
 # The cargo target kinds `--lib` and `--doc` select (a `[lib]` with a
 # `crate-type` list reports those types instead of `lib`).
@@ -1698,9 +1750,12 @@ test-perf-smoke:
     @{{py}} -I scripts/ci/just_recipes.py unix-only --message "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)" test-perf-smoke just build-stdlib --and bash scripts/ci/test-perf-smoke.sh
 
 # Run REPL protocol tests (slow - full pipeline, ~50s)
-test-repl-protocol: build-stdlib
-    @echo "🧪 Running REPL protocol tests (slow - ~50s)..."
-    cargo test --test repl_protocol -- --ignored
+test-repl-protocol: build-stdlib pack-rust-tests run-test-repl-protocol
+
+# Run-only form of `test-repl-protocol`: the archived `repl_protocol` binary, run directly
+# with the same libtest flags (`--ignored`).
+run-test-repl-protocol:
+    @{{py}} -I scripts/ci/just_recipes.py run-archived repl-protocol '--archive={{ rust_archive }}'
 
 # Deprecated alias for test-repl-protocol — kept for one release cycle (BT-2085).
 # Will be removed after the deprecation window.
@@ -1716,20 +1771,29 @@ test-e2e:
 # capability suite (hover/completion/definition/workspace symbol) added in
 # BT-2081. BT-6047: all three are one test binary, so this links once and boots
 # the pooled workspace (`pool::shared_repl`, one per process) once.
-test-parity: build
-    @echo "🧪 Running parity tests (REPL / MCP / CLI / LSP)..."
-    cargo test -p beamtalk-parity-tests --test parity -- --ignored --test-threads=1
-    @echo "✅ Parity tests complete"
+test-parity: build pack-rust-tests run-test-parity
+
+# Run-only form of `test-parity`: the archived `parity` binary, one process, so one pooled
+# workspace, with `--ignored --test-threads=1` (nextest would boot a workspace per test).
+run-test-parity:
+    @{{py}} -I scripts/ci/just_recipes.py run-archived parity '--archive={{ rust_archive }}'
 
 # Run workspace integration tests (requires Erlang/OTP runtime, ~10s)
 # Output: summary only on success, full output on failure
-test-integration: build-stdlib
-    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "workspace integration tests" "Integration tests complete" --bin beamtalk -- --ignored --test-threads=1
+test-integration: build-stdlib pack-rust-tests run-test-integration
+
+# Run-only form of `test-integration`: the archived `beamtalk` bin test binary with
+# `--ignored --test-threads=1`.
+run-test-integration:
+    @{{py}} -I scripts/ci/just_recipes.py run-archived integration '--archive={{ rust_archive }}'
 
 # Run MCP server integration tests (auto-starts REPL via test fixture, ~15s)
 # Output: summary only on success, full output on failure
-test-mcp: build
-    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "MCP server integration tests" "MCP integration tests complete" -p beamtalk-mcp -- --ignored --test-threads=1
+test-mcp: build pack-rust-tests run-test-mcp
+
+# Run-only form of `test-mcp`: every archived beamtalk-mcp test binary with `--ignored --test-threads=1`.
+run-test-mcp:
+    @{{py}} -I scripts/ci/just_recipes.py run-archived mcp '--archive={{ rust_archive }}'
 
 # Run ALL tests (unit + integration + REPL protocol + Erlang runtime)
 test-all: test-rust test-stdlib test-bunit test-integration test-mcp test-repl-protocol test-runtime
@@ -1850,41 +1914,33 @@ test-install: build-release build-stdlib build-corpus
 # Accepts optional path to run a single file: just test-stdlib bootstrap-test/arithmetic.btscript
 # Output: summary only (--quiet suppresses per-file lines)
 [working-directory: 'stdlib']
-test-stdlib *ARGS: build-stdlib
-    @echo "🧪 Running stdlib tests..."
-    @cargo run --bin beamtalk --quiet -- test-stdlib --warnings-as-errors --quiet {{ ARGS }}
-    @echo "✅ Stdlib tests complete"
+test-stdlib *ARGS: build-stdlib build-bins (run-test-stdlib ARGS)
+
+# Run-only form of `test-stdlib`: the plain `beamtalk` in target/debug (from `bins`), no cargo.
+run-test-stdlib *ARGS:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib '{{ ARGS }}'
 
 # Run BUnit TestCase tests (ADR 0014 Phase 2)
 # Accepts optional path: just test-bunit test/dictionary_test.bt
 # Output: summary only (--quiet suppresses per-class lines)
 [working-directory: 'stdlib']
-test-bunit *ARGS: build-stdlib
-    @echo "🧪 Running BUnit tests..."
-    @cargo run --bin beamtalk --quiet -- test --warnings-as-errors --quiet {{ ARGS }}
-    @echo "✅ BUnit tests complete"
+test-bunit *ARGS: build-stdlib build-bins (run-test-bunit ARGS)
+
+# Run-only form of `test-bunit`: the plain `beamtalk` from `bins`, never the one in the nextest
+# archive, which carries the test features (BT-4749).
+run-test-bunit *ARGS:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang bunit '{{ ARGS }}'
 
 # Hermeticity check (BT-5035): run the beamtalk-cli unit tests with HOME pointing
 # at an empty directory and fail if anything was written under it. A CLI test that
 # touches the real `~/.beamtalk` instead of a `BeamtalkPaths` rooted in a temp
 # directory (`test_support::TestHome`) leaves a `.beamtalk` behind and fails here.
-test-hermetic-home:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    erl_bin="$(dirname "$(mise which erl 2>/dev/null || command -v erl)")"
-    cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-    rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-    fake_home="$(mktemp -d)"
-    trap 'rm -rf "$fake_home"' EXIT
-    HOME="$fake_home" PATH="$erl_bin:$PATH" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" \
-        cargo test --locked -p beamtalk-cli --lib --bins
-    leftover="$(find "$fake_home" -mindepth 1 -maxdepth 1 \( -name '.beamtalk' -o -name '.config' \))"
-    if [ -n "$leftover" ]; then
-        echo "❌ tests wrote under the fake HOME:" >&2
-        find "$fake_home" -mindepth 1 | head -20 >&2
-        exit 1
-    fi
-    echo "✅ no test touched HOME"
+test-hermetic-home: pack-rust-tests run-test-hermetic-home
+
+# Run-only form of `test-hermetic-home`: the archived beamtalk-cli lib and bin test binaries, run
+# directly with HOME at an empty directory (no recompile).
+run-test-hermetic-home:
+    @{{py}} -I scripts/ci/just_recipes.py run-hermetic-home '--archive={{ rust_archive }}'
 
 # Verify ThreadedIr::verify() (ADR 0111) invariants hold across the full
 # stdlib/test/*.bt + stdlib/bootstrap-test/*.btscript corpus (BT-3136
@@ -2249,10 +2305,11 @@ core-diff-relocation OUT_DIR="target/core-diff-relocation":
 
 # Run learning guide doctests (docs/learning/ — separate from stdlib tests)
 # Extracts ```beamtalk blocks from Markdown chapters and runs them via test-docs
-test-learn: build-stdlib
-    @echo "📚 Running learning guide doctests..."
-    @cargo run --bin beamtalk --quiet -- test-docs --warnings-as-errors --quiet docs/learning/
-    @echo "✅ Learning guide tests complete"
+test-learn: build-stdlib build-bins run-test-learn
+
+# Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.
+run-test-learn:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang learn
 
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every
@@ -2260,10 +2317,11 @@ test-learn: build-stdlib
 # evaluates to the same expected result. ~5s over the full corpus.
 # Accepts optional path: just test-metamorphic bootstrap-test/blocks.btscript
 [working-directory: 'stdlib']
-test-metamorphic *ARGS: build-stdlib
-    @echo "🧬 Running metamorphic tests..."
-    @cargo run --bin beamtalk --quiet -- test-metamorphic --warnings-as-errors --quiet {{ ARGS }}
-    @echo "✅ Metamorphic tests complete"
+test-metamorphic *ARGS: build-stdlib build-bins (run-test-metamorphic ARGS)
+
+# Run-only form of `test-metamorphic`: the plain `beamtalk` from `bins`, no cargo.
+run-test-metamorphic *ARGS:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang metamorphic '{{ ARGS }}'
 
 # ADR 0131 oracle (BT-3841; the check retired in BT-3913): compile every probe
 # cell, run it on a BEAM and compare with the checked-in measured table
@@ -2292,8 +2350,13 @@ gen-op-table-fixture: build-erlang
 # Output: summary only on success, full output on failure followed by a
 # stderr summary naming every failed/cancelled test (scripts/ci/eunit-failure-summary.sh)
 [working-directory: 'runtime']
-test-runtime: build-stdlib
-    @{{py}} -I ../scripts/ci/just_recipes.py runtime '--epmd-port={{ test_epmd_port }}'
+test-runtime: build-stdlib run-test-runtime
+
+# Run-only form of `test-runtime`: EUnit over the build in the tree. The `rebar3 eunit`
+# pre-hook skips its `cargo build` (BEAMTALK_RUN_ONLY=1); the test profile is still compiled.
+[working-directory: 'runtime']
+run-test-runtime:
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime '--epmd-port={{ test_epmd_port }}' --run-only
 
 # The EUnit modules for path confinement and git ops on the project root
 # (BT-5727): canonical paths, case folding, symlinks and line endings are

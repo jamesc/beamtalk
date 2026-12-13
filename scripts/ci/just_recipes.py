@@ -15,6 +15,12 @@ dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
 
 Also `slow-cli` (BT-6049): the slow `beamtalk-cli` end-to-end tier.
 
+And the build-once recipes (BT-6089, ADR 0159 step B): `pack-build` and `unpack-build`
+(the artifacts), and the run-only forms of the test recipes (`run-lang`, `run-examples`,
+`run-archived`, `run-rust`, `run-hermetic-home`, `doctests`, `corpus`, `slow-cli`,
+`fixture-readers` with `--archive`, `runtime --run-only`). A run-only form tests the build that
+is already in the tree and never builds one.
+
 Each recipe behaves the same on every platform. Where the old Unix and Windows
 bodies had drifted, one side was chosen (see "Behaviour changes" in the BT-6048
 pull requests).
@@ -30,6 +36,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -138,8 +145,18 @@ def eunit(label, args, env):
 
 
 def cmd_runtime(args):
-    """`test-runtime`: both EUnit halves; run from `runtime/` (the recipe's working dir)."""
+    """`test-runtime`: both EUnit halves; run from `runtime/` (the recipe's working dir).
+
+    `--run-only` (`run-test-runtime`, BT-6089) tests the build in the tree: it checks the
+    build is there and sets BEAMTALK_RUN_ONLY=1, which the `rebar3 eunit` pre-hook
+    (test_fixtures/compile_fixtures.escript) reads to skip its `cargo build`. `rebar3 eunit`
+    itself still compiles the test profile (`_build/test`); the default profile is taken as given.
+    """
     env = {**os.environ, "BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1"}
+    if args.run_only:
+        if not require_build("run-test-runtime"):
+            return 1
+        env["BEAMTALK_RUN_ONLY"] = "1"
     env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
     out("🧪 Running Erlang runtime unit tests...")
     for label, extra in (("EUnit runtime+workspace+compiler", []),
@@ -246,8 +263,16 @@ def cmd_slow_cli(args):
         return 0
     if args.check_only:
         # stdout is the JSON listing; build output stays on stderr.
+        if args.archive:
+            # run-check-slow-cli-tier (BT-6089): list the archive's tests; never build.
+            if not (require_build("run-check-slow-cli-tier", beam=False)
+                    and require_archive("run-check-slow-cli-tier", args.archive)):
+                return 1
+            target = nextest_archive_args(args.archive)
+        else:
+            target = NEXTEST[:4]
         proc = subprocess.run(
-            resolve(["cargo", "nextest", "list", *NEXTEST[:4], "--message-format", "json",
+            resolve(["cargo", "nextest", "list", *target, "--message-format", "json",
                      "-E", args.filterset]),
             stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
@@ -362,6 +387,360 @@ def cmd_rust(args):
             return rc
     out("✅ Rust tests complete")
     return 0
+
+
+# ── build once, run only (BT-6089, ADR 0159 step B) ────────────────────────────
+#
+# `pack-build DIR` turns a finished `just build` into three artifacts in DIR and
+# `unpack-build DIR` puts `bins` and `beam` back into a checkout:
+#   rust-tests.tar.zst  the nextest archive (nextest extracts it itself, when it runs)
+#   bins.tar            the shipped binaries from a plain `cargo build --bins`, in target/debug
+#   beam.tar            runtime/_build, the stdlib ebin and runtime/.rebar3-compile.lock
+# The tars are tars so that symlinks (runtime/_build has relative ones) and file modes survive
+# an upload. `bins` is not part of the nextest archive on purpose: the archive's binaries are
+# built with the dev-dependency `test` features on, which `beamtalk test` must not run under
+# (BT-4749); `cargo build --bins` builds without them.
+#
+# A run-only recipe (`run-test-*`) tests the build already in the tree. It fails, naming what
+# is missing, when there is none; it never calls cargo build, build-stdlib or `rebar3 compile`.
+
+EXE = ".exe" if IS_WINDOWS else ""
+BUNDLE_BINS = ["beamtalk", "beamtalk-compiler-port", "beamtalk-exec", "beamtalk-lsp", "beamtalk-mcp"]
+BINS_TAR, BEAM_TAR, RUST_ARCHIVE = "bins.tar", "beam.tar", "rust-tests.tar.zst"
+BEAM_PATHS = ["runtime/_build", "runtime/apps/beamtalk_stdlib/ebin", "runtime/.rebar3-compile.lock"]
+# Written into `bins`: the workspace path the build was made at. Tests find binaries through
+# paths baked in at compile time (`env!("CARGO_BIN_EXE_...")`), so a build only runs at that path.
+WORKSPACE_MARK = "target/debug/.beamtalk-build-workspace"
+
+
+def beamtalk_exe():
+    return ROOT / "target" / "debug" / f"beamtalk{EXE}"
+
+
+def require_build(recipe, bins=True, beam=True):
+    """True when the build a run-only recipe tests is in the tree; else say what is missing."""
+    missing = []
+    if bins:
+        missing += [f"target/debug/{b}{EXE}" for b in ("beamtalk", "beamtalk-compiler-port")
+                    if not (ROOT / "target" / "debug" / f"{b}{EXE}").is_file()]
+    if beam:
+        if not any((ROOT / "runtime/apps/beamtalk_stdlib/ebin").glob("*.beam")):
+            missing.append("runtime/apps/beamtalk_stdlib/ebin/*.beam")
+        if not (ROOT / "runtime/_build/default").is_dir():
+            missing.append("runtime/_build/default")
+    if not missing:
+        return True
+    out(f"❌ {recipe}: no build to test (missing: {', '.join(missing)}).")
+    out("   A run-only recipe tests a build that is already there and never builds one. "
+        "Run `just build` and `just build-bins`, or `just unpack-build DIR` on the artifacts "
+        "`just pack-build DIR` made.")
+    return False
+
+
+def require_archive(recipe, archive):
+    if Path(archive).is_file():
+        return True
+    out(f"❌ {recipe}: the nextest archive {archive} does not exist. A run-only recipe never "
+        "builds: `just pack-rust-tests` makes it (`just pack-build DIR` does, with the other artifacts).")
+    return False
+
+
+def tar_pack(path, members):
+    with tarfile.open(path, "w") as tar:
+        for m in members:
+            tar.add(ROOT / m, arcname=m)  # symlinks stay symlinks (dereference is off)
+
+
+def cmd_pack_rust_tests(args):
+    """`pack-rust-tests`: the nextest archive of every test binary (builds them)."""
+    archive = Path(args.archive)
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    out(f"📦 Packing the nextest archive {archive}...")
+    return run(["cargo", "nextest", "archive", "--lib", "--bins", "--tests", "--examples",
+                "--archive-file", str(archive)])
+
+
+def cmd_pack_build(args):
+    """`pack-build DIR`: the three artifacts, from a finished `just build`."""
+    if not require_build("pack-build"):
+        return 1
+    d = Path(args.dir)
+    d.mkdir(parents=True, exist_ok=True)
+    rc = cmd_pack_rust_tests(argparse.Namespace(archive=str(d / RUST_ARCHIVE)))
+    if rc != 0:
+        return rc
+    # After the archive: its build leaves the binaries with the test features on, and
+    # `bins` must hold the ones that ship.
+    out("📦 Packing bins (a plain `cargo build --bins`) and beam...")
+    rc = run(["cargo", "build", "--bins", "--quiet"])
+    if rc != 0:
+        return rc
+    mark = ROOT / WORKSPACE_MARK
+    mark.write_text(str(ROOT), encoding="utf-8")
+    share = ["target/share"] if (ROOT / "target/share").is_dir() else []
+    tar_pack(d / BINS_TAR, [f"target/debug/{b}{EXE}" for b in BUNDLE_BINS] + [WORKSPACE_MARK] + share)
+    tar_pack(d / BEAM_TAR, BEAM_PATHS)
+    for name in (RUST_ARCHIVE, BINS_TAR, BEAM_TAR):
+        out(f"   {name}: {(d / name).stat().st_size / 1e6:.0f} MB")
+    out(f"✅ Build packed into {d}")
+    return 0
+
+
+def tar_unpack(path):
+    with tarfile.open(path) as tar:
+        for m in tar.getmembers():
+            top = ROOT / m.name
+            if top.is_symlink() or top.is_file():
+                top.unlink()
+        kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}
+        tar.extractall(ROOT, **kw)
+
+
+def cmd_unpack_build(args):
+    """`unpack-build DIR`: `bins` and `beam` into this checkout, which must be at the build's path."""
+    d = Path(args.dir)
+    for name in (BINS_TAR, BEAM_TAR):
+        if not (d / name).is_file():
+            out(f"❌ unpack-build: {d / name} does not exist")
+            return 1
+    with tarfile.open(d / BINS_TAR) as tar:
+        recorded = tar.extractfile(WORKSPACE_MARK).read().decode("utf-8")
+    if Path(recorded) != ROOT:
+        out(f"❌ unpack-build: the build was made at {recorded} but this checkout is {ROOT}. "
+            "The test binaries have that path baked in (env!(\"CARGO_BIN_EXE_...\")); "
+            "check the build out at the same path.")
+        return 1
+    # beam first, as the run-only recipes check bins last.
+    shutil.rmtree(ROOT / "runtime/_build", ignore_errors=True)
+    tar_unpack(d / BEAM_TAR)
+    tar_unpack(d / BINS_TAR)
+    out(f"✅ Unpacked bins and beam from {d}")
+    return 0
+
+
+# ── run-only forms ─────────────────────────────────────────────────────────────
+
+
+def nextest_archive_args(archive):
+    """The flags that make a nextest `list` or `run` read ARCHIVE, extracted into the checkout.
+
+    Into the checkout, at the same path, not a temporary directory: `env!` paths baked into
+    the test binaries name target/debug there.
+    """
+    return ["--archive-file", str(archive), "--extract-to", str(ROOT), "--extract-overwrite",
+            "--workspace-remap", str(ROOT)]
+
+
+NEXTEST_RUN = ["--no-fail-fast", "--status-level", "fail", "--final-status-level", "fail"]
+
+
+def cmd_run_rust(args):
+    """`run-test-rust*`, `run-test-corpus`, `run-test-fixture-readers`: nextest from the archive."""
+    if not (require_build(args.recipe) and require_archive(args.recipe, args.archive)):
+        return 1
+    if not have("cargo-nextest"):
+        out(f"❌ {args.recipe}: needs cargo-nextest")
+        return 1
+    out(f"{args.title}...")
+    cmd = ["cargo", "nextest", "run", *nextest_archive_args(args.archive), *NEXTEST_RUN, "-E", args.filterset]
+    if args.partition:
+        cmd += ["--partition", args.partition]
+    rc = run(cmd)
+    if rc == 0:
+        out(f"✅ {args.done}")
+    return rc
+
+
+def archived_suites(archive):
+    """{binary id: {path, cwd, package}} of the test binaries in the nextest archive."""
+    proc = subprocess.run(
+        resolve(["cargo", "nextest", "list", *nextest_archive_args(archive), "--message-format", "json"]),
+        stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        sys.exit(proc.returncode)
+    return {
+        bid: {"path": s["binary-path"], "cwd": s["cwd"], "package": s["package-name"]}
+        for bid, s in json.loads(proc.stdout).get("rust-suites", {}).items()
+    }
+
+
+def run_archived_binary(suite, libtest_args, summary, env=None):
+    """Run one archived test binary directly, as `cargo test` would, in its package directory."""
+    env = {**(env or os.environ), "CARGO_MANIFEST_DIR": suite["cwd"]}
+    cmd = [suite["path"], *libtest_args]
+    if summary:
+        rc, text = capture(cmd, env=env, cwd=suite["cwd"])
+        for line in text.split("\n"):
+            if CARGO_SUMMARY.search(line.rstrip("\r")):
+                out(line.rstrip("\r"))
+        if rc != 0:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        return rc
+    return run(cmd, env=env, cwd=suite["cwd"])
+
+
+# What each run-only integration suite runs: the binary ids of the archive, the libtest
+# flags the `cargo test` it replaces passed, and whether its output is reduced to the summary.
+ARCHIVED = {
+    "repl-protocol": ("REPL protocol tests (slow - ~50s)", "REPL protocol tests complete",
+                      lambda s: [i for i in s if i == "beamtalk-cli::repl_protocol"], ["--ignored"], False),
+    "parity": ("parity tests (REPL / MCP / CLI / LSP)", "Parity tests complete",
+               lambda s: [i for i in s if i == "beamtalk-parity-tests::parity"],
+               ["--ignored", "--test-threads=1"], False),
+    "integration": ("workspace integration tests", "Integration tests complete",
+                    lambda s: [i for i in s if i == "beamtalk-cli::bin/beamtalk"],
+                    ["--ignored", "--test-threads=1"], True),
+    "mcp": ("MCP server integration tests", "MCP integration tests complete",
+            lambda s: [i for i, v in s.items() if v["package"] == "beamtalk-mcp"],
+            ["--ignored", "--test-threads=1"], True),
+}
+
+
+def cmd_run_archived(args):
+    """`run-test-repl-protocol`, `-parity`, `-integration`, `-mcp`: the archived test binary, run directly.
+
+    nextest runs each test in its own process, which would boot a workspace per test; these
+    suites share one per process and two of them need `--test-threads=1`, so they run the
+    binary with the libtest flags `cargo test ... -- --ignored` gave them. Doctests are the
+    build job's (`doctests`): running a binary does not run them.
+    """
+    what, done, pick, flags, summary = ARCHIVED[args.suite]
+    recipe = f"run-test-{args.suite}"
+    if not (require_build(recipe) and require_archive(recipe, args.archive)):
+        return 1
+    suites = archived_suites(args.archive)
+    ids = pick(suites)
+    if not ids:
+        out(f"❌ {recipe}: the archive has no test binary for it")
+        return 1
+    out(f"🧪 Running {what}...")
+    for bid in sorted(ids):
+        rc = run_archived_binary(suites[bid], flags, summary)
+        if rc != 0:
+            return rc
+    out(f"✅ {done}")
+    return 0
+
+
+def cmd_run_hermetic_home(args):
+    """`run-test-hermetic-home` (BT-5035): the beamtalk-cli lib and bin tests, from the archive,
+    with HOME at an empty directory; fails if anything was written under it.
+
+    The archived binaries are run directly, as `cargo test -p beamtalk-cli --lib --bins` ran
+    them, so nothing but the tests runs with the fake HOME (nextest and cargo read the real one
+    beforehand).
+    """
+    import tempfile
+    if not (require_build("run-test-hermetic-home") and require_archive("run-test-hermetic-home", args.archive)):
+        return 1
+    suites = archived_suites(args.archive)
+    ids = [i for i, v in suites.items()
+           if v["package"] == "beamtalk-cli" and (i == "beamtalk-cli" or i.startswith("beamtalk-cli::bin/"))]
+    if not ids:
+        out("❌ run-test-hermetic-home: the archive has no beamtalk-cli lib or bin test binary")
+        return 1
+    erl = shutil.which("erl")
+    path = os.pathsep.join([str(Path(erl).parent)] * bool(erl) + [os.environ.get("PATH", "")])
+    with tempfile.TemporaryDirectory() as fake_home:
+        env = {**os.environ, "HOME": fake_home, "USERPROFILE": fake_home, "PATH": path,
+               "CARGO_HOME": os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo"),
+               "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")}
+        for bid in sorted(ids):
+            rc = run_archived_binary(suites[bid], ["--quiet"], False, env)
+            if rc != 0:
+                return rc
+        left = [n for n in os.listdir(fake_home) if n in (".beamtalk", ".config")]
+        if left:
+            out("❌ tests wrote under the fake HOME:")
+            for f in sorted(Path(fake_home).rglob("*"))[:20]:
+                out(f"   {f}")
+            return 1
+    out("✅ no test touched HOME")
+    return 0
+
+
+def split_extra(text):
+    return shlex.split(text)
+
+
+LANG = {
+    # name: (subcommand, working directory, trailing fixed args, start, done)
+    "stdlib": ("test-stdlib", "stdlib", [], "🧪 Running stdlib tests...", "✅ Stdlib tests complete"),
+    "bunit": ("test", "stdlib", [], "🧪 Running BUnit tests...", "✅ BUnit tests complete"),
+    "metamorphic": ("test-metamorphic", "stdlib", [], "🧬 Running metamorphic tests...",
+                    "✅ Metamorphic tests complete"),
+    "learn": ("test-docs", ".", ["docs/learning/"], "📚 Running learning guide doctests...",
+              "✅ Learning guide tests complete"),
+}
+
+
+def cmd_run_lang(args):
+    """`run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`: the `beamtalk` in target/debug.
+
+    The plain binary from `bins`, never the one a nextest archive extracts (BT-4749).
+    """
+    sub, cwd, tail, start, done = LANG[args.what]
+    if not require_build(f"run-test-{args.what}"):
+        return 1
+    out(start)
+    rc = run([str(beamtalk_exe()), sub, "--warnings-as-errors", "--quiet", *split_extra(args.extra), *tail],
+             cwd=ROOT / cwd)
+    if rc == 0:
+        out(done)
+    return rc
+
+
+def example_dirs(need):
+    return sorted(d for d in (ROOT / "examples").iterdir() if (d / need).exists())
+
+
+def cmd_run_examples(args):
+    """`run-test-examples` and `run-build-examples`: per example package, with the built `beamtalk`."""
+    recipe = "run-build-examples" if args.build else "run-test-examples"
+    if not require_build(recipe):
+        return 1
+    exe = str(beamtalk_exe())
+    if args.build:
+        out("🔨 Building examples...")
+        # Each example is its own package: build per package so cross-file class
+        # lookups resolve (a manifest-less `build examples/` has no class index; BT-4747).
+        for d in example_dirs("beamtalk.toml"):
+            out(f"  Building {d.name}...")
+            rc = run([exe, "build", str(d)])
+            if rc != 0:
+                return rc
+        out("✅ Examples build complete")
+        return 0
+    out("🧪 Testing examples...")
+    passed = failed = 0
+    for d in example_dirs("test"):
+        if not (d / "test").is_dir():
+            continue
+        out(f"  Testing {d.name}...")
+        if run([exe, "test", "--warnings-as-errors"], cwd=d) == 0:
+            passed += 1
+        else:
+            out(f"❌ {d.name} tests failed")
+            failed += 1
+    if failed:
+        out(f"❌ {failed} example(s) failed, {passed} passed")
+        return 1
+    out(f"✅ All example tests passed ({passed} packages)")
+    return 0
+
+
+def cmd_doctests(args):
+    """`test-doctests`: `cargo test --doc` over the workspace. nextest cannot run doctests and
+    running a test binary does not either, so they are the build job's (they need the full
+    target directory). With `--shard N`, only shard 1 runs them (what `test-rust-shard` did)."""
+    if args.shard and args.shard != "1":
+        return 0
+    out("📖 Running doctests...")
+    rc = cargo_summary(["cargo", "test", "--doc", "--quiet"])
+    if rc == 0:
+        out("✅ Doctests complete")
+    return rc
 
 
 # ── unix-only recipes ──────────────────────────────────────────────────────────
@@ -801,6 +1180,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("runtime")
     s.add_argument("--epmd-port", required=True)
+    s.add_argument("--run-only", action="store_true")
     s.set_defaults(fn=cmd_runtime)
     sub.add_parser("runtime-paths").set_defaults(fn=cmd_runtime_paths)
     sub.add_parser("check-path-modules").set_defaults(fn=cmd_check_path_modules)
@@ -813,6 +1193,7 @@ def main(argv=None):
     s.add_argument("--filterset", required=True)
     s.add_argument("--names", required=True)
     s.add_argument("--check-only", action="store_true")
+    s.add_argument("--archive", default="")
     s.set_defaults(fn=cmd_slow_cli)
     s = sub.add_parser("fixture-readers")
     s.add_argument("--filterset", required=True)
@@ -861,6 +1242,40 @@ def main(argv=None):
     s.add_argument("--partition", default="")
     s.add_argument("--lib-kinds", required=True)
     s.set_defaults(fn=cmd_rust)
+    s = sub.add_parser("pack-rust-tests")
+    s.add_argument("archive")
+    s.set_defaults(fn=cmd_pack_rust_tests)
+    s = sub.add_parser("pack-build")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_pack_build)
+    s = sub.add_parser("unpack-build")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_unpack_build)
+    s = sub.add_parser("run-rust")
+    s.add_argument("--recipe", required=True)
+    s.add_argument("--title", required=True)
+    s.add_argument("--done", required=True)
+    s.add_argument("--archive", required=True)
+    s.add_argument("--filterset", required=True)
+    s.add_argument("--partition", default="")
+    s.set_defaults(fn=cmd_run_rust)
+    s = sub.add_parser("run-archived")
+    s.add_argument("suite", choices=sorted(ARCHIVED))
+    s.add_argument("--archive", required=True)
+    s.set_defaults(fn=cmd_run_archived)
+    s = sub.add_parser("run-hermetic-home")
+    s.add_argument("--archive", required=True)
+    s.set_defaults(fn=cmd_run_hermetic_home)
+    s = sub.add_parser("run-lang")
+    s.add_argument("what", choices=sorted(LANG))
+    s.add_argument("extra", nargs="?", default="")
+    s.set_defaults(fn=cmd_run_lang)
+    s = sub.add_parser("run-examples")
+    s.add_argument("--build", action="store_true")
+    s.set_defaults(fn=cmd_run_examples)
+    s = sub.add_parser("doctests")
+    s.add_argument("--shard", default="")
+    s.set_defaults(fn=cmd_doctests)
     args = p.parse_args(argv)
     return args.fn(args)
 
