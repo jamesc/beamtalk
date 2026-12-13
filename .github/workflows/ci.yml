@@ -44,6 +44,9 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
+  # DORMANT until the organization move (BT-6069): there is no merge queue, so
+  # this trigger has never fired. Kept and tested; turning the queue on needs no
+  # change here. Nothing below runs for it until then.
   # The merge queue's test commit (BT-5247): the PR on top of main and every PR
   # ahead of it in the queue. `ci-ok` is a required check, so it must report on
   # this commit or the queue stalls. The `changes` job treats it like a push to
@@ -376,6 +379,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
+  # DORMANT until the organization move (BT-6069): this job runs only on
+  # `merge_group`, and there is no merge queue yet. Until then the corpus tier
+  # runs in corpus.yml, on a push to main and on a PR with the `ci:corpus` label.
   # The Rust corpus tier in the merge queue (BT-5915): runs when the `corpus`
   # gate matches the entry's combined change, skipped otherwise, and feeds
   # `ci-ok`. It is skipped on a PR (the `ci:corpus` label's early run is
