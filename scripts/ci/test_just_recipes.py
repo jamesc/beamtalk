@@ -508,6 +508,27 @@ class Summary(unittest.TestCase):
         self.assertFalse(j.CARGO_SUMMARY.search("   Compiling foo"))
 
 
+class KeepNextestReports(unittest.TestCase):
+    """The JUnit report of a run from the nextest archive outlives the private extraction (BT-6090)."""
+
+    def test_report_is_copied_into_the_checkouts_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            private = root / "target" / "nextest-x" / "target"
+            (private / "nextest" / "platform").mkdir(parents=True)
+            (private / "nextest" / "platform" / "junit.xml").write_text("<testsuites/>", encoding="utf-8")
+            (private / "nextest" / "default").mkdir()
+            with mock.patch.object(j, "ROOT", root):
+                j.keep_nextest_reports(["--target-dir-remap", str(private), "--workspace-remap", str(root)])
+            self.assertEqual((root / "target/nextest/platform/junit.xml").read_text(encoding="utf-8"), "<testsuites/>")
+            self.assertFalse((root / "target/nextest/default").exists())
+
+    def test_no_reports_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(j, "ROOT", Path(root)):
+                j.keep_nextest_reports(["--target-dir-remap", str(Path(root) / "gone")])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -127,10 +127,22 @@ def linux_job():
     return yaml.safe_load(CI_YML.read_text())["jobs"]["test-rust"]
 
 
-def linux_step(name):
-    steps = [s for s in linux_job()["steps"] if s.get("name", "").startswith(name)]
+def ci_job(name):
+    return yaml.safe_load(CI_YML.read_text())["jobs"][name]
+
+
+def step_of(job, name):
+    steps = [s for s in job["steps"] if s.get("name", "").startswith(name)]
     assert len(steps) == 1, f"one step named {name!r}, found {len(steps)}"
     return steps[0]
+
+
+def linux_step(name):
+    return step_of(linux_job(), name)
+
+
+def ci_table_needs(job):
+    return ci_table.load()["job"][job]["needs"]
 
 
 def linux_rust_shards():
@@ -153,13 +165,20 @@ class LinuxRustShards(unittest.TestCase):
         self.assertIn("ci-table count test-rust", defs[0])
         self.assertNotIn("shards", linux_job()["strategy"]["matrix"])
 
-    def test_every_shard_builds_and_runs_its_slice(self):
-        s = linux_step("Build and Rust tests")
+    def test_every_shard_runs_its_slice_from_the_build_and_builds_nothing(self):
+        # BT-6090: the shard downloads the `build` job's artifacts and runs the run-only recipe.
+        s = linux_step("Rust tests (shard)")
         self.assertNotIn("if", s)
         # Scoped to this step: the fixture readers' nextest run must not overwrite its JUnit report.
         self.assertEqual(s["env"], {"NEXTEST_PROFILE": "platform"})
         self.assertNotIn("env", linux_job())
-        self.assertEqual(s["run"].strip(), 'just build && just test-rust-shard "${{ matrix.shard }}"')
+        self.assertEqual(s["run"].strip(), 'just run-test-rust-shard "${{ matrix.shard }}"')
+        self.assertIn("build", ci_table_needs("test-rust"))
+        setup = linux_step("Setup Beamtalk toolchain")
+        self.assertEqual(setup["with"]["from-build"], "true")
+        self.assertEqual(setup["with"]["build-rust-tests"], "true")
+        for step in linux_job()["steps"]:
+            self.assertNotRegex(step.get("run", ""), r"just (build|test-rust-shard)\b|cargo (build|test)")
 
     def test_the_recipe_deals_slices_over_the_fast_tier(self):
         # BT-6089: the shard recipe is "pack the archive, run the run-only form, doctests";
@@ -177,27 +196,43 @@ class LinuxRustShards(unittest.TestCase):
     def test_one_shard_proves_the_partition(self):
         s = linux_step("Shards cover every test once")
         self.assertEqual(s["if"], "matrix.shard == 2")
-        self.assertEqual(s["run"].strip(), "just check-rust-linux-partition")
+        self.assertEqual(s["run"].strip(), "just run-check-rust-linux-partition")
         self.assertRegex(
             JUSTFILE.read_text(),
-            r'(?m)^check-rust-linux-partition: \(check-rust-partition fast_filterset "slice" linux_rust_shards\)$',
+            r'(?m)^run-check-rust-linux-partition: \(run-check-rust-partition fast_filterset "slice" linux_rust_shards\)$',
         )
 
     def test_the_hermetic_home_check_runs_in_one_shard(self):
         self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
-    def test_the_doctests_run_in_shard_one(self):
-        # `test-doctests SHARD` (scripts/ci/just_recipes.py `doctests`) runs them only for
-        # shard 1 (the run-only form runs no doctests); test_just_recipes runs the body.
+    def test_the_doctests_run_once_in_the_build_job(self):
+        # The run-only forms run no doctests (nextest and a bare test binary cannot), so the
+        # `build` job runs them for every package, once. `test-doctests SHARD` (just_recipes.py
+        # `doctests`) still runs them for shard 1 only, for the local `test-rust-shard`.
+        self.assertEqual(step_of(ci_job("build"), "Doctests")["run"].strip(), "just test-doctests")
         script = (JUSTFILE.parent / "scripts/ci/just_recipes.py").read_text()
         self.assertIn('if args.shard and args.shard != "1":', script)
 
-    def test_the_cli_reference_check_runs_in_one_shard(self):
-        self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 3")
+    def test_the_build_job_owns_the_checks_tied_to_the_build(self):
+        # In a download-only job these would pass without checking anything (ADR 0159 decision 1).
+        build = ci_job("build")
+        runs = {s["run"].strip() for s in build["steps"] if "run" in s}
+        for recipe in ("just verify-generated-builtins", "just check-cli-reference", "just test-doctests", "just pack-build"):
+            self.assertIn(recipe, runs)
+        self.assertEqual(step_of(build, "Dialyzer spec validation")["if"], "github.event_name == 'pull_request'")
+        # ... and no consumer repeats them.
+        for name, job in yaml.safe_load(CI_YML.read_text())["jobs"].items():
+            if name == "build":
+                continue
+            for step in job.get("steps", []):
+                self.assertNotRegex(step.get("run", ""), r"verify-generated-builtins|check-cli-reference|test-doctests", name)
 
-    def test_one_shard_saves_the_shared_rust_cache(self):
-        s = linux_step("Setup Beamtalk toolchain")
-        self.assertIn("matrix.shard == 1", s["with"]["rust-cache-save-if"])
+    def test_the_shared_rust_cache_is_saved_from_main_by_the_build_job_only(self):
+        # BT-4609's policy, unchanged: a PR restores main's entry. The shards no longer use the cache.
+        s = step_of(ci_job("build"), "Setup Beamtalk toolchain")
+        self.assertEqual(s["with"]["rust-cache-shared-key"], "linux-test")
+        self.assertNotIn("rust-cache-save-if", s["with"])  # the action's default: `github.ref == 'refs/heads/main'`
+        self.assertEqual(linux_step("Setup Beamtalk toolchain")["with"]["rust-cache"], "false")
 
     def test_the_job_name_tells_shards_apart_and_keeps_the_job_id(self):
         # `ci-ok` needs the job id `test-rust`: a matrix job's result is the worst of its legs.

@@ -1514,11 +1514,21 @@ dialyzer:
 dialyzer-specs: coverage-build
     @bash scripts/ci/dialyzer-specs.sh
 
+# Run-only form of `dialyzer-specs` (BT-6090): the `beamtalk` that `unpack-build` put at
+# target/plain/debug, no cargo. For a job that downloaded the build and runs it on its own OTP.
+[unix]
+run-dialyzer-specs:
+    @BEAMTALK_RUN_ONLY=1 bash scripts/ci/dialyzer-specs.sh
+
 # Dialyzer spec validation (no-op on Windows — escript / bash not available)
 # Stays a twin (BT-6048): the Unix recipe depends on coverage-build, and a recipe dependency
 # cannot depend on the platform; Windows must not build it just to skip. A one-line skip.
 [windows]
 dialyzer-specs:
+    @echo "⏭️  Skipping spec validation on Windows"
+
+[windows]
+run-dialyzer-specs:
     @echo "⏭️  Skipping spec validation on Windows"
 
 # ═══════════════════════════════════════════════════════════════════════════

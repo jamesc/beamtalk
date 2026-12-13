@@ -390,18 +390,112 @@ jobs:
       - name: Check codegen dependency boundary (BT-3371)
         run: just check-codegen-boundary
 
-      # Generated -spec attributes are OTP-independent, but the Dialyzer that
-      # judges them is not (each OTP has its own built-in type set and spec
-      # checks). So a PR — whose test-dialyzer only runs when runtime/
-      # changed, while any codegen change can alter the specs — validates
-      # them once here on the .tool-versions OTP, and a push to main /
-      # workflow_dispatch validates them in test-dialyzer on the OTP(s) of
-      # its matrix (BT-4379; the older OTP's run is nightly's, BT-6082), keeping this PR-critical job no longer on
-      # main than it needs to be. Needs the beamtalk binary + stdlib (built
-      # via coverage-build, no --all-targets) and escript — both available.
+  # ─── Build once (BT-6090, ADR 0159 decision 1, step B) ──────────────────
+  # One job builds; every job that runs a test downloads what it built. Before this each
+  # shard and each suite ran `just build` for itself (about 4.3 minutes each, 17 to 26
+  # runner-minutes a run spent building the same tree). The artifacts belong to this
+  # workflow run, so there is no key and nothing is shared between runs or pull
+  # requests; the shared Rust cache below stays as the build's input, saved from `main` only.
+  #   build-rust-tests  the nextest archive: every test binary (349 MB, stored uncompressed)
+  #   build-bins        beamtalk and the other shipped binaries, a plain `cargo build --bins`:
+  #                     without the dev-dependency `test` features, so BUnit tests the binary that
+  #                     ships (BT-4749); the archive's `beamtalk` has them
+  #   build-beam        runtime/_build, the stdlib ebin, runtime/.rebar3-compile.lock
+  # `just pack-build` makes them (tar, so symlinks and modes survive an upload) and
+  # `just unpack-build` (setup-beamtalk's `from-build`) puts `bins` and `beam` back; the run-only
+  # recipes (`just run-test-*`) test them and never build. The `beam` artifact is built on
+  # `.tool-versions`'s OTP, the oldest supported (ADR 0125 section 3.1): a `.beam` file loads on
+  # the OTP that built it and on later ones, so a leg on a newer OTP runs these beams and
+  # compiles only its own EUnit test profile and Dialyzer PLT.
+  #
+  # The checks that need the build's own output run here, because in a job that only downloads
+  # they would pass without checking anything: the generated-artifact diff (`just build`
+  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference,
+  # every package's doctests (nextest and a bare test binary cannot run them) and, on a PR,
+  # the generated -spec check. If one fails the artifacts are not uploaded and the consumers
+  # skip: `ci-ok` is red on `build`. Fix that check; do not look for the consumers' result.
+  #
+  # Kept building for themselves, on purpose: `lint` (clippy is a different cargo invocation),
+  # `check-release-build` (the release profile), `test-install` (a clean checkout is its point,
+  # BT-4119), `test-runtime-order` and corpus.yml / `test-corpus` (no run-only form yet).
+  #
+  # Permissions: the workflow's `contents: read` only; no secret reaches any of these jobs.
+  # Retention: 2 days. Every consumer is in this run, so a day is enough to re-run a job;
+  # a re-run of failed jobs after the artifacts expire fails at the download: re-run all jobs.
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    # Generous, not 2x its budget: a change to Cargo.toml misses the Rust cache and builds cold.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      - name: Build
+        run: just build
+
+      # BT-5032: `just build` regenerates the checked-in build-stdlib outputs in place, so a
+      # stale one would pass every other step; this diffs them against HEAD (generated_builtins.rs,
+      # the .hrl headers and beamtalk_stdlib.app.src).
+      - name: Check generated build-stdlib artifacts are committed
+        run: just verify-generated-builtins
+
+      # BT-5089: docs/cli-workspace.md is the CLI's own help text, so a CLI change that does not
+      # regenerate it fails here (this job has the built binary).
+      - name: CLI reference is current (BT-5089)
+        run: just check-cli-reference
+
+      # Doctests of every package, the integration packages' included: those suites run as bare
+      # test binaries from the archive, which skips them.
+      - name: Doctests
+        run: just test-doctests
+
+      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
+      # A PR validates them once, here, on the .tool-versions OTP, as the lint job used to (BT-4379);
+      # a push to main / workflow_dispatch validates them in test-dialyzer on its matrix's OTP.
       - name: Dialyzer spec validation (generated -spec attributes)
         if: github.event_name == 'pull_request'
         run: just dialyzer-specs
+
+      - name: Pack the build
+        run: just pack-build
+
+      - name: Upload the nextest archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-rust-tests
+          path: target/ci-build/rust-tests.tar.zst
+          # Already zstd-compressed.
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Upload the shipped binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-bins
+          path: target/ci-build/bins.tar
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Upload the BEAM build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-beam
+          path: target/ci-build/beam.tar
+          retention-days: 2
+          if-no-files-found: error
 
   # The fast Rust tier on Linux (everything but the corpus tier, which is
   # corpus.yml's test-corpus job). Full test-stdlib/test-bunit/test-runtime
@@ -409,27 +503,23 @@ jobs:
   #
   # BT-6076 (ADR 0159 step A): run as four nextest `slice:i/N` shards (three took
   # 5.8 minutes of tests each, over the five-minute aim; 8 threads on one runner
-  # showed no gain beyond run-to-run noise), each building
-  # from the shared Rust cache. One job id, so `ci-ok` needs it as before: a
-  # matrix job's result is the worst of its legs. The shard count is
-  # the `test-rust` row of scripts/ci/ci-table.toml (BT-6086), which the Justfile's
+  # showed no gain beyond run-to-run noise). Since BT-6090 (step B) a shard builds nothing: it
+  # downloads the `build` job's artifacts and runs the run-only recipes over them. One job id,
+  # so `ci-ok` needs it as before: a matrix job's result is the worst of its legs. The shard
+  # count is the `test-rust` row of scripts/ci/ci-table.toml (BT-6086), which the Justfile's
   # `linux_rust_shards` reads too; the matrix below is built from it. What runs where:
-  #   shard 1: the doctests (in `just test-rust-shard`) and the hermetic-home
-  #            check, whose feature-distinct dependency build only the cache
-  #            this shard saves can hold;
-  #   shard 2: the proof that the shards cover every test once, and the
-  #            corpus-tier fixture readers;
-  #   shard 3: the CLI reference check;
-  #   shard 4: nothing extra.
+  #   build job: the doctests, and the CLI reference check (they need the full target dir);
+  #   shard 1: the hermetic-home check;
+  #   shard 2: the proof that the shards cover every test once, the slow-tier names check and
+  #            the corpus-tier fixture readers;
+  #   shards 3 and 4: nothing extra.
   test-rust:
-    needs: changes
-    # Run even if `changes` failed (the fixture step then skips, its output is
-    # empty): a skipped test-rust would read as passing to branch protection.
-    # Skipped only for a docs-only PR (`code` is exactly 'false').
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    needs: [changes, build]
+    # Skipped (not failed) when `build` fails, so the red job is `build`; `ci-ok` is red either way.
+    if: needs.changes.outputs.code == 'true'
     name: test-rust (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -440,40 +530,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
+      - name: Setup Beamtalk toolchain (from the build job)
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-shared-key: linux-test
-          # One shard saves the cache the shards share: two racing to save
-          # would keep whichever ended first.
-          rust-cache-save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
-          erlang-cache: 'true'
+          rust-cache: 'false'
+          from-build: 'true'
+          build-rust-tests: 'true'
 
       - name: Install cargo-nextest
         uses: ./.github/actions/install-nextest
 
-      # build first: the CLI integration tests exec the real `beamtalk` binary
-      # against the built runtime and stdlib.
       # NEXTEST_PROFILE is .config/nextest.toml's `platform` profile: the default
       # one plus a JUnit report, summarised by the "Slowest tests" step. Set on
       # this step only, so the fixture readers' own nextest run cannot overwrite
       # the shard's report.
-      - name: Build and Rust tests (shard)
+      - name: Rust tests (shard)
         env:
           NEXTEST_PROFILE: platform
-        run: just build && just test-rust-shard "${{ matrix.shard }}"
-
-      # BT-5089: docs/cli-workspace.md is the CLI's own help text, so a CLI change
-      # that does not regenerate it fails here (this job has the built binary).
-      - name: CLI reference is current (BT-5089)
-        if: matrix.shard == 3
-        run: just check-cli-reference
+        run: just run-test-rust-shard "${{ matrix.shard }}"
 
       # The shards run every test of the fast tier exactly once (BT-6076): the
       # `slice:i/N` listings are disjoint and together equal the unsharded one.
       - name: Shards cover every test once (BT-6076)
         if: matrix.shard == 2
-        run: just check-rust-linux-partition
+        run: just run-check-rust-linux-partition
 
       # BT-6049: the fast tier leaves out the slow `beamtalk-cli` end-to-end tests
       # by name (`slow_cli_test_names`, run by full-env.yml). A renamed test would
@@ -481,28 +561,25 @@ jobs:
       # no test.
       - name: Slow CLI tier names match tests (BT-6049)
         if: matrix.shard == 2
-        run: just check-slow-cli-tier
+        run: just run-check-slow-cli-tier
 
       # BT-5033: the corpus tier is corpus.yml's and runs on a PR only with the
       # `ci:corpus` label, but its tests that read the runtime's shared
-      # fixtures are cheap on this job's build (nextest reuses the test
-      # binaries above). Without this step a PR that edits a fixture, or the
-      # Rust side of one, passed here and went red on main after the merge.
-      # On a push to main the whole tier runs in corpus.yml, and in the merge
-      # queue in `test-corpus` (BT-5915). This subset gives a PR the early
-      # signal without the label (BT-5247).
+      # fixtures are cheap from the archive above. Without this step a PR that
+      # edits a fixture, or the Rust side of one, passed here and went red on
+      # main after the merge. On a push to main the whole tier runs in
+      # corpus.yml, and in the merge queue in `test-corpus` (BT-5915). This
+      # subset gives a PR the early signal without the label (BT-5247).
       - name: Corpus-tier tests that read the shared runtime fixtures
         if: matrix.shard == 2 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.fixture_readers == 'true'
-        run: just test-fixture-readers
+        run: just run-test-fixture-readers
 
       # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
-      # test writes under it instead of a BeamtalkPaths temp home.
-      # Builds `beamtalk-cli`'s unit-test binary (the nextest run above builds
-      # it with the whole workspace's features, so cargo may rebuild it) and
-      # runs ~1,700 tests in about 20 s.
+      # test writes under it instead of a BeamtalkPaths temp home. Runs the
+      # archived beamtalk-cli test binaries directly: no compile.
       - name: CLI tests do not touch the real HOME
         if: matrix.shard == 1
-        run: just test-hermetic-home
+        run: just run-test-hermetic-home
 
       - name: Slowest tests (nextest JUnit)
         # Where the shard's time goes, so the shard count is chosen from a
@@ -719,7 +796,9 @@ jobs:
 
   # ─── Full test suite on Linux only (requires Erlang/OTP) ──────────────
   # Split into parallel jobs for faster CI (~5 min wall-clock vs ~16 min sequential).
-  # Each job restores Rust + Erlang caches and does a fast incremental build (~40s).
+  # None of them builds (BT-6090): each downloads the `build` job's artifacts and runs the
+  # run-only recipes, and a leg on a newer OTP compiles only its own EUnit test profile or
+  # Dialyzer PLT over the `.tool-versions` OTP's beams.
   # Rust unit tests already run in the 'lint' / 'test-rust' jobs above (and ci-platforms.yml's 'platform-check').
   #
   # test-beam, test-runtime and test-dialyzer run on the newest OTP in the
@@ -736,13 +815,13 @@ jobs:
   # OTP-version-sensitive compiled output.
 
   test-beam:
-    needs: otp-matrix
+    needs: [otp-matrix, build]
     strategy:
       fail-fast: false
       matrix:
         otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -751,15 +830,16 @@ jobs:
       - uses: ./.github/actions/beam-suite-beam
         with:
           otp: ${{ matrix.otp }}
+          from-build: 'true'
 
   test-runtime:
-    needs: otp-matrix
+    needs: [otp-matrix, build]
     strategy:
       fail-fast: false
       matrix:
         otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 44
+    timeout-minutes: 34
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -768,6 +848,7 @@ jobs:
       - uses: ./.github/actions/beam-suite-runtime
         with:
           otp: ${{ matrix.otp }}
+          from-build: 'true'
 
   # ─── EUnit order-dependence check (BT-6051) ───────────────────────────
   # A test that leaks state (a leftover actor, an ETS row, a persistent_term)
@@ -797,7 +878,7 @@ jobs:
           part: ${{ needs.changes.outputs.erlang_order == 'both' && 'all' || needs.changes.outputs.erlang_order }}
 
   test-dialyzer:
-    needs: [changes, otp-matrix]
+    needs: [changes, otp-matrix, build]
     # The whole job only runs when runtime/ changed, or when the OTP window
     # files did (`otp_window`: a bump of otp-support.toml or .tool-versions must
     # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
@@ -819,9 +900,11 @@ jobs:
       - uses: ./.github/actions/beam-suite-dialyzer
         with:
           otp: ${{ matrix.otp }}
+          from-build: 'true'
 
   # ─── Workspace, REPL-protocol, parity and learning-guide tests ────────
-  # Two jobs, each with its own `just build`, for the suites that need the
+  # Two jobs, each downloading the `build` job's artifacts (BT-6090; before that each had its
+  # own `just build`), for the suites that need the
   # built stdlib on `.tool-versions`'s OTP (ADR 0159 step A, BT-6077). One job
   # ran all five suites back to back for ~14.6 min (BT-4609 had merged
   # test-parity and test-learn into it to save two queued builds); once the Rust
@@ -829,9 +912,8 @@ jobs:
   # balanced by measured suite time (see testing-strategy.md):
   #   integration-a: REPL protocol, learning guide
   #   integration-b: MCP, workspace integration, parity
-  # Every suite after the build runs even when an earlier one failed
-  # (`!cancelled()` plus a successful build), so one red suite never hides
-  # another's verdict. Both jobs carry the same gate and the same failure dump.
+  # Every suite runs even when an earlier one failed (`!cancelled()`), so one red suite
+  # never hides another's verdict. Both jobs carry the same gate and the same failure dump.
   #
   # Learning-guide doctests (BT-3927): `just test-learn` compiles every
   # docs/learning/ fixture and runs the chapters' ```beamtalk blocks. On a
@@ -841,41 +923,32 @@ jobs:
   # push to main it always runs, so a compiler change that breaks the guide
   # still surfaces there.
   test-integration-a:
-    needs: changes
+    needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
+      - name: Setup Beamtalk toolchain (from the build job)
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
+          rust-cache: 'false'
+          from-build: 'true'
+          build-rust-tests: 'true'
 
-      - name: Build
-        id: build
-        run: just build
-
-      # BT-5032: `just build` regenerates the checked-in build-stdlib outputs
-      # in place, so a stale one would pass every other step; this diffs them
-      # against HEAD. Runs on PRs and main alike (generated_builtins.rs,
-      # the .hrl headers and beamtalk_stdlib.app.src). Once, here: both jobs
-      # build the same tree, so integration-b would only repeat it.
-      - name: Check generated build-stdlib artifacts are committed
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just verify-generated-builtins
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
 
       - name: Test REPL protocol (full pipeline)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-repl-protocol
+        if: ${{ !cancelled() }}
+        run: just run-test-repl-protocol
 
       - name: Test learning guide (docs/learning/)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.learn == 'true' }}
-        run: just test-learn
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-learn
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
@@ -897,36 +970,36 @@ jobs:
           done
 
   test-integration-b:
-    needs: changes
+    needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
+      - name: Setup Beamtalk toolchain (from the build job)
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
+          rust-cache: 'false'
+          from-build: 'true'
+          build-rust-tests: 'true'
 
-      - name: Build
-        id: build
-        run: just build
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
 
       - name: Test MCP server integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-mcp
+        if: ${{ !cancelled() }}
+        run: just run-test-mcp
 
       - name: Test workspace integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-integration
+        if: ${{ !cancelled() }}
+        run: just run-test-integration
 
       - name: Test parity (REPL / MCP / CLI / LSP)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-parity
+        if: ${{ !cancelled() }}
+        run: just run-test-parity
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
@@ -968,7 +1041,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

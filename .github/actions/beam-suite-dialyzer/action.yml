@@ -12,6 +12,10 @@ inputs:
   otp:
     description: OTP major to run the suite on
     required: true
+  from-build:
+    description: "Run over the `build` job's download (ci.yml) instead of building (nightly.yml, otp-window.yml)"
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -19,9 +23,12 @@ runs:
       uses: ./.github/actions/setup-beamtalk
       with:
         otp-version: ${{ inputs.otp }}
+        rust: ${{ inputs.from-build != 'true' }}
+        rust-cache: ${{ inputs.from-build != 'true' }}
         rust-cache-shared-key: linux-test
-        erlang-cache: 'true'
+        erlang-cache: ${{ inputs.from-build != 'true' }}
         erlang-cache-infix: -otp${{ inputs.otp }}
+        from-build: ${{ inputs.from-build }}
 
     - name: Cache Dialyzer PLT
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
@@ -33,14 +40,22 @@ runs:
           ${{ runner.os }}-dialyzer-otp${{ inputs.otp }}-beam-${{ hashFiles('.tool-versions') }}-
 
     - name: Build
+      if: inputs.from-build != 'true'
       shell: bash
       run: just build
 
+    # `rebar3 dialyzer` compiles the runtime's default profile itself, on this leg's OTP,
+    # over the unpacked `_build` (an Erlang compile, no cargo).
     - name: Dialyzer type checking (Erlang runtime)
       shell: bash
       run: just dialyzer
 
     - name: Dialyzer spec validation (generated -spec attributes)
-      if: github.event_name != 'pull_request'
+      if: github.event_name != 'pull_request' && inputs.from-build != 'true'
       shell: bash
       run: just dialyzer-specs
+
+    - name: Dialyzer spec validation (generated -spec attributes, from the build)
+      if: github.event_name != 'pull_request' && inputs.from-build == 'true'
+      shell: bash
+      run: just run-dialyzer-specs

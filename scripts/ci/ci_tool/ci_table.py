@@ -41,6 +41,7 @@ PLUMBING = {"changes", ci_ok.JOB}
 OTHER_OUTPUTS = {"code", "corpus", "erlang_order", "shards"}
 SCOPES = {"ci", "internal", "local"}
 SHARDS_OUTPUT = "shards"
+BUILD_JOB = "build"
 
 Table = Mapping[str, Any]
 
@@ -159,22 +160,23 @@ def check(table: Table, jobs: Mapping[str, Any], root: Path = core.REPO_ROOT) ->
 
 
 def check_run_only(table: Table, root: Path) -> list[str]:
-    """BT-6089: each row's `run_only` names the Justfile's run-only forms of its `recipes`."""
+    """BT-6089/BT-6090: a job that `needs` the build job calls run-only recipes, never one that builds.
+
+    Every `run-` recipe a row names is defined in the Justfile, and a row that needs `build`
+    names no recipe that has a `run-` form (the plain recipe builds what the job downloaded).
+    """
     justfile = root / "Justfile"
     if not justfile.exists():
         return []
     defined = set(re.findall(r"^(run-[\w-]+)(?=[ :])(?!\s*:=)", justfile.read_text(encoding="utf-8"), re.M))
     problems = []
     for name, row in sorted(table["job"].items()):
-        run_only = row.get("run_only", [])
-        for recipe in run_only:
-            if not recipe.startswith("run-") or recipe[len("run-"):] not in row["recipes"]:
-                problems.append(f"{name}: run_only `{recipe}` is not `run-` + a recipe of the row")
-            if recipe not in defined:
-                problems.append(f"{name}: run_only `{recipe}` is not a recipe in the Justfile")
+        consumer = BUILD_JOB in row["needs"]
         for recipe in row["recipes"]:
-            if f"run-{recipe}" in defined and f"run-{recipe}" not in run_only:
-                problems.append(f"{name}: `{recipe}` has a run-only form `run-{recipe}` the row does not list in run_only")
+            if recipe.startswith("run-") and recipe not in defined:
+                problems.append(f"{name}: `{recipe}` is not a recipe in the Justfile")
+            if consumer and f"run-{recipe}" in defined:
+                problems.append(f"{name}: needs `{BUILD_JOB}` but calls `{recipe}`, which builds; call `run-{recipe}`")
     return problems
 
 

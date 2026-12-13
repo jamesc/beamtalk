@@ -46,6 +46,16 @@ inputs:
   erlang-cache:
     description: Cache the Erlang/rebar3 artifacts (Unix runners)
     default: 'false'
+  from-build:
+    description: >-
+      Download the `build` job's artifacts of this workflow run and unpack them into the
+      checkout (`just unpack-build`, BT-6090, ADR 0159 step B): the job then runs the
+      run-only recipes and never builds. Callers leave the Rust and Erlang caches off. Only
+      ci.yml's `build` job publishes them; the checkout must be at the path it built at.
+    default: 'false'
+  build-rust-tests:
+    description: With from-build, also download the nextest archive (349 MB; only the jobs that run Rust test binaries need it)
+    default: 'false'
   erlang-cache-infix:
     description: >-
       Inserted after `erlang` in the Erlang cache key, e.g. `-otp27` for a matrix
@@ -113,3 +123,26 @@ runs:
         key: ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
         restore-keys: |
           ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+
+    # ── from-build (BT-6090) ────────────────────────────────────────────────
+    # Same run, same commit: an artifact has no key and cannot be stale. `unpack-build`
+    # refuses a checkout at another path than the build's (the test binaries have it baked in).
+    - name: Download the build (bins, beam)
+      if: inputs.from-build == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        pattern: build-@(bins|beam)
+        path: target/ci-build
+        merge-multiple: true
+
+    - name: Download the build (nextest archive)
+      if: inputs.from-build == 'true' && inputs.build-rust-tests == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: build-rust-tests
+        path: target/ci-build
+
+    - name: Unpack the build
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just unpack-build

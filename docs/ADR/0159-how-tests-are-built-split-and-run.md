@@ -418,6 +418,21 @@ The per-job column for today adds up to the measured median only roughly; job me
 
 After each step, the implementation issue measures ten runs and corrects this table and the targets. The 90th percentile is the least certain number here: wall-clock becomes the slowest of about ten parallel jobs, and the nextest run alone varied from 11.9 to 18.7 minutes between runs of similar commits.
 
+**Step B, measured (BT-6090).** The first pull-request run of the build-once layout (run 49163795273 on #6414) against the 20 newest successful first-attempt pull-request runs of the step A layout that touched code (`just ci-budget`'s sample). **One run is not ten:** the ten-run measurement the issue asks for is not done; it continues from `just ci-budget` (the nightly report) as runs of the new layout accumulate, and this table is to be corrected from it.
+
+| | Step A (median of 20) | Step B (one run) |
+|---|---|---|
+| Wall-clock | 24.8 min (p90 31.2) | 24.3 min |
+| Runner-minutes | 119.0 (p90 132.8) | **92.1** |
+| The same, leaving out the two path-gated jobs that ran in that run because the PR touched the Justfile (`core-diff-modes` 15.9, `test-runtime-order` 12.8) | about 90 | 63.4 |
+
+Per job, minutes (step A median, then step B): `build` none, 6.5; `test-rust` legs 8.9 to 12.4, 2.7 to 6.3; `test-runtime` 15.1, 11.2; `test-beam` 9.3, 4.3; `test-integration-a` 9.8, 5.0; `test-integration-b` 10.8, 2.4; `lint` 7.1, 6.3.
+
+- **Runner-minutes fell** by about 27 (23%) in this run, and by about 27 on the like-for-like comparison. The 78 target is not met by this run (92.1), but the run carried the two gated jobs above; the step A baseline of 119 is itself well above the ADR's 86.9 (more jobs per run since the baseline was taken). Not enough runs yet to correct the target; no revert is proposed.
+- **Wall-clock did not move** (24.3 against 24.8, inside the spread of runs). As the proof step said, step B pays off in wall-clock only after phase 2: the longest consumer is still EUnit, `test-runtime` at 11.2 minutes, behind a 6.5 minute `build`.
+- **Artifacts:** 430 MB per run (`build-rust-tests` 351 MB, `build-bins` 70 MB, `build-beam` 8.6 MB). At about 20 merges a day and 2.7 pull-request runs per merge, that is 54 pull-request runs plus 20 runs on `main` (each merge builds again): about 74 runs, so about 32 GB (23 GB from pull requests alone) uploaded a day, and with 2-day retention about 64 GB held at any time. The repository is public, so this is not billed; it is the figure to watch if that changes.
+- The per-job budgets and timeouts of `scripts/ci/ci-budget.toml` were re-set from this one run, at 1.5 times its slowest leg rather than the 1.25 times a p90 the other budgets use, and are provisional.
+
 **The check that holds it.**
 
 1. **A scheduled budget check.** Once a day a job in `nightly.yml` reads the last 20 successful pull-request runs from the GitHub API, the same way Evidence 1 was produced. It prints the table to the job summary. It fails when the median wall-clock or the median runner-minutes is more than 10% over target. A failure is triaged by `ci-triage.yml`, which already watches the Nightly workflow.

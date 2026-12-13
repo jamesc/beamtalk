@@ -12,6 +12,10 @@ inputs:
   otp:
     description: OTP major to run the suite on
     required: true
+  from-build:
+    description: "Run the run-only recipe over the `build` job's download (ci.yml) instead of building (nightly.yml, otp-window.yml)"
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -19,11 +23,15 @@ runs:
       uses: ./.github/actions/setup-beamtalk
       with:
         otp-version: ${{ inputs.otp }}
+        rust: ${{ inputs.from-build != 'true' }}
+        rust-cache: ${{ inputs.from-build != 'true' }}
         rust-cache-shared-key: linux-test
-        erlang-cache: 'true'
+        erlang-cache: ${{ inputs.from-build != 'true' }}
         erlang-cache-infix: -otp${{ inputs.otp }}
+        from-build: ${{ inputs.from-build }}
 
     - name: Build
+      if: inputs.from-build != 'true'
       shell: bash
       run: just build
 
@@ -31,10 +39,18 @@ runs:
     # module there, for the slowest-test summary below. A test over its budget
     # never fails the run; only the 5 s EUnit timeout does.
     - name: Test Erlang runtime (unit tests)
+      if: inputs.from-build != 'true'
       shell: bash
       env:
         BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ runner.temp }}/eunit-surefire
       run: mkdir -p "$BEAMTALK_EUNIT_SUREFIRE_DIR" && just test-runtime
+
+    - name: Test Erlang runtime (unit tests, from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      env:
+        BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ runner.temp }}/eunit-surefire
+      run: mkdir -p "$BEAMTALK_EUNIT_SUREFIRE_DIR" && just run-test-runtime
 
     - name: Slowest EUnit tests and modules
       if: always()
