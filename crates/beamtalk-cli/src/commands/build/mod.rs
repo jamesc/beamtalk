@@ -54,8 +54,8 @@ pub(crate) use changes::{
 pub(crate) use class_index::{
     CachedAst, FileIndex, Pass1Index, build_class_index, build_class_module_index,
     collect_all_alias_infos, collect_all_class_infos, collect_sibling_src_alias_infos,
-    flatten_package_class_infos, package_trait_users, reject_dependency_class_clashes,
-    reject_test_class_clashes, scan_source_file,
+    flatten_package_class_infos, reject_dependency_class_clashes, reject_test_class_clashes,
+    scan_source_file,
 };
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity,
@@ -76,7 +76,9 @@ pub(crate) use sources::compile_file;
 #[cfg(test)]
 pub(crate) use sources::compile_file_with_surface;
 pub use sources::{collect_formattable_files_from_dir, collect_source_files_from_dir};
-pub(crate) use sources::{compile_to_beam, compute_file_module_pairs, compute_relative_module};
+pub(crate) use sources::{
+    compile_to_beam, compute_file_module_pairs, compute_relative_module, package_module_name,
+};
 pub(crate) use stubs::{
     dependency_stub_dirs, extract_type_specs, render_stub_reports, resolve_package_type_registry,
 };

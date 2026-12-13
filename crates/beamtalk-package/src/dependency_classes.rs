@@ -69,7 +69,6 @@
 
 use crate::manifest;
 use beamtalk_core::ast::ProtocolDefinition;
-use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use beamtalk_project::dependency_graph::{dependency_source_dir, discover_dependency_graph};
@@ -315,31 +314,17 @@ pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> D
             .iter()
             .filter(|(name, _)| closure.contains(name))
             .flat_map(|(_, defs)| defs.iter().cloned());
-        let mut infos = dep.scan.class_infos.clone();
-        dep.scan
-            .trait_users
-            .flatten(&mut infos, prior_protocol_defs, None);
-        let mut dep_protocol_infos = dep.scan.protocol_infos.clone();
-        crate::dependency_aliases::expand_dependency_class_aliases(
-            &dep.scan.alias_infos,
-            &mut infos,
-            &mut dep_protocol_infos,
-        );
-        class_infos.extend(infos);
+        let exports = dep.scan.into_exports(prior_protocol_defs);
+        class_infos.extend(exports.class_infos);
         beamtalk_core::semantic_analysis::protocol_source::merge_protocol_sources(
             &mut protocol_sources,
-            dep.scan.trait_users.protocol_sources().clone(),
+            exports.protocol_sources,
         );
-        protocol_infos.extend(dep_protocol_infos);
-        alias_infos.extend(dep.scan.alias_infos.iter().cloned());
-        // BT-4707: export the ASTs with this dependency's own internal
-        // aliases expanded — after its own flatten (above, in its own alias
-        // scope), before a later dependency or the consumer flattens them.
-        let mut own_protocol_defs = dep.scan.trait_users.protocol_defs().to_vec();
-        crate::dependency_aliases::expand_dependency_protocol_defs(
-            &dep.scan.alias_infos,
-            &mut own_protocol_defs,
-        );
+        protocol_infos.extend(exports.protocol_infos);
+        alias_infos.extend(exports.alias_infos);
+        // The ASTs carry this dependency's own internal aliases expanded
+        // (BT-4707), before a later dependency or the consumer flattens them.
+        let own_protocol_defs = exports.protocol_defs;
         protocol_defs.extend(own_protocol_defs.iter().cloned());
         flattened.push((dep.name.clone(), own_protocol_defs));
     }
@@ -415,7 +400,7 @@ struct DiscoveredDep {
     name: String,
     /// Names of its own direct dependencies, from its `beamtalk.toml`.
     dependencies: Vec<String>,
-    scan: std::sync::Arc<ScannedDep>,
+    scan: std::sync::Arc<ScannedDependency>,
     /// Its own `[stubs] path` (ADR 0075 layer 2), if it declares one.
     stubs_dir: Option<Utf8PathBuf>,
 }
@@ -485,19 +470,93 @@ impl DepFingerprint {
     }
 }
 
+/// One source file of a scanned dependency and the classes it declares, for a
+/// consumer that indexes them by module (`beamtalk build`'s class → module
+/// index; the module name is the consumer's rule).
+#[derive(Debug, Clone)]
+pub struct ScannedDependencyFile {
+    pub path: Utf8PathBuf,
+    /// Class names in declaration order.
+    pub class_names: Vec<String>,
+}
+
 /// A scanned dependency: its *unflattened* class infos plus the trait users
 /// and provision-bearing protocol ASTs (ADR 0127 §10a; BT-3591) to flatten
 /// them with once every dependency's protocols are known (BT-3678).
-struct ScannedDep {
-    class_infos: Vec<ClassInfo>,
+///
+/// The one reading of a dependency's sources, shared by `beamtalk build` (its
+/// dependency class index) and `beamtalk lint` / MCP `lint`
+/// ([`resolve_dependency_class_infos_with_sources`]), so they agree on what a
+/// dependency exports (BT-6045).
+#[derive(Debug)]
+pub struct ScannedDependency {
+    /// The package this is (stamped on every class, protocol and alias).
+    pub dep_name: String,
+    /// The source files that were read, in path order.
+    pub files: Vec<ScannedDependencyFile>,
+    /// Every class, trait provisions not yet flattened in; each is stamped with
+    /// the package, and marked `surface_incomplete` when its file has parse
+    /// errors (as `build`'s Pass 1 marks the package's own).
+    pub class_infos: Vec<ClassInfo>,
     trait_users: beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector,
     /// Its protocols and type aliases ([`dependency_protocol_alias_infos`]).
     protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
     alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
+    /// Whether every file could be read.
+    all_read: bool,
 }
 
-/// A [`ScannedDep`] tagged with the [`DepFingerprint`] it was scanned under.
-type CachedDepClassInfos = (DepFingerprint, std::sync::Arc<ScannedDep>);
+/// What a dependency exports to its consumers: its [`ScannedDependency`] with
+/// trait provisions flattened and its `internal` aliases expanded.
+#[derive(Debug, Default)]
+pub struct DependencyExports {
+    pub class_infos: Vec<ClassInfo>,
+    pub protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
+    /// The carried protocol ASTs, `internal` aliases expanded (BT-4707).
+    pub protocol_defs: Vec<ProtocolDefinition>,
+    pub alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
+    /// Source identity of each protocol in `protocol_defs` (ADR 0127 §3).
+    pub protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
+}
+
+impl ScannedDependency {
+    /// The exports of this dependency: its classes flattened against its own
+    /// protocols and then `extra_protocol_defs` — those of the dependencies it
+    /// may `uses:` (BT-3678) — so a cold build and the offline scan export the
+    /// same `class_infos` (BT-3684).
+    pub fn into_exports(
+        &self,
+        extra_protocol_defs: impl IntoIterator<Item = ProtocolDefinition>,
+    ) -> DependencyExports {
+        let mut class_infos = self.class_infos.clone();
+        self.trait_users
+            .flatten(&mut class_infos, extra_protocol_defs, Some(&self.dep_name));
+        // BT-4615: after flattening, which replaces trait-users' infos.
+        let mut protocol_infos = self.protocol_infos.clone();
+        crate::dependency_aliases::expand_dependency_class_aliases(
+            &self.alias_infos,
+            &mut class_infos,
+            &mut protocol_infos,
+        );
+        // BT-4707: the exported protocol ASTs too — flattened (above) against
+        // the unexpanded ones in this dependency's own alias scope.
+        let mut protocol_defs = self.trait_users.protocol_defs().to_vec();
+        crate::dependency_aliases::expand_dependency_protocol_defs(
+            &self.alias_infos,
+            &mut protocol_defs,
+        );
+        DependencyExports {
+            class_infos,
+            protocol_infos,
+            protocol_defs,
+            alias_infos: self.alias_infos.clone(),
+            protocol_sources: self.trait_users.protocol_sources().clone(),
+        }
+    }
+}
+
+/// A [`ScannedDependency`] tagged with the [`DepFingerprint`] it was scanned under.
+type CachedDepClassInfos = (DepFingerprint, std::sync::Arc<ScannedDependency>);
 
 /// Process-lifetime cache of [`scan_dep`] results, keyed by
 /// dependency checkout path. See the module docs for why this
@@ -513,27 +572,126 @@ fn class_info_cache() -> &'static Mutex<HashMap<Utf8PathBuf, CachedDepClassInfos
 #[cfg(test)]
 static PARSE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Parse every `.bt` file under a dependency's `src/` directory (falling
-/// back to its root if there is no `src/`) into a [`ScannedDep`], reusing a
-/// cached result when the dependency's [`DepFingerprint`] hasn't changed
-/// since the last call. `None` if its source directory can't be walked.
-fn scan_dep(dep_root: &Utf8Path, dep_name: &str) -> Option<std::sync::Arc<ScannedDep>> {
+/// The `.bt` sources of the dependency at `dep_root`: its `src/` (or the
+/// checkout root without one), without `stubs/` — type-only and a hard error
+/// outside the stubs-registry pipeline (ADR 0075). The rule every surface
+/// shares ([`beamtalk_core::file_walker::collect_project_source_files`]).
+///
+/// # Errors
+///
+/// Returns an error if the source directory cannot be walked.
+pub fn dependency_source_files(dep_root: &Utf8Path) -> miette::Result<Vec<Utf8PathBuf>> {
+    beamtalk_core::file_walker::collect_project_source_files(dep_root)
+}
+
+/// Reads every source of the dependency at `dep_root` into a
+/// [`ScannedDependency`]. Nothing is cached; see [`scan_dep`] for the
+/// process-lifetime cache the offline `lint` surfaces add.
+///
+/// A file that cannot be read is skipped with a warning (and the scan is then
+/// not cacheable); one that fails to parse still contributes what parsed.
+///
+/// # Errors
+///
+/// Returns an error if the dependency's source directory cannot be walked.
+pub fn scan_dependency_sources(
+    dep_root: &Utf8Path,
+    dep_name: &str,
+) -> miette::Result<ScannedDependency> {
+    Ok(scan_source_files(
+        &dependency_source_files(dep_root)?,
+        dep_name,
+    ))
+}
+
+fn scan_source_files(files: &[Utf8PathBuf], dep_name: &str) -> ScannedDependency {
+    #[cfg(test)]
+    PARSE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    let mut scanned_files = Vec::new();
+    let mut class_infos = Vec::new();
+    // Trait users and provision-bearing protocols (ADR 0127 §10a; BT-3591).
+    let mut trait_users =
+        beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector::for_package(
+            dep_name,
+        );
+    let mut protocol_infos = Vec::new();
+    let mut alias_infos = Vec::new();
+    let mut all_read = true;
+    for file in files {
+        let source = match std::fs::read_to_string(file) {
+            Ok(source) => source,
+            Err(e) => {
+                warn!(dep = %dep_name, file = %file, error = %e, "Failed to read dependency source file");
+                all_read = false;
+                continue;
+            }
+        };
+
+        let tokens = lex_with_eof(&source);
+        let (mut module, parse_diags) = parse(tokens);
+        // One compilation unit per class (BT-4721): a dependency's same-file
+        // `>>` is a method of its class, as `beamtalk build`'s scan sees it.
+        let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
+        let mut file_class_infos =
+            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&module);
+        // A file with parse *errors* may have an under-recovered method
+        // surface, so its classes are marked `surface_incomplete` and the
+        // receiver-knowledge classifier treats them as `Open`.
+        if parse_diags
+            .iter()
+            .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
+        {
+            for info in &mut file_class_infos {
+                info.surface_incomplete = true;
+            }
+        }
+        // Stamped while each file's classes are still isolated, as `build`'s
+        // Pass 1 stamps the package's own (see `stamp_package_on_infos`).
+        beamtalk_core::semantic_analysis::ClassHierarchy::stamp_package_on_infos(
+            &mut file_class_infos,
+            dep_name,
+        );
+        class_infos.extend(file_class_infos);
+        trait_users.add_source_file(&module, file.as_str(), &source, Some(dep_name));
+        let (module_protocols, module_aliases) =
+            dependency_protocol_alias_infos(&module, dep_name, Some(file.as_str()));
+        protocol_infos.extend(module_protocols);
+        alias_infos.extend(module_aliases);
+        scanned_files.push(ScannedDependencyFile {
+            path: file.clone(),
+            class_names: module
+                .classes
+                .iter()
+                .map(|c| c.name.name.to_string())
+                .collect(),
+        });
+    }
+
+    ScannedDependency {
+        dep_name: dep_name.to_string(),
+        files: scanned_files,
+        class_infos,
+        trait_users,
+        protocol_infos,
+        alias_infos,
+        all_read,
+    }
+}
+
+/// [`scan_dependency_sources`], reusing a cached result when the dependency's
+/// [`DepFingerprint`] hasn't changed since the last call. `None` if its source
+/// directory can't be walked.
+fn scan_dep(dep_root: &Utf8Path, dep_name: &str) -> Option<std::sync::Arc<ScannedDependency>> {
     let search_dir = dependency_source_dir(dep_root);
 
-    let files = match FileWalker::source_files().walk(&search_dir) {
+    let files = match dependency_source_files(dep_root) {
         Ok(files) => files,
         Err(e) => {
             warn!(dep = %dep_name, error = %e, "Failed to walk dependency source directory");
             return None;
         }
     };
-    // Exclude `stubs/` — those contain `declare native:` blocks that are a
-    // hard error outside the stubs-registry pipeline (ADR 0075).
-    let stubs_dir = dep_root.join("stubs");
-    let files: Vec<_> = files
-        .into_iter()
-        .filter(|f| !f.starts_with(&stubs_dir))
-        .collect();
 
     let fingerprint = DepFingerprint::of(&files);
     let cache = class_info_cache();
@@ -547,54 +705,13 @@ fn scan_dep(dep_root: &Utf8Path, dep_name: &str) -> Option<std::sync::Arc<Scanne
         return cached;
     }
 
-    #[cfg(test)]
-    PARSE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-    let mut class_infos = Vec::new();
-    // Trait users and provision-bearing protocols (ADR 0127 §10a; BT-3591).
-    let mut trait_users =
-        beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector::for_package(
-            dep_name,
-        );
-    let mut protocol_infos = Vec::new();
-    let mut alias_infos = Vec::new();
-    let mut all_read = true;
-    for file in files {
-        let source = match std::fs::read_to_string(&file) {
-            Ok(source) => source,
-            Err(e) => {
-                warn!(dep = %dep_name, file = %file, error = %e, "Failed to read dependency source file");
-                all_read = false;
-                continue;
-            }
-        };
-
-        let tokens = lex_with_eof(&source);
-        let (mut module, _parse_diags) = parse(tokens);
-        // One compilation unit per class (BT-4721): a dependency's same-file
-        // `>>` is a method of its class, as `beamtalk build`'s scan sees it.
-        let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
-        class_infos
-            .extend(beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&module));
-        trait_users.add_source_file(&module, file.as_str(), &source, Some(dep_name));
-        let (module_protocols, module_aliases) =
-            dependency_protocol_alias_infos(&module, dep_name, Some(file.as_str()));
-        protocol_infos.extend(module_protocols);
-        alias_infos.extend(module_aliases);
-    }
-
-    let scanned = std::sync::Arc::new(ScannedDep {
-        class_infos,
-        trait_users,
-        protocol_infos,
-        alias_infos,
-    });
+    let scanned = std::sync::Arc::new(scan_source_files(&files, dep_name));
     // Only cache a result derived from every file being read successfully —
     // caching a partial result under this fingerprint would make a transient read failure
     // (e.g. a lock from a concurrent `beamtalk build`) sticky until the fingerprint changes.
-    if all_read {
+    if scanned.all_read {
         cache.lock().unwrap_or_else(PoisonError::into_inner).insert(
-            search_dir.to_path_buf(),
+            search_dir.clone(),
             (fingerprint, std::sync::Arc::clone(&scanned)),
         );
     }
