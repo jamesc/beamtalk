@@ -742,7 +742,7 @@ class_self_new_declared(ClassName, Keys, InitMap) when is_map(InitMap) ->
     end.
 
 %% The fast `self new:`: `Module:__new_unchecked/1` with the error wrapping
-%% `run_plain_new/3` gives `Module:new/0,1` (a direct call, no argument list).
+%% `run_plain_new/2` gives `Module:new/0,1` (a direct call, no argument list).
 -spec run_unchecked_new(module(), map()) -> term().
 run_unchecked_new(Module, InitMap) ->
     try

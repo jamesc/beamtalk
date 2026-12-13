@@ -15,6 +15,7 @@ use crate::core_erlang::{CoreErlangGenerator, Result};
 use super::ClassSendArgs;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, Literal, MessageSelector};
 
@@ -169,7 +170,9 @@ impl CoreErlangGenerator {
 
     /// BT-6058: the keys of a lone map-literal argument when every key is a
     /// symbol literal (`#{#a => x, #b => y}`), in source order and
-    /// de-duplicated; `None` for anything else (a variable, a computed key, a
+    /// de-duplicated and sorted (the order is irrelevant to the runtime's
+    /// subset check, and a canonical order lets call sites with the same keys
+    /// share one cache entry); `None` for anything else (a variable, a computed key, a
     /// non-literal argument, an empty map). Only then is the init-key set
     /// known at the call site.
     pub(in crate::core_erlang) fn literal_atom_keys(
@@ -190,6 +193,7 @@ impl CoreErlangGenerator {
                 keys.push(name.to_string());
             }
         }
+        keys.sort();
         Some(keys)
     }
 
@@ -244,15 +248,15 @@ impl CoreErlangGenerator {
                 // Hoist the arguments' preludes ahead of the call.
                 let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
                 if let Some(keys) = literal_keys {
-                    let call_doc = docvec![
-                        "call 'beamtalk_class_instantiation':'class_self_new_declared'(",
-                        Self::class_self_name_doc(),
-                        ", ",
-                        Self::atom_list_doc(&keys),
-                        ", ",
-                        args_doc,
-                        ")"
-                    ];
+                    let call_doc = form::call(
+                        "beamtalk_class_instantiation",
+                        "class_self_new_declared",
+                        [
+                            Self::class_self_name_doc(),
+                            Self::atom_list_doc(&keys),
+                            args_doc,
+                        ],
+                    );
                     return Ok(Some(self.close_prelude(&args_preamble, call_doc, "NewRes")));
                 }
                 let call_doc = docvec![

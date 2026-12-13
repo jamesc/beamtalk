@@ -255,7 +255,7 @@ enum NewWithArgsShape {
     EmptyCollectionError,
     /// An opaque `native:` representation: `new/1` raises.
     OpaqueNativeError,
-    /// The validating `new/1` (and its `new_unchecked/1` twin).
+    /// The validating `new/1` (and its `__new_unchecked/1` twin).
     Checked,
 }
 
@@ -948,7 +948,7 @@ impl CoreErlangGenerator {
 
     /// Which `new/1` a value class gets. The single decision behind both the
     /// body (`generate_value_type_new_with_args`) and the export list, so
-    /// `new_unchecked/1` is exported exactly when the validating `new/1` it
+    /// `__new_unchecked/1` is exported exactly when the validating `new/1` it
     /// twins is emitted (BT-6058).
     fn new_with_args_shape(class: &ClassDefinition) -> NewWithArgsShape {
         let name = class.name.name.as_str();

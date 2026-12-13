@@ -41,8 +41,8 @@ fn literal_atom_keys_take_the_declared_call() {
     );
     let both = extract_core_fn(&code, "'class_both:label:'/3 = fun").expect("class method");
     assert!(
-        both.contains(", ['radius', 'label'], "),
-        "keys are de-duplicated, in source order. Got:\n{both}"
+        both.contains(", ['label', 'radius'], "),
+        "keys are de-duplicated and sorted. Got:\n{both}"
     );
 }
 
