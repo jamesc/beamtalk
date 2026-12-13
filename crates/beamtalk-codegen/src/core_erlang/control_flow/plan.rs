@@ -97,15 +97,17 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     pub span: Span,
     /// When `true`, thread locals as direct fun parameters instead of a `StateAcc` map.
     ///
-    /// Set when the loop body has no field mutations or self-sends.
-    /// Eliminates per-iteration `maps:get` / `maps:put` overhead; the `StateAcc`
+    /// Set by [`ModeChoice::select`] for a letrec loop outside the REPL whose condition
+    /// has no state effects (BT-6097): the body is not read, a field write rebinds
+    /// `Self` as a carried family. Eliminates per-iteration `maps:get` / `maps:put` overhead; the `StateAcc`
     /// map is only rebuilt once at loop exit (in the false arm).
     pub use_direct_params: bool,
     /// When `true`, use a flat tuple as the foldl accumulator instead of a `StateAcc` map.
     ///
-    /// Set for `do:`, `collect:`, `select:`/`reject:`, `inject:into:` (Group B — foldl-based)
-    /// when the body has only local variable mutations (no field writes, no self-sends,
-    /// no complex control flow that generates `StateAcc`-dependent code).
+    /// Set by [`ModeChoice::select`] for a foldl list op (`do:`, `collect:`,
+    /// `select:`/`reject:`, `inject:into:`, ...) outside the REPL (BT-6097): the body is
+    /// not read. A value-type field write rides the `{Acc, Self}` wrapper
+    /// (`FoldFamilySlots`); `Fault::ForceStateAccFold` is the oracle build that turns it off.
     ///
     /// Eliminates per-iteration `maps:get` / `maps:put` for locally-threaded vars.
     /// The accumulator becomes `{Var1, Var2, ..., VarN}` (for `do:`; the bare
@@ -331,8 +333,9 @@ pub(in crate::core_erlang) fn condition_has_state_effects(
 impl ThreadingPlan {
     /// Creates a `ThreadingPlan` for a letrec-based loop body (whileTrue:, timesRepeat:, etc.).
     ///
-    /// Sets `use_direct_params = true` when the body has no field mutations or
-    /// self-sends, eliminating per-iteration `maps:get`/`maps:put` overhead.
+    /// Sets `use_direct_params = true` outside the REPL unless the condition has state
+    /// effects ([`ModeChoice::select`]), eliminating per-iteration `maps:get`/`maps:put`
+    /// overhead.
     ///
     /// Only valid for letrec loops where each variable can be passed as a fun parameter.
     pub fn new_for_letrec(
@@ -346,9 +349,9 @@ impl ThreadingPlan {
     /// Creates a `ThreadingPlan` for a foldl list-op body with tuple accumulator
     /// optimization (`do:`, `collect:`, `select:`/`reject:`, `inject:into:`).
     ///
-    /// Sets `use_tuple_acc = true` when eligible: body has only simple local variable
-    /// mutations (no field writes, no self-sends, no complex control flow). Replaces per-iteration `StateAcc` map operations
-    /// with a flat tuple accumulator.
+    /// Sets `use_tuple_acc = true` outside the REPL ([`ModeChoice::select`]), whatever
+    /// the body does. Replaces per-iteration `StateAcc` map operations with a flat tuple
+    /// accumulator.
     ///
     /// `kind` declares this call site's canonical `TupleAcc` gate-slot
     /// count ([`ListOpKind::gate_slots`]) at construction time — independent
