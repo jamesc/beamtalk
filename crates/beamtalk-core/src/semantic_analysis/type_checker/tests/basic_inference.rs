@@ -882,7 +882,7 @@ fn the_match_arm_walk_reaches_the_classifier_on_a_raw_parse() {
     );
     let hierarchy = ClassHierarchy::build(&module).0;
     TypeChecker::new().check_normalised_module(
-        &crate::ast::normalize::NormalisedModule::prepared(&module),
+        &crate::ast::normalize::NormalisedModule::unchecked_for_test(&module),
         &hierarchy,
     );
 }

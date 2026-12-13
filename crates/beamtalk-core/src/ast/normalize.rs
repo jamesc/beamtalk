@@ -314,6 +314,15 @@ impl<'m> NormalisedModule<'m> {
         Self(Cow::Borrowed(module))
     }
 
+    /// Wraps `module` **without** checking it, so a test can hand the type
+    /// checker a raw parse to reach a downstream assertion (the classifier's
+    /// "uncanonicalised unary loop" guard). Never use outside tests.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn unchecked_for_test(module: &'m Module) -> Self {
+        Self(Cow::Borrowed(module))
+    }
+
     /// The canonical tree, owned or borrowed.
     #[must_use]
     pub fn into_cow(self) -> Cow<'m, Module> {
