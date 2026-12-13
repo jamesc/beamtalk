@@ -646,8 +646,9 @@ mod tests {
         let actor_source = "Actor subclass: MyActor\n  run => 42\n";
         let actor_tokens = lex_with_eof(actor_source);
         let (actor_module, _) = parse(actor_tokens);
-        let cross_file_classes =
-            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&actor_module);
+        let package = beamtalk_core::semantic_analysis::PackageContext::new().with_classes(
+            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&actor_module),
+        );
 
         let test_source = r"Object subclass: TestFile
 
@@ -662,7 +663,7 @@ mod tests {
             test_source,
             parse_diags,
             ProjectDiagnosticContext {
-                cross_file_classes,
+                package: Some(&package),
                 ..Default::default()
             },
         )
@@ -840,17 +841,15 @@ mod tests {
         let test_source = std::fs::read_to_string(test.join("foo_test.bt")).unwrap();
         let tokens = lex_with_eof(&test_source);
         let (module, parse_diags) = parse(tokens);
-        let cross_file_classes =
-            beamtalk_core::semantic_analysis::ClassHierarchy::cross_file_class_infos(
-                &all_class_infos,
-                &module,
-            );
+        let package =
+            beamtalk_core::semantic_analysis::PackageContext::new().with_classes(all_class_infos);
         let diags = analyse_file(
             &module,
             &test_source,
             parse_diags,
             ProjectDiagnosticContext {
-                cross_file_classes,
+                package: Some(&package),
+                exclude_own_classes: true,
                 ..Default::default()
             },
         )
@@ -1055,14 +1054,16 @@ mod tests {
             })
             .expect("consumer.bt should be among the parsed files");
 
+        let package = beamtalk_core::semantic_analysis::PackageContext::new()
+            .with_protocols(all_protocol_infos)
+            .with_protocol_defs(all_protocol_defs)
+            .with_aliases(all_alias_infos);
         let diags = analyse_file(
             &module,
             &source,
             parse_diags,
             ProjectDiagnosticContext {
-                pre_loaded_protocols: all_protocol_infos,
-                pre_loaded_protocol_defs: all_protocol_defs,
-                pre_loaded_aliases: all_alias_infos,
+                package: Some(&package),
                 options: beamtalk_core::CompilerOptions {
                     knowledge_scope:
                         beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete,

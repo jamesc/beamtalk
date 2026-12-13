@@ -10,6 +10,7 @@
 //! its warnings-carrying result.
 
 use crate::core_erlang::primitive_bindings::PrimitiveBindingTable;
+use beamtalk_core::semantic_analysis::PackageContext;
 use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
@@ -72,8 +73,11 @@ pub struct CodegenOptions {
     /// ADR 0050 Phase 4: pre-loaded class entries from BEAM metadata.
     /// Injected into the `ClassHierarchy` before codegen so user-defined REPL
     /// classes are visible to `is_actor_class` and related checks.
-    pub(in crate::core_erlang) pre_class_hierarchy:
-        Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
+    ///
+    /// Held in [`PackageContext`], which also carries the aliases and
+    /// protocol sources below: the options of N files share one allocation
+    /// ([`Self::with_package`]) instead of each owning copies.
+    pub(in crate::core_erlang) package: std::sync::Arc<PackageContext>,
     /// Override for codegen diagnostics flag.
     /// `None` = read from `BEAMTALK_CODEGEN_DIAGNOSTICS` env var at generator creation.
     /// `Some(true/false)` = override the env var (used by tests).
@@ -93,21 +97,6 @@ pub struct CodegenOptions {
     /// `List` written back to `method_return_types` before codegen.
     pub(in crate::core_erlang) native_type_registry:
         Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>>,
-    /// Type alias declarations (`type Name = ...`) from other
-    /// modules in the same compilation unit — the codegen counterpart of
-    /// `AnalysisContext`/`ClassHierarchyContext`'s `pre_loaded_aliases`.
-    /// Merged with this module's own `module.type_aliases` via
-    /// `AliasRegistry::from_module_declarations_with_pre_loaded` so a
-    /// cross-module alias reference resolves to a `user_type` reference in
-    /// generated `-spec`/`-type` attributes instead of falling through to
-    /// `any()`.
-    pub(in crate::core_erlang) pre_loaded_aliases:
-        Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
-    /// Source identity (path + text) of every provision-bearing protocol
-    /// this module's `uses:` lines may flatten (ADR 0127 §3, "Source
-    /// locations"). See [`Self::with_protocol_sources`].
-    pub(in crate::core_erlang) protocol_sources:
-        beamtalk_core::semantic_analysis::ProtocolSourceMap,
 }
 
 impl CodegenOptions {
@@ -121,14 +110,12 @@ impl CodegenOptions {
             class_superclass_index: std::collections::HashMap::new(),
             source_path: None,
             stdlib_mode: false,
-            pre_class_hierarchy: Vec::new(),
+            package: std::sync::Arc::default(),
             codegen_diagnostics: None,
             inject_verifier_violation: false,
             beamtalk_version: None,
             otp_release: None,
             native_type_registry: None,
-            pre_loaded_aliases: Vec::new(),
-            protocol_sources: std::collections::HashMap::new(),
         }
     }
 
@@ -228,7 +215,18 @@ impl CodegenOptions {
         mut self,
         classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
     ) -> Self {
-        self.pre_class_hierarchy = classes;
+        std::sync::Arc::make_mut(&mut self.package).set_classes(classes);
+        self
+    }
+
+    /// The package-level knowledge shared by every file of the compilation
+    /// unit — cross-file classes, aliases and protocol sources — in place of
+    /// [`Self::with_class_hierarchy`], [`Self::with_pre_loaded_aliases`] and
+    /// [`Self::with_protocol_sources`], so N files' options point at one
+    /// [`PackageContext`] rather than each carrying a copy.
+    #[must_use]
+    pub fn with_package(mut self, package: std::sync::Arc<PackageContext>) -> Self {
+        self.package = package;
         self
     }
 
@@ -270,7 +268,7 @@ impl CodegenOptions {
         mut self,
         aliases: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     ) -> Self {
-        self.pre_loaded_aliases = aliases;
+        std::sync::Arc::make_mut(&mut self.package).set_aliases(aliases);
         self
     }
 
@@ -289,7 +287,7 @@ impl CodegenOptions {
         mut self,
         protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
     ) -> Self {
-        self.protocol_sources = protocol_sources;
+        std::sync::Arc::make_mut(&mut self.package).set_protocol_sources(protocol_sources);
         self
     }
 }

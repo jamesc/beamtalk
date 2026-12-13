@@ -1305,12 +1305,16 @@ impl LanguageService for SimpleLanguageService {
                 // pipeline can validate it agrees with the class declared
                 // here — see `ProjectDiagnosticContext::source_file_stem`'s doc.
                 let source_file_stem = file.file_stem().map(std::string::ToString::to_string);
+                // This file's view of the project: everything the index holds
+                // except the file's own contribution (so it differs per file).
+                let package = beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(cross_file_classes)
+                    .with_protocols(pre_loaded_protocols)
+                    .with_protocol_defs(pre_loaded_protocol_defs)
+                    .with_aliases(pre_loaded_aliases);
                 let ctx = crate::queries::diagnostic_provider::ProjectDiagnosticContext {
                     options,
-                    cross_file_classes,
-                    pre_loaded_protocols,
-                    pre_loaded_protocol_defs,
-                    pre_loaded_aliases,
+                    package: Some(&package),
                     native_type_registry: self
                         .file_native_types
                         .get(file)

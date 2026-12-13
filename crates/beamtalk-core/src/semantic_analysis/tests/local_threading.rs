@@ -181,12 +181,13 @@ fn a_writing_block_passed_to_then_is_an_escaping_block() {
 #[test]
 fn block_passed_to_a_shadowed_class_escapes_to_a_class_method() {
     let src = in_value("CvA onEvent: [:e | t := t + 1]\nt");
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(declared_by(
+        "dep",
+        "Object subclass: CvA\n  class onEvent: b => b value\n",
+    ));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by(
-            "dep",
-            "Object subclass: CvA\n  class onEvent: b => b value\n",
-        ));
+        .with_package(&package);
     let diags = analyse_full(&parse_bt(&src), ctx).result.diagnostics;
     let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
     assert_eq!(s6.len(), 1, "{diags:?}");

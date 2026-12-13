@@ -175,10 +175,10 @@ Base subclass: Child
     };
 
     // Use the full analysis pipeline (same as the build command)
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(vec![base_info]);
     let result = crate::semantic_analysis::analyse_full(
         &module,
-        crate::semantic_analysis::AnalysisContext::default()
-            .with_pre_loaded_classes(vec![base_info]),
+        crate::semantic_analysis::AnalysisContext::default().with_package(&package),
     );
     let dnu_warnings: Vec<_> = result
         .diagnostics

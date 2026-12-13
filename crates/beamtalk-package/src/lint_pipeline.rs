@@ -55,7 +55,7 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 use beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use beamtalk_core::semantic_analysis::{
-    ClassHierarchy, KnowledgeScope, ProtocolSourceMap, TypeMap,
+    ClassHierarchy, KnowledgeScope, PackageContext, ProtocolSourceMap, TypeMap,
 };
 use beamtalk_core::source_analysis::{
     Diagnostic, DiagnosticSubject, Severity, Span, lex_with_eof, parse,
@@ -522,9 +522,15 @@ pub fn analyse_package(
     let mut seen_alias_collisions = HashSet::new();
     let mut provision_diags = Vec::new();
 
+    // Built once, shared by every target below.
+    let package = PackageContext::new()
+        .with_classes(class_infos)
+        .with_protocols(protocol_infos)
+        .with_protocol_defs(protocol_defs)
+        .with_protocol_sources(protocol_sources)
+        .with_aliases(alias_infos);
+
     for target in targets {
-        let cross_file_classes =
-            ClassHierarchy::cross_file_class_infos(&class_infos, &target.module);
         // `collect_lint_files`'s `stubs/` exclusion only covers its
         // directory walk, so a direct `stubs/lists.bt` target is recognised
         // here.
@@ -552,11 +558,8 @@ pub fn analyse_package(
                     known_erlang_modules: file_known_modules,
                     ..Default::default()
                 },
-                cross_file_classes,
-                pre_loaded_protocols: protocol_infos.clone(),
-                pre_loaded_protocol_defs: protocol_defs.clone(),
-                pre_loaded_protocol_sources: protocol_sources.clone(),
-                pre_loaded_aliases: alias_infos.clone(),
+                package: Some(&package),
+                exclude_own_classes: true,
                 native_type_registry: native_type_registry.cloned(),
                 diagnostics_overrides: diagnostics_overrides.clone(),
                 is_stub_file,
@@ -574,7 +577,7 @@ pub fn analyse_package(
         // has a span in the *protocol's* file, so it is held back and
         // published once, in that file, after the loop. An `@expect` in the
         // protocol's provided method suppresses it.
-        diagnostics_policy::apply_protocol_expect_directives(&protocol_defs, &mut diags);
+        diagnostics_policy::apply_protocol_expect_directives(package.protocol_defs(), &mut diags);
         let (provisions, own): (Vec<_>, Vec<_>) =
             diags.into_iter().partition(|d| d.provision.is_some());
         provision_diags.extend(provisions);
@@ -592,7 +595,7 @@ pub fn analyse_package(
     dedupe_provision_diagnostics(provision_diags)
         .into_iter()
         .filter_map(|diagnostic| {
-            let (path, source) = provision_report_target(&diagnostic, &protocol_sources)?;
+            let (path, source) = provision_report_target(&diagnostic, package.protocol_sources())?;
             Some(ProvisionDiagnostic {
                 path,
                 source: source.to_string(),
