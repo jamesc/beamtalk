@@ -34,7 +34,7 @@ cargo build --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 just test-rust           # fast tier: cargo-nextest over every test binary (minus the corpus tier) + doctests
-just test-rust-shard 2   # one `slice:2/N` shard of the fast tier, as CI's `test-rust (2)` runs it (N = `linux_rust_shards` in the Justfile)
+just test-rust-shard 2   # one `slice:2/N` shard of the fast tier, as CI's `test-rust (2)` runs it (N = the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`)
 just check-rust-linux-partition  # proves the N shards together run every fast-tier test exactly once
 just test-benches-smoke  # criterion benches in test mode, one pass each (~1-2 min serial); nightly only, not in `ci` (BT-3886)
 just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059); nightly only, not in `ci`
@@ -1148,15 +1148,42 @@ doc-comment rendering regresses, check those three suites in that order.
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
 
-`just ci` runs what `ci.yml` runs (BT-6047). `scripts/ci/ci-recipes.toml` is the
-one table: it maps each `ci.yml` job to the `just` recipes it calls, and lists
+### The CI table (BT-6086, ADR 0159 decision 8)
+
+`scripts/ci/ci-table.toml` is the one place to change what CI runs. Per `ci.yml` job it
+holds the ADR group, the job's `needs`, the `changes` outputs that gate it, its shard
+count and its `just` recipes; and, as `[gate.*]`, every path gate. Its readers:
+
+- `ci.yml`'s `changes` job: `bt-ci ci-table shards` is the `shards` output, and the `test-rust`
+  and `test-corpus` matrices are `fromJSON(needs.changes.outputs.shards)['<job>']`;
+  `bt-ci ci-table gates` computes every path-gate output (and `erlang_order`) from the
+  `[gate.*]` tables, so no pattern list is written in the workflow.
+- The Justfile: `linux_rust_shards` is the `test-rust` row's `shards`, and `just ci-changed`
+  asks `bt-ci ci-table match <gate>` for each skip it makes (`rust` is CI's own gate;
+  `workspace`, `parity`, `cluster`, `erlang` and `install` are `scope = "local"`).
+- `bt-ci ci-table check` (part of `just test-ci-ok`): each row agrees with `ci.yml` (the job
+  exists, its `needs` and the `changes` outputs its `if:` reads), every `ci.yml` job has a
+  row, a sharded job's matrix is the table expression and not a literal, the Justfile and the
+  corpus-tier action read the count from the table, and `corpus.yml` and `platform-checks.yml`
+  (no `changes` job there, so a literal list) match the table's numbers.
+- `just check-ci-recipes` (part of `lint`): see below.
+
+To change a shard count, edit `shards` in the table; to gate a job on other paths, edit its
+`[gate.*]`; the check names anything else that has to follow. The recipe lists in the
+workflow's steps stay in `ci.yml` (a step carries its name, `if:` and environment), and the
+check keeps them equal to the table's `recipes`.
+
+`just ci` runs what `ci.yml` runs (BT-6047). `scripts/ci/ci-recipes.toml` keeps the rest
+of that mapping: it lists
 the recipes `just ci` does not run (`[ci_only]`: `test-desktop` needs the Tauri
 system packages, `otp-matrix` only prints a matrix, `test-fixture-readers` is a
 subset of `test-corpus`), each with a reason. `just check-ci-recipes` (part of
 `lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
-on that list, when a row no longer matches `ci.yml`, or when `ci-changed` leaves a
+on that list, when a row of `ci-table.toml` no longer matches `ci.yml`, or when `ci-changed` leaves a
 recipe out without a `[ci_changed_skips]` reason. Add a CI job's recipes to the
-table, and to a `ci-group-*` recipe, in the same change.
+table, and to a `ci-group-*` recipe, in the same change. The `ci-group-*` recipes below are
+how `just ci` schedules the recipes on one machine (ports, `nice`, the rebar3 build dir); the
+shard counts and path gates are the table's.
 
 After one `just build`, `ci` runs seven groups concurrently, then `ci-group-relocation` alone (the two CPU-bound Rust ones under `nice`, so the groups that start BEAM nodes, whose tests have timeouts, are not starved) and prints each one's
 time; a failed group's last 200 log lines are printed at the end, and every log is
@@ -1227,9 +1254,9 @@ which the macOS legs use, buckets per binary. `ci-ok` needs the one job id
 `test-rust`, so a failed or skipped shard fails it as the single job did, and no
 branch-protection rule changes.
 
-- **The count** is `linux_rust_shards` in the `Justfile`, one number. The matrix
-  lists shards `1..N`, and `scripts/ci/test_ci_platforms.py` fails if it does not.
-  The shard table of ADR 0159 decision 8 will own it.
+- **The count** is the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`, one
+  number (BT-6086). The `Justfile`'s `linux_rust_shards` reads it, and the matrix is
+  built from it by the `changes` job, so none of them can differ.
 - **Every test runs once.** `just check-rust-linux-partition` (shard 2) lists the
   unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
@@ -1407,6 +1434,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci nextest-partition FULL SHARD...` | sharded nextest runs cover every test exactly once (`just check-rust-platform-partition`) | `check_nextest_partition.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
 | `bt-ci ci-budget [--runs N]` | the median wall-clock and runner-minutes of recent pull-request runs against the target (`just ci-budget`; `just test-ci-ok` runs its tests); `nightly.yml` runs it daily | new (BT-6087) |
+| `bt-ci ci-table shards\|count\|gates\|match\|check` | the reader of `scripts/ci/ci-table.toml` (BT-6086): shard matrices, path gates, and the check that the table agrees with the workflows | the `matches` shell in `changes`, `ci-changed`'s pattern arrays, `linux_rust_shards` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
 
 Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the `gh api` HTTP-status parser, the exit codes
@@ -1443,7 +1471,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
-| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
+| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
 
 ### Opt-in CI checks
 

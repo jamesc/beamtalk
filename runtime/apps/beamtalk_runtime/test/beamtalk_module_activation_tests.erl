@@ -519,6 +519,13 @@ load_app_invalid_basename_skipped_test() ->
 
 %% A loaded module carrying `beamtalk_source = ["path.bt"]` returns the path
 %% (covers the `[Path] when is_list(Path)` clause of extract_source_path/1).
+%%
+%% The module is loaded from an absolute beam path inside a temp package
+%% (`beamtalk.toml` above its `ebin`), so `code:which/1` is absolute and the
+%% resolution never reads the node's current directory. `code:load_binary/3`
+%% with a bare synthetic name leaves `code:which/1` relative, and the marker
+%% lookup and package-root walk would then start from whatever cwd an earlier
+%% test left behind (BT-6143).
 extract_source_path_with_attribute_test() ->
     Mod = bt_test_source_attr_mod,
     Forms = [
@@ -526,13 +533,19 @@ extract_source_path_with_attribute_test() ->
         {attribute, 2, beamtalk_source, ["src/Foo.bt"]},
         {attribute, 3, export, []}
     ],
-    ok = beamtalk_test_module:load(Mod, Forms),
+    Pkg = create_temp_dir(),
+    Ebin = filename:join(Pkg, "ebin"),
+    ok = filelib:ensure_path(Ebin),
+    ok = file:write_file(filename:join(Pkg, "beamtalk.toml"), <<"[package]\n">>),
+    Mod = beamtalk_test_module:load_from_dir(Ebin, Forms),
     try
         %% BT-4940: the embedded package-relative path is resolved at run time.
         Path = beamtalk_module_activation:extract_source_path(Mod),
-        ?assert(lists:suffix("src/Foo.bt", Path))
+        ?assert(lists:suffix("src/Foo.bt", Path)),
+        ?assertEqual(filename:join(Pkg, "src/Foo.bt"), Path)
     after
-        purge_mod(Mod)
+        purge_mod(Mod),
+        remove_temp_dir_recursive(Pkg)
     end.
 
 %%% ============================================================================

@@ -15,7 +15,7 @@
 //! The analysis produces diagnostics and metadata used by the code generator.
 
 use crate::ast::{Module, normalize};
-use crate::source_analysis::{Diagnostic, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticSubject, Span};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -84,7 +84,7 @@ pub mod test_helpers;
 /// naming the project's real package (BT-3684).
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
-pub use alias_registry::{AliasInfo, AliasRegistry};
+pub use alias_registry::{AliasInfo, AliasRegistry, SeededDiagnostic};
 pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;
@@ -111,7 +111,7 @@ pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
 pub use name_resolver::NameResolver;
-pub use package_context::PackageContext;
+pub use package_context::{AliasCollision, PackageContext};
 pub use pattern_bindings::{extract_match_arm_bindings, extract_pattern_bindings};
 pub use protocol_registry::{ProtocolInfo, ProtocolRegistry};
 pub use protocol_source::{ProtocolSource, ProtocolSourceMap};
@@ -1222,9 +1222,13 @@ fn register_type_aliases(
         // declarations cannot affect: take that outcome, and leave in the
         // consulted surface what seeding here would have.
         result.alias_registry = seeding.registry.clone();
-        result
-            .diagnostics
-            .extend(seeding.diagnostics.iter().cloned());
+        result.diagnostics.extend(
+            seeding
+                .diagnostics
+                .iter()
+                .filter(|d| !skips_alias_collision(package, d))
+                .cloned(),
+        );
         for name in &seeding.consulted_names {
             consulted::record_name(name);
         }
@@ -1240,13 +1244,25 @@ fn register_type_aliases(
             package.aliases(),
             current_package,
         );
-        result.diagnostics.extend(diagnostics);
+        result.diagnostics.extend(
+            diagnostics
+                .into_iter()
+                .map(|seeded| seeded.diagnostic)
+                .filter(|d| !skips_alias_collision(package, d)),
+        );
     }
     if !module.type_aliases.is_empty() {
         let alias_diags = result.alias_registry.register_module(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
+        );
+        let alias_diags = drop_reported_local_collisions(
+            module,
+            package,
+            current_package,
+            (&result.class_hierarchy, &result.protocol_registry),
+            alias_diags,
         );
         result.diagnostics.extend(alias_diags);
     }
@@ -1268,7 +1284,7 @@ fn seed_package_aliases(
     own_alias_names: &HashSet<&EcoString>,
     pre_loaded_aliases: &[Arc<AliasInfo>],
     current_package: Option<&str>,
-) -> (Vec<Diagnostic>, bool) {
+) -> (Vec<SeededDiagnostic>, bool) {
     let mut diagnostics = Vec::new();
     let mut scanned = false;
     if !stdlib_protocols::is_stdlib_package(current_package) {
@@ -1287,7 +1303,7 @@ fn seed_package_aliases(
                 .collect();
         if !baked_stdlib_aliases.is_empty() {
             scanned = true;
-            diagnostics.extend(registry.add_pre_loaded_shared(
+            diagnostics.extend(registry.add_pre_loaded_attributed(
                 baked_stdlib_aliases,
                 hierarchy,
                 protocols,
@@ -1302,7 +1318,7 @@ fn seed_package_aliases(
             .filter(|a| !own_alias_names.contains(&a.name))
             .cloned()
             .collect();
-        diagnostics.extend(registry.add_pre_loaded_shared(
+        diagnostics.extend(registry.add_pre_loaded_attributed(
             cross_file_aliases,
             hierarchy,
             protocols,
@@ -1310,6 +1326,72 @@ fn seed_package_aliases(
         ));
     }
     (diagnostics, scanned)
+}
+
+/// Whether `diagnostic` is a pre-loaded alias collision the caller reports
+/// itself ([`PackageContext::alias_collisions`]), so a file's analysis leaves it
+/// out: it is a fact about the package, not about the file being analysed.
+fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
+    package.alias_collisions_reported_by_caller()
+        && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// `diagnostics` (from registering `module`'s own aliases) without the
+/// "already defined as a class/protocol" error for an alias the package reports
+/// as a collision itself ([`PackageContext::alias_collisions`]): both describe
+/// one clash, and the package-level report is the one that is shown, once. An
+/// alias is recognised by its name span, so no other diagnostic is touched.
+fn drop_reported_local_collisions(
+    module: &Module,
+    package: &PackageContext,
+    current_package: Option<&str>,
+    (hierarchy, protocols): (&ClassHierarchy, &ProtocolRegistry),
+    diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    if !package.alias_collisions_reported_by_caller() {
+        return diagnostics;
+    }
+    let reported: HashSet<EcoString> = package
+        .alias_collisions(current_package)
+        .into_iter()
+        .map(|collision| collision.alias)
+        .chain(package.reported_alias_names().iter().cloned())
+        .collect();
+    let covered: HashSet<Span> = module
+        .type_aliases
+        .iter()
+        .filter(|alias| {
+            reported.contains(&alias.name.name)
+                && (hierarchy.has_class(&alias.name.name)
+                    || protocols.has_protocol(&alias.name.name))
+        })
+        .map(|alias| alias.name.span)
+        .collect();
+    diagnostics
+        .into_iter()
+        .filter(|d| {
+            !(d.category == Some(crate::source_analysis::DiagnosticCategory::Type)
+                && d.subject.is_none()
+                && covered.contains(&d.span)
+                && d.severity == crate::source_analysis::Severity::Error)
+        })
+        .collect()
+}
+
+impl PackageContext {
+    /// The package's pre-loaded alias collisions for `current_package`: an alias
+    /// named like a class or a protocol, or declared twice differently. Found
+    /// once per package (the same cached seeding every file replays) and
+    /// attributed to the file that declares the colliding alias, so every
+    /// surface reports each collision once, in that file.
+    #[must_use]
+    pub fn alias_collisions(&self, current_package: Option<&str>) -> Vec<AliasCollision> {
+        self.alias_seeding(current_package, || {
+            build_alias_seeding(self, current_package)
+        })
+        .collisions
+        .clone()
+    }
 }
 
 /// The package's alias seeding, when a file's alias registration can take it as
@@ -1401,7 +1483,7 @@ fn build_alias_seeding(
         trait_expansion::known_package(current_package),
     );
     let mut registry = AliasRegistry::new();
-    let (diagnostics, scanned) = seed_package_aliases(
+    let (attributed, scanned) = seed_package_aliases(
         &mut registry,
         &hierarchy,
         &protocols,
@@ -1409,6 +1491,18 @@ fn build_alias_seeding(
         package.aliases(),
         current_package,
     );
+    let collisions = attributed
+        .iter()
+        .filter(|s| s.diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
+        .filter_map(|s| {
+            Some(package_context::AliasCollision {
+                file: s.file.clone(),
+                alias: s.alias.clone()?,
+                diagnostic: s.diagnostic.clone(),
+            })
+        })
+        .collect();
+    let diagnostics = attributed.into_iter().map(|s| s.diagnostic).collect();
     let consulted_names = if stdlib_protocols::is_stdlib_package(current_package) {
         Vec::new()
     } else {
@@ -1423,6 +1517,7 @@ fn build_alias_seeding(
     package_context::AliasSeeding {
         registry,
         diagnostics,
+        collisions,
         scanned,
         consulted_names,
     }

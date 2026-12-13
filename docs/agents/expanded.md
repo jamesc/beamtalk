@@ -640,7 +640,7 @@ Detailed coding standards are in `docs/development/`:
 ### CI Commands
 
 ```bash
-just ci                      # Run everything ci.yml runs (groups in parallel; table in scripts/ci/ci-recipes.toml)
+just ci                      # Run everything ci.yml runs (groups in parallel; the table of jobs, shards and path gates is scripts/ci/ci-table.toml, the CI-only list scripts/ci/ci-recipes.toml)
 just build                   # Build Rust + Erlang runtime
 just test                    # Rust + stdlib + BUnit + runtime tests
 just test-stdlib             # Compiled language feature tests (~14s)

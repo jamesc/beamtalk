@@ -12,7 +12,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::{PackageContext, without_alias_seeding_replay};
 
 fn aliases(package: &str, src: &str) -> Vec<AliasInfo> {
-    AliasRegistry::extract_package_alias_infos(&parse_bt(src), Some(package))
+    AliasRegistry::extract_package_alias_infos(&parse_bt(src), Some(package), None)
 }
 
 /// A package whose aliases collide with a class, a protocol and each other, with
@@ -151,6 +151,7 @@ fn changing_the_package_drops_its_alias_seeding() {
         crate::semantic_analysis::package_context::AliasSeeding {
             registry: AliasRegistry::new(),
             diagnostics: Vec::new(),
+            collisions: Vec::new(),
             scanned: false,
             consulted_names: Vec::new(),
         }

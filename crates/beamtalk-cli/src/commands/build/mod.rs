@@ -31,13 +31,12 @@ use tracing::{debug, error, info, instrument};
 
 use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
 
-use super::OutputFormat;
-
 mod changes;
 mod class_index;
 mod environment;
 pub(crate) mod native;
 mod outputs;
+mod package_inputs;
 mod sources;
 mod stubs;
 mod surface_key;
@@ -50,9 +49,9 @@ pub(crate) use changes::{
 };
 pub(crate) use class_index::{
     CachedAst, FileIndex, Pass1Index, build_class_index, build_class_module_index,
-    collect_all_alias_infos, collect_all_class_infos, collect_project_alias_infos,
-    collect_sibling_src_alias_infos, flatten_package_class_infos, package_trait_users,
-    reject_dependency_class_clashes, reject_test_class_clashes, scan_source_file,
+    collect_all_alias_infos, collect_all_class_infos, collect_sibling_src_alias_infos,
+    flatten_package_class_infos, package_trait_users, reject_dependency_class_clashes,
+    reject_test_class_clashes, scan_source_file,
 };
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity,
@@ -64,6 +63,9 @@ pub(crate) use native::{
 pub(crate) use outputs::{
     PackageBuildOutputs, build_alias_metadata, build_class_metadata, generate_package_corpus,
     generate_package_outputs,
+};
+pub(crate) use package_inputs::{
+    MergedPackageInputs, NativeScope, PackageCompileInputs, resolve_native_registry,
 };
 #[cfg(test)]
 pub(crate) use sources::compile_file;
@@ -81,7 +83,10 @@ pub(crate) use stubs::{
 // its own defining submodule, so re-exporting them unconditionally would be
 // an unused-import warning under `-D warnings` in a non-test build.
 // `beamtalk test` pre-loads package and dependency protocols (BT-4446).
-pub(crate) use class_index::{collect_all_protocol_infos, collect_project_protocol_infos};
+#[cfg(test)]
+pub(crate) use class_index::{
+    collect_all_protocol_infos, collect_project_alias_infos, collect_project_protocol_infos,
+};
 #[cfg(test)]
 pub(crate) use native::{
     NativeLockState, aggregate_native_dependencies, check_native_module_collisions,
@@ -281,28 +286,26 @@ pub(crate) fn pass2_inputs(
     dep_ctx: &DependencyContext,
     options: &beamtalk_core::CompilerOptions,
 ) -> Pass2Inputs {
+    let scope = NativeScope::Build {
+        has_manifest: build_env.pkg_manifest().is_some(),
+        stdlib_mode: options.stdlib_mode,
+    };
+    let mut known_erlang_modules =
+        beamtalk_core::ffi_type_specs::collect_installed_erlang_modules();
+    known_erlang_modules.extend_modules(package_inputs::project_known_modules(
+        &build_env.project_root,
+        scope,
+    ));
     let options = beamtalk_core::CompilerOptions {
-        known_erlang_modules: beamtalk_core::ffi_type_specs::collect_known_erlang_modules(
-            &build_env.project_root,
-        ),
+        known_erlang_modules,
         ..options.clone()
     };
 
-    // ADR 0075: Extract type specs from OTP and dependency .beam files.
-    // Results are cached in _build/type_cache/ - incremental builds read zero
-    // .beam files when the cache is fresh.
-    let auto_extract_registry = extract_type_specs(
-        &build_env.layout,
-        build_env.pkg_manifest().is_some(),
-        options.stdlib_mode,
-    );
-    // ADR 0075 full resolution chain over the auto-extracted registry.
-    let resolved_registry = resolve_package_type_registry(
-        &build_env.project_root,
-        auto_extract_registry,
-        &dep_ctx.resolved_deps,
-        Some(OutputFormat::Text),
-    );
+    // ADR 0075: auto-extracted type specs from OTP and dependency .beam files
+    // (cached in `_build/type_cache/`: incremental builds read zero .beam
+    // files when the cache is fresh), resolved through the full stub chain.
+    let resolved_registry =
+        resolve_native_registry(&build_env.project_root, scope, &dep_ctx.resolved_deps);
     let stub_diagnostics: Vec<_> = resolved_registry.diagnostics().cloned().collect();
     let ResolvedTypeRegistry {
         registry,
@@ -336,6 +339,8 @@ pub(crate) fn new_compile_context<'a>(
                 .with_protocol_defs(index.all_protocol_defs.clone())
                 .with_protocol_sources(index.all_protocol_sources.clone())
                 .with_aliases(index.all_alias_infos.clone())
+                // Reported once by the build, in the declaring file.
+                .with_alias_collisions_reported_by_caller()
                 .into_shared(),
         },
         dep_registry: if index.dep_registry.is_empty() {
@@ -443,6 +448,18 @@ fn execute_build_passes(
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
     let compile_ctx = new_compile_context(build_env, &index, native_type_registry);
     fail_on_broken_stubs(&stub_diagnostics, options, &compile_ctx)?;
+    // BT-6135: the package's alias collisions, once, in the declaring file;
+    // like a broken stub they fail the build before any file compiles.
+    let alias_collisions = crate::beam_compiler::report_alias_collisions(&compile_ctx, options);
+    if crate::beam_compiler::diagnostics_are_errors(
+        &alias_collisions,
+        options,
+        &compile_ctx.diagnostics_overrides,
+    ) {
+        error!("Build failed for type alias collisions");
+        miette::bail!("build failed: type alias collisions");
+    }
+    let stub_diagnostics = [stub_diagnostics, alias_collisions].concat();
 
     // Collect ALL module names for .app generation (both changed and unchanged),
     // but only compile changed files.

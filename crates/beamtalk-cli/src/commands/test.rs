@@ -25,10 +25,12 @@ use std::fs;
 use std::time::Instant;
 use tracing::{debug, info, instrument, warn};
 
+use super::build::{MergedPackageInputs, NativeScope, PackageCompileInputs};
 #[cfg(test)]
 use super::fixture::test_compile_scope;
 use super::fixture::{FixtureCompiler, FixtureScope, fixture_module_name};
 use super::util;
+use super::util::collect_beam_module_names;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::lint_pipeline::find_package_root;
 use beamtalk_package::manifest;
@@ -39,18 +41,6 @@ use execution::{TestResults, execute_tests};
 
 /// Per-package class module indexes: package root → (`class_module_index`, `class_superclass_index`).
 type PkgClassIndexes = HashMap<Utf8PathBuf, (HashMap<String, String>, HashMap<String, String>)>;
-
-/// [`build_merged_class_indexes`]'s return: per-package indexes, the merged
-/// class-name→module-name/superclass-name indexes, and the merged
-/// `ClassInfo`/`AliasInfo` collections.
-type MergedClassIndexes = (
-    PkgClassIndexes,
-    HashMap<String, String>,
-    HashMap<String, String>,
-    Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
-    Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-);
 
 // ──────────────────────────────────────────────────────────────────────────
 // Test discovery from AST
@@ -473,36 +463,6 @@ fn find_test_files(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
     FileWalker::test_files().walk(dir)
 }
 
-/// Collect BEAM module names from `.beam` files in a directory.
-///
-/// Each `.beam` file's stem is returned as a module name (e.g. `bt@my_app@counter`).
-/// Only `.beam` files are considered; `.core`, `.app`, and other files are skipped.
-fn collect_beam_module_names(ebin_dir: &Utf8Path) -> Result<Vec<String>> {
-    let mut modules = Vec::new();
-
-    if !ebin_dir.exists() {
-        return Ok(modules);
-    }
-
-    for entry in fs::read_dir(ebin_dir)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read ebin directory '{ebin_dir}'"))?
-    {
-        let entry = entry.into_diagnostic()?;
-        let path = Utf8PathBuf::from_path_buf(entry.path())
-            .map_err(|_| miette::miette!("Non-UTF-8 path in '{}'", ebin_dir))?;
-
-        if path.extension() == Some("beam")
-            && let Some(stem) = path.file_stem()
-        {
-            modules.push(stem.to_string());
-        }
-    }
-
-    modules.sort();
-    Ok(modules)
-}
-
 /// Canonicalize `path` to an absolute form; fall back to the original if canonicalization fails.
 ///
 /// Used to normalize package root paths before deduplication so that `"."` (relative CWD)
@@ -702,6 +662,9 @@ struct TestPipeline {
     suppress_warnings: bool,
     /// Discovered packages: `(canonical_root, manifest)`.
     discovered_packages: Vec<(Utf8PathBuf, manifest::PackageManifest)>,
+    /// Per-package compile inputs, in `discovered_packages` order. Holds each
+    /// package's dependencies, resolved once at the start of the run.
+    package_inputs: Vec<PackageCompileInputs>,
     /// Package root to package name mapping.
     pkg_root_to_name: HashMap<Utf8PathBuf, String>,
     /// Per-package class module indexes.
@@ -893,7 +856,7 @@ pub fn run_tests(
         test_files,
         build_dir,
         core_output_dir_guard.snapshot_only(),
-        warnings,
+        &package_build_options(warnings, optimize),
         jobs,
     )?;
     pipeline.optimize_beam = optimize.optimize;
@@ -915,7 +878,7 @@ pub fn run_tests(
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
         build_packages(env, &mut pipeline)?;
-        refresh_native_analysis_inputs(env, &mut pipeline);
+        refresh_native_analysis_inputs(&mut pipeline);
     }
 
     compile_fixtures(&mut pipeline)?;
@@ -1002,259 +965,52 @@ fn discover_packages_with_manifests(
     Ok(pkgs)
 }
 
-/// Build per-package class indexes and a merged combined index.
-///
-/// Per-package indexes let each test file see only its own package's classes,
-/// preventing false cross-package class name collisions when running tests
-/// from a parent directory containing multiple packages. The merged index is
-/// used for fixture compilation (which can reference any package's classes).
-///
-/// Returns `(pkg_class_indexes, class_module_index, class_superclass_index,
-/// all_class_infos, all_alias_infos, all_protocol_infos)`. The protocol infos
-/// are every package's `src/` protocols plus its dependencies' exported ones,
-/// the same set `beamtalk build` pre-loads (`build_class_index`), so a test
-/// file resolves a package protocol — and `P class` (ADR 0144) — as `build`
-/// does (BT-4446).
-#[allow(clippy::too_many_lines)] // linear merge pipeline (per package: src + deps), as `build_class_index`
-fn build_merged_class_indexes(
-    env: &Env,
-    discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
-) -> MergedClassIndexes {
-    let mut pkg_class_indexes: PkgClassIndexes = HashMap::new();
-    let mut class_module_index: HashMap<String, String> = HashMap::new();
-    let mut class_superclass_index: HashMap<String, String> = HashMap::new();
-    // Collect source and dep ClassInfos/AliasInfos separately, then merge
-    // via collect_all_class_infos/collect_all_alias_infos for a single
-    // unified collection point each.
-    let mut source_class_infos: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo> =
-        Vec::new();
-    let mut dep_class_infos: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo> =
-        Vec::new();
-    let mut source_alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo> =
-        Vec::new();
-    let mut dep_alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo> =
-        Vec::new();
-    let mut source_protocol_infos: Vec<
-        beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo,
-    > = Vec::new();
-    let mut dep_protocol_infos: Vec<
-        beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo,
-    > = Vec::new();
-    for (pkg_root, pkg) in discovered_packages {
-        let mut pkg_src = None;
-        let src_dir = pkg_root.join("src");
-        if let Ok(src_files) = super::build::collect_source_files_from_dir(&src_dir) {
-            let source_root = src_dir.exists().then_some(src_dir);
-            if let Ok((pkg_class_map, pkg_super_map, class_infos, cached_asts)) =
-                super::build::build_class_module_index(
-                    &src_files,
-                    source_root.as_deref(),
-                    &pkg.name,
-                )
-            {
-                pkg_class_indexes.insert(
-                    pkg_root.clone(),
-                    (pkg_class_map.clone(), pkg_super_map.clone()),
-                );
-                class_module_index.extend(pkg_class_map);
-                class_superclass_index.extend(pkg_super_map);
-                // Flattened below, once this package's dependencies (and so
-                // their protocols) are resolved.
-                pkg_src = Some((class_infos, cached_asts));
-            }
-            // Same-package `src/` type-alias declarations (ADR 0108), so a
-            // test/fixture file can reference a stdlib-declared `type X =
-            // ...` alias — mirrors `build`'s own `collect_project_alias_infos`
-            // call in `class_index.rs`'s `build_class_index`.
-            source_alias_infos.extend(super::build::collect_project_alias_infos(
-                &src_files, &pkg.name,
-            ));
-            source_protocol_infos.extend(super::build::collect_project_protocol_infos(&src_files));
-        }
-        // Load dependency class metadata so the type checker and validator
-        // can resolve cross-package class references in test files.
-        let dep_options = beamtalk_core::CompilerOptions::default();
-        let mut dep_protocol_defs = Vec::new();
-        match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
-            Ok(resolved_deps) => {
-                for dep in &resolved_deps {
-                    dep_protocol_defs.extend(dep.protocol_defs.iter().cloned());
-                    for (class_name, module_name) in &dep.class_module_index {
-                        class_module_index.insert(class_name.clone(), module_name.clone());
-                        // BT-4094: each test file compiles against its own
-                        // package's index (`class_index_for_file`), not the
-                        // merged one — so the dependency entries must land
-                        // here too. Without them a direct-called `sealed`
-                        // dependency class method misses the codegen
-                        // registry and falls back to the `bt@<snake>`
-                        // heuristic (`bt@catalina`) instead of
-                        // `bt@<package>@<module>`, failing at runtime with
-                        // `undef`. Fixtures were unaffected because they
-                        // compile against the merged index above.
-                        if let Some((pkg_map, _)) = pkg_class_indexes.get_mut(pkg_root) {
-                            pkg_map.insert(class_name.clone(), module_name.clone());
-                        }
-                    }
-                    dep_class_infos.extend(dep.class_infos.clone());
-                    dep_alias_infos.extend(dep.alias_infos.clone());
-                    dep_protocol_infos.extend(dep.protocol_infos.clone());
-                }
-            }
-            Err(e) => {
-                warn!(
-                    error = %e,
-                    "Failed to resolve dependencies for test pipeline; \
-                     dependency classes may not be available"
-                );
-            }
-        }
-
-        // `beamtalk test` builds the `src/` index per package, so flatten
-        // cross-file trait provisions here as `build` does (BT-3673): a typed
-        // call to a provided method on a `src/` class whose trait lives in
-        // another file must not report "does not understand".
-        if let Some((mut class_infos, cached_asts)) = pkg_src {
-            super::build::flatten_package_class_infos(
-                &mut class_infos,
-                &cached_asts,
-                dep_protocol_defs,
-                &pkg.name,
-            );
-            source_class_infos.extend(class_infos);
-        }
-    }
-
-    // Single unified collection of all ClassInfo/AliasInfo from all sources.
-    // Fixture ClassInfo is added later in compile_fixtures() via
-    // pipeline.all_class_infos.extend(fixture_class_infos).
-    // To add a new .bt source location, add its ClassInfo/AliasInfo slice here.
-    let all_class_infos =
-        super::build::collect_all_class_infos(&[&source_class_infos, &dep_class_infos]);
-    let all_alias_infos =
-        super::build::collect_all_alias_infos(&[&source_alias_infos, &dep_alias_infos]);
-    let all_protocol_infos =
-        super::build::collect_all_protocol_infos(&[&source_protocol_infos, &dep_protocol_infos]);
-
-    (
-        pkg_class_indexes,
-        class_module_index,
-        class_superclass_index,
-        all_class_infos,
-        all_alias_infos,
-        all_protocol_infos,
-    )
-}
-
-/// Compute the ADR 0075 FFI type registry for this test run.
-///
-/// Mirrors `beamtalk build`'s per-package resolution chain (auto-extract →
-/// dependency stubs → project-local stubs, `crate::commands::build::stubs`)
-/// for every discovered package, merged together via `apply_overrides` —
-/// and `beamtalk lint`'s stdlib fallback (`extract_stdlib_type_specs`,
-/// BT-3606) when no package was discovered at all and the test files live
-/// under a `stdlib/` tree (which has no `beamtalk.toml` to discover).
-///
-/// Without this, `(Erlang mod) fn:` calls in `.bt` test files type-check as
-/// `Dynamic` under `beamtalk test` regardless of the module's real `-spec`,
-/// unlike `beamtalk build`/`beamtalk lint` — see `generate_core_file`'s
-/// `native_type_registry` param.
-///
-/// Returns `None` when neither case applies (e.g. a bare directory of
-/// `.bt` files with no `beamtalk.toml` and no `stdlib/` ancestry), matching
-/// this function's pre-existing (implicit) behaviour.
-fn compute_native_type_registry(
-    env: &Env,
-    discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
+/// The FFI type registry for a run with no discovered package whose test files
+/// live under a `stdlib/` tree (which has no `beamtalk.toml` to discover):
+/// `beamtalk lint`'s stdlib fallback (`extract_stdlib_type_specs`, BT-3606).
+/// `None` for a bare directory of `.bt` files with no `beamtalk.toml` and no
+/// `stdlib/` ancestry.
+fn stdlib_target_native_registry(
     test_files: &[Utf8PathBuf],
 ) -> Option<std::sync::Arc<NativeTypeRegistry>> {
-    if discovered_packages.is_empty() {
-        let is_stdlib_target = test_files
-            .iter()
-            .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()));
-        return if is_stdlib_target {
-            beamtalk_package::native_type_specs::extract_stdlib_type_specs()
-                .map(std::sync::Arc::new)
-        } else {
-            None
-        };
-    }
-
-    let mut merged = NativeTypeRegistry::default();
-    let mut merged_any = false;
-    for (pkg_root, _pkg) in discovered_packages {
-        let layout = BuildLayout::new(pkg_root.clone());
-
-        // Resolve (fetch/compile) dependencies *before* auto-extracting FFI
-        // specs — `extract_type_specs` scans dependency `.beam` files on
-        // disk, which don't exist yet on a cold `_build/deps/` until
-        // `ensure_deps_resolved` compiles them. `beamtalk build`
-        // (`execute_build_passes`, `build/mod.rs`) resolves dependencies
-        // before its own `extract_type_specs` call for the same reason;
-        // getting this backwards would silently fall back to `Dynamic` for
-        // a dependency's native FFI calls on a fresh checkout/CI runner —
-        // exactly the `build`/`test` drift this function exists to close.
-        let dep_options = beamtalk_core::CompilerOptions::default();
-        let resolved_deps = match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
-            Ok(deps) => deps,
-            Err(e) => {
-                warn!(
-                    error = %e,
-                    "Failed to resolve dependencies for FFI type registry; \
-                     dependency native modules' FFI calls may fall back to Dynamic"
-                );
-                Vec::new()
-            }
-        };
-        // Includes the package's compiled `native/test/` helpers (BT-5186).
-        let auto_extract =
-            beamtalk_package::native_type_specs::extract_project_test_type_specs(&layout);
-
-        let pkg_registry = super::build::resolve_package_type_registry(
-            pkg_root,
-            auto_extract,
-            &resolved_deps,
-            Some(super::OutputFormat::Text),
-        )
-        .registry;
-
-        if let Some(reg) = pkg_registry {
-            merged.apply_overrides(reg);
-            merged_any = true;
-        }
-    }
-
-    merged_any.then(|| std::sync::Arc::new(merged))
-}
-
-/// Project-known Erlang modules for the `unresolved_ffi` check, merged across
-/// every discovered package (BT-4022). Seeded with the installed set so loose
-/// test files (no discovered package) still get the check.
-fn collect_known_erlang_modules_for(
-    discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
-) -> beamtalk_core::ffi_type_specs::KnownErlangModules {
-    let mut known = beamtalk_core::ffi_type_specs::collect_installed_erlang_modules();
-    for (pkg_root, _pkg) in discovered_packages {
-        known.extend_modules(
-            beamtalk_core::ffi_type_specs::collect_project_known_erlang_modules(pkg_root),
-        );
-        // The package's compiled `native/test/` helpers, which live outside
-        // the build's native ebin (BT-5186).
-        if let Some(helpers) = beamtalk_core::ffi_type_specs::project_test_helper_ebin_dir(pkg_root)
-            && let Ok(modules) = collect_beam_module_names(&helpers)
-        {
-            known.extend_modules(modules.into_iter().collect());
-        }
-    }
-    known
+    test_files
+        .iter()
+        .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
+        .then(beamtalk_package::native_type_specs::extract_stdlib_type_specs)
+        .flatten()
+        .map(std::sync::Arc::new)
 }
 
 /// Recompute the analysis inputs that read compiled native/hex-dep output
 /// (known Erlang modules, FFI type registry) after `build_packages` has
-/// produced it (BT-4809).
-fn refresh_native_analysis_inputs(env: &Env, pipeline: &mut TestPipeline) {
-    pipeline.known_erlang_modules = collect_known_erlang_modules_for(&pipeline.discovered_packages);
-    pipeline.native_type_registry =
-        compute_native_type_registry(env, &pipeline.discovered_packages, &pipeline.test_files);
+/// produced it (BT-4809), reusing the dependencies resolved at the start.
+fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) {
+    for package in &mut pipeline.package_inputs {
+        package.refresh_native(NativeScope::Test);
+    }
+    pipeline.known_erlang_modules =
+        MergedPackageInputs::known_erlang_modules(&pipeline.package_inputs);
+    pipeline.native_type_registry = if pipeline.discovered_packages.is_empty() {
+        stdlib_target_native_registry(&pipeline.test_files)
+    } else {
+        MergedPackageInputs::native_type_registry(&pipeline.package_inputs)
+    };
+}
+
+/// The compiler options a package of this run is built — and its dependencies
+/// resolved — with: what `beamtalk build` gets for the same flags.
+fn package_build_options(
+    warnings: super::WarningFlags,
+    optimize: super::OptimizeFlag,
+) -> beamtalk_core::CompilerOptions {
+    beamtalk_core::CompilerOptions {
+        stdlib_mode: false,
+        allow_primitives: false,
+        warnings_as_errors: warnings.warnings_as_errors,
+        suppress_warnings: warnings.no_warnings,
+        optimize_beam: optimize.optimize,
+        ..Default::default()
+    }
 }
 
 /// Initialize the test pipeline: discover packages and build class indexes.
@@ -1264,7 +1020,7 @@ fn initialize_pipeline(
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
     snapshot_only: bool,
-    warnings: super::WarningFlags,
+    build_options: &beamtalk_core::CompilerOptions,
     jobs: usize,
 ) -> Result<TestPipeline> {
     let discovered_packages = discover_packages_with_manifests(&test_path, &test_files)?;
@@ -1278,33 +1034,46 @@ fn initialize_pipeline(
         .map(|(root, pkg)| (root.clone(), pkg.name.clone()))
         .collect();
 
-    let (
-        pkg_class_indexes,
+    // One input set per package, its dependencies resolved once with the run's
+    // own options (`build` then finds them fresh). `src/` and dependency
+    // classes, aliases and protocols mirror what `beamtalk build` pre-loads, so
+    // a test file resolves a package protocol — and `P class` (ADR 0144) — as
+    // `build` does (BT-4446).
+    let package_inputs: Vec<PackageCompileInputs> = discovered_packages
+        .iter()
+        .map(|(pkg_root, pkg)| {
+            PackageCompileInputs::for_package(env, pkg_root, pkg, build_options, NativeScope::Test)
+        })
+        .collect();
+    let MergedPackageInputs {
+        per_package_index: pkg_class_indexes,
         class_module_index,
         class_superclass_index,
-        all_class_infos,
-        mut all_alias_infos,
-        package_protocol_infos,
-    ) = build_merged_class_indexes(env, &discovered_packages);
+        class_infos: all_class_infos,
+        alias_infos: mut all_alias_infos,
+        protocol_infos: package_protocol_infos,
+    } = MergedPackageInputs::merge(&package_inputs);
 
     // See `collect_sibling_src_alias_infos`'s doc: only engages when
     // manifest-based discovery found nothing at all, so a real manifest'd
-    // project's own `src/` (already covered by `build_merged_class_indexes`
-    // above) is never double-scanned.
+    // project's own `src/` (already covered by the package inputs above) is
+    // never double-scanned.
     if discovered_packages.is_empty() {
         let extra_aliases = super::build::collect_sibling_src_alias_infos(&test_path);
         all_alias_infos =
             super::build::collect_all_alias_infos(&[&all_alias_infos, &extra_aliases]);
     }
 
-    let native_type_registry = compute_native_type_registry(env, &discovered_packages, &test_files);
-
-    // BT-4022: project-known Erlang modules for the `unresolved_ffi` check.
-    // This is the pre-build view (whatever a previous build left on disk plus
-    // the `native/` sources); `run_tests` recomputes it via
-    // `refresh_native_analysis_inputs` once `build_packages` has compiled the
-    // native/hex deps (BT-4809).
-    let known_erlang_modules = collect_known_erlang_modules_for(&discovered_packages);
+    // ADR 0075 FFI type registry (BT-4022 known Erlang modules): the pre-build
+    // view (whatever a previous build left on disk plus the `native/`
+    // sources); `run_tests` recomputes both via `refresh_native_analysis_inputs`
+    // once `build_packages` has compiled the native/hex deps (BT-4809).
+    let native_type_registry = if discovered_packages.is_empty() {
+        stdlib_target_native_registry(&test_files)
+    } else {
+        MergedPackageInputs::native_type_registry(&package_inputs)
+    };
+    let known_erlang_modules = MergedPackageInputs::known_erlang_modules(&package_inputs);
 
     Ok(TestPipeline {
         test_path,
@@ -1313,10 +1082,11 @@ fn initialize_pipeline(
         snapshot_only,
         native_type_registry,
         known_erlang_modules,
-        warnings_as_errors: warnings.warnings_as_errors,
-        optimize_beam: false,
-        suppress_warnings: warnings.no_warnings,
+        warnings_as_errors: build_options.warnings_as_errors,
+        optimize_beam: build_options.optimize_beam,
+        suppress_warnings: build_options.suppress_warnings,
         discovered_packages,
+        package_inputs,
         pkg_root_to_name,
         pkg_class_indexes,
         class_module_index,
@@ -1781,16 +1551,13 @@ fn resolve_load_directives(
 /// runtime class registry is keyed by bare name, so it would replace the
 /// dependency's class for the whole run (ADR 0070 §3). `build` has already
 /// checked the package's `src/` classes.
-fn reject_test_class_clashes(env: &Env, pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
-    let deps = super::deps::ensure_deps_resolved(
-        env,
-        pkg_root,
-        &beamtalk_core::CompilerOptions::default(),
-    )
-    .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
+fn reject_test_class_clashes(
+    pkg_root: &Utf8Path,
+    deps: &[super::deps::path::ResolvedDependency],
+) -> Result<()> {
     let test_files =
         super::build::collect_source_files_from_dir(&pkg_root.join("test")).unwrap_or_default();
-    super::build::reject_test_class_clashes(&test_files, pkg_root, &deps)
+    super::build::reject_test_class_clashes(&test_files, pkg_root, deps)
 }
 
 /// Phase 2: Build all discovered packages so their `.beam` files are available.
@@ -1798,28 +1565,45 @@ fn reject_test_class_clashes(env: &Env, pkg_root: &Utf8Path, pkg_name: &str) -> 
 /// Ensures package-defined classes are compiled and their `on_load` hooks
 /// will register them in the class registry when loaded during the test run.
 fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
-    for (pkg_root, pkg) in &pipeline.discovered_packages {
+    for ((pkg_root, pkg), inputs) in pipeline
+        .discovered_packages
+        .iter()
+        .zip(&mut pipeline.package_inputs)
+    {
         let pkg_layout = BuildLayout::new(pkg_root);
         let ebin_dir = pkg_layout.ebin_dir();
         super::human_line(
             pipeline.format,
             &format!("Building package '{}'...", pkg.name),
         );
-        let build_options = beamtalk_core::CompilerOptions {
-            stdlib_mode: false,
-            allow_primitives: false,
-            warnings_as_errors: pipeline.warnings_as_errors,
-            suppress_warnings: pipeline.suppress_warnings,
-            optimize_beam: pipeline.optimize_beam,
-            ..Default::default()
-        };
+        let build_options = package_build_options(
+            super::WarningFlags {
+                warnings_as_errors: pipeline.warnings_as_errors,
+                no_warnings: pipeline.suppress_warnings,
+            },
+            super::OptimizeFlag {
+                optimize: pipeline.optimize_beam,
+            },
+        );
         super::build::build(env, pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
             format!(
                 "Failed to build package '{}' before running tests",
                 pkg.name
             )
         })?;
-        reject_test_class_clashes(env, pkg_root, &pkg.name)?;
+        // A dependency resolve that failed at the start of the run is retried
+        // here and fails hard, as the clash check always did.
+        inputs
+            .resolve_again_if_failed(env, &build_options)
+            .wrap_err_with(|| {
+                format!("Failed to resolve dependencies of package '{}'", pkg.name)
+            })?;
+        reject_test_class_clashes(pkg_root, &inputs.resolved_deps).wrap_err_with(|| {
+            format!(
+                "Test classes of package '{}' clash with its dependencies",
+                pkg.name
+            )
+        })?;
         let modules = collect_beam_module_names(&ebin_dir)?;
         debug!(count = modules.len(), "Discovered package modules");
         pipeline.package_modules.extend(modules);

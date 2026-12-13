@@ -27,6 +27,36 @@ pub(crate) fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Collect BEAM module names from `.beam` files in a directory.
+///
+/// Each `.beam` file's stem is returned as a module name (e.g. `bt@my_app@counter`).
+/// Only `.beam` files are considered; `.core`, `.app`, and other files are skipped.
+pub(crate) fn collect_beam_module_names(ebin_dir: &Utf8Path) -> Result<Vec<String>> {
+    let mut modules = Vec::new();
+
+    if !ebin_dir.exists() {
+        return Ok(modules);
+    }
+
+    for entry in fs::read_dir(ebin_dir)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to read ebin directory '{ebin_dir}'"))?
+    {
+        let entry = entry.into_diagnostic()?;
+        let path = Utf8PathBuf::from_path_buf(entry.path())
+            .map_err(|_| miette::miette!("Non-UTF-8 path in '{}'", ebin_dir))?;
+
+        if path.extension() == Some("beam")
+            && let Some(stem) = path.file_stem()
+        {
+            modules.push(stem.to_string());
+        }
+    }
+
+    modules.sort();
+    Ok(modules)
+}
+
 /// Build the BEAM module name for a user-code file stem (`bt@<normalised-stem>`).
 ///
 /// ADR 0016: all user-code modules use the `bt@` prefix. The stem is normalised

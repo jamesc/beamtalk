@@ -68,6 +68,19 @@ use crate::semantic_analysis::type_checker::{
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
+/// A diagnostic from seeding pre-loaded aliases, with the alias it is about
+/// and the file that alias is declared in (`None` for a cycle, which names
+/// several aliases, and for an alias whose file is unknown).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeededDiagnostic {
+    /// The diagnostic; its span lies in `file`.
+    pub diagnostic: Diagnostic,
+    /// The file declaring the alias the diagnostic is about.
+    pub file: Option<EcoString>,
+    /// The name of that alias.
+    pub alias: Option<EcoString>,
+}
+
 /// Information about a type alias in the registry.
 ///
 /// **DDD Context:** Semantic Analysis — Value Object
@@ -107,6 +120,16 @@ pub struct AliasInfo {
     pub package: Option<EcoString>,
     /// Source span of the `type Name = ...` declaration (for diagnostics).
     pub span: Span,
+    /// Path of the file that declares this alias, when its caller knows it
+    /// (`None` for the baked stdlib snapshot, a REPL turn and
+    /// [`Self::from_definition`]'s raw output). [`span`](Self::span) is an
+    /// offset into *this* file, so a diagnostic about the alias is reported
+    /// against it — see [`PackageContext::alias_collisions`]. Part of the
+    /// alias's identity: two declarations in different files are never "the
+    /// same declaration" to [`AliasRegistry::add_pre_loaded`].
+    ///
+    /// [`PackageContext::alias_collisions`]: crate::semantic_analysis::PackageContext::alias_collisions
+    pub file: Option<EcoString>,
 }
 
 impl AliasInfo {
@@ -126,6 +149,7 @@ impl AliasInfo {
             is_internal: def.is_internal,
             package: None,
             span: def.span,
+            file: None,
         }
     }
 }
@@ -480,13 +504,22 @@ impl AliasRegistry {
     /// lint`, and the compiler port's project scope (BT-4378) — so the
     /// `uses:`/`internal` seeding boundary in [`Self::add_pre_loaded`] sees
     /// the same package on every surface.
+    ///
+    /// `file` is the path of the file `module` was parsed from, stamped as
+    /// [`AliasInfo::file`] so a diagnostic about an alias is reported against
+    /// the file that declares it (`None` when the caller has no path).
     #[must_use]
-    pub fn extract_package_alias_infos(module: &Module, package: Option<&str>) -> Vec<AliasInfo> {
+    pub fn extract_package_alias_infos(
+        module: &Module,
+        package: Option<&str>,
+        file: Option<&str>,
+    ) -> Vec<AliasInfo> {
         let mut infos = Self::extract_alias_infos(module);
-        if let Some(package) = package {
-            for info in &mut infos {
+        for info in &mut infos {
+            if let Some(package) = package {
                 info.package = Some(package.into());
             }
+            info.file = file.map(EcoString::from);
         }
         infos
     }
@@ -605,7 +638,24 @@ impl AliasRegistry {
         protocol_registry: &ProtocolRegistry,
         current_package: Option<&str>,
     ) -> Vec<Diagnostic> {
-        let mut diagnostics = Vec::new();
+        self.add_pre_loaded_attributed(aliases, hierarchy, protocol_registry, current_package)
+            .into_iter()
+            .map(|seeded| seeded.diagnostic)
+            .collect()
+    }
+
+    /// [`Self::add_pre_loaded_shared`], pairing each diagnostic with the file
+    /// its span lies in: the [`AliasInfo::file`] of the alias it is about
+    /// (`None` for a cycle, which names several aliases, and for an alias whose
+    /// file is unknown). All of [`Self::add_pre_loaded`]'s rules apply.
+    pub fn add_pre_loaded_attributed(
+        &mut self,
+        aliases: impl IntoIterator<Item = Arc<AliasInfo>>,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        current_package: Option<&str>,
+    ) -> Vec<SeededDiagnostic> {
+        let mut diagnostics: Vec<SeededDiagnostic> = Vec::new();
         for info in aliases {
             // Seeding-boundary exclusion: an internal alias is seeded only
             // when it belongs to the package currently being compiled (or
@@ -623,24 +673,32 @@ impl AliasRegistry {
             // Unrecorded: collisions are keyed through the alias-seeding
             // marker below, not through every pre-loaded alias name (BT-4791).
             if hierarchy.has_class_unrecorded(&info.name) {
-                diagnostics.push(namespace_collision(
-                    Declared::TypeAlias,
-                    Existing::Class,
-                    Origin::PreLoaded,
-                    &info.name,
-                    info.span,
-                ));
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: namespace_collision(
+                        Declared::TypeAlias,
+                        Existing::Class,
+                        Origin::PreLoaded,
+                        &info.name,
+                        info.span,
+                    ),
+                    file: info.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
             if protocol_registry.has_protocol_unrecorded(&info.name) {
-                diagnostics.push(namespace_collision(
-                    Declared::TypeAlias,
-                    Existing::Protocol,
-                    Origin::PreLoaded,
-                    &info.name,
-                    info.span,
-                ));
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: namespace_collision(
+                        Declared::TypeAlias,
+                        Existing::Protocol,
+                        Origin::PreLoaded,
+                        &info.name,
+                        info.span,
+                    ),
+                    file: info.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
@@ -660,35 +718,24 @@ impl AliasRegistry {
                 // genuinely different aliases that happen to share a name
                 // are extremely unlikely to also share every other field.
                 // (`span` is a byte offset local to whichever file produced
-                // it, not a globally unique id, so in principle two distinct
-                // same-package files could coincidentally declare `Foo` with
-                // identical RHS text at the same offset and be silently
-                // coalesced here instead of flagged — `AliasInfo` has no
-                // file-path field to rule this out precisely. Accepted as a
-                // vanishingly unlikely trade-off against the alternative:
-                // every project with a singly-declared dependency alias
-                // failing lint/build outright.)
+                // it, so the comparison includes `AliasInfo::file`: two files
+                // that coincidentally declare `Foo` with identical RHS text at
+                // the same offset are still two declarations. A caller that
+                // does not know the files leaves them `None` on both sides and
+                // keeps the old, vanishingly unlikely, coalescing.)
                 if **existing == *info {
                     continue;
                 }
 
-                diagnostics.push(
-                    Diagnostic::error(
-                        format!(
-                            "Pre-loaded type alias `{}` collides with another type alias of the same name",
-                            info.name
-                        ),
-                        info.span,
-                    )
-                    .with_hint(format!(
-                        "Rename one of the `{}` type aliases — cross-package alias name collisions \
-                         always have a zero-cost workaround (write the expansion, or re-declare a \
-                         local alias under a different name)",
-                        info.name
-                    ))
-                    .with_category(DiagnosticCategory::Type)
-                    .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
-                );
+                let (host, message, hint) = alias_clash_report(existing, &info, current_package);
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: Diagnostic::error(message, host.span)
+                        .with_hint(hint)
+                        .with_category(DiagnosticCategory::Type)
+                        .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
+                    file: host.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
@@ -714,7 +761,11 @@ impl AliasRegistry {
         let (cycles, _resolution_order) = find_cycles(&self.aliases);
         for (cycle, cycle_span) in cycles {
             if self.reported_cycles.insert(canonical_cycle_key(&cycle)) {
-                diagnostics.push(cycle_diagnostic(&cycle, cycle_span));
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: cycle_diagnostic(&cycle, cycle_span),
+                    file: None,
+                    alias: None,
+                });
             }
         }
 
@@ -954,6 +1005,59 @@ fn namespace_collision_diagnostic(
         name,
         span,
     ))
+}
+
+/// Which alias a clash between two same-named pre-loaded aliases is reported
+/// on, and what it says. A clash between the package's own alias and a
+/// dependency's (or the stdlib's) is reported on the package's own
+/// declaration — the file the user can edit — and names the other file.
+/// Between two aliases of the same side, the one seeded second (`info`) is the
+/// one reported.
+fn alias_clash_report<'a>(
+    existing: &'a AliasInfo,
+    info: &'a AliasInfo,
+    current_package: Option<&str>,
+) -> (&'a AliasInfo, String, String) {
+    let is_own = |alias: &AliasInfo| {
+        current_package.is_some() && alias.package.as_deref() == current_package
+    };
+    if is_own(existing) == is_own(info) {
+        return (
+            info,
+            format!(
+                "Pre-loaded type alias `{}` collides with another type alias of the same name",
+                info.name
+            ),
+            format!(
+                "Rename one of the `{}` type aliases — cross-package alias name collisions \
+                 always have a zero-cost workaround (write the expansion, or re-declare a \
+                 local alias under a different name)",
+                info.name
+            ),
+        );
+    }
+    let (host, other) = if is_own(existing) {
+        (existing, info)
+    } else {
+        (info, existing)
+    };
+    let elsewhere = match (other.file.as_deref(), other.package.as_deref()) {
+        (Some(file), _) => format!("`{file}`"),
+        (None, Some(package)) => format!("package `{package}`"),
+        (None, None) => "a dependency".to_string(),
+    };
+    (
+        host,
+        format!(
+            "Type alias `{}` collides with a type alias of the same name declared in {elsewhere}",
+            info.name
+        ),
+        format!(
+            "Rename the `{}` type alias here, or write its expansion — a name declared by a \
+             dependency or the stdlib cannot be renamed from this package",
+            info.name
+        ),
+    )
 }
 
 /// DFS visitation state for [`find_cycles`] — standard white/grey/black
@@ -1714,6 +1818,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
         aliases.insert(
@@ -1724,6 +1830,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
         aliases.insert(
@@ -1734,6 +1842,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
 
@@ -1885,6 +1995,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2001,6 +2113,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2244,6 +2358,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2446,6 +2562,7 @@ mod tests {
             is_internal,
             package: package.map(EcoString::from),
             span: span(),
+            file: None,
         }
     }
 

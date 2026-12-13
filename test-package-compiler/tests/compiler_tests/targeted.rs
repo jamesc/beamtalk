@@ -2158,6 +2158,8 @@ fn stdlib_set(core: &Core) {
         &[
             "'new'/0",
             "'new'/1",
+            // BT-6058: the unvalidated twin of `new/1`.
+            "'__new_unchecked'/1",
             "'size'/1",
             "'isEmpty'/1",
             "'includes:'/2",

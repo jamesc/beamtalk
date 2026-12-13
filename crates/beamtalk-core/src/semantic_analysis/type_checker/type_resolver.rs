@@ -1438,6 +1438,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry
     }
@@ -1559,6 +1561,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let ann = TypeAnnotation::Simple(ident("B"));
@@ -1612,6 +1616,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let ann = TypeAnnotation::Simple(ident("B"));
@@ -1655,6 +1661,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         let ann = TypeAnnotation::Union {
             types: vec![
@@ -1731,6 +1739,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
@@ -1738,6 +1748,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let ann = TypeAnnotation::Simple(ident("A"));
@@ -1777,6 +1789,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         for level in 1..=40 {
             let prev = format!("L{}", level - 1);
@@ -1792,6 +1806,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             });
         }
 
@@ -2192,6 +2208,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let dt = DeclaredType::Simple("RestartStrategy".into());
@@ -2222,6 +2240,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
@@ -2229,6 +2249,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let dt = DeclaredType::Simple("B".into());

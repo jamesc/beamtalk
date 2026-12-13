@@ -11,6 +11,7 @@ use std::fs;
 use tracing::{debug, warn};
 
 use super::environment::{BuildEnvironment, DependencyContext, package_identity};
+use super::package_inputs::DependencyInputs;
 
 /// Cached AST from Pass 1 — holds the source text, parsed `Module`, and any
 /// parse diagnostics so Pass 2 can skip re-reading and re-parsing the same file.
@@ -169,38 +170,29 @@ pub(crate) fn build_class_index(
     // Track direct vs transitive dependencies for W0302 warnings.
     let dep_registry = dependency_registry_for(&dep_ctx.resolved_deps);
 
-    // Collect dependency ClassInfo/ProtocolInfo/AliasInfo separately, then
-    // merge with source-side infos via the collect_all_* helpers.
-    let mut dep_class_infos = Vec::new();
-    let mut dep_protocol_infos = Vec::new();
-    let mut dep_protocol_defs = Vec::new();
-    let mut dep_protocol_sources = beamtalk_core::semantic_analysis::ProtocolSourceMap::new();
-    let mut dep_alias_infos = Vec::new();
-    for dep in &dep_ctx.resolved_deps {
-        for (class_name, module_name) in &dep.class_module_index {
-            debug!(
-                dep = %dep.name,
-                class = %class_name,
-                module = %module_name,
-                "Adding dependency class to index"
-            );
-            // BT-5074: first wins, project first. `collect_all_class_infos`
-            // below lists the project's infos before the dependencies', so the
-            // index and the infos agree on which same-named class is seen first.
-            // In a package build a project/dependency clash is then rejected
-            // outright (`check_project_dependency_collisions`, BT-5786).
-            class_module_index
-                .entry(class_name.clone())
-                .or_insert_with(|| module_name.clone());
-        }
-        dep_class_infos.extend(dep.class_infos.clone());
-        dep_protocol_infos.extend(dep.protocol_infos.clone());
-        dep_protocol_defs.extend(dep.protocol_defs.clone());
-        beamtalk_core::semantic_analysis::protocol_source::merge_protocol_sources(
-            &mut dep_protocol_sources,
-            dep.protocol_sources.clone(),
+    // What the dependencies export (shared with `beamtalk test`'s per-package
+    // inputs, `PackageCompileInputs::for_package`), merged with the
+    // source-side infos via the collect_all_* helpers.
+    let DependencyInputs {
+        class_modules: dep_class_modules,
+        class_infos: dep_class_infos,
+        protocol_infos: dep_protocol_infos,
+        protocol_defs: dep_protocol_defs,
+        protocol_sources: dep_protocol_sources,
+        alias_infos: dep_alias_infos,
+    } = DependencyInputs::from_resolved(&dep_ctx.resolved_deps);
+    for (class_name, module_name) in dep_class_modules {
+        debug!(
+            class = %class_name,
+            module = %module_name,
+            "Adding dependency class to index"
         );
-        dep_alias_infos.extend(dep.alias_infos.clone());
+        // BT-5074: first wins, project first. `collect_all_class_infos`
+        // below lists the project's infos before the dependencies', so the
+        // index and the infos agree on which same-named class is seen first.
+        // In a package build a project/dependency clash is then rejected
+        // outright (`check_project_dependency_collisions`, BT-5786).
+        class_module_index.entry(class_name).or_insert(module_name);
     }
 
     // Single unified collection of all ClassInfo from all sources.
@@ -1072,6 +1064,7 @@ pub(crate) fn collect_all_alias_infos(
 /// in one scan; `beamtalk test` calls this protocol-only wrapper per package
 /// (BT-4446), since it already collects aliases with
 /// `collect_project_alias_infos`.
+#[cfg(test)]
 pub(crate) fn collect_project_protocol_infos(
     source_files: &[Utf8PathBuf],
 ) -> Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo> {
@@ -1096,7 +1089,7 @@ pub(crate) fn collect_project_protocol_infos(
 /// `pkg_name` is only used to stamp `AliasInfo.package`; pass `""` when only
 /// the protocol half of the result is needed (see
 /// `collect_project_protocol_infos`, which never stamps a package anyway).
-fn collect_project_protocol_and_alias_infos(
+pub(super) fn collect_project_protocol_and_alias_infos(
     source_files: &[Utf8PathBuf],
     pkg_name: &str,
 ) -> ProjectProtocolScan {
@@ -1143,6 +1136,7 @@ fn collect_project_protocol_and_alias_infos(
             beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::extract_package_alias_infos(
                 &module,
                 Some(pkg_name),
+                Some(file.as_str()),
             ),
         );
     }
@@ -1156,12 +1150,13 @@ fn collect_project_protocol_and_alias_infos(
 
 /// Everything [`collect_project_protocol_and_alias_infos`] extracts from one
 /// uncached scan of the project's source files.
-struct ProjectProtocolScan {
-    protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
-    alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
+pub(super) struct ProjectProtocolScan {
+    pub(super) protocol_infos:
+        Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
+    pub(super) protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
+    pub(super) alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     /// Source file of each carried protocol in `protocol_defs`.
-    protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
+    pub(super) protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
 }
 
 /// Merge protocol infos from multiple sources (same-package cross-file +

@@ -156,6 +156,15 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
     let mut failed_files = 0usize;
+    // BT-6135: the package's alias collisions, once, in the declaring file.
+    // Unlike `build`, check carries on, so one run still reports every file.
+    let alias_collisions = crate::beam_compiler::report_alias_collisions(&check_ctx, options);
+    let alias_collisions_failed =
+        diagnostics_are_errors(&alias_collisions, options, &check_ctx.diagnostics_overrides);
+    if alias_collisions_failed {
+        error!("Check failed for type alias collisions");
+    }
+    all_check_diags.extend(alias_collisions);
     let mut files_checked = 0usize;
 
     // Unlike `build` (which stops at the first failing file), check analyses
@@ -204,6 +213,9 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     if stub_failed {
         miette::bail!("check failed: stub declarations contain errors");
+    }
+    if alias_collisions_failed && failed_files == 0 {
+        miette::bail!("check failed: type alias collisions");
     }
     if failed_files > 0 {
         miette::bail!(
@@ -499,6 +511,80 @@ mod tests {
             "[diagnostics]\ndnu = \"error\"\ntype = \"error\"\n",
             consumer_files,
         )
+    }
+
+    /// `check`, with its diagnostics gathered as JSON records. Other tests in
+    /// this binary may record into the collector too, so callers filter on a
+    /// name only they use.
+    fn check_diagnostics(project: &Utf8Path) -> (Result<()>, Vec<serde_json::Value>) {
+        let env = &beamtalk_cli::env::Env::from_process();
+        crate::diagnostic::collect_begin();
+        let result = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        );
+        let (diagnostics, _) = crate::diagnostic::collect_finish();
+        (result, diagnostics)
+    }
+
+    /// BT-6135: a project alias clashing with a dependency's is reported once,
+    /// on the project's declaration, naming the dependency's file — never on
+    /// the dependency's file.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn alias_clash_with_a_dependency_is_reported_once_on_the_project_file() {
+        let temp = TempDir::new().unwrap();
+        let consumer = consumer_with_dependency(
+            &temp,
+            &[("types.bt", "type ClashWithDep = String\n")],
+            &[
+                (
+                    "app.bt",
+                    "// the project's alias\n\ntype ClashWithDep = Integer\n",
+                ),
+                ("plain.bt", "Object subclass: Plain\n  foo => 1\n"),
+            ],
+        );
+        let (result, diagnostics) = check_diagnostics(&consumer);
+        let err = result.expect_err("a collision fails the check");
+        assert!(
+            flat_report(&err).contains("type alias collisions"),
+            "{err:?}"
+        );
+        let clashes: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| {
+                d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("ClashWithDep"))
+            })
+            .collect();
+        assert_eq!(clashes.len(), 1, "{diagnostics:?}");
+        assert!(clashes[0]["file"].as_str().unwrap().ends_with("app.bt"));
+        assert_eq!(clashes[0]["line"], 3, "on the project's own declaration");
+        assert!(
+            clashes[0]["message"].as_str().unwrap().contains("types.bt"),
+            "names the dependency's file: {:?}",
+            clashes[0]
+        );
+    }
+
+    /// A project alias named like a stdlib alias is not a collision in `check`
+    /// or `build`: the baked stdlib aliases are an implicit fallback that a
+    /// package's own alias silently wins over (ADR 0108 / BT-4039).
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn alias_named_like_a_stdlib_alias_is_not_a_collision_in_check() {
+        let (_temp, project) = test_project_with("app.bt", "type Timeout = Integer\n");
+        let (result, diagnostics) = check_diagnostics(&project);
+        result.expect("shadowing a stdlib alias is allowed");
+        assert!(
+            !diagnostics.iter().any(|d| d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Timeout") && m.contains("collides"))),
+            "{diagnostics:?}"
+        );
     }
 
     #[test]

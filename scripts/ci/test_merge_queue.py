@@ -110,6 +110,16 @@ def render(template, contexts):
     return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(evaluate(m.group(1), **contexts)), template)
 
 
+def stage_ci_tool(root):
+    """Copy what the `changes` step runs (`bt-ci`, its package and the table it reads) into `root`."""
+    root = Path(root)
+    (root / "scripts/ci").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "scripts/ci/bt-ci", root / "scripts/ci/bt-ci")
+    shutil.copy2(ROOT / "scripts/ci/ci-table.toml", root / "scripts/ci/ci-table.toml")
+    shutil.copytree(ROOT / "scripts/ci/ci_tool", root / "scripts/ci/ci_tool", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("tests", "__pycache__"))
+
+
 def gates_step(doc):
     for step in doc["jobs"]["changes"]["steps"]:
         if step.get("id") == "filter":
@@ -129,6 +139,7 @@ class CiWorkflow(unittest.TestCase):
             env = {**os.environ, "EVENT_NAME": event, "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
             # -e as GitHub runs `run:` (bash -e); cwd is a scratch dir, so a
             # PR-path `git fetch` would fail rather than touch this checkout.
+            stage_ci_tool(tmp)
             proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
                                   capture_output=True, text=True, check=False)
             pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
@@ -205,6 +216,7 @@ class CorpusGate(unittest.TestCase):
             out.touch()
             env = {**os.environ, "EVENT_NAME": "merge_group", "BASE_SHA": "", "QUEUE_BASE_SHA": base,
                    "GITHUB_OUTPUT": str(out)}
+            stage_ci_tool(work)
             proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
                                   capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -226,6 +238,7 @@ class CorpusGate(unittest.TestCase):
             out.touch()
             env = {**os.environ, "EVENT_NAME": "merge_group", "BASE_SHA": "", "QUEUE_BASE_SHA": "0" * 40,
                    "GITHUB_OUTPUT": str(out)}
+            stage_ci_tool(tmp)
             subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
                            capture_output=True, text=True, check=True)
             self.assertIn("corpus=true", out.read_text())
@@ -236,6 +249,7 @@ class CorpusGate(unittest.TestCase):
                 out = Path(tmp) / "out"
                 out.touch()
                 env = {**os.environ, "EVENT_NAME": event, "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
+                stage_ci_tool(tmp)
                 subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
                                capture_output=True, text=True, check=True)
                 self.assertIn("corpus=true", out.read_text(), event)
@@ -310,15 +324,12 @@ class PullRequestBase(unittest.TestCase):
             self.git(work, "remote", "add", "origin", f"file://{origin}")
             self.git(work, "fetch", "-q", "--depth=1", "origin", merge)
             self.git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
-            (work / "scripts/ci").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / "scripts/ci/bt-ci", work / "scripts/ci/bt-ci")
-            shutil.copytree(ROOT / "scripts/ci/ci_tool", work / "scripts/ci/ci_tool",
-                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
             (work / ".github/workflows").mkdir(parents=True)
             (work / ".github/workflows/ci.yml").write_text(CI_YML.read_text())
             out = tmp / "out"
             out.touch()
             env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": base, "GITHUB_OUTPUT": str(out)}
+            stage_ci_tool(work)
             proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
                                   capture_output=True, text=True, check=False)
             pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
@@ -386,6 +397,7 @@ class PullRequestBase(unittest.TestCase):
             env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
             self.git(tmp, "init", "-q", "-b", "main", ".")
             self.git(tmp, "commit", "-q", "--allow-empty", "-m", "only")
+            stage_ci_tool(tmp)
             proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
                                   capture_output=True, text=True, check=False)
             pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)

@@ -21,7 +21,7 @@
 
 use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 use beamtalk_core::semantic_analysis::{
-    AliasInfo, AliasRegistry, ClassHierarchy, ProtocolInfo, ProtocolRegistry,
+    AliasInfo, AliasRegistry, ClassHierarchy, PackageContext, ProtocolInfo, ProtocolRegistry,
 };
 use beamtalk_core::source_analysis::{Diagnostic, lex_with_eof, parse};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -318,6 +318,11 @@ pub struct ProjectIndex {
     /// reads (`merged_hierarchy`, `file_protocols`, the stdlib/package
     /// classification).
     protocol_registry_cache: ProtocolRegistryCache,
+    /// The whole index as one package (every file's aliases, classes and
+    /// protocols), whose alias seeding finds the package's alias collisions
+    /// once (BT-6135) — see [`Self::alias_collisions_in`]. Cleared with every
+    /// other derived fact.
+    package_wide_cache: PackageWideCache,
     /// Bumped by every mutation that can change what a type pass over a file
     /// reads from this index (BT-6041). See [`Self::generation`].
     generation: u64,
@@ -352,6 +357,26 @@ impl ProtocolRegistryCache {
     }
 }
 
+/// Interior-mutable cache of the index as a [`PackageContext`]. `Clone`
+/// yields an *empty* cache, like [`ProtocolRegistryCache`].
+#[derive(Debug, Default)]
+struct PackageWideCache(std::sync::Mutex<Option<Arc<PackageContext>>>);
+
+impl Clone for PackageWideCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PackageWideCache {
+    fn clear(&mut self) {
+        *self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
 impl ProjectIndex {
     /// Drops everything cached from the index's current contents and starts a
     /// new [`Self::generation`]. Every `&mut self` method that can change what
@@ -360,6 +385,7 @@ impl ProjectIndex {
     /// this, so a cached result is only ever served for an unchanged index.
     fn invalidate_derived(&mut self) {
         self.protocol_registry_cache.clear();
+        self.package_wide_cache.clear();
         self.generation += 1;
     }
 
@@ -391,6 +417,7 @@ impl ProjectIndex {
             protocol_users: HashMap::new(),
             root_packages: Vec::new(),
             protocol_registry_cache: ProtocolRegistryCache::default(),
+            package_wide_cache: PackageWideCache::default(),
             generation: 0,
         }
     }
@@ -462,6 +489,7 @@ impl ProjectIndex {
             let mut alias_infos = AliasRegistry::extract_alias_infos(&module);
             for info in &mut alias_infos {
                 info.package = Some(EcoString::from(STDLIB_PACKAGE_MARKER));
+                info.file = Some(path.as_str().into());
             }
             if !alias_infos.is_empty() {
                 index.file_aliases.insert(
@@ -618,6 +646,7 @@ impl ProjectIndex {
                 .into_iter()
                 .map(|mut info| {
                     info.package = Some(package.clone());
+                    info.file = Some(file.as_str().into());
                     Arc::new(info)
                 })
                 .collect();
@@ -814,6 +843,7 @@ impl ProjectIndex {
             );
         }
         self.merged_aliases = Arc::new(registry);
+        self.package_wide_cache.clear();
         // The merged alias registry is an input of every file's type pass.
         self.generation += 1;
     }
@@ -1256,6 +1286,73 @@ impl ProjectIndex {
                 !ClassHierarchy::is_builtin_class(name) && !current_file_classes.contains(name)
             })
             .map(|(_, info)| std::sync::Arc::clone(info))
+            .collect()
+    }
+
+    /// The index as one package: every tracked file's classes, protocols and
+    /// aliases (project files, then dependencies, then stdlib, each sorted by
+    /// path, so which of two same-named aliases is the colliding one does not
+    /// depend on hash order). Built on first use after a change and shared.
+    fn package_wide(&self) -> Arc<PackageContext> {
+        let mut cached = self
+            .package_wide_cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(package) = &*cached {
+            return Arc::clone(package);
+        }
+        // No file is "this" file: nothing is left out.
+        let nobody = Utf8PathBuf::new();
+        let package = Arc::new(
+            PackageContext::new()
+                .with_shared_classes(self.cross_file_class_infos_for(&nobody))
+                .with_shared_protocols(
+                    self.files_in_precedence_order(&self.file_protocols, &nobody, true)
+                        .flat_map(|infos| infos.iter().map(Arc::clone))
+                        .collect(),
+                )
+                .with_shared_aliases(
+                    self.files_in_precedence_order(&self.file_aliases, &nobody, true)
+                        .flat_map(|infos| infos.iter().map(Arc::clone))
+                        .collect(),
+                ),
+        );
+        *cached = Some(Arc::clone(&package));
+        package
+    }
+
+    /// The package's pre-loaded alias collisions that are declared in `file`:
+    /// each reported once, in the file that declares the colliding alias, and
+    /// in no other (BT-6135). `file`'s own diagnostics are analysed without
+    /// them ([`PackageContext::with_alias_collisions_reported_by_caller`]).
+    #[must_use]
+    pub fn alias_collisions_in(&self, file: &Utf8PathBuf) -> Vec<Diagnostic> {
+        self.alias_collisions_declared_in(file)
+            .into_iter()
+            .map(|collision| collision.diagnostic)
+            .collect()
+    }
+
+    /// [`Self::alias_collisions_in`], with each collision's alias name.
+    #[must_use]
+    pub fn alias_collisions_declared_in(
+        &self,
+        file: &Utf8PathBuf,
+    ) -> Vec<beamtalk_core::semantic_analysis::AliasCollision> {
+        // The collisions are the edited package's: a dependency's or the
+        // stdlib's own file reports none, even against a project alias. A
+        // clash between two dependencies' aliases is therefore shown in no
+        // editor file (neither is editable); the CLI still prints it against
+        // the dependency's file.
+        if self.is_stdlib_file(file) || is_dependency_file(file) {
+            return Vec::new();
+        }
+        let current_package = self.alias_package_for_file(file);
+        self.package_wide()
+            .alias_collisions(Some(current_package.as_str()))
+            .into_iter()
+            .filter(|collision| collision.file.as_deref() == Some(file.as_str()))
             .collect()
     }
 

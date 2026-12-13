@@ -652,11 +652,7 @@ loaded_class_index_drops_dead_pid_test() ->
     %% skipped terminate/1). We can write directly because the table is public.
     DeadPid = spawn(fun() -> ok end),
     %% Wait for the spawned process to exit so the pid is reliably dead.
-    Ref = monitor(process, DeadPid),
-    receive
-        {'DOWN', Ref, process, DeadPid, _} -> ok
-    after 1000 -> ok
-    end,
+    ok = beamtalk_test_wait:dead(DeadPid, 1000),
     ok = beamtalk_class_registry:record_loaded_class(Class, DeadPid),
     ?assertNot(sets:is_element(Class, beamtalk_class_registry:loaded_class_names())),
     ?assertNot(lists:keymember(Class, 1, beamtalk_class_registry:loaded_class_entries())),
@@ -2213,8 +2209,17 @@ bt4646_builder_class(Name, Super) ->
 
 %% Counts `ClassRemoved` announcements for `Name` via a stand-in
 %% `beamtalk_announcements` that forwards each one to the test process.
+%%
+%% BT-6144: announcements are made by class and registry processes, so one
+%% can arrive after `Fun` returns, and a test that does not count them (the
+%% rebuild tests) never receives its own. The mock forwards through a relay
+%% process; on the way out the relay is stopped (and awaited) and what it
+%% already delivered is flushed, so nothing reaches a later test sharing
+%% this EUnit process.
 bt4646_with_announce_spy(Name, Fun) ->
     Self = self(),
+    Relay = spawn(fun() -> bt4646_relay(Self) end),
+    RelayRef = monitor(process, Relay),
     Standin =
         case whereis(beamtalk_announcements) of
             undefined ->
@@ -2231,7 +2236,7 @@ bt4646_with_announce_spy(Name, Fun) ->
     ok = meck:new(beamtalk_announcements, [passthrough, no_link]),
     ok = meck:expect(beamtalk_announcements, system_announce_running, fun
         ('ClassRemoved', #{className := N}) when N =:= Name ->
-            Self ! {bt4646_removed, N},
+            Relay ! {bt4646_removed, N},
             ok;
         (_, _) ->
             ok
@@ -2246,7 +2251,27 @@ bt4646_with_announce_spy(Name, Fun) ->
             _ ->
                 unregister(beamtalk_announcements),
                 Standin ! stop
-        end
+        end,
+        Relay ! stop,
+        receive
+            {'DOWN', RelayRef, process, Relay, _} -> ok
+        end,
+        bt4646_flush_removed()
+    end.
+
+bt4646_relay(Owner) ->
+    receive
+        stop ->
+            ok;
+        {bt4646_removed, _} = Msg ->
+            Owner ! Msg,
+            bt4646_relay(Owner)
+    end.
+
+bt4646_flush_removed() ->
+    receive
+        {bt4646_removed, _} -> bt4646_flush_removed()
+    after 0 -> ok
     end.
 
 bt4646_assert_removed(Name, Pid) ->
@@ -2269,6 +2294,16 @@ bt4646_count_removed(Name, Acc) ->
         {bt4646_removed, Name} -> bt4646_count_removed(Name, Acc + 1)
     after 200 -> Acc
     end.
+
+%% BT-6144: a spy test that does not count what it announced must not leave the
+%% announcements in the shared EUnit process (the rebuild tests do not count).
+bt4646_spy_leaves_no_mail_behind_test() ->
+    Name = 'BT6144SpyNoMail',
+    bt4646_with_announce_spy(Name, fun() ->
+        ok = beamtalk_announcements:system_announce_running('ClassRemoved', #{className => Name}),
+        ok = beamtalk_announcements:system_announce_running('ClassRemoved', #{className => Name})
+    end),
+    ?assertEqual([], [M || {bt4646_removed, _} = M <- element(2, process_info(self(), messages))]).
 
 bt4646_module_less_kill_removes_class_test() ->
     Name = 'BT4646KillRemoved',

@@ -97,13 +97,8 @@ stop_class_process(Pid) when is_pid(Pid) ->
                 {ok, Name} -> ok = beamtalk_class_monitor:unwatch(Name);
                 not_found -> ok
             end,
-            MRef = monitor(process, Pid),
             exit(Pid, kill),
-            receive
-                {'DOWN', MRef, process, Pid, _} -> ok
-            after 1000 ->
-                ok
-            end;
+            beamtalk_test_wait:dead(Pid, 1000);
         false ->
             ok
     end;

@@ -1,65 +1,19 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# BT-6047: which `just` recipes each ci.yml job runs, and which of them `just ci`
-# deliberately does not.
+# BT-6047: which of the `just` recipes ci.yml runs `just ci` deliberately does not. The job
+# rows (which recipes each ci.yml job runs) moved to scripts/ci/ci-table.toml (BT-6086).
 #
 # `bt-ci ci-recipes` (`scripts/ci/ci_tool/ci_recipes.py`, `just check-ci-recipes`, part of `lint`) fails
 # when
-#   * a [jobs] row differs from what ci.yml (plus the composite actions it uses)
-#     actually calls;
+#   * a job row of ci-table.toml differs from what ci.yml (plus the composite actions
+#     it uses) actually calls;
 #   * ci.yml calls a recipe that `just ci` does not reach and that is not in
 #     [ci_only];
 #   * a [ci_only] entry has no reason, is not called by ci.yml, or is in fact
 #     reachable from `just ci`.
-# Add a recipe to a job here when you add it to ci.yml, and put it in `ci` (the
+# Add a recipe to a job's row in ci-table.toml when you add it to ci.yml, and put it in `ci` (the
 # ci-group-* recipes in the Justfile) unless it cannot run on a dev machine.
-
-[jobs]
-test-corpus = ["build-stdlib", "test-corpus"]
-docs-checks = ["lint-docs-refs", "lint-env-docs"]
-lint = [
-  "check-codegen-boundary",
-  "check-surface-drift",
-  "clippy",
-  "dialyzer-specs",
-  "fmt-check",
-  "lint-repo",
-  "test-github-extension",
-  "test-grammar",
-]
-test-rust = [
-  "build",
-  "check-cli-reference",
-  "check-rust-linux-partition",
-  "check-slow-cli-tier",
-  "test-fixture-readers",
-  "test-hermetic-home",
-  "test-rust-shard",
-]
-test-vscode = ["test-vscode"]
-test-desktop = ["test-desktop"]
-check-release-build = ["check-release-build"]
-core-diff-modes = ["core-diff-modes", "core-diff-relocation"]
-otp-matrix = ["otp-matrix"]
-test-beam = [
-  "build",
-  "build-examples",
-  "test-bunit",
-  "test-examples",
-  "test-metamorphic",
-  "test-stdlib",
-]
-test-runtime = ["build", "test-runtime"]
-test-runtime-order = ["test-isolation"]
-test-dialyzer = ["build", "dialyzer", "dialyzer-specs"]
-test-integration-a = [
-  "build",
-  "test-learn",
-  "test-repl-protocol",
-  "verify-generated-builtins",
-]
-test-integration-b = ["build", "test-integration", "test-mcp", "test-parity"]
 
 # Recipes ci.yml calls that `just ci` does not reach, each with the reason.
 [ci_only]

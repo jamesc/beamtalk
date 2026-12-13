@@ -56,6 +56,8 @@ fn annotated_assignment_with_chained_alias_records_transitive_referenced_aliases
         is_internal: false,
         package: None,
         span: span(),
+
+        file: None,
     });
     alias_registry.register_test_alias(AliasInfo {
         name: "Direction".into(),
@@ -63,6 +65,8 @@ fn annotated_assignment_with_chained_alias_records_transitive_referenced_aliases
         is_internal: false,
         package: None,
         span: span(),
+
+        file: None,
     });
 
     let mut session = InferSession::new();
