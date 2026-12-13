@@ -1346,17 +1346,18 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 |---|---|---|
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
+| `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
 
-Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the exit codes
+Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the `gh api` HTTP-status parser, the exit codes
 (`EXIT_OK` 0, `EXIT_FAIL` 1, `EXIT_USAGE` 2), `out`/`err`, workflow discovery and YAML
 loading, the tracked-file list and the changed-file list. A new gating check is a module
 with `add_arguments` and `run` registered in `ci_tool/cli.py`; do not add a standalone script.
 
-Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py` and
-`test_golden_ci_ok.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
-compare exit code, stdout and stderr with `golden.json` and `golden_ci_ok.json` in that
+Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py`,
+`test_golden_ci_ok.py` and `test_golden_promote_verify.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
+compare exit code, stdout and stderr with `golden.json`, `golden_ci_ok.json` and `golden_promote_verify.json` in that
 directory. Both were recorded from the scripts the tool replaced, so a port is checked to be
 byte-identical.
 

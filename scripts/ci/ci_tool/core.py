@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Code every `bt-ci` subcommand shares: exit codes, output, repo and workflow access."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,15 @@ EXIT_USAGE = 2  # argparse's own code for a bad command line
 # scripts/ci/ci_tool/core.py -> the repository root.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CI_WORKFLOW = Path(".github/workflows/ci.yml")
+
+
+HTTP_STATUS_RE = re.compile(r"\bHTTP (\d{3})\b")
+
+
+def gh_http_status(stderr: str | None) -> int | None:
+    """The HTTP status `gh api` reports on stderr (`gh: Not Found (HTTP 404)`), or None."""
+    m = HTTP_STATUS_RE.search(stderr or "")
+    return int(m.group(1)) if m else None
 
 
 def out(*lines: str) -> None:

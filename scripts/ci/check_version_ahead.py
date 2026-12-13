@@ -39,7 +39,7 @@ import re
 import subprocess
 import sys
 
-from promote_verify import gh_http_status
+from ci_tool.core import gh_http_status
 
 PER_PAGE = 100
 
