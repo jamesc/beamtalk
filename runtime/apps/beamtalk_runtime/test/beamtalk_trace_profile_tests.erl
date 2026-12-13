@@ -258,7 +258,21 @@ code_change_upgrades_state() ->
 restart_store() ->
     Old = whereis(beamtalk_trace_store),
     kill_store(),
-    _ = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    %% A supervised store comes back by itself: starting a bare one here would
+    %% race the supervisor's restart (BT-6131), which then fails with
+    %% `already_started` until its restart intensity is spent and it takes the
+    %% heir down with it. Only a bare store is started by hand.
+    case whereis(beamtalk_runtime_sup) of
+        undefined ->
+            _ = beamtalk_test_boot:ensure_server(beamtalk_trace_store);
+        _Sup ->
+            ok = beamtalk_test_wait:until(fun() ->
+                case whereis(beamtalk_trace_store) of
+                    New when is_pid(New) -> New =/= Old;
+                    undefined -> false
+                end
+            end)
+    end,
     _ = sys:get_state(beamtalk_trace_store),
     ?assertNotEqual(Old, whereis(beamtalk_trace_store)).
 

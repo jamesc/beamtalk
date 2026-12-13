@@ -176,8 +176,7 @@ the tables are `public`, so reads and writes still work.
 ensure_table(Name, Opts) ->
     case ets:whereis(Name) of
         undefined ->
-            _ = ets:new(Name, Opts ++ heir_option()),
-            ok;
+            create_table(Name, Opts);
         _Tid ->
             %% Skip the round-trip to the heir when this process already owns
             %% the table (e.g. a hot code upgrade on a live owner).
@@ -186,8 +185,21 @@ ensure_table(Name, Opts) ->
                     true -> ok;
                     false -> reclaim(Name)
                 end,
-            maybe_set_heir(Name)
+            %% BT-6131: the heir can exit while the call is in flight (the
+            %% runtime supervisor shutting down), and the tables it owned go
+            %% with it. The call is answered `{error, no_heir}` only once the
+            %% heir's tables are already gone, so look again: carrying on
+            %% would leave the caller alive without the table.
+            case ets:whereis(Name) of
+                undefined -> create_table(Name, Opts);
+                _Tid2 -> maybe_set_heir(Name)
+            end
     end.
+
+-spec create_table(atom(), [term()]) -> ok.
+create_table(Name, Opts) ->
+    _ = ets:new(Name, Opts ++ heir_option()),
+    ok.
 
 -doc """
 Create a named table, or adopt one that already exists (BT-4891).
