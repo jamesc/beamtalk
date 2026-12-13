@@ -233,9 +233,7 @@ def cmd_slow_cli(args):
     else:
         out("🐢 Running the slow beamtalk-cli end-to-end tier (release build and boot tests)...")
     if not have("cargo-nextest"):
-        # DRIFT(BT-6048): same split as cmd_corpus.
-        prefix = "" if IS_WINDOWS else "⏭️  "
-        out(prefix + "cargo-nextest not found: the slow CLI tier already ran inside "
+        out("cargo-nextest not found: the slow CLI tier already ran inside "
             "test-rust's cargo test fallback (no tiering without nextest)")
         out("✅ Slow beamtalk-cli tier complete")
         return 0
