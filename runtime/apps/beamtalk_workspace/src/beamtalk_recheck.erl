@@ -65,9 +65,11 @@ stays on the unchanged class-context-free default.
 Returned diagnostics are filtered to the ones attributable to *this* reload,
 not just any pre-existing issue the candidate happens to have:
 
-- **`removal`** — a `Dnu`-category diagnostic naming the removed selector
-  (`'Selector'`, matching the exact quoting `type_checker/validation.rs`
-  emits) is kept. This is always `Hint` under ADR 0100 Rule 1 for a
+- **`removal`** — a `Dnu`-category diagnostic whose typed subject
+  (`#{kind := unknown_selector, selector := Selector}`, the compiler's
+  `DiagnosticSubject::UnknownSelector`, BT-6062) is the removed selector is
+  kept. Attribution never reads the message text, so rewording a
+  diagnostic in Rust cannot change it. This is always `Hint` under ADR 0100 Rule 1 for a
   closed-complete receiver; `Open`/`Dynamic` receivers never produce the
   diagnostic in the first place — the checker is already silent for
   `perform:`/DNU-overriding cases, so no extra suppression is needed here.
@@ -91,7 +93,7 @@ diagnostic could be misattributed to a `signature_change` reload. The
 `removal` path's selector-name match narrows this — a caller with an
 unrelated pre-existing `Dnu` on the *same selector name but a different
 receiver* (`someString reset` when `Counter>>reset` is what was removed) is
-still misattributed, since the match is on the message substring, not the
+still misattributed, since the match is on the selector, not the
 receiver's identity — it is narrower than `signature_change`'s filter, not
 immune to the same class of false positive. Precise span-to-site (and
 receiver-identity) matching is a documented refinement, not built here —
@@ -205,7 +207,6 @@ covering all three "never actually re-verified" cases.
     field_change_note/3,
     not_verified_owners/2,
     relevant_diagnostic_leaf_change/2,
-    class_name_mentioned/2,
     relevant_diagnostic_alias_change/1,
     alias_change_candidates/1,
     changed_class_tag/2,
@@ -700,9 +701,9 @@ section requires.
 diagnostic" — the same `trigger_image/0`/`trigger_leaf_change/1` shape,
 for the same reason: an alias redefinition's fallout (a `matchExhaustive:`
 newly non-exhaustive, an annotation that now names a different structural
-type) has no reliable "mentions this alias name" signal in the diagnostic
-message text the way a removed-selector `Dnu` does for `trigger/4`'s
-`removal` classification — the message describes the *residual* structural
+type) has no reliable "mentions this alias name" signal — no typed subject names
+the alias the way a removed-selector `Dnu` names its selector for
+`trigger/4`'s `removal` classification — the message describes the *residual* structural
 type, not the alias name that produced it.
 
 Never raises: any internal failure degrades to an empty `result()`, exactly
@@ -1390,19 +1391,18 @@ build-failing (ADR 0105 §Severity).
 relevant_diagnostic(#{severity := <<"error">>}, _ClassNameBin, _SelectorBin, _Classification) ->
     false;
 relevant_diagnostic(
-    #{category := <<"Dnu">>, message := Message}, _ClassNameBin, SelectorBin, removal
+    #{category := <<"Dnu">>, subject := #{kind := unknown_selector, selector := Selector}},
+    _ClassNameBin,
+    SelectorBin,
+    removal
 ) ->
-    binary:match(Message, quoted_selector(SelectorBin)) =/= nomatch;
+    Selector =:= SelectorBin;
 relevant_diagnostic(#{category := Category}, _ClassNameBin, _SelectorBin, signature_change) when
     Category =:= <<"Dnu">>; Category =:= <<"Type">>
 ->
     true;
 relevant_diagnostic(_Diagnostic, _ClassNameBin, _SelectorBin, _Classification) ->
     false.
-
--spec quoted_selector(binary()) -> binary().
-quoted_selector(SelectorBin) ->
-    <<"'", SelectorBin/binary, "'">>.
 
 -spec to_finding(binary(), binary(), binary(), classification(), [site_ref()], map()) -> finding().
 to_finding(OwnerBin, ClassNameBin, SelectorBin, removal, SiteRefs, Diagnostic) ->
@@ -1450,28 +1450,29 @@ itself is ambiguous, which *other* changes could equally be the true cause?
 
 - **`spawnWith:` key/value diagnostics** (`check_spawn_with_map_keys`/
   `check_spawn_with_value` in `crates/beamtalk-core`'s type checker) are
-  always `Type`-category and always name both the class and the literal
-  text `"state key"`, quoting the slot name in backticks — matched by
+  always `Type`-category and carry a `state_key` subject naming the class
+  and the slot (`DiagnosticSubject::StateKey`) — matched by
   `match_field_change_by_name/2` against every changed slot's name, added
   slots included (an `added` slot only ever shows up *here*, never in the
   accessor-removal branch below, since nothing referenced it before).
 - **A removed slot's accessor** (`Dnu` — the getter/setter method just
   stopped existing, an ordinary unresolved-selector diagnostic like any
   other) is matched by `match_removed_accessor/2` against the `removed`
-  slots' quoted getter/setter selector names.
+  slots' getter/setter selector names, read from the diagnostic's
+  `unknown_selector` subject.
 - **A retyped slot's accessor** propagates its new return type into
   whatever the caller does with it (`self thing count + 1` when `count`'s
   declared type changed) — confirmed by `relevant_diagnostic/4`'s own
   moduledoc note to always surface as `Dnu` (an unresolved-selector
   diagnostic on the new return type, e.g. `'+'` not understood), never
-  `Type`, so it cannot be pinned to a quoted selector the way a removal can.
+  `Type`, so it cannot be pinned to a selector the way a removal can.
   `retyped_fallback/1` — the same "not by exact site" precision limit
   `relevant_diagnostic/4`'s moduledoc documents and accepts for
   `signature_change` — attributes any otherwise-unmatched `Dnu` to the
   *first* `retyped` change in `FieldChanges` when one is present. **When a
   single reload retypes two or more slots**, there is no field-name signal in the `Dnu` message to
   disambiguate which retyped slot actually caused it (unlike the
-  `Type`/removed-accessor branches above, which match on quoted text), so
+  `Type`/removed-accessor branches above, which match on the subject), so
   `retyped_fallback/1` cannot pin the finding to a single slot with
   confidence. Rather than silently naming the wrong field, the third
   element of the returned triple carries the *other* equally-plausible
@@ -1487,19 +1488,17 @@ itself is ambiguous, which *other* changes could equally be the true cause?
 relevant_diagnostic_shape(#{severity := <<"error">>}, _ClassNameBin, _FieldChanges) ->
     false;
 relevant_diagnostic_shape(
-    #{category := <<"Type">>, message := Message}, ClassNameBin, FieldChanges
+    #{category := <<"Type">>, subject := #{kind := state_key, class := ClassNameBin, key := Key}},
+    ClassNameBin,
+    FieldChanges
 ) ->
-    case
-        binary:match(Message, <<"state key">>) =/= nomatch andalso
-            binary:match(Message, ClassNameBin) =/= nomatch
-    of
-        true -> unambiguous(match_field_change_by_name(Message, FieldChanges));
-        false -> false
-    end;
+    unambiguous(match_field_change_by_name(Key, FieldChanges));
 relevant_diagnostic_shape(
-    #{category := <<"Dnu">>, message := Message}, _ClassNameBin, FieldChanges
+    #{category := <<"Dnu">>, subject := #{kind := unknown_selector, selector := Selector}},
+    _ClassNameBin,
+    FieldChanges
 ) ->
-    case match_removed_accessor(Message, FieldChanges) of
+    case match_removed_accessor(Selector, FieldChanges) of
         {true, _} = Match -> unambiguous(Match);
         false -> retyped_fallback(FieldChanges)
     end;
@@ -1513,24 +1512,17 @@ unambiguous({true, FC}) -> {true, FC, []}.
 
 -spec match_field_change_by_name(binary(), [shape_field_change()]) ->
     {true, shape_field_change()} | false.
-match_field_change_by_name(Message, FieldChanges) ->
-    Matches = [
-        FC
-     || FC <- FieldChanges,
-        binary:match(Message, backtick_quoted(beamtalk_shape_diff:field_name(FC))) =/= nomatch
-    ],
-    first_match(Matches).
+match_field_change_by_name(Key, FieldChanges) ->
+    first_match([FC || FC <- FieldChanges, beamtalk_shape_diff:field_name(FC) =:= Key]).
 
 -spec match_removed_accessor(binary(), [shape_field_change()]) ->
     {true, shape_field_change()} | false.
-match_removed_accessor(Message, FieldChanges) ->
-    Matches = [
+match_removed_accessor(Selector, FieldChanges) ->
+    first_match([
         FC
      || {removed, Name} = FC <- FieldChanges,
-        (binary:match(Message, quoted_selector(Name)) =/= nomatch orelse
-            binary:match(Message, quoted_selector(with_star_selector(Name))) =/= nomatch)
-    ],
-    first_match(Matches).
+        Selector =:= Name orelse Selector =:= with_star_selector(Name)
+    ]).
 
 -doc """
 Falls back to the *first* `retyped` change in `FieldChanges` when no
@@ -1656,17 +1648,16 @@ findings_for_leaf_change_diagnostic(OwnerBin, SuperclassBins, Diagnostic) ->
 
 -doc """
 Is `Diagnostic` attributable to `SuperclassBin` losing its leaf status? A
-`Type`-category diagnostic naming `SuperclassBin` — the "has subclasses"
-compile error and a non-exhaustive/"cannot verify"
-`matchExhaustive:` (both share `DiagnosticCategory::Type`) are the
-only two diagnostic shapes this hierarchy change can newly introduce, and
-both always name the class in their message text. Deliberately does **not**
+`Type`-category diagnostic whose `match_scrutinee` subject
+(`DiagnosticSubject::MatchScrutinee`) lists `SuperclassBin` among the
+scrutinee's classes — a non-exhaustive/"cannot verify" match, the shape this
+hierarchy change can newly introduce. Deliberately does **not**
 drop `error`-severity (see `trigger_leaf_change/1`'s doc for why this is the
 one deliberate exception to this module's usual rule).
 
-Whole-identifier match, not bare substring (`class_name_mentioned/2`) — a
-naive `binary:match/2` would wrongly attribute a diagnostic about an
-unrelated `ShapeGroup`/`MyShape` class to a `Shape` leaf change. No
+The subject lists whole class names, so a diagnostic about an unrelated
+`ShapeGroup`/`MyShape` class is never attributed to a `Shape` leaf change.
+No
 before/after diff is taken against the *same* class's diagnostics from the
 prior generation the way `relevant_diagnostic_shape/3` conceptually could —
 this trigger has no previous-generation baseline to diff against (unlike
@@ -1678,48 +1669,13 @@ correctness bug: the finding still names a real, currently-true diagnostic
 on that class, just not necessarily a *new* one.
 """.
 -spec relevant_diagnostic_leaf_change(map(), binary()) -> boolean().
-relevant_diagnostic_leaf_change(#{category := <<"Type">>, message := Message}, SuperclassBin) ->
-    class_name_mentioned(Message, SuperclassBin);
+relevant_diagnostic_leaf_change(
+    #{category := <<"Type">>, subject := #{kind := match_scrutinee, classes := Classes}},
+    SuperclassBin
+) ->
+    lists:member(SuperclassBin, Classes);
 relevant_diagnostic_leaf_change(_Diagnostic, _SuperclassBin) ->
     false.
-
--doc """
-Whether `Message` mentions `ClassNameBin` as a whole identifier — not merely
-as a substring of a longer name — at any occurrence. Mirrors the boundary
-check `InferredType::class_name_for_diagnostic` already uses on the Rust
-side (`crates/beamtalk-core/.../types.rs`) for its `UndefinedObject` ->
-`Nil` diagnostic rewrite: a byte immediately before/after the match is only
-a boundary when it is not itself an identifier character (ASCII
-letter/digit/underscore) — ASCII-only is sufficient here since Beamtalk
-class names are ASCII identifiers (matching `beamtalk_shape_diff`'s own
-ASCII-byte-wise assumption for slot names).
-""".
--spec class_name_mentioned(binary(), binary()) -> boolean().
-class_name_mentioned(Message, ClassNameBin) ->
-    Len = byte_size(ClassNameBin),
-    lists:any(
-        fun({Start, _MatchLen}) ->
-            not is_ident_byte_at(Message, Start - 1) andalso
-                not is_ident_byte_at(Message, Start + Len)
-        end,
-        binary:matches(Message, ClassNameBin)
-    ).
-
--spec is_ident_byte_at(binary(), integer()) -> boolean().
-is_ident_byte_at(_Message, Pos) when Pos < 0 ->
-    false;
-is_ident_byte_at(Message, Pos) when Pos >= byte_size(Message) ->
-    false;
-is_ident_byte_at(Message, Pos) ->
-    <<_:Pos/binary, Byte, _/binary>> = Message,
-    is_ident_byte(Byte).
-
--spec is_ident_byte(byte()) -> boolean().
-is_ident_byte(B) when B >= $a, B =< $z -> true;
-is_ident_byte(B) when B >= $A, B =< $Z -> true;
-is_ident_byte(B) when B >= $0, B =< $9 -> true;
-is_ident_byte($_) -> true;
-is_ident_byte(_) -> false.
 
 -doc """
 Build a leaf-change finding. `changed_class`/`selector` both name

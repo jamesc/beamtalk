@@ -7,7 +7,7 @@
 
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::string_utils::edit_distance;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
 
 use super::super::TypeChecker;
@@ -191,7 +191,10 @@ impl TypeChecker {
             Severity::Warning => Diagnostic::warning(message, span),
             _ => Diagnostic::hint(message, span),
         }
-        .with_category(DiagnosticCategory::Dnu);
+        .with_category(DiagnosticCategory::Dnu)
+        .with_subject(DiagnosticSubject::UnknownSelector {
+            selector: selector.into(),
+        });
 
         // Try to suggest similar selectors; fall back to the caller-supplied
         // generic hint, if any, when no suggestion was found.

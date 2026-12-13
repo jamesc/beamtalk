@@ -120,6 +120,7 @@ pub(crate) fn diag_info(d: &beamtalk_core::source_analysis::Diagnostic) -> DiagI
         hint: d.hint.as_ref().map(ToString::to_string),
         severity: d.severity.as_str().to_string(),
         category: diag_category(d),
+        subject: d.subject.clone(),
         start: d.span.start(),
         end: d.span.end(),
     }

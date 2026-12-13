@@ -118,6 +118,7 @@ relevant_diagnostic_removal_matches_quoted_selector_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        subject => #{kind => unknown_selector, selector => <<"reset">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -128,6 +129,7 @@ relevant_diagnostic_removal_ignores_other_selector_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"'ReCheckCounter' does not understand 'unrelatedSelector'">>,
+        subject => #{kind => unknown_selector, selector => <<"unrelatedSelector">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -160,6 +162,7 @@ relevant_diagnostic_signature_change_keeps_dnu_category_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"String does not understand '+'">>,
+        subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -188,6 +191,7 @@ relevant_diagnostic_never_keeps_error_severity_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        subject => #{kind => unknown_selector, selector => <<"reset">>},
         severity => <<"error">>,
         start => 0,
         'end' => 1
@@ -354,17 +358,23 @@ relevant_image_diagnostic_matches_shared_corpus_test() ->
 %% Pure helper — relevant_diagnostic_leaf_change/2 (ADR 0107 Phase A)
 %%====================================================================
 
-%% A `Type`-category diagnostic naming the class is kept — regardless of
-%% severity (the one deliberate exception to every other relevance filter
-%% in this module dropping `error` outright; see `trigger_leaf_change/1`'s
-%% doc for why).
+%% The typed subject of an exhaustiveness diagnostic over `Classes`
+%% (`DiagnosticSubject::MatchScrutinee`, BT-6062).
+scrutinee_subject(Classes) ->
+    #{kind => match_scrutinee, classes => Classes}.
+
+%% A `Type`-category diagnostic about a match whose scrutinee names the class
+%% is kept — regardless of severity (the one deliberate exception to every
+%% other relevance filter in this module dropping `error` outright; see
+%% `trigger_leaf_change/1`'s doc for why).
 relevant_diagnostic_leaf_change_keeps_error_severity_test() ->
     ?assert(
         beamtalk_recheck:relevant_diagnostic_leaf_change(
             #{
                 category => <<"Type">>,
                 severity => <<"error">>,
-                message => <<"`Shape` has subclasses; type patterns are not yet supported">>
+                message => <<"`Shape` has subclasses; type patterns are not yet supported">>,
+                subject => scrutinee_subject([<<"Shape">>])
             },
             <<"Shape">>
         )
@@ -376,7 +386,8 @@ relevant_diagnostic_leaf_change_keeps_warning_severity_test() ->
             #{
                 category => <<"Type">>,
                 severity => <<"warning">>,
-                message => <<"non-exhaustive match: `Shape` residual">>
+                message => <<"non-exhaustive match: `Shape` residual">>,
+                subject => scrutinee_subject([<<"Shape">>])
             },
             <<"Shape">>
         )
@@ -388,13 +399,14 @@ relevant_diagnostic_leaf_change_drops_unrelated_category_test() ->
             #{
                 category => <<"Dnu">>,
                 severity => <<"hint">>,
-                message => <<"`Shape` does not understand `foo`">>
+                message => <<"`Shape` does not understand `foo`">>,
+                subject => scrutinee_subject([<<"Shape">>])
             },
             <<"Shape">>
         )
     ).
 
-%% A `Type`-category diagnostic that does NOT mention the changed class at
+%% A `Type`-category diagnostic that does NOT name the changed class at
 %% all is unrelated noise (e.g. a pre-existing, unrelated type mismatch
 %% elsewhere in the same file) — dropped even though the category matches.
 relevant_diagnostic_leaf_change_drops_unrelated_class_name_test() ->
@@ -403,52 +415,171 @@ relevant_diagnostic_leaf_change_drops_unrelated_class_name_test() ->
             #{
                 category => <<"Type">>,
                 severity => <<"error">>,
-                message => <<"`OtherClass` has subclasses">>
+                message => <<"`OtherClass` has subclasses">>,
+                subject => scrutinee_subject([<<"OtherClass">>])
+            },
+            <<"Shape">>
+        )
+    ).
+
+%% Regression pin (adversarial review finding): a bare substring match would
+%% wrongly attribute a `ShapeGroup` diagnostic to a `Shape` leaf change. The
+%% subject lists whole class names, so a longer name never matches.
+relevant_diagnostic_leaf_change_does_not_match_longer_identifier_suffix_test() ->
+    ?assertNot(
+        beamtalk_recheck:relevant_diagnostic_leaf_change(
+            #{
+                category => <<"Type">>,
+                severity => <<"error">>,
+                message => <<"`ShapeGroup` has subclasses">>,
+                subject => scrutinee_subject([<<"ShapeGroup">>])
+            },
+            <<"Shape">>
+        )
+    ).
+
+relevant_diagnostic_leaf_change_does_not_match_longer_identifier_prefix_test() ->
+    ?assertNot(
+        beamtalk_recheck:relevant_diagnostic_leaf_change(
+            #{
+                category => <<"Type">>,
+                severity => <<"error">>,
+                message => <<"`MyShape` has subclasses">>,
+                subject => scrutinee_subject([<<"MyShape">>])
+            },
+            <<"Shape">>
+        )
+    ).
+
+%% A compound union scrutinee (`matchExhaustive:`'s "cannot verify" message
+%% names the whole scrutinee type, e.g. `Shape | Nil`, not the bare class
+%% name alone) must still match — the subject lists every member class.
+relevant_diagnostic_leaf_change_matches_inside_union_scrutinee_test() ->
+    ?assert(
+        beamtalk_recheck:relevant_diagnostic_leaf_change(
+            #{
+                category => <<"Type">>,
+                severity => <<"error">>,
+                message => <<"scrutinee type `Shape | Nil` is not a closed union">>,
+                subject => scrutinee_subject([<<"Nil">>, <<"Shape">>])
             },
             <<"Shape">>
         )
     ).
 
 %%====================================================================
-%% Pure helper — class_name_mentioned/2 (ADR 0107 Phase A)
+%% BT-6062: attribution reads the typed subject, never the message text
 %%====================================================================
 
-%% Regression pin (adversarial review finding): a bare substring match would
-%% wrongly attribute a `ShapeGroup` diagnostic to a `Shape` leaf change.
-class_name_mentioned_does_not_match_longer_identifier_suffix_test() ->
-    ?assertNot(
-        beamtalk_recheck:class_name_mentioned(
-            <<"`ShapeGroup` has subclasses">>, <<"Shape">>
+%% Rewording a diagnostic's message — here to text that quotes none of the
+%% selector/class/key the old text match looked for — leaves every
+%% attribution verdict unchanged, because recheck reads the subject.
+reworded_message_does_not_change_removal_verdict_test() ->
+    Diag = fun(Message) ->
+        #{
+            category => <<"Dnu">>,
+            message => Message,
+            subject => #{kind => unknown_selector, selector => <<"reset">>},
+            severity => <<"hint">>,
+            start => 0,
+            'end' => 1
+        }
+    end,
+    Verdict = fun(Message) ->
+        beamtalk_recheck:relevant_diagnostic(
+            Diag(Message), <<"ReCheckCounter">>, <<"reset">>, removal
         )
+    end,
+    ?assert(Verdict(<<"'ReCheckCounter' does not understand 'reset'">>)),
+    ?assertEqual(
+        Verdict(<<"'ReCheckCounter' does not understand 'reset'">>),
+        Verdict(<<"message reworded: nothing quoted here">>)
     ).
 
-class_name_mentioned_does_not_match_longer_identifier_prefix_test() ->
-    ?assertNot(
-        beamtalk_recheck:class_name_mentioned(
-            <<"`MyShape` has subclasses">>, <<"Shape">>
+reworded_message_does_not_change_shape_verdict_test() ->
+    StateKey = #{kind => state_key, class => <<"ReCheckCounter">>, key => <<"name">>},
+    Removed = #{kind => unknown_selector, selector => <<"name">>},
+    Verdict = fun(Category, Subject, Message) ->
+        beamtalk_recheck:relevant_diagnostic_shape(
+            #{
+                category => Category,
+                message => Message,
+                subject => Subject,
+                severity => <<"warning">>,
+                start => 0,
+                'end' => 1
+            },
+            <<"ReCheckCounter">>,
+            [{removed, <<"name">>}]
         )
-    ).
+    end,
+    Expected = {true, {removed, <<"name">>}, []},
+    ?assertEqual(
+        Expected, Verdict(<<"Type">>, StateKey, <<"unknown state key `name` for `ReCheckCounter`">>)
+    ),
+    ?assertEqual(Expected, Verdict(<<"Type">>, StateKey, <<"reworded without the old markers">>)),
+    ?assertEqual(Expected, Verdict(<<"Dnu">>, Removed, <<"reworded without the old markers">>)).
 
-%% The exact whole-identifier occurrence, backtick-quoted, matches.
-class_name_mentioned_matches_backtick_quoted_test() ->
-    ?assert(
-        beamtalk_recheck:class_name_mentioned(<<"`Shape` has subclasses">>, <<"Shape">>)
-    ).
-
-%% A compound union rendering (`matchExhaustive:`'s "cannot verify" message
-%% names the whole scrutinee type, e.g. `Shape | Nil`, not the bare class
-%% name alone) must still match — the class name is still a whole
-%% identifier there, just not the *entire* quoted span.
-class_name_mentioned_matches_inside_union_rendering_test() ->
-    ?assert(
-        beamtalk_recheck:class_name_mentioned(
-            <<"scrutinee type `Shape | Nil` is not a closed union">>, <<"Shape">>
+reworded_message_does_not_change_leaf_change_verdict_test() ->
+    Verdict = fun(Message) ->
+        beamtalk_recheck:relevant_diagnostic_leaf_change(
+            #{
+                category => <<"Type">>,
+                severity => <<"error">>,
+                message => Message,
+                subject => scrutinee_subject([<<"Shape">>])
+            },
+            <<"Shape">>
         )
-    ).
+    end,
+    ?assert(Verdict(<<"`Shape` has subclasses">>)),
+    ?assertEqual(Verdict(<<"`Shape` has subclasses">>), Verdict(<<"reworded, class not named">>)).
 
-class_name_mentioned_false_when_absent_test() ->
+%% A message that still quotes the old markers but whose subject names
+%% something else is not attributed: the subject decides, not the text.
+message_text_alone_is_not_attributed_test() ->
+    Dnu = #{
+        category => <<"Dnu">>,
+        message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        severity => <<"hint">>,
+        start => 0,
+        'end' => 1
+    },
     ?assertNot(
-        beamtalk_recheck:class_name_mentioned(<<"`OtherClass` has subclasses">>, <<"Shape">>)
+        beamtalk_recheck:relevant_diagnostic(Dnu, <<"ReCheckCounter">>, <<"reset">>, removal)
+    ),
+    ?assertNot(
+        beamtalk_recheck:relevant_diagnostic(
+            Dnu#{subject => #{kind => unknown_selector, selector => <<"other">>}},
+            <<"ReCheckCounter">>,
+            <<"reset">>,
+            removal
+        )
+    ),
+    StateKeyDiag = #{
+        category => <<"Type">>,
+        message => <<"unknown state key `name` for `ReCheckCounter`">>,
+        severity => <<"warning">>,
+        start => 0,
+        'end' => 1
+    },
+    ?assertEqual(
+        false,
+        beamtalk_recheck:relevant_diagnostic_shape(
+            StateKeyDiag, <<"ReCheckCounter">>, [{removed, <<"name">>}]
+        )
+    ),
+    ?assertEqual(
+        false,
+        beamtalk_recheck:relevant_diagnostic_shape(
+            StateKeyDiag#{
+                subject => #{
+                    kind => state_key, class => <<"ReCheckCounterExtra">>, key => <<"name">>
+                }
+            },
+            <<"ReCheckCounter">>,
+            [{removed, <<"name">>}]
+        )
     ).
 
 %%====================================================================
@@ -1043,6 +1174,7 @@ relevant_diagnostic_shape_matches_spawn_with_unknown_key_test() ->
     Diag = #{
         category => <<"Type">>,
         message => <<"unknown state key `name` for `ReCheckCounter`">>,
+        subject => #{kind => state_key, class => <<"ReCheckCounter">>, key => <<"name">>},
         severity => <<"warning">>,
         start => 0,
         'end' => 1
@@ -1060,6 +1192,7 @@ relevant_diagnostic_shape_ignores_unrelated_state_key_test() ->
     Diag = #{
         category => <<"Type">>,
         message => <<"unknown state key `other` for `ReCheckCounter`">>,
+        subject => #{kind => state_key, class => <<"ReCheckCounter">>, key => <<"other">>},
         severity => <<"warning">>,
         start => 0,
         'end' => 1
@@ -1075,6 +1208,7 @@ relevant_diagnostic_shape_matches_removed_accessor_dnu_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"'ReCheckCounter' does not understand 'name'">>,
+        subject => #{kind => unknown_selector, selector => <<"name">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -1094,6 +1228,7 @@ relevant_diagnostic_shape_retyped_fallback_matches_unrelated_dnu_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"String does not understand '+'">>,
+        subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -1117,6 +1252,7 @@ relevant_diagnostic_shape_retyped_fallback_notes_ambiguity_when_multiple_test() 
     Diag = #{
         category => <<"Dnu">>,
         message => <<"String does not understand '+'">>,
+        subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -1185,6 +1321,7 @@ relevant_diagnostic_shape_no_retyped_fallback_when_only_added_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"String does not understand '+'">>,
+        subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -1200,6 +1337,7 @@ relevant_diagnostic_shape_never_keeps_error_severity_test() ->
     Diag = #{
         category => <<"Dnu">>,
         message => <<"'ReCheckCounter' does not understand 'name'">>,
+        subject => #{kind => unknown_selector, selector => <<"name">>},
         severity => <<"error">>,
         start => 0,
         'end' => 1

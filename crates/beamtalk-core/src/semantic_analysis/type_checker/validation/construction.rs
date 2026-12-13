@@ -9,7 +9,7 @@ use crate::ast::{ConstructorSelectors, Expression, Literal, SlotKind};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::EcoString;
 
 use super::super::diagnostic_facts::ClassObjectType;
@@ -370,6 +370,10 @@ impl TypeChecker {
             self.diagnostics.push(
                 Diagnostic::warning(message, *key_span)
                     .with_category(DiagnosticCategory::Type)
+                    .with_subject(DiagnosticSubject::StateKey {
+                        class: class_name.clone(),
+                        key: key_name.to_string().into(),
+                    })
                     .with_hint(format!(
                         "`spawnWith:` keys must be declared `state:` slots of `{class_name}`"
                     )),
@@ -708,6 +712,16 @@ impl TypeChecker {
             .any(|ancestor| hierarchy.has_own_class_method(ancestor, selector))
     }
 
+    /// The typed subject of a `spawnWith:` state-key diagnostic (BT-6062):
+    /// `beamtalk_recheck` attributes it to a changed slot by this, not by the
+    /// message text.
+    fn state_key_subject(class_name: &EcoString, key: &EcoString) -> DiagnosticSubject {
+        DiagnosticSubject::StateKey {
+            class: class_name.clone(),
+            key: key.clone(),
+        }
+    }
+
     /// Check a `spawnWith:` literal value against a declared slot type
     /// (ADR 0104 Phase 2).
     ///
@@ -730,6 +744,7 @@ impl TypeChecker {
         // ADR 0147: a shape on either side is judged structurally.
         let declared_resolved = self
             .resolve_declared_recording_aliases(declared, &type_resolver::SubstitutionMap::new());
+        let emitted_from = self.diagnostics.len();
         if self.check_shape_slot(
             &value_ty,
             &declared_resolved,
@@ -742,6 +757,10 @@ impl TypeChecker {
                 )
             },
         ) {
+            // Whatever the shared slot check emitted is about this state key.
+            for diag in &mut self.diagnostics[emitted_from..] {
+                diag.subject = Some(Self::state_key_subject(class_name, slot_name));
+            }
             return;
         }
         let declared_ty: &EcoString = &declared.to_string().into();
@@ -777,6 +796,7 @@ impl TypeChecker {
                         value_expr.span(),
                     )
                     .with_category(DiagnosticCategory::Type)
+                    .with_subject(Self::state_key_subject(class_name, slot_name))
                     .with_hint(format!(
                         "Expected {declared_display} for `{slot_name}`, got {value_display}"
                     )),
@@ -818,6 +838,7 @@ impl TypeChecker {
                         value_expr.span(),
                     )
                     .with_category(DiagnosticCategory::Type)
+                    .with_subject(Self::state_key_subject(class_name, slot_name))
                     .with_hint(hint),
                 );
             }
