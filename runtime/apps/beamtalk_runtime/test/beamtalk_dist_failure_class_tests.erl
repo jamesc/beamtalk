@@ -254,6 +254,9 @@ async_kill_and_stop_do_not_block(PeerNode, OsPid) ->
             {T, S, outcome(fun() -> await(F) end)}
          || {T, S, F} <- Futures
         ],
+        %% BT-6108: checked first, so a peer resumed behind the test's back is
+        %% reported as that, not as a wrong error class.
+        ?assertEqual(stopped, os_state(OsPid)),
         ?assertEqual([], [C || {_, _, Class} = C <- Classes, Class =/= timeout])
     after
         resume(OsPid)
@@ -290,9 +293,27 @@ async_kill_lands_before_next_send(PeerNode) ->
 
 %% Stop the peer's OS process: the connection stays up and nothing answers,
 %% as across a partition the net tick has not noticed yet.
+%%
+%% BT-6108: returns only once the peer's OS process is observed `stopped`, so
+%% no send starts against a peer that is still running. `kill` returns once
+%% the signal is queued, and its output was never looked at: a nightly saw a
+%% silent-node send answered `ok`, so the peer was not stopped. If the peer
+%% is not stopped within the bound, fail with the command output and the
+%% state seen, which says whether the signal never took effect or was undone.
 silence(OsPid) ->
-    _ = os:cmd("kill -STOP " ++ OsPid),
-    ok.
+    Out = os:cmd("kill -STOP " ++ OsPid),
+    try
+        beamtalk_test_wait:until(fun() -> os_state(OsPid) =:= stopped end, 5000)
+    catch
+        error:{wait_timeout, _} ->
+            error(
+                {silence_failed, #{
+                    os_pid => OsPid,
+                    kill_output => Out,
+                    os_state => os_state(OsPid)
+                }}
+            )
+    end.
 
 resume(OsPid) ->
     _ = os:cmd("kill -CONT " ++ OsPid),
