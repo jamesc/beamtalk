@@ -423,10 +423,8 @@ def rm_rf(path, strict):
 
 
 def cmd_rm_rf(args):
-    # DRIFT(BT-6048): Unix ignores a path it cannot remove (`rm -rf ... || true`);
-    # the Windows twin used `Remove-Item`, which reports the error.
     for path in args.paths:
-        rm_rf(ROOT / path, strict=IS_WINDOWS)
+        rm_rf(ROOT / path, strict=True)
     return 0
 
 
@@ -442,15 +440,13 @@ def cmd_clean_rust(_args):
 
 def cmd_purge_cargo_cache(_args):
     cache = Path.home() / ".cargo" / "registry" / "cache"
-    # DRIFT(BT-6048), cosmetic: Unix printed `~/.cargo/registry/cache`, Windows the
-    # full path; the full path is printed on both now.
     out(f"⚠️  This will delete {cache} (affects all Rust projects)")
     out("Press Enter to continue or Ctrl+C to cancel...")
     try:
         input()
     except EOFError:
         return 1
-    rm_rf(cache, strict=IS_WINDOWS)
+    rm_rf(cache, strict=True)
     return 0
 
 
@@ -534,9 +530,7 @@ def cmd_build_vscode(_args):
     os.replace(tmp, bin_dir / name)
     out(f"   Bundled debug {name} ({human_size((bin_dir / name).stat().st_size)})")
     vscode = ROOT / "editors/vscode"
-    # DRIFT(BT-6048): Unix installs from the lockfile (`npm ci`); the Windows twin ran
-    # `npm install`, which may rewrite package-lock.json.
-    rc = run(["npm", "install" if IS_WINDOWS else "ci", "--quiet"], cwd=vscode)
+    rc = run(["npm", "ci", "--quiet"], cwd=vscode)
     if rc != 0:
         return rc
     rc = run(["npm", "run", "compile"], cwd=vscode)
@@ -617,7 +611,7 @@ def cmd_dist_liveview(_args):
                 ["mix", "assets.deploy"]], cwd=liveview, env=env)
     if rc != 0:
         return rc
-    rm_rf(ROOT / "dist-liveview", strict=IS_WINDOWS)
+    rm_rf(ROOT / "dist-liveview", strict=True)
     # phx.digest (part of assets.deploy) writes digested copies and cache_manifest.json
     # into priv/static/ next to the tracked originals; the release embeds its own copies,
     # so restore the source tree.
