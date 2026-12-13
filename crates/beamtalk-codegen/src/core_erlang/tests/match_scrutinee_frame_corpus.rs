@@ -45,7 +45,7 @@
 //! lowering ran the `^` block as a closure. **Invariant:** a send's cached
 //! class is the one its own scope decides; the key holds the scope's view of
 //! the send's names (`InlinedClassScope`).
-//! [`match_arm_nested_return_corpus_compiles`] proves it over scrutinee x
+//! [`match_arm_nested_return_corpus_compiles_chunk0`] (and its sibling chunks) prove it over scrutinee x
 //! shape x return arm x position x frame x actor context (any scrutinee: the
 //! class never depended on it), (the
 //! fault-injection proof against the pre-fix cache was retired, BT-5982).
@@ -314,13 +314,35 @@ fn return_rows() -> Vec<(String, String)> {
 /// the conditional's class was decided while the arm's `k` was unbound and
 /// cached, so the bracket window never opened around the dynamic send that
 /// ran the `^` block (`UnbracketedNlrClosure`).
-#[test]
-fn match_arm_nested_return_corpus_compiles() {
+///
+/// BT-6134: the rows are split into [`RETURN_CHUNKS`] contiguous chunks, one test each (the
+/// whole corpus took 69 s on a CI runner). [`match_arm_nested_return_chunks_cover_the_corpus`]
+/// checks the chunks are the corpus. The size floor holds for the whole corpus in every chunk.
+fn run_return_chunk(index: usize) {
     let rows = return_rows();
     assert!(
         rows.len() >= 1000,
         "only {} rows; the corpus has thinned out",
         rows.len()
     );
-    assert_rows_pass("match-arm nested-return", &rows, method, source);
+    assert_rows_pass(
+        "match-arm nested-return",
+        chunk(&rows, index, RETURN_CHUNKS),
+        method,
+        source,
+    );
+}
+
+chunk_tests!(RETURN_CHUNKS, run_return_chunk;
+    match_arm_nested_return_corpus_compiles_chunk0 = 0,
+    match_arm_nested_return_corpus_compiles_chunk1 = 1,
+    match_arm_nested_return_corpus_compiles_chunk2 = 2,
+    match_arm_nested_return_corpus_compiles_chunk3 = 3,
+);
+
+/// BT-6134: the chunks of [`return_rows`] are exactly its rows (same rows, same order, same
+/// count).
+#[test]
+fn match_arm_nested_return_chunks_cover_the_corpus() {
+    assert_chunks_cover("match-arm nested-return", return_rows, RETURN_CHUNKS);
 }

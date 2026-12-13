@@ -24,7 +24,7 @@
 //! condition's `Self` is handed back by the condition closure and carried into
 //! the body, the next iteration and out of the loop
 //! (`VerifyError::ConditionFamilyNotCarried` checks it).
-//! [`while_field_condition_corpus_compiles`] proves it over field-writing
+//! [`while_field_condition_corpus_compiles_chunk0`] (and its sibling chunks) proves it over field-writing
 //! condition x body x position x loop x method context. Each row agrees with
 //! its body-side twin: it compiles where the same write in the body does, and
 //! is otherwise the same structured rejection.
@@ -603,56 +603,105 @@ pub(super) fn codegen_outcome(src: &str) -> Result<FieldCodegen, String> {
     }
 }
 
-/// The field-condition rows of one context: every row codegens (verifier on)
-/// or is a structured rejection exactly where its body-side twin is one, and
-/// the rows that codegen compile through `erlc` (one run, bisected on failure).
-fn check_field_context(ctx: &Context) -> Vec<String> {
+/// How one field-condition case of a context came out.
+enum FieldVerdict {
+    /// A failure, already described.
+    Failed(String),
+    /// Codegens and is to be compiled through `erlc`: `(name, source)`.
+    Compiled(String, String),
+    /// A structured rejection the body-side twin shares (or `Phase0` rejection): nothing more
+    /// to check.
+    Accepted,
+}
+
+/// Classifies every field-condition case of `ctx`, in `field_cases()` order: it codegens (verifier
+/// on) or is a structured rejection exactly where its body-side twin is one.
+///
+/// BT-6134: the twins are a handful of distinct sources shared by many cases, so each is compiled
+/// once per context, which makes classifying the whole corpus cheap enough to do in every chunk
+/// (the size floor is asserted over all of it).
+fn classify_field_cases(ctx: &Context, cases: &[FieldCase]) -> Vec<FieldVerdict> {
+    let mut twins: std::collections::HashMap<&str, Result<FieldCodegen, String>> =
+        std::collections::HashMap::new();
+    cases
+        .iter()
+        .map(|case| {
+            let row = field_case_codegen(ctx, &case.source);
+            let twin = twins
+                .entry(case.twin.as_str())
+                .or_insert_with(|| field_case_codegen(ctx, &case.twin));
+            match (row, &*twin) {
+                (Err(e), _) => FieldVerdict::Failed(format!(
+                    "{} / {}: broken: {e}\n{}",
+                    ctx.name, case.name, case.source
+                )),
+                // The position check rejects outer-local writes a loop does not
+                // thread (a loop's in a position no producer lowers) and, in a
+                // class method, any assignment in a condition block (BT-3782: a
+                // class-method condition has no state effect, so its loop threads
+                // nothing out of it). An
+                // instance-side row that writes only the field is never one of
+                // them.
+                (Ok(FieldCodegen::Phase0Rejected), _)
+                    if !ctx.class_side && !case.source.contains("n := ") =>
+                {
+                    FieldVerdict::Failed(format!(
+                        "{} / {}: rejected by the Phase 0 check without a local write\n{}",
+                        ctx.name, case.name, case.source
+                    ))
+                }
+                (Ok(FieldCodegen::Rejected), Ok(FieldCodegen::Compiles)) => {
+                    FieldVerdict::Failed(format!(
+                        "{} / {}: rejected, but the body-side twin compiles\n{}",
+                        ctx.name, case.name, case.source
+                    ))
+                }
+                // The other direction: a condition write that compiles where the
+                // body's is rejected is a write no loop is known to carry there.
+                (Ok(FieldCodegen::Compiles), Ok(FieldCodegen::Rejected)) => {
+                    FieldVerdict::Failed(format!(
+                        "{} / {}: compiles, but the body-side twin is rejected\n{}",
+                        ctx.name, case.name, case.source
+                    ))
+                }
+                (Ok(FieldCodegen::Compiles), _) => {
+                    FieldVerdict::Compiled(case.name.clone(), case.source.clone())
+                }
+                (Ok(_), _) => FieldVerdict::Accepted,
+            }
+        })
+        .collect()
+}
+
+/// The field-condition rows of one context in chunk `index`: every row codegens (verifier on)
+/// or is a structured rejection exactly where its body-side twin is one, and the rows that
+/// codegen compile through `erlc` (one run, bisected on failure).
+///
+/// BT-6134: every chunk classifies the whole context (the instance-side floor of 100 compiled
+/// rows is over all of it) but reports and compiles only its own share of the cases, which are
+/// where the time goes (the `erlc` run).
+fn check_field_context(ctx: &Context, index: usize) -> Vec<String> {
+    let all_cases = field_cases();
+    let verdicts = classify_field_cases(ctx, &all_cases);
+    let total_compiled = verdicts
+        .iter()
+        .filter(|v| matches!(v, FieldVerdict::Compiled(..)))
+        .count();
     let mut failures = Vec::new();
     let mut compiled: Vec<(String, String)> = Vec::new();
-    for case in field_cases() {
-        let row = field_case_codegen(ctx, &case.source);
-        let twin = field_case_codegen(ctx, &case.twin);
-        match (row, twin) {
-            (Err(e), _) => failures.push(format!(
-                "{} / {}: broken: {e}\n{}",
-                ctx.name, case.name, case.source
-            )),
-            // The position check rejects outer-local writes a loop does not
-            // thread (a loop's in a position no producer lowers) and, in a
-            // class method, any assignment in a condition block (BT-3782: a
-            // class-method condition has no state effect, so its loop threads
-            // nothing out of it). An
-            // instance-side row that writes only the field is never one of
-            // them.
-            (Ok(FieldCodegen::Phase0Rejected), _)
-                if !ctx.class_side && !case.source.contains("n := ") =>
-            {
-                failures.push(format!(
-                    "{} / {}: rejected by the Phase 0 check without a local write\n{}",
-                    ctx.name, case.name, case.source
-                ));
-            }
-            (Ok(FieldCodegen::Rejected), Ok(FieldCodegen::Compiles)) => failures.push(format!(
-                "{} / {}: rejected, but the body-side twin compiles\n{}",
-                ctx.name, case.name, case.source
-            )),
-            // The other direction: a condition write that compiles where the
-            // body's is rejected is a write no loop is known to carry there.
-            (Ok(FieldCodegen::Compiles), Ok(FieldCodegen::Rejected)) => failures.push(format!(
-                "{} / {}: compiles, but the body-side twin is rejected\n{}",
-                ctx.name, case.name, case.source
-            )),
-            (Ok(FieldCodegen::Compiles), _) => compiled.push((case.name, case.source)),
-            (Ok(_), _) => {}
+    for verdict in chunk(&verdicts, index, FIELD_CHUNKS) {
+        match verdict {
+            FieldVerdict::Failed(f) => failures.push(f.clone()),
+            FieldVerdict::Compiled(name, source) => compiled.push((name.clone(), source.clone())),
+            FieldVerdict::Accepted => {}
         }
     }
     // The instance-side contexts must exercise the lowering, not only the
     // rejections.
-    if !ctx.class_side && compiled.len() < 100 {
+    if !ctx.class_side && total_compiled < 100 {
         failures.push(format!(
             "{}: only {} row(s) compiled; the corpus has thinned out",
-            ctx.name,
-            compiled.len()
+            ctx.name, total_compiled
         ));
     }
     let methods: Vec<String> = compiled
@@ -679,17 +728,43 @@ fn check_field_context(ctx: &Context) -> Vec<String> {
 /// the same write in the body, in every method context: it compiles (verifier
 /// on, then `erlc`) wherever the body's would, and is otherwise the same
 /// structured rejection, never a verifier finding or an `erlc` failure.
-#[test]
-fn while_field_condition_corpus_compiles() {
+///
+/// BT-6134: each context's cases are split into [`FIELD_CHUNKS`] contiguous chunks, one test
+/// each (the whole corpus took 73 s on a CI runner).
+/// [`while_field_condition_chunks_cover_the_corpus`] checks the chunks are the corpus.
+fn run_field_condition_chunk(index: usize) {
     let failures: Vec<String> = FIELD_CONTEXTS
         .iter()
-        .flat_map(check_field_context)
+        .flat_map(|ctx| check_field_context(ctx, index))
         .collect();
     assert!(
         failures.is_empty(),
         "{} field-writing while-condition case(s) fail:\n\n{}",
         failures.len(),
         failures.join("\n\n")
+    );
+}
+
+chunk_tests!(FIELD_CHUNKS, run_field_condition_chunk;
+    while_field_condition_corpus_compiles_chunk0 = 0,
+    while_field_condition_corpus_compiles_chunk1 = 1,
+    while_field_condition_corpus_compiles_chunk2 = 2,
+    while_field_condition_corpus_compiles_chunk3 = 3,
+);
+
+/// BT-6134: the chunks of [`field_cases`] are exactly its cases (same cases, same order, same
+/// count), which every context's chunks are drawn from.
+#[test]
+fn while_field_condition_chunks_cover_the_corpus() {
+    assert_chunks_cover(
+        "while field-condition",
+        || {
+            field_cases()
+                .into_iter()
+                .map(|c| (c.name, c.source, c.twin))
+                .collect()
+        },
+        FIELD_CHUNKS,
     );
 }
 

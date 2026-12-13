@@ -298,7 +298,7 @@ fn compiled_condition_value_position_writes_compile() {
                             let label = format!("{name} cond{c} body{b} {selector}");
                             match catch_unwind(AssertUnwindSafe(|| codegen(&src))) {
                                 Ok(code) => rows.push((label, src, code)),
-                                Err(_) => failures.push(format!("{label}: erlc\n{src}")),
+                                Err(_) => failures.push(format!("{label}: codegen panic\n{src}")),
                             }
                         }
                         Some(r)
@@ -514,7 +514,7 @@ fn run_pure_condition_chunk(index: usize) {
         }
         match catch_unwind(AssertUnwindSafe(|| codegen(src))) {
             Ok(code) => compiled.push((label, src, code)),
-            Err(_) => failures.push(format!("{label}: erlc\n{src}")),
+            Err(_) => failures.push(format!("{label}: codegen panic\n{src}")),
         }
     }
     let batch: Vec<(&str, &str)> = compiled
