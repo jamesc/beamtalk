@@ -720,6 +720,7 @@ stop_session_sup() ->
     end.
 
 set_locals(Pid, Locals) ->
+    %% White-box on purpose: sets session locals on the shell's state tuple `{SessionId, ReplState, Worker}` without an eval; no public setter exists.
     sys:replace_state(Pid, fun({SId, State, Worker}) ->
         {SId, beamtalk_repl_state:set_bindings(Locals, State), Worker}
     end).

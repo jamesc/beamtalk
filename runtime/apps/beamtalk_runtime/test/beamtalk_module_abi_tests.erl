@@ -47,6 +47,7 @@ ensure_pending_errors_table() ->
 
 teardown(PendingTable) ->
     case PendingTable of
+        %% White-box on purpose: drops the pending-errors table this test created, so later suites recreate it with the right owner.
         created -> ets:delete(beamtalk_pending_load_errors);
         existing -> ok
     end,

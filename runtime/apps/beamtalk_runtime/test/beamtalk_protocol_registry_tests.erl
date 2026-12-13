@@ -623,6 +623,7 @@ conforms_to_ignores_entry_stamped_with_stale_generation_test() ->
     %% pre-bump generation, written directly to bypass conforms_to/2's own
     %% (correct) generation sampling.
     StaleGen = CurrentGen - 1,
+    %% White-box on purpose: writes a stale-generation cache entry, as a compute that lost a race would, to pin that it is never returned.
     true = ets:insert(
         beamtalk_protocol_conforms_cache,
         {{'BT3222RaceClass', 'BT3222RaceProto'}, {false, StaleGen}}

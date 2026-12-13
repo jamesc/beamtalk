@@ -442,7 +442,7 @@ walk_chain_superclass_inheritance_test() ->
     %% does.  get_method_return_type/2 walks the ETS hierarchy table, so walk_chain/2
     %% should resolve through the superclass.
     beamtalk_test_boot:registry(),
-    Saved = ets:tab2list(beamtalk_class_metadata),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
     ets:delete_all_objects(beamtalk_class_metadata),
     beamtalk_class_metadata:insert(
         'WalkChainSub', undefined, undefined, 'WalkChainSuper', undefined
@@ -459,11 +459,7 @@ walk_chain_superclass_inheritance_test() ->
     after
         beamtalk_test_mock_class:cleanup('WalkChainSub', PidSub),
         beamtalk_test_mock_class:cleanup('WalkChainSuper', PidSuper),
-        ets:delete_all_objects(beamtalk_class_metadata),
-        ets:insert(beamtalk_class_metadata, Saved),
-        %% A raw restore bypasses the metadata API, so drop derived
-        %% facts cached against the test rows (BT-4064).
-        beamtalk_class_derived_cache:invalidate()
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 parse_empty_returns_undefined_empty_test() ->

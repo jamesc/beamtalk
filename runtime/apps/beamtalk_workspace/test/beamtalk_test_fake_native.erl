@@ -47,7 +47,10 @@ with_system_native(Classes, Fun) ->
 with_index(Pid, Classes, Fun) ->
     beamtalk_class_registry:ensure_backing_module_index_table(),
     ClassProcs = [{C, start_class(C)} || C <- Classes],
-    ets:insert(beamtalk_backing_module_index, [{?MODULE, C, P} || {C, P} <- ClassProcs]),
+    [
+        ok = beamtalk_class_registry:record_backing_module_entry(C, #{backing_module => ?MODULE}, P)
+     || {C, P} <- ClassProcs
+    ],
     try
         Fun(Pid)
     after

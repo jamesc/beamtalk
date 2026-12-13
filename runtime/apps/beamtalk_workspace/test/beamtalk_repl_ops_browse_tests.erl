@@ -2158,12 +2158,13 @@ protocol_setup() ->
     #{
         proto_name => ProtoName,
         proto_bin => atom_to_binary(ProtoName, utf8),
+        defining_module => DefiningModule,
         class => {ProtoName, Pid, Owned}
     }.
 
-protocol_cleanup(#{proto_name := Name, class := {_, Pid, Owned}}) ->
+protocol_cleanup(#{proto_name := Name, defining_module := DefiningModule, class := {_, Pid, Owned}}) ->
     try
-        ets:delete(beamtalk_protocol_registry, Name)
+        ok = beamtalk_protocol_registry:unregister_protocol(DefiningModule)
     catch
         _:_ -> ok
     end,

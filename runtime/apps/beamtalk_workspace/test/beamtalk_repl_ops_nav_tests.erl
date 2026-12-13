@@ -712,7 +712,7 @@ protocol_setup() ->
 
 protocol_cleanup(_) ->
     try
-        ets:delete(beamtalk_protocol_registry, 'NavTestProtocol')
+        ok = beamtalk_protocol_registry:unregister_protocol(nav_test_protocol_mod)
     catch
         _:_ -> ok
     end,

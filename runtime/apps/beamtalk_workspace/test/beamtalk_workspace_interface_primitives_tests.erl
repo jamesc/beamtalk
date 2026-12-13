@@ -671,7 +671,7 @@ resolve_name_tier1_locals_hit_test() ->
 resolve_name_tier2_bind_as_hit_test() ->
     cleanup_ets_for(self()),
     beamtalk_workspace_interface_primitives:create_bindings_table(),
-    ets:insert(beamtalk_wi_user_bindings, {greeting, <<"hi">>}),
+    nil = beamtalk_workspace_interface_primitives:bind(<<"hi">>, greeting),
     try
         ?assertEqual(
             <<"hi">>,
@@ -692,7 +692,7 @@ resolve_name_tier5_undefined_variable_test() ->
 resolve_name_locals_shadow_bind_as_test() ->
     cleanup_ets_for(self()),
     beamtalk_workspace_interface_primitives:create_bindings_table(),
-    ets:insert(beamtalk_wi_user_bindings, {shadowed, <<"global">>}),
+    nil = beamtalk_workspace_interface_primitives:bind(<<"global">>, shadowed),
     try
         %% Local value must win over the bind:as: entry.
         ?assertEqual(

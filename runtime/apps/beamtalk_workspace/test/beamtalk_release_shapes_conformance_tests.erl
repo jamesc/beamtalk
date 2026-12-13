@@ -70,8 +70,8 @@ setup() ->
     ok.
 
 cleanup(_) ->
-    ets:delete(?TABLE, 'ShapeFixtureSubclass'),
-    ets:delete(?TABLE, 'ShapeFixtureSuperclass'),
+    beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
+    beamtalk_class_metadata:delete('ShapeFixtureSuperclass'),
     ok.
 
 conformance_test_() ->

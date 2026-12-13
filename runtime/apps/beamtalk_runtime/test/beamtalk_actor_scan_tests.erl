@@ -114,7 +114,9 @@ native_actor_found_test() ->
         {dictionary, D} = erlang:process_info(Pid, dictionary),
         lists:keymember('$initial_call', 1, D)
     end),
-    ets:insert(beamtalk_backing_module_index, {Backing, Class, ClassPid}),
+    ok = beamtalk_class_registry:record_backing_module_entry(
+        Class, #{backing_module => Backing}, ClassPid
+    ),
     try
         ?assertEqual([{Pid, Class, undefined}], beamtalk_actor_scan:info(Pid)),
         All = beamtalk_actor_scan:scan_actors(),

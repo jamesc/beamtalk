@@ -242,6 +242,7 @@ leave_stale_child() ->
     ok = beamtalk_local_pg:ensure_started(),
     Scope = beamtalk_local_pg:whereis_scope(),
     Sup = whereis(kernel_safe_sup),
+    %% White-box on purpose: unlinks the scope from its supervisor so killing it leaves a stale child, which no public call can do.
     _ = sys:replace_state(Scope, fun(State) ->
         true = unlink(Sup),
         State
