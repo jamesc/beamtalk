@@ -38,6 +38,7 @@ runs:
 
     - name: Slowest EUnit tests and modules
       if: always()
+      continue-on-error: true
       shell: bash
       run: |
         if [ -d "$RUNNER_TEMP/eunit-surefire" ]; then

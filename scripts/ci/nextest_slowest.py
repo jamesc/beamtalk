@@ -40,7 +40,15 @@ def rows(paths):
     binaries, tests = [], []
     if isinstance(paths, (str, os.PathLike)):
         paths = [paths]
-    roots = [ET.parse(f).getroot() for path in paths for f in xml_files(path)]
+    roots = []
+    for path in paths:
+        for f in xml_files(path):
+            try:
+                roots.append(ET.parse(f).getroot())
+            except (ET.ParseError, OSError) as e:
+                # A report cut short (a crashed run) must not fail the job: a
+                # budget is reported, never enforced.
+                print(f"warning: skipping unreadable report {f}: {e}", file=sys.stderr)
     suites = [suite for root in roots for suite in root.iter("testsuite")]
     for suite in suites:
         name = suite.get("name", "")
@@ -74,6 +82,11 @@ def render(
 ):
     binaries, tests = rows(paths)
     unit_title = unit.capitalize()
+    basis = (
+        "summed test time, not wall-clock"
+        if unit == "binary"
+        else "suite time where the report has one, else summed test time"
+    )
     units = {"binary": "binaries", "class": "classes"}.get(unit, f"{unit}s")
     out = [f"### {title}", ""]
     if n_binaries:
@@ -81,7 +94,7 @@ def render(
         rule = "|---|---|---|"
         if binary_budget is not None:
             head, rule = head + " Budget |", rule + "---|"
-        out += [f"Slowest test {units} (summed test time, not wall-clock):", "", head, rule]
+        out += [f"Slowest test {units} ({basis}):", "", head, rule]
         for t, name, count in binaries[:n_binaries]:
             row = f"| {name} | {count} | {t:.0f} |"
             if binary_budget is not None:

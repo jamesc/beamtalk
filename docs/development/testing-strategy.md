@@ -1284,8 +1284,8 @@ three), with a row marked `over N s` when it is past its budget. A test over bud
 | EUnit module (its tests and fixtures) | 10 s | the same step |
 | BUnit test | 0.5 s | `Slowest BUnit tests` in `.github/actions/beam-suite-beam` (`beamtalk test --junit PATH`) |
 
-To see the same report locally: `just test-bunit --junit /tmp/bunit.xml`, then
-`python3 scripts/ci/nextest_slowest.py /tmp/bunit.xml BUnit --unit class --tests 15 --test-budget 0.5`.
+To see the same report locally: `just test-bunit --junit bunit.xml`, then
+`python3 scripts/ci/nextest_slowest.py bunit.xml BUnit --unit class --tests 15 --test-budget 0.5`.
 For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
 `just test-ci-ok` runs the script's own tests.
 
