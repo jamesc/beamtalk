@@ -249,6 +249,10 @@ ci-group-workspace:
 ci-group-cluster:
     just --no-deps test-cluster
 
+# Stays a twin (BT-6048): a dependency list cannot depend on the platform. The Unix `ci` is a
+# parallel runner (bash job control) over the ci-group-* recipes. Every recipe the Unix `ci`
+# reaches that this list does not is named, with a reason, under [[windows_ci_skips]] in
+# scripts/ci/ci-recipes.toml; `just check-ci-recipes` fails when the two lists drift.
 [windows]
 ci: build clippy fmt-check-rust test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
 
@@ -379,7 +383,8 @@ ci-changed:
       echo "⏭️  compiler crates, stdlib/, examples/ and runtime fixtures untouched — skipping the Rust corpus tier (just test-corpus; CI's test-corpus job runs the same gate)"
     fi
 
-# Windows: path-based skip logic below is unix-only for now — run the full suite.
+# Stays a twin (BT-6048): the path-based skip logic above is bash, so Windows runs the full
+# `ci` list instead (a dependency, which a Unix-only body cannot express).
 [windows]
 ci-changed: ci
 
@@ -1352,14 +1357,8 @@ test-vscode:
 # would rebuild the stdlib to rerun them. This recipe runs just the three entry
 # points, for a quick local check.
 # Run the per-op wire payload fixture checks (Rust, Erlang and TypeScript)
-[unix]
-test-wire-payloads: build-stdlib
-    @bash scripts/ci/test-wire-payloads.sh
-
-# Stays a twin (BT-6048): the Unix recipe depends on build-stdlib, which Windows must not build just to skip.
-[windows]
 test-wire-payloads:
-    @echo "test-wire-payloads: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-wire-payloads just build-stdlib --and bash scripts/ci/test-wire-payloads.sh
 
 # Build the "Beamtalk for GitHub" Chrome extension (load editors/github-chrome/dist unpacked)
 [working-directory: 'editors/github-chrome']
@@ -1417,7 +1416,8 @@ fmt-check-elixir:
 [unix]
 fmt-check: fmt-check-rust fmt-check-erlang fmt-check-js fmt-check-beamtalk
 
-# Windows: skip Erlang, JS, and Elixir format checks (platform-agnostic, covered by Linux CI)
+# Stays a twin (BT-6048): a dependency list cannot depend on the platform, and Windows skips the
+# Erlang, JS and Elixir format checks (platform-agnostic, covered by Linux CI).
 [windows]
 fmt-check: fmt-check-rust fmt-check-beamtalk
 
@@ -1500,7 +1500,8 @@ dialyzer-specs: coverage-build
     @bash scripts/ci/dialyzer-specs.sh
 
 # Dialyzer spec validation (no-op on Windows — escript / bash not available)
-# Stays a twin (BT-6048): the Unix recipe depends on coverage-build, which Windows must not build just to skip.
+# Stays a twin (BT-6048): the Unix recipe depends on coverage-build, and a recipe dependency
+# cannot depend on the platform; Windows must not build it just to skip. A one-line skip.
 [windows]
 dialyzer-specs:
     @echo "⏭️  Skipping spec validation on Windows"
@@ -1689,14 +1690,8 @@ test-benches-smoke:
 # `_Val@4` temp rename in BT-4140 broke it for three weeks unnoticed). The
 # argument-free scripts run for 10-90 s each at fixed sizes and are not covered.
 # Nightly only (nightly.yml, macOS job), like `test-benches-smoke`.
-[unix]
-test-perf-smoke: build-stdlib
-    @bash scripts/ci/test-perf-smoke.sh
-
-# Stays a twin (BT-6048): the Unix recipe depends on build-stdlib, which Windows must not build just to skip.
-[windows]
 test-perf-smoke:
-    @echo "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)" test-perf-smoke just build-stdlib --and bash scripts/ci/test-perf-smoke.sh
 
 # Run REPL protocol tests (slow - full pipeline, ~50s)
 test-repl-protocol: build-stdlib
