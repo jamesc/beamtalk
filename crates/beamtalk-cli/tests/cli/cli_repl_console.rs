@@ -557,15 +557,6 @@ struct RelayRepl {
     output: Arc<Mutex<String>>,
 }
 
-/// The `beamtalk` the relay test runs: the extracted release bundle's when
-/// `BEAMTALK_BUNDLE_BIN` is set (the `windows-bundle-ctrl-c` job), else the dev build.
-fn relay_beamtalk() -> (std::path::PathBuf, bool) {
-    match std::env::var_os("BEAMTALK_BUNDLE_BIN") {
-        Some(bin) => (bin.into(), true),
-        None => (cli_common::beamtalk_binary(), false),
-    }
-}
-
 /// `lib/env.ts` `childEnv`: an isolated home and a private epmd. A bundle gets no
 /// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does.
 fn apply_uat_env(cmd: &mut std::process::Command, home: &std::path::Path, epmd: u16, bundle: bool) {
@@ -615,7 +606,7 @@ impl RelayRepl {
     ) -> Self {
         let relay = home.join("repl-relay.py");
         std::fs::write(&relay, UAT_RELAY).expect("write the relay");
-        let (bin, bundle) = relay_beamtalk();
+        let (bin, bundle) = cli_common::beamtalk_under_test();
         let spec = serde_json::json!({
             "cmd": bin,
             "args": ["repl"],
@@ -726,7 +717,7 @@ fn ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971() {
     .expect("write counter.bt");
     let home = tempfile::tempdir().expect("an isolated home");
     let epmd = cli_common::PrivateEpmd::new();
-    let (bin, bundle) = relay_beamtalk();
+    let (bin, bundle) = cli_common::beamtalk_under_test();
     let _stop = RelayWorkspaceStop {
         bin,
         project: project.path().to_path_buf(),

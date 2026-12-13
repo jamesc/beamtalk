@@ -87,3 +87,12 @@ jobs:
           cargo nextest run -p beamtalk-cli --test cli
           --no-fail-fast --no-capture
           -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'
+
+      # BT-6159: a node the bundle's own beamtalk starts must find the bundle's beamtalk-exec
+      # with the bundle's bin/ off PATH (the extract step above only exports a path variable).
+      - name: Subprocess open:, against the bundle
+        shell: bash
+        run: >-
+          cargo nextest run -p beamtalk-cli --test cli
+          --no-fail-fast --no-capture
+          -E 'test(=cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159)'

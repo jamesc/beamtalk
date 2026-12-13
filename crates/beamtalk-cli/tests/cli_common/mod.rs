@@ -79,6 +79,19 @@ pub fn beamtalk() -> Command {
     cmd
 }
 
+/// The `beamtalk` a release-bundle test runs, and whether it is a bundle's:
+/// the extracted release bundle's when `BEAMTALK_BUNDLE_BIN` is set (the
+/// `windows-bundle-ctrl-c` job), else the dev build. A bundle gets none of
+/// [`test_env`]'s dev-tree pins: it must find its own compiler port, runtime
+/// and `beamtalk-exec`.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn beamtalk_under_test() -> (PathBuf, bool) {
+    match std::env::var_os("BEAMTALK_BUNDLE_BIN") {
+        Some(bin) => (bin.into(), true),
+        None => (beamtalk_binary(), false),
+    }
+}
+
 /// [`beamtalk`] as a plain `std::process::Command`, for a test that must own
 /// how the child's pipes are read (see [`output_within`]).
 #[allow(dead_code)] // some test binaries don't call every helper

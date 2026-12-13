@@ -107,6 +107,7 @@ impl ErlCommand {
         let mut cmd = Command::new(erl_program(env));
         pin_epmd_loopback(&mut cmd, env);
         pin_beamtalk_root_to(&mut cmd, beamtalk_root);
+        pin_exec_helper(&mut cmd, env);
         Self { cmd }
     }
 
@@ -157,6 +158,8 @@ impl ErlCommand {
         // After `env_clear()`, which would wipe the pin. epmd is a
         // per-user daemon, so this only governs an epmd this node starts.
         pin_epmd_loopback(&mut cmd, env);
+        // After `env_clear()`, which would wipe the pin (BT-6159).
+        pin_exec_helper(&mut cmd, env);
         // Locale settings for proper string handling.
         for var in ["LANG", "LC_ALL"] {
             forward_var(&mut cmd, env, var);
@@ -220,6 +223,38 @@ fn forward_var(cmd: &mut Command, env: &Env, name: &str) {
     if let Some(value) = env.var_os(name) {
         cmd.env(name, value);
     }
+}
+
+/// Environment variable naming the `beamtalk-exec` helper
+/// (`beamtalk_exec_port:find_exec_binary/0` reads it first).
+pub const EXEC_PORT_BIN_ENV: &str = "BEAMTALK_EXEC_PORT_BIN";
+
+/// Hand a node the `beamtalk-exec` helper of this install (BT-6159).
+///
+/// `Subprocess open:` starts every program through that helper. A node that
+/// is not told where it is falls back to a Cargo project root and then
+/// `PATH`, and neither is reliable for an installed toolchain: a workspace
+/// node gets a cleared environment (BT-5389), and `PATH` need not hold the
+/// install's `bin/`. So the node gets the absolute path of the helper beside
+/// the running `beamtalk` executable, the same rule as the compiler port
+/// binary. An operator's own `BEAMTALK_EXEC_PORT_BIN` wins and is passed on
+/// as given. With neither (a dev tree), nothing is set and the node's own
+/// lookup applies.
+///
+/// Call it after any `env_clear()`.
+pub fn pin_exec_helper(cmd: &mut Command, env: &Env) {
+    let current_exe = std::env::current_exe().ok();
+    if let Some(helper) = exec_helper_for(env, current_exe.as_deref()) {
+        cmd.env(EXEC_PORT_BIN_ENV, helper);
+    }
+}
+
+/// The helper to pin: `env`'s override, else the one beside `current_exe`.
+fn exec_helper_for(env: &Env, current_exe: Option<&Path>) -> Option<std::path::PathBuf> {
+    if let Some(over) = env.var_os(EXEC_PORT_BIN_ENV).filter(|v| !v.is_empty()) {
+        return Some(over.into());
+    }
+    beamtalk_env::binary_in(current_exe?.parent()?, "beamtalk-exec")
 }
 
 /// Hand a node the `~/.beamtalk` root the CLI resolved, as `BEAMTALK_HOME`
@@ -505,6 +540,7 @@ mod tests {
             "PATH",
             "HOME",
             "BEAMTALK_HOME",
+            "BEAMTALK_EXEC_PORT_BIN",
             "ERL_EPMD_ADDRESS",
             "ERL_EPMD_PORT",
             "ERL_CRASH_DUMP_SECONDS",
@@ -553,6 +589,35 @@ mod tests {
             "boot variables never pass"
         );
         assert_epmd_pinned(&cmd);
+    }
+
+    #[test]
+    fn exec_helper_is_the_binary_beside_the_running_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join(beamtalk_env::binary_file_name("beamtalk"));
+        assert_eq!(exec_helper_for(&Env::default(), Some(&exe)), None, "absent");
+        let helper = dir.path().join(beamtalk_env::binary_file_name("beamtalk-exec"));
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(exec_helper_for(&Env::default(), Some(&exe)), Some(helper));
+    }
+
+    #[test]
+    fn exec_helper_override_wins_and_is_passed_through_a_cleared_node() {
+        let env = test_env().with(EXEC_PORT_BIN_ENV, "/opt/exec");
+        assert_eq!(
+            exec_helper_for(&env, None),
+            Some(std::path::PathBuf::from("/opt/exec"))
+        );
+        let cmd = ErlCommand::detached_workspace_node(&env, None, None).into_command();
+        assert_eq!(
+            env_of(&cmd, EXEC_PORT_BIN_ENV),
+            Some(Some("/opt/exec".to_string()))
+        );
+        let node = ErlCommand::node(&env, None).into_command();
+        assert_eq!(
+            env_of(&node, EXEC_PORT_BIN_ENV),
+            Some(Some("/opt/exec".to_string()))
+        );
     }
 
     #[test]
