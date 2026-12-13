@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Fixture tests for promote_verify.py (BT-5315, BT-5713).
+"""Fixture tests for ci_tool.promote_verify (ported from test_promote_verify.py, BT-5315, BT-5713).
 
 A fake GitHub stands in for `gh api` and ghcr. Each test starts from a candidate
 that promotes and breaks one thing: the verifier must refuse for that reason
@@ -19,7 +19,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-import promote_verify as pv
+from ci_tool import promote_verify as pv
 
 REPO = "jamesc/beamtalk"
 IMAGE_REPO = "ghcr.io/jamesc/beamtalk-ide"

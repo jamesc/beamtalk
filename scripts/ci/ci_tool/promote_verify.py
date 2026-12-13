@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Verify a release candidate before promote.yml promotes it (ADR 0154 § 10 step 4, BT-5315).
+"""`bt-ci promote-verify`: verify a release candidate before promote.yml promotes it (ADR 0154 § 10 step 4, BT-5315).
 
 uat's handshake.yml sends `repository_dispatch: uat-gate` once a Gate run on a
 release candidate has COMPLETED, with exactly
@@ -43,7 +42,7 @@ A manual waiver (workflow_dispatch) has no uat run: `waiver-payload` builds the
 payload from the release as it stands (GitHub's asset digests, the `rc-<sha>`
 image), and `verify --waiver` skips the result and run checks but keeps the rest.
 
-Subcommands:
+Subcommands (`bt-ci promote-verify <subcommand>`):
 
   verify --payload F [--waiver]   all the checks above. Writes `refused`, `refusal`
                                   and, when accepted, `tag`, `version`, `sha`,
@@ -62,7 +61,7 @@ Subcommands:
 
 Needs: gh authenticated (GH_TOKEN), docker (buildx imagetools) for the image
 check, and LINEAR_API_KEY for file-bug. UAT_ACTIONS_READ_TOKEN, when set, is used
-instead of GH_TOKEN for uat's run and artifacts (actions: read on beamtalk-uat). Tests: test_promote_verify.py.
+instead of GH_TOKEN for uat's run and artifacts (actions: read on beamtalk-uat). Tests: ci_tool/tests/test_promote_verify.py.
 """
 
 import argparse
@@ -76,6 +75,10 @@ import tempfile
 import urllib.request
 import zipfile
 from datetime import datetime
+from typing import IO, Any, Callable, Sequence
+
+from . import core
+from .core import gh_http_status
 
 UAT_REPO = "jamesc/beamtalk-uat"
 GATE_WORKFLOW = ".github/workflows/gate.yml"
@@ -101,7 +104,10 @@ GATE_MANIFEST = "manifest.json"
 # refuse a run uat reported on.
 MAX_ARTIFACT_PAGES = 50
 LINEAR_TEAM_KEY = "BT"
-HTTP_STATUS_RE = re.compile(r"\bHTTP (\d{3})\b")
+
+
+Json = Any  # a decoded JSON value; the payload, runs and manifests are checked by shape, not by schema
+Gql = Callable[[str, Json], Json]
 
 
 class SourceError(Exception):
@@ -113,18 +119,12 @@ class GhApiError(SourceError):
     """A `gh api` call that failed: says what was being read, the HTTP status, and for
     401/403 which token is at fault."""
 
-    def __init__(self, what, path, stderr, uat=False, uat_token_set=True):
+    def __init__(self, what: str, path: str, stderr: str | None, uat: bool = False, uat_token_set: bool = True) -> None:
         self.status = gh_http_status(stderr)
         super().__init__(describe_gh_failure(what, path, stderr, uat, uat_token_set))
 
 
-def gh_http_status(stderr):
-    """The HTTP status `gh api` reports on stderr (`gh: Not Found (HTTP 404)`), or None."""
-    m = HTTP_STATUS_RE.search(stderr or "")
-    return int(m.group(1)) if m else None
-
-
-def describe_gh_failure(what, path, stderr, uat=False, uat_token_set=True):
+def describe_gh_failure(what: str, path: str, stderr: str | None, uat: bool = False, uat_token_set: bool = True) -> str:
     """A refusal reason for a failed `gh api <path>` that read `what`."""
     status = gh_http_status(stderr)
     detail = (stderr or "").strip() or "no output"
@@ -148,23 +148,23 @@ def describe_gh_failure(what, path, stderr, uat=False, uat_token_set=True):
     return f"reading {what} (gh api {path}) failed with {code}: {hint} [{detail}]"
 
 
-def gate_run_title(version):
+def gate_run_title(version: str) -> str:
     """uat's gate.yml run-name for a release candidate (beamtalk-uat gate.yml)."""
     return f"Gate · release · {version}"
 
 
-def is_sidecar(name):
+def is_sidecar(name: str) -> bool:
     return name.endswith(".sha256")
 
 
-def parse_time(stamp):
+def parse_time(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
 # ─── Payload shape ──────────────────────────────────────────────────────────
 
 
-def check_shape(payload, image_repo, waiver=False):
+def check_shape(payload: Any, image_repo: str, waiver: bool = False) -> list[str]:
     """Problems with the payload's shape. Nothing else is checked if there are any."""
     if not isinstance(payload, dict):
         return ["the payload is not a JSON object"]
@@ -211,7 +211,7 @@ def check_shape(payload, image_repo, waiver=False):
 # ─── The checks ─────────────────────────────────────────────────────────────
 
 
-def check_gate_run(run, version, not_before):
+def check_gate_run(run: Any, version: str, not_before: str) -> list[str]:
     """Problems with uat's Gate run as the GitHub API reports it (its latest attempt)."""
     if run is None:
         return [f"uat run not found in {UAT_REPO}"]
@@ -242,7 +242,7 @@ def check_gate_run(run, version, not_before):
     return problems
 
 
-def _attempts(artifacts, prefix, run_id, attempt):
+def _attempts(artifacts: list[Json], prefix: str, run_id: Any, attempt: int) -> dict[int, Json]:
     """{n: artifact} for every `<prefix><run_id>-<n>` of `run_id` with n <= `attempt`."""
     want = re.compile("^" + re.escape(f"{prefix}{run_id}-") + r"([1-9][0-9]*)$")
     found = {}
@@ -259,7 +259,7 @@ def _attempts(artifacts, prefix, run_id, attempt):
     return found
 
 
-def pick_gate_artifact(artifacts, run_id, attempt):
+def pick_gate_artifact(artifacts: list[Json], run_id: Any, attempt: int) -> tuple[Json | None, list[str]]:
     """The resolve artifact holding the manifest the run's latest attempt tested.
     Returns (artifact, problems).
 
@@ -284,7 +284,7 @@ def pick_gate_artifact(artifacts, run_id, attempt):
     return best, []
 
 
-def check_gate_manifest(manifest, payload, artifact_name):
+def check_gate_manifest(manifest: Any, payload: Json, artifact_name: str) -> list[str]:
     """Problems when the Gate run's own manifest differs from the payload in any way."""
     where = f"the uat run's {artifact_name}/{GATE_MANIFEST}"
     if not isinstance(manifest, dict):
@@ -328,7 +328,7 @@ def check_gate_manifest(manifest, payload, artifact_name):
     return problems
 
 
-def check_asset_names(release_assets, expected):
+def check_asset_names(release_assets: list[Json], expected: Any) -> list[str]:
     """Problems when the release's artifacts (not sidecars) differ from `expected`."""
     names = {a["name"] for a in release_assets if not is_sidecar(a["name"])}
     problems = []
@@ -339,12 +339,12 @@ def check_asset_names(release_assets, expected):
     return problems
 
 
-def verify(payload, src, image_repo, waiver=False, record=None):
+def verify(payload: Any, src: Any, image_repo: str, waiver: bool = False, record: dict[str, str] | None = None) -> list[str]:
     """Every problem that refuses promotion; empty means promote. `record`, if given,
     receives `gate_attempt` (the run's latest attempt, the one that passed) and
     `gate_artifact` (the resolve artifact whose manifest was read). A read of GitHub
     that fails is one more problem, never an exception."""
-    problems = []
+    problems: list[str] = []
     try:
         _verify(payload, src, image_repo, waiver, record, problems)
     except SourceError as e:
@@ -352,7 +352,8 @@ def verify(payload, src, image_repo, waiver=False, record=None):
     return problems
 
 
-def _verify(payload, src, image_repo, waiver, record, problems):
+def _verify(payload: Json, src: Any, image_repo: str, waiver: bool, record: dict[str, str] | None,
+            problems: list[str]) -> list[str]:
     """verify()'s checks, appending to `problems`."""
     problems += check_shape(payload, image_repo, waiver)
     if problems:
@@ -424,7 +425,7 @@ def _verify(payload, src, image_repo, waiver, record, problems):
     return problems
 
 
-def check_tag_and_release(tag, sha, src):
+def check_tag_and_release(tag: str, sha: str, src: Any) -> tuple[list[str], Json]:
     """The tag still resolves to `sha` and its release is still a published pre-release."""
     problems = []
     commit = src.tag_commit(tag)
@@ -441,7 +442,7 @@ def check_tag_and_release(tag, sha, src):
     return problems, release
 
 
-def recheck(payload, src):
+def recheck(payload: Json, src: Any) -> list[str]:
     """Just before the release goes latest (after an approval that may take hours):
     the tag, the release state and the assets, by GitHub's own digests, are still
     what verify() accepted."""
@@ -462,7 +463,7 @@ def recheck(payload, src):
     return problems
 
 
-def waiver_payload(tag, sha, src, image_repo):
+def waiver_payload(tag: str, sha: str, src: Any, image_repo: str) -> Json:
     """The payload a manual waiver promotes: the release's assets as they are now."""
     m = TAG_RE.match(tag)
     if not m:
@@ -492,18 +493,19 @@ def waiver_payload(tag, sha, src, image_repo):
 class GitHub:
     """The live sources: `gh api` for GitHub, `docker buildx imagetools` for ghcr."""
 
-    def __init__(self, repo, image_repo, uat_token=None):
+    def __init__(self, repo: str, image_repo: str, uat_token: str | None = None) -> None:
         self.repo = repo
         self.image_repo = image_repo
         # uat's run, its artifacts and their zips are read with this token when given
         # (actions: read on beamtalk-uat); otherwise with gh's own (GH_TOKEN).
         self.uat_env = {**os.environ, "GH_TOKEN": uat_token} if uat_token else None
 
-    def _error(self, what, path, stderr):
+    def _error(self, what: str, path: str, stderr: str) -> GhApiError:
         return GhApiError(what, path, stderr, uat=path.startswith(f"repos/{UAT_REPO}/"),
                           uat_token_set=self.uat_env is not None)
 
-    def _api(self, path, *extra, env=None, what=None, allow_404=True):
+    def _api(self, path: str, *extra: str, env: dict[str, str] | None = None, what: str | None = None,
+             allow_404: bool = True) -> str | None:
         """`gh api path`'s stdout. A 404 is None when `allow_404` (a missing tag or
         release means something); any other failure raises GhApiError."""
         out = subprocess.run(["gh", "api", path, *extra], capture_output=True, text=True, env=env)
@@ -513,7 +515,8 @@ class GitHub:
             raise self._error(what or path, path, out.stderr)
         return out.stdout
 
-    def _json(self, path, *extra, env=None, what=None, allow_404=True):
+    def _json(self, path: str, *extra: str, env: dict[str, str] | None = None, what: str | None = None,
+              allow_404: bool = True) -> Json:
         """`_api`'s answer as JSON (None for an allowed 404). A reply that is not JSON
         raises SourceError, like a failed call."""
         out = self._api(path, *extra, env=env, what=what, allow_404=allow_404)
@@ -524,7 +527,9 @@ class GitHub:
         except ValueError as e:
             raise SourceError(f"reading {what or path} (gh api {path}) answered something that is not JSON ({e})") from e
 
-    def _api_pages(self, path, key=None, max_pages=None, env=None, what=None, allow_404=True):
+    def _api_pages(self, path: str, key: str | None = None, max_pages: int | None = None,
+                   env: dict[str, str] | None = None, what: str | None = None,
+                   allow_404: bool = True) -> list[Json]:
         """Every item of a paginated listing, 100 a page (`--paginate` can stop after
         the first). `key` names the list in an object answer; None means a bare list.
         More than `max_pages` pages is an error, never a silently short list."""
@@ -541,7 +546,7 @@ class GitHub:
             page += 1
         raise SourceError(f"{what or path} lists more than {max_pages * 100} items; refusing to guess")
 
-    def tag_commit(self, tag):
+    def tag_commit(self, tag: str) -> str | None:
         # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
         ref = self._json(f"repos/{self.repo}/git/ref/tags/{tag}", what=f"tag {tag}")
         obj = ref.get("object") if isinstance(ref, dict) else None
@@ -552,13 +557,13 @@ class GitHub:
             obj = (annotated or {}).get("object") or {}
         return obj.get("sha") if obj.get("type") == "commit" else None
 
-    def release(self, tag):
+    def release(self, tag: str) -> Json:
         return self._json(f"repos/{self.repo}/releases/tags/{tag}", what=f"the release for {tag}")
 
-    def release_assets(self, release_id):
+    def release_assets(self, release_id: Any) -> list[Json]:
         return self._api_pages(f"repos/{self.repo}/releases/{release_id}/assets")
 
-    def asset_sha256(self, asset):
+    def asset_sha256(self, asset: Json) -> str:
         with tempfile.TemporaryFile() as f:
             proc = subprocess.run(
                 ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{self.repo}/releases/assets/{asset['id']}"],
@@ -572,7 +577,7 @@ class GitHub:
                 h.update(chunk)
         return h.hexdigest()
 
-    def rc_image_digest(self, sha):
+    def rc_image_digest(self, sha: str) -> str | None:
         ref = f"{self.image_repo}:rc-{sha}"
         out = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{.Manifest.Digest}}"],
                              capture_output=True, text=True)
@@ -581,18 +586,18 @@ class GitHub:
             return None
         return out.stdout.strip() or None
 
-    def gate_run(self, run_id):
+    def gate_run(self, run_id: Any) -> Json:
         # A 404 is a refusal with its reason: a bad token reads a private repo as 404.
         return self._json(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env,
                           what=f"uat run {run_id}", allow_404=False)
 
-    def gate_artifacts(self, run_id):
+    def gate_artifacts(self, run_id: Any) -> list[Json]:
         """Every artifact of uat's run, all pages (one page silently missed one in BT-5385)."""
         return self._api_pages(f"repos/{UAT_REPO}/actions/runs/{run_id}/artifacts", key="artifacts",
                                max_pages=MAX_ARTIFACT_PAGES, env=self.uat_env,
                                what=f"uat run {run_id}'s artifact list", allow_404=False)
 
-    def gate_manifest(self, artifact):
+    def gate_manifest(self, artifact: Json) -> tuple[Json | None, str | None]:
         """(manifest, None) from the artifact's manifest.json, or (None, why). A bundle
         artifact's zip holds every tested asset too, so it goes to a temporary file."""
         path = f"repos/{UAT_REPO}/actions/artifacts/{artifact['id']}/zip"
@@ -604,7 +609,7 @@ class GitHub:
             return read_manifest_zip(f)
 
 
-def read_manifest_zip(fileobj):
+def read_manifest_zip(fileobj: IO[bytes]) -> tuple[Json | None, str | None]:
     """(manifest, None) from manifest.json at the root of an artifact zip, or (None, why)."""
     try:
         with zipfile.ZipFile(fileobj) as z:
@@ -623,12 +628,12 @@ def read_manifest_zip(fileobj):
 # ─── Linear ─────────────────────────────────────────────────────────────────
 
 
-def bug_marker(tag):
+def bug_marker(tag: str) -> str:
     """Visible, and terminated: `promote-refusal:v0.6.0;` is not inside `...:v0.6.0-rc.1;`."""
     return f"promote-refusal:{tag};"
 
 
-def bug_report(tag, run_url, refusal):
+def bug_report(tag: str, run_url: str, refusal: list[str]) -> tuple[str, str]:
     """Title and description of the Bug a refusal files."""
     first = refusal[0] if refusal else "no reason recorded"
     title = f"promote.yml refused {tag}: {first}"
@@ -650,7 +655,7 @@ def bug_report(tag, run_url, refusal):
     return title, "\n".join(lines)
 
 
-def file_bug(tag, run_url, refusal, gql):
+def file_bug(tag: str, run_url: str, refusal: list[str], gql: Gql) -> str:
     """Add a comment to the open Bug for this tag, or file one. Returns its identifier."""
     title, body = bug_report(tag, run_url, refusal)
     found = gql(
@@ -660,18 +665,20 @@ def file_bug(tag, run_url, refusal, gql):
     if found:
         gql("mutation($i:String!,$b:String!){commentCreate(input:{issueId:$i,body:$b}){success}}",
             {"i": found[0]["id"], "b": body})
-        return found[0]["identifier"]
+        found_ident: str = found[0]["identifier"]
+        return found_ident
     team = gql("query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id}}}", {"k": LINEAR_TEAM_KEY})["teams"]["nodes"][0]["id"]
     labels = gql("query($t:ID!){issueLabels(filter:{name:{eq:\"Bug\"},or:[{team:{id:{eq:$t}}},{team:{null:true}}]}){nodes{id}}}",
                  {"t": team})["issueLabels"]["nodes"]
-    created = gql("mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{identifier}}}",
+    created: Json = gql("mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{identifier}}}",
                   {"i": {"teamId": team, "title": title, "description": body, "priority": 2,
                          "labelIds": [labels[0]["id"]] if labels else []}})
-    return created["issueCreate"]["issue"]["identifier"]
+    ident: str = created["issueCreate"]["issue"]["identifier"]
+    return ident
 
 
-def linear_gql(api_key):
-    def gql(query, variables):
+def linear_gql(api_key: str) -> Gql:
+    def gql(query: str, variables: Json) -> Json:
         req = urllib.request.Request(
             "https://api.linear.app/graphql",
             data=json.dumps({"query": query, "variables": variables}).encode(),
@@ -687,7 +694,7 @@ def linear_gql(api_key):
 # ─── CLI ────────────────────────────────────────────────────────────────────
 
 
-def write_outputs(path, outputs):
+def write_outputs(path: str, outputs: dict[str, str]) -> None:
     """Append to $GITHUB_OUTPUT, each value under its own heredoc delimiter."""
     with open(path, "a", encoding="utf-8") as f:
         for key, value in outputs.items():
@@ -695,7 +702,7 @@ def write_outputs(path, outputs):
             f.write(f"{key}<<{delim}\n{value}\n{delim}\n")
 
 
-def accepted_outputs(payload):
+def accepted_outputs(payload: Json) -> dict[str, str]:
     vsix = next(n for n in payload["assets"] if VSIX_RE.match(n))
     return {
         "tag": payload["tag"],
@@ -707,9 +714,8 @@ def accepted_outputs(payload):
     }
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    sub = ap.add_subparsers(dest="cmd", required=True)
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    sub = parser.add_subparsers(dest="cmd", required=True)
     for name in ("verify", "waiver-payload", "recheck"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
@@ -724,21 +730,30 @@ def main(argv=None):
     bug.add_argument("--tag", required=True)
     bug.add_argument("--run-url", required=True)
     bug.add_argument("--refusal-file", required=True)
-    args = ap.parse_args(argv)
+    parser.set_defaults(promote_parser=parser)
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse and run on their own (the tests drive this; bt-ci goes through cli.py)."""
+    ap = argparse.ArgumentParser(prog="bt-ci promote-verify", description=__doc__.split("\n\n")[0])
+    add_arguments(ap)
+    return run(ap.parse_args(argv))
+
+
+def run(args: argparse.Namespace) -> int:
     if args.cmd == "file-bug":
         key = os.environ.get("LINEAR_API_KEY")
         if not key:
             print("::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug")
-            return 1
+            return core.EXIT_FAIL
         with open(args.refusal_file, encoding="utf-8") as f:
             refusal = json.load(f)
         ident = file_bug(args.tag, args.run_url, refusal, linear_gql(key))
         print(f"Filed the refusal as {ident}.")
-        return 0
+        return core.EXIT_OK
 
     if not args.repo:
-        ap.error("--repo or GITHUB_REPOSITORY is required")
+        args.promote_parser.error("--repo or GITHUB_REPOSITORY is required")
     src = GitHub(args.repo, args.image_repo, os.environ.get("UAT_ACTIONS_READ_TOKEN") or None)
 
     if args.cmd == "waiver-payload":
@@ -747,9 +762,9 @@ def main(argv=None):
         except SourceError as e:
             # stderr: promote.yml redirects stdout to payload.json.
             print(f"::error::{e}", file=sys.stderr)
-            return 1
+            return core.EXIT_FAIL
         print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
-        return 0
+        return core.EXIT_OK
 
     with open(args.payload, encoding="utf-8") as f:
         payload = json.load(f)
@@ -763,9 +778,9 @@ def main(argv=None):
             print(f"::error::{p}")
         if not problems:
             print(f"{payload['tag']}: every asset still matches the verified payload.")
-        return 1 if problems else 0
+        return core.EXIT_FAIL if problems else core.EXIT_OK
 
-    record = {}
+    record: dict[str, str] = {}
     problems = verify(payload, src, args.image_repo, waiver=args.waiver, record=record)
     outputs = {"refused": "true" if problems else "false", "refusal": json.dumps(problems)}
     if problems:
@@ -777,8 +792,5 @@ def main(argv=None):
         print(f"{payload['tag']} ({payload['sha']}): every check passed.")
     if args.github_output:
         write_outputs(args.github_output, outputs)
-    return 0
+    return core.EXIT_OK
 
-
-if __name__ == "__main__":
-    sys.exit(main())

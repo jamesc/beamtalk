@@ -662,6 +662,7 @@ in_class_process(Pid, Fun) ->
     {Caller, Mon} = spawn_monitor(fun() ->
         Reply =
             try
+                %% White-box on purpose: `replace_state` runs the fun inside the class process, which is the only way to reach behaviour that depends on running there.
                 sys:replace_state(
                     Pid,
                     fun(State) ->

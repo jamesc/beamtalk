@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// Typed method definitions for spec generation
+// Typed method definitions on an actor. Actors emit no `spec` attribute (only
+// value types do; see `typed_value_type`), so this pins the absence of specs.
 
 Actor subclass: TypedCounter
   state: value :: Integer = 0

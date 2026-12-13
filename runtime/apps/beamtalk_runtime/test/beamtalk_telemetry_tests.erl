@@ -470,6 +470,7 @@ dispatch_span_survives_missing_trace_table() ->
     ok = beamtalk_telemetry:refresh_dispatch_events(),
     WasOn = beamtalk_telemetry:dispatch_events_enabled(),
     HadTable = ets:whereis(beamtalk_trace_events) =/= undefined,
+    %% White-box on purpose: drops the public trace-events table to test dispatch with no table; handed back afterwards.
     HadTable andalso ets:delete(beamtalk_trace_events),
     ?assertEqual(undefined, ets:whereis(beamtalk_trace_events)),
     OldEnabled = persistent_term:get(beamtalk_tracing_enabled, undefined),

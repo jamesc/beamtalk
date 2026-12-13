@@ -106,9 +106,10 @@ fake_worker(Session) ->
             stop -> ok
         end
     end),
-    sys:replace_state(Session, fun({SId, State, _}) ->
-        {SId, State, {Worker, make_ref(), {async, self()}}}
-    end),
+    %% The shell itself is the reply target, as when this ran inside the shell process.
+    beamtalk_test_repl:inject_shell_worker(
+        Session, Worker, fun(_) -> make_ref() end, {async, Session}
+    ),
     Worker.
 
 %%====================================================================
@@ -399,15 +400,10 @@ with_meta(Fun) ->
         gen_server:stop(Meta)
     end.
 
-%% Move workspace_meta's last-activity stamp into the past (test-only state edit,
-%% as in beamtalk_activity_tracking_tests). #state.last_activity is element 6.
+%% Move workspace_meta's last-activity stamp into the past (shared white-box
+%% helper in beamtalk_test_repl).
 backdate_activity(MetaPid, Seconds) ->
-    {ok, Now} = beamtalk_workspace_meta:get_last_activity(),
-    _ = sys:replace_state(MetaPid, fun(State) ->
-        Now = element(6, State),
-        setelement(6, State, Now - Seconds)
-    end),
-    ok.
+    beamtalk_test_repl:backdate_workspace_activity(MetaPid, Seconds).
 
 idle_monitor_sees_detached_only_workspace_as_idle(_) ->
     {"only detached sessions: workspace is idle past the limit", fun() ->

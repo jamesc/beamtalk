@@ -172,12 +172,6 @@ mark_activity_delegates_to_workspace_meta_test() ->
 backdate_activity(MetaPid) ->
     {ok, Now} = beamtalk_workspace_meta:get_last_activity(),
     Aged = Now - 10,
-    %% #state.last_activity is element 6 (record tag, workspace_id,
-    %% project_path, package_name, created_at, last_activity); the guard fails
-    %% loudly if the record layout ever shifts.
-    _ = sys:replace_state(MetaPid, fun(State) ->
-        Now = element(6, State),
-        setelement(6, State, Aged)
-    end),
+    ok = beamtalk_test_repl:backdate_workspace_activity(MetaPid, 10),
     {ok, Aged} = beamtalk_workspace_meta:get_last_activity(),
     Aged.

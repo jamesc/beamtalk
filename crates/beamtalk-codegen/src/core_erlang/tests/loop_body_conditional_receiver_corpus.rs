@@ -332,15 +332,41 @@ fn nested_return_rows() -> Vec<(String, String)> {
 
 /// BT-5291: every nested-return row passes the debug verifier and compiles
 /// through `erlc`, in every actor context.
-#[test]
-fn loop_body_conditional_receiver_nested_return_corpus_compiles() {
+///
+/// BT-6134: the rows are split into [`NESTED_RETURN_CHUNKS`] contiguous chunks, one test each
+/// (the whole corpus took 62 s on a CI runner).
+/// [`loop_body_conditional_receiver_nested_return_chunks_cover_the_corpus`] checks the chunks
+/// are the corpus. The size floor holds for the whole corpus in every chunk.
+fn run_nested_return_chunk(index: usize) {
     let rows = nested_return_rows();
     assert!(
         rows.len() >= 500,
         "only {} rows; the corpus has thinned out",
         rows.len()
     );
-    assert_rows_pass("nested-return", &rows, method, probe_source);
+    assert_rows_pass(
+        "nested-return",
+        chunk(&rows, index, NESTED_RETURN_CHUNKS),
+        method,
+        probe_source,
+    );
+}
+
+chunk_tests!(NESTED_RETURN_CHUNKS, run_nested_return_chunk;
+    loop_body_conditional_receiver_nested_return_corpus_compiles_chunk0 = 0,
+    loop_body_conditional_receiver_nested_return_corpus_compiles_chunk1 = 1,
+    loop_body_conditional_receiver_nested_return_corpus_compiles_chunk2 = 2,
+);
+
+/// BT-6134: the chunks of [`nested_return_rows`] are exactly its rows (same rows, same order,
+/// same count).
+#[test]
+fn loop_body_conditional_receiver_nested_return_chunks_cover_the_corpus() {
+    assert_chunks_cover(
+        "loop-body conditional-receiver nested-return",
+        nested_return_rows,
+        NESTED_RETURN_CHUNKS,
+    );
 }
 
 // ─── BT-4017: every fold kind, and a non-literal block argument ─────────────

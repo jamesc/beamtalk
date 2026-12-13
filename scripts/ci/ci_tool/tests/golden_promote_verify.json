@@ -1,0 +1,286 @@
+{
+  "other/file-bug-without-key": {
+    "downloads": [],
+    "exit": 1,
+    "github_output": null,
+    "stderr": "",
+    "stdout": "::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug\n"
+  },
+  "other/missing-repo": {
+    "downloads": [],
+    "exit": 2,
+    "github_output": null,
+    "stderr": "usage: <usage>\n<prog>: error: --repo or GITHUB_REPOSITORY is required\n",
+    "stdout": ""
+  },
+  "other/recheck-changed-asset": {
+    "downloads": [],
+    "exit": 1,
+    "github_output": null,
+    "stderr": "",
+    "stdout": "::error::asset install.sh is now eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, not the verified a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf: it was replaced\n"
+  },
+  "other/recheck-ok": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": null,
+    "stderr": "",
+    "stdout": "v0.6.0: every asset still matches the verified payload.\n"
+  },
+  "other/waiver-payload": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": null,
+    "stderr": "",
+    "stdout": "{\"assets\":{\"beamtalk-0.6.0-linux-x86_64.tar.gz\":\"95d68107a65665031241bf5332fd6c530f7f05b88cf2aa854c0d5758d8940f99\",\"beamtalk-0.6.0-windows-x86_64.zip\":\"ec783cd62e0e91c0aca4f18afbd09f101b6fbcbd266f9dab4bdc301d7cd24251\",\"beamtalk-ide-0.6.0-linux-x86_64.tar.gz\":\"bafc73265277e7a63077c62fca269e8243df6ae70f19dadf2c82bc7708ea6cc3\",\"beamtalk-vscode-0.6.0.vsix\":\"7c1debe0f4af81f958662322cbc7f11c8b66cf1521de2ff307cd00526f0eddda\",\"install.sh\":\"a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf\"},\"ide_image\":\"ghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tag\":\"v0.6.0\",\"version\":\"0.6.0\"}\n"
+  },
+  "other/waiver-verify": {
+    "downloads": [
+      "beamtalk-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-0.6.0-windows-x86_64.zip",
+      "beamtalk-ide-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-vscode-0.6.0.vsix",
+      "install.sh"
+    ],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\nfalse\nEOF_X\nrefusal<<EOF_X\n[]\nEOF_X\ntag<<EOF_X\nv0.6.0\nEOF_X\nversion<<EOF_X\n0.6.0\nEOF_X\nsha<<EOF_X\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nEOF_X\nide_image<<EOF_X\nghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nEOF_X\nvsix_sha256<<EOF_X\n7c1debe0f4af81f958662322cbc7f11c8b66cf1521de2ff307cd00526f0eddda\nEOF_X\npayload<<EOF_X\n{\"assets\":{\"beamtalk-0.6.0-linux-x86_64.tar.gz\":\"95d68107a65665031241bf5332fd6c530f7f05b88cf2aa854c0d5758d8940f99\",\"beamtalk-0.6.0-windows-x86_64.zip\":\"ec783cd62e0e91c0aca4f18afbd09f101b6fbcbd266f9dab4bdc301d7cd24251\",\"beamtalk-ide-0.6.0-linux-x86_64.tar.gz\":\"bafc73265277e7a63077c62fca269e8243df6ae70f19dadf2c82bc7708ea6cc3\",\"beamtalk-vscode-0.6.0.vsix\":\"7c1debe0f4af81f958662322cbc7f11c8b66cf1521de2ff307cd00526f0eddda\",\"install.sh\":\"a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf\"},\"ide_image\":\"ghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"result\":\"success\",\"run_id\":4242,\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tag\":\"v0.6.0\",\"version\":\"0.6.0\"}\nEOF_X\n",
+    "stderr": "",
+    "stdout": "v0.6.0 (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa): every check passed.\n"
+  },
+  "verify/accepted": {
+    "downloads": [
+      "beamtalk-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-0.6.0-windows-x86_64.zip",
+      "beamtalk-ide-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-vscode-0.6.0.vsix",
+      "install.sh"
+    ],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\nfalse\nEOF_X\nrefusal<<EOF_X\n[]\nEOF_X\ntag<<EOF_X\nv0.6.0\nEOF_X\nversion<<EOF_X\n0.6.0\nEOF_X\nsha<<EOF_X\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nEOF_X\nide_image<<EOF_X\nghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nEOF_X\nvsix_sha256<<EOF_X\n7c1debe0f4af81f958662322cbc7f11c8b66cf1521de2ff307cd00526f0eddda\nEOF_X\npayload<<EOF_X\n{\"assets\":{\"beamtalk-0.6.0-linux-x86_64.tar.gz\":\"95d68107a65665031241bf5332fd6c530f7f05b88cf2aa854c0d5758d8940f99\",\"beamtalk-0.6.0-windows-x86_64.zip\":\"ec783cd62e0e91c0aca4f18afbd09f101b6fbcbd266f9dab4bdc301d7cd24251\",\"beamtalk-ide-0.6.0-linux-x86_64.tar.gz\":\"bafc73265277e7a63077c62fca269e8243df6ae70f19dadf2c82bc7708ea6cc3\",\"beamtalk-vscode-0.6.0.vsix\":\"7c1debe0f4af81f958662322cbc7f11c8b66cf1521de2ff307cd00526f0eddda\",\"install.sh\":\"a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf\"},\"ide_image\":\"ghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"result\":\"success\",\"run_id\":4242,\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tag\":\"v0.6.0\",\"version\":\"0.6.0\"}\nEOF_X\ngate_attempt<<EOF_X\n1\nEOF_X\ngate_artifact<<EOF_X\nbeamtalk-artifact-4242-1\nEOF_X\n",
+    "stderr": "",
+    "stdout": "v0.6.0 (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa): every check passed.\n"
+  },
+  "verify/already-promoted": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"release v0.6.0 is not a published pre-release (prerelease=False, draft=False); it has already been promoted or was edited by hand\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::release v0.6.0 is not a published pre-release (prerelease=False, draft=False); it has already been promoted or was edited by hand\n"
+  },
+  "verify/asset-added": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"asset late.zip is on the release but uat never tested it\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::asset late.zip is on the release but uat never tested it\n"
+  },
+  "verify/asset-removed": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"asset install.sh is in the payload but not on the release\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::asset install.sh is in the payload but not on the release\n"
+  },
+  "verify/asset-tampered": {
+    "downloads": [
+      "beamtalk-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-0.6.0-windows-x86_64.zip",
+      "beamtalk-ide-0.6.0-linux-x86_64.tar.gz",
+      "beamtalk-vscode-0.6.0.vsix",
+      "install.sh"
+    ],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"asset install.sh hashes to 12038f3fa403fffe8fee574d5683733065d7cacd093e95d4e8cccae867b9104c, not the tested a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf: it was replaced\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::asset install.sh hashes to 12038f3fa403fffe8fee574d5683733065d7cacd093e95d4e8cccae867b9104c, not the tested a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf: it was replaced\n"
+  },
+  "verify/ide-image-missing": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"ide_image is missing (it is a digest ref, or null when no rc image was pushed)\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::ide_image is missing (it is a digest ref, or null when no rc image was pushed)\n"
+  },
+  "verify/ide-image-null": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json records ide_image 'ghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', not the payload's None\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json records ide_image 'ghcr.io/jamesc/beamtalk-ide@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', not the payload's None\n"
+  },
+  "verify/ide-image-retagged": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"rc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa resolves to sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, not the tested sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::rc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa resolves to sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, not the tested sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n"
+  },
+  "verify/manifest-no-sha": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json records sha None, not the payload's 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': the run tested another candidate\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json records sha None, not the payload's 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': the run tested another candidate\n"
+  },
+  "verify/manifest-other-channel": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json is for channel 'nightly', not release\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json is for channel 'nightly', not release\n"
+  },
+  "verify/manifest-other-tag": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json records tag 'v0.7.0', not the payload's 'v0.6.0': the run tested another candidate\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json records tag 'v0.7.0', not the payload's 'v0.6.0': the run tested another candidate\n"
+  },
+  "verify/manifest-selector": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json was resolved from 'selector', not a beamtalk-artifact payload\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json was resolved from 'selector', not a beamtalk-artifact payload\n"
+  },
+  "verify/manifest-unverified": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"the uat run's beamtalk-artifact-4242-1/manifest.json lists unverified assets ['install.sh']: the run did not check every asset against a hash\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::the uat run's beamtalk-artifact-4242-1/manifest.json lists unverified assets ['install.sh']: the run did not check every asset against a hash\n"
+  },
+  "verify/no-artifact": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 has no beamtalk-manifest-4242-<attempt> or beamtalk-artifact-4242-<attempt> artifact (attempt <= 1): there is no record of what it tested\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 has no beamtalk-manifest-4242-<attempt> or beamtalk-artifact-4242-<attempt> artifact (attempt <= 1): there is no record of what it tested\n"
+  },
+  "verify/no-vsix": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"assets must name exactly one beamtalk-vscode-*.vsix (the one promote publishes), found 0\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::assets must name exactly one beamtalk-vscode-*.vsix (the one promote publishes), found 0\n"
+  },
+  "verify/release-missing": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"there is no release for v0.6.0\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::there is no release for v0.6.0\n"
+  },
+  "verify/result-failure": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat's gate result is 'failure'; only success is promoted\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat's gate result is 'failure'; only success is promoted\n"
+  },
+  "verify/result-inconclusive": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat's gate result is 'inconclusive'; only success is promoted\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat's gate result is 'inconclusive'; only success is promoted\n"
+  },
+  "verify/run-failed": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 concluded 'failure', not success\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 concluded 'failure', not success\n"
+  },
+  "verify/run-id-not-a-number": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"run_id must be a positive JSON number, got '4242'\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::run_id must be a positive JSON number, got '4242'\n"
+  },
+  "verify/run-in-progress": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 is 'in_progress', not completed (a re-run may be in progress)\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 is 'in_progress', not completed (a re-run may be in progress)\n"
+  },
+  "verify/run-off-main": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 ran on 'feature', not uat's main\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 ran on 'feature', not uat's main\n"
+  },
+  "verify/run-older-than-prerelease": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 started at 2026-11-27T00:00:00Z, before the pre-release was created (2026-11-30T10:00:00Z): it cannot have tested these assets\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 started at 2026-11-27T00:00:00Z, before the pre-release was created (2026-11-30T10:00:00Z): it cannot have tested these assets\n"
+  },
+  "verify/run-other-version": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242 is titled 'Gate \\u00b7 release \\u00b7 0.5.0', not 'Gate \\u00b7 release \\u00b7 0.6.0': it gated another version\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242 is titled 'Gate \u00b7 release \u00b7 0.5.0', not 'Gate \u00b7 release \u00b7 0.6.0': it gated another version\n"
+  },
+  "verify/several-problems": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat's gate result is 'failure'; only success is promoted\", \"tag v0.6.0 now resolves to bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, not the tested aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: it was moved\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat's gate result is 'failure'; only success is promoted\n::error::tag v0.6.0 now resolves to bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, not the tested aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: it was moved\n"
+  },
+  "verify/short-sha": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"sha must be a full 40-character commit sha, got 'abc123'\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::sha must be a full 40-character commit sha, got 'abc123'\n"
+  },
+  "verify/tag-deleted": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"tag v0.6.0 no longer exists\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::tag v0.6.0 no longer exists\n"
+  },
+  "verify/tag-moved": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"tag v0.6.0 now resolves to bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, not the tested aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: it was moved\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::tag v0.6.0 now resolves to bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, not the tested aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: it was moved\n"
+  },
+  "verify/unknown-result": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"result must be one of success, failure, inconclusive, got 'maybe'\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::result must be one of success, failure, inconclusive, got 'maybe'\n"
+  },
+  "verify/unreadable-manifest": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run 4242's beamtalk-artifact-4242-1 has no readable manifest.json: the zip is corrupt (promote.yml reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; docs/development/releasing.md \\u00a7 Promotion)\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run 4242's beamtalk-artifact-4242-1 has no readable manifest.json: the zip is corrupt (promote.yml reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; docs/development/releasing.md \u00a7 Promotion)\n"
+  },
+  "verify/version-mismatch": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"version must be the tag without its v ('0.6.0'), got '0.7.0'\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::version must be the tag without its v ('0.6.0'), got '0.7.0'\n"
+  },
+  "verify/wrong-run-id": {
+    "downloads": [],
+    "exit": 0,
+    "github_output": "refused<<EOF_X\ntrue\nEOF_X\nrefusal<<EOF_X\n[\"uat run not found in jamesc/beamtalk-uat\"]\nEOF_X\n",
+    "stderr": "",
+    "stdout": "::error::uat run not found in jamesc/beamtalk-uat\n"
+  }
+}

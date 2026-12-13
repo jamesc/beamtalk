@@ -159,11 +159,61 @@ Module {
                     Comment {
                         content: "===== Character Comparison =====",
                         span: Span {
-                            start: 257,
-                            end: 264,
+                            start: 609,
+                            end: 616,
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
+                    },
+                    Comment {
+                        content: "BT-6138: bare `=` is NOT a Beamtalk operator (language-features.md, Equality),",
+                        span: Span {
+                            start: 609,
+                            end: 616,
+                        },
+                        kind: Line,
+                        preceding_blank_line: false,
+                        glued: false,
+                    },
+                    Comment {
+                        content: "so this line is deliberately malformed: `isEqual := $A` parses as an",
+                        span: Span {
+                            start: 609,
+                            end: 616,
+                        },
+                        kind: Line,
+                        preceding_blank_line: false,
+                        glued: false,
+                    },
+                    Comment {
+                        content: "assignment (the field defaults to 65) and the stray `= $A` is a parse error",
+                        span: Span {
+                            start: 609,
+                            end: 616,
+                        },
+                        kind: Line,
+                        preceding_blank_line: false,
+                        glued: false,
+                    },
+                    Comment {
+                        content: "(\"expected expression, found =\"). It is kept to pin that behaviour; the",
+                        span: Span {
+                            start: 609,
+                            end: 616,
+                        },
+                        kind: Line,
+                        preceding_blank_line: false,
+                        glued: false,
+                    },
+                    Comment {
+                        content: "valid equality spelling is `=:=`, below.",
+                        span: Span {
+                            start: 609,
+                            end: 616,
+                        },
+                        kind: Line,
+                        preceding_blank_line: false,
                         glued: false,
                     },
                 ],
@@ -176,8 +226,8 @@ Module {
                     Identifier {
                         name: "isEqual",
                         span: Span {
-                            start: 257,
-                            end: 264,
+                            start: 609,
+                            end: 616,
                         },
                     },
                 ),
@@ -186,14 +236,14 @@ Module {
                         'A',
                     ),
                     Span {
-                        start: 268,
-                        end: 270,
+                        start: 620,
+                        end: 622,
                     },
                 ),
                 type_annotation: None,
                 span: Span {
-                    start: 257,
-                    end: 270,
+                    start: 609,
+                    end: 622,
                 },
             },
             preceding_blank_line: true,
@@ -208,8 +258,8 @@ Module {
             expression: Error {
                 message: "Unexpected token: expected expression, found =",
                 span: Span {
-                    start: 271,
-                    end: 272,
+                    start: 623,
+                    end: 624,
                 },
             },
             preceding_blank_line: false,
@@ -217,7 +267,7 @@ Module {
     ],
     span: Span {
         start: 180,
-        end: 432,
+        end: 784,
     },
     file_leading_comments: [],
     file_trailing_comments: [],
@@ -226,4 +276,4 @@ Module {
 }
 
 Diagnostics:
-Diagnostic { severity: Error, message: "Unexpected token: expected expression, found =", span: Span { start: 271, end: 272 }, hint: Some("'=' is not an operator in Beamtalk; use '=:=' for value equality or '==' for reference equality"), category: None, notes: [], provision: None, subject: None }
+Diagnostic { severity: Error, message: "Unexpected token: expected expression, found =", span: Span { start: 623, end: 624 }, hint: Some("'=' is not an operator in Beamtalk; use '=:=' for value equality or '==' for reference equality"), category: None, notes: [], provision: None, subject: None }

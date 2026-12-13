@@ -2033,7 +2033,7 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
         end,
         fun(Pid) ->
             exit(Pid, kill),
-            ets:delete(beamtalk_class_pids, Pid),
+            ok = beamtalk_class_registry:forget_class_pids(Pid, 'StallAfterMissClass'),
             beamtalk_class_metadata:delete('StallAfterMissClass')
         end,
         fun(Pid) ->
@@ -2094,7 +2094,9 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
                             end,
                             ok = sys:resume(Pid2),
                             exit(Pid2, kill),
-                            ets:delete(beamtalk_class_pids, Pid2),
+                            ok = beamtalk_class_registry:forget_class_pids(
+                                Pid2, 'StallResolveClass'
+                            ),
                             beamtalk_class_metadata:delete('StallResolveClass')
                         end
                     end)}

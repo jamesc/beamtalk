@@ -1116,11 +1116,11 @@ test-publish-guard:
 test-vscode-marketplace:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-vscode-marketplace bash scripts/ci/test-vscode-marketplace.sh
 
-# Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
+# Test (BT-5315, `bt-ci promote-verify`): the verifier refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
 # success, against a fake GitHub.
 test-promote-verify:
-    @cd scripts/ci && python3 -m unittest -q test_promote_verify
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify ci_tool.tests.test_golden_promote_verify
 
 # Test (BT-5767): check_version_ahead.py fails when VERSION is not strictly
 # greater than the latest published release (the missed post-release bump,

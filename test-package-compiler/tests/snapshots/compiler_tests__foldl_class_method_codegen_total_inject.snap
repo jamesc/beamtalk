@@ -1,0 +1,6 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'class_totalInject:'/2 = fun (ClassSelf, _coll@18) ->
+    let _temp@19 = _coll@18 in let _temp@20 = case call 'erlang':'is_list'(_temp@19) of <'true'> when 'true' -> _temp@19 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@19) end in let _temp@21 = 0 in let _temp@22 = fun (Each@, Acc@) -> let _BinLeft@23 = Acc@ in let _BinRight@24 = Each@ in case call 'erlang':'is_number'(_BinLeft@23) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@23, _BinRight@24) of <_BinCoerceTry@25> -> _BinCoerceTry@25 catch <_BinCoerceType@26, _BinCoerceError@27, _BinCoerceStack@28> -> case {_BinCoerceType@26, _BinCoerceError@27} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@24) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@26, _BinCoerceError@27, _BinCoerceStack@28) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@24, 'plusFromNumber:', [_BinLeft@23], '+') end <_BinCoerceOther@29> when 'true' -> primop 'raw_raise'(_BinCoerceType@26, _BinCoerceError@27, _BinCoerceStack@28) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@23, '+', [_BinRight@24]) end in call 'lists':'foldl'(_temp@22, _temp@21, _temp@20)

@@ -195,30 +195,34 @@ struct Grid {
     rejected: Vec<String>,
 }
 
-fn grid() -> &'static Grid {
-    static GRID: OnceLock<Grid> = OnceLock::new();
-    GRID.get_or_init(|| {
-        let mut accepted = Vec::new();
-        let mut rejected = Vec::new();
-        for &context in CONTEXTS {
-            let loops = loops(context);
-            for (host, template) in HOSTS.iter().enumerate() {
-                for (k, (lp, _)) in loops.iter().enumerate() {
-                    let body = template.replace("{l}", lp);
-                    let method = method(context, &format!("probe{k}"), &body);
-                    match rejection(&module(context, &method)) {
-                        Some(message) => rejected.push(format!("{context:?}: {message}\n{body}")),
-                        None => accepted.push(Cell {
-                            context,
-                            host,
-                            method,
-                        }),
-                    }
+/// The grid, built afresh on every call (BT-6134: the cover test needs an uncached build to
+/// compare the cached grid's chunks against).
+fn build_grid() -> Grid {
+    let mut accepted = Vec::new();
+    let mut rejected = Vec::new();
+    for &context in CONTEXTS {
+        let loops = loops(context);
+        for (host, template) in HOSTS.iter().enumerate() {
+            for (k, (lp, _)) in loops.iter().enumerate() {
+                let body = template.replace("{l}", lp);
+                let method = method(context, &format!("probe{k}"), &body);
+                match rejection(&module(context, &method)) {
+                    Some(message) => rejected.push(format!("{context:?}: {message}\n{body}")),
+                    None => accepted.push(Cell {
+                        context,
+                        host,
+                        method,
+                    }),
                 }
             }
         }
-        Grid { accepted, rejected }
-    })
+    }
+    Grid { accepted, rejected }
+}
+
+fn grid() -> &'static Grid {
+    static GRID: OnceLock<Grid> = OnceLock::new();
+    GRID.get_or_init(build_grid)
 }
 
 /// No cell is rejected by BT-3948's deleted rule (an error naming it), and the
@@ -242,8 +246,11 @@ fn inline_block_local_in_loop_corpus_has_no_bt3948_rejection() {
 /// The accepted cells as `(context, host, method)`, in grid order: each (context, host) module's
 /// cells are consecutive.
 fn accepted_cells() -> Vec<(Context, usize, String)> {
-    grid()
-        .accepted
+    cells_of(grid())
+}
+
+fn cells_of(grid: &Grid) -> Vec<(Context, usize, String)> {
+    grid.accepted
         .iter()
         .map(|c| (c.context, c.host, c.method.clone()))
         .collect()
@@ -295,5 +302,11 @@ chunk_tests!(CELL_CHUNKS, run_cell_chunk;
 /// same order, same count).
 #[test]
 fn inline_block_local_cells_chunks_cover_the_corpus() {
-    assert_chunks_cover("inline-block-local cells", accepted_cells, CELL_CHUNKS);
+    // BT-6134: `grid()` is cached, so generating "twice" from it would compare the cache with
+    // itself. Build the grid afresh each time so a generator that varies fails here.
+    assert_chunks_cover(
+        "inline-block-local cells",
+        || cells_of(&build_grid()),
+        CELL_CHUNKS,
+    );
 }

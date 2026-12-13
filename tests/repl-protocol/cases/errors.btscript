@@ -228,3 +228,8 @@ UndefinedClassXyz123 class
 // Sending message to undefined class (hits class_send defense-in-depth)
 UndefinedClassXyz123 new
 // => ERROR: not found
+
+// BT-6138: bare `=` is not an operator (equality is `=:=` / `==`), so
+// comparing characters with it is a parse error rather than a codepoint.
+$A = $A
+// => ERROR: expected expression, found =

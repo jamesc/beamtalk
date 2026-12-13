@@ -178,7 +178,7 @@ against `crates/beamtalk-core/src/codegen/core_erlang/control_flow/mod.rs`'s
 | TupleAcc × Actor | `foldl_tuple_acc_actor` (incl. early-exit ops: `detect:`, `anySatisfy:`, `takeWhile:`) |
 | StateAcc-fallback × Actor (letrec) | `letrec_stateacc_fallbacks` (self-send, condition-state-effects, control-flow-mutations, nested-list-op-cross-scope reasons) |
 | StateAcc-fallback × Actor (foldl) | `foldl_stateacc_fallbacks` (control-flow-mutations, destructure-as-last-expr reasons) |
-| StateAcc (map-acc) × ValueType / ClassMethod (foldl) | `foldl_value_type_and_class_method` |
+| StateAcc (map-acc) × ValueType / ClassMethod (foldl) | `foldl_value_type_and_class_method` (ValueType), `foldl_class_method` (ClassMethod) |
 | NLR, matching-token × Actor | `nlr_matching_token_actor` |
 | NLR, matching-token × ValueType | `nlr_matching_token_value_type` |
 | NLR, matching-token × ClassMethod | `nlr_matching_token_class_method` |

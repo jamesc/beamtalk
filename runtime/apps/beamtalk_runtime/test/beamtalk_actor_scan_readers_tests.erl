@@ -207,9 +207,12 @@ native_fallback_is_listing_only_test() ->
             [Shared, Bare]
         )
     end),
-    ets:insert(beamtalk_backing_module_index, [
-        {?MODULE, ClassA, PidA}, {?MODULE, ClassB, PidB}
-    ]),
+    ok = beamtalk_class_registry:record_backing_module_entry(
+        ClassA, #{backing_module => ?MODULE}, PidA
+    ),
+    ok = beamtalk_class_registry:record_backing_module_entry(
+        ClassB, #{backing_module => ?MODULE}, PidB
+    ),
     try
         %% listing: every process running the backing module, under each class
         ?assert(lists:member(Shared, beamtalk_runtime_api:all_instances(ClassA))),
