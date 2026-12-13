@@ -27,13 +27,6 @@ and are exercised by `beamtalk_dist_shape_skew_tests`.
 %% Setup / teardown
 %%====================================================================
 
-%% Reset own_name (element 2) and skew (element 4) in the gen_server state
-%% so every test starts from a clean baseline.  The record is not exported
-%% from the source module, so we address the elements positionally.
-%%
-%% The tally only accepts casts for connected peers (BT-5232), so the two fake
-%% peers these tests cast about start with an open, empty entry — the state a
-%% real `nodeup` leaves behind, generation included (BT-5240).
 %% White-box accessors for `#state{}` (not exported; addressed positionally):
 %% own_name (2), class_subs (3), skew tally (4). `skew_count/1` only counts
 %% skewed classes, so entry presence, the self-identity and the subscription
@@ -46,6 +39,13 @@ update_monitor_state(Fun) ->
     sys:replace_state(beamtalk_node_monitor, Fun),
     ok.
 
+%% Reset own_name (element 2) and skew (element 4) in the gen_server state
+%% so every test starts from a clean baseline.  The record is not exported
+%% from the source module, so we address the elements positionally.
+%%
+%% The tally only accepts casts for connected peers (BT-5232), so the two fake
+%% peers these tests cast about start with an open, empty entry — the state a
+%% real `nodeup` leaves behind, generation included (BT-5240).
 reset_state() ->
     Connected = #{
         'peer@host' => beamtalk_node_monitor:peer_entry(make_ref()),

@@ -141,20 +141,10 @@ show_codegen_returns_core_erlang() ->
 %% Worker}` with `Worker = {Pid, MonitorRef, Reply} | undefined`; the tests
 %% below pin that shape, the pending-mutation queue inside `ReplState`, and
 %% that a state-preserving message leaves the tuple untouched. None of it has a
-%% public reader, and a stand-in worker cannot be installed without a real eval.
+%% public reader. A stand-in worker is installed with
+%% `beamtalk_test_repl:inject_shell_worker/4,5`.
 shell_state(Pid) ->
     sys:get_state(Pid).
-
-inject_worker(Pid, Worker, MonFun, Reply) ->
-    inject_worker(Pid, Worker, MonFun, Reply, fun(State) -> State end).
-
-%% `MonFun` and `StateFun` run inside the shell process (so a monitor taken in
-%% `MonFun` is the shell's, as a real eval worker's is).
-inject_worker(Pid, Worker, MonFun, Reply, StateFun) ->
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        {SId, StateFun(State), {Worker, MonFun(Worker), Reply}}
-    end),
-    ok.
 
 %% Public-API view of "no eval running": `show_codegen/2` is refused with
 %% `eval_busy` exactly while the shell holds a worker.
@@ -173,7 +163,7 @@ show_codegen_rejects_during_eval() ->
             release -> ok
         end
     end),
-    inject_worker(Pid, Worker, fun(_) -> make_ref() end, {async, self()}),
+    beamtalk_test_repl:inject_shell_worker(Pid, Worker, fun(_) -> make_ref() end, {async, self()}),
     ?assertMatch(
         {error, #beamtalk_error{kind = eval_busy}, _},
         beamtalk_repl_shell:show_codegen(Pid, "42")
@@ -327,7 +317,9 @@ class_removed_event_is_ignored_test_() ->
                     end
                 end),
                 FakeFrom = self(),
-                inject_worker(Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom),
+                beamtalk_test_repl:inject_shell_worker(
+                    Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom
+                ),
                 Before = shell_state(Pid),
                 Pid ! {class_removed, 'BT1242PendingClass', bt1242_shell_pending_removal},
                 ok = beamtalk_test_wait:sync(Pid),
@@ -376,7 +368,7 @@ interrupt_returns_shell_to_idle() ->
     %% Use {async, Self} so reply_eval sends a message rather than
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
     FakeFrom = {async, self()},
-    inject_worker(Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom),
+    beamtalk_test_repl:inject_shell_worker(Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom),
     ok = beamtalk_repl_shell:interrupt(Pid),
     ?assert(shell_idle(Pid)),
     ?assertNot(is_process_alive(FakeWorkerPid)),
@@ -394,7 +386,9 @@ worker_crash_returns_shell_to_idle() ->
     erlang:demonitor(MonRef, [flush]),
     %% Use {async, Self} so reply_eval sends a message rather than
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
-    inject_worker(Pid, FakeWorkerPid, fun(W) -> erlang:monitor(process, W) end, {async, Self}),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid, FakeWorkerPid, fun(W) -> erlang:monitor(process, W) end, {async, Self}
+    ),
     %% Kill the fake worker — shell receives DOWN
     exit(FakeWorkerPid, kill),
     %% Wait for the shell to handle the worker's DOWN, not merely for
@@ -418,7 +412,7 @@ setup_shell_with_mutations(SessionId, Locals, Mutations) ->
         end
     end),
     Self = self(),
-    inject_worker(
+    beamtalk_test_repl:inject_shell_worker(
         Pid,
         FakeWorkerPid,
         fun(_) -> make_ref() end,
@@ -532,7 +526,7 @@ pending_mutations_discarded_on_crash() ->
     end),
     erlang:demonitor(MonRef, [flush]),
     Self = self(),
-    inject_worker(
+    beamtalk_test_repl:inject_shell_worker(
         Pid,
         FakeWorkerPid,
         fun(W) -> erlang:monitor(process, W) end,
@@ -594,7 +588,9 @@ script_exit_replies_and_terminates_session() ->
             _ -> ok
         end
     end),
-    inject_worker(Pid, FakeWorkerPid, fun(_) -> make_ref() end, {async, self()}),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid, FakeWorkerPid, fun(_) -> make_ref() end, {async, self()}
+    ),
     %% The worker→shell result is the 5-tuple
     %% {script_exit, Code, Output, Warnings, WorkerState}.
     WorkerState = worker_state_with_bindings(#{}),

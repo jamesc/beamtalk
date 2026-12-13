@@ -229,7 +229,9 @@ drain_restart_calls(Name) ->
 
 %% White-box: the monitor exposes only watch/unwatch, so what it watches, the
 %% refs it holds per class and the crash history it keeps are read from its
-%% `#state{}` record. Whether the registered monitor currently watches Pid. Matches the
+%% `#state{}` record.
+%%
+%% Whether the registered monitor currently watches Pid. Matches the
 %% `#state{}` tuple positionally, so a change to the record's shape fails
 %% this match loudly instead of reading the wrong field.
 is_watched(Pid) ->

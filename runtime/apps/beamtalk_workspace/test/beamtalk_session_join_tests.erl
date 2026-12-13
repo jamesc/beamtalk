@@ -98,14 +98,6 @@ worker_of(Session) ->
     {_, _, Worker} = sys:get_state(Session),
     Worker.
 
-%% White-box: installs a stand-in eval worker in the shell state tuple (same
-%% shape as `worker_of/1`) so the shell's worker `DOWN` / `eval_result` clauses run.
-inject_worker(Session, Worker, MonFun, Reply) ->
-    sys:replace_state(Session, fun({SId, State, _}) ->
-        {SId, State, {Worker, MonFun(Worker), Reply}}
-    end),
-    ok.
-
 fake_worker(Session) ->
     Worker = spawn(fun() ->
         receive
@@ -114,7 +106,9 @@ fake_worker(Session) ->
     end),
     %% Monitored from inside the shell, as a real eval worker is, so its death
     %% reaches the shell's `DOWN` clause.
-    inject_worker(Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, self()}),
+    beamtalk_test_repl:inject_shell_worker(
+        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, self()}
+    ),
     Worker.
 
 join_counts_connections(_) ->
@@ -616,7 +610,9 @@ program_exit_on_joined_session_ends_it_for_every_shell(_) ->
                     stop -> ok
                 end
             end),
-            inject_worker(S, Worker, fun(_) -> make_ref() end, {async, Sub}),
+            beamtalk_test_repl:inject_shell_worker(
+                S, Worker, fun(_) -> make_ref() end, {async, Sub}
+            ),
             S !
                 {eval_result, Worker,
                     {script_exit, 3, <<>>, [], beamtalk_repl_state:new(undefined, 0)}},
