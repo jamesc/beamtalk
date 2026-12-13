@@ -30,7 +30,7 @@ pub(crate) struct PackageBuildOutputs<'a> {
     /// All `.bt` source files in the package.
     pub(crate) source_files: &'a [Utf8PathBuf],
     /// The package's own classes, without its dependencies' — what the `.app`
-    /// file and `class_corpus.json` list. `hierarchy.pre_loaded_classes` also
+    /// file and `class_corpus.json` list. `hierarchy.package` also
     /// holds every dependency's classes, which their own corpora under
     /// `_build/deps/` already list (BT-4387).
     pub(crate) own_class_infos:
@@ -54,7 +54,7 @@ pub(crate) fn generate_package_outputs(
     outputs: &PackageBuildOutputs<'_>,
 ) -> Result<()> {
     let class_metadata = build_class_metadata(
-        &hierarchy.pre_loaded_classes,
+        hierarchy.package.classes(),
         outputs.own_class_infos,
         &hierarchy.class_module_index,
         &pkg.name,
@@ -419,7 +419,9 @@ fn generate_otp_app_callback(
 /// same-named class in a package it compiled against is never listed under
 /// this package's module (BT-4375).
 pub(crate) fn build_class_metadata(
-    hierarchy_class_infos: &[beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
+    hierarchy_class_infos: &[std::sync::Arc<
+        beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo,
+    >],
     listed_class_infos: &[beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
     class_module_index: &std::collections::HashMap<String, String>,
     package_name: &str,
@@ -428,7 +430,7 @@ pub(crate) fn build_class_metadata(
     // the superclass chain can be resolved across all sources.
     let mut hierarchy =
         beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(hierarchy_class_infos.to_vec());
+    hierarchy.add_shared_classes(hierarchy_class_infos);
 
     let module_prefix = format!("bt@{package_name}@");
     listed_class_infos

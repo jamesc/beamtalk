@@ -1420,12 +1420,13 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
     let fixture_hierarchy = ClassHierarchyContext {
         class_module_index: pipeline.class_module_index.clone(),
         class_superclass_index: pipeline.class_superclass_index.clone(),
-        pre_loaded_classes: pipeline.all_class_infos.clone(),
-        pre_loaded_protocols: pipeline.protocol_infos.clone(),
-        pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
-        pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
-        pre_loaded_aliases: pipeline.all_alias_infos.clone(),
-        ..ClassHierarchyContext::default()
+        package: beamtalk_core::semantic_analysis::PackageContext::new()
+            .with_classes(pipeline.all_class_infos.clone())
+            .with_protocols(pipeline.protocol_infos.clone())
+            .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
+            .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
+            .with_aliases(pipeline.all_alias_infos.clone())
+            .into_shared(),
     };
     let fixtures_package = pipeline.current_package_for(&fixtures_dir);
     let precompiled = compile_fixtures_directory(
@@ -1612,12 +1613,13 @@ fn compile_single_test_file(
     let file_hierarchy = ClassHierarchyContext {
         class_module_index: file_class_index.clone(),
         class_superclass_index: file_super_index.clone(),
-        pre_loaded_classes: pipeline.all_class_infos.clone(),
-        pre_loaded_protocols: pipeline.protocol_infos.clone(),
-        pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
-        pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
-        pre_loaded_aliases: pipeline.all_alias_infos.clone(),
-        ..ClassHierarchyContext::default()
+        package: beamtalk_core::semantic_analysis::PackageContext::new()
+            .with_classes(pipeline.all_class_infos.clone())
+            .with_protocols(pipeline.protocol_infos.clone())
+            .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
+            .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
+            .with_aliases(pipeline.all_alias_infos.clone())
+            .into_shared(),
     };
 
     // Handle deprecated @load directives as fallback.

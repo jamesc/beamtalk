@@ -188,7 +188,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     check_ctx
         .provision_sink
-        .flush(&check_ctx.hierarchy.pre_loaded_protocol_sources, options);
+        .flush(check_ctx.hierarchy.package.protocol_sources(), options);
 
     let all_check_diags = crate::diagnostic::dedupe_provision_diagnostics(all_check_diags);
     let diagnostic_summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(

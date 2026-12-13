@@ -153,15 +153,12 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     let alias_sources = collect_stdlib_alias_sources(&source_files)?;
     // Live same-run protocol pre-pass, mirroring the alias pre-pass
     // immediately above — see `collect_stdlib_protocol_infos`'s doc for why.
-    let (protocol_infos, protocol_defs, protocol_sources, protocol_file_names) =
+    let (protocol_infos, protocol_defs, proto_sources, protocol_file_names) =
         collect_stdlib_protocol_infos(&source_files);
     let compile_ctx = CompileContext {
         native_type_registry: native_type_registry.map(std::sync::Arc::new),
         hierarchy: ClassHierarchyContext {
-            pre_loaded_protocols: protocol_infos,
-            pre_loaded_protocol_defs: protocol_defs,
-            pre_loaded_protocol_sources: protocol_sources,
-            pre_loaded_aliases: stdlib_pre_loaded_aliases(&alias_sources),
+            package: stdlib_package(protocol_infos, protocol_defs, proto_sources, &alias_sources),
             ..ClassHierarchyContext::default()
         },
         ..CompileContext::default()
@@ -298,7 +295,8 @@ pub(super) fn compile_all_stdlib_files(
         beamtalk_core::ast::ProtocolDefinition,
     > = compile_ctx
         .hierarchy
-        .pre_loaded_protocol_defs
+        .package
+        .protocol_defs()
         .iter()
         .map(|p| (p.name.name.clone(), p.clone()))
         .collect();
@@ -736,6 +734,23 @@ pub(super) fn stdlib_compiler_options(warnings_as_errors: bool) -> beamtalk_core
         known_erlang_modules: beamtalk_core::ffi_type_specs::collect_installed_erlang_modules(),
         ..Default::default()
     }
+}
+
+/// The package knowledge every stdlib file is compiled against: the live
+/// same-run protocols and aliases, and no cross-file classes (the stdlib build
+/// sets none).
+fn stdlib_package(
+    protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
+    protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
+    protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
+    alias_sources: &[AliasSource],
+) -> std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext> {
+    beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_protocols(protocol_infos)
+        .with_protocol_defs(protocol_defs)
+        .with_protocol_sources(protocol_sources)
+        .with_aliases(stdlib_pre_loaded_aliases(alias_sources))
+        .into_shared()
 }
 
 /// Extracts the `pre_loaded_aliases` value for
