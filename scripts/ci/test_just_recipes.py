@@ -55,6 +55,29 @@ class RepoState(unittest.TestCase):
         self.assertIn("beamtalk_repl_paths_tests", sel)
 
 
+class RustDoctests(unittest.TestCase):
+    """`_test-rust` runs the doctests only in shard 1 (nextest cannot partition them)."""
+
+    def doc_runs(self, partition):
+        calls = []
+        args = j.argparse.Namespace(crate="", filterset="all()", skip_cargo_args="",
+                                    partition=partition, lib_kinds="^lib$")
+        with mock.patch.object(j, "have", return_value=True), \
+                mock.patch.object(j, "run", return_value=0), \
+                mock.patch.object(j, "cargo_summary", side_effect=lambda c: calls.append(c) or 0), \
+                mock.patch.object(j, "out"):
+            self.assertEqual(j.cmd_rust(args), 0)
+        return sum("--doc" in c for c in calls)
+
+    def test_only_shard_one_runs_the_doctests(self):
+        self.assertEqual(self.doc_runs("slice:1/4"), 1)
+        for n in (2, 3, 4):
+            self.assertEqual(self.doc_runs(f"slice:{n}/4"), 0)
+
+    def test_an_unpartitioned_run_runs_them(self):
+        self.assertEqual(self.doc_runs(""), 1)
+
+
 class Resolve(unittest.TestCase):
     def test_program_resolved_through_which(self):
         with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
