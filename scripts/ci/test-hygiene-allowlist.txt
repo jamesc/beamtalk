@@ -39,18 +39,3 @@ replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_revert_tes
 # wait for a message. Each is reviewed in a later batch: replace it with beamtalk_test_wait, or keep it and add the note.
 sleep	runtime/apps/beamtalk_runtime/test/beamtalk_bounded_tests.erl	2	unreviewed; BT-6081 later batch
 sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl	5	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_recheck_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_dev_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_server_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_subscriptions_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_session_table_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_app_hook_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_executor_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_findings_store_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_flush_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_shape_store_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_signature_store_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_workspace/test/beamtalk_ws_handler_tests.erl	2	unreviewed; BT-6081 later batch

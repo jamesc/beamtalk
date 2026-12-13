@@ -520,10 +520,7 @@ term_to_json_alive_pid_test() ->
     Result = beamtalk_repl_json:term_to_json(Pid),
     ?assert(binary:match(Result, <<"#Actor<">>) =/= nomatch),
     Pid ! stop,
-    receive
-        done -> ok
-    after 200 -> ok
-    end.
+    ?awaitMessage(done).
 
 term_to_json_function_arity_0_test() ->
     Result = beamtalk_repl_json:term_to_json(fun() -> ok end),
@@ -900,10 +897,7 @@ term_to_json_list_with_pids_test() ->
     ?assert(binary:match(PidJson, <<"#Actor<">>) =/= nomatch),
     ?assertEqual(42, NumJson),
     Pid ! stop,
-    receive
-        done -> ok
-    after 200 -> ok
-    end.
+    ?awaitMessage(done).
 
 term_to_json_reference_test() ->
     Ref = make_ref(),

@@ -4071,6 +4071,7 @@ announce_flush_completed_empty_is_silent_test() ->
     ),
     try
         ok = beamtalk_workspace_flush:announce_flush_completed([], []),
+        %% sleep: proves an empty flush announces nothing
         receive
             {flush_evt_empty, _} -> ?assert(false)
         after 200 -> ok

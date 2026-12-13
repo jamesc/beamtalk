@@ -96,10 +96,6 @@ lookup_alive_dead_pid_returns_error(_) ->
     %% dead PID (the whole point of the liveness check).
     DeadPid = spawn(fun() -> ok end),
     %% Wait for the spawned process to finish.
-    Ref = monitor(process, DeadPid),
-    receive
-        {'DOWN', Ref, process, DeadPid, _} -> ok
-    after 1000 -> ok
-    end,
+    ok = beamtalk_test_wait:dead(DeadPid, 1000),
     beamtalk_session_table:insert(<<"dead1">>, DeadPid),
     [?_assertEqual(error, beamtalk_session_table:lookup_alive(<<"dead1">>))].

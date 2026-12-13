@@ -59,13 +59,9 @@ setup() ->
 cleanup(Pid) ->
     case is_process_alive(Pid) of
         true ->
-            Ref = monitor(process, Pid),
             unlink(Pid),
             exit(Pid, shutdown),
-            receive
-                {'DOWN', Ref, process, Pid, _} -> ok
-            after 1000 -> ok
-            end;
+            beamtalk_test_wait:dead(Pid, 1000);
         false ->
             ok
     end.

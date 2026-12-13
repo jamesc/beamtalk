@@ -24,7 +24,7 @@ workspace_app_start_installs_no_spawn_hook_test() ->
                 exit(SupPid, shutdown),
                 receive
                     {'EXIT', SupPid, _} -> ok
-                after 1000 -> ok
+                after 1000 -> error({exit_not_received, SupPid})
                 end,
                 process_flag(trap_exit, OldTrapExit);
             _ ->
