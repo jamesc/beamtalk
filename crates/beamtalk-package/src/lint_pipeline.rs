@@ -399,6 +399,23 @@ pub fn analyse_file_with_types(
     )
 }
 
+/// The file an alias collision is reported against and that file's text (the
+/// collision's span is an offset into it): the declaring file, read from disk,
+/// or `<type alias>` with no text when the declaring file is unknown or
+/// unreadable. The one place every surface that prints collisions resolves it.
+#[must_use]
+pub fn alias_collision_report_target(
+    collision: &beamtalk_core::semantic_analysis::AliasCollision,
+) -> (String, String) {
+    match collision.file.as_deref() {
+        Some(file) => (
+            file.to_string(),
+            std::fs::read_to_string(file).unwrap_or_default(),
+        ),
+        None => ("<type alias>".to_string(), String::new()),
+    }
+}
+
 /// One target file's result from [`analyse_package`].
 #[derive(Debug)]
 pub struct FileLint<'a> {
@@ -588,15 +605,7 @@ pub fn analyse_package(
     // A collision declared in a file that is not a lint target (a
     // dependency's) is reported against that file, read from disk.
     routed.extend(alias_collisions.into_iter().map(|collision| {
-        let path = collision
-            .file
-            .as_deref()
-            .map_or_else(|| "<type alias>".to_string(), str::to_string);
-        let source = collision
-            .file
-            .as_deref()
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .unwrap_or_default();
+        let (path, source) = alias_collision_report_target(&collision);
         ProvisionDiagnostic {
             path,
             source,

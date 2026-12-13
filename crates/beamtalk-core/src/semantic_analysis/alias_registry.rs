@@ -68,6 +68,19 @@ use crate::semantic_analysis::type_checker::{
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
+/// A diagnostic from seeding pre-loaded aliases, with the alias it is about
+/// and the file that alias is declared in (`None` for a cycle, which names
+/// several aliases, and for an alias whose file is unknown).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeededDiagnostic {
+    /// The diagnostic; its span lies in `file`.
+    pub diagnostic: Diagnostic,
+    /// The file declaring the alias the diagnostic is about.
+    pub file: Option<EcoString>,
+    /// The name of that alias.
+    pub alias: Option<EcoString>,
+}
+
 /// Information about a type alias in the registry.
 ///
 /// **DDD Context:** Semantic Analysis — Value Object
@@ -627,7 +640,7 @@ impl AliasRegistry {
     ) -> Vec<Diagnostic> {
         self.add_pre_loaded_attributed(aliases, hierarchy, protocol_registry, current_package)
             .into_iter()
-            .map(|(diagnostic, _file)| diagnostic)
+            .map(|seeded| seeded.diagnostic)
             .collect()
     }
 
@@ -641,8 +654,8 @@ impl AliasRegistry {
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
         current_package: Option<&str>,
-    ) -> Vec<(Diagnostic, Option<EcoString>)> {
-        let mut diagnostics: Vec<(Diagnostic, Option<EcoString>)> = Vec::new();
+    ) -> Vec<SeededDiagnostic> {
+        let mut diagnostics: Vec<SeededDiagnostic> = Vec::new();
         for info in aliases {
             // Seeding-boundary exclusion: an internal alias is seeded only
             // when it belongs to the package currently being compiled (or
@@ -660,30 +673,32 @@ impl AliasRegistry {
             // Unrecorded: collisions are keyed through the alias-seeding
             // marker below, not through every pre-loaded alias name (BT-4791).
             if hierarchy.has_class_unrecorded(&info.name) {
-                diagnostics.push((
-                    namespace_collision(
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: namespace_collision(
                         Declared::TypeAlias,
                         Existing::Class,
                         Origin::PreLoaded,
                         &info.name,
                         info.span,
                     ),
-                    info.file.clone(),
-                ));
+                    file: info.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
             if protocol_registry.has_protocol_unrecorded(&info.name) {
-                diagnostics.push((
-                    namespace_collision(
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: namespace_collision(
                         Declared::TypeAlias,
                         Existing::Protocol,
                         Origin::PreLoaded,
                         &info.name,
                         info.span,
                     ),
-                    info.file.clone(),
-                ));
+                    file: info.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
@@ -712,8 +727,8 @@ impl AliasRegistry {
                     continue;
                 }
 
-                diagnostics.push((
-                    Diagnostic::error(
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: Diagnostic::error(
                         format!(
                             "Pre-loaded type alias `{}` collides with another type alias of the same name",
                             info.name
@@ -728,8 +743,9 @@ impl AliasRegistry {
                     ))
                     .with_category(DiagnosticCategory::Type)
                     .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
-                    info.file.clone(),
-                ));
+                    file: info.file.clone(),
+                    alias: Some(info.name.clone()),
+                });
                 continue;
             }
 
@@ -755,7 +771,11 @@ impl AliasRegistry {
         let (cycles, _resolution_order) = find_cycles(&self.aliases);
         for (cycle, cycle_span) in cycles {
             if self.reported_cycles.insert(canonical_cycle_key(&cycle)) {
-                diagnostics.push((cycle_diagnostic(&cycle, cycle_span), None));
+                diagnostics.push(SeededDiagnostic {
+                    diagnostic: cycle_diagnostic(&cycle, cycle_span),
+                    file: None,
+                    alias: None,
+                });
             }
         }
 

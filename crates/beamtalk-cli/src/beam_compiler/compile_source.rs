@@ -174,15 +174,11 @@ pub fn report_alias_collisions(
         .package
         .alias_collisions(options.current_package.as_deref())
     {
-        let path = collision.file.as_deref().unwrap_or("<type alias>");
-        let source = collision
-            .file
-            .as_deref()
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .unwrap_or_default();
+        let (path, source) =
+            beamtalk_package::lint_pipeline::alias_collision_report_target(&collision);
         crate::diagnostic::print_diagnostics_text(
             std::slice::from_ref(&collision.diagnostic),
-            path,
+            &path,
             &source,
             options,
         );

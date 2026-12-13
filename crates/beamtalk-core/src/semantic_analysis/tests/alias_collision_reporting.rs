@@ -123,3 +123,34 @@ fn a_file_with_its_own_alias_leaves_out_the_reported_collisions_too() {
         0
     );
 }
+
+/// The declaring file of an alias named like a class: the clash is reported
+/// once, by the package, not also by the file's own registration of the alias
+/// ("already defined as a class").
+#[test]
+fn the_declaring_file_does_not_repeat_a_class_clash_the_package_reports() {
+    let declaring = |package: &PackageContext| {
+        let ctx = AnalysisContext::default()
+            .with_package(package)
+            .with_current_package("app")
+            .excluding_own_classes();
+        let diagnostics = analyse_full(&parse_bt("type Widget = Integer\n"), ctx)
+            .diagnostics
+            .clone();
+        diagnostics
+            .iter()
+            .filter(|d| d.message.contains("Widget"))
+            .count()
+    };
+    // Without the opt-in the file still reports it itself, as before.
+    assert_eq!(declaring(&package()), 1);
+    // With it, the file leaves it to the package's single report.
+    let reported = package().with_alias_collisions_reported_by_caller();
+    assert_eq!(declaring(&reported), 0);
+    let package_level: Vec<_> = reported
+        .alias_collisions(Some("app"))
+        .into_iter()
+        .filter(|c| c.alias == "Widget")
+        .collect();
+    assert_eq!(package_level.len(), 1);
+}

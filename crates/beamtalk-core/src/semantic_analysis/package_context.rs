@@ -74,6 +74,8 @@ pub struct AliasCollision {
     /// list carries it ([`AliasInfo::file`]); `diagnostic`'s span is an offset
     /// into it.
     pub file: Option<EcoString>,
+    /// The name of the colliding alias.
+    pub alias: EcoString,
     /// The collision, as `AliasRegistry::add_pre_loaded` reports it.
     pub diagnostic: Diagnostic,
 }

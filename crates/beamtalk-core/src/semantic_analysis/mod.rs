@@ -84,7 +84,7 @@ pub mod test_helpers;
 /// naming the project's real package (BT-3684).
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
-pub use alias_registry::{AliasInfo, AliasRegistry};
+pub use alias_registry::{AliasInfo, AliasRegistry, SeededDiagnostic};
 pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;
@@ -1247,7 +1247,7 @@ fn register_type_aliases(
         result.diagnostics.extend(
             diagnostics
                 .into_iter()
-                .map(|(diagnostic, _file)| diagnostic)
+                .map(|seeded| seeded.diagnostic)
                 .filter(|d| !skips_alias_collision(package, d)),
         );
     }
@@ -1256,6 +1256,13 @@ fn register_type_aliases(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
+        );
+        let alias_diags = drop_reported_local_collisions(
+            module,
+            package,
+            current_package,
+            (&result.class_hierarchy, &result.protocol_registry),
+            alias_diags,
         );
         result.diagnostics.extend(alias_diags);
     }
@@ -1277,7 +1284,7 @@ fn seed_package_aliases(
     own_alias_names: &HashSet<&EcoString>,
     pre_loaded_aliases: &[Arc<AliasInfo>],
     current_package: Option<&str>,
-) -> (Vec<(Diagnostic, Option<EcoString>)>, bool) {
+) -> (Vec<SeededDiagnostic>, bool) {
     let mut diagnostics = Vec::new();
     let mut scanned = false;
     if !stdlib_protocols::is_stdlib_package(current_package) {
@@ -1327,6 +1334,47 @@ fn seed_package_aliases(
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
     package.alias_collisions_reported_by_caller()
         && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// `diagnostics` (from registering `module`'s own aliases) without the
+/// "already defined as a class/protocol" error for an alias the package reports
+/// as a collision itself ([`PackageContext::alias_collisions`]): both describe
+/// one clash, and the package-level report is the one that is shown, once. An
+/// alias is recognised by its name span, so no other diagnostic is touched.
+fn drop_reported_local_collisions(
+    module: &Module,
+    package: &PackageContext,
+    current_package: Option<&str>,
+    (hierarchy, protocols): (&ClassHierarchy, &ProtocolRegistry),
+    diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    if !package.alias_collisions_reported_by_caller() {
+        return diagnostics;
+    }
+    let reported: HashSet<EcoString> = package
+        .alias_collisions(current_package)
+        .into_iter()
+        .map(|collision| collision.alias)
+        .collect();
+    let covered: HashSet<Span> = module
+        .type_aliases
+        .iter()
+        .filter(|alias| {
+            reported.contains(&alias.name.name)
+                && (hierarchy.has_class(&alias.name.name)
+                    || protocols.has_protocol(&alias.name.name))
+        })
+        .map(|alias| alias.name.span)
+        .collect();
+    diagnostics
+        .into_iter()
+        .filter(|d| {
+            !(d.category == Some(crate::source_analysis::DiagnosticCategory::Type)
+                && d.subject.is_none()
+                && covered.contains(&d.span)
+                && d.severity == crate::source_analysis::Severity::Error)
+        })
+        .collect()
 }
 
 impl PackageContext {
@@ -1444,13 +1492,16 @@ fn build_alias_seeding(
     );
     let collisions = attributed
         .iter()
-        .filter(|(d, _)| d.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
-        .map(|(diagnostic, file)| package_context::AliasCollision {
-            file: file.clone(),
-            diagnostic: diagnostic.clone(),
+        .filter(|s| s.diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
+        .filter_map(|s| {
+            Some(package_context::AliasCollision {
+                file: s.file.clone(),
+                alias: s.alias.clone()?,
+                diagnostic: s.diagnostic.clone(),
+            })
         })
         .collect();
-    let diagnostics = attributed.into_iter().map(|(d, _)| d).collect();
+    let diagnostics = attributed.into_iter().map(|s| s.diagnostic).collect();
     let consulted_names = if stdlib_protocols::is_stdlib_package(current_package) {
         Vec::new()
     } else {
