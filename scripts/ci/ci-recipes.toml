@@ -32,6 +32,7 @@ test-rust = [
   "build",
   "check-cli-reference",
   "check-rust-linux-partition",
+  "check-slow-cli-tier",
   "test-fixture-readers",
   "test-hermetic-home",
   "test-rust-shard",
@@ -58,8 +59,6 @@ test-integration-a = [
   "verify-generated-builtins",
 ]
 test-integration-b = ["build", "test-integration", "test-mcp", "test-parity"]
-test-cluster = ["build", "test-cluster"]
-test-install = ["test-install"]
 
 # Recipes ci.yml calls that `just ci` does not reach, each with the reason.
 [ci_only]

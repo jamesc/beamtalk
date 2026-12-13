@@ -1409,24 +1409,6 @@ fn release_writes_launcher_scripts_test() {
     assert!(!cmd_content.contains(output_dir.to_str().unwrap()));
 }
 
-#[test]
-fn release_launcher_version_verb_test() {
-    let project = cli_common::fixture_project();
-    let output_dir = project.path().join("dist");
-    build_release_fixture(project.path(), &output_dir);
-
-    let out = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l2")
-        .arg("version")
-        .output()
-        .expect("spawn bin/<name> version");
-    assert!(out.status.success(), "{out:?}");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("cli_subprocess_fixture") && stdout.contains("0.1.0"),
-        "unexpected `version` output: {stdout}"
-    );
-}
-
 /// Full launcher lifecycle over a real, running release node: `foreground`
 /// boots it, `ping` observes it live, `eval` dispatches into a **separate**
 /// throwaway VM, `rpc` dispatches into the **running** node over

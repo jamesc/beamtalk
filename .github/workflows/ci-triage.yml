@@ -24,9 +24,11 @@ on:
     # not. A scheduled "Nightly Coverage" run that concludes `cancelled` (a
     # job-level timeout rolls up that way, BT-5356) is triaged too; no other
     # cancelled run is. "Nightly Coverage" (coverage.yml) and "Corpus Tier" (corpus.yml) moved out
-    # of CI in BT-4609; their main runs pass the same guard. If any of these
-    # workflows is renamed, update this list.
-    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier"]
+    # of CI in BT-4609; their main runs pass the same guard. "Full-environment tier"
+    # (full-env.yml: test-install, test-cluster and the slow CLI tier) moved out of CI
+    # in BT-6049 and is triaged the same way. If any of these workflows is renamed,
+    # update this list.
+    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier", "Full-environment tier"]
     types: [completed]
   workflow_dispatch:
     inputs:

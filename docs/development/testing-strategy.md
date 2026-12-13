@@ -1120,7 +1120,7 @@ in `target/ci-logs/<group>.log`. Recipes inside a group run one after another.
 
 | Group | Recipes | Why it is a group |
 |-------|---------|-------------------|
-| `ci-group-rust` | `test-rust`, `test-corpus`, `test-hermetic-home` | No BEAM node at test time |
+| `ci-group-rust` | `test-rust`, `test-corpus`, `test-cli-slow`, `test-hermetic-home` | No BEAM node at test time |
 | `ci-group-release` | `check-release-build`, `core-diff-modes` | A release build in its own target dir, and `.core` snapshots |
 | `ci-group-relocation` | `core-diff-relocation` | Runs alone, after the others: it builds a worktree at another path into this checkout's `target/`, overwriting the binaries and test executables the other groups use |
 | `ci-group-static` | `check-cli-reference`, `verify-generated-builtins`, `check-codegen-boundary`, `check-surface-drift`, `test-grammar`, `test-github-extension`, `test-vscode` | Source and generated-file checks |
@@ -1305,7 +1305,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before merging: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
-| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
+| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
 | `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
@@ -1565,8 +1565,12 @@ Applying it to an in-repo end-to-end test:
    until the uat test exists.
 
 A job that needs a full environment (`test-install`, `test-cluster`) follows the
-same rule: it belongs on `main`, nightly, or on a PR that carries `ci:uat`, not on
-every PR.
+same rule: it runs on `main`, nightly, or on a PR that carries `ci:uat` (`full-env.yml`),
+not on every PR, and is not a required check. A demoted `beamtalk-cli` test is listed by
+name in `slow_cli_test_names` in the Justfile; the fast tier excludes that set,
+`just test-cli-slow` runs it, `full-env.yml` runs it on `main`, nightly and `ci:uat`, and
+the macOS and Windows legs (`ci:all-platforms`, nightly) still run it. A name that matches
+no test fails `just check-slow-cli-tier`.
 
 #### `cross-repo.yml` (until J9 retires it)
 

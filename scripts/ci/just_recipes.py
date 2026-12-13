@@ -8,7 +8,7 @@ unnoticed. The Justfile keeps a one-line dispatch:
 
     python scripts/ci/just_recipes.py <command> [args...]
 
-Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
+Commands: runtime, runtime-paths, corpus, slow-cli, fixture-readers, rust, cargo-summary,
 check-path-modules, list-path-modules.
 
 Behaviour is the pre-BT-6048 behaviour of each platform's body. Where the Unix and
@@ -239,6 +239,54 @@ def cmd_corpus(args):
     return 0
 
 
+def cmd_slow_cli(args):
+    """`test-cli-slow` and `check-slow-cli-tier` (BT-6049): the slow `beamtalk-cli` tier.
+
+    `--check-only` fails if a name in `slow_cli_test_names` matches no test: the
+    fast tier excludes the filterset by name, so a rename would otherwise quietly
+    move the test back to the fast tier (or a deletion leave a stale name behind).
+    Without it, runs the tier (the recipe has run the check first).
+    """
+    if args.check_only:
+        out("🐢 Checking the slow beamtalk-cli tier names match tests...")
+    else:
+        out("🐢 Running the slow beamtalk-cli end-to-end tier (release build and boot tests)...")
+    if not have("cargo-nextest"):
+        # DRIFT(BT-6048): same split as cmd_corpus.
+        prefix = "" if IS_WINDOWS else "⏭️  "
+        out(prefix + "cargo-nextest not found: the slow CLI tier already ran inside "
+            "test-rust's cargo test fallback (no tiering without nextest)")
+        out("✅ Slow beamtalk-cli tier complete")
+        return 0
+    if args.check_only:
+        # stdout is the JSON listing; build output stays on stderr.
+        proc = subprocess.run(
+            resolve(["cargo", "nextest", "list", *NEXTEST[:4], "--message-format", "json",
+                     "-E", args.filterset]),
+            stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            return proc.returncode
+        listed = set()
+        for suite in json.loads(proc.stdout).get("rust-suites", {}).values():
+            for name, case in suite.get("testcases", {}).items():
+                if case.get("filter-match", {}).get("status") == "matches":
+                    listed.add(name)
+        missing = [n for n in args.names.split() if n not in listed]
+        if missing:
+            out("❌ slow_cli_test_names (Justfile) lists tests that do not exist; a renamed test "
+                "has silently moved back to the fast tier:")
+            for n in missing:
+                out(f"   {n}")
+            return 1
+        out(f"✅ All {len(args.names.split())} slow-tier names match a test")
+        return 0
+    rc = run(["cargo", "nextest", "run", *NEXTEST, "-E", args.filterset])
+    if rc != 0:
+        return rc
+    out("✅ Slow beamtalk-cli tier complete")
+    return 0
+
+
 def cmd_fixture_readers(args):
     if IS_WINDOWS:
         out("test-fixture-readers: skipped on Windows (covered by Linux CI)")
@@ -353,6 +401,11 @@ def main(argv=None):
     s.add_argument("--filterset", required=True)
     s.add_argument("--partition", default="")
     s.set_defaults(fn=cmd_corpus)
+    s = sub.add_parser("slow-cli")
+    s.add_argument("--filterset", required=True)
+    s.add_argument("--names", required=True)
+    s.add_argument("--check-only", action="store_true")
+    s.set_defaults(fn=cmd_slow_cli)
     s = sub.add_parser("fixture-readers")
     s.add_argument("--filterset", required=True)
     s.set_defaults(fn=cmd_fixture_readers)

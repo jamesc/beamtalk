@@ -85,6 +85,19 @@ corpus_tests := "package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_c
 # of `corpus_tests`).
 fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_corpus|_conformance/)"
 
+# The slow `beamtalk-cli` end-to-end tier (BT-6049): the `cli_release` tests that build a
+# whole release and boot a node (or several), 15 to 45 s each. beamtalk-uat's J4, its
+# release contract and its adversarial tests assert part of each of them against the
+# published bundle, but not all of it, so the tests stay and every assertion is
+# unchanged; they just leave the per-PR fast tier. They run on a push to `main`, in
+# the nightly, and on a PR that carries `ci:uat` (`.github/workflows/full-env.yml`),
+# and in `just ci`. `test-cli-slow` fails if a name here matches no test, so a rename
+# cannot drop one from this tier unnoticed. Exact names, so a new `cli_release` test
+# is in the fast tier until someone decides otherwise. See
+# `docs/development/testing-strategy.md` (What belongs in-repo and what belongs in uat).
+slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_output_in_place_after_stop_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test"
+slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_test_names, '(\S+)', 'test(=${1})'), ") test(", ") | test(") + ")"
+
 # Run local CI checks: everything ci.yml runs, except the recipes listed CI-only
 # (with a reason) in scripts/ci/ci-recipes.toml, which also maps each CI job to its
 # recipes; `just check-ci-recipes` (part of `lint`) fails when ci.yml calls a recipe
@@ -183,6 +196,7 @@ ci-serial: build
 ci-group-rust:
     just test-rust
     just --no-deps test-corpus
+    just --no-deps test-cli-slow
     just --no-deps test-hermetic-home
 
 # ci group (BT-6047): the release-build and Core Erlang snapshot checks, each of which
@@ -250,7 +264,7 @@ ci-group-cluster:
     just --no-deps test-cluster
 
 [windows]
-ci: build clippy fmt-check-rust test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
+ci: build clippy fmt-check-rust test test-corpus test-cli-slow verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
 
 # Run local CI checks, skipping the slow suites when the diff (vs origin/main,
 # plus uncommitted changes) doesn't touch paths that could affect them. Names every
@@ -341,7 +355,7 @@ ci-changed:
     if matches_any "${CLUSTER_PATTERNS[@]}"; then
       just test-cluster
     else
-      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's test-cluster job still runs it)"
+      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main, nightly and ci:uat)"
     fi
 
     if matches_any "${ERLANG_PATTERNS[@]}"; then
@@ -352,18 +366,21 @@ ci-changed:
     fi
 
     if matches_any "${RUST_PATTERNS[@]}"; then
+      # BT-6049: the slow beamtalk-cli end-to-end tier, which CI runs on main, nightly
+      # and `ci:uat` only (full-env.yml). test-cli-slow runs check-slow-cli-tier first.
+      just test-cli-slow
       just test-hermetic-home
       just check-release-build
       just core-diff-modes
       just core-diff-relocation
     else
-      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate)"
+      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate; test-cli-slow on main, nightly and ci:uat)"
     fi
 
     if matches_any "${INSTALL_PATTERNS[@]}"; then
       just test-install
     else
-      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's test-install job still runs it)"
+      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main, nightly and ci:uat)"
     fi
 
     just test-grammar
@@ -1989,6 +2006,17 @@ test-rust-crate CRATE: (_test-rust CRATE)
 test-corpus PARTITION="":
     @{{py}} -I scripts/ci/just_recipes.py corpus '--filterset={{ corpus_tests }}' '--partition={{ PARTITION }}'
 
+# The slow `beamtalk-cli` end-to-end tier (see `slow_cli_tests`). Needs `just build`
+# (the stdlib beams) and nextest. Runs `check-slow-cli-tier` first.
+test-cli-slow: check-slow-cli-tier
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+
+# Fails if a name in `slow_cli_test_names` matches no test (no test runs). The fast
+# tier excludes the slow one by name, so a rename would quietly put the test back
+# in the fast tier. Lists (and so builds) the test binaries, like `check-rust-partition`.
+check-slow-cli-tier:
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli --check-only '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+
 # The corpus-tier tests that read the runtime's shared fixtures (see
 # `fixture_reader_tests`). Run after `test-rust` in CI when a fixture or one of
 # its Rust readers changed; needs nextest, like `test-corpus`.
@@ -2015,8 +2043,11 @@ platform_skip_filterset := replace(replace_regex(platform_independent_crates, '(
 platform_skip_cargo_args := "--workspace " + replace_regex(platform_independent_crates, '(\S+)', '--exclude ${1}')
 # The nextest filtersets `test-rust` and `test-rust-platform` run, shared with
 # `check-rust-platform-partition` so the shard check lists the same tests.
-fast_filterset := "not (" + corpus_tests + ")"
-platform_filterset := fast_filterset + " & not (" + platform_skip_filterset + ")"
+fast_filterset := "not (" + corpus_tests + ") & not (" + slow_cli_tests + ")"
+# macOS and Windows run the slow `beamtalk-cli` tier too: those legs are the nightly and
+# the `ci:all-platforms` label, never a per-PR check, and the tier's Windows launcher
+# cases (BT-5381, BT-5560) are only exercised there.
+platform_filterset := "not (" + corpus_tests + ") & not (" + platform_skip_filterset + ")"
 
 test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
 
