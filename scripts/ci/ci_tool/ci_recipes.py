@@ -123,6 +123,45 @@ def covered(recipes: dict[str, Any], root: str) -> set[str]:
     return reach
 
 
+INPUT_TEST = re.compile(r"inputs\.([\w-]+)\s*(==|!=)\s*'([^']*)'")
+INPUT_REF = re.compile(r"^\$\{\{\s*inputs\.([\w-]+)\s*\}\}$")
+
+
+def action_inputs(action: dict[str, Any], given: dict[str, Any], outer: dict[str, str]) -> dict[str, str]:
+    """The values of a composite action's inputs for one `uses:`: `with:` (an `${{ inputs.X }}`
+    from the caller resolved to the caller's value), else the action's default."""
+    values: dict[str, str] = {}
+    for name, spec in (action.get("inputs") or {}).items():
+        value = given.get(name, (spec or {}).get("default", ""))
+        ref = INPUT_REF.match(str(value).strip())
+        values[name] = outer.get(ref.group(1), "") if ref else str(value)
+    return values
+
+
+def step_enabled(step: dict[str, Any], inputs: dict[str, str]) -> bool:
+    """False when a step's `if:` tests an input against a literal and the input's value fails it
+    (BT-6090: setup-beamtalk's `from-build` steps belong to a job only when it sets it). Any other
+    condition is assumed true, so a job is never credited with fewer recipes than it can run."""
+    for name, op, literal in INPUT_TEST.findall(str(step.get("if", ""))):
+        if name in inputs and ((inputs[name] == literal) != (op == "==")):
+            return False
+    return True
+
+
+def action_recipes(uses: str, given: dict[str, Any], outer: dict[str, str], known: set[str]) -> set[str]:
+    action = core.load_yaml(ROOT / uses[2:] / "action.yml")
+    inputs = action_inputs(action, given, outer)
+    found: set[str] = set()
+    for sub in action.get("runs", {}).get("steps", []):
+        if not step_enabled(sub, inputs):
+            continue
+        if "run" in sub:
+            found |= recipes_called(sub["run"], known)
+        if str(sub.get("uses", "")).startswith("./.github/actions/"):
+            found |= action_recipes(sub["uses"], sub.get("with") or {}, inputs, known)
+    return found
+
+
 def job_recipes(workflow: dict[str, Any], known: set[str]) -> dict[str, set[str]]:
     jobs: dict[str, set[str]] = {}
     for job, spec in workflow["jobs"].items():
@@ -132,10 +171,7 @@ def job_recipes(workflow: dict[str, Any], known: set[str]) -> dict[str, set[str]
                 found |= recipes_called(step["run"], known)
             uses = step.get("uses", "")
             if uses.startswith("./.github/actions/"):
-                action = core.load_yaml(ROOT / uses[2:] / "action.yml")
-                for sub in action.get("runs", {}).get("steps", []):
-                    if "run" in sub:
-                        found |= recipes_called(sub["run"], known)
+                found |= action_recipes(uses, step.get("with") or {}, {}, known)
         if found:
             jobs[job] = found
     return jobs

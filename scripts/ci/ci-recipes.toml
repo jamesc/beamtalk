@@ -17,11 +17,13 @@
 
 # Recipes ci.yml calls that `just ci` does not reach, each with the reason.
 [ci_only]
-test-rust-shard = "one `slice:i/N` shard of the fast tier, for CI's `test-rust` matrix (ADR 0159 decision 5); `just ci` runs the whole tier, `run-test-rust`, from the same archive (BT-6089)"
+run-test-rust-shard = "one `slice:i/N` shard of the fast tier, for CI's `test-rust` matrix (ADR 0159 decision 5); `just ci` runs the whole tier, `run-test-rust`, from the same archive (BT-6089)"
+unpack-build = "puts the `build` job's downloaded artifacts into a CI job's checkout; `just ci` builds and packs in one tree, so there is nothing to unpack (BT-6090)"
+run-dialyzer-specs = "the generated -spec check on a CI leg's own OTP over the downloaded build (BT-6090); `just ci` runs `dialyzer-specs` in the tree it built"
 test-desktop = "needs the Tauri system packages (webkit2gtk-4.1, glib, gtk3) that a dev machine does not have; ci.yml installs them per platform"
 otp-matrix = "prints the OTP version matrix for a CI job to fan out over; there is nothing to run locally"
-check-rust-linux-partition = "proves the `slice:i/N` shards of the CI `test-rust` job cover the fast tier exactly once (BT-6076); `just ci` runs `test-rust` unsharded, so there is no partition to check locally"
-test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
+run-check-rust-linux-partition = "proves the `slice:i/N` shards of the CI `test-rust` job cover the fast tier exactly once (BT-6076); `just ci` runs `test-rust` unsharded, so there is no partition to check locally"
+run-test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
 test-isolation = "runs the EUnit suites in an order `test-runtime` never uses, 6 minutes per mode (BT-6051); CI scopes it to the node a diff touches (`changes.erlang_order`), so there is no single run for `just ci` to repeat, which already runs the one-node `test-runtime`"
 
 # Recipes `ci` reaches that `ci-changed` never runs, each with the reason.

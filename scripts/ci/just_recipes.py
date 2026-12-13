@@ -611,9 +611,23 @@ def cmd_run_rust(args):
         if args.partition:
             cmd += ["--partition", args.partition]
         rc = run(cmd)
+        keep_nextest_reports(archive_args)
     if rc == 0:
         out(f"✅ {args.done}")
     return rc
+
+
+def keep_nextest_reports(archive_args):
+    """Copy nextest's per-profile reports (JUnit) out of the private extraction into target/nextest.
+
+    nextest writes them under the target directory it was given, which is the temporary one
+    `extracted` removes; the "Slowest tests" step of CI reads `target/nextest/<profile>/junit.xml`.
+    """
+    src = Path(archive_args[archive_args.index("--target-dir-remap") + 1]) / "nextest"
+    for report in sorted(src.glob("*/junit.xml")) if src.is_dir() else []:
+        dest = ROOT / "target" / "nextest" / report.parent.name
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(report, dest / report.name)
 
 
 def archived_suites(archive_args):

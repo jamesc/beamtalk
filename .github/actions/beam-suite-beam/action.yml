@@ -12,6 +12,10 @@ inputs:
   otp:
     description: OTP major to run the suite on
     required: true
+  from-build:
+    description: "Run the run-only recipes over the `build` job's download (ci.yml) instead of building (nightly.yml, otp-window.yml)"
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -19,24 +23,40 @@ runs:
       uses: ./.github/actions/setup-beamtalk
       with:
         otp-version: ${{ inputs.otp }}
+        rust: ${{ inputs.from-build != 'true' }}
+        rust-cache: ${{ inputs.from-build != 'true' }}
         rust-cache-shared-key: linux-test
-        erlang-cache: 'true'
+        erlang-cache: ${{ inputs.from-build != 'true' }}
         erlang-cache-infix: -otp${{ inputs.otp }}
+        from-build: ${{ inputs.from-build }}
 
     - name: Build
+      if: inputs.from-build != 'true'
       shell: bash
       run: just build
 
     - name: Test stdlib (compiled language features)
+      if: inputs.from-build != 'true'
       shell: bash
       run: just test-stdlib
+
+    - name: Test stdlib (compiled language features, from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just run-test-stdlib
 
     # BT-6080 (ADR 0159 decision 4): `--junit` writes the run's per-test times for
     # the summary below. A test over the 0.5 s budget never fails the run; only
     # the BUnit timeout (30 s) does.
     - name: Test BUnit (TestCase tests)
+      if: inputs.from-build != 'true'
       shell: bash
       run: just test-bunit --junit "$RUNNER_TEMP/bunit-junit.xml"
+
+    - name: Test BUnit (TestCase tests, from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just run-test-bunit --junit "$RUNNER_TEMP/bunit-junit.xml"
 
     - name: Slowest BUnit tests
       if: always()
@@ -59,13 +79,31 @@ runs:
     # invocation would only recompile the same corpus for no extra detection.
 
     - name: Test metamorphic (BT-3117, semantics-preserving transforms)
+      if: inputs.from-build != 'true'
       shell: bash
       run: just test-metamorphic
 
+    - name: Test metamorphic (BT-3117, from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just run-test-metamorphic
+
     - name: Test examples
+      if: inputs.from-build != 'true'
       shell: bash
       run: just test-examples
 
+    - name: Test examples (from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just run-test-examples
+
     - name: Build examples (BT-4747)
+      if: inputs.from-build != 'true'
       shell: bash
       run: just build-examples
+
+    - name: Build examples (BT-4747, from the build)
+      if: inputs.from-build == 'true'
+      shell: bash
+      run: just run-build-examples

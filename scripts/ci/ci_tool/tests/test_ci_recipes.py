@@ -92,6 +92,37 @@ class CheckCiRecipes(unittest.TestCase):
         self.assertTrue(any("named by `ci-changed`" in e for e in c.check(recipes, WF, table)))
 
 
+class ActionInputs(unittest.TestCase):
+    """BT-6090: a composite action's steps count for a job only when the job's inputs enable them."""
+
+    ACTION = {
+        "inputs": {"from-build": {"default": "false"}},
+        "runs": {"steps": [
+            {"run": "just build", "if": "inputs.from-build != 'true'"},
+            {"run": "just unpack-build", "if": "inputs.from-build == 'true'"},
+            {"run": "just run-test-x", "if": "github.event_name != 'pull_request' && inputs.from-build == 'true'"},
+            {"run": "just lint"},
+        ]},
+    }
+    KNOWN = {"build", "unpack-build", "run-test-x", "lint"}
+
+    def found(self, given, outer=None):
+        from unittest import mock
+        with mock.patch.object(c.core, "load_yaml", return_value=self.ACTION):
+            return c.action_recipes("./.github/actions/x", given, outer or {}, self.KNOWN)
+
+    def test_the_default_builds(self):
+        self.assertEqual(self.found({}), {"build", "lint"})
+
+    def test_from_build_downloads_and_runs_only(self):
+        self.assertEqual(self.found({"from-build": "true"}), {"unpack-build", "run-test-x", "lint"})
+
+    def test_an_input_passed_down_from_the_caller_is_resolved(self):
+        self.assertEqual(self.found({"from-build": "${{ inputs.from-build }}"}, {"from-build": "true"}),
+                         {"unpack-build", "run-test-x", "lint"})
+        self.assertEqual(self.found({"from-build": "${{ inputs.from-build }}"}, {"from-build": "false"}), {"build", "lint"})
+
+
 class WindowsCi(unittest.TestCase):
     """BT-6048: the Windows `ci` list and the Unix one cannot drift silently."""
 

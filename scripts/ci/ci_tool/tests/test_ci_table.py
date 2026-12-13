@@ -121,6 +121,32 @@ class Check(unittest.TestCase):
         self.assertIn("gate mine: no patterns", found)
 
 
+class RunOnly(unittest.TestCase):
+    """BT-6090: a job that needs `build` calls run-only recipes, never one that builds."""
+
+    def run_problems(self, table):
+        return c.check_run_only(table, core.REPO_ROOT)
+
+    def table(self, recipes, needs=("changes", "build")):
+        return {"job": {"t": {"needs": list(needs), "recipes": recipes}}}
+
+    def test_a_run_only_recipe_of_a_consumer_is_fine(self):
+        self.assertEqual(self.run_problems(self.table(["run-test-bunit", "run-test-stdlib"])), [])
+
+    def test_a_consumer_that_calls_a_building_recipe_is_reported(self):
+        found = self.run_problems(self.table(["test-bunit"]))
+        self.assertEqual(found, ["t: needs `build` but calls `test-bunit`, which builds; call `run-test-bunit`"])
+
+    def test_a_job_that_builds_for_itself_may_call_the_plain_recipe(self):
+        self.assertEqual(self.run_problems(self.table(["test-bunit"], needs=("changes",))), [])
+
+    def test_a_run_recipe_the_justfile_does_not_define_is_reported(self):
+        self.assertEqual(self.run_problems(self.table(["run-no-such-thing"])), ["t: `run-no-such-thing` is not a recipe in the Justfile"])
+
+    def test_a_recipe_without_a_run_form_is_fine_in_a_consumer(self):
+        self.assertEqual(self.run_problems(self.table(["dialyzer", "unpack-build"])), [])
+
+
 class RealTable(unittest.TestCase):
     """The checked-in table against the checked-in workflows, actions and Justfile."""
 

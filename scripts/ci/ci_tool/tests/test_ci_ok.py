@@ -170,6 +170,70 @@ class Structure(unittest.TestCase):
         self.assertEqual(c.verdict(docs_only, jobs), ["docs-checks: skipped"])
 
 
+class BuildOnce(unittest.TestCase):
+    """BT-6090 (ADR 0159 step B): one `build` job, and every job that tests a download needs it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = core.load_jobs(core.REPO_ROOT / ".github/workflows/ci.yml")
+        cls.consumers = sorted(
+            n for n, j in cls.jobs.items() if "build" in c.needs_of(j) and n not in ("ci-ok",)
+        )
+
+    def test_build_is_needed_by_ci_ok_and_gated_on_code(self):
+        self.assertIn("build", c.needs_of(self.jobs["ci-ok"]))
+        self.assertEqual(self.jobs["build"]["if"], "needs.changes.outputs.code == 'true'")
+        self.assertEqual(c.needs_of(self.jobs["build"]), ["changes"])
+
+    def test_the_jobs_that_test_a_download_are_the_expected_ones_and_ci_ok_needs_each(self):
+        self.assertEqual(self.consumers, [
+            "test-beam", "test-dialyzer", "test-integration-a", "test-integration-b", "test-runtime", "test-rust",
+        ])
+        for name in self.consumers:
+            self.assertIn(name, c.needs_of(self.jobs["ci-ok"]), name)
+
+    def test_a_consumer_is_skipped_by_a_failed_build_not_run_after_it(self):
+        # A consumer's `if:` has no status function (`always()`, `!cancelled()`, `failure()`): GitHub
+        # then adds the implicit `success()` over its `needs`, so a failed build skips it. With one
+        # it would run, fail at the download, and bury the real failure.
+        for name in self.consumers:
+            self.assertNotRegex(str(self.jobs[name].get("if", "")), r"always\(\)|cancelled\(\)|failure\(\)", name)
+
+    def test_a_failed_build_is_red_and_its_skipped_consumers_do_not_turn_it_green(self):
+        names = [j for j in self.jobs if j not in ("changes", "ci-ok")]
+        run = {j: {"result": "success"} for j in names}
+        run["changes"] = {"result": "success", "outputs": {"code": "true"}}
+        run["build"]["result"] = "failure"
+        for name in self.consumers:
+            run[name]["result"] = "skipped"
+        # `test-dialyzer` is path-gated: its skip is stated by ci.yml, so only `build` names it red.
+        red = ["build: failure"] + [f"{n}: skipped" for n in self.consumers if not c.path_gated(self.jobs[n])]
+        self.assertEqual(c.verdict(run, self.jobs), sorted(red))
+        # A cancelled build (a superseded run) is red the same way.
+        run["build"]["result"] = "cancelled"
+        self.assertIn("build: cancelled", c.verdict(run, self.jobs))
+
+    def test_a_docs_only_pr_skips_build_and_its_consumers(self):
+        names = [j for j in self.jobs if j not in ("changes", "ci-ok")]
+        docs_only = {j: {"result": "skipped"} for j in names if j not in c.ALWAYS_RUN}
+        docs_only.update({j: {"result": "success"} for j in c.ALWAYS_RUN})
+        docs_only["changes"] = {"result": "success", "outputs": {"code": "false"}}
+        self.assertEqual(c.verdict(docs_only, self.jobs), [])
+        docs_only["build"]["result"] = "success"  # it must not have run
+        self.assertEqual(c.verdict(docs_only, self.jobs), [])
+
+    def test_a_consumer_skipped_while_the_build_ran_is_red(self):
+        names = [j for j in self.jobs if j not in ("changes", "ci-ok")]
+        run = {j: {"result": "success"} for j in names}
+        run["changes"] = {"result": "success", "outputs": {"code": "true"}}
+        for name in self.consumers:
+            if c.path_gated(self.jobs[name]):
+                continue
+            run[name]["result"] = "skipped"
+            self.assertEqual(c.verdict(run, self.jobs), [f"{name}: skipped"], name)
+            run[name]["result"] = "success"
+
+
 ROOT = core.REPO_ROOT
 FULL_ENV_JOBS = ("test-install", "test-cluster", "test-cli-slow")
 

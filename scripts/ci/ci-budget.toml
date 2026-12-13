@@ -70,6 +70,11 @@ budget = 15               # Half its current timeout, so the timeout does not mo
 timeout = "2x"
 
 # Not test jobs: reported against a budget, timeout unchanged.
+[jobs.build]              # BT-6090 (ADR 0159 step B): builds, checks, packs, uploads. ADR estimate 7 to 10 min warm.
+budget = 12
+timeout = "generous"
+reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
+
 [jobs.core-diff-modes]    # p90 19.9, max 20.2: builds a base worktree cold
 budget = 25
 timeout = "generous"
