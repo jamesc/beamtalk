@@ -4869,8 +4869,18 @@ wait_until_count(Self, N) ->
 
 %% A class object for `Name` whose published class row names `Module`: a class
 %% object carries no module (ADR 0158 D2), so a test that needs one inserts the
-%% row. The names are unique to their tests, so the row is left in place.
+%% row. The row lives in a table shared by every test in the node, so it is
+%% removed when the calling test process exits (BT-6109): a row left behind
+%% ('X' -> x_mod) made a later `class_name_to_module('X')` answer `x_mod`.
 class_arg(Name, Module, Pid) ->
     beamtalk_class_metadata:new(),
     beamtalk_class_metadata:insert(Name, Module, [], 'Object', false),
+    Owner = self(),
+    _ = spawn(fun() ->
+        OwnerRef = erlang:monitor(process, Owner),
+        receive
+            {'DOWN', OwnerRef, process, Owner, _} ->
+                beamtalk_class_metadata:delete_if_owner(Name, Owner)
+        end
+    end),
     beamtalk_class_object:new(Name, Pid).
