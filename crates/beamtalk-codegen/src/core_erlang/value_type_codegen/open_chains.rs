@@ -565,6 +565,13 @@ impl CoreErlangGenerator {
         crate::core_erlang::reach::hit("generate_value_type_do_open_tuple");
         let init_acc = fold_plan.initial_vars_tuple_doc(self);
         let acc_var = self.fresh_temp_var("AccSt");
+        // BT-6096: a body that writes a field carries `Self` in a `{Acc, Self}`
+        // wrapper around the tuple accumulator, as around the map one.
+        let slots = fold_plan.fold_family_slots(self);
+        let init_acc = match &slots {
+            Some(s) => s.wrap_init(init_acc, self),
+            None => init_acc,
+        };
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let safe_list_var = self.fresh_temp_var("temp");
@@ -584,8 +591,19 @@ impl CoreErlangGenerator {
             " = fun (",
             leaf::var(item_var.clone()),
             ", ",
-            leaf::var(acc_var.clone()),
+            leaf::var(
+                slots
+                    .as_ref()
+                    .map_or(
+                        acc_var.as_str(),
+                        family_slots::FoldFamilySlots::lambda_param
+                    )
+                    .to_string()
+            ),
             ") -> ",
+            slots
+                .as_ref()
+                .map_or(Document::Nil, |s| s.lambda_prologue(&acc_var)),
         ]];
 
         self.emit_loop_convention_diagnostic(fold_plan, body.span);
@@ -603,12 +621,25 @@ impl CoreErlangGenerator {
             &lambda_var,
             init_acc,
             &safe_list_var,
-            &fold_result,
+            slots.as_ref().map_or(
+                fold_result.as_str(),
+                family_slots::FoldFamilySlots::result_var,
+            ),
         ));
+        if let Some(s) = &slots {
+            docs.push(s.unwrap_result(&fold_result));
+        }
         // The extraction rebinds each local under its current Core name (the
         // suffix reads it via `lookup_var`), shadowing the pre-loop binding for
         // every later body part.
         docs.push(fold_plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self));
+        // BT-3827: the open chain's `Self` is the fold's final one.
+        if let Some(s) = &slots {
+            for out in s.out_vars() {
+                docs.push(self.rebind_value_self_from_doc(leaf::var(out.clone()), body.span));
+                docs.push(Document::Str(" "));
+            }
+        }
         // Intentionally open — the caller's next body_part provides the continuation.
         Ok(Document::Vec(docs))
     }

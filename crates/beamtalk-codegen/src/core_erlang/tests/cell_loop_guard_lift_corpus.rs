@@ -607,8 +607,8 @@ fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
 #[test]
 fn value_type_and_condition_guards_stay() {
     // BT-6015: a value-type self-send loop is no longer `StateAcc` for the
-    // self-send (that guard was lifted). The value-type field-write guard
-    // stays (BT-6095 lifted the nested-counted-loop guard).
+    // self-send (that guard was lifted), nor (BT-6096) for a field write
+    // (BT-6095 lifted the nested-counted-loop guard).
     let mut value_loops = 0;
     for cell in cells(&[Scope::ValueType]) {
         if cell.effect == Effect::SelfSend {
@@ -624,7 +624,9 @@ fn value_type_and_condition_guards_stay() {
     }
     assert!(value_loops > 5);
 
-    // A value-type field write in a loop still sends it to `StateAcc`.
+    // BT-6096: a value-type field write in a fold no longer sends it to `StateAcc`: it is a
+    // tuple-accumulator fold carrying `Self` in the `{Acc, Self}` wrapper (proved over a
+    // grid in `value_type_fold_family_corpus.rs`).
     let src = module(
         Scope::ValueType,
         "  run =>\n    acc := 0\n    #(1, 2, 3) do: [:x | acc := acc + x. self.total := self.total + x]\n    acc\n",
@@ -632,10 +634,8 @@ fn value_type_and_condition_guards_stay() {
     super::assert_parses(&src);
     assert_eq!(verifier_report(&src, None), None);
     let found = modes(&src, None);
-    assert!(
-        found.iter().any(|(_, m)| m.starts_with("StateAcc")),
-        "{found:?}"
-    );
+    assert!(!found.is_empty(), "{found:?}");
+    assert!(found.iter().all(|(_, m)| m == "TupleAcc"), "{found:?}");
 
     // BT-6095: a nested counted loop mutating an outer local no longer sends
     // the outer loop to `StateAcc` in a value type (was bt2363).
