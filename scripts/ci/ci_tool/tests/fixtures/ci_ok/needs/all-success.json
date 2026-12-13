@@ -1,0 +1,20 @@
+{
+ "changes": {
+  "outputs": {
+   "code": "true"
+  },
+  "result": "success"
+ },
+ "docs-checks": {
+  "result": "success"
+ },
+ "lint": {
+  "result": "success"
+ },
+ "test-beam": {
+  "result": "success"
+ },
+ "test-vscode": {
+  "result": "success"
+ }
+}
