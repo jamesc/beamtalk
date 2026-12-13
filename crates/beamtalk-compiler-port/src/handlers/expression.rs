@@ -276,7 +276,7 @@ fn compile_expression_request(
         // stale here.
         let analysis = Some(analysis);
         return handle_inline_class_definition(
-            module,
+            &module,
             &source,
             &module_name,
             &warnings,

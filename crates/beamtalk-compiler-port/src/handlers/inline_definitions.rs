@@ -72,7 +72,7 @@ pub(crate) fn derive_class_module_name(
 /// codegen falls back to computing its own.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_inline_class_definition(
-    module: beamtalk_core::ast::Module,
+    module: &beamtalk_core::ast::Module,
     source: &str,
     expr_module_name: &str,
     warnings: &[Warning],
@@ -105,7 +105,6 @@ pub(crate) fn handle_inline_class_definition(
     // The trailing statements' facts, as a plain expression compile reports
     // them (BT-5833, BT-5834): what each assigns and its value's class. Read
     // before `analysis` is handed to codegen; no classes when it is stale.
-    // Owned: `module` is lowered in place before the response is built.
     let trailing_assignments: Vec<Option<String>> = module
         .expressions
         .iter()
@@ -120,9 +119,9 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_classes = analysis.as_ref().map(|a| {
         super::expression::statement_classes_before_early_return(
-            &module,
+            module,
             beamtalk_language_service::queries::completion_provider::statement_classes(
-                &module,
+                module,
                 &a.type_map,
             ),
         )
@@ -174,7 +173,7 @@ pub(crate) fn handle_inline_class_definition(
             codegen_options,
         )
     } else {
-        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(&module, codegen_options)
+        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
     };
     match generated {
         Ok((code, verifier_diagnostics)) => {
