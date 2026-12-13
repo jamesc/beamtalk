@@ -106,7 +106,7 @@ jobs:
   # before the release it follows, so publish-nightly waits on this check.
   # A release-prep VERSION passes: the release is a pre-release, which the
   # check does not count, until promotion. edge.yml runs the same check.
-  # scripts/ci/test_check_version_ahead.py pins the rule.
+  # scripts/ci/ci_tool/tests/test_version_ahead.py pins the rule.
   version-ahead:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
@@ -117,7 +117,7 @@ jobs:
         with:
           sparse-checkout: |
             VERSION
-            scripts/ci/check_version_ahead.py
+            scripts/ci/bt-ci
             scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -125,7 +125,7 @@ jobs:
       - name: Check VERSION is ahead of the latest release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/check_version_ahead.py --repo "${GITHUB_REPOSITORY}"
+        run: python3 scripts/ci/bt-ci version-ahead --repo "${GITHUB_REPOSITORY}"
 
   # ─── macOS / Windows / desktop platform checks (BT-6051) ─────────────
   # The one definition of the platform checks, shared with ci-platforms.yml (the

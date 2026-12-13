@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Has a commit passed the BEAM suites on every OTP in the support window? (BT-6082)
+"""`bt-ci otp-window-green`: has a commit passed the BEAM suites on every OTP in the support window? (BT-6082)
 
 ADR 0159 decision 2: a push to `main` runs the BEAM suites (test-beam,
 test-runtime, test-dialyzer) on the newest OTP only; the whole window runs
@@ -16,19 +15,22 @@ run and the push-to-main run (which covers the newest major) can add up to the
 whole window. A pull-request run never counts: its head is not the commit that
 was merged, and its test-dialyzer skips the spec check.
 
-  otp_window_green.py <repo> <sha> [otp-support.toml]
+  bt-ci otp-window-green <repo> <sha> [otp-support.toml]
       prints the missing (suite, major) pairs; writes `green=true|false` to
       $GITHUB_OUTPUT; exit 0 either way (1 only when the runs cannot be read,
       which release.yml treats as "not green" and runs the window).
 """
 
+import argparse
 import json
 import os
 import re
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
+from typing import Any, Sequence
+
+from . import core
 
 # The workflows whose jobs count, by file name, and the jobs' names for a suite.
 WORKFLOWS = {"ci.yml", "nightly.yml", "otp-window.yml"}
@@ -38,14 +40,14 @@ SUITES = ("beam", "runtime", "dialyzer")
 JOB = re.compile(r"(?:^|/ )(?:test|otp-window)-(beam|runtime|dialyzer) \((\d+)\)$")
 
 
-def window(toml_path):
+def window(toml_path: Path | str) -> list[int]:
     data = tomllib.loads(Path(toml_path).read_text(encoding="utf-8"))
     return list(range(int(data["min-major"]), int(data["max-major"]) + 1))
 
 
-def green_cells(jobs):
+def green_cells(jobs: Sequence[dict[str, Any]]) -> set[tuple[str, int]]:
     """The (suite, major) pairs with a successful job among `jobs` (API job dicts)."""
-    cells = set()
+    cells: set[tuple[str, int]] = set()
     for job in jobs:
         m = JOB.search(job.get("name", ""))
         if m and job.get("conclusion") == "success":
@@ -53,11 +55,11 @@ def green_cells(jobs):
     return cells
 
 
-def missing(majors, cells):
+def missing(majors: Sequence[int], cells: set[tuple[str, int]]) -> list[tuple[str, int]]:
     return [(s, o) for o in majors for s in SUITES if (s, o) not in cells]
 
 
-def counts(run):
+def counts(run: dict[str, Any]) -> bool:
     """A run whose jobs may count: a finished run of a listed workflow, not a PR's."""
     return (
         Path(run.get("path", "").split("@")[0]).name in WORKFLOWS
@@ -66,13 +68,13 @@ def counts(run):
     )
 
 
-def gh(*args):
+def gh(*args: str) -> Any:
     out = subprocess.run(["gh", "api", "-X", "GET", *args], check=True, capture_output=True, text=True)
     return json.loads(out.stdout)
 
 
-def fetch_jobs(repo, sha):
-    jobs = []
+def fetch_jobs(repo: str, sha: str) -> list[dict[str, Any]]:
+    jobs: list[dict[str, Any]] = []
     runs = gh(f"repos/{repo}/actions/runs", "-f", f"head_sha={sha}", "-f", "per_page=100")["workflow_runs"]
     for run in filter(counts, runs):
         page = 1
@@ -87,9 +89,15 @@ def fetch_jobs(repo, sha):
     return jobs
 
 
-def main(argv):
-    repo, sha = argv[1], argv[2]
-    toml_path = argv[3] if len(argv) > 3 else str(Path(__file__).resolve().parents[2] / "otp-support.toml")
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("repo")
+    parser.add_argument("sha")
+    parser.add_argument("toml", nargs="?", help="otp-support.toml (default: the repository's)")
+
+
+def run(args: argparse.Namespace) -> int:
+    repo, sha = args.repo, args.sha
+    toml_path = args.toml or str(core.REPO_ROOT / "otp-support.toml")
     majors = window(toml_path)
     try:
         gap = missing(majors, green_cells(fetch_jobs(repo, sha)))
@@ -104,8 +112,11 @@ def main(argv):
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"green={'true' if green else 'false'}\n")
-    return 0
+    return core.EXIT_OK
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+def main(argv: Sequence[str]) -> int:
+    """Parse and run on their own: argv is `<repo> <sha> [toml]`, as the script took it."""
+    parser = argparse.ArgumentParser(prog="bt-ci otp-window-green")
+    add_arguments(parser)
+    return run(parser.parse_args(argv[1:]))

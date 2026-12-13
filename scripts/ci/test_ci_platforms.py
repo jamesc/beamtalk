@@ -15,7 +15,7 @@ across N jobs. These tests pin that:
   the Justfile's one `linux_rust_shards`, each running `just test-rust-shard`,
   with the doctests' shard, the partition proof and the hermetic-home check
   each in exactly one shard;
-* scripts/ci/check_nextest_partition.py rejects a gap, an overlap or a stray
+* `bt-ci nextest-partition` (scripts/ci/ci_tool/nextest_partition.py) rejects a gap, an overlap or a stray
   test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report.
 """
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-import check_nextest_partition as cnp
+from ci_tool import nextest_partition as cnp
 import nextest_slowest as slowest
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -17,4 +17,4 @@ trap 'rm -rf "$tmp"' EXIT
 list > "$tmp/full.json"
 shards=()
 for i in $(seq 1 $3); do list --partition "$2:$i/$3" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
-python3 -I "$root/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
+python3 -I "$root/scripts/ci/bt-ci" nextest-partition "$tmp/full.json" "${shards[@]}"

@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for check_version_ahead.py (BT-5767).
+"""Tests for ci_tool.version_ahead (ported from test_check_version_ahead.py, BT-5767).
 
 The bad case is the one that shipped: v0.7.0 promoted while main's VERSION
 stayed at 0.7.0. The good cases include the release-prep commit (VERSION set to
@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-import check_version_ahead as cva
+from ci_tool import version_ahead as cva
 
 
 def release(tag, prerelease=False, draft=False):
@@ -181,7 +181,7 @@ class MainTest(unittest.TestCase):
 
     def test_repo_version_parses(self):
         # The real VERSION file is a plain semver the check can compare.
-        repo_version = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "VERSION")
+        repo_version = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "VERSION")
         with open(repo_version, encoding="utf-8") as f:
             cva.semver_key(f.read().strip())
 
