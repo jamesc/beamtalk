@@ -687,14 +687,12 @@ fn check_field_context(ctx: &Context, index: usize) -> Vec<String> {
         .iter()
         .filter(|v| matches!(v, FieldVerdict::Compiled(..)))
         .count();
-    let n = verdicts.len();
-    let share = index * n / FIELD_CHUNKS..(index + 1) * n / FIELD_CHUNKS;
     let mut failures = Vec::new();
     let mut compiled: Vec<(String, String)> = Vec::new();
-    for verdict in verdicts.into_iter().skip(share.start).take(share.len()) {
+    for verdict in chunk(&verdicts, index, FIELD_CHUNKS) {
         match verdict {
-            FieldVerdict::Failed(f) => failures.push(f),
-            FieldVerdict::Compiled(name, source) => compiled.push((name, source)),
+            FieldVerdict::Failed(f) => failures.push(f.clone()),
+            FieldVerdict::Compiled(name, source) => compiled.push((name.clone(), source.clone())),
             FieldVerdict::Accepted => {}
         }
     }
