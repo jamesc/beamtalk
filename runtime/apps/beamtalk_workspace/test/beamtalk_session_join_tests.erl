@@ -91,6 +91,13 @@ disconnect(Client) ->
     Client ! stop,
     beamtalk_test_wait:dead(Client).
 
+%% White-box: pins the shell's state as `{SessionId, State, Worker}` with
+%% `Worker = {Pid, MonitorRef, {async, Subscriber}} | undefined`. No public API
+%% reads the running eval's pid, and none installs a worker without a real eval.
+worker_of(Session) ->
+    {_, _, Worker} = sys:get_state(Session),
+    Worker.
+
 fake_worker(Session) ->
     Worker = spawn(fun() ->
         receive
@@ -99,9 +106,9 @@ fake_worker(Session) ->
     end),
     %% Monitored from inside the shell, as a real eval worker is, so its death
     %% reaches the shell's `DOWN` clause.
-    sys:replace_state(Session, fun({SId, State, _}) ->
-        {SId, State, {Worker, erlang:monitor(process, Worker), {async, self()}}}
-    end),
+    beamtalk_test_repl:inject_shell_worker(
+        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, self()}
+    ),
     Worker.
 
 join_counts_connections(_) ->
@@ -206,7 +213,7 @@ joined_session_queues_evals_in_arrival_order(_) ->
             B = new_client(),
             ok = beamtalk_repl_shell:attach(S, A),
             {ok, 2} = beamtalk_repl_shell:join(S, B),
-            _W = fake_worker(S),
+            W = fake_worker(S),
             Me = self(),
             %% Each shell's eval is its own subscriber, so it gets its own result only.
             SubA = spawn(fun() -> sub(Me, a) end),
@@ -216,8 +223,7 @@ joined_session_queues_evals_in_arrival_order(_) ->
             %% Nothing is refused: both are queued behind the running worker.
             beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
             %% Let the fake worker finish: the shell sees its DOWN and drains the queue.
-            {_, _, {WPid, _, _}} = sys:get_state(S),
-            exit(WPid, kill),
+            exit(W, kill),
             ?assertEqual({a, ok, 1}, recv(a)),
             ?assertEqual({b, ok, 2}, recv(b)),
             %% Both ran against the one session's bindings: B saw A's `x`.
@@ -264,13 +270,10 @@ queued_eval_of_a_departed_shell_is_skipped(_) ->
         beamtalk_test_wait:dead(Gone),
         ok = beamtalk_repl_shell:eval_async(S, <<"1">>, Gone, #{}),
         beamtalk_test_wait:until(fun() -> queue_len(S) =:= 1 end),
-        {_, _, {WPid, _, _}} = sys:get_state(S),
-        exit(WPid, kill),
+        exit(W, kill),
         beamtalk_test_wait:until(fun() ->
-            {_, _, Worker} = sys:get_state(S),
-            Worker =:= undefined andalso queue_len(S) =:= 0
+            worker_of(S) =:= undefined andalso queue_len(S) =:= 0
         end),
-        _ = W,
         disconnect(A),
         disconnect(B)
     end}.
@@ -291,10 +294,9 @@ stale_interrupt_target_does_not_kill_a_synchronous_eval(_) ->
                 Me ! {sync, beamtalk_repl_shell:eval(S, "Timer sleep: 30000. 2")}
             end),
             beamtalk_test_wait:until(fun() ->
-                {_, _, Worker} = sys:get_state(S),
-                Worker =/= undefined
+                worker_of(S) =/= undefined
             end),
-            {_, _, {WPid, _, _}} = sys:get_state(S),
+            {WPid, _, _} = worker_of(S),
             ok = beamtalk_repl_shell:interrupt(S, <<"old">>),
             ?assert(is_process_alive(WPid)),
             %% An untargeted interrupt still stops it, as before.
@@ -329,7 +331,7 @@ untargeted_interrupt_on_joined_session_is_refused(_) ->
     {"without a target a joined session cannot tell whose eval to cancel, so it cancels none",
         {timeout, 60, fun() ->
             {S, A, B} = two_shells_one_running_one_queued(<<"j-18">>),
-            {_, _, {WPid, _, _}} = sys:get_state(S),
+            {WPid, _, _} = worker_of(S),
             ?assertEqual({error, target_required}, beamtalk_repl_shell:interrupt(S, undefined)),
             ?assert(is_process_alive(WPid)),
             ?assertEqual(1, queue_len(S)),
@@ -354,8 +356,7 @@ untargeted_interrupt_on_unjoined_session_still_cancels(_) ->
             SubA = spawn(fun() -> sub(Me, a) end),
             ok = beamtalk_repl_shell:eval_async(S, "Timer sleep: 30000. 1", SubA, #{}),
             beamtalk_test_wait:until(fun() ->
-                {_, _, Worker} = sys:get_state(S),
-                Worker =/= undefined
+                worker_of(S) =/= undefined
             end),
             ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
             ?assertMatch({a, error, #beamtalk_error{kind = interrupted}}, recv(a)),
@@ -386,8 +387,7 @@ untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session(_) ->
                 Me ! {sync, beamtalk_repl_shell:eval(S, "Timer sleep: 30000. 2")}
             end),
             beamtalk_test_wait:until(fun() ->
-                {_, _, Worker} = sys:get_state(S),
-                Worker =/= undefined
+                worker_of(S) =/= undefined
             end),
             ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
             receive
@@ -419,7 +419,7 @@ interrupt_target_shared_by_two_evals_is_refused(_) ->
     {"two shells that picked the same message id: the interrupt guesses neither",
         {timeout, 60, fun() ->
             {S, A, B} = two_shells_one_running_one_queued(<<"j-23">>),
-            {_, _, {WPid, _, _}} = sys:get_state(S),
+            {WPid, _, _} = worker_of(S),
             Me = self(),
             SubB = spawn(fun() -> sub(Me, dup) end),
             %% B's eval reuses the id of A's running one.
@@ -610,9 +610,9 @@ program_exit_on_joined_session_ends_it_for_every_shell(_) ->
                     stop -> ok
                 end
             end),
-            sys:replace_state(S, fun({SId, State, _}) ->
-                {SId, State, {Worker, make_ref(), {async, Sub}}}
-            end),
+            beamtalk_test_repl:inject_shell_worker(
+                S, Worker, fun(_) -> make_ref() end, {async, Sub}
+            ),
             S !
                 {eval_result, Worker,
                     {script_exit, 3, <<>>, [], beamtalk_repl_state:new(undefined, 0)}},
@@ -716,8 +716,7 @@ two_shells_one_running_one_queued(Id) ->
         S, "Timer sleep: 30000. 1", SubA, #{msg_id => <<"a1">>}
     ),
     beamtalk_test_wait:until(fun() ->
-        {_, _, Worker} = sys:get_state(S),
-        Worker =/= undefined
+        worker_of(S) =/= undefined
     end),
     ok = beamtalk_repl_shell:eval_async(S, "2", SubB, #{msg_id => <<"b1">>}),
     beamtalk_test_wait:until(fun() -> queue_len(S) =:= 1 end),
@@ -727,7 +726,7 @@ interrupt_of_queued_eval_leaves_running_eval_alone(_) ->
     {"B interrupting its own queued eval does not touch A's running one",
         {timeout, 60, fun() ->
             {S, A, B} = two_shells_one_running_one_queued(<<"j-14">>),
-            {_, _, {WPid, _, _}} = sys:get_state(S),
+            {WPid, _, _} = worker_of(S),
             ok = beamtalk_repl_shell:interrupt(S, <<"b1">>),
             ?assertMatch({b, error, #beamtalk_error{kind = interrupted}}, recv(b)),
             ?assertEqual(0, queue_len(S)),
@@ -742,7 +741,7 @@ interrupt_op_targets_an_eval_with_a_numeric_message_id(_) ->
     {"the interrupt op's numeric `target` cancels the eval whose message id is that number",
         {timeout, 60, fun() ->
             {S, A, B} = two_shells_one_running_one_queued(<<"j-90">>),
-            {_, _, {WPid, _, _}} = sys:get_state(S),
+            {WPid, _, _} = worker_of(S),
             Me = self(),
             SubC = spawn(fun() -> sub(Me, c) end),
             ok = beamtalk_repl_shell:eval_async(S, "3", SubC, #{msg_id => 42}),

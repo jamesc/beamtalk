@@ -227,6 +227,10 @@ drain_restart_calls(Name) ->
     after 0 -> 0
     end.
 
+%% White-box: the monitor exposes only watch/unwatch, so what it watches, the
+%% refs it holds per class and the crash history it keeps are read from its
+%% `#state{}` record.
+%%
 %% Whether the registered monitor currently watches Pid. Matches the
 %% `#state{}` tuple positionally, so a change to the record's shape fails
 %% this match loudly instead of reading the wrong field.
@@ -426,7 +430,7 @@ unwatch_prunes_crash_history_test_() ->
                         ok = watch_armed('HistoryPruneClass', Dummy),
                         kill_and_wait(Dummy, kill),
                         ok = await_restart_called('HistoryPruneClass'),
-                        _ = sys:get_state(MonPid),
+                        ok = beamtalk_test_wait:sync(MonPid),
                         {state, _, _, _, _, History1} = sys:get_state(MonPid),
                         ?assert(maps:is_key('HistoryPruneClass', History1)),
                         ok = beamtalk_class_monitor:unwatch('HistoryPruneClass'),
@@ -458,7 +462,7 @@ restart_failure_test_() ->
                         ok = await_restart_called('RestartFailClass'),
                         % Synchronise with the monitor finishing the 'DOWN' handler
                         % (which logs and swallows the failure) before checking it lives.
-                        _ = sys:get_state(MonPid),
+                        ok = beamtalk_test_wait:sync(MonPid),
                         ?assert(is_process_alive(MonPid))
                     after
                         meck:unload(beamtalk_class_registry)
@@ -475,7 +479,7 @@ restart_failure_test_() ->
                         ok = await_restart_called('RestartCrashClass'),
                         % Synchronise with the monitor finishing the 'DOWN' handler
                         % (which logs and swallows the failure) before checking it lives.
-                        _ = sys:get_state(MonPid),
+                        ok = beamtalk_test_wait:sync(MonPid),
                         ?assert(is_process_alive(MonPid))
                     after
                         meck:unload(beamtalk_class_registry)
@@ -503,7 +507,7 @@ restart_budget_exhausted_test_() ->
                     ok = await_restart_called('BudgetClass'),
                     %% Let the 'DOWN' handler finish so the restart is counted in
                     %% the budget history before the second crash is delivered.
-                    _ = sys:get_state(beamtalk_class_monitor),
+                    ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
                     %% The mock's {ok, NewPid} return doesn't itself re-invoke watch/2
                     %% the way the real restart_class/1 -> beamtalk_object_class:start
                     %% chain would — re-watch a fresh dummy to stand in for "the
