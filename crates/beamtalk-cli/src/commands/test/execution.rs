@@ -336,7 +336,8 @@ const PROFILE_TEXT_END: &str = "@@beamtalk-profile-end@@";
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
 /// Gated on the `BUNIT_COVER` env var (mirrors `STDLIB_COVER` in
-/// `test_stdlib.rs`). Instruments all four Beamtalk app ebins that carry
+/// `test_stdlib.rs`; both use `repl_startup::cover_ebin_dirs`). Instruments all
+/// four Beamtalk app ebins that carry
 /// Erlang abstract code; the compiled `bt@*` stdlib modules have no abstract
 /// code and are silently skipped by `cover:compile_beam_directory/1`. The
 /// result is exported to `_build/test/cover/bunit.coverdata` so the
@@ -359,15 +360,8 @@ fn bunit_cover_fragments(
     );
 
     let preamble = format!(
-        "cover:start(), \
-         cover:compile_beam_directory(\"{runtime_ebin}\"), \
-         cover:compile_beam_directory(\"{workspace_ebin}\"), \
-         cover:compile_beam_directory(\"{compiler_ebin}\"), \
-         cover:compile_beam_directory(\"{stdlib_ebin}\"), ",
-        runtime_ebin = beam_paths.runtime_ebin.display(),
-        workspace_ebin = beam_paths.workspace_ebin.display(),
-        compiler_ebin = beam_paths.compiler_ebin.display(),
-        stdlib_ebin = beam_paths.stdlib_erlang_ebin.display(),
+        "cover:start(), {compile_calls}",
+        compile_calls = beamtalk_cli::repl_startup::cover_compile_calls(beam_paths),
     );
     let epilogue = format!(
         "cover:export(\"{export}\"), cover:stop(), ",

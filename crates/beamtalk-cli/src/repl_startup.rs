@@ -364,6 +364,33 @@ pub fn beam_pa_args(paths: &BeamPaths) -> Vec<OsString> {
     ])
 }
 
+/// The ebin directories every Erlang `cover` pass (`STDLIB_COVER`,
+/// `E2E_COVER`, `BUNIT_COVER`) instruments, in compile order.
+///
+/// The one list the three cover preambles share, so they cannot drift apart
+/// (BT-6074). It includes the `beamtalk_stdlib` ebin; the compiled `bt@*`
+/// modules there carry no abstract code and are skipped by
+/// `cover:compile_beam_directory/1`.
+#[must_use]
+pub fn cover_ebin_dirs(paths: &BeamPaths) -> [&std::path::Path; 4] {
+    [
+        &paths.runtime_ebin,
+        &paths.workspace_ebin,
+        &paths.compiler_ebin,
+        &paths.stdlib_erlang_ebin,
+    ]
+}
+
+/// `cover:compile_beam_directory(...)` calls (each followed by `, `) for
+/// [`cover_ebin_dirs`], ready to splice into an `-eval` preamble.
+#[must_use]
+pub fn cover_compile_calls(paths: &BeamPaths) -> String {
+    cover_ebin_dirs(paths)
+        .iter()
+        .map(|dir| format!("cover:compile_beam_directory(\"{}\"), ", dir.display()))
+        .collect()
+}
+
 /// The one `-pa` argument builder: `["-pa", "<dir>", "-pa", "<dir>", ...]` for
 /// any list of directories, with paths rendered as forward slashes (see
 /// [`beam_pa_args`]). [`beam_pa_args`] and `BeamEnvironment::pa_args` are this
@@ -628,6 +655,19 @@ mod tests {
             cowboy_pos < port_pos,
             "Hex deps should start before port query: {cmd}"
         );
+    }
+
+    #[test]
+    fn cover_dirs_include_stdlib_ebin() {
+        let paths = beam_paths(Path::new("/rt"));
+        let dirs = cover_ebin_dirs(&paths);
+        assert!(dirs.contains(&paths.stdlib_erlang_ebin.as_path()));
+        let calls = cover_compile_calls(&paths);
+        assert_eq!(
+            calls.matches("cover:compile_beam_directory(").count(),
+            dirs.len()
+        );
+        assert!(calls.contains(&paths.stdlib_erlang_ebin.display().to_string()));
     }
 
     #[test]
