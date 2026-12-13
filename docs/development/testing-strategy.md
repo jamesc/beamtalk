@@ -1246,9 +1246,10 @@ by `ci.yml` and `otp-window.yml` alike, so there is one definition of what each 
 ### The Linux Rust shards (BT-6076, ADR 0159 step A)
 
 `ci.yml`'s `test-rust` job is one matrix job of nextest shards, `test-rust (1)`
-to `test-rust (N)`. Each shard checks out, builds from the shared Rust cache
-(one shard, shard 1, saves it on `main`) and runs `just test-rust-shard i`,
-which is `_test-rust` with the nextest partition `slice:i/N`. `slice:` deals the
+to `test-rust (N)`. Each shard checks out, downloads the `build` job's artifacts
+(build once, below; before BT-6090 it built from the shared Rust cache) and runs
+`just run-test-rust-shard i`, which is the run-only form of `test-rust-shard`:
+the nextest partition `slice:i/N` of the archive. `slice:` deals the
 filtered list round-robin, so the slow tests spread over the shards; `count:`,
 which the macOS legs use, buckets per binary. `ci-ok` needs the one job id
 `test-rust`, so a failed or skipped shard fails it as the single job did, and no
@@ -1261,10 +1262,10 @@ branch-protection rule changes.
   unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
   FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
-- **Where the extras run.** Doctests, which nextest cannot partition, run in
-  shard 1, with `just test-hermetic-home` (shard 1 is the one that saves the
-  Rust cache, which that check's separately featured build can reuse). Shard 2
-  also runs the corpus-tier fixture readers. Shard 3 runs `check-cli-reference`.
+- **Where the extras run.** Doctests, which nextest cannot partition, run in the
+  `build` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
+  archived `beamtalk-cli` test binaries, no compile). Shard 2 also runs the
+  corpus-tier fixture readers. `check-cli-reference` runs in the `build` job.
 - **A test must not set a shard's floor.** Nextest runs one process per test, so
   the longest test bounds the fastest possible shard. The construct matrix that
   compiles through `erlc` (`generated_sources.rs`, BT-4020) was one 182-second
@@ -1279,19 +1280,19 @@ branch-protection rule changes.
 ### Integration jobs (ADR 0159 step A, BT-6077)
 
 The suites that need a built stdlib and a live workspace run as two jobs, so
-neither is the longest job on a pull request. Each runs its own `just build`
-from the shared `linux-test` Rust cache, runs every suite even if an earlier
-one failed, and dumps epmd state and workspace startup logs on failure.
+neither is the longest job on a pull request. Each downloads the `build` job's
+artifacts (BT-6090; before that each ran its own `just build`), runs every suite
+even if an earlier one failed, and dumps epmd state and workspace startup logs on failure.
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just test-repl-protocol`), learning guide (`just test-learn`, only when the `learn` path gate is true); also `verify-generated-builtins` |
-| `test-integration-b` | MCP (`just test-mcp`), workspace integration (`just test-integration`), parity (`just test-parity`) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide (`just run-test-learn`, only when the `learn` path gate is true) |
+| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
 single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
 parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
-spends about 5 min on its build), not the ADR's first draft. Locally,
+spent about 5 min on its build before BT-6090), not the ADR's first draft. Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
 ### Build once, run only (BT-6089, ADR 0159 step B)
@@ -1327,8 +1328,9 @@ test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in. Every consumer un
 `beam`; the Rust and integration recipes also take the archive (`BEAMTALK_RUST_ARCHIVE`, default
 `target/ci-build/rust-tests.tar.zst`), which each run-only recipe extracts into a private directory itself.
 
-**The run-only recipes** (the shard table's `run_only` column in `scripts/ci/ci-table.toml` lists
-them per job; ci.yml still calls the plain forms until BT-6090):
+**The run-only recipes** (the rows of the jobs that `need` `build` in `scripts/ci/ci-table.toml` list
+exactly these; `bt-ci ci-table check` fails a row that needs `build` and names a recipe that has a
+run-only form, since the plain recipe would build what the job downloaded):
 
 | Run-only recipe | What it runs |
 |---|---|
@@ -1341,12 +1343,63 @@ them per job; ci.yml still calls the plain forms until BT-6090):
 
 **Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
-integration packages too); `test-rust-shard 1` runs it, and the build job will.
+integration packages too). The CI `build` job runs it; `test-rust-shard 1` still runs it for a local run.
 
 **`just ci`** runs `build` and `pack-build` once, then each group's run-only recipes. The Rust group
 extracts the archive over `target/`; BUnit and the rest take the plain `beamtalk` from `bins`.
 Use a run-only recipe when the build is there (after `just build`, `just ci`, or `unpack-build`);
 otherwise use the plain recipe.
+
+### The build job: build once, download everywhere (BT-6090, ADR 0159 step B)
+
+`ci.yml`'s `build` job builds the tree, runs the checks that need the build's own output, packs it
+(`just pack-build`) and uploads three artifacts with `actions/upload-artifact`. Every job that tests a
+build `needs: build`, downloads, runs `just unpack-build` and calls the run-only recipes. None of them
+runs `cargo build` or `just build`.
+
+| Artifact (name) | Used by |
+|---|---|
+| `build-rust-tests` (`rust-tests.tar.zst`, stored uncompressed: it is already zstd) | `test-rust`, `test-integration-a`, `test-integration-b` |
+| `build-bins` (`bins.tar`) | every consumer |
+| `build-beam` (`beam.tar`) | every consumer |
+
+- **Consumers:** `test-rust`, `test-beam`, `test-runtime`, `test-dialyzer`, `test-integration-a`,
+  `test-integration-b`. The composite action `setup-beamtalk` takes `from-build: 'true'` (and
+  `build-rust-tests: 'true'` where the archive is needed) and does the download and unpack; the `beam-suite-*`
+  actions take `from-build` too. `nightly.yml` and `otp-window.yml` call those actions without it and build
+  as before, so a nightly leg still compiles the runtime with its own OTP.
+- **One `beam`, on the oldest OTP.** The `build` job uses `.tool-versions`'s OTP, the bottom of the window
+  (ADR 0125 section 3.1). A leg on a newer OTP (`otp_window`) runs those `.beam` files and compiles only its
+  own EUnit test profile (`rebar3 as test compile`, about 30 s) or Dialyzer PLT. `test-dialyzer` runs
+  `rebar3 dialyzer`, which recompiles the Erlang default profile on its OTP over the unpacked `_build`
+  (an Erlang compile; no cargo).
+- **Checks that moved into `build`**, because in a job that only downloads they would pass without
+  checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
+  equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
+  run them) and, on a pull request, `dialyzer-specs` (it left `lint`). On a push to `main` the -spec check
+  stays in `test-dialyzer`, on that leg's OTP, as `just run-dialyzer-specs` (the `beamtalk` from `bins`).
+- **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
+  `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
+  checkout is their point, BT-4119), `test-runtime-order` (`test-isolation` has no run-only form yet) and
+  `corpus.yml` / `test-corpus` (corpus.yml is a separate workflow; it decides after this step).
+- **Same path.** Test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in, so a consumer must be at the path
+  the build job was at. Every GitHub-hosted runner checks out to the same one; `unpack-build` records and checks it
+  and fails early otherwise.
+- **Least privilege.** The workflow's `contents: read` is all any of these jobs has. No secret reaches a
+  consumer, and checkouts use `persist-credentials: false`. An artifact belongs to its workflow run, so a pull
+  request cannot read or replace another run's build, and there is no key to go stale.
+- **Retention is 2 days** (`retention-days: 2`). Storage: see the ADR 0159 measurement; the repository is public,
+  so artifacts are not billed, but the numbers are there.
+- **Re-runs.** "Re-run all jobs" builds and uploads again (a new attempt; the proof step showed the same artifact
+  name uploads fine). "Re-run failed jobs" does not re-run `build`, so consumers download the first attempt's
+  artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".
+- **What to do when `build` fails.** `ci-ok` is red on `build` and the consumers are skipped (a skipped consumer
+  is red in `ci-ok` as well; the verdict lists it, but the cause is `build`). Read `build`'s log: it is a compile
+  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest, the -spec check) or
+  an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
+  recipe (`just verify-generated-builtins`, `just check-cli-reference`, `just test-doctests`,
+  `just dialyzer-specs`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
+- **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
 
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
 
@@ -1439,8 +1492,8 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
   `2x`, or when a job has no budget. A `generous` job keeps a limit that is not derived from its budget:
   the ones that build cold (`core-diff-modes`, `check-release-build`; a `Cargo.toml` change misses the Rust
   cache), the test jobs whose sample holds no cold-cache run (`test-desktop`, `test-dialyzer`, `test-vscode`;
-  each says why in a `reason` line, and the test requires one) and the jobs that are not tests. There is no `build` job yet; when build-once lands (ADR 0159 step B), it
-  gets `generous`.
+  each says why in a `reason` line, and the test requires one) and the jobs that are not tests. The `build` job
+  (BT-6090) is `generous`: a `Cargo.toml` change misses the Rust cache and it builds cold.
 - **How a budget was chosen.** `max(ceil(1.25 x p90), 5)` minutes, from the job's durations over 28
   successful first-attempt runs that touched code (2026-12-13, the job layout of that day). A budget sits
   above the busiest runs seen, not above the median, so a loaded day does not fail a pull request. Queue
