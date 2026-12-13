@@ -7,6 +7,7 @@
 //! it via `erl` for formatting operations. Falls back gracefully when `rebar3`
 //! is not available.
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};
 use tracing::warn;
@@ -36,6 +37,7 @@ const ERLFMT_EBIN_REL: &str = "_build/default/lib/erlfmt/ebin";
 /// Returns `Ok(result)` with changed/error file lists, or gracefully
 /// warns and returns an empty result if erlfmt is unavailable.
 pub fn run_erlfmt(
+    env: &Env,
     files: &[Utf8PathBuf],
     check_only: bool,
     project_root: &Utf8Path,
@@ -50,7 +52,7 @@ pub fn run_erlfmt(
 
     // Ensure erlfmt beams are available.
     if !ebin_dir.is_dir()
-        && let Err(e) = build_erlfmt(&tool_dir)
+        && let Err(e) = build_erlfmt(env, &tool_dir)
     {
         warn!("could not build erlfmt: {e}");
         eprintln!(
@@ -60,11 +62,11 @@ pub fn run_erlfmt(
         return Ok(ErlfmtResult::default());
     }
 
-    invoke_erlfmt(&ebin_dir, files, check_only)
+    invoke_erlfmt(env, &ebin_dir, files, check_only)
 }
 
 /// Build erlfmt using rebar3 and cache the compiled beams.
-fn build_erlfmt(tool_dir: &Utf8Path) -> Result<()> {
+fn build_erlfmt(env: &Env, tool_dir: &Utf8Path) -> Result<()> {
     // Check rebar3 is available.
     if crate::commands::build::native::rebar3_path().is_err() {
         miette::bail!("rebar3 not found on PATH");
@@ -91,7 +93,7 @@ fn build_erlfmt(tool_dir: &Utf8Path) -> Result<()> {
 
     eprintln!("Building erlfmt (first time only)...");
 
-    let output = crate::commands::build::native::rebar3_tool_command()?
+    let output = crate::commands::build::native::rebar3_tool_command(env)?
         .arg("compile")
         .current_dir(tool_dir.as_std_path())
         .output()
@@ -119,6 +121,7 @@ fn build_erlfmt(tool_dir: &Utf8Path) -> Result<()> {
 /// Uses `erlfmt:format_file/2` for each file since erlfmt doesn't have a
 /// standalone CLI binary. The compiled beams are loaded via `-pa`.
 fn invoke_erlfmt(
+    env: &Env,
     ebin_dir: &Utf8Path,
     files: &[Utf8PathBuf],
     check_only: bool,
@@ -129,7 +132,7 @@ fn invoke_erlfmt(
         let action = if check_only { "check" } else { "write" };
         let eval_expr = ErlangEval::new(file.as_str()).build(check_only);
 
-        let output = beamtalk_process::erl::ErlCommand::probe()
+        let output = beamtalk_process::erl::ErlCommand::probe(env)
             .arg("-noshell")
             .arg("-pa")
             .arg(ebin_dir.as_str())
@@ -217,6 +220,7 @@ mod tests {
     #[test]
     #[ignore = "requires erl and rebar3 on PATH"]
     fn erlfmt_write_preserves_unicode_in_comments() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let root = project_root();
 
         // U+2192 RIGHTWARDS ARROW, U+2014 EM DASH
@@ -229,7 +233,7 @@ mod tests {
         let files = vec![path.clone()];
 
         // Format in write mode (bootstraps erlfmt if needed).
-        let result = run_erlfmt(&files, false, &root).expect("run_erlfmt write");
+        let result = run_erlfmt(env, &files, false, &root).expect("run_erlfmt write");
         assert!(
             result.error_files.is_empty(),
             "erlfmt should not report errors for Unicode file; errors: {:?}",
@@ -248,7 +252,7 @@ mod tests {
         );
 
         // Check mode on the already-formatted file must report no changes.
-        let check_result = run_erlfmt(&files, true, &root).expect("run_erlfmt check");
+        let check_result = run_erlfmt(env, &files, true, &root).expect("run_erlfmt check");
         assert!(
             check_result.changed_files.is_empty(),
             "fmt-check after fmt must report 0 changed files; got: {:?}",
@@ -267,11 +271,12 @@ mod tests {
     #[test]
     #[ignore = "requires erl on PATH"]
     fn erlfmt_surfaces_errors_on_subprocess_failure() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let bad_ebin = Utf8PathBuf::from("/nonexistent/ebin/path");
         let (_dir, path) = write_temp_erl("ok.erl", "-module(ok).\n");
         let files = vec![path.clone()];
 
-        let result = invoke_erlfmt(&bad_ebin, &files, false).expect("invoke_erlfmt");
+        let result = invoke_erlfmt(env, &bad_ebin, &files, false).expect("invoke_erlfmt");
         assert!(
             !result.error_files.is_empty(),
             "erlfmt with bad ebin path must report file as error"

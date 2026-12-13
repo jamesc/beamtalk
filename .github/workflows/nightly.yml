@@ -10,9 +10,12 @@
 # them to the rolling "nightly" GitHub Release. install.sh --nightly picks
 # these up.
 #
-# Linux is excluded from testing — it already gets full coverage on every PR
-# via ci.yml — but is included for distribution builds.
-# Linting (clippy, fmt, dialyzer) is skipped — platform-independent, Linux covers it.
+# Linux gets the rest of its coverage on every PR via ci.yml, which runs the BEAM
+# suites (test-beam, test-runtime, test-dialyzer) on the newest OTP only. The
+# `otp-window-*` jobs below run those same suites on EVERY OTP in the support
+# window, so the older OTP is tested once a night (BT-6082, ADR 0159 decision 2).
+# A nightly build has passed the full window; publish-nightly waits on it.
+# Linting (clippy, fmt) is skipped — platform-independent, ci.yml covers it.
 #
 # Skips if no commits landed in the last 24 hours.
 
@@ -699,9 +702,23 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # ─── The BEAM suites on every OTP in the window (BT-6082) ────────────
+  # ADR 0159 decision 2: a push to main runs one OTP; this is where the older
+  # OTP is run (ADR 0125 §3.1, §3.3). otp-window.yml has the matrix (from
+  # otp-support.toml) and the steps (the composite actions ci.yml calls). A
+  # failed leg names its OTP in its job name (`otp-window-beam (28)`), which
+  # ci-triage.yml puts in the issue it files. release.yml calls the same
+  # workflow when a release commit has no green window.
+  otp-window:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    uses: ./.github/workflows/otp-window.yml
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
-    needs: [check-activity, version-ahead, macos, macos-x86_64, windows, linux]
+    # The window jobs gate the publish: a nightly build has passed the full
+    # OTP window for its commit (BT-6082).
+    needs: [check-activity, version-ahead, macos, macos-x86_64, windows, linux, otp-window]
     # A workflow_dispatch on a branch (e.g. to time a CI change) builds and
     # tests but must not replace the `nightly` release, which says it is from main.
     if: github.ref == 'refs/heads/main'

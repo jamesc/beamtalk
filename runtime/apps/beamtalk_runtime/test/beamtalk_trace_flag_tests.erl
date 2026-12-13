@@ -213,7 +213,13 @@ app_env_turns_stats_on() ->
 
 %% Restart the trace store so init/1 runs again: a bare store is stopped and
 %% started afresh, a supervised one is killed and its replacement awaited.
+%%
+%% A supervised replacement registers its name before its `init/1` has run (that
+%% is where the stats flag is decided), so the pid showing up is not enough: a
+%% read of the flag right after could still see the old value (BT-6105, as
+%% BT-6102). `sys:get_state/1` is handled only once `init/1` has returned.
 restart_store() ->
+    Before = whereis(beamtalk_trace_store),
     case beamtalk_test_proc:stop_if_bare(beamtalk_trace_store) of
         ok ->
             case whereis(beamtalk_trace_store) of
@@ -228,7 +234,9 @@ restart_store() ->
                     end,
                     wait_restart(Old)
             end
-    end.
+    end,
+    _ = sys:get_state(beamtalk_trace_store),
+    ?assertNotEqual(Before, whereis(beamtalk_trace_store)).
 
 wait_restart(Old) ->
     wait_restart(Old, 100).

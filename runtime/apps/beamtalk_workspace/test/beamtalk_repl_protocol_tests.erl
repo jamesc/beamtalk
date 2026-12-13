@@ -692,6 +692,51 @@ encode_test_results_skip_entry_test() ->
     ?assertEqual(<<"Unix only">>, maps:get(<<"reason">>, SkipEntry)),
     ?assertEqual(<<"MyTest">>, maps:get(<<"class">>, SkipEntry)).
 
+encode_test_results_profile_test() ->
+    %% BT-6061: a profiled run's report goes out as the runtime's JSON document;
+    %% an unprofiled run has no `profile`.
+    Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"t-profile">>, undefined),
+    Base = #{
+        '$beamtalk_class' => 'TestResult',
+        total => 1,
+        passed => 1,
+        failed => 0,
+        skipped => 0,
+        duration => 0.1,
+        tests => [#{name => testA, class => 'MyTest', status => pass}]
+    },
+    Plain = json:decode(beamtalk_repl_protocol:encode_test_results(Base, Msg)),
+    ?assertNot(maps:is_key(<<"profile">>, maps:get(<<"results">>, Plain))),
+    Report = #{
+        wall_ms => 12.5,
+        methods => [
+            #{
+                class => <<"Counter">>,
+                selector => increment,
+                calls => 3,
+                total_us => 30,
+                mean_us => 10.0,
+                errors => 1
+            }
+        ]
+    },
+    Profiled = json:decode(
+        beamtalk_repl_protocol:encode_test_results(Base#{profile => Report}, Msg)
+    ),
+    ?assertEqual(
+        beamtalk_tracing:profile_json(Report),
+        maps:get(<<"profile">>, maps:get(<<"results">>, Profiled))
+    ),
+    ?assertMatch(
+        #{
+            <<"wall_ms">> := 12.5,
+            <<"methods">> := [
+                #{<<"class">> := <<"Counter">>, <<"selector">> := <<"increment">>, <<"calls">> := 3}
+            ]
+        },
+        maps:get(<<"profile">>, maps:get(<<"results">>, Profiled))
+    ).
+
 encode_test_results_all_skipped_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"t-002">>, undefined),
     TestResult = #{

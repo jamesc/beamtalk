@@ -8,6 +8,7 @@
 //! Provides ANSI color codes and a global color-enabled flag that respects
 //! the `NO_COLOR` environment variable and `--no-color` CLI flag.
 
+use beamtalk_cli::env::Env;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Global flag controlling whether color output is enabled.
@@ -22,10 +23,10 @@ pub(crate) static COLOR_ENABLED: AtomicBool = AtomicBool::new(true);
 /// - `TERM` environment variable is `dumb` (minimal terminal)
 /// - stdout is not a terminal (piped output)
 /// - stderr is not a terminal (error output is piped)
-pub fn init(no_color_flag: bool) {
-    let is_dumb_term = std::env::var("TERM").is_ok_and(|v| v == "dumb");
+pub fn init(env: &Env, no_color_flag: bool) {
+    let is_dumb_term = env.var("TERM").is_some_and(|v| v == "dumb");
     let enabled = !no_color_flag
-        && std::env::var_os("NO_COLOR").is_none()
+        && !env.is_set("NO_COLOR")
         && !is_dumb_term
         && std::io::IsTerminal::is_terminal(&std::io::stdout())
         && std::io::IsTerminal::is_terminal(&std::io::stderr());

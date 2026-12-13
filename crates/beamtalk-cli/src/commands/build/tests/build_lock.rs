@@ -24,7 +24,8 @@ fn build_reads_the_manifest_only_after_the_project_lock_is_free() {
     let builder = std::thread::spawn({
         let project = project.clone();
         move || {
-            let r = build(project.as_str(), &default_options(), false);
+            let env = beamtalk_cli::env::Env::from_process();
+            let r = build(&env, project.as_str(), &default_options(), false);
             tx.send(()).unwrap();
             r
         }

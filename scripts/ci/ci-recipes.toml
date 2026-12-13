@@ -31,9 +31,10 @@ lint = [
 test-rust = [
   "build",
   "check-cli-reference",
+  "check-rust-linux-partition",
   "test-fixture-readers",
   "test-hermetic-home",
-  "test-rust",
+  "test-rust-shard",
 ]
 test-vscode = ["test-vscode"]
 test-desktop = ["test-desktop"]
@@ -50,15 +51,13 @@ test-beam = [
 ]
 test-runtime = ["build", "test-runtime"]
 test-dialyzer = ["build", "dialyzer", "dialyzer-specs"]
-test-integration = [
+test-integration-a = [
   "build",
-  "test-integration",
   "test-learn",
-  "test-mcp",
-  "test-parity",
   "test-repl-protocol",
   "verify-generated-builtins",
 ]
+test-integration-b = ["build", "test-integration", "test-mcp", "test-parity"]
 test-cluster = ["build", "test-cluster"]
 test-install = ["test-install"]
 
@@ -66,6 +65,7 @@ test-install = ["test-install"]
 [ci_only]
 test-desktop = "needs the Tauri system packages (webkit2gtk-4.1, glib, gtk3) that a dev machine does not have; ci.yml installs them per platform"
 otp-matrix = "prints the OTP version matrix for a CI job to fan out over; there is nothing to run locally"
+check-rust-linux-partition = "proves the `slice:i/N` shards of the CI `test-rust` job cover the fast tier exactly once (BT-6076); `just ci` runs `test-rust` unsharded, so there is no partition to check locally"
 test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
 
 # Recipes `ci` reaches that `ci-changed` never runs, each with the reason.

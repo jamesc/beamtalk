@@ -19,6 +19,6 @@ cp "$PKG/beamtalk.toml" "$OUT/beamtalk.toml"
 [ -f "$PKG/beamtalk.lock" ] && cp "$PKG/beamtalk.lock" "$OUT/beamtalk.lock"
 mkdir -p "$OUT/src/__tests"
 cp -R "$PKG/test/." "$OUT/src/__tests/"
-(cd "$OUT" && "$BT" build --force >&2)
+(cd "$OUT" && "$BT" build --force --optimize >&2)
 echo "$OUT/_build/dev/ebin"
 find "$OUT/_build" -type d -name ebin -not -path "$OUT/_build/dev/ebin" 2>/dev/null

@@ -52,6 +52,9 @@ TestResult is a tagged map:
     result_to_json/1
 ]).
 
+%% Profiling a whole run (BT-6061)
+-export([profile_run/1, attach_profile/2]).
+
 -type test_result() :: #{?BT_CLASS_TAG_KEY := 'TestResult', atom() => term()}.
 -export_type([test_result/0]).
 
@@ -490,7 +493,7 @@ result_to_json(
             <<"duration">> => Duration,
             <<"tests">> => [serialize_test_result(T) || T <- Tests]
         },
-        iolist_to_binary(json:encode(JsonStruct))
+        iolist_to_binary(json:encode(with_profile_json(JsonStruct, Result)))
     catch
         Class:Reason:Stacktrace ->
             ?LOG_ERROR(
@@ -501,6 +504,30 @@ result_to_json(
             ),
             degraded_result_json(Result, Reason)
     end.
+
+-doc """
+Run a whole test run under a profile (BT-6061): `Run` answers a `test_result()`;
+the result comes back with a `profile` key holding the report
+(`beamtalk_tracing:run_profiled/2`, value left out) of what the run cost. Used
+by `beamtalk test --profile` and the REPL `test`/`test-all` ops, so both report
+the same table. The stats are on for the run and restored after it.
+""".
+-spec profile_run(fun(() -> test_result())) -> test_result().
+profile_run(Run) ->
+    Report = beamtalk_tracing:run_profiled(Run, beamtalk_tracing:default_profile_top()),
+    attach_profile(maps:get(value, Report), Report).
+
+-doc "Put a profile report (its `value` left out) on a result as its `profile`.".
+-spec attach_profile(test_result(), map()) -> test_result().
+attach_profile(Result, Report) ->
+    Result#{profile => maps:remove(value, Report)}.
+
+-doc "Add the `profile` document to a result's JSON when the run was profiled.".
+-spec with_profile_json(map(), map()) -> map().
+with_profile_json(Json, #{profile := Report}) ->
+    Json#{<<"profile">> => beamtalk_tracing:profile_json(Report)};
+with_profile_json(Json, _Result) ->
+    Json.
 
 -doc """
 Counts-only JSON used when the full result document can't be encoded.

@@ -8,6 +8,7 @@
 //!
 //! With `--dev`, additionally checks developer toolchain: `rebar3`, `just`, `rustc`.
 
+use beamtalk_cli::env::Env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -22,7 +23,7 @@ use beamtalk_cli::repl_startup::{self, RuntimeLayout, beam_paths_for_layout, has
 /// (`rebar3`, `just`, `rustc`).
 ///
 /// Returns `Ok(())` if all required checks pass, or an error if any fail.
-pub fn run(dev: bool) -> Result<()> {
+pub fn run(env: &Env, dev: bool) -> Result<()> {
     let mut has_failure = false;
     let mut has_warning = false;
 
@@ -32,17 +33,17 @@ pub fn run(dev: bool) -> Result<()> {
     let runtime_info = runtime_result.as_ref().ok();
 
     let mut checks = vec![
-        check_erl(),
-        check_erlc(),
+        check_erl(env),
+        check_erlc(env),
         check_runtime(runtime_info, runtime_result.as_ref().err()),
         check_stdlib(runtime_info),
         check_runtime_apps(runtime_info),
     ];
 
     if dev {
-        checks.push(check_tool("rebar3"));
-        checks.push(check_tool("just"));
-        checks.push(check_rustc());
+        checks.push(check_tool(env, "rebar3"));
+        checks.push(check_tool(env, "just"));
+        checks.push(check_rustc(env));
     }
 
     for result in checks {
@@ -91,13 +92,13 @@ type RuntimeInfo = (PathBuf, RuntimeLayout);
 /// Check that `erl` is on PATH and its OTP major is within the declared
 /// support window (`otp-support.toml`, ADR 0125 §3.1): below the window
 /// fails, above it warns that it is untested.
-fn check_erl() -> CheckResult {
-    let Some(erl_path) = which("erl") else {
+fn check_erl(env: &Env) -> CheckResult {
+    let Some(erl_path) = which(env, "erl") else {
         return CheckResult::Fail("erl not found on PATH".into());
     };
 
     let window = beamtalk_cli::otp_support::window();
-    match get_otp_version() {
+    match get_otp_version(env) {
         Some(version_str) => {
             match beamtalk_cli::otp_support::major_from_version_str(&version_str) {
                 Some(major) if major < window.min_major => {
@@ -130,8 +131,8 @@ fn unsupported_otp_detail(major: u32, version_str: &str, erl_path: &str) -> Stri
 }
 
 /// Check that `erlc` is on PATH.
-fn check_erlc() -> CheckResult {
-    match which("erlc") {
+fn check_erlc(env: &Env) -> CheckResult {
+    match which(env, "erlc") {
         Some(p) => CheckResult::Pass(format!("erlc found ({p})")),
         None => CheckResult::Fail("erlc not found on PATH".into()),
     }
@@ -211,16 +212,16 @@ fn check_runtime_apps(info: Option<&RuntimeInfo>) -> CheckResult {
 // ---------------------------------------------------------------------------
 
 /// Check that a named tool is on PATH (used for dev toolchain checks).
-fn check_tool(name: &str) -> CheckResult {
-    match which(name) {
+fn check_tool(env: &Env, name: &str) -> CheckResult {
+    match which(env, name) {
         Some(p) => CheckResult::Pass(format!("{name} found ({p})")),
         None => CheckResult::Fail(format!("{name} not found on PATH")),
     }
 }
 
 /// Check that `rustc` is on PATH and report its version.
-fn check_rustc() -> CheckResult {
-    let Some(rustc_path) = which("rustc") else {
+fn check_rustc(env: &Env) -> CheckResult {
+    let Some(rustc_path) = which(env, "rustc") else {
         return CheckResult::Fail("rustc not found on PATH".into());
     };
 
@@ -297,13 +298,13 @@ fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<Output> {
 
 /// Find an executable on PATH, returning its full path as a string. The one
 /// PATH finder is `beamtalk_process::erl::which` (BT-6055).
-fn which(name: &str) -> Option<String> {
-    beamtalk_process::erl::which(name).map(|path| path.display().to_string())
+fn which(env: &Env, name: &str) -> Option<String> {
+    beamtalk_process::erl::which(env, name).map(|path| path.display().to_string())
 }
 
 /// Query the running OTP release version string (e.g. "27").
-fn get_otp_version() -> Option<String> {
-    let output = beamtalk_process::erl::ErlCommand::probe()
+fn get_otp_version(env: &Env) -> Option<String> {
+    let output = beamtalk_process::erl::ErlCommand::probe(env)
         .args([
             "-noshell",
             "-eval",

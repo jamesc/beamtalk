@@ -412,6 +412,9 @@ No field is written. A value type keeps this guard only because the inner loop w
 `{value, StateAcc}`; in a cell scope BT-6032 already lets an inner `DirectParams` / `TupleAcc` loop
 return its locals as a tuple that the outer loop rebinds.
 
+- **Status: done (BT-6095, PR #6318).** Census 33 to 0 as predicted; the guard, its fault and the
+  `NestedCountedLoopMutation` label are deleted (89 production lines out, 22 in; more than the 44 estimated below because the label, its verifier arm and the comments that described the guard went too). The text below is the
+  plan as measured before the change.
 - **Replacement.** The BT-6032 lowering, for value types too. No new shape.
 - **Prototype (E1).** One condition changed (`nested_counted_loops_lifted` also for `CodeGenContext::ValueType`).
   Census: 33 value-type nodes `StateAcc` to `DirectParams`, nothing else moved, verifier clean over
@@ -452,6 +455,17 @@ real cause is the value-type field-write guard (`LoopGuards::field_writes_need_s
 - **Size.** M (letrec, 6 loops) plus M (folds, 4+1 nodes); count it as one L step.
 - **Lines freed after this step alone.** About **0**. The guard narrows, nothing becomes unreachable
   (measured: one line changed, no dead-code warning). The code goes with step 3.
+
+**Progress (BT-6096, letrec half).** The six letrec loops are `DirectParams` now. The prototype's `bad argument`
+was real missing lowering: the direct-params emitters (`generate_counted_stateful_loop_direct`,
+`generate_while_loop_direct`) never captured the loop's family parameter, so a body that bound `Self1` had no
+`Self` fun parameter, no `produces` entry and no third slot in the exit tuple, while the loop's consumer read
+`element(3, ...)`. They now capture `capture_loop_family_params`, extend `produces` with the `Gensym`-seeded
+family parameter (`carried_family_produces`, shared with the `StateAcc` letrec) and hand `Self` back in the
+exit tuple (`generate_exit_stateacc`). `VerifyError::DirectParamsFamilyNotCarried` is the invariant ("a loop's
+carried families are those its condition and body produce, in every threading mode"); it failed on the six
+repro loops before the lowering and is proved over `value_type_letrec_self_corpus.rs`. The fold half
+(`TupleAccWithFamily`) is the follow-up in the same issue.
 
 #### `NoThreadedLocals` (54): step 3
 
@@ -501,6 +515,15 @@ return `false` when `threaded_locals` is empty, and the fold carries `Self` thro
 `has_tier2_threaded_assign`, `nested_counted_loop_is_state_acc`, `nested_counted_loop_body` and
 `is_inlined_evaluated_block` alive. BT-6019 says they lift with the same frame-returns-a-tuple change as
 BT-6035. Size M if separate. Frees about **109** lines (`analysis.rs` 95, `threading_analysis.rs` 14).
+
+**Done (BT-6098), without family F.** The evaluated-block producer already hands the locals an
+evaluated block writes back through a `LocalRebind` prelude, and a direct-params loop body already threads
+such a producer ahead (`lower_direct_var_update_in_loop_bind`), so `acc := [acc := acc + x. acc] value` is a
+plain `DirectParams` loop in a cell scope, as it always was in a class method. Only the planner guard
+(`has_tier2_threaded_assign`) kept it on `StateAcc`; no new lowering was needed. The detectors, the two
+reasons and the verifier's allowance for them are deleted: `StateAccLoopForUnexpectedReason` now allows
+`ConditionStateEffects` only. `has_cf_mutations` also stopped reading `is_inlined_evaluated_block` (a no-op:
+the flag is only consulted outside a cell scope and a value type, where that function is false).
 
 ### 7.4 Lines freed
 
@@ -624,22 +647,24 @@ do them in; each blocks the next unless noted. Labels for all: `codegen`, `Refac
    method 481 to 172, actor closure 1 to 0, class method 267 to 90); value types unchanged at
    416. The remaining 36 actor-method `ControlFlowMutations` are not a cf guard: they are
    nested counted loops that `diagnose_guard_failure`'s `else` labels by default.
-7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`).
+7. **Lift the value-type loop guards** (M, (C4), part 2: `vss`, `vcf`, `vcw`, `vnc`). *(`vnc` is done: BT-6095, PR #6318.)*
    `vfw` stays. Same acceptance rules as 6. *Blocked by:* 6.
    **Done (BT-6015), three of four.** `LoopGuards { value_type }` lifts `vss`, `vcf` and `vcw`;
-   `vnc` (nested counted loop) stays because lifting it fails
-   `bt2363_nested_counted_loops::test_nested_times_repeat_threads_outer_local`.
+   `vnc` (nested counted loop) stayed then, because lifting it failed
+   `bt2363_nested_counted_loops::test_nested_times_repeat_threads_outer_local`; BT-6095 lifted it and
+   flipped that test.
    `StateAccLoopForLiftedGuard` now also rejects a value-type `StateAcc` loop labelled
    `SelfSendInBody` or `InlineConditionalThreadedWrite`; `value_type_loop_guard_lift_corpus`
    proves it (`Fault::KeepValueTypeLoopGuards`). Value-type `StateAcc` sites in the corpus:
    425 to 175 (the estimate of about 101 assumed `vnc` as well).
-   **Family B done (BT-6032).** The nested counted-loop guard is lifted in a cell scope
-   (`LoopGuards::nested_counted_loops_need_state`) unless the inner counted loop is itself
+   **Family B done (BT-6032; value types BT-6095, which also deleted the guard, its fault and the
+   `NestedCountedLoopMutation` label: read the rest as the BT-6032 state).** The nested counted-loop guard is lifted in a cell scope
+   (`LoopGuards::nested_counted_loops_need_state`, since deleted) unless the inner counted loop is itself
    `StateAcc` (`BodyEffects::nested_counted_loop_is_state_acc`); a value type keeps it. The case has its own
    label, `StateAccFallbackReason::NestedCountedLoopMutation`, so it no longer hides as
    `ControlFlowMutations` (actor) or `Other("ValueType context")` (class);
    `StateAccLoopForLiftedGuard` rejects a cell-scope loop carrying it, and
-   `nested_counted_loop_lift_corpus` proves it (`Fault::KeepNestedCountedLoopGuard`). Actor and
+   `nested_counted_loop_lift_corpus` proves it (`Fault::KeepNestedCountedLoopGuard`, since deleted). Actor and
    class `StateAcc` sites in the corpus: 298 to 249 (actor method 180 to 151, class method 118
    to 98; the new fixtures add 7 and 3 `StateAcc` loops of their own, which keep the guard because
    the inner loop is itself `StateAcc`).

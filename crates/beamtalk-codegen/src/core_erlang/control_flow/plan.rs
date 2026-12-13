@@ -10,13 +10,13 @@
 //! split out of `control_flow/mod.rs`, no logic changes.
 
 use super::super::threaded_ir::{
-    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind,
+    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind, RenderCtx,
     StateAccFallbackReason, ThreadingMode, VerifyError, VersionPrefix, VersionedVar,
 };
 use super::super::threaded_rebind::RebindNaming;
 use super::super::{CodeGenContext, CoreErlangGenerator, block_analysis};
 use super::analysis::ThreadedFamilies;
-use super::family_slots::FoldFamilySlots;
+use super::family_slots::{FoldFamilySlots, append_family_slots};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
@@ -233,8 +233,7 @@ impl LoopFamilyParam {
 /// its threaded locals.
 ///
 /// BT-6033: nor does a nested list op whose block mutates an outer local (in a
-/// cell scope or a value type it is a tuple-acc fold unless its own
-/// scope-independent guards, e.g. a tier-2 value call, say otherwise; its locals
+/// cell scope or a value type it is a tuple-acc fold; its locals
 /// are rebound through this loop's frame; a REPL loop is never direct-params),
 /// nor a
 /// fold body ending in a destructure (its locals ride the tuple accumulator
@@ -242,11 +241,19 @@ impl LoopFamilyParam {
 /// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
 ///
 /// So a value-type loop whose body writes no field carries exactly its
-/// threaded locals; one that writes a field carries `SelfVt` and stays on
-/// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
+/// threaded locals.
+///
+/// BT-6096: a value-type *letrec* loop whose body writes a field carries
+/// `SelfVt` as a trailing fun parameter next to its locals, in `DirectParams`
+/// mode (the family-carrying shape of `StateAcc` mode). **Invariant:** a
+/// loop's carried families are those its condition and body produce, in
+/// every threading mode; the verifier backs it for `DirectParams` with
+/// `DirectParamsFamilyNotCarried`. A *fold* whose body writes a field keeps
+/// `StateAcc` for now (a tuple accumulator carries locals only,
+/// `TupleAccWithFamily`).
 ///
 /// A value type's `Self` is an immutable value that a field write *rebinds*,
-/// so the field-write guard stays. So does the condition guard
+/// so the field-write guard stays for folds. So does the condition guard
 /// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
 /// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
 ///
@@ -263,9 +270,6 @@ struct LoopGuards {
     /// BT-6015: a value-type method (`CodeGenContext::ValueType`, not a cell
     /// scope). Its field-write guard is the only one that stays.
     value_type: bool,
-    /// BT-6032: a cell scope whose nested-counted-loop guard is lifted (the
-    /// same as `cell_scope` unless [`Fault::KeepNestedCountedLoopGuard`]).
-    nested_counted_loops_lifted: bool,
 }
 
 impl LoopGuards {
@@ -275,9 +279,21 @@ impl LoopGuards {
         !self.cell_scope && !self.value_type && body.has_self_sends
     }
 
-    /// A field write in the body forces `StateAcc` (only outside a cell scope).
+    /// A field write in a *fold* body forces `StateAcc` (only outside a cell
+    /// scope; a letrec loop reads [`Self::letrec_field_writes_need_state`]).
     fn field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
         !self.cell_scope && !body.field_writes.is_empty()
+    }
+
+    /// BT-6096: a field write in a *letrec* loop body forces `StateAcc` only
+    /// outside a cell scope and a value-type method. A value-type letrec loop
+    /// carries the rebound `Self` as a trailing fun parameter next to its
+    /// locals (`capture_loop_family_params`), in `DirectParams` mode as in
+    /// `StateAcc` mode; the verifier's `DirectParamsFamilyNotCarried` rejects
+    /// a loop that advances `Self` and does not. A fold's accumulator carries
+    /// no family yet, so a fold keeps [`Self::field_writes_need_state`].
+    fn letrec_field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+        !self.cell_scope && !self.value_type && !body.field_writes.is_empty()
     }
 
     /// Self-sends or field writes: the body touches the `State` family.
@@ -292,21 +308,6 @@ impl LoopGuards {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
     }
 
-    /// BT-6032: a nested counted loop writing a threaded outer local forces
-    /// `StateAcc` outside a cell scope. In a cell scope an inner loop that is
-    /// `DirectParams` or `TupleAcc` returns its locals as a tuple that the outer
-    /// loop rebinds. An inner loop that is itself `StateAcc` (a tier-2 value
-    /// call on a threaded local or a nested list op, which `select_direct_params`
-    /// refuses in every scope) returns `{value, StateAcc}`, which only a
-    /// `StateAcc` outer loop unpacks; the guard stays for it
-    /// (`BodyEffects::nested_counted_loop_is_state_acc`, which looks through
-    /// the inner body: the outer body's own tier-2/list-op flags do not).
-    /// A value type keeps the guard (`bt2363_nested_counted_loops`).
-    fn nested_counted_loops_need_state(self, effects: &BodyEffects) -> bool {
-        (!self.nested_counted_loops_lifted && effects.has_nested_counted_loop_mutation)
-            || effects.nested_counted_loop_is_state_acc
-    }
-
     /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
     /// `StateAcc` (only outside a cell scope and a value-type method). The
     /// write rebinds a *local*, which a tuple accumulator carries; any field
@@ -318,7 +319,7 @@ impl LoopGuards {
 
 /// Pre-computed body-effect predicates for threading strategy selection.
 ///
-/// Analyzing the loop body for various effects (tier-2 calls, control-flow mutations,
+/// Analyzing the loop body for various effects (control-flow mutations,
 /// conditional writes, etc.) requires iterating over all body statements. This struct
 /// computes each predicate once and reuses the results across strategy selection and
 /// fallback-reason diagnosis.
@@ -329,24 +330,11 @@ struct BodyEffects {
     /// ADR 0137: the body (or condition) holds a call bracketed with a
     /// `State` store/reload (actor instance method), as the block analysis
     /// or codegen's own classifier sees it (BT-4255).
-    /// Body has a tier-2 value call assigned to a threaded local.
-    has_tier2_threaded_assign: bool,
     /// BT-6033, `Fault::KeepListOpFallbackMirror` only: the pre-BT-6033
     /// guard the body would still trip (a nested list op with a cross-scope
     /// mutation, or a destructure as the last expression). Always `None`
     /// outside that fault: both shapes lower in tuple-acc / direct-params.
     kept_mirror: Option<StateAccFallbackReason>,
-    /// Body has a nested counted loop (`timesRepeat:`/`to:do:`/`to:by:do:`)
-    /// that mutates a threaded outer local. The inner loop returns a `{value, StateAcc}`
-    /// tuple that must be unpacked via `element(2, …)` to thread the local back out —
-    /// incompatible with direct-params mode (which has no `StateAcc` to rebuild into).
-    has_nested_counted_loop_mutation: bool,
-    /// BT-6032: a nested counted loop that mutates a threaded outer local is
-    /// itself `StateAcc` for a guard that does not depend on the scope (a
-    /// tier-2 value call on a threaded local, a nested list op the tuple
-    /// accumulator cannot carry, or its own such nested loop). Its
-    /// `{value, StateAcc}` result needs a `StateAcc` outer loop in every scope.
-    nested_counted_loop_is_state_acc: bool,
     /// Body has control-flow sub-expressions with field mutations.
     has_cf_mutations: bool,
     /// Body has inline conditionals writing to threaded locals.
@@ -427,69 +415,16 @@ impl BodyEffects {
         let cond_has_state_effects =
             condition.is_some_and(|c| condition_has_state_effects(generator, c, Some(body)));
 
-        // Guard: if any threaded-local assignment's RHS is a Tier-2 block call,
-        // fall back to StateAcc mode so `lower_local_var_assignment_bind`
-        // can properly unpack the {Result, NewStateAcc} tuple. BT-3982: an
-        // evaluated literal block inlined with its writes threaded is one
-        // too, whichever lowering takes it (the producer, or the Tier 2 path
-        // in a body frame with a private scratch map): either runs on the
-        // body's `StateAcc`.
-        let has_tier2_threaded_assign = body.body.iter().any(|s| {
-            if let Expression::Assignment { target, value, .. } = &s.expression
-                && let Expression::Identifier(id) = target.as_ref()
-                && threaded_locals.contains(&id.name.to_string())
-            {
-                return generator.is_tier2_value_call(value)
-                    || generator.is_inlined_evaluated_block(value);
-            }
-            false
-        });
-
-        // Detect a nested counted loop that mutates a threaded outer local.
-        // Outside a cell scope such an inner loop returns a `{value, StateAcc}` tuple that
-        // only a `StateAcc` outer loop can unpack; a cell scope lifts it
-        // (`LoopGuards::nested_counted_loops_need_state`).
-        let has_nested_counted_loop_mutation = body.body.iter().any(|s| {
-            Self::statement_and_producer_sites(generator, &s.expression)
-                .into_iter()
-                .any(|e| generator.expr_has_nested_counted_loop_threading(e, threaded_locals))
-        });
-
-        // BT-6032: the inner loop is `StateAcc` whatever the scope when its own
-        // body trips a scope-independent guard (the same tests this function
-        // computes for it, recursively).
-        let nested_counted_loop_is_state_acc = body.body.iter().any(|s| {
-            Self::statement_and_producer_sites(generator, &s.expression)
-                .into_iter()
-                .filter_map(|e| generator.nested_counted_loop_body(e, threaded_locals))
-                .any(|(inner_body, inner_threaded)| {
-                    let inner = Self::analyze(generator, inner_body, None, &inner_threaded);
-                    inner.has_tier2_threaded_assign
-                        || inner.kept_mirror == Some(StateAccFallbackReason::NestedListOpCrossScope)
-                        || inner.nested_counted_loop_is_state_acc
-                })
-        });
-
         // Guard: control-flow sub-expressions with field mutations (e.g.
         // `flag ifTrue: [self.n := ...]`). These generate `StateAcc`-dependent code.
         //
         // A producer at one of the statement's `loop_body_producer_sites` is
         // control flow with mutations like the statement itself: its carrier
         // threads the `State`.
-        //
-        // BT-3982: not an evaluated literal block (`is_inlined_evaluated_block`,
-        // frame-independent), which `control_flow_has_mutations` claims where
-        // its producer applies: the body's mode is chosen as it was when every
-        // such block was a Tier 2 inline call (a direct-params or tuple-acc
-        // body keeps its private scratch map), and its producer lowers in
-        // whichever mode that is.
         let has_cf_mutations = body.body.iter().any(|s| {
             Self::statement_and_producer_sites(generator, &s.expression)
                 .into_iter()
-                .any(|e| {
-                    generator.control_flow_has_mutations(e)
-                        && !generator.is_inlined_evaluated_block(e)
-                })
+                .any(|e| generator.control_flow_has_mutations(e))
         });
 
         // Guard: inline conditionals that write threaded locals (e.g.
@@ -544,10 +479,7 @@ impl BodyEffects {
 
         Self {
             cond_has_state_effects,
-            has_tier2_threaded_assign,
             kept_mirror,
-            has_nested_counted_loop_mutation,
-            nested_counted_loop_is_state_acc,
             has_cf_mutations,
             has_conditional_threaded_writes,
             has_nlr,
@@ -574,8 +506,7 @@ impl ThreadingPlan {
     /// optimization (`do:`, `collect:`, `select:`/`reject:`, `inject:into:`).
     ///
     /// Sets `use_tuple_acc = true` when eligible: body has only simple local variable
-    /// mutations (no field writes, no self-sends, no complex control flow, no tier-2
-    /// assignments to threaded locals). Replaces per-iteration `StateAcc` map operations
+    /// mutations (no field writes, no self-sends, no complex control flow). Replaces per-iteration `StateAcc` map operations
     /// with a flat tuple accumulator.
     ///
     /// `kind` declares this call site's canonical `TupleAcc` gate-slot
@@ -637,9 +568,6 @@ impl ThreadingPlan {
             value_type: matches!(context, CodeGenContext::ValueType)
                 && !generator.threads_no_actor_state()
                 && !fault!(KeepValueTypeLoopGuards),
-            nested_counted_loops_lifted: generator.threads_no_actor_state()
-                && !fault!(KeepCellLoopGuards)
-                && !fault!(KeepNestedCountedLoopGuard),
         };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
@@ -687,8 +615,7 @@ impl ThreadingPlan {
 
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
         // In a cell scope or a value type an inner fold that mutates an outer
-        // local is tuple-acc unless a scope-independent guard of its own
-        // (`has_tier2_threaded_assign`) keeps it on `StateAcc`; a REPL loop
+        // local is tuple-acc (BT-6098: no scope-independent guard is left); a REPL loop
         // never threads locals, so is never direct-params. The one scope left
         // is a non-cell, non-value-type, non-REPL `Actor` context (no method
         // selector, e.g. a `state:` default): no loop compiles there at all
@@ -951,7 +878,7 @@ impl ThreadingPlan {
     }
 
     /// Select direct fun parameters for letrec loops when the body has no
-    /// field mutations, self-sends, tier-2 threaded assignments, or nested list ops
+    /// field mutations, self-sends, or nested list ops
     /// incompatible with direct-params mode.
     fn select_direct_params(
         allow_direct_params: bool,
@@ -963,19 +890,23 @@ impl ThreadingPlan {
         if !allow_direct_params || threaded_locals.is_empty() {
             return false;
         }
-        !guards.body_needs_state(body_analysis)
+        // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
+        // threaded outer local does not force `StateAcc`. In a cell scope and
+        // a value type every inner loop is `DirectParams` or `TupleAcc` and
+        // returns its locals as a tuple that this loop rebinds. The other
+        // scopes cannot put this loop over a `StateAcc` one: a REPL input
+        // never lowers a loop as `DirectParams`
+        // (`nested_counted_loop_lift_corpus` proof 5), and a `state:` default
+        // compiles no loop
+        // (`loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none`).
+        !guards.self_sends_need_state(body_analysis)
+            && !guards.letrec_field_writes_need_state(body_analysis)
             && !effects.cond_has_state_effects
-            && !effects.has_tier2_threaded_assign
             && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
-            // BT-6032: lifted in a cell scope only. A value type keeps it
-            // (BT-6015): the inner loop's `{value, StateAcc}` tuple is
-            // unpacked through this loop's own `StateAcc`
-            // (`bt2363_nested_counted_loops` pins it).
-            && !guards.nested_counted_loops_need_state(effects)
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
-    /// only simple local var mutations — no field writes, self-sends, tier-2 assignments,
+    /// only simple local var mutations — no field writes, self-sends,
     /// complex control flow, or conditional threaded writes (outside a cell scope).
     ///
     /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
@@ -1000,7 +931,6 @@ impl ThreadingPlan {
             return false;
         }
         !guards.body_needs_state(body_analysis)
-            && !effects.has_tier2_threaded_assign
             && !guards.cf_mutations_need_state(effects)
             && !guards.conditional_writes_need_state(effects)
             && effects.kept_mirror != Some(StateAccFallbackReason::DestructureAsLastExpr)
@@ -1042,10 +972,7 @@ impl ThreadingPlan {
             let diagnosed = Self::diagnose_guard_failure(guards, body_analysis, effects);
             if matches!(
                 diagnosed,
-                StateAccFallbackReason::NestedCountedLoopMutation
-                    | StateAccFallbackReason::NestedLoopIsStateAcc
-                    | StateAccFallbackReason::Tier2ValueCallOnThreaded
-                    | StateAccFallbackReason::ConditionStateEffects
+                StateAccFallbackReason::ConditionStateEffects
                     | StateAccFallbackReason::NestedListOpCrossScope
                     | StateAccFallbackReason::DestructureAsLastExpr
             ) {
@@ -1070,14 +997,8 @@ impl ThreadingPlan {
     ) -> StateAccFallbackReason {
         if let Some(reason) = &effects.kept_mirror {
             reason.clone()
-        } else if effects.has_tier2_threaded_assign {
-            StateAccFallbackReason::Tier2ValueCallOnThreaded
         } else if effects.cond_has_state_effects {
             StateAccFallbackReason::ConditionStateEffects
-        } else if effects.nested_counted_loop_is_state_acc {
-            StateAccFallbackReason::NestedLoopIsStateAcc
-        } else if guards.nested_counted_loops_need_state(effects) {
-            StateAccFallbackReason::NestedCountedLoopMutation
         } else if guards.cf_mutations_need_state(effects) {
             StateAccFallbackReason::ControlFlowMutations
         } else if guards.conditional_writes_need_state(effects) {
@@ -1329,14 +1250,40 @@ impl ThreadingPlan {
     /// path's own `StateAcc` rebuild, and class methods have no `State` to
     /// rebuild from here either.
     ///
+    /// BT-6096: a loop that also carries a storage family (`Self` of a value
+    /// type) hands it back as a trailing slot, `{'nil', StateAcc, Self}`: the
+    /// family is the loop's own `Gensym`-seeded fun parameter
+    /// (`family_params`, in `frame`), which its consumer reads with
+    /// `extract_vt_loop_family_slot`. The same tuple the `StateAcc` letrec
+    /// builds (`append_family_slots`).
     pub fn generate_exit_stateacc(
         &self,
         param_names: &[String],
+        family_params: &[LoopFamilyParam],
+        frame: FrameId,
         generator: &mut CoreErlangGenerator,
     ) -> Document<'static> {
         let starts_from_fresh_map = self.packs_from_fresh_map(generator);
+        let with_families = |base: Document<'static>, generator: &mut CoreErlangGenerator| {
+            let ctx = RenderCtx::new(generator);
+            append_family_slots(
+                base,
+                &self.threaded_families,
+                |prefix| {
+                    family_params
+                        .iter()
+                        .find(|p| &p.prefix == prefix)
+                        .expect("a plan's threaded family has a captured loop parameter")
+                        .gensym_seed(frame)
+                },
+                &ctx,
+            )
+        };
         if self.threaded_locals.is_empty() && !starts_from_fresh_map {
-            return docvec!["{'nil', ", leaf::var(self.initial_state_var.clone()), "}",];
+            return with_families(
+                docvec!["{'nil', ", leaf::var(self.initial_state_var.clone())],
+                generator,
+            );
         }
         let mut docs: Vec<Document<'static>> = Vec::new();
         // Value-type methods and class methods have no actor State
@@ -1368,7 +1315,10 @@ impl ThreadingPlan {
             ]);
             current = next_var;
         }
-        docs.push(docvec!["{'nil', ", leaf::var(current), "}",]);
+        docs.push(with_families(
+            docvec!["{'nil', ", leaf::var(current)],
+            generator,
+        ));
         Document::Vec(docs)
     }
 

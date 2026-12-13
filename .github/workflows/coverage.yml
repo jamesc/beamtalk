@@ -190,7 +190,7 @@ jobs:
       - name: Dump workspace startup logs
         # coverage-rust-cobertura's --ignored pass spawns real REPL/BEAM
         # nodes too (the parity drivers + beamtalk-mcp's REPL-spawning
-        # tests), same as ci.yml's test-integration.
+        # tests), same as ci.yml's test-integration-a/-b.
         if: failure()
         run: |
           epmd -names || true
@@ -350,7 +350,7 @@ jobs:
 
       - name: Dump workspace startup logs
         # coverage-stdlib/coverage-bunit boot real workspace BEAM nodes, same
-        # as ci.yml's test-integration.
+        # as ci.yml's test-integration-a/-b.
         if: failure()
         run: |
           epmd -names || true

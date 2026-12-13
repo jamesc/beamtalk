@@ -4,6 +4,7 @@
 //! Build environment setup (source discovery, project root, manifest, build
 //! directory) and dependency resolution/validation.
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use tracing::{debug, error, info};
@@ -274,14 +275,15 @@ pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
 /// Phase 4: Resolve transitive dependencies, check for native module collisions,
 /// and determine whether native hex dependencies exist in the graph.
 pub(crate) fn resolve_and_validate_dependencies(
-    env: &BuildEnvironment,
+    env: &Env,
+    build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<DependencyContext> {
     // ADR 0070 Phase 1: Resolve and compile dependencies when needed.
     // Uses staleness detection: no-op when lockfile is fresh and deps are compiled.
     // Otherwise resolves the full transitive graph in topological order.
-    let resolved_deps = if env.pkg_manifest().is_some() {
-        crate::commands::deps::ensure_deps_resolved(&env.project_root, options)?
+    let resolved_deps = if build_env.pkg_manifest().is_some() {
+        crate::commands::deps::ensure_deps_resolved(env, &build_env.project_root, options)?
     } else {
         Vec::new()
     };
@@ -289,15 +291,15 @@ pub(crate) fn resolve_and_validate_dependencies(
     // ADR 0072 Phase 1: Check for native Erlang module name collisions across
     // packages before compilation. BEAM has a flat module namespace — only one
     // version of any module can be loaded, so duplicates must be caught early.
-    if let Some(pkg) = env.pkg_manifest() {
-        check_native_module_collisions(&env.project_root, &pkg.name, &resolved_deps)?;
+    if let Some(pkg) = build_env.pkg_manifest() {
+        check_native_module_collisions(env, &build_env.project_root, &pkg.name, &resolved_deps)?;
     }
 
     // ADR 0072: Determine whether native hex deps exist (needed to choose
     // the compilation path later). The actual native compilation is deferred
     // until after Pass 1 so we can generate the beamtalk_classes.hrl header
     // that native .erl files can include.
-    let has_native_deps = env
+    let has_native_deps = build_env
         .full_manifest
         .as_ref()
         .is_some_and(|m| !m.native_dependencies.is_empty())

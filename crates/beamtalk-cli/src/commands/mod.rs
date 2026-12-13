@@ -54,6 +54,32 @@ pub struct WarningFlags {
     pub warnings_as_errors: bool,
 }
 
+/// Opt in to full BEAM optimisation (BT-6099).
+///
+/// The default package build compiles BEAM with `no_ssa_opt` (BT-5993) to keep
+/// the edit-compile loop fast. `--optimize` sets
+/// `CompilerOptions::optimize_beam`, giving release-speed code; use it for
+/// benchmarks, profiling and timing. Flattened into `build`, `run` and `test`
+/// so the spelling and help text cannot drift. Switching profile rebuilds once
+/// (the provenance stamp records `optimize-beam`).
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct OptimizeFlag {
+    /// Compile BEAM with full optimisation (release-speed code, slower build)
+    #[arg(long)]
+    pub optimize: bool,
+}
+
+impl OptimizeFlag {
+    /// Apply this flag to `options`, leaving everything else untouched.
+    #[must_use]
+    pub fn apply(self, options: beamtalk_core::CompilerOptions) -> beamtalk_core::CompilerOptions {
+        beamtalk_core::CompilerOptions {
+            optimize_beam: options.optimize_beam || self.optimize,
+            ..options
+        }
+    }
+}
+
 /// The flags shared by the hidden `.btscript` / doctest / metamorphic test
 /// commands: the warning flags plus output control.
 #[derive(Debug, Clone, Copy, Default, clap::Args)]

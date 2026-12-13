@@ -18,6 +18,7 @@
 //! entry method, and maps the outcome to a POSIX exit status via the shared run
 //! harness.
 
+use beamtalk_cli::env::Env;
 use std::path::Path;
 use std::process::Command;
 
@@ -39,6 +40,7 @@ use beamtalk_package::manifest;
 ///   name (lowercased).
 #[instrument(skip_all)]
 pub fn build_escript(
+    env: &Env,
     project_root: &Utf8Path,
     entry: Option<&str>,
     output: Option<&str>,
@@ -56,7 +58,7 @@ pub fn build_escript(
     // Compile the project (produces the project `bt@*.beam`).
     // Status output goes to stderr, matching `beamtalk run`.
     eprintln!("Building...");
-    super::build::build(project_root.as_str(), options, force)?;
+    super::build::build(env, project_root.as_str(), options, force)?;
 
     // The escript boot module is named after the output basename, sanitised to a
     // valid Erlang atom; the bootstrap's `main/1` is its entry point.

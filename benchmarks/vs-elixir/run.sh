@@ -32,7 +32,11 @@ sysroot="$("$BEAMTALK" --print-sysroot)"
 
 # --force: the build stamp does not cover the compiler, so switching
 # BEAMTALK must not reuse another compiler's output.
-(cd "$here/beamtalk" && "$BEAMTALK" build --force >&2)
+# --optimize: benchmarks measure release-speed code. The default dev profile
+# compiles BEAM with no_ssa_opt (BT-5993), which is ~3x slower on some rows
+# (BT-6099) and cannot be compared with results/. The profile is printed below.
+bt_profile="optimized (beamtalk build --optimize)"
+(cd "$here/beamtalk" && "$BEAMTALK" build --force --optimize >&2)
 (cd "$here/elixir" && mix compile >&2)
 
 out="$here/harness/_build"
@@ -65,5 +69,6 @@ case "$mode" in
 esac
 
 export VS_BENCH_BT_EBIN="$bt_ebin"
+export VS_BENCH_BT_PROFILE="$bt_profile"
 export BEAMTALK_NO_FILE_LOG=1
 exec erl -noshell -pa "${paths[@]}" -eval "vs_bench:$entry($args), halt()."

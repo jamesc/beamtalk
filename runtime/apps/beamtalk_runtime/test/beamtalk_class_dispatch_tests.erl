@@ -545,13 +545,17 @@ class_send_spawn_slow_initialize_is_structured_timeout_test_() ->
                 module => beamtalk_slow_spawn_test_helper,
                 class_methods => #{}
             }),
-            beamtalk_test_class:with_class(Pid, fun() ->
-                ?assertBtError(
-                    timeout_error, beamtalk_class_dispatch:class_send(Pid, spawn, [])
-                ),
-                ?assertBtError(
-                    timeout_error, beamtalk_class_dispatch:class_send(Pid, 'spawnWith:', [#{}])
-                )
+            %% BT-6081: a short initialize timeout; the helper's `initialize` outlasts it.
+            beamtalk_test_boot:with_app_env(beamtalk_runtime, initialize_timeout_ms, 200, fun() ->
+                beamtalk_test_class:with_class(Pid, fun() ->
+                    ?assertBtError(
+                        timeout_error, beamtalk_class_dispatch:class_send(Pid, spawn, [])
+                    ),
+                    ?assertBtError(
+                        timeout_error,
+                        beamtalk_class_dispatch:class_send(Pid, 'spawnWith:', [#{}])
+                    )
+                end)
             end)
         end}
     ]}.

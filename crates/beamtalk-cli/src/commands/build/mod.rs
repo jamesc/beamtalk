@@ -20,6 +20,7 @@
 //! `beam_compiler.rs`) are re-exported below so `crate::commands::build::X`
 //! paths keep working unchanged.
 
+use beamtalk_cli::env::Env;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
@@ -116,7 +117,12 @@ struct BuildPassesResult {
 /// source's content hash against the hash recorded for its `.beam` output
 /// and only recompiles changed files.
 #[instrument(skip_all, fields(path = %path))]
-pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) -> Result<()> {
+pub fn build(
+    env: &Env,
+    path: &str,
+    options: &beamtalk_core::CompilerOptions,
+    force: bool,
+) -> Result<()> {
     info!("Starting build");
 
     crate::commands::build_stamp::require_supported_otp()?;
@@ -129,14 +135,14 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
     // Held to the end of `build`; released on every exit path.
     let _project_lock = environment::lock_package_build(path)?;
 
-    let env = setup_build_environment(path)?;
-    crate::diagnostic::collect_fact("output_dir", env.build_dir.as_str().into());
+    let build_env = setup_build_environment(path)?;
+    crate::diagnostic::collect_fact("output_dir", build_env.build_dir.as_str().into());
 
-    let options = prepare_options(&env, path, options);
+    let options = prepare_options(&build_env, path, options);
     let options = &options;
 
-    let dep_ctx = resolve_and_validate_dependencies(&env, options)?;
-    let passes = execute_build_passes(&env, options, &dep_ctx, force)?;
+    let dep_ctx = resolve_and_validate_dependencies(env, &build_env, options)?;
+    let passes = execute_build_passes(env, &build_env, options, &dep_ctx, force)?;
 
     // Print diagnostic summary at end of successful build.
     // Suppressed when --no-warnings is set (suppress_warnings), matching
@@ -146,8 +152,8 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
         eprintln!("{}", passes.diagnostic_summary);
     }
 
-    post_process_package_artifacts(&env, &dep_ctx, &passes)?;
-    write_provenance_stamp(&env, options);
+    post_process_package_artifacts(&build_env, &dep_ctx, &passes)?;
+    write_provenance_stamp(&build_env, options);
 
     Ok(())
 }
@@ -155,9 +161,14 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
 /// [`build`] with `--format json`: the human rendering still goes to stderr
 /// and the exit code is unchanged, and stdout gets exactly one JSON document
 /// (see `docs/cli-json-output.md`), also when the build fails.
-pub fn build_json(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) -> Result<()> {
+pub fn build_json(
+    env: &Env,
+    path: &str,
+    options: &beamtalk_core::CompilerOptions,
+    force: bool,
+) -> Result<()> {
     crate::diagnostic::collect_begin();
-    let result = build(path, options, force);
+    let result = build(env, path, options, force);
     let (diagnostics, facts) = crate::diagnostic::collect_finish();
     let report = build_report_json(
         &diagnostics,
@@ -213,7 +224,7 @@ pub(crate) fn build_report_json(
 /// `path` is a package directory. Shared by `build` and `check`, which must
 /// analyse identically.
 pub(crate) fn prepare_options(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     path: &str,
     options: &beamtalk_core::CompilerOptions,
 ) -> beamtalk_core::CompilerOptions {
@@ -226,8 +237,9 @@ pub(crate) fn prepare_options(
     // conservative `ModuleOnly` default.
     let mut options = options.clone();
     // The scope comes from the rule `lint`/`test` share.
-    let scope =
-        beamtalk_package::manifest::PackageCheckerScope::for_manifest(env.full_manifest.as_ref());
+    let scope = beamtalk_package::manifest::PackageCheckerScope::for_manifest(
+        build_env.full_manifest.as_ref(),
+    );
     // ADR 0070 Phase 2: a `pkg@Class` qualifier must name a declared
     // dependency, the package itself or the stdlib. `None` (no manifest)
     // skips the check.
@@ -241,7 +253,7 @@ pub(crate) fn prepare_options(
     // diagnostics otherwise. `None` for single-file/manifest-less builds,
     // which have no package boundary to enforce.
     options.current_package =
-        package_identity(env.pkg_manifest(), options.stdlib_mode).map(str::to_owned);
+        package_identity(build_env.pkg_manifest(), options.stdlib_mode).map(str::to_owned);
     options
 }
 
@@ -265,13 +277,13 @@ pub(crate) struct Pass2Inputs {
 /// compilation so freshly compiled native modules and dependency ebins are
 /// visible; `check` compiles the native sources first too (BT-5342).
 pub(crate) fn pass2_inputs(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     options: &beamtalk_core::CompilerOptions,
 ) -> Pass2Inputs {
     let options = beamtalk_core::CompilerOptions {
         known_erlang_modules: beamtalk_core::ffi_type_specs::collect_known_erlang_modules(
-            &env.project_root,
+            &build_env.project_root,
         ),
         ..options.clone()
     };
@@ -280,13 +292,13 @@ pub(crate) fn pass2_inputs(
     // Results are cached in _build/type_cache/ - incremental builds read zero
     // .beam files when the cache is fresh.
     let auto_extract_registry = extract_type_specs(
-        &env.layout,
-        env.pkg_manifest().is_some(),
+        &build_env.layout,
+        build_env.pkg_manifest().is_some(),
         options.stdlib_mode,
     );
     // ADR 0075 full resolution chain over the auto-extracted registry.
     let resolved_registry = resolve_package_type_registry(
-        &env.project_root,
+        &build_env.project_root,
         auto_extract_registry,
         &dep_ctx.resolved_deps,
         Some(OutputFormat::Text),
@@ -308,7 +320,7 @@ pub(crate) fn pass2_inputs(
 /// The per-file compile context for Pass 2, built from Pass 1's `index`.
 /// Shared by `build` and `check`.
 pub(crate) fn new_compile_context<'a>(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     index: &'a class_index::ClassIndexResult,
     native_type_registry: Option<
         std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>,
@@ -329,14 +341,14 @@ pub(crate) fn new_compile_context<'a>(
         } else {
             Some(&index.dep_registry)
         },
-        strict_deps: env
+        strict_deps: build_env
             .full_manifest
             .as_ref()
             .is_some_and(|m| m.package.strict_deps),
         native_type_registry,
         // ADR 0100 Rule 3: the package's `[diagnostics]` severity-override
         // table, empty when there's no manifest or no `[diagnostics]` section.
-        diagnostics_overrides: env
+        diagnostics_overrides: build_env
             .full_manifest
             .as_ref()
             .map(|m| m.diagnostics.clone())
@@ -365,23 +377,24 @@ fn flush_provision_on_error<T>(
 /// Phase 5-8: Build the class index (Pass 1), merge dependency indexes,
 /// compile changed source files (Pass 2), and compile Core Erlang to BEAM.
 fn execute_build_passes(
-    env: &BuildEnvironment,
+    env: &Env,
+    build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
     dep_ctx: &DependencyContext,
     force: bool,
 ) -> Result<BuildPassesResult> {
     // ADR 0098 Phase 1: gate the build on provenance before Pass 1, so a
     // toolchain, flag or OTP mismatch forces a full rebuild regardless of mtime.
-    let force = force || provenance_requires_rebuild(env, options);
+    let force = force || provenance_requires_rebuild(build_env, options);
 
     // BT-5074: derive every file's module first, so two files that map to one
     // module fail the build before any pass runs.
-    let file_module_pairs = compute_file_module_pairs(env)?;
+    let file_module_pairs = compute_file_module_pairs(build_env)?;
 
-    let mut index = build_class_index(env, dep_ctx, options, force)?;
+    let mut index = build_class_index(build_env, dep_ctx, options, force)?;
     let force = if index.force_pass2 { true } else { force };
 
-    let native_result = compile_native_sources(env, dep_ctx, &index.class_module_index)?;
+    let native_result = compile_native_sources(env, build_env, dep_ctx, &index.class_module_index)?;
 
     // BT-4022: resolve the Pass 2 inputs *after* native compilation, so a
     // fresh checkout - where rebar3 has only just produced the dep ebins this
@@ -393,22 +406,22 @@ fn execute_build_passes(
         stub_diagnostics,
         native_type_registry,
         stub_inputs_hash,
-    } = pass2_inputs(env, dep_ctx, options);
+    } = pass2_inputs(build_env, dep_ctx, options);
     let options = &pass2_options;
     // BT-4485 / BT-5074: type diagnostics and the inline-FFI proofs both read the
     // resolved FFI type table, so fold its digest into every file's cache key
     // with the stub inputs.
     let stub_inputs_hash = fold_native_registry(stub_inputs_hash, native_type_registry.as_deref());
 
-    let edges = build_graph_edges(env, options, &index, stub_inputs_hash);
+    let edges = build_graph_edges(build_env, options, &index, stub_inputs_hash);
 
     // Per-file change detection — only recompile files whose source
     // is newer than the corresponding .beam output. Pass 1's already-computed
     // content hashes (`index.source_hashes`) let this skip re-hashing
     // any file Pass 1 already hashed this build.
     let mut changes = detect_changes(
-        &env.source_files,
-        &env.build_dir,
+        &build_env.source_files,
+        &build_env.build_dir,
         &file_module_pairs,
         force,
         &index.source_hashes,
@@ -426,7 +439,7 @@ fn execute_build_passes(
     // Reuse cached ASTs from Pass 1 to avoid re-reading and re-parsing.
     // Only compile files that have changed since last build.
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
-    let compile_ctx = new_compile_context(env, &index, native_type_registry);
+    let compile_ctx = new_compile_context(build_env, &index, native_type_registry);
     fail_on_broken_stubs(&stub_diagnostics, options, &compile_ctx)?;
 
     // Collect ALL module names for .app generation (both changed and unchanged),
@@ -444,7 +457,9 @@ fn execute_build_passes(
         // An unchanged file's diagnostics from its last actual compile, so they
         // can be replayed instead of silently vanishing the moment the file
         // stops being recompiled.
-        previous_diagnostics: crate::commands::build_cache::load_diagnostics_cache(&env.build_dir),
+        previous_diagnostics: crate::commands::build_cache::load_diagnostics_cache(
+            &build_env.build_dir,
+        ),
     };
     let mut compiled = pass2.run(
         &mut cached_asts,
@@ -456,8 +471,13 @@ fn execute_build_passes(
         .provision_sink
         .flush(&compile_ctx.hierarchy.pre_loaded_protocol_sources, options);
 
-    let diagnostic_summary =
-        finish_pass2(env, options, &mut compiled, &changes, &file_module_pairs)?;
+    let diagnostic_summary = finish_pass2(
+        build_env,
+        options,
+        &mut compiled,
+        &changes,
+        &file_module_pairs,
+    )?;
 
     Ok(BuildPassesResult {
         module_names: compiled.module_names,
@@ -482,7 +502,7 @@ fn execute_build_passes(
 /// ones in `index.cached_asts` (a cache-fresh file has no `cached_asts` entry
 /// at all).
 fn build_graph_edges(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
     index: &class_index::ClassIndexResult,
     stub_inputs_hash: String,
@@ -490,7 +510,7 @@ fn build_graph_edges(
     let protocol_hashes = crate::commands::util::protocol_hashes(
         &index.all_protocol_defs,
         index.file_protocol_uses.values().flatten(),
-        environment::package_identity(env.pkg_manifest(), options.stdlib_mode),
+        environment::package_identity(build_env.pkg_manifest(), options.stdlib_mode),
     );
     let mut surface_keys = index.surface_keys.clone();
     if let Some(keys) = &mut surface_keys {
@@ -706,7 +726,7 @@ impl<'a> Pass2Files<'a, '_> {
 
 /// Compile the batch to BEAM, persist the sidecars and summarise diagnostics.
 fn finish_pass2(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
@@ -720,7 +740,7 @@ fn finish_pass2(
     // nothing compiles, so a no-change build does no extra sidecar I/O.
     if !compiled.batch_files.is_empty() {
         crate::commands::build_cache::invalidate_beam_hashes(
-            &env.build_dir,
+            &build_env.build_dir,
             compiled.batch_files.iter().copied(),
         );
     }
@@ -733,7 +753,7 @@ fn finish_pass2(
     crate::diagnostic::collect_fact("files_compiled", compiled_count.into());
     crate::diagnostic::collect_fact("files_unchanged", unchanged_count.into());
     compile_to_beam(
-        &env.build_dir,
+        &build_env.build_dir,
         &compiled.core_files,
         options.optimize_beam,
         compiled_count,
@@ -750,7 +770,7 @@ fn finish_pass2(
     // held the superseded file's diagnostics, which would then get replayed
     // as if it were current.
     crate::commands::build_cache::save_diagnostics_cache(
-        &env.build_dir,
+        &build_env.build_dir,
         &compiled.new_diagnostics_cache,
     );
     // Only persist the beam-hash sidecar once compilation has
@@ -759,8 +779,8 @@ fn finish_pass2(
     // BT-5417: record each output's hash too, so the next build notices a
     // `.beam` that was overwritten or corrupted after this one wrote it.
     let mut hashes = changes.source_hashes.clone();
-    changes::record_beam_output_hashes(&env.build_dir, file_module_pairs, &mut hashes);
-    crate::commands::build_cache::save_beam_hash_cache(&env.build_dir, &hashes);
+    changes::record_beam_output_hashes(&build_env.build_dir, file_module_pairs, &mut hashes);
+    crate::commands::build_cache::save_beam_hash_cache(&build_env.build_dir, &hashes);
 
     let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
         &mut compiled.all_build_diags,
@@ -831,19 +851,19 @@ fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
 /// are keyed on source content, not on the toolchain or flags. (It keeps no
 /// Pass 1 cache, so the discard is a no-op there.)
 fn provenance_requires_rebuild(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
 ) -> bool {
     let current_otp = crate::commands::build_stamp::current_otp_version();
     match crate::commands::build_stamp::read_stamp_status_with_flags(
-        &env.stamp_path(),
+        &build_env.stamp_path(),
         current_otp,
         &env_build_flags(options),
     ) {
         crate::commands::build_stamp::StampStatus::Fresh => false,
         crate::commands::build_stamp::StampStatus::Stale(reason) => {
             info!("Build provenance miss ({reason}) — forcing full rebuild");
-            crate::commands::build_cache::discard_pass1_cache(&env.build_dir);
+            crate::commands::build_cache::discard_pass1_cache(&build_env.build_dir);
             true
         }
     }
@@ -854,9 +874,9 @@ fn provenance_requires_rebuild(
 /// artifact in the scope has landed, so a crash mid-build never leaves a stamp
 /// claiming freshness for incomplete output. Best-effort (a write failure just
 /// means the next build sees no stamp and rebuilds).
-fn write_provenance_stamp(env: &BuildEnvironment, options: &beamtalk_core::CompilerOptions) {
+fn write_provenance_stamp(build_env: &BuildEnvironment, options: &beamtalk_core::CompilerOptions) {
     crate::commands::build_stamp::write_stamp_with_flags(
-        &env.stamp_path(),
+        &build_env.stamp_path(),
         crate::commands::build_stamp::current_otp_version(),
         &env_build_flags(options),
     );
@@ -865,11 +885,11 @@ fn write_provenance_stamp(env: &BuildEnvironment, options: &beamtalk_core::Compi
 /// Phase 9: Clean stale artifacts and generate OTP application outputs
 /// (.app file, corpus, supervisor callback) for package builds.
 fn post_process_package_artifacts(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     passes: &BuildPassesResult,
 ) -> Result<()> {
-    let Some(pkg) = env.pkg_manifest() else {
+    let Some(pkg) = build_env.pkg_manifest() else {
         return Ok(());
     };
 
@@ -878,16 +898,16 @@ fn post_process_package_artifacts(
     let all_expected_beams: Vec<Utf8PathBuf> = passes
         .file_module_pairs
         .iter()
-        .map(|(_, module_name, _)| env.build_dir.join(format!("{module_name}.beam")))
+        .map(|(_, module_name, _)| build_env.build_dir.join(format!("{module_name}.beam")))
         .collect();
-    clean_stale_artifacts(&env.build_dir, &all_expected_beams, &pkg.name)?;
+    clean_stale_artifacts(&build_env.build_dir, &all_expected_beams, &pkg.name)?;
     let native_module_names: Vec<String> = passes
         .native_result
         .as_ref()
         .map(|r| r.module_names.clone())
         .unwrap_or_default();
     // ADR 0072 §7: Direct hex dep names for the {applications, [...]} list
-    let hex_dep_names: Vec<String> = env
+    let hex_dep_names: Vec<String> = build_env
         .full_manifest
         .as_ref()
         .map(|m| m.native_dependencies.keys().cloned().collect())
@@ -899,8 +919,8 @@ fn post_process_package_artifacts(
         .map(|d| d.name.clone())
         .collect();
     generate_package_outputs(
-        &env.build_dir,
-        &env.project_root,
+        &build_env.build_dir,
+        &build_env.project_root,
         pkg,
         &passes.hierarchy,
         &PackageBuildOutputs {
@@ -908,7 +928,7 @@ fn post_process_package_artifacts(
             native_module_names: &native_module_names,
             bt_dep_names: &bt_dep_names,
             hex_dep_names: &hex_dep_names,
-            source_files: &env.source_files,
+            source_files: &build_env.source_files,
             own_class_infos: &passes.own_class_infos,
         },
     )?;

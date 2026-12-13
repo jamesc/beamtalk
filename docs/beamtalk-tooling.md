@@ -111,7 +111,7 @@ Every build runs through three sequential phases:
 
 3. **BEAM compilation (`erlc`)** — Invoke OTP's `compile` module to turn each `.core` file into a `.beam` file. This is the standard Erlang compiler — Beamtalk delegates BEAM bytecode generation entirely to OTP.
 
-   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
+   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. **Opting in (BT-6099).** `beamtalk build --optimize`, `beamtalk run --optimize` and `beamtalk test --optimize` keep every optimisation pass, for benchmarks, profiling and timing your own code; the profile switch rebuilds once, each way. `beamtalk run .` (service mode, a package run as a persistent OTP application) defaults to the optimised profile, since a service is long-running and build time matters least there; `--optimize` is accepted and changes nothing. Script mode (`beamtalk run ClassName selector`) and the REPL stay on the dev profile unless `--optimize` is given. Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
 
 ### Incremental Compilation
 
@@ -1047,7 +1047,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_packages` | List loaded packages with versions, class counts and dependencies |
 | `package_classes` | List the classes belonging to a named package |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
-| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error |
+| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
 | `search_classes` | Search class names and documentation (offline) |
@@ -1067,6 +1067,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `dirty_methods` | Wraps `Workspace changes dirtyMethods` — per-class set of dirty selectors |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
 | `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
+| `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |
 | `enable_stats` | Record the per-class aggregates only: exact counts and durations, no per-actor rows or trace events. Off by default, so actor sends do no tracing work until this or `enable_tracing` (BT-5984) |
 | `disable_stats` | Stop recording the per-class aggregates; `actor_stats` then says stats are off |
 | `get_traces` | Retrieve trace events with optional filters (actor, selector, class, outcome, duration) |
@@ -1184,7 +1185,10 @@ beamtalk test              # Auto parallelism (default)
 beamtalk test --jobs 4     # Up to 4 classes concurrently
 beamtalk test -j 1         # Sequential (backward-compatible)
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
+beamtalk test --profile    # After the results, the methods the run spent its time in (BT-6061)
 ```
+
+`--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.
 
 From code: `TestRunner runAll: 0` (auto), `TestRunner runAll: 4` (bounded), `TestRunner runAll` (sequential).
 

@@ -14,6 +14,7 @@
 use crate::beam_compiler::{BeamCompiler, escape_erlang_string};
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util;
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fmt::Write as _;
@@ -495,7 +496,7 @@ pub struct TestRunOptions {
 /// `// =>` assertions, compiles expressions to Core Erlang, generates
 /// `EUnit` wrappers, and runs all tests in a single BEAM process.
 #[instrument(skip_all)]
-pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
+pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     info!("Starting stdlib test run");
 
     let test_path = Utf8PathBuf::from(path);
@@ -517,7 +518,7 @@ pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
     // BT-3509: `.core` files here are a throwaway intermediate to `.beam`
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc.
-    let (build_dir, core_output_dir_guard) = util::core_output_dir()?;
+    let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     // BT-3563: `test-stdlib` has no manifest/package concept at all — unlike
     // `beamtalk test`'s `TestPipeline`, every fixture here compiles fully
@@ -605,6 +606,7 @@ pub fn run_tests(path: &str, opts: &TestRunOptions) -> Result<()> {
     let total_tests: usize = compiled_files.iter().map(|f| f.assertion_count).sum();
 
     let eunit_result = run_all_eunit_tests(
+        env,
         &test_module_names,
         &all_fixture_modules,
         &build_dir,
@@ -855,10 +857,11 @@ pub(crate) struct EunitBatchResult {
 /// all modules in one `erl` invocation.
 /// Build cover instrumentation preamble and epilogue for the eval command.
 fn cover_fragments(
+    env: &Env,
     beam_paths: &beamtalk_cli::repl_startup::BeamPaths,
     runtime_dir: &std::path::Path,
 ) -> (String, String) {
-    let cover_enabled = std::env::var("STDLIB_COVER").is_ok();
+    let cover_enabled = env.is_set("STDLIB_COVER");
     if !cover_enabled {
         return (String::new(), String::new());
     }
@@ -886,6 +889,7 @@ fn cover_fragments(
 }
 
 pub(crate) fn run_all_eunit_tests(
+    env: &Env,
     test_module_names: &[&str],
     fixture_modules: &[String],
     build_dir: &Utf8Path,
@@ -911,7 +915,7 @@ pub(crate) fn run_all_eunit_tests(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let (cover_preamble, cover_epilogue) = cover_fragments(&beam_paths, &runtime_dir);
+    let (cover_preamble, cover_epilogue) = cover_fragments(env, &beam_paths, &runtime_dir);
 
     // Build fixture loading commands (ensure_loaded triggers on_load → class registration)
     let fixture_load_cmd = if fixture_modules.is_empty() {
@@ -949,7 +953,7 @@ pub(crate) fn run_all_eunit_tests(
          end."
     );
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::probe();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
     cmd.arg("-noshell")
         .args(beamtalk_cli::repl_startup::pa_args([build_dir]));
 

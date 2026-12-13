@@ -9,6 +9,7 @@
 //! mis-escaped special characters.
 
 use crate::beam_compiler::escape_erlang_string;
+use beamtalk_cli::env::Env;
 
 /// Exit codes used by the generated Erlang expressions.
 ///
@@ -38,12 +39,17 @@ pub mod exit_codes {
 /// # Errors
 ///
 /// Returns an error if `erl` cannot be spawned or exits non-zero.
-pub(crate) fn run_erl_eval(eval: &str, what: &str) -> miette::Result<std::process::Output> {
-    run_erl_eval_with_pa(std::iter::empty::<&std::path::Path>(), eval, what)
+pub(crate) fn run_erl_eval(
+    env: &Env,
+    eval: &str,
+    what: &str,
+) -> miette::Result<std::process::Output> {
+    run_erl_eval_with_pa(env, std::iter::empty::<&std::path::Path>(), eval, what)
 }
 
 /// [`run_erl_eval`] with extra `-pa` directories on the code path.
 pub(crate) fn run_erl_eval_with_pa<I, P>(
+    env: &Env,
     pa_dirs: I,
     eval: &str,
     what: &str,
@@ -54,7 +60,7 @@ where
 {
     use miette::{IntoDiagnostic, WrapErr};
 
-    let output = beamtalk_process::erl::ErlCommand::probe()
+    let output = beamtalk_process::erl::ErlCommand::probe(env)
         .args(["-noshell", "-noinput"])
         .args(beamtalk_cli::repl_startup::pa_args(pa_dirs))
         .arg("-eval")

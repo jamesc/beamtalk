@@ -26,6 +26,7 @@ pub mod launcher;
 pub mod provenance;
 pub mod upgrade;
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::info;
@@ -56,8 +57,15 @@ use beamtalk_package::manifest;
 /// shape-compatibility preflight against the named previous release and
 /// prints its report. Any **error** finding fails the command (non-zero
 /// exit) — see [`upgrade::run_upgrade_preflight`].
-#[allow(clippy::too_many_lines)] // one straight-line assembly pipeline; manifest loading, upgrade preflight and the summary are split out
+#[allow(clippy::too_many_lines)]
+// one straight-line assembly pipeline; manifest loading, upgrade preflight and the summary are split out
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
+)]
 pub fn build_release(
+    paths: &BeamtalkPaths,
+    env: &Env,
     project_root: &Utf8Path,
     output: Option<&str>,
     options: &beamtalk_core::CompilerOptions,
@@ -88,7 +96,7 @@ pub fn build_release(
     // (ADR 0125 §1.3), and the app closure needs it and every dependency's
     // .app to already exist under `_build/`.
     eprintln!("Building...");
-    super::build::build(project_root.as_str(), options, force)?;
+    super::build::build(env, project_root.as_str(), options, force)?;
 
     let layout = BuildLayout::new(project_root);
     let release_cfg = &parsed.release;
@@ -137,7 +145,7 @@ pub fn build_release(
     // frees it if the holder dies. Lock order: project build lock → this.
     // A protected `--output` is refused first so no lock file lands beside it.
     if output.is_some() {
-        ensure_unprotected_output(&release_dir, &layout)?;
+        ensure_unprotected_output(paths, &release_dir, &layout)?;
     }
     // Refuse an obviously unacceptable existing output before creating a lock
     // file beside it (`--output ~/Documents`). Skipped when a journal or
@@ -147,7 +155,7 @@ pub fn build_release(
         && !parked_path(&release_dir).exists()
         && !parked_path(&tarball).exists()
     {
-        ensure_clean_release_dir(&release_dir, true, force_output, &layout)?;
+        ensure_clean_release_dir(paths, &release_dir, true, force_output, &layout)?;
     }
     let _output_lock = crate::commands::dir_lock::lock_file_announcing(
         output_lock_path(&release_dir).as_std_path(),
@@ -157,7 +165,7 @@ pub fn build_release(
     // A run killed by a signal (or power loss) leaves the previous output
     // parked; put it back before anything else looks at the paths (BT-5134).
     recover_interrupted_release(&release_dir, &tarball)?;
-    ensure_clean_release_dir(&release_dir, output.is_some(), force_output, &layout)?;
+    ensure_clean_release_dir(paths, &release_dir, output.is_some(), force_output, &layout)?;
     ensure_clean_tarball(&tarball, output.is_some(), force_output)?;
     // `--upgrade-from` may name the very output being replaced; resolve that
     // now, while the paths still exist, and read the parked copy instead.
@@ -180,6 +188,7 @@ pub fn build_release(
             .unwrap_or_else(|| tarball.clone()),
     });
     let assembled = assemble_release(
+        env,
         &parsed,
         project_root,
         &layout,
@@ -194,7 +203,12 @@ pub fn build_release(
 
 /// Assemble the release into the (now absent or empty) `release_dir`.
 #[allow(clippy::too_many_lines)] // one straight-line assembly pipeline
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env travels as an explicit argument (BT-6056)"
+)]
 fn assemble_release(
+    env: &Env,
     parsed: &manifest::ParsedManifest,
     project_root: &Utf8Path,
     layout: &BuildLayout,
@@ -252,7 +266,7 @@ fn assemble_release(
     }
 
     eprintln!("Discovering ERTS...");
-    let (erts_root, erts_version) = assembly::discover_erts_info()?;
+    let (erts_root, erts_version) = assembly::discover_erts_info(env)?;
     if include_erts {
         eprintln!("Copying ERTS {erts_version}...");
         assembly::copy_erts(&release_dir, &erts_root, &erts_version)?;
@@ -277,11 +291,12 @@ fn assemble_release(
 
     if release_cfg.include_compiler {
         eprintln!("Staging compiler port binary...");
-        assembly::stage_compiler_port_binary(&release_dir)?;
+        assembly::stage_compiler_port_binary(env, &release_dir)?;
     }
 
     eprintln!("Writing .rel / start.boot / RELEASES...");
     assembly::write_rel_and_boot_script(
+        env,
         &release_dir,
         &release_name,
         &release_vsn,
@@ -292,7 +307,7 @@ fn assemble_release(
 
     if release_cfg.strip_beams {
         eprintln!("Stripping debug_info...");
-        assembly::strip_release_beams(&release_dir)?;
+        assembly::strip_release_beams(env, &release_dir)?;
     }
 
     eprintln!("Writing launcher scripts...");
@@ -323,6 +338,7 @@ fn assemble_release(
         &app_closure,
     )?;
     assembly::write_shapes_json(
+        env,
         &runtime_dirs,
         &emit_dirs,
         &release_config_dir.join("shapes.json"),
@@ -343,6 +359,7 @@ fn assemble_release(
     let tar_scratch_dir = Utf8PathBuf::from_path_buf(tar_scratch.path().to_path_buf())
         .map_err(|p| miette::miette!("Scratch directory '{}' is not valid UTF-8", p.display()))?;
     let (scratch_tar, _) = assembly::make_tarball(
+        env,
         &release_dir,
         &release_name,
         &release_vsn,
@@ -380,7 +397,13 @@ fn assemble_release(
     // own shapes.json/beamtalk-provenance.json now exist) — the preflight
     // compares the two releases' finished manifests, never a partial build.
     if let Some(prev) = upgrade_from {
-        check_upgrade_from(prev.as_str(), &release_dir, &release_name, &release_vsn)?;
+        check_upgrade_from(
+            env,
+            prev.as_str(),
+            &release_dir,
+            &release_name,
+            &release_vsn,
+        )?;
     }
 
     println!(
@@ -430,12 +453,14 @@ fn load_release_manifest(project_root: &Utf8Path) -> Result<manifest::ParsedMani
 /// Run the `--upgrade-from` shape-compatibility preflight against the previous
 /// release at `prev`, print its report, and fail on any blocking finding.
 fn check_upgrade_from(
+    env: &Env,
     prev: &str,
     release_dir: &Utf8Path,
     release_name: &str,
     release_vsn: &str,
 ) -> Result<()> {
     let report = upgrade::run_upgrade_preflight(
+        env,
         &Utf8PathBuf::from(prev),
         release_dir,
         release_name,
@@ -698,7 +723,11 @@ const SOURCE_DIRS: &[&str] = &["src", "test", "native", "priv", "deps", ".git"];
 /// root and every ancestor of any of them, and the project's source
 /// directories together with everything inside them. A path that cannot be
 /// resolved counts as protected.
-fn is_protected_output(release_dir: &Utf8Path, project_root: &Utf8Path) -> bool {
+fn is_protected_output(
+    paths: &BeamtalkPaths,
+    release_dir: &Utf8Path,
+    project_root: &Utf8Path,
+) -> bool {
     is_protected_output_with(
         release_dir,
         project_root,
@@ -707,9 +736,10 @@ fn is_protected_output(release_dir: &Utf8Path, project_root: &Utf8Path) -> bool 
         // Windows too, BT-5674) and the OS profile (`dirs::home_dir`, which
         // ignores `HOME` on Windows). They differ on Windows whenever `HOME`
         // is set elsewhere, and neither may be named.
-        &[beamtalk_env::home_dir(), dirs::home_dir()]
+        &[paths.home(), paths.os_home()]
             .into_iter()
             .flatten()
+            .map(std::path::Path::to_path_buf)
             .collect::<Vec<_>>(),
     )
 }
@@ -773,14 +803,18 @@ fn is_empty_dir(dir: &Utf8Path) -> bool {
 /// even when the path does not exist yet (a release written inside a source
 /// directory would be replaced, i.e. deleted, by the next run), and before
 /// interrupted-run recovery touches anything beside it.
-fn ensure_unprotected_output(release_dir: &Utf8Path, layout: &BuildLayout) -> Result<()> {
+fn ensure_unprotected_output(
+    paths: &BeamtalkPaths,
+    release_dir: &Utf8Path,
+    layout: &BuildLayout,
+) -> Result<()> {
     if canonicalize_lenient(release_dir.as_std_path()).is_none() {
         miette::bail!(
             "'--output {release_dir}' cannot be resolved to a location on disk — refusing to \
              use it."
         );
     }
-    if is_protected_output(release_dir, layout.project_root()) {
+    if is_protected_output(paths, release_dir, layout.project_root()) {
         miette::bail!(
             "'--output {release_dir}' is the current directory, the home directory, a filesystem \
              root, the project root or an ancestor of any of them, or one of the project's \
@@ -817,13 +851,14 @@ fn ensure_unprotected_output(release_dir: &Utf8Path, layout: &BuildLayout) -> Re
 ///
 /// This only validates; [`set_aside_previous_release`] does the replacing.
 fn ensure_clean_release_dir(
+    paths: &BeamtalkPaths,
     release_dir: &Utf8Path,
     user_supplied_output: bool,
     force_output: bool,
     layout: &BuildLayout,
 ) -> Result<()> {
     if user_supplied_output {
-        ensure_unprotected_output(release_dir, layout)?;
+        ensure_unprotected_output(paths, release_dir, layout)?;
         if release_dir.symlink_metadata().is_err()
             || (release_dir.is_dir() && is_empty_dir(release_dir))
             || is_previous_release_output(release_dir)
@@ -1525,6 +1560,9 @@ mod tests {
 
     #[test]
     fn build_release_requires_application_supervisor() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         fs::write(
@@ -1534,7 +1572,8 @@ mod tests {
         .unwrap();
 
         let options = beamtalk_core::CompilerOptions::default();
-        let err = build_release(&root, None, &options, false, false, false, None).unwrap_err();
+        let err = build_release(paths, env, &root, None, &options, false, false, false, None)
+            .unwrap_err();
         assert!(
             err.to_string().contains("requires a root supervisor"),
             "got: {err}"
@@ -1547,11 +1586,15 @@ mod tests {
 
     #[test]
     fn build_release_no_manifest_errors() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
         let options = beamtalk_core::CompilerOptions::default();
-        let err = build_release(&root, None, &options, false, false, false, None).unwrap_err();
+        let err = build_release(paths, env, &root, None, &options, false, false, false, None)
+            .unwrap_err();
         assert!(
             err.to_string().contains("No 'beamtalk.toml' found"),
             "got: {err}"
@@ -1675,16 +1718,20 @@ mod tests {
 
     #[test]
     fn ensure_clean_release_dir_absent_dir_is_a_no_op() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(&root);
         let target = root.join("dist");
-        ensure_clean_release_dir(&target, true, false, &layout).unwrap();
+        ensure_clean_release_dir(paths, &target, true, false, &layout).unwrap();
         assert!(!target.exists());
     }
 
     #[test]
     fn ensure_clean_release_dir_refuses_non_release_shaped_user_output_without_force() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(&root);
@@ -1692,7 +1739,7 @@ mod tests {
         fs::create_dir_all(target.as_std_path()).unwrap();
         fs::write(target.join("important.txt").as_std_path(), "keep me").unwrap();
 
-        let err = ensure_clean_release_dir(&target, true, false, &layout).unwrap_err();
+        let err = ensure_clean_release_dir(paths, &target, true, false, &layout).unwrap_err();
         assert!(err.to_string().contains(RELEASE_MARKER), "got: {err}");
         assert!(err.to_string().contains("--force-output"), "got: {err}");
         // Refused: the directory and its contents must be untouched.
@@ -1704,6 +1751,8 @@ mod tests {
     /// release-shaped.
     #[test]
     fn ensure_clean_release_dir_force_output_refuses_a_non_release_dir() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(root.join("proj"));
@@ -1716,7 +1765,7 @@ mod tests {
             fs::create_dir_all(usr_local.join(sub).as_std_path()).unwrap();
         }
         for target in [&documents, &usr_local] {
-            let err = ensure_clean_release_dir(target, true, true, &layout).unwrap_err();
+            let err = ensure_clean_release_dir(paths, target, true, true, &layout).unwrap_err();
             assert!(
                 err.to_string().contains("even with --force-output"),
                 "{err}"
@@ -1730,6 +1779,8 @@ mod tests {
     /// it is refused. An empty directory needs no flag.
     #[test]
     fn ensure_clean_release_dir_force_output_accepts_only_release_shaped_dirs() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(root.join("proj"));
@@ -1738,18 +1789,20 @@ mod tests {
         for sub in ["bin", "lib/app-1/ebin", "releases/1.0.0", "erts-14.0/bin"] {
             fs::create_dir_all(shaped.join(sub).as_std_path()).unwrap();
         }
-        ensure_clean_release_dir(&shaped, true, true, &layout).unwrap();
-        assert!(ensure_clean_release_dir(&shaped, true, false, &layout).is_err());
+        ensure_clean_release_dir(paths, &shaped, true, true, &layout).unwrap();
+        assert!(ensure_clean_release_dir(paths, &shaped, true, false, &layout).is_err());
 
         let empty = root.join("empty");
         fs::create_dir_all(empty.as_std_path()).unwrap();
-        ensure_clean_release_dir(&empty, true, false, &layout).unwrap();
+        ensure_clean_release_dir(paths, &empty, true, false, &layout).unwrap();
     }
 
     /// BT-5187: an `--output` inside a source directory is refused, forced
     /// or not, existing (even marked) or not.
     #[test]
     fn ensure_clean_release_dir_refuses_output_inside_a_source_dir() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let project = root.join("proj");
@@ -1763,7 +1816,8 @@ mod tests {
         let missing_src = project.join("test/rel");
         for target in [&marked, &missing, &missing_src] {
             for force in [false, true] {
-                let err = ensure_clean_release_dir(target, true, force, &layout).unwrap_err();
+                let err =
+                    ensure_clean_release_dir(paths, target, true, force, &layout).unwrap_err();
                 assert!(err.to_string().contains("source directories"), "{err}");
             }
         }
@@ -1813,6 +1867,8 @@ mod tests {
     /// own `lib/`, `~/opt`, `/usr/local`, …) — it must be refused.
     #[test]
     fn ensure_clean_release_dir_refuses_a_dir_with_only_lib_or_releases() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         for sub in ["lib", "releases"] {
             let temp = TempDir::new().unwrap();
             let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
@@ -1821,7 +1877,7 @@ mod tests {
             fs::create_dir_all(target.join(sub).as_std_path()).unwrap();
             fs::write(target.join("sentinel.txt").as_std_path(), "keep").unwrap();
 
-            let err = ensure_clean_release_dir(&target, true, false, &layout).unwrap_err();
+            let err = ensure_clean_release_dir(paths, &target, true, false, &layout).unwrap_err();
             assert!(err.to_string().contains(RELEASE_MARKER), "{err}");
             assert!(target.join("sentinel.txt").is_file());
         }
@@ -1829,6 +1885,8 @@ mod tests {
 
     #[test]
     fn ensure_clean_release_dir_accepts_marked_and_legacy_provenance_output() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(root.join("proj"));
@@ -1836,7 +1894,7 @@ mod tests {
         let marked = root.join("marked");
         fs::create_dir_all(marked.as_std_path()).unwrap();
         write_release_marker(&marked).unwrap();
-        ensure_clean_release_dir(&marked, true, false, &layout).unwrap();
+        ensure_clean_release_dir(paths, &marked, true, false, &layout).unwrap();
 
         let legacy = root.join("legacy");
         fs::create_dir_all(legacy.join("releases/1.0.0").as_std_path()).unwrap();
@@ -1847,13 +1905,15 @@ mod tests {
             "{}",
         )
         .unwrap();
-        ensure_clean_release_dir(&legacy, true, false, &layout).unwrap();
+        ensure_clean_release_dir(paths, &legacy, true, false, &layout).unwrap();
     }
 
     /// The project root and its ancestors are refused even with
     /// `--force-output`, marker or not.
     #[test]
     fn ensure_clean_release_dir_always_refuses_project_root_and_ancestors() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let project = root.join("proj");
@@ -1864,7 +1924,8 @@ mod tests {
 
         for target in [&project, &root] {
             for force in [false, true] {
-                let err = ensure_clean_release_dir(target, true, force, &layout).unwrap_err();
+                let err =
+                    ensure_clean_release_dir(paths, target, true, force, &layout).unwrap_err();
                 assert!(err.to_string().contains("project root"), "{err}");
             }
         }
@@ -1872,12 +1933,14 @@ mod tests {
 
     #[test]
     fn ensure_clean_release_dir_accepts_internally_computed_dir_without_force() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let layout = BuildLayout::new(&root);
         let target = layout.release_dir("orders", "1.0.0");
         fs::create_dir_all(target.as_std_path()).unwrap();
-        ensure_clean_release_dir(&target, false, false, &layout).unwrap();
+        ensure_clean_release_dir(paths, &target, false, false, &layout).unwrap();
     }
 
     fn write(path: &Utf8Path, content: &str) {
@@ -2026,6 +2089,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn ensure_clean_release_dir_refuses_symlinked_build_root() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2047,7 +2112,7 @@ mod tests {
         let layout = BuildLayout::new(&root);
         let target = layout.release_dir("orders", "1.0.0");
 
-        let err = ensure_clean_release_dir(&target, false, false, &layout).unwrap_err();
+        let err = ensure_clean_release_dir(paths, &target, false, false, &layout).unwrap_err();
         assert!(err.to_string().contains("symlink"), "{err}");
         assert!(
             real_target

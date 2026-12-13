@@ -1368,6 +1368,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "Timer",
     "Tls",
     "Tracing",
+    "TracingProfile",
     "Transcript",
     "Uuid",
     "Workspace",

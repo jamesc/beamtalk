@@ -59,6 +59,9 @@ enum Command {
         #[arg(long)]
         force: bool,
 
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
+
         /// Package the project as a single-file executable escript (ADR 0099)
         #[arg(long)]
         escript: bool,
@@ -163,6 +166,11 @@ enum Command {
         /// passed to the program.
         #[arg(long)]
         raw_mfa: bool,
+
+        /// Compile with full BEAM optimisation. Service mode (`beamtalk run .`)
+        /// always does; script mode defaults to the fast dev profile.
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
     },
 
     /// Create a new Beamtalk project (library by default, --app for application)
@@ -368,6 +376,9 @@ enum Command {
         #[command(flatten)]
         warnings: commands::WarningFlags,
 
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
+
         /// Max concurrent test classes. 0 = auto (scheduler count), 1 = sequential.
         #[arg(long, short = 'j', default_value = "0")]
         jobs: usize,
@@ -380,6 +391,13 @@ enum Command {
         /// the raw `module:function/arity` beside each display name
         #[arg(long)]
         raw_mfa: bool,
+
+        /// Profile the run and report the methods that cost the most (the
+        /// slowest by total time, with call counts and times). Counts actor
+        /// sends of the `BUnit` run; native `EUnit` modules are not profiled. In
+        /// `--format json` the report is the document's `profile`.
+        #[arg(long)]
+        profile: bool,
 
         /// Output format: `json` prints one JSON document (per-test results
         /// and a summary) on stdout; the human report moves to stderr
@@ -646,13 +664,18 @@ fn run() -> Result<()> {
         eprintln!("warning: {message}");
     });
 
+    // The one place the process environment and the home directory are read
+    // (BT-6056): every command below gets these values as arguments.
+    let env = beamtalk_cli::env::Env::from_process();
+    let paths = beamtalk_cli::env::BeamtalkPaths::resolve(&env);
+
     let Some(command) = cli.command else {
         miette::bail!("no subcommand provided. Run `beamtalk --help` for usage.");
     };
 
     // Initialize tracing when explicitly requested.
     // Default is still no logs to avoid stderr interference with E2E tests.
-    let has_rust_log = std::env::var("RUST_LOG").is_ok();
+    let has_rust_log = env.is_set("RUST_LOG");
     if has_rust_log || cli.verbose > 0 {
         let env_filter = if has_rust_log {
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -671,7 +694,7 @@ fn run() -> Result<()> {
             .try_init();
     }
 
-    dispatch_command(command)
+    dispatch_command(command, &env, &paths)
 }
 
 /// Dispatches a parsed [`Command`] to its subcommand implementation.
@@ -684,7 +707,11 @@ fn run() -> Result<()> {
     clippy::too_many_lines,
     reason = "top-level dispatch — each arm is a one-liner"
 )]
-fn dispatch_command(command: Command) -> Result<()> {
+fn dispatch_command(
+    command: Command,
+    env: &beamtalk_cli::env::Env,
+    paths: &beamtalk_cli::env::BeamtalkPaths,
+) -> Result<()> {
     match command {
         Command::Build {
             path,
@@ -692,16 +719,17 @@ fn dispatch_command(command: Command) -> Result<()> {
             stdlib_mode,
             warnings,
             force,
+            optimize,
             escript,
             entry,
             format,
             output,
         } => {
-            let options = beamtalk_core::CompilerOptions {
+            let options = optimize.apply(beamtalk_core::CompilerOptions {
                 stdlib_mode,
                 allow_primitives,
                 ..warnings.compiler_options()
-            };
+            });
             if escript && format == commands::OutputFormat::Json {
                 miette::bail!("`--format json` is not supported with `--escript`");
             }
@@ -713,6 +741,7 @@ fn dispatch_command(command: Command) -> Result<()> {
                     ..options
                 };
                 commands::escript::build_escript(
+                    env,
                     &project_root,
                     entry.as_deref(),
                     output.as_deref(),
@@ -727,9 +756,11 @@ fn dispatch_command(command: Command) -> Result<()> {
                     );
                 }
                 match format {
-                    commands::OutputFormat::Text => commands::build::build(&path, &options, force),
+                    commands::OutputFormat::Text => {
+                        commands::build::build(env, &path, &options, force)
+                    }
                     commands::OutputFormat::Json => {
-                        commands::build::build_json(&path, &options, force)
+                        commands::build::build_json(env, &path, &options, force)
                     }
                 }
             }
@@ -749,6 +780,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             };
             let project_root = camino::Utf8PathBuf::from(&path);
             commands::release::build_release(
+                paths,
+                env,
                 &project_root,
                 output.as_deref(),
                 &options,
@@ -759,7 +792,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             )
         }
         Command::BuildStdlib { quiet, warnings } => {
-            commands::build_stdlib::build_stdlib(quiet, warnings)
+            commands::build_stdlib::build_stdlib(env, quiet, warnings)
         }
         Command::Run {
             class_or_dot,
@@ -768,13 +801,17 @@ fn dispatch_command(command: Command) -> Result<()> {
             connect,
             workspace,
             raw_mfa,
+            optimize,
         } => commands::run::run(
+            paths,
+            env,
             &class_or_dot,
             selector.as_deref(),
             &args,
             connect,
             workspace.as_deref(),
             raw_mfa,
+            optimize,
         ),
         Command::New { name, app } => commands::new::new_project(&name, app),
         Command::Clean { deps, all, dry_run } => commands::clean::run(deps, all, dry_run),
@@ -791,6 +828,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             confirm_network,
             log_level,
         } => commands::repl::run(
+            paths,
+            env,
             port,
             node,
             foreground,
@@ -809,41 +848,47 @@ fn dispatch_command(command: Command) -> Result<()> {
             format,
         } => match format {
             commands::OutputFormat::Text => {
-                commands::check::run_check(&path, &warnings.compiler_options())
+                commands::check::run_check(env, &path, &warnings.compiler_options())
             }
             commands::OutputFormat::Json => {
-                commands::check::run_check_json(&path, &warnings.compiler_options())
+                commands::check::run_check_json(env, &path, &warnings.compiler_options())
             }
         },
-        Command::Fmt { paths } => commands::fmt::run_fmt(&paths, false),
-        Command::FmtCheck { paths } => commands::fmt::run_fmt(&paths, true),
+        Command::Fmt { paths } => commands::fmt::run_fmt(env, &paths, false),
+        Command::FmtCheck { paths } => commands::fmt::run_fmt(env, &paths, true),
         Command::Lint {
             path,
             format,
             warnings_as_errors,
-        } => commands::lint::run_lint(&path, format, warnings_as_errors),
-        Command::Workspace { action } => commands::workspace::cli::run(action),
+        } => commands::lint::run_lint(env, &path, format, warnings_as_errors),
+        Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
         Command::TestScript { path, flags } => {
-            commands::test_stdlib::run_tests(&path, &flags.into())
+            commands::test_stdlib::run_tests(env, &path, &flags.into())
         }
-        Command::TestDocs { path, flags } => commands::test_docs::run_tests(&path, &flags.into()),
+        Command::TestDocs { path, flags } => {
+            commands::test_docs::run_tests(env, &path, &flags.into())
+        }
         Command::TestMetamorphic { path, flags } => {
-            commands::test_metamorphic::run_tests(&path, &flags.into())
+            commands::test_metamorphic::run_tests(env, &path, &flags.into())
         }
         Command::Test {
             path,
             warnings,
+            optimize,
             jobs,
             quiet,
             raw_mfa,
+            profile,
             format,
-        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
-        Command::Generate { action } => commands::generate::cli::run(action),
-        Command::Deps { action } => commands::deps::cli::run(action),
+        } => commands::test::run_tests(
+            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, format,
+        ),
+        Command::Generate { action } => commands::generate::cli::run(env, action),
+        Command::Deps { action } => commands::deps::cli::run(env, action),
         Command::Version { args } => commands::version::run(&args),
-        Command::Publish { dry_run } => commands::publish::run(dry_run),
-        Command::Registry { action } => commands::registry::cli::run(action),
-        Command::Doctor { dev } => commands::doctor::run(dev),
+        Command::Publish { dry_run } => commands::publish::run(env, dry_run),
+        Command::Registry { action } => commands::registry::cli::run(env, action),
+        Command::Doctor { dev } => commands::doctor::run(env, dev),
         Command::Agents { action } => commands::agents::run(&action),
         Command::Doc {
             path,
@@ -863,7 +908,14 @@ fn dispatch_command(command: Command) -> Result<()> {
             format,
             at_least,
             class_filter,
-        } => commands::type_coverage::run(&path, detail, format, at_least, class_filter.as_deref()),
+        } => commands::type_coverage::run(
+            env,
+            &path,
+            detail,
+            format,
+            at_least,
+            class_filter.as_deref(),
+        ),
         Command::WarmOtpCache => commands::warm_otp_cache::run(),
         Command::SpawnOrphan { argv } => commands::workspace::run_spawn_orphan(&argv),
         Command::OtpMatrix => {
@@ -875,6 +927,16 @@ fn dispatch_command(command: Command) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// `dispatch_command` with an empty environment and no home: the branches
+    /// these tests reach fail argument validation before either is read.
+    fn dispatch_command_for_test(command: Command) -> Result<()> {
+        dispatch_command(
+            command,
+            &beamtalk_cli::env::Env::default(),
+            &beamtalk_cli::env::BeamtalkPaths::without_home(),
+        )
+    }
+
     use super::*;
 
     #[test]
@@ -946,12 +1008,13 @@ mod tests {
 
     #[test]
     fn dispatch_build_rejects_entry_without_escript() {
-        let err = dispatch_command(Command::Build {
+        let err = dispatch_command_for_test(Command::Build {
             path: ".".to_string(),
             allow_primitives: false,
             stdlib_mode: false,
             warnings: commands::WarningFlags::default(),
             force: false,
+            optimize: commands::OptimizeFlag::default(),
             escript: false,
             format: commands::OutputFormat::Text,
             entry: Some("Greeter main:".to_string()),
@@ -966,12 +1029,13 @@ mod tests {
 
     #[test]
     fn dispatch_build_rejects_output_without_escript() {
-        let err = dispatch_command(Command::Build {
+        let err = dispatch_command_for_test(Command::Build {
             path: ".".to_string(),
             allow_primitives: false,
             stdlib_mode: false,
             warnings: commands::WarningFlags::default(),
             force: false,
+            optimize: commands::OptimizeFlag::default(),
             escript: false,
             format: commands::OutputFormat::Text,
             entry: None,
@@ -988,7 +1052,7 @@ mod tests {
     fn dispatch_check_on_missing_path_errors() {
         // `beamtalk check` runs the real checker: a nonexistent path fails
         // during source discovery without touching anything else.
-        let err = dispatch_command(Command::Check {
+        let err = dispatch_command_for_test(Command::Check {
             path: "/nonexistent-beamtalk-check-path".to_string(),
             warnings: commands::WarningFlags::default(),
             format: commands::OutputFormat::Text,
@@ -1031,6 +1095,39 @@ mod tests {
         let cli = Cli::try_parse_from(["beamtalk", "--print-sysroot"]).expect("parses");
         assert!(cli.print_sysroot);
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn optimize_flag_parses_on_build_run_and_test_only() {
+        // BT-6099: opt-in full BEAM optimisation; off unless asked for.
+        let opt = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
+            Some(
+                Command::Build { optimize, .. }
+                | Command::Run { optimize, .. }
+                | Command::Test { optimize, .. },
+            ) => optimize.optimize,
+            other => panic!("unexpected command {other:?}"),
+        };
+        for cmd in ["build", "run", "test"] {
+            assert!(!opt(&["beamtalk", cmd]), "{cmd}: off by default");
+            assert!(opt(&["beamtalk", cmd, "--optimize"]), "{cmd}: opt-in");
+        }
+        assert!(Cli::try_parse_from(["beamtalk", "check", "--optimize"]).is_err());
+    }
+
+    #[test]
+    fn optimize_flag_sets_optimize_beam() {
+        let off = commands::OptimizeFlag::default();
+        let on = commands::OptimizeFlag { optimize: true };
+        assert!(
+            !off.apply(beamtalk_core::CompilerOptions::default())
+                .optimize_beam
+        );
+        let applied = on.apply(beamtalk_core::CompilerOptions {
+            allow_primitives: true,
+            ..Default::default()
+        });
+        assert!(applied.optimize_beam && applied.allow_primitives);
     }
 
     #[test]

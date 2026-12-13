@@ -1123,13 +1123,14 @@ api_resolve_completion_type() ->
     ).
 
 %% A gen_server:call timeout exits with {timeout, {gen_server, call, _}}, not
-%% the bare atom `timeout'. Suspending the server makes the 5s call time out.
+%% the bare atom `timeout'. Suspending the server makes the call time out (a
+%% short timeout is passed in, BT-6081, instead of waiting out the 5 s default).
 api_resolve_completion_type_timeout() ->
     ok = sys:suspend(beamtalk_compiler_server),
     try
         ?assertEqual(
             {error, type_unknown},
-            beamtalk_compiler_server:resolve_completion_type(<<"42">>)
+            beamtalk_compiler_server:resolve_completion_type(<<"42">>, 200)
         )
     after
         ok = sys:resume(beamtalk_compiler_server)

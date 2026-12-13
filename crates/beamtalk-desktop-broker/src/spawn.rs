@@ -205,7 +205,8 @@ impl SpawnConfig {
 /// anything this broker can control after the fact.
 #[must_use]
 pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)> {
-    let epmd_address = beamtalk_process::erl::resolve_epmd_address();
+    let epmd_address =
+        beamtalk_process::erl::resolve_epmd_address(&beamtalk_process::erl::Env::from_process());
     vec![
         ("PORT".to_string(), "0".to_string()),
         (

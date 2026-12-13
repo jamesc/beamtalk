@@ -314,13 +314,13 @@ ci-changed:
       just test-mcp
       just test-repl-protocol
     else
-      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration job still runs them)"
+      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration-a/-b jobs still run them)"
     fi
 
     if matches_any "${PARITY_PATTERNS[@]}"; then
       just test-parity
     else
-      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration job still runs it)"
+      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration-b job still runs it)"
     fi
 
     if matches_any "${CLUSTER_PATTERNS[@]}"; then
@@ -1015,7 +1015,7 @@ build-corpus: build-rust
 check-generated-builtins: build verify-generated-builtins
 
 # The diff half of check-generated-builtins, without the `build` dependency, for
-# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration).
+# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration-a/-b).
 [unix]
 verify-generated-builtins:
     #!/usr/bin/env bash
@@ -1287,7 +1287,7 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -2379,8 +2379,8 @@ test-bunit *ARGS: build-stdlib
 
 # Hermeticity check (BT-5035): run the beamtalk-cli unit tests with HOME pointing
 # at an empty directory and fail if anything was written under it. A CLI test that
-# touches the real `~/.beamtalk` instead of a `BeamtalkHomeOverride` /
-# `real_home_guard()` temp home leaves a `.beamtalk` behind and fails here.
+# touches the real `~/.beamtalk` instead of a `BeamtalkPaths` rooted in a temp
+# directory (`test_support::TestHome`) leaves a `.beamtalk` behind and fails here.
 test-hermetic-home:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -2973,6 +2973,15 @@ fuzz-corpus-lint CORPUS_DIRS="stdlib/test tests/repl-protocol/cases":
 [unix]
 coverage-repl: build-stdlib
     scripts/coverage-repl.sh
+
+# Research tool (BT-6068), not part of `just ci` or any workflow: per-test
+# footprints and mutation results for a slice of the runtime, to find tests that
+# cover the same behaviour at more than one layer. Steps: prepare, footprints,
+# layers, mutate, report, all. See scripts/test-overlap/README.md.
+# Cross-layer test overlap report for a slice of the runtime
+[unix]
+test-overlap +STEPS="all": build-stdlib
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" scripts/test-overlap/run.sh {{ STEPS }}
 
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime

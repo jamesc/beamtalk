@@ -12,6 +12,7 @@
 //! behaviour is unchanged.
 
 use super::{TestPipeline, util};
+use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
@@ -34,6 +35,18 @@ pub(super) struct BunitResult {
     pub(super) failed: usize,
     /// Per-test result details (name, status, optional error).
     pub(super) tests: Vec<TestResultDetail>,
+    /// What the run cost, for `beamtalk test --profile` (BT-6061).
+    pub(super) profile: Option<RunProfile>,
+}
+
+/// The report of a profiled run (BT-6061), as the runtime renders it: the
+/// JSON document (`beamtalk_tracing:profile_json/1`) and its text table
+/// (`beamtalk_tracing:profile_text/1`). Neither is built here, so the CLI
+/// cannot differ from the REPL and MCP.
+#[derive(Debug)]
+pub(super) struct RunProfile {
+    pub(super) json: serde_json::Value,
+    pub(super) text: String,
 }
 
 #[derive(Debug)]
@@ -88,19 +101,19 @@ pub(super) struct TestResults {
 /// Runs `BUnit` tests via `beamtalk_test_runner:run_all(Jobs)` if any `BUnit`
 /// tests were compiled, then runs native `EUnit` test modules if any were
 /// discovered in `native/test/`.
-pub(super) fn execute_tests(pipeline: &TestPipeline) -> Result<TestResults> {
+pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestResults> {
     crate::commands::human_line(pipeline.format, "Running tests...\n");
 
     let bunit = if pipeline.compiled_tests.is_empty() && pipeline.compiled_doc_test_classes == 0 {
         None
     } else {
-        Some(run_bunit_tests(pipeline)?)
+        Some(run_bunit_tests(env, pipeline)?)
     };
 
     let native = if pipeline.native_test_modules.is_empty() {
         None
     } else {
-        Some(run_native_eunit_tests(pipeline)?)
+        Some(run_native_eunit_tests(env, pipeline)?)
     };
 
     Ok(TestResults { bunit, native })
@@ -192,11 +205,12 @@ fn build_class_list_command(pipeline: &TestPipeline) -> Result<String> {
 ///
 /// Shared by both `BUnit` and native `EUnit` test runners.
 fn build_beam_test_command(
+    env: &Env,
     pipeline: &TestPipeline,
     pa_args: &[std::ffi::OsString],
     eval_cmd: &str,
 ) -> std::process::Command {
-    let mut cmd = beamtalk_process::erl::ErlCommand::probe();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
     // Run the node from the canonical project directory, as `beamtalk run`
     // does (BT-4839). Stack frames show a source file relative to the node's
     // cwd, and the compiler records canonical paths. The inherited cwd can be
@@ -226,7 +240,9 @@ fn build_beam_test_command(
 /// Extracts the JSON line from stdout (skipping Erlang error/info reports),
 /// deserializes the summary fields (`total`, `passed`, `failed`, `skipped`,
 /// `duration`) and the `tests` array into structured results.
-fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
+/// With `profiled` the run's `profile` is also read from the result, and its
+/// text table from the lines after [`PROFILE_TEXT_MARKER`] (BT-6061).
+fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result<BunitResult> {
     // Extract JSON from stdout -- skip any Erlang error/info reports that may precede it.
     // The JSON line starts with `{"` (a JSON object key). Using `{"` instead of just `{`
     // avoids matching Erlang error tuples like `{error, {beamtalk_error,...}}` which also
@@ -283,13 +299,39 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
         })
         .collect();
 
+    // The profile is optional: when the full document could not be encoded the
+    // runner falls back to counts only, and the run's counts still matter more.
+    let profile = if profiled {
+        let json = result_json.get("profile").cloned();
+        let text = stdout
+            .split_once(PROFILE_TEXT_MARKER)
+            .and_then(|(_, rest)| rest.split_once(PROFILE_TEXT_END))
+            .map(|(text, _)| text.trim_matches('\n').to_string());
+        if let (Some(json), Some(text)) = (json, text) {
+            Some(RunProfile { json, text })
+        } else {
+            eprintln!("warning: the runner returned no profile; showing the results only");
+            None
+        }
+    } else {
+        None
+    };
+
     Ok(BunitResult {
         total,
         passed,
         failed,
         tests,
+        profile,
     })
 }
+
+/// The line before the profile's text table in the runner's stdout (BT-6061).
+const PROFILE_TEXT_MARKER: &str = "@@beamtalk-profile@@";
+
+/// The line after it, so later stdout (cover output, late logger reports) is
+/// not taken for the table.
+const PROFILE_TEXT_END: &str = "@@beamtalk-profile-end@@";
 
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
@@ -300,10 +342,11 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
 /// result is exported to `_build/test/cover/bunit.coverdata` so the
 /// `coverage-all` wildcard merge folds it into the badge.
 fn bunit_cover_fragments(
+    env: &Env,
     beam_paths: &beamtalk_cli::repl_startup::BeamPaths,
     runtime_dir: &std::path::Path,
 ) -> (String, String) {
-    if std::env::var("BUNIT_COVER").is_err() {
+    if !env.is_set("BUNIT_COVER") {
         return (String::new(), String::new());
     }
 
@@ -336,7 +379,7 @@ fn bunit_cover_fragments(
 /// Calls the `BUnit` runner directly, bypassing `EUnit` wrappers. The runner
 /// discovers test classes, executes them with the specified concurrency level,
 /// and returns aggregated results as JSON.
-fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
+fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     debug!("Running BUnit tests with jobs={}", pipeline.jobs);
 
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
@@ -362,8 +405,28 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
     // contributes to the Erlang coverage badge — mirroring the existing
     // STDLIB_COVER / E2E_COVER passes. The exported bunit.coverdata is picked
     // up by `just coverage-all`'s wildcard merge.
-    let (cover_preamble, cover_epilogue) = bunit_cover_fragments(&beam_paths, &runtime_dir);
+    let (cover_preamble, cover_epilogue) = bunit_cover_fragments(env, &beam_paths, &runtime_dir);
 
+    // BT-6061: `--profile` runs the same call under a profile window. The
+    // runtime renders the table text; this prints it after a marker line.
+    let jobs = pipeline.jobs;
+    let (run_expr, profile_text_cmd) = if pipeline.profile {
+        (
+            format!(
+                "beamtalk_test_runner:profile_run(fun() -> \
+                 beamtalk_test_runner:run_classes(TestClasses, {jobs}) end)"
+            ),
+            format!(
+                "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n{PROFILE_TEXT_END}~n\", \
+                 [beamtalk_tracing:profile_text(maps:get(profile, Result))]), "
+            ),
+        )
+    } else {
+        (
+            format!("beamtalk_test_runner:run_classes(TestClasses, {jobs})"),
+            String::new(),
+        )
+    };
     // `beamtalk test` runs no workspace supervisor, so nothing registers the
     // workspace callback. Register `beamtalk_workspace_callback_impl` when its code is loadable so
     // the runtime's pure classification/compile calls answer as they did before they
@@ -379,16 +442,16 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
          {hex_deps_start_cmd}\
          {load_cmd}\
          {class_list_cmd}\
-         Result = beamtalk_test_runner:run_classes(TestClasses, {jobs}), \
+         Result = {run_expr}, \
          JSON = beamtalk_test_runner:result_to_json(Result), \
          io:format(\"~s~n\", [JSON]), \
+         {profile_text_cmd}\
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:result_has_passed(Result) of true -> 0; _ -> 1 end).",
-        jobs = pipeline.jobs,
-        raw_mfa = pipeline.raw_mfa
+        raw_mfa = pipeline.raw_mfa,
     );
 
-    let mut cmd = build_beam_test_command(pipeline, &pa_args, &eval_cmd);
+    let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
     let output = cmd
         .output()
@@ -401,7 +464,7 @@ fn run_bunit_tests(pipeline: &TestPipeline) -> Result<BunitResult> {
     debug!("BUnit stdout: {}", stdout);
     debug!("BUnit stderr: {}", stderr);
 
-    parse_bunit_result_json(&stdout, &stderr)
+    parse_bunit_result_json(&stdout, &stderr, pipeline.profile)
 }
 
 /// Parse `EUnit`'s summary line from verbose output to extract test counts.
@@ -559,7 +622,7 @@ fn parse_eunit_module_sections(
 /// Executes `eunit:test/2` for each discovered native test module and
 /// collects per-module pass/fail counts by parsing `EUnit`'s verbose
 /// summary output.
-fn run_native_eunit_tests(pipeline: &TestPipeline) -> Result<NativeEunitResult> {
+fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEunitResult> {
     debug!(
         count = pipeline.native_test_modules.len(),
         "Running native EUnit tests"
@@ -607,7 +670,7 @@ fn run_native_eunit_tests(pipeline: &TestPipeline) -> Result<NativeEunitResult> 
          init:stop(case HasFailed of true -> 1; false -> 0 end)."
     );
 
-    let mut cmd = build_beam_test_command(pipeline, &pa_args, &eval_cmd);
+    let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
     let output = cmd
         .output()
@@ -755,7 +818,7 @@ mod tests {
     #[test]
     fn test_parse_bunit_result_json_with_class_field() {
         let json = r#"{"total":3,"passed":2,"failed":1,"skipped":0,"duration":0.5,"tests":[{"name":"testAdd","class":"MathTest","status":"pass"},{"name":"testSub","class":"MathTest","status":"fail","error":"expected 1 got 2"},{"name":"testConcat","class":"StringTest","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "").unwrap();
+        let result = parse_bunit_result_json(json, "", false).unwrap();
         assert_eq!(result.total, 3);
         assert_eq!(result.passed, 2);
         assert_eq!(result.failed, 1);
@@ -772,8 +835,29 @@ mod tests {
     fn test_parse_bunit_result_json_without_class_field() {
         // Older runners may omit the class field — name-only fallback
         let json = r#"{"total":1,"passed":1,"failed":0,"skipped":0,"duration":0.1,"tests":[{"name":"testFoo","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "").unwrap();
+        let result = parse_bunit_result_json(json, "", false).unwrap();
         assert_eq!(result.tests[0].class, None);
         assert_eq!(result.tests[0].name, "testFoo");
+    }
+
+    #[test]
+    fn test_parse_profiled_result_reads_the_table_between_the_markers() {
+        let stdout = format!(
+            "{{\"total\":1,\"passed\":1,\"failed\":0,\"skipped\":0,\"duration\":0.1,\"tests\":[],\"profile\":{{\"wall_ms\":1.0,\"methods\":[]}}}}\n\
+             {PROFILE_TEXT_MARKER}\nProfile: 1.000 ms wall\n{PROFILE_TEXT_END}\nlater output\n"
+        );
+        let result = parse_bunit_result_json(&stdout, "", true).unwrap();
+        let profile = result.profile.expect("profile");
+        assert_eq!(profile.text, "Profile: 1.000 ms wall");
+        assert_eq!(profile.json["wall_ms"], 1.0);
+    }
+
+    #[test]
+    fn test_parse_profiled_result_without_a_profile_keeps_the_counts() {
+        // The runner's degraded counts-only document has no `profile`.
+        let json = r#"{"total":2,"passed":2,"failed":0,"skipped":0,"duration":0.1,"tests":[]}"#;
+        let result = parse_bunit_result_json(json, "", true).unwrap();
+        assert_eq!(result.total, 2);
+        assert!(result.profile.is_none());
     }
 }

@@ -18,6 +18,7 @@
 //! fetch. Its visit order is observable (compile order, which requirer a
 //! conflict names), pinned by `walker_differential_tests`.
 
+use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
@@ -65,6 +66,7 @@ struct DepNode {
 /// - The same package appears at different versions (single-version violation)
 /// - A dependency's directory or manifest is missing/invalid
 pub fn resolve_dependency_graph(
+    env: &Env,
     project_root: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<Vec<ResolvedDependency>> {
@@ -85,7 +87,7 @@ pub fn resolve_dependency_graph(
 
     // Phase 1: Discover the full dependency graph
     let (graph, new_lock_entries) =
-        discover_dependency_graph(project_root, &root_manifest, &lockfile)?;
+        discover_dependency_graph(env, project_root, &root_manifest, &lockfile)?;
 
     // Update lockfile with any newly resolved git/registry deps
     if !new_lock_entries.is_empty() {
@@ -165,6 +167,7 @@ pub fn resolve_dependency_graph(
 /// whatever the lock does not pin. Returns the discovered graph and the lock
 /// entries produced along the way; nothing is written to disk here.
 fn discover_dependency_graph(
+    env: &Env,
     project_root: &Utf8Path,
     root_manifest: &ParsedManifest,
     lockfile: &Lockfile,
@@ -182,13 +185,14 @@ fn discover_dependency_graph(
         // manifest's `[registry]` governs the whole graph — a transitive
         // dependency cannot redirect resolution to a registry of its own.
         registry_location: registry::resolve_registry_location(
+            env,
             project_root,
             root_manifest.registry.as_ref(),
         ),
-        registry_identity: registry::registry_identity(root_manifest.registry.as_ref()),
+        registry_identity: registry::registry_identity(env, root_manifest.registry.as_ref()),
     };
 
-    discover_deps(&mut ctx, project_root, &root_name, root_manifest, None)?;
+    discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None)?;
     Ok((ctx.graph, ctx.new_lock_entries))
 }
 
@@ -229,6 +233,7 @@ pub(crate) struct Relocked {
 /// such entry, for `Unlock::Subtree` only those the updated package used to
 /// pull in (a package dropped by its new version).
 pub(crate) fn relock_dependency_graph(
+    env: &Env,
     project_root: &Utf8Path,
     unlock: &Unlock<'_>,
 ) -> Result<Relocked> {
@@ -263,7 +268,7 @@ pub(crate) fn relock_dependency_graph(
     }
 
     let (graph, new_lock_entries) =
-        discover_dependency_graph(project_root, &root_manifest, &lockfile)?;
+        discover_dependency_graph(env, project_root, &root_manifest, &lockfile)?;
     for entry in new_lock_entries {
         lockfile.insert(entry);
     }
@@ -543,6 +548,7 @@ fn check_path_dep_in_scope(
 /// Detects cycles via `discovery_stack` and version conflicts via stored versions.
 /// Git dependencies that haven't been cloned yet are automatically fetched.
 fn discover_deps(
+    env: &Env,
     ctx: &mut DiscoveryContext<'_>,
     parent_root: &Utf8Path,
     parent_name: &str,
@@ -569,6 +575,7 @@ fn discover_deps(
                 // the version comparison, so differing versions still report
                 // as a version conflict.
                 discover_single_dep(
+                    env,
                     ctx,
                     dep_name,
                     &dep_root,
@@ -619,6 +626,7 @@ fn discover_deps(
                 });
 
                 discover_single_dep(
+                    env,
                     ctx,
                     dep_name,
                     &checkout_root,
@@ -642,9 +650,10 @@ fn discover_deps(
                 {
                     continue;
                 }
-                let checkout_root = resolve_registry_dep(ctx, dep_name, version, parent_name)?;
+                let checkout_root = resolve_registry_dep(env, ctx, dep_name, version, parent_name)?;
 
                 discover_single_dep(
+                    env,
                     ctx,
                     dep_name,
                     &checkout_root,
@@ -671,6 +680,7 @@ fn discover_deps(
 /// and the checked-out package's own declared version is validated against
 /// the request.
 fn resolve_registry_dep(
+    env: &Env,
     ctx: &mut DiscoveryContext<'_>,
     dep_name: &str,
     version: &str,
@@ -706,6 +716,7 @@ fn resolve_registry_dep(
         }
         _ => {
             let release = registry::resolve_release(
+                env,
                 ctx.project_root,
                 &ctx.registry_location,
                 dep_name,
@@ -812,6 +823,7 @@ pub(crate) fn check_package_name(
 /// then recurses into the dependency's own dependencies.
 #[allow(clippy::too_many_arguments)] // one per facet of the edge being walked
 fn discover_single_dep(
+    env: &Env,
     ctx: &mut DiscoveryContext<'_>,
     dep_name: &str,
     dep_root: &Utf8Path,
@@ -889,7 +901,7 @@ fn discover_single_dep(
     // Recurse into this dependency's own dependencies
     if has_transitive_deps {
         ctx.discovery_stack.push(dep_name.to_string());
-        discover_deps(ctx, dep_root, dep_name, &dep_manifest, scope)?;
+        discover_deps(env, ctx, dep_root, dep_name, &dep_manifest, scope)?;
         ctx.discovery_stack.pop();
     }
 
@@ -1003,6 +1015,7 @@ mod tests {
 
     #[test]
     fn test_circular_dependency_detection() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
 
         // Create A and B that depend on each other
@@ -1051,7 +1064,7 @@ pkg_a = {{ path = "{a_path_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1064,6 +1077,7 @@ pkg_a = {{ path = "{a_path_str}" }}"#
 
     #[test]
     fn test_version_conflict_detection() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
 
         // Create shared dep at version 0.1.0
@@ -1123,7 +1137,7 @@ pkg_b = {{ path = "{b_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1138,6 +1152,7 @@ pkg_b = {{ path = "{b_str}" }}"#
 
     #[test]
     fn test_diamond_deps_same_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Diamond: root -> A, root -> B, A -> shared, B -> shared (same version)
         let temp = TempDir::new().unwrap();
 
@@ -1192,7 +1207,7 @@ pkg_b = {{ path = "{b_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "Diamond deps with same version should work: {:?}",
@@ -1230,6 +1245,7 @@ pkg_b = {{ path = "{b_str}" }}"#
 
     #[test]
     fn test_no_dependencies() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = temp.path();
         write_manifest(root, "my_app", "0.1.0", "");
@@ -1237,22 +1253,24 @@ pkg_b = {{ path = "{b_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root.to_path_buf()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options).unwrap();
+        let result = resolve_dependency_graph(env, &root_path, &options).unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_no_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options).unwrap();
+        let result = resolve_dependency_graph(env, &root_path, &options).unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_self_dependency_detected() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("my_app");
         fs::create_dir_all(&root).unwrap();
@@ -1271,7 +1289,7 @@ my_app = {{ path = "{root_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1282,6 +1300,7 @@ my_app = {{ path = "{root_str}" }}"#
 
     #[test]
     fn test_transitive_chain_ordering() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A -> B -> C -> D (four-level chain)
         let temp = TempDir::new().unwrap();
 
@@ -1331,7 +1350,7 @@ pkg_b = {{ path = "{b_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "Transitive chain should resolve: {:?}",
@@ -1349,6 +1368,7 @@ pkg_b = {{ path = "{b_str}" }}"#
     /// `resolve_path_dependencies` covered in `path.rs`'s own tests.
     #[test]
     fn test_resolve_dependency_graph_records_dep_stubs_dir() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
 
         let dep_dir = temp.path().join("dep_pkg");
@@ -1371,7 +1391,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let resolved = resolve_dependency_graph(&root_path, &options).unwrap();
+        let resolved = resolve_dependency_graph(env, &root_path, &options).unwrap();
         assert_eq!(resolved.len(), 1);
         assert_eq!(
             resolved[0].stubs_dir,
@@ -1419,11 +1439,12 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// trait's provided method.
     #[test]
     fn test_resolve_dependency_graph_flattens_transitive_dep_trait() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = transitive_trait_project(&temp);
         let options = beamtalk_core::CompilerOptions::default();
 
-        let resolved = resolve_dependency_graph(&root, &options)
+        let resolved = resolve_dependency_graph(env, &root, &options)
             .expect("pkg_b must compile against pkg_a's trait");
         let b = resolved.iter().find(|d| d.name == "pkg_b").unwrap();
         let widget = b
@@ -1494,11 +1515,12 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// codegen.
     #[test]
     fn test_resolve_dependency_graph_ignores_unrelated_same_named_class() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = same_named_handler_project(&temp);
         let options = beamtalk_core::CompilerOptions::default();
 
-        let resolved = resolve_dependency_graph(&root, &options).unwrap();
+        let resolved = resolve_dependency_graph(env, &root, &options).unwrap();
         let names: Vec<&str> = resolved.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1534,10 +1556,11 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// already reads from their own corpora.
     #[test]
     fn test_dependency_corpus_lists_only_its_own_classes() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = same_named_handler_project(&temp);
         let options = beamtalk_core::CompilerOptions::default();
-        resolve_dependency_graph(&root, &options).unwrap();
+        resolve_dependency_graph(env, &root, &options).unwrap();
 
         let layout = beamtalk_core::build_layout::BuildLayout::new(&root);
         let mut all_entries = Vec::new();
@@ -1661,6 +1684,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// pkg_a`) names its path; the diamond skip must not hide it.
     #[test]
     fn test_git_dependency_cycle_names_the_cycle_path() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let a_dir = TempDir::new().unwrap();
         let b_dir = TempDir::new().unwrap();
         init_repo(&a_dir);
@@ -1696,8 +1720,9 @@ dep_pkg = {{ path = "{dep_str}" }}"#
             &format!("[dependencies]\npkg_a = {{ git = \"{a_url}\", tag = \"v1.0.0\" }}"),
         );
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
-        let err = resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
-            .unwrap_err();
+        let err =
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+                .unwrap_err();
         let err = crate::commands::test_support::flat_report(&err);
         assert!(
             err.contains("Circular dependency detected: pkg_a -> pkg_b -> pkg_a"),
@@ -1736,6 +1761,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// the path is absolute or climbs out with `..`.
     #[test]
     fn test_fetched_package_path_dep_outside_its_checkout_is_refused() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let absolute = |_: &Utf8Path, victim: &Utf8Path| {
             format!("[dependencies]\nvictim = {{ path = '{victim}' }}\n")
         };
@@ -1756,9 +1782,10 @@ dep_pkg = {{ path = "{dep_str}" }}"#
             ("relative", &relative),
         ] {
             let (_top, root, victim, _evil) = project_with_fetched_dep(deps);
-            let err = resolve_dependency_graph(&root, &beamtalk_core::CompilerOptions::default())
-                .err()
-                .unwrap_or_else(|| panic!("{label}: the outside package was resolved"));
+            let err =
+                resolve_dependency_graph(env, &root, &beamtalk_core::CompilerOptions::default())
+                    .err()
+                    .unwrap_or_else(|| panic!("{label}: the outside package was resolved"));
             let msg = err.to_string();
             assert!(msg.contains("'victim'"), "{label}: {msg}");
             assert!(
@@ -1778,6 +1805,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
     /// monorepo subpackage) still resolves; only leaving the checkout is refused.
     #[test]
     fn test_fetched_package_path_dep_inside_its_checkout_is_allowed() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_top, root, _victim, evil) = project_with_fetched_dep(|_, _| String::new());
         // Re-commit `evil` with a subpackage it depends on by relative path.
         let evil_path = evil.path();
@@ -1794,7 +1822,8 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         run_git(evil_path, &["tag", "-f", "-m", "v1.0.0", "v1.0.0"]);
 
         let resolved =
-            resolve_dependency_graph(&root, &beamtalk_core::CompilerOptions::default()).unwrap();
+            resolve_dependency_graph(env, &root, &beamtalk_core::CompilerOptions::default())
+                .unwrap();
         let names: Vec<&str> = resolved.iter().map(|d| d.name.as_str()).collect();
         assert!(
             names.contains(&"sub") && names.contains(&"evil"),
@@ -1804,6 +1833,7 @@ dep_pkg = {{ path = "{dep_str}" }}"#
 
     #[test]
     fn test_git_dep_auto_cloned_during_resolve() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Create a git repo that acts as a dependency
         let (_git_dir, url, _sha) = create_git_dep_repo("my_git_dep", "0.1.0", "");
 
@@ -1833,7 +1863,7 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
         );
 
         // resolve_dependency_graph should auto-clone the git dep
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "Git dep should be auto-cloned: {:?}",
@@ -1859,7 +1889,7 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
 
     /// Two path packages `a` and `b` that each require `shared` — `a_spec` and
     /// `b_spec` are the dependency specs — resolve to an error naming both.
-    fn resolve_two_requirers(a_spec: &str, b_spec: &str) -> String {
+    fn resolve_two_requirers(env: &Env, a_spec: &str, b_spec: &str) -> String {
         let ws = TempDir::new().unwrap();
         let mk = |name: &str, spec: &str| {
             let dir = ws.path().join(name);
@@ -1884,7 +1914,7 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
         );
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
-        let err = resolve_dependency_graph(&root_path, &options)
+        let err = resolve_dependency_graph(env, &root_path, &options)
             .expect_err("two sources for one name must be rejected");
         format!("{err:?}")
     }
@@ -1892,9 +1922,11 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
     /// BT-5073: same name + same declared version from two git tags.
     #[test]
     fn test_source_conflict_git_vs_git() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_d1, url1, _) = create_git_dep_repo("shared", "1.0.0", "");
         let (_d2, url2, _) = create_marked_git_dep_repo("shared", "1.0.0", "");
         let err = resolve_two_requirers(
+            env,
             &format!("{{ git = \"{url1}\", tag = \"v1.0.0\" }}"),
             &format!("{{ git = \"{url2}\", tag = \"v1.0.0\" }}"),
         );
@@ -1905,11 +1937,13 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
     /// BT-5073: a path source and a git source for one name.
     #[test]
     fn test_source_conflict_path_vs_git() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_d1, url1, _) = create_git_dep_repo("shared", "1.0.0", "");
         let shared = TempDir::new().unwrap();
         write_manifest(shared.path(), "shared", "1.0.0", "");
         let shared_str = to_forward_slash(shared.path().to_str().unwrap());
         let err = resolve_two_requirers(
+            env,
             &format!("{{ path = \"{shared_str}\" }}"),
             &format!("{{ git = \"{url1}\", tag = \"v1.0.0\" }}"),
         );
@@ -1919,6 +1953,7 @@ my_git_dep = {{ git = "{url}", tag = "v1.0.0" }}"#
 
     #[test]
     fn test_transitive_git_dep_auto_cloned() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Create the leaf git dep
         let (_leaf_dir, leaf_url, _leaf_sha) = create_git_dep_repo("leaf_dep", "0.1.0", "");
 
@@ -1953,7 +1988,7 @@ middle = {{ path = "{middle_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root.clone()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "Transitive git dep should be auto-cloned: {:?}",
@@ -2018,6 +2053,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_resolves_and_writes_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
         let (_index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2031,7 +2067,7 @@ middle = {{ path = "{middle_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root.clone()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "Registry dep should resolve: {:?}",
@@ -2064,6 +2100,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_lockfile_round_trip() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, _sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
         let (_index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2075,7 +2112,8 @@ middle = {{ path = "{middle_str}" }}"#
         write_registry_project(&root, &index_root, "my_pkg", "1.0.0");
         let root_path = Utf8PathBuf::from_path_buf(root.clone()).unwrap();
 
-        resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default()).unwrap();
+        resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+            .unwrap();
 
         // Reading the lockfile back preserves the registry version and which
         // registry produced it.
@@ -2093,6 +2131,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_resolves_from_lockfile_without_index() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, _sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
         let (index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2106,14 +2145,14 @@ middle = {{ path = "{middle_str}" }}"#
         let options = beamtalk_core::CompilerOptions::default();
 
         // First resolve populates the lockfile and the checkout.
-        resolve_dependency_graph(&root_path, &options).unwrap();
+        resolve_dependency_graph(env, &root_path, &options).unwrap();
         assert!(root.join("beamtalk.lock").exists());
 
         // Destroy the index entirely — a locked build must not need it.
         index_dir.close().unwrap();
         assert!(!index_root.exists(), "index should be gone");
 
-        let result = resolve_dependency_graph(&root_path, &options);
+        let result = resolve_dependency_graph(env, &root_path, &options);
         assert!(
             result.is_ok(),
             "A lockfile hit should bypass the registry index: {:?}",
@@ -2156,6 +2195,7 @@ middle = {{ path = "{middle_str}" }}"#
     /// the reference asked for — leaving the old version on disk.
     #[test]
     fn test_registry_dep_version_bump_refetches_checkout() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url) = create_two_version_repo("my_pkg");
         let (_index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2171,7 +2211,7 @@ middle = {{ path = "{middle_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root.clone()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        resolve_dependency_graph(&root_path, &options).unwrap();
+        resolve_dependency_graph(env, &root_path, &options).unwrap();
         let checkout_manifest = beamtalk_core::build_layout::BuildLayout::new(&root_path)
             .dep_checkout_dir("my_pkg")
             .join("beamtalk.toml");
@@ -2184,7 +2224,7 @@ middle = {{ path = "{middle_str}" }}"#
 
         // Bump the manifest to 2.0.0 and re-resolve.
         write_registry_project(&root, &index_root, "my_pkg", "2.0.0");
-        resolve_dependency_graph(&root_path, &options)
+        resolve_dependency_graph(env, &root_path, &options)
             .expect("version bump should re-resolve cleanly");
 
         assert!(
@@ -2211,6 +2251,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_version_mismatch_is_an_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The repo's package declares 0.1.0, but the index advertises the same
         // tag as version 2.0.0 — a packaging error we must not build through.
         let (_git_dir, url, _sha) = create_git_dep_repo("my_pkg", "0.1.0", "");
@@ -2224,8 +2265,9 @@ middle = {{ path = "{middle_str}" }}"#
         write_registry_project(&root, &index_root, "my_pkg", "2.0.0");
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
 
-        let err = resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
-            .unwrap_err();
+        let err =
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+                .unwrap_err();
         let msg = format!("{err:?}")
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -2237,6 +2279,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_unknown_version_lists_available() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, _sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
         let (_index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2248,8 +2291,9 @@ middle = {{ path = "{middle_str}" }}"#
         write_registry_project(&root, &index_root, "my_pkg", "9.9.9");
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
 
-        let err = resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
-            .unwrap_err();
+        let err =
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+                .unwrap_err();
         let msg = format!("{err:?}")
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -2262,6 +2306,7 @@ middle = {{ path = "{middle_str}" }}"#
     /// own, which would let a package choose where its own deps come from.
     #[test]
     fn test_transitive_registry_dep_uses_root_registry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, _sha) = create_git_dep_repo("leaf_pkg", "1.0.0", "");
         let (_index_dir, index_root) = create_registry_index(
             "leaf_pkg",
@@ -2297,7 +2342,7 @@ middle = {{ path = "{middle_str}" }}"#
 
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
         let resolved =
-            resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
                 .expect("root registry should govern the whole graph");
 
         let names: Vec<&str> = resolved.iter().map(|r| r.name.as_str()).collect();
@@ -2315,6 +2360,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_registry_dep_unknown_package_errors() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_git_dir, url, _sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
         let (_index_dir, index_root) = create_registry_index(
             "my_pkg",
@@ -2326,8 +2372,9 @@ middle = {{ path = "{middle_str}" }}"#
         write_registry_project(&root, &index_root, "other_pkg", "1.0.0");
         let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
 
-        let err = resolve_dependency_graph(&root_path, &beamtalk_core::CompilerOptions::default())
-            .unwrap_err();
+        let err =
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+                .unwrap_err();
         let msg = format!("{err:?}")
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -2349,6 +2396,7 @@ middle = {{ path = "{middle_str}" }}"#
     /// registry's git URL even after the configured registry changed.
     #[test]
     fn test_registry_switch_forces_reresolution() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Distinct marker content, not just distinct directories: two repos
         // created back-to-back with byte-identical trees, authors, and commit
         // messages can hash to the *same* commit SHA when created within the
@@ -2374,7 +2422,7 @@ middle = {{ path = "{middle_str}" }}"#
         let root_path = Utf8PathBuf::from_path_buf(root.clone()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        resolve_dependency_graph(&root_path, &options).unwrap();
+        resolve_dependency_graph(env, &root_path, &options).unwrap();
         let lock = Lockfile::read(&root_path).unwrap().unwrap();
         let entry = lock.get("my_pkg").unwrap();
         assert_eq!(entry.url, url_a);
@@ -2387,7 +2435,7 @@ middle = {{ path = "{middle_str}" }}"#
         // Point the project at registry B — same requested version, different
         // registry, different git URL for that version.
         write_registry_project(&root, &index_root_b, "my_pkg", "1.0.0");
-        resolve_dependency_graph(&root_path, &options)
+        resolve_dependency_graph(env, &root_path, &options)
             .expect("switching registries should re-resolve cleanly");
 
         let lock = Lockfile::read(&root_path).unwrap().unwrap();
@@ -2418,6 +2466,7 @@ middle = {{ path = "{middle_str}" }}"#
 
     #[test]
     fn test_resolve_missing_dep_directory() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         write_manifest(
@@ -2429,7 +2478,7 @@ utils = { path = "../nonexistent" }"#,
         );
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&project_root, &options);
+        let result = resolve_dependency_graph(env, &project_root, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -2440,6 +2489,7 @@ utils = { path = "../nonexistent" }"#,
 
     #[test]
     fn test_resolve_missing_dep_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2456,7 +2506,7 @@ utils = { path = "utils" }"#,
         );
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&project_root, &options);
+        let result = resolve_dependency_graph(env, &project_root, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -2467,6 +2517,7 @@ utils = { path = "utils" }"#,
 
     #[test]
     fn test_resolve_mismatched_package_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2484,7 +2535,7 @@ utils = { path = "utils" }"#,
         );
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&project_root, &options);
+        let result = resolve_dependency_graph(env, &project_root, &options);
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -2495,6 +2546,7 @@ utils = { path = "utils" }"#,
 
     #[test]
     fn test_resolve_dep_with_no_source_files() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2512,7 +2564,7 @@ utils = { path = "utils" }"#,
         );
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = resolve_dependency_graph(&project_root, &options).unwrap();
+        let result = resolve_dependency_graph(env, &project_root, &options).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "utils");
         // No source files means no class index entries
@@ -2522,6 +2574,7 @@ utils = { path = "utils" }"#,
     /// A dependency with no `[stubs]` section resolves to `stubs_dir: None`.
     #[test]
     fn test_resolve_dep_without_stubs_section_is_none() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2538,7 +2591,7 @@ dep_pkg = { path = "dep_pkg" }"#,
         );
 
         let options = beamtalk_core::CompilerOptions::default();
-        let result = resolve_dependency_graph(&project_root, &options).unwrap();
+        let result = resolve_dependency_graph(env, &project_root, &options).unwrap();
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].stubs_dir, None);
@@ -2557,6 +2610,7 @@ dep_pkg = { path = "dep_pkg" }"#,
     #[test]
     #[ignore = "requires erlc"]
     fn test_full_path_dep_compilation() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2587,7 +2641,7 @@ dep_utils = { path = "dep_utils" }"#,
         let options = beamtalk_core::CompilerOptions::default();
 
         // Resolve and compile dependencies
-        let result = resolve_dependency_graph(&project_root, &options).unwrap();
+        let result = resolve_dependency_graph(env, &project_root, &options).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "dep_utils");
 

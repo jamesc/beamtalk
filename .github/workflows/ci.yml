@@ -5,7 +5,7 @@ name: CI
 
 # docs/learning/** is put back after '!docs/**' (a later pattern overrides an
 # earlier one): its fixtures and chapters feed the MCP example corpus that
-# `just build` generates (build-corpus, BT-4614) and test-integration's
+# `just build` generates (build-corpus, BT-4614) and test-integration-a's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
@@ -47,7 +47,8 @@ on:
   # The merge queue's test commit (BT-5247): the PR on top of main and every PR
   # ahead of it in the queue. `ci-ok` is a required check, so it must report on
   # this commit or the queue stalls. The `changes` job treats it like a push to
-  # main: the full Linux suite, every OTP in the window. The Rust corpus tier
+  # main: the full Linux suite, every OTP in the window (BT-6082: a queue entry
+  # keeps the window it ran before; ADR 0159 open question 9). The Rust corpus tier
   # (`test-corpus`) runs here when scripts/ci/corpus-gate.sh matches the entry's
   # combined change (BT-5915), so a corpus break cannot reach main. Never
   # path-filtered: a required check that never starts stalls the queue.
@@ -57,7 +58,8 @@ on:
 
 # PR runs cancel the superseded run for the same PR. A push to main is keyed on
 # its own SHA and never cancelled: main is the safety net for everything the PR
-# path skips (the older OTP, path-gated jobs), so every merge must get a complete
+# path skips (path-gated jobs; since BT-6082 not the older OTP, which runs
+# nightly and before a release), so every merge must get a complete
 # verdict even when the next merge lands minutes later (BT-4209). A merge-group
 # run is keyed on its SHA the same way (BT-5247): each queue entry has its own
 # test commit, so no entry cancels another or a PR run. This workflow never
@@ -86,7 +88,9 @@ jobs:
   # do never takes a runner (it used to occupy one just to exit from a
   # step-level filter). On a push to main (or a workflow_dispatch, or a
   # merge_group run in the merge queue) every path gate is true: main runs
-  # the full Linux suite, for every OTP in the window. macOS, Windows and the
+  # the full Linux suite, on the newest OTP in the window (BT-6082; the whole
+  # window runs nightly, before a release, and on a PR that changes the window
+  # files, see `otp_window`). macOS, Windows and the
   # desktop tests are ci-platforms.yml's (schedule / workflow_dispatch / the
   # `ci:all-platforms` PR label); only the ubuntu desktop leg for a PR touching
   # the desktop app's own paths stays here.
@@ -108,7 +112,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       # The core-diff snapshot pipelines changed: core-diff-modes has work.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
-      # docs/learning/ or the doctest pipeline changed: test-integration
+      # docs/learning/ or the doctest pipeline changed: test-integration-a
       # runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
@@ -133,6 +137,11 @@ jobs:
       # entry (BT-5915): test-corpus runs. Computed only for merge_group; fails
       # closed (true) if the diff cannot be read. Unused on a PR or a push.
       corpus: ${{ steps.filter.outputs.corpus }}
+      # The BEAM suites run on every OTP in the window, not just the newest
+      # (BT-6082, ADR 0159 decision 2): a PR that changes otp-support.toml,
+      # .tool-versions or runtime/rebar.config*, a manual dispatch or a
+      # merge-queue run. False on a push to main: one OTP, as on a PR.
+      otp_window: ${{ steps.filter.outputs.otp_window }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,6 +162,12 @@ jobs:
               # queue's test commit, BT-5247): the full Linux suite; no
               # desktop (ci-platforms.yml's).
               corpus=true
+              # BT-6082: a push to main runs one OTP version; the window runs
+              # nightly and before a release. A manual dispatch asks for the
+              # whole run, and a queue entry keeps the window it ran before
+              # (ADR 0159 open question 9: the queue is off and decides later).
+              otp_window=true
+              if [ "$EVENT_NAME" = push ]; then otp_window=false; fi
               if [ "$EVENT_NAME" = merge_group ]; then
                 # Fail closed: any problem reading the diff runs the tier.
                 if git fetch --depth=1 origin "$QUEUE_BASE_SHA" &&
@@ -164,6 +179,7 @@ jobs:
                 echo "desktop=false"
                 echo "code=true"
                 echo "corpus=$corpus"
+                echo "otp_window=$otp_window"
                 for k in core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
               } >> "$GITHUB_OUTPUT"
               exit 0
@@ -191,6 +207,7 @@ jobs:
             {
               for k in code desktop core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
               echo "corpus=false"
+              echo "otp_window=true"
             } >> "$GITHUB_OUTPUT"
             cat "$GITHUB_OUTPUT"
             exit 0
@@ -238,6 +255,15 @@ jobs:
             'crates/*' Cargo.toml Cargo.lock 'runtime/*' 'stdlib/*')
 
           runtime=$(flag matches 'runtime/*')
+
+          # BT-6082 (ADR 0159 decision 2): the files that define the OTP
+          # support window and what builds against it. A PR that changes one
+          # runs the BEAM suites on every OTP in the window, since a push to
+          # main no longer does. otp-support.toml is read by the matrix itself;
+          # .tool-versions pins the toolchain OTP; rebar.config* pins the
+          # runtime's dependencies and OTP-facing build options.
+          otp_window=$(flag matches otp-support.toml .tool-versions \
+              'runtime/rebar.config*')
 
           # Anything that changes the release Rust build or what
           # `just check-release-build` scans: the crates, the manifests,
@@ -346,6 +372,7 @@ jobs:
             echo "fixture_readers=$fixture_readers"
             echo "cluster=$cluster"
             echo "corpus=false"
+            echo "otp_window=$otp_window"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -485,8 +512,8 @@ jobs:
       # checks). So a PR — whose test-dialyzer only runs when runtime/
       # changed, while any codegen change can alter the specs — validates
       # them once here on the .tool-versions OTP, and a push to main /
-      # workflow_dispatch validates them on every OTP in the window, in
-      # test-dialyzer (BT-4379), keeping this PR-critical job no longer on
+      # workflow_dispatch validates them in test-dialyzer on the OTP(s) of
+      # its matrix (BT-4379; the older OTP's run is nightly's, BT-6082), keeping this PR-critical job no longer on
       # main than it needs to be. Needs the beamtalk binary + stdlib (built
       # via coverage-build, no --all-targets) and escript — both available.
       - name: Dialyzer spec validation (generated -spec attributes)
@@ -577,7 +604,7 @@ jobs:
         run: just test-fixture-readers
 
       # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
-      # test writes under it instead of a BeamtalkHomeOverride temp home.
+      # test writes under it instead of a BeamtalkPaths temp home.
       # Builds `beamtalk-cli`'s unit-test binary (the nextest run above builds
       # it with the whole workspace's features, so cargo may rebuild it) and
       # runs ~1,700 tests in about 20 s.
@@ -781,16 +808,19 @@ jobs:
         with:
           erlang: 'false'
 
-      # A PR gets only the newest OTP in the window (`last` after the numeric
-      # sort); a push to main gets the full window. See the comment above
-      # test-beam.
+      # BT-6082 (ADR 0159 decision 2): the newest OTP in the window (`last`
+      # after the numeric sort), unless `changes` says the full window runs
+      # (`otp_window`: a PR that touches the window files, a manual dispatch,
+      # or a merge-queue run). A push to main runs one OTP, as a PR does; the
+      # whole window runs nightly (nightly.yml) and before a release
+      # (release.yml). See the comment above test-beam.
       - name: Compute OTP support-window matrix
         id: otp-matrix
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          FULL_WINDOW: ${{ needs.changes.outputs.otp_window }}
         run: |
           matrix="$(just otp-matrix)"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$FULL_WINDOW" != "true" ]; then
             matrix="$(jq -c 'sort_by(tonumber) | [last]' <<< "$matrix")"
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -800,16 +830,18 @@ jobs:
   # Each job restores Rust + Erlang caches and does a fast incremental build (~40s).
   # Rust unit tests already run in the 'lint' / 'test-rust' jobs above (and ci-platforms.yml's 'platform-check').
   #
-  # test-beam, test-runtime and test-dialyzer additionally run across every
-  # OTP major in the otp-matrix job's window (ADR 0125 §3.1) — at minimum
-  # `just test`'s Erlang-touching stages and `just dialyzer` itself, per
-  # BT-3572's acceptance criteria. That full window runs on every push to main
-  # (post-merge); a pull request runs only the newest OTP in it (BT-4209), to
-  # keep the PR fan-out small. The nightly workflow does not cover the older
-  # OTPs (it runs the single .tool-versions OTP on macOS/Windows), so main is
-  # where an older-OTP regression is caught. test-integration stays pinned
-  # to `.tool-versions`'s single OTP: its suites exercise the workspace/REPL/MCP
-  # wire protocol, not OTP-version-sensitive compiled output.
+  # test-beam, test-runtime and test-dialyzer run on the newest OTP in the
+  # otp-matrix job's window (ADR 0125 §3.1), on a pull request and on a push to
+  # main alike (ADR 0159 decision 2, BT-6082). The whole window runs when
+  # `changes.otp_window` is true: a PR that changes otp-support.toml,
+  # .tool-versions or runtime/rebar.config*, a manual dispatch, a merge-queue
+  # run. Otherwise it runs nightly (nightly.yml, every OTP, Linux) and before a
+  # release (release.yml), and a push to main has NOT been tested on the older
+  # OTP (docs/development/testing-strategy.md § What each channel has passed).
+  # The steps live in .github/actions/beam-suite-* so nightly.yml runs the very
+  # same ones. test-integration-a/-b stay pinned to `.tool-versions`'s single
+  # OTP: their suites exercise the workspace/REPL/MCP wire protocol, not
+  # OTP-version-sensitive compiled output.
 
   test-beam:
     needs: otp-matrix
@@ -824,47 +856,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
+      - uses: ./.github/actions/beam-suite-beam
         with:
-          otp-version: ${{ matrix.otp }}
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
-          erlang-cache-infix: -otp${{ matrix.otp }}
-
-      - name: Build
-        run: just build
-
-      - name: Test stdlib (compiled language features)
-        run: just test-stdlib
-
-      - name: Test BUnit (TestCase tests)
-        run: just test-bunit
-
-      # ADR 0111 / BT-3136 (confirmed still true as of BT-3149's close-out —
-      # ThreadedIr moving from a per-construct verification-only side
-      # channel to the real emission input for most state-threading codegen
-      # didn't change this job's shape): no separate "verify-threaded-ir"
-      # step here — its only prerequisites are test-stdlib and test-bunit
-      # above, which this job already runs via `cargo run` in the dev
-      # profile (debug_assertions on), so any threaded_ir::verify()
-      # violation already hard-panics one of those two steps. A third
-      # invocation would only recompile the same corpus for zero additional
-      # detection (just's dependency dedup applies within one `just`
-      # invocation, not across separate CI steps/processes — see `just
-      # ci`'s single-invocation use of verify-threaded-ir for the case
-      # where dedup does apply; `just ci-changed` relies on the same
-      # reasoning to justify not adding a separate call after its own
-      # unconditional `just test`, see that recipe's own comment).
-
-      - name: Test metamorphic (BT-3117 — semantics-preserving transforms)
-        run: just test-metamorphic
-
-      - name: Test examples
-        run: just test-examples
-
-      - name: Build examples (BT-4747)
-        run: just build-examples
+          otp: ${{ matrix.otp }}
 
   test-runtime:
     needs: otp-matrix
@@ -879,38 +873,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
+      - uses: ./.github/actions/beam-suite-runtime
         with:
-          otp-version: ${{ matrix.otp }}
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
-          erlang-cache-infix: -otp${{ matrix.otp }}
-
-      - name: Build
-        run: just build
-
-      - name: Test Erlang runtime (unit tests)
-        run: just test-runtime
-
-      # BT-3937: test/sys.config writes warning-level logger output (e.g. the
-      # ERTS `bad_dist_ext` warning behind a killed dist connection on OTP 27)
-      # to beamtalk_test_warnings.log, below the console's error floor.
-      - name: Upload runtime test warning log
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: runtime-test-warnings-otp${{ matrix.otp }}
-          path: runtime/**/beamtalk_test_warnings.log
-          if-no-files-found: warn
+          otp: ${{ matrix.otp }}
 
   test-dialyzer:
     needs: [changes, otp-matrix]
-    # The whole job only runs when runtime/ changed — on main (and on a
-    # workflow_dispatch) that is always true. Its `dialyzer-specs` step runs
-    # only there, across the full OTP window; a PR validates the specs once
-    # in the lint job instead (see the comment there, BT-4379).
-    if: needs.changes.outputs.runtime == 'true'
+    # The whole job only runs when runtime/ changed, or when the OTP window
+    # files did (`otp_window`: a bump of otp-support.toml or .tool-versions must
+    # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
+    # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
+    # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
+    # once in the lint job instead (see the comment there, BT-4379).
+    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -922,41 +897,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
+      - uses: ./.github/actions/beam-suite-dialyzer
         with:
-          otp-version: ${{ matrix.otp }}
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
-          erlang-cache-infix: -otp${{ matrix.otp }}
-
-      - name: Cache Dialyzer PLT
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            runtime/_build/default/*_plt
-          key: ${{ runner.os }}-dialyzer-otp${{ matrix.otp }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-dialyzer-otp${{ matrix.otp }}-beam-${{ hashFiles('.tool-versions') }}-
-
-      - name: Build
-        run: just build
-
-      - name: Dialyzer type checking (Erlang runtime)
-        run: just dialyzer
-
-      - name: Dialyzer spec validation (generated -spec attributes)
-        if: github.event_name != 'pull_request'
-        run: just dialyzer-specs
+          otp: ${{ matrix.otp }}
 
   # ─── Workspace, REPL-protocol, parity and learning-guide tests ────────
-  # One job, one `just build`, for every suite that needs the built stdlib
-  # on `.tool-versions`'s OTP. test-parity and test-learn used to be jobs of
-  # their own, each paying a ~4 min build and a runner slot (BT-4609); PR
-  # wall-clock is dominated by waiting for a free runner, so one job running
-  # them back to back finishes sooner than three queued ones. Every suite
-  # after the build runs even when an earlier one failed (`!cancelled()`
-  # plus a successful build), so one red suite never hides another's verdict.
+  # Two jobs, each with its own `just build`, for the suites that need the
+  # built stdlib on `.tool-versions`'s OTP (ADR 0159 step A, BT-6077). One job
+  # ran all five suites back to back for ~14.6 min (BT-4609 had merged
+  # test-parity and test-learn into it to save two queued builds); once the Rust
+  # job is split that would be the longest job on a PR. The two halves are
+  # balanced by measured suite time (see testing-strategy.md):
+  #   integration-a: REPL protocol, learning guide
+  #   integration-b: MCP, workspace integration, parity
+  # Every suite after the build runs even when an earlier one failed
+  # (`!cancelled()` plus a successful build), so one red suite never hides
+  # another's verdict. Both jobs carry the same gate and the same failure dump.
   #
   # Learning-guide doctests (BT-3927): `just test-learn` compiles every
   # docs/learning/ fixture and runs the chapters' ```beamtalk blocks. On a
@@ -965,7 +921,7 @@ jobs:
   # (the `learn` path gate, BT-4931); on a
   # push to main it always runs, so a compiler change that breaks the guide
   # still surfaces there.
-  test-integration:
+  test-integration-a:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -988,30 +944,70 @@ jobs:
       # BT-5032: `just build` regenerates the checked-in build-stdlib outputs
       # in place, so a stale one would pass every other step; this diffs them
       # against HEAD. Runs on PRs and main alike (generated_builtins.rs,
-      # the .hrl headers and beamtalk_stdlib.app.src).
+      # the .hrl headers and beamtalk_stdlib.app.src). Once, here: both jobs
+      # build the same tree, so integration-b would only repeat it.
       - name: Check generated build-stdlib artifacts are committed
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just verify-generated-builtins
-
-      - name: Test workspace integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-integration
-
-      - name: Test MCP server integration
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-mcp
 
       - name: Test REPL protocol (full pipeline)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: just test-repl-protocol
 
-      - name: Test parity (REPL / MCP / CLI / LSP)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: just test-parity
-
       - name: Test learning guide (docs/learning/)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.learn == 'true' }}
         run: just test-learn
+
+      # On any failure, surface epmd state + the most recent workspace startup
+      # logs. The recurring "REPL did not report port" flake (BT-1599 and its
+      # 2026-06 recurrence) means a workspace BEAM node booted but never became
+      # healthy — startup.log holds the only crash/hang diagnostics, and they
+      # are unrecoverable once the runner is gone.
+      - name: Dump workspace startup logs
+        if: failure()
+        run: |
+          epmd -names || true
+          # startup.log holds VM boot / -eval crash output; workspace.log holds the
+          # OTP logger stream where beamtalk_ws_handler writes session/auth failures
+          # (e.g. "Session creation failed"). The "port accepting TCP but WS health
+          # check failed" flake (BT-2532) leaves startup.log empty — the real cause
+          # is in workspace.log — so dump both.
+          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
+            echo "=== $f ==="
+            cat "$f"
+          done
+
+  test-integration-b:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Build
+        id: build
+        run: just build
+
+      - name: Test MCP server integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-mcp
+
+      - name: Test workspace integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-integration
+
+      - name: Test parity (REPL / MCP / CLI / LSP)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just test-parity
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
@@ -1106,7 +1102,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration, test-cluster, test-install]
+    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b, test-cluster, test-install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -87,6 +87,9 @@ bindings while sharing access to actors and loaded modules.
 %% state tuple (every clause matches `{SessionId, State, Worker}`) and out of
 %% `beamtalk_repl_state` (an eval worker's returned snapshot overwrites it).
 -define(LIFECYCLE_KEY, beamtalk_session_lifecycle).
+%% How long `interrupt`, `attach`, `join` and `leave` wait for the shell to answer,
+%% in ms (the `gen_server:call/2` default).
+-define(CONTROL_TIMEOUT_MS, 5000).
 %% How often a detached session with a running eval re-checks whether it may stop.
 -define(BUSY_RECHECK_MS, 5000).
 %% BT-5768: evals from joined shells waiting for the running one, in arrival order.
@@ -212,7 +215,7 @@ If no evaluation is in progress, returns ok immediately.
 """.
 -spec interrupt(pid()) -> ok.
 interrupt(SessionPid) ->
-    gen_server:call(SessionPid, interrupt, 5000).
+    gen_server:call(SessionPid, interrupt, control_timeout()).
 
 -doc """
 Interrupt the streaming eval whose protocol message id is `TargetId` (BT-5768).
@@ -231,7 +234,7 @@ it interrupts the running eval as before.
 -spec interrupt(pid(), binary() | number() | undefined) ->
     ok | {error, target_required | target_ambiguous}.
 interrupt(SessionPid, TargetId) ->
-    gen_server:call(SessionPid, {interrupt, TargetId}, 5000).
+    gen_server:call(SessionPid, {interrupt, TargetId}, control_timeout()).
 
 -doc "Get current variable bindings for this session.".
 -spec get_bindings(pid()) -> {ok, map()}.
@@ -310,7 +313,7 @@ attach(SessionPid, ClientPid) when is_pid(ClientPid) ->
     %% stops before it handles the attach, and the caller must learn that instead
     %% of being told `session-started` for a session that is about to disappear.
     try
-        gen_server:call(SessionPid, {attach, ClientPid}, 5000)
+        gen_server:call(SessionPid, {attach, ClientPid}, control_timeout())
     catch
         %% BT-5129: a busy shell that does not answer in time is still alive —
         %% report that distinctly so the caller keeps resuming its live session
@@ -335,7 +338,7 @@ stopped meanwhile, or `timeout` when a busy shell did not answer in time.
 -spec join(pid(), pid()) -> {ok, pos_integer()} | gone | timeout.
 join(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
     try
-        gen_server:call(SessionPid, {join, ClientPid}, 5000)
+        gen_server:call(SessionPid, {join, ClientPid}, control_timeout())
     catch
         exit:{timeout, _} -> timeout;
         exit:_ -> gone
@@ -355,7 +358,7 @@ turned into a stop of a session other shells share.
     left | ended | not_joined | not_connected | gone | {error, unavailable}.
 leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
     try
-        gen_server:call(SessionPid, {leave, ClientPid}, 5000)
+        gen_server:call(SessionPid, {leave, ClientPid}, control_timeout())
     catch
         %% It did not answer (busy in a long call): it is alive, and must not be
         %% stopped as if the caller had asked for that.
@@ -1404,3 +1407,10 @@ reply_eval(From, {eval_error, Reason, Output, Warnings}) ->
 %% which encodes it for the connecting client before the session shell stops.
 reply_eval(From, {eval_script_exit, Code, Output, Warnings}) ->
     gen_server:reply(From, {script_exit, Code, Output, Warnings}).
+
+%% The control-call timeout (ms): 5000 unless the `beamtalk_workspace`
+%% application variable `shell_control_timeout_ms` says otherwise. The override is
+%% for tests of the busy-shell paths (BT-6081); nothing sets it in production.
+-spec control_timeout() -> pos_integer().
+control_timeout() ->
+    application:get_env(beamtalk_workspace, shell_control_timeout_ms, ?CONTROL_TIMEOUT_MS).

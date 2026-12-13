@@ -23,6 +23,7 @@
 //! if any files need reformatting or could not be verified. No files are
 //! modified.
 
+use beamtalk_cli::env::Env;
 use std::collections::HashSet;
 
 use crate::commands::build::collect_formattable_files_from_dir;
@@ -120,13 +121,14 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
 /// change or could not be verified (e.g. due to parse errors). When
 /// `check_only` is `false` the command writes formatted output back to each
 /// file that has changed; files with parse errors are skipped with a warning.
-pub fn run_fmt(paths: &[String], check_only: bool) -> Result<()> {
-    run_fmt_with(paths, check_only, format_source)
+pub fn run_fmt(env: &Env, paths: &[String], check_only: bool) -> Result<()> {
+    run_fmt_with(env, paths, check_only, format_source)
 }
 
 /// [`run_fmt`] with the `.bt` formatter supplied by the caller, so tests can
 /// drive the refusal path (BT-5183) without depending on a live formatter bug.
 fn run_fmt_with(
+    env: &Env,
     paths: &[String],
     check_only: bool,
     format: fn(&str) -> std::result::Result<String, FormatError>,
@@ -205,7 +207,7 @@ fn run_fmt_with(
                 .unwrap_or_else(|| Utf8PathBuf::from("."))
         });
 
-        match erlfmt::run_erlfmt(&collected.erl_files, check_only, &root) {
+        match erlfmt::run_erlfmt(env, &collected.erl_files, check_only, &root) {
             Ok(result) => {
                 changed_files.extend(result.changed_files);
                 erlfmt_error_files.extend(result.error_files);
@@ -295,8 +297,8 @@ mod tests {
     }
 
     /// Helper to run `run_fmt` on a single path.
-    fn run_fmt_single(path: &str, check_only: bool) -> Result<()> {
-        run_fmt(&[path.to_string()], check_only)
+    fn run_fmt_single(env: &Env, path: &str, check_only: bool) -> Result<()> {
+        run_fmt(env, &[path.to_string()], check_only)
     }
 
     /// A formatter that always reports a lost comment, standing in for a
@@ -314,10 +316,11 @@ mod tests {
     /// check mode, rather than skipping it silently.
     #[test]
     fn fmt_refused_by_round_trip_check_leaves_file_and_fails() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let source = "x foo: 1 // c\n  bar: 2\n";
         for check_only in [false, true] {
             let (_dir, path) = write_temp_bt(source);
-            let result = run_fmt_with(&[path.to_string()], check_only, lossy_formatter);
+            let result = run_fmt_with(env, &[path.to_string()], check_only, lossy_formatter);
             let err = result.expect_err("a refused file must fail the run");
             assert!(
                 err.to_string()
@@ -333,6 +336,7 @@ mod tests {
     /// problems (here, a file with parse errors).
     #[test]
     fn fmt_check_reports_refusals_alongside_other_problems() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().expect("temp dir");
         std::fs::write(dir.path().join("a.bt"), "x := 1\n").expect("write");
         std::fs::write(dir.path().join("b.bt"), "@@@ broken\n").expect("write");
@@ -344,7 +348,8 @@ mod tests {
                 lossy_formatter(source)
             }
         };
-        let err = run_fmt_with(&[dir_path.to_string()], true, refuse_valid).expect_err("must fail");
+        let err =
+            run_fmt_with(env, &[dir_path.to_string()], true, refuse_valid).expect_err("must fail");
         let text = err.to_string();
         assert!(text.contains("1 file could not be formatted"), "{text}");
         assert!(
@@ -355,18 +360,19 @@ mod tests {
 
     #[test]
     fn fmt_check_already_formatted_exits_zero() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // An already-formatted file should not trigger a non-zero exit.
         // Format once to get canonical form, then check — must exit 0.
         let source = "Object subclass: Foo\n  bar => 42\n";
         let (_dir, path) = write_temp_bt(source);
 
         // Obtain the canonical form.
-        run_fmt_single(path.as_str(), false).expect("fmt pass 1");
+        run_fmt_single(env, path.as_str(), false).expect("fmt pass 1");
         let canonical = std::fs::read_to_string(path.as_std_path()).expect("read");
 
         // Write canonical form and check — should be a no-op.
         let (_dir2, path2) = write_temp_bt(&canonical);
-        let result = run_fmt_single(path2.as_str(), true);
+        let result = run_fmt_single(env, path2.as_str(), true);
         assert!(
             result.is_ok(),
             "fmt-check should exit 0 on already-formatted file"
@@ -381,11 +387,12 @@ mod tests {
     #[test]
     fn fmt_rewrites_by_rename_and_keeps_mode() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let env = &beamtalk_cli::env::Env::from_process();
         let (dir, path) = write_temp_bt("Object subclass: Foo\n    bar   =>   42\n");
         std::fs::set_permissions(path.as_std_path(), std::fs::Permissions::from_mode(0o750))
             .unwrap();
         let before = std::fs::metadata(path.as_std_path()).unwrap().ino();
-        run_fmt_single(path.as_str(), false).expect("fmt");
+        run_fmt_single(env, path.as_str(), false).expect("fmt");
         let meta = std::fs::metadata(path.as_std_path()).unwrap();
         assert_ne!(
             meta.ino(),
@@ -399,17 +406,18 @@ mod tests {
 
     #[test]
     fn fmt_idempotent() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // fmt(fmt(source)) == fmt(source) for a class definition.
         let source = "Actor subclass: Counter\n  state: value = 0\n\n  getValue => self.value\n";
         let (_dir, path) = write_temp_bt(source);
 
         // First format pass.
-        run_fmt_single(path.as_str(), false).expect("fmt pass 1");
+        run_fmt_single(env, path.as_str(), false).expect("fmt pass 1");
         let pass1 = std::fs::read_to_string(path.as_std_path()).expect("read pass1");
 
         // Second format pass.
         let (_dir2, path2) = write_temp_bt(&pass1);
-        run_fmt_single(path2.as_str(), false).expect("fmt pass 2");
+        run_fmt_single(env, path2.as_str(), false).expect("fmt pass 2");
         let pass2 = std::fs::read_to_string(path2.as_std_path()).expect("read pass2");
 
         assert_eq!(pass1, pass2, "unparser output must be idempotent");
@@ -417,10 +425,11 @@ mod tests {
 
     #[test]
     fn fmt_preserves_line_comments() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Comments attached to AST nodes must survive the round-trip.
         let source = "// a module comment\nx := 42\n";
         let (_dir, path) = write_temp_bt(source);
-        run_fmt_single(path.as_str(), false).expect("fmt");
+        run_fmt_single(env, path.as_str(), false).expect("fmt");
         let result = std::fs::read_to_string(path.as_std_path()).expect("read");
         assert!(
             result.contains("// a module comment"),
@@ -430,18 +439,19 @@ mod tests {
 
     #[test]
     fn fmt_check_unformatted_exits_nonzero() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A source that already has the canonical form plus an extra trailing
         // blank line is non-canonical: fmt-check must exit non-zero.
         let source = "x := 42\n";
         let (_dir, path) = write_temp_bt(source);
-        run_fmt_single(path.as_str(), false).expect("fmt");
+        run_fmt_single(env, path.as_str(), false).expect("fmt");
         let canonical = std::fs::read_to_string(path.as_std_path()).expect("read");
 
         // Append an extra blank line — the unparser will strip it.
         let non_canonical = format!("{canonical}\n");
         let (_dir2, path2) = write_temp_bt(&non_canonical);
 
-        let result = run_fmt_single(path2.as_str(), true);
+        let result = run_fmt_single(env, path2.as_str(), true);
         assert!(
             result.is_err(),
             "fmt-check must exit non-zero for unformatted file"
@@ -450,14 +460,15 @@ mod tests {
 
     #[test]
     fn fmt_check_nonzero_message_mentions_file_count() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let source = "x := 42\n";
         let (_dir, path) = write_temp_bt(source);
-        run_fmt_single(path.as_str(), false).expect("fmt");
+        run_fmt_single(env, path.as_str(), false).expect("fmt");
         let canonical = std::fs::read_to_string(path.as_std_path()).expect("read");
 
         let non_canonical = format!("{canonical}\n");
         let (_dir2, path2) = write_temp_bt(&non_canonical);
-        let err = run_fmt_single(path2.as_str(), true).unwrap_err();
+        let err = run_fmt_single(env, path2.as_str(), true).unwrap_err();
         let msg = format!("{err}");
         assert!(
             msg.contains("file"),
@@ -467,10 +478,11 @@ mod tests {
 
     #[test]
     fn fmt_deduplicates_overlapping_paths() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Passing the same path twice must not format the file twice.
         let source = "x := 42\n";
         let (_dir, path) = write_temp_bt(source);
-        run_fmt_single(path.as_str(), false).expect("fmt");
+        run_fmt_single(env, path.as_str(), false).expect("fmt");
         let canonical = std::fs::read_to_string(path.as_std_path()).expect("read");
 
         // Non-canonical version: appended blank line.
@@ -479,7 +491,7 @@ mod tests {
         let path_str = path2.as_str().to_string();
 
         // Pass the same path twice.
-        let result = run_fmt(&[path_str.clone(), path_str], true);
+        let result = run_fmt(env, &[path_str.clone(), path_str], true);
         // The error message should say 1 file (not 2).
         let msg = format!("{}", result.unwrap_err());
         assert!(
@@ -490,11 +502,12 @@ mod tests {
 
     #[test]
     fn fmt_check_exits_nonzero_on_parse_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A file with a parse error must cause fmt-check to exit non-zero.
         // The error message should mention "could not be checked".
         let bad_source = "@@@invalid beamtalk source@@@\n";
         let (_dir, path) = write_temp_bt(bad_source);
-        let result = run_fmt_single(path.as_str(), true);
+        let result = run_fmt_single(env, path.as_str(), true);
         let err = result.unwrap_err();
         let msg = format!("{err}");
         assert!(
@@ -507,10 +520,11 @@ mod tests {
 
     #[test]
     fn fmt_accepts_btscript_file() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // beamtalk fmt must accept .btscript files without rejecting them.
         let source = "3 + 4\n// => 7\n";
         let (_dir, path) = write_temp_btscript(source);
-        let result = run_fmt_single(path.as_str(), false);
+        let result = run_fmt_single(env, path.as_str(), false);
         assert!(
             result.is_ok(),
             "fmt must accept .btscript files; got: {result:?}"
@@ -519,12 +533,13 @@ mod tests {
 
     #[test]
     fn fmt_rejects_non_bt_btscript_file() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A .txt file must still be rejected with a helpful error.
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("test.txt");
         std::fs::write(&path, "hello\n").expect("write");
         let utf8_path = Utf8PathBuf::from_path_buf(path).expect("utf8 path");
-        let result = run_fmt_single(utf8_path.as_str(), false);
+        let result = run_fmt_single(env, utf8_path.as_str(), false);
         assert!(result.is_err(), "fmt must reject .txt files");
         let msg = format!("{}", result.unwrap_err());
         assert!(
@@ -535,6 +550,7 @@ mod tests {
 
     #[test]
     fn fmt_btscript_assertion_comments_preserved_idempotent() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // .btscript files use identity formatting — the file is never rewritten,
         // only checked for parse errors. Both passes must leave the file unchanged
         // and pass1 must equal the original source.
@@ -542,7 +558,7 @@ mod tests {
         let (_dir, path) = write_temp_btscript(source);
 
         // Format once — file must not change (identity formatting).
-        run_fmt_single(path.as_str(), false).expect("fmt pass 1");
+        run_fmt_single(env, path.as_str(), false).expect("fmt pass 1");
         let pass1 = std::fs::read_to_string(path.as_std_path()).expect("read pass1");
         assert_eq!(
             pass1, source,
@@ -551,7 +567,7 @@ mod tests {
 
         // Format again — must also not change.
         let (_dir2, path2) = write_temp_btscript(&pass1);
-        run_fmt_single(path2.as_str(), false).expect("fmt pass 2");
+        run_fmt_single(env, path2.as_str(), false).expect("fmt pass 2");
         let pass2 = std::fs::read_to_string(path2.as_std_path()).expect("read pass2");
         assert_eq!(
             pass1, pass2,
@@ -565,6 +581,7 @@ mod tests {
 
     #[test]
     fn fmt_btscript_directory_scan_includes_btscript_files() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // When pointing fmt at a directory, .btscript files must be included in
         // the scan. To make inclusion observable: give the .btscript file a parse
         // error and run fmt-check — if .btscript files are scanned, fmt-check
@@ -581,7 +598,7 @@ mod tests {
         let dir_str = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
             .expect("utf8 path")
             .to_string();
-        let result = run_fmt(&[dir_str], true);
+        let result = run_fmt(env, &[dir_str], true);
         let err_msg = format!("{}", result.unwrap_err());
         assert!(
             err_msg.contains("could not be checked"),

@@ -1,14 +1,16 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! A REPL WebSocket that matches replies to requests by `id` (ADR 0157 W1/W9).
+//! The async REPL connection core shared by the Rust clients (BT-6057):
+//! a WebSocket that matches replies to requests by `id` (ADR 0157 W1/W9).
 //!
-//! **DDD Context:** Language Service / Interactive Development
+//! **DDD Context:** REPL — Protocol Transport
 //!
 //! One task owns the socket. Callers hand it a request and get back a handle
 //! that resolves with the reply carrying the same `id`; frames for other
 //! requests, in whatever order they arrive, go to their own callers, and
-//! frames that are not replies (`out` chunks, pushes) are dropped. Nothing
+//! frames that are not replies (`out` chunks, pushes) go to the [`PushSink`]
+//! the connection was started with. Nothing
 //! here assumes one request in flight, which is what lets the client opt in
 //! to `request_jobs` and send `interrupt {target}` on the socket that is
 //! running the request.
@@ -23,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, frame_limit, ws_client};
+use crate::{ReplResponse, RequestBuilder, frame_limit, ws_client};
 use futures_util::SinkExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{
@@ -31,7 +33,7 @@ use tokio_tungstenite::tungstenite::{
 };
 
 /// The socket type the REPL client dials.
-pub(crate) type Ws =
+pub type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Bound on writing one frame (or a ping) to the socket: a half-open TCP
@@ -46,7 +48,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Why a request could not be written.
 #[derive(Debug)]
-pub(crate) enum SendFailure {
+pub enum SendFailure {
     /// The socket was already closed, so the server cannot have seen the
     /// request: safe to reconnect and send it again.
     Closed(String),
@@ -55,14 +57,27 @@ pub(crate) enum SendFailure {
 }
 
 impl SendFailure {
-    pub(crate) fn message(&self) -> &str {
+    #[must_use]
+    pub fn message(&self) -> &str {
         match self {
             Self::Closed(m) | Self::Other(m) => m,
         }
     }
 }
 
-type Reply = Result<ReplResponse, String>;
+/// What a request resolves to: the decoded reply, or why there is none.
+pub type Reply = Result<ReplResponse, String>;
+
+/// Receives every frame that is not a reply (no `status`): streaming `out`
+/// chunks and server pushes (transcript, announcements), in arrival order,
+/// from the connection's socket task. It must not block.
+pub type PushSink = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
+
+/// A sink that drops every push, for a client that renders none.
+#[must_use]
+pub fn discard_pushes() -> PushSink {
+    Arc::new(|_| {})
+}
 
 enum Command {
     Request {
@@ -99,7 +114,7 @@ fn id_key(id: Option<&serde_json::Value>) -> Option<String> {
 /// Cheap to share: callers hold an `Arc<Connection>`. Dropping the last handle
 /// closes the socket.
 #[derive(Debug)]
-pub(crate) struct Connection {
+pub struct Connection {
     commands: mpsc::UnboundedSender<Command>,
     request_jobs: bool,
     /// Request id -> op, for every request that has been written and not yet
@@ -111,9 +126,9 @@ impl Connection {
     /// Take over an authenticated socket. `request_jobs` is whether the server
     /// echoed the opt-in; without it no reply is trusted unless it is the only
     /// request in flight.
-    pub(crate) fn start(ws: Ws, request_jobs: bool) -> Arc<Self> {
+    pub fn start(ws: Ws, request_jobs: bool, sink: PushSink) -> Arc<Self> {
         let (commands, inbox) = mpsc::unbounded_channel();
-        tokio::spawn(run(ws, inbox, request_jobs));
+        tokio::spawn(run(ws, inbox, request_jobs, sink));
         Arc::new(Self {
             commands,
             request_jobs,
@@ -123,12 +138,12 @@ impl Connection {
 
     /// True when the server runs this connection's requests as jobs: replies
     /// may arrive in any order and `interrupt` is answered at once.
-    pub(crate) fn request_jobs(&self) -> bool {
+    pub fn request_jobs(&self) -> bool {
         self.request_jobs
     }
 
     /// `(id, op)` of every request written and not yet answered.
-    pub(crate) fn in_flight(&self) -> Vec<(String, String)> {
+    pub fn in_flight(&self) -> Vec<(String, String)> {
         self.in_flight
             .lock()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -143,7 +158,7 @@ impl Connection {
     /// [`SendFailure::Closed`] when the socket was closed before the write,
     /// [`SendFailure::Other`] when the write failed, timed out, or the request
     /// has no usable `id`.
-    pub(crate) async fn submit(
+    pub async fn submit(
         self: &Arc<Self>,
         request: &serde_json::Value,
     ) -> Result<Submitted, SendFailure> {
@@ -182,8 +197,11 @@ impl Connection {
         })
     }
 
-    /// Send a ping; `Err` when the socket is gone or did not take it.
-    pub(crate) async fn ping(&self) -> Result<(), String> {
+    /// Send a ping.
+    ///
+    /// # Errors
+    /// When the socket is gone or did not take it.
+    pub async fn ping(&self) -> Result<(), String> {
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(Command::Ping(tx))
@@ -193,7 +211,7 @@ impl Connection {
 
     /// Close the socket and wait for the task to finish (bounded by the close
     /// handshake timeout). Pending requests fail.
-    pub(crate) async fn close(&self) {
+    pub async fn close(&self) {
         let (tx, rx) = oneshot::channel();
         if self.commands.send(Command::Close(tx)).is_ok() {
             let _ = rx.await;
@@ -236,7 +254,7 @@ impl Connection {
 /// the socket is closed, because the next reply on it could not be told apart
 /// from this request's late one.
 #[derive(Debug)]
-pub(crate) struct Submitted {
+pub struct Submitted {
     conn: Arc<Connection>,
     key: String,
     cancellable: bool,
@@ -250,7 +268,11 @@ pub(crate) struct Submitted {
 impl Submitted {
     /// Wait for the reply. Cancel-safe: dropping the future is the same as
     /// dropping the handle.
-    pub(crate) async fn wait(&mut self) -> Reply {
+    ///
+    /// # Errors
+    /// The reason there is no reply: the connection ended, the reply did not
+    /// decode, or it was already taken.
+    pub async fn wait(&mut self) -> Reply {
         let Some(rx) = self.reply.as_mut() else {
             return Err("reply already taken".to_string());
         };
@@ -265,7 +287,7 @@ impl Submitted {
     /// Stop the request on the server now, as dropping the handle would, but
     /// keep the handle so the caller can wait briefly for the `interrupted`
     /// reply. Idempotent.
-    pub(crate) fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         if self.finished || self.cancelled {
             return;
         }
@@ -305,7 +327,12 @@ impl Drop for Submitted {
 }
 
 /// The socket task: write what callers submit, route what the server sends.
-async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, request_jobs: bool) {
+async fn run(
+    mut ws: Ws,
+    mut inbox: mpsc::UnboundedReceiver<Command>,
+    request_jobs: bool,
+    sink: PushSink,
+) {
     let mut pending: HashMap<String, oneshot::Sender<Reply>> = HashMap::new();
     let ended: String = loop {
         tokio::select! {
@@ -390,7 +417,7 @@ async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, request_jo
                 }
             }
             frame = ws_client::read_text(&mut ws) => match frame {
-                Ok(text) => route(&mut pending, request_jobs, &text),
+                Ok(text) => route(&mut pending, request_jobs, &sink, &text),
                 Err(e) => break read_error_message(e),
             },
         }
@@ -418,7 +445,12 @@ fn read_error_message(e: ws_client::ReadError) -> String {
 }
 
 /// Deliver one text frame to the request it answers.
-fn route(pending: &mut HashMap<String, oneshot::Sender<Reply>>, request_jobs: bool, text: &str) {
+fn route(
+    pending: &mut HashMap<String, oneshot::Sender<Reply>>,
+    request_jobs: bool,
+    sink: &PushSink,
+    text: &str,
+) {
     let parsed: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
@@ -435,8 +467,10 @@ fn route(pending: &mut HashMap<String, oneshot::Sender<Reply>>, request_jobs: bo
             return;
         }
     };
-    // Replies carry a `status`; `out` chunks and pushes do not.
+    // Replies carry a `status`; `out` chunks and pushes do not: those go to
+    // the sink, never to a waiting request.
     if parsed.get("status").is_none() {
+        sink(parsed);
         return;
     }
     let by_id = id_key(parsed.get("id")).filter(|k| pending.contains_key(k));
@@ -483,11 +517,13 @@ mod tests {
         route(
             &mut pending,
             true,
+            &discard_pushes(),
             r#"{"id":"b","status":["done"],"value":"B"}"#,
         );
         route(
             &mut pending,
             true,
+            &discard_pushes(),
             r#"{"id":"a","status":["done"],"value":"A"}"#,
         );
         let b = rxs.pop().unwrap().try_recv().unwrap().unwrap();
@@ -500,8 +536,18 @@ mod tests {
     #[test]
     fn route_ignores_streaming_frames_and_pushes() {
         let (mut pending, mut rxs) = pending_for(&["a"]);
-        route(&mut pending, true, r#"{"id":"a","out":"chunk"}"#);
-        route(&mut pending, true, r#"{"push":"actors","id":"a"}"#);
+        route(
+            &mut pending,
+            true,
+            &discard_pushes(),
+            r#"{"id":"a","out":"chunk"}"#,
+        );
+        route(
+            &mut pending,
+            true,
+            &discard_pushes(),
+            r#"{"push":"actors","id":"a"}"#,
+        );
         assert!(rxs[0].try_recv().is_err(), "no reply yet");
         assert_eq!(pending.len(), 1);
     }
@@ -511,8 +557,18 @@ mod tests {
         // A reply with an unknown or missing id is never given to the one
         // request that happens to be waiting.
         let (mut pending, mut rxs) = pending_for(&["a"]);
-        route(&mut pending, true, r#"{"id":"zzz","status":["done"]}"#);
-        route(&mut pending, true, r#"{"status":["done"]}"#);
+        route(
+            &mut pending,
+            true,
+            &discard_pushes(),
+            r#"{"id":"zzz","status":["done"]}"#,
+        );
+        route(
+            &mut pending,
+            true,
+            &discard_pushes(),
+            r#"{"status":["done"]}"#,
+        );
         assert!(rxs[0].try_recv().is_err());
         assert_eq!(pending.len(), 1);
     }
@@ -520,7 +576,12 @@ mod tests {
     #[test]
     fn route_gives_the_only_request_any_reply_when_jobs_are_off() {
         let (mut pending, mut rxs) = pending_for(&["a"]);
-        route(&mut pending, false, r#"{"status":["done"],"value":"1"}"#);
+        route(
+            &mut pending,
+            false,
+            &discard_pushes(),
+            r#"{"status":["done"],"value":"1"}"#,
+        );
         assert_eq!(
             rxs.pop()
                 .unwrap()
@@ -535,7 +596,12 @@ mod tests {
     #[test]
     fn route_reports_an_undecodable_reply_to_its_request() {
         let (mut pending, mut rxs) = pending_for(&["a"]);
-        route(&mut pending, true, r#"{"id":"a","status":"not-a-list"}"#);
+        route(
+            &mut pending,
+            true,
+            &discard_pushes(),
+            r#"{"id":"a","status":"not-a-list"}"#,
+        );
         let err = rxs.pop().unwrap().try_recv().unwrap().unwrap_err();
         assert!(err.starts_with("Failed to deserialize"), "{err}");
     }

@@ -23,6 +23,7 @@ fn project_with_files(temp: &TempDir, name: &str, files: &[(&str, &str)]) -> Utf
 
 #[test]
 fn test_package_build_rejects_two_files_with_one_module() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = project_with_files(
         &temp,
@@ -32,7 +33,7 @@ fn test_package_build_rejects_two_files_with_one_module() {
             ("foo_bar.bt", "Object subclass: FooBarTwo\n"),
         ],
     );
-    let err = build(project.as_str(), &default_options(), false).unwrap_err();
+    let err = build(env, project.as_str(), &default_options(), false).unwrap_err();
     let msg = format!("{err:?}");
     assert!(
         msg.contains("FooBar.bt")
@@ -79,7 +80,7 @@ fn test_dependency_build_rejects_two_files_with_one_module() {
 fn test_project_class_with_a_dependency_class_name_is_a_build_error() {
     let temp = TempDir::new().unwrap();
     let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let dep = ResolvedDependency {
         name: "other".to_string(),
         root: Utf8PathBuf::from_path_buf(temp.path().join("other")).unwrap(),
@@ -101,7 +102,7 @@ fn test_project_class_with_a_dependency_class_name_is_a_build_error() {
     // BT-5786: a project class sharing a dependency class's name is no
     // longer resolved by precedence (project first, BT-5074) — at runtime one
     // class per name loads, so it is a build error naming both sides.
-    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+    let Err(err) = build_class_index(&build_env, &dep_ctx, &default_options(), true) else {
         panic!("a project class named like a dependency's class must fail the build");
     };
     // Normalise path separators so the assertion holds on Windows.
@@ -120,6 +121,7 @@ fn test_project_class_with_a_dependency_class_name_is_a_build_error() {
 /// replaced the project's at runtime.
 #[test]
 fn test_build_rejects_project_class_with_a_dependency_class_name() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -146,7 +148,7 @@ fn test_build_rejects_project_class_with_a_dependency_class_name() {
         "Object subclass: Shared\n  class who => \"own_app\"\n",
     );
 
-    let Err(err) = build(app.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, app.as_str(), &default_options(), false) else {
         panic!("a project class named like a dependency's class must fail the build");
     };
     // Normalise path separators so the assertion holds on Windows.
@@ -214,6 +216,7 @@ fn synthetic_dep(
 /// even though the root package never names the class (ADR 0070 §3 was lazy).
 #[test]
 fn test_build_rejects_two_dependencies_defining_one_class_name() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let body = "Object subclass: Parser\n  class who => \"x\"\n";
@@ -226,7 +229,7 @@ fn test_build_rejects_two_dependencies_defining_one_class_name() {
         &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
     );
 
-    let Err(err) = build(app.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, app.as_str(), &default_options(), false) else {
         panic!("two dependencies defining `Parser` must fail the build");
     };
     let msg = err.to_string().replace('\\', "/");
@@ -297,7 +300,7 @@ fn synthetic_dep_at(root: &Utf8Path, name: &str, classes: &[(&str, &str)]) -> Re
 fn test_build_reports_reservation_and_clash_errors_together() {
     let temp = TempDir::new().unwrap();
     let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: vec![
             synthetic_dep(&temp, "other", &[("Thing", "bt@other@thing")], true),
@@ -310,7 +313,7 @@ fn test_build_reports_reservation_and_clash_errors_together() {
         ],
         has_native_deps: false,
     };
-    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+    let Err(err) = build_class_index(&build_env, &dep_ctx, &default_options(), true) else {
         panic!("both errors must fail the build");
     };
     let msg = err.to_string().replace('\\', "/");
@@ -333,7 +336,7 @@ fn test_project_class_declared_in_two_files_names_every_file() {
             ("b.bt", "Object subclass: Thing\n"),
         ],
     );
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: vec![synthetic_dep(
             &temp,
@@ -343,7 +346,7 @@ fn test_project_class_declared_in_two_files_names_every_file() {
         )],
         has_native_deps: false,
     };
-    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+    let Err(err) = build_class_index(&build_env, &dep_ctx, &default_options(), true) else {
         panic!("the clash must fail the build");
     };
     let msg = err.to_string().replace('\\', "/");
@@ -393,6 +396,7 @@ fn test_test_class_with_a_dependency_class_name_is_an_error() {
 /// and `build` print the same text for the same project.
 #[test]
 fn test_editor_and_build_report_the_same_class_name_errors() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let body = "Object subclass: Parser\n  class who => \"x\"\n";
@@ -400,7 +404,7 @@ fn test_editor_and_build_report_the_same_class_name_errors() {
     write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
     let app = write_path_package(&root, "app", &["json", "utils"], &[("parser.bt", body)]);
 
-    let Err(err) = build(app.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, app.as_str(), &default_options(), false) else {
         panic!("the clashes must fail the build");
     };
     let build_msg = err.to_string().replace('\\', "/");
@@ -434,6 +438,7 @@ fn test_editor_and_build_report_the_same_class_name_errors() {
 /// compile reports it) and from the shared editor scan.
 #[test]
 fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let body = "Object subclass: Parser\n  class who => \"x\"\n";
@@ -446,7 +451,7 @@ fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
         &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
     );
 
-    let Err(err) = build(app.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, app.as_str(), &default_options(), false) else {
         panic!("the nested clash must fail the build");
     };
     let build_msg = err.to_string().replace('\\', "/");
@@ -464,6 +469,7 @@ fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
 /// same text, via chain and hint included.
 #[test]
 fn test_editor_and_build_report_the_same_text_for_a_three_level_clash() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let body = "Object subclass: Parser\n  class who => \"x\"\n";
@@ -482,7 +488,7 @@ fn test_editor_and_build_report_the_same_text_for_a_three_level_clash() {
         &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
     );
 
-    let Err(err) = build(app.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, app.as_str(), &default_options(), false) else {
         panic!("the clash must fail the build");
     };
     let build_msg = err.to_string().replace('\\', "/");
@@ -521,7 +527,7 @@ fn test_alias_source_file_is_package_relative_however_the_root_is_spelled() {
 fn test_dependency_with_stdlib_protocol_name_is_reported_with_class_reservations() {
     let temp = TempDir::new().unwrap();
     let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let printable = beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry::extract_protocol_infos(
         &beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(
             "Protocol define: Printable\n  asString -> String\n",
@@ -550,7 +556,7 @@ fn test_dependency_with_stdlib_protocol_name_is_reported_with_class_reservations
         resolved_deps: vec![dep],
         has_native_deps: false,
     };
-    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+    let Err(err) = build_class_index(&build_env, &dep_ctx, &default_options(), true) else {
         panic!("a dependency declaring a stdlib protocol name must fail the build");
     };
     let msg = err.to_string();
@@ -566,6 +572,7 @@ fn test_dependency_with_stdlib_protocol_name_is_reported_with_class_reservations
 /// like a stdlib protocol fails with the shared message.
 #[test]
 fn test_build_rejects_project_protocol_with_a_stdlib_protocol_name() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = project_with_files(
         &temp,
@@ -575,7 +582,7 @@ fn test_build_rejects_project_protocol_with_a_stdlib_protocol_name() {
             "Protocol define: Printable\n  asString -> String\n",
         )],
     );
-    let Err(err) = build(project.as_str(), &default_options(), false) else {
+    let Err(err) = build(env, project.as_str(), &default_options(), false) else {
         panic!("a project protocol named like a stdlib protocol must fail the build");
     };
     // The diagnostic itself (its text is pinned by the core and LSP tests)

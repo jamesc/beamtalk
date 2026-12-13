@@ -8,6 +8,7 @@
 //! Provides `beamtalk generate {native, stubs}` subcommands for generating
 //! Erlang boilerplate from Beamtalk source files.
 
+use beamtalk_cli::env::Env;
 use clap::Subcommand;
 use miette::Result;
 
@@ -51,13 +52,13 @@ pub enum GenerateCommand {
 }
 
 /// Dispatch to the appropriate generate subcommand.
-pub fn run(command: GenerateCommand) -> Result<()> {
+pub fn run(env: &Env, command: GenerateCommand) -> Result<()> {
     match command {
         GenerateCommand::Native { class_name, force } => super::native::run(&class_name, force),
         GenerateCommand::Stubs {
             modules,
             native_dir,
             output,
-        } => super::stubs::run(&modules, native_dir.as_deref(), &output),
+        } => super::stubs::run(env, &modules, native_dir.as_deref(), &output),
     }
 }

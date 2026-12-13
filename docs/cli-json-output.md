@@ -62,6 +62,19 @@ empty and the error is on stderr.
 | `native_output` | string \| null | Captured `EUnit` output when a native module failed. Native modules report counts only (`tests` is `[]`) |
 | `summary.files` | int | Test files plus native test modules |
 | `summary.duration_secs` | number | Wall-clock seconds for the whole command |
+| `profile` | object | Only with `--profile` (BT-6061): what the BUnit run cost, `{ "wall_ms": number, "methods": [...] }`. `methods` is the top 10 `{class, selector}` pairs of actor sends by total time then call count: `class` (string), `selector` (string), `calls` (int), `total_us` (int), `mean_us` (number), `errors` (int, calls that raised or timed out). Absent without `--profile`. Native `EUnit` modules are not profiled. The human table goes to stderr in this mode |
+
+With `--profile` the document gains a `profile` key:
+
+```json
+"profile": {
+  "wall_ms": 1043.2,
+  "methods": [
+    { "class": "Counter", "selector": "increment", "calls": 120,
+      "total_us": 2130, "mean_us": 17.75, "errors": 0 }
+  ]
+}
+```
 
 With nothing to test, the document is the same with `classes: []` and zero
 counts.

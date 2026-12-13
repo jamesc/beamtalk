@@ -10,6 +10,7 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::BeamtalkPaths;
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -39,13 +40,19 @@ const FORCE_KILL_WAIT_TIMEOUT_SECS: u64 = 5;
 /// cookie, sends a `{"op":"shutdown","cookie":"..."}` message, and waits for
 /// acknowledgement. The workspace will call `init:stop()` for OTP-level
 /// graceful teardown.
-pub(super) fn tcp_send_shutdown(host: &str, port: u16, cookie: &str) -> Result<()> {
+pub(super) fn tcp_send_shutdown(
+    paths: &BeamtalkPaths,
+    host: &str,
+    port: u16,
+    cookie: &str,
+) -> Result<()> {
     // The `shutdown` admin surface is exempt from the version lock on both
     // sides (BT-4327): the server skips its auth gate for it and restricts
     // the connection to the `shutdown` op, and this client skips the
     // post-auth `describe` check. Stopping a stale node must succeed
     // precisely when its versions do not match this client's.
-    let mut client = ProtocolClient::connect_for_shutdown(
+    let mut client = ProtocolClient::connect_for_shutdown_in(
+        &paths.workspaces_base_dir()?,
         host,
         port,
         cookie,
@@ -196,16 +203,16 @@ pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) {
 /// Uses TCP shutdown (graceful OTP teardown via `init:stop()`) as primary
 /// mechanism. Falls back to OS-level force-kill if `force` is true or if
 /// graceful shutdown times out.
-pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
-    let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(name_or_id)?;
+pub fn stop_workspace(paths: &BeamtalkPaths, name_or_id: Option<&str>, force: bool) -> Result<()> {
+    let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
     // Serialize stop with create/start operations on the same workspace.
     // Prevents a concurrent get_or_start_workspace from observing "not running"
     // and starting a new node while stop is still draining or cleaning up.
     // Released when `_lock` is dropped at end of scope (including error paths).
-    let _lock = acquire_workspace_lock(&workspace_id)?;
+    let _lock = acquire_workspace_lock(paths, &workspace_id)?;
 
-    if !workspace_exists(&workspace_id)? {
+    if !workspace_exists(paths, &workspace_id)? {
         return Err(match name_or_id {
             Some(name) => miette!("Workspace '{name}' does not exist"),
             None => miette!(
@@ -214,10 +221,10 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
         });
     }
 
-    let node_info = get_node_info(&workspace_id)?;
+    let node_info = get_node_info(paths, &workspace_id)?;
 
     match node_info {
-        Some(info) if is_node_running(&info, Some(&workspace_id)) => {
+        Some(info) if is_node_running(paths, &info, Some(&workspace_id)) => {
             let host = info.connect_host();
             if force {
                 // Force-kill: skip graceful shutdown, go straight to OS kill.
@@ -243,8 +250,8 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
                 );
 
                 // Try graceful TCP shutdown first
-                let cookie = read_workspace_cookie(&workspace_id)?;
-                match tcp_send_shutdown(host, info.port, &cookie) {
+                let cookie = read_workspace_cookie(paths, &workspace_id)?;
+                match tcp_send_shutdown(paths, host, info.port, &cookie) {
                     Ok(()) => {
                         // Wait for the workspace to actually exit.
                         // OTP init:stop() does orderly application teardown which
@@ -298,7 +305,7 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
             wait_for_node_gone(&info, NODE_EXIT_WAIT_TIMEOUT_SECS);
 
             // Clean up node.info after process has exited
-            cleanup_stale_node_info(&workspace_id)?;
+            cleanup_stale_node_info(paths, &workspace_id)?;
 
             println!("Workspace '{workspace_id}' stopped");
             Ok(())
@@ -317,7 +324,7 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
             }
             force_kill_process(info.pid, info.start_time)?;
             wait_for_node_gone(&info, FORCE_KILL_WAIT_TIMEOUT_SECS);
-            cleanup_stale_node_info(&workspace_id)?;
+            cleanup_stale_node_info(paths, &workspace_id)?;
             println!("Workspace '{workspace_id}' stopped");
             Ok(())
         }
@@ -425,26 +432,32 @@ mod tests {
 
     #[test]
     fn tcp_send_shutdown_acks_returns_ok() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = spawn_shutdown_server(None);
-        tcp_send_shutdown("127.0.0.1", port, "cookie").expect("ack should succeed");
+        tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").expect("ack should succeed");
     }
 
     #[test]
     fn tcp_send_shutdown_succeeds_against_version_mismatched_node() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // BT-4327 exemption: `spawn_shutdown_server` answers `describe`
         // with stale versions, but the shutdown client never sends one —
         // stopping a stale node must succeed precisely when its versions
         // do not match this client's. (A version-checking `connect`
         // against this same fake would fail.)
         let port = spawn_shutdown_server(None);
-        tcp_send_shutdown("127.0.0.1", port, "cookie")
+        tcp_send_shutdown(paths, "127.0.0.1", port, "cookie")
             .expect("shutdown of a stale node should succeed");
     }
 
     #[test]
     fn tcp_send_shutdown_rejected_returns_err_with_message() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = spawn_shutdown_server(Some("bad cookie"));
-        let err = tcp_send_shutdown("127.0.0.1", port, "cookie").unwrap_err();
+        let err = tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Shutdown rejected"), "got: {msg}");
         assert!(msg.contains("bad cookie"), "got: {msg}");
@@ -614,28 +627,32 @@ mod tests {
 
     #[test]
     fn stop_workspace_graceful_shutdown_succeeds_and_cleans_up() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = spawn_shutdown_server(None);
         // pid is unused on this path: the server acks and its port closes,
         // so `wait_for_workspace_exit` succeeds without ever force-killing.
-        let fixture = WorkspaceFixture::new("graceful", port, 999_999);
+        let fixture = WorkspaceFixture::new(paths, "graceful", port, 999_999);
 
-        stop_workspace(Some(&fixture.id), false).expect("graceful stop should succeed");
+        stop_workspace(paths, Some(&fixture.id), false).expect("graceful stop should succeed");
 
         assert!(
-            get_node_info(&fixture.id).unwrap().is_none(),
+            get_node_info(paths, &fixture.id).unwrap().is_none(),
             "cleanup_stale_node_info should have removed node.info"
         );
     }
 
     #[test]
     fn stop_workspace_tcp_shutdown_rejected_and_pid_unknown_errors() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = spawn_shutdown_server(Some("bad cookie"));
         // pid=0 is the sentinel for "PID tracking unavailable" (e.g.
         // Windows) — the rejected-shutdown fallback can't force-kill, so it
         // must surface a clear error instead of panicking or hanging.
-        let fixture = WorkspaceFixture::new("tcp-reject-pid0", port, 0);
+        let fixture = WorkspaceFixture::new(paths, "tcp-reject-pid0", port, 0);
 
-        let err = stop_workspace(Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(paths, Some(&fixture.id), false).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("TCP shutdown failed"), "got: {msg}");
         assert!(msg.contains("process ID unknown"), "got: {msg}");
@@ -643,14 +660,16 @@ mod tests {
 
     #[test]
     fn stop_workspace_force_flag_with_unknown_pid_errors() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // A listener with nobody driving the ADR 0020 protocol on it is
         // enough for `is_node_running`'s TCP probe — `--force` skips
         // graceful shutdown entirely, so no handshake ever happens.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
-        let fixture = WorkspaceFixture::new("force-pid0", port, 0);
+        let fixture = WorkspaceFixture::new(paths, "force-pid0", port, 0);
 
-        let err = stop_workspace(Some(&fixture.id), true).unwrap_err();
+        let err = stop_workspace(paths, Some(&fixture.id), true).unwrap_err();
         assert!(
             err.to_string().contains("Force-kill is not available"),
             "got: {err}"
@@ -661,12 +680,14 @@ mod tests {
 
     #[test]
     fn stop_workspace_when_node_not_running_errors() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `closed_port` never has a listener (BT-4058) — the node.info
         // entry is stale (the node isn't actually listening), with no
         // bind/drop window for a parallel test to steal the port through.
-        let fixture = WorkspaceFixture::new("not-running", closed_port(), 4_194_304);
+        let fixture = WorkspaceFixture::new(paths, "not-running", closed_port(), 4_194_304);
 
-        let err = stop_workspace(Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(paths, Some(&fixture.id), false).unwrap_err();
         assert!(err.to_string().contains("is not running"), "got: {err}");
     }
 }

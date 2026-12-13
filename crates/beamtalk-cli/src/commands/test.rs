@@ -15,6 +15,7 @@
 //! Part of ADR 0014 (Beamtalk Test Framework), Phase 2.
 
 use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext};
+use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -694,6 +695,8 @@ struct TestPipeline {
     snapshot_only: bool,
     /// Whether to treat warnings as errors.
     warnings_as_errors: bool,
+    /// Whether `--optimize` asked for full BEAM optimisation of package builds.
+    optimize_beam: bool,
     /// Whether to suppress warning diagnostics (`--no-warnings`).
     suppress_warnings: bool,
     /// Discovered packages: `(canonical_root, manifest)`.
@@ -761,6 +764,10 @@ struct TestPipeline {
     /// BT-4821: raw output (`beamtalk test --raw-mfa`): every frame for each
     /// failure, hidden ones included, with its raw MFA beside the display name.
     raw_mfa: bool,
+    /// BT-6061: `beamtalk test --profile`: the `BUnit` run is profiled
+    /// (`beamtalk_test_runner:profile_run/1`) and the report is printed, or
+    /// carried in the JSON document.
+    profile: bool,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -835,12 +842,19 @@ impl TestPipeline {
 /// `jobs` controls test class concurrency: `0` = auto (scheduler count),
 /// `1` = sequential, `N` = up to N concurrent classes.
 #[instrument(skip_all)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env travels as an explicit argument (BT-6056)"
+)]
 pub fn run_tests(
+    env: &Env,
     path: &str,
     warnings: super::WarningFlags,
+    optimize: super::OptimizeFlag,
     jobs: usize,
     quiet: bool,
     raw_mfa: bool,
+    profile: bool,
     format: super::OutputFormat,
 ) -> Result<()> {
     info!("Starting BUnit test run");
@@ -862,9 +876,10 @@ pub fn run_tests(
     // BT-3509: `.core` files here are a throwaway intermediate to `.beam`
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc.
-    let (build_dir, core_output_dir_guard) = util::core_output_dir()?;
+    let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     let mut pipeline = initialize_pipeline(
+        env,
         test_path,
         test_files,
         build_dir,
@@ -872,7 +887,9 @@ pub fn run_tests(
         warnings,
         jobs,
     )?;
+    pipeline.optimize_beam = optimize.optimize;
     pipeline.raw_mfa = raw_mfa;
+    pipeline.profile = profile;
     pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
@@ -887,8 +904,8 @@ pub fn run_tests(
     });
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
-        build_packages(&mut pipeline)?;
-        refresh_native_analysis_inputs(&mut pipeline);
+        build_packages(env, &mut pipeline)?;
+        refresh_native_analysis_inputs(env, &mut pipeline);
     }
 
     compile_fixtures(&mut pipeline)?;
@@ -923,7 +940,7 @@ pub fn run_tests(
         return Ok(());
     }
 
-    let results = execute_tests(&pipeline)?;
+    let results = execute_tests(env, &pipeline)?;
     report_results(&pipeline, &results, start_time, quiet)
 }
 
@@ -990,6 +1007,7 @@ fn discover_packages_with_manifests(
 /// does (BT-4446).
 #[allow(clippy::too_many_lines)] // linear merge pipeline (per package: src + deps), as `build_class_index`
 fn build_merged_class_indexes(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
 ) -> MergedClassIndexes {
     let mut pkg_class_indexes: PkgClassIndexes = HashMap::new();
@@ -1047,7 +1065,7 @@ fn build_merged_class_indexes(
         // can resolve cross-package class references in test files.
         let dep_options = beamtalk_core::CompilerOptions::default();
         let mut dep_protocol_defs = Vec::new();
-        match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(resolved_deps) => {
                 for dep in &resolved_deps {
                     dep_protocol_defs.extend(dep.protocol_defs.iter().cloned());
@@ -1135,6 +1153,7 @@ fn build_merged_class_indexes(
 /// `.bt` files with no `beamtalk.toml` and no `stdlib/` ancestry), matching
 /// this function's pre-existing (implicit) behaviour.
 fn compute_native_type_registry(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
     test_files: &[Utf8PathBuf],
 ) -> Option<std::sync::Arc<NativeTypeRegistry>> {
@@ -1165,7 +1184,7 @@ fn compute_native_type_registry(
         // a dependency's native FFI calls on a fresh checkout/CI runner —
         // exactly the `build`/`test` drift this function exists to close.
         let dep_options = beamtalk_core::CompilerOptions::default();
-        let resolved_deps = match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        let resolved_deps = match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(deps) => deps,
             Err(e) => {
                 warn!(
@@ -1222,14 +1241,15 @@ fn collect_known_erlang_modules_for(
 /// Recompute the analysis inputs that read compiled native/hex-dep output
 /// (known Erlang modules, FFI type registry) after `build_packages` has
 /// produced it (BT-4809).
-fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) {
+fn refresh_native_analysis_inputs(env: &Env, pipeline: &mut TestPipeline) {
     pipeline.known_erlang_modules = collect_known_erlang_modules_for(&pipeline.discovered_packages);
     pipeline.native_type_registry =
-        compute_native_type_registry(&pipeline.discovered_packages, &pipeline.test_files);
+        compute_native_type_registry(env, &pipeline.discovered_packages, &pipeline.test_files);
 }
 
 /// Initialize the test pipeline: discover packages and build class indexes.
 fn initialize_pipeline(
+    env: &Env,
     test_path: Utf8PathBuf,
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
@@ -1255,7 +1275,7 @@ fn initialize_pipeline(
         all_class_infos,
         mut all_alias_infos,
         package_protocol_infos,
-    ) = build_merged_class_indexes(&discovered_packages);
+    ) = build_merged_class_indexes(env, &discovered_packages);
 
     // See `collect_sibling_src_alias_infos`'s doc: only engages when
     // manifest-based discovery found nothing at all, so a real manifest'd
@@ -1267,7 +1287,7 @@ fn initialize_pipeline(
             super::build::collect_all_alias_infos(&[&all_alias_infos, &extra_aliases]);
     }
 
-    let native_type_registry = compute_native_type_registry(&discovered_packages, &test_files);
+    let native_type_registry = compute_native_type_registry(env, &discovered_packages, &test_files);
 
     // BT-4022: project-known Erlang modules for the `unresolved_ffi` check.
     // This is the pre-build view (whatever a previous build left on disk plus
@@ -1284,6 +1304,7 @@ fn initialize_pipeline(
         native_type_registry,
         known_erlang_modules,
         warnings_as_errors: warnings.warnings_as_errors,
+        optimize_beam: false,
         suppress_warnings: warnings.no_warnings,
         discovered_packages,
         pkg_root_to_name,
@@ -1303,6 +1324,7 @@ fn initialize_pipeline(
         package_ebin_dirs: Vec::new(),
         jobs,
         raw_mfa: false,
+        profile: false,
         format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
@@ -1746,10 +1768,13 @@ fn resolve_load_directives(
 /// runtime class registry is keyed by bare name, so it would replace the
 /// dependency's class for the whole run (ADR 0070 §3). `build` has already
 /// checked the package's `src/` classes.
-fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
-    let deps =
-        super::deps::ensure_deps_resolved(pkg_root, &beamtalk_core::CompilerOptions::default())
-            .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
+fn reject_test_class_clashes(env: &Env, pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
+    let deps = super::deps::ensure_deps_resolved(
+        env,
+        pkg_root,
+        &beamtalk_core::CompilerOptions::default(),
+    )
+    .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
     let test_files =
         super::build::collect_source_files_from_dir(&pkg_root.join("test")).unwrap_or_default();
     super::build::reject_test_class_clashes(&test_files, pkg_root, &deps)
@@ -1759,7 +1784,7 @@ fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> 
 ///
 /// Ensures package-defined classes are compiled and their `on_load` hooks
 /// will register them in the class registry when loaded during the test run.
-fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
+fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
     for (pkg_root, pkg) in &pipeline.discovered_packages {
         let pkg_layout = BuildLayout::new(pkg_root);
         let ebin_dir = pkg_layout.ebin_dir();
@@ -1772,15 +1797,16 @@ fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
             allow_primitives: false,
             warnings_as_errors: pipeline.warnings_as_errors,
             suppress_warnings: pipeline.suppress_warnings,
+            optimize_beam: pipeline.optimize_beam,
             ..Default::default()
         };
-        super::build::build(pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
+        super::build::build(env, pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
             format!(
                 "Failed to build package '{}' before running tests",
                 pkg.name
             )
         })?;
-        reject_test_class_clashes(pkg_root, &pkg.name)?;
+        reject_test_class_clashes(env, pkg_root, &pkg.name)?;
         let modules = collect_beam_module_names(&ebin_dir)?;
         debug!(count = modules.len(), "Discovered package modules");
         pipeline.package_modules.extend(modules);
@@ -2024,7 +2050,7 @@ fn test_report_json(
         failed += native.failed;
     }
 
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "success": failed == 0,
         "classes": classes,
         "native_output": native_output,
@@ -2036,7 +2062,16 @@ fn test_report_json(
             "skipped": skipped,
             "duration_secs": duration_secs,
         },
-    })
+    });
+    // BT-6061: present only for a `--profile` run, as the runtime builds it
+    // (`beamtalk_tracing:profile_json/1`): `{wall_ms, methods: [...]}`.
+    if let Some(profile) = results
+        .and_then(|r| r.bunit.as_ref())
+        .and_then(|b| b.profile.as_ref())
+    {
+        report["profile"] = profile.json.clone();
+    }
+    report
 }
 
 /// Phase 4: Aggregate and report test results.
@@ -2170,6 +2205,12 @@ fn report_results(
             test_report_json(pipeline, Some(results), elapsed_secs)
         );
     }
+    // BT-6061: the table the runtime renders (`beamtalk_tracing:profile_text/1`),
+    // the same text `Tracing profile:` prints at the REPL.
+    if let Some(profile) = results.bunit.as_ref().and_then(|b| b.profile.as_ref()) {
+        super::human_line(pipeline.format, "");
+        super::human_line(pipeline.format, &profile.text);
+    }
     super::human_line(pipeline.format, "");
     if total_failed == 0 {
         super::human_line(pipeline.format, &summary);
@@ -2195,6 +2236,7 @@ mod tests {
     #[test]
     #[ignore = "requires erlc"]
     fn native_test_helpers_survive_a_concurrent_build_prune() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
@@ -2216,14 +2258,14 @@ mod tests {
         )
         .unwrap();
         let options = beamtalk_core::CompilerOptions::default();
-        super::super::build::build(root.as_str(), &options, false).unwrap();
+        super::super::build::build(env, root.as_str(), &options, false).unwrap();
 
         let helper_ebin =
             compile_native_test_erlang(&root, &root.join("native/test"), &[]).unwrap();
         assert!(helper_ebin.join("my_helper.beam").exists());
 
         // What a concurrent `beamtalk build` does to the native ebin.
-        super::super::build::build(root.as_str(), &options, false).unwrap();
+        super::super::build::build(env, root.as_str(), &options, false).unwrap();
         assert!(
             helper_ebin.join("my_helper.beam").exists(),
             "a build pruned the test helper out from under the test run"
