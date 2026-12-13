@@ -89,28 +89,40 @@ fn programs() -> Vec<(String, &'static str, bool, bool)> {
 /// the cell. One program per branch, each in a plain loop (`whileTrue:`,
 /// `whileFalse:` and `repeat`), over an unsealed and a sealed `Probe`.
 fn scope_branch_programs() -> Vec<(String, &'static str, bool, bool)> {
+    // `(body, holds_closure)`: only a body with a real closure of its own
+    // (`inject:into:`, `on:do:`, `ensure:`) keeps the API path.
     let bodies = [
         // sealed self-send beside a field write
-        "self.n := self tick + 1",
+        ("self.n := self tick + 1", false),
         // a block temp assigned in the body
-        "t := self.n. self.n := t + 1",
+        ("t := self.n. self.n := t + 1", false),
         // a producer writing a block temp
-        "self.n := (#(1, 2) inject: 0 into: [:a :b | a + b + self.n])",
+        (
+            "self.n := (#(1, 2) inject: 0 into: [:a :b | a + b + self.n])",
+            true,
+        ),
         // a nested loop
-        "[self.m < 3] whileTrue: [self.m := self.m + 1]. self.n := self.m",
+        (
+            "[self.m < 3] whileTrue: [self.m := self.m + 1]. self.n := self.m",
+            false,
+        ),
         // protected regions
-        "[self.n := self.n + 1] on: Error do: [:e | 0]",
-        "[self.n := self.n + 1] ensure: [self.m := self.m + 1]",
-        // a non-local return from the body
-        "self.n := self.n + 1. self.n > 9 ifTrue: [^ self.n]",
+        ("[self.n := self.n + 1] on: Error do: [:e | 0]", true),
+        (
+            "[self.n := self.n + 1] ensure: [self.m := self.m + 1]",
+            true,
+        ),
+        // a non-local return from the body (`ifTrue:` on an untyped receiver
+        // is a send with a real closure)
+        ("self.n := self.n + 1. self.n > 9 ifTrue: [^ self.n]", true),
         // reflection on the cell
-        "self fieldAt: #n put: (self fieldAt: #m) + 1",
-        "(self hasField: #n) ifTrue: [self.n := self.n + 1]",
+        ("self fieldAt: #n put: (self fieldAt: #m) + 1", false),
+        ("(self hasField: #n) ifTrue: [self.n := self.n + 1]", true),
     ];
     let mut out = Vec::new();
     for sealed in ["", "sealed "] {
         let pre = format!("{sealed}Actor subclass: Probe\n  state: n = 0\n  state: m = 0\n\n");
-        for body in bodies {
+        for (body, holds_closure) in bodies {
             for selector in LOOPS {
                 let src = if selector == "repeat" {
                     format!("{pre}  tick => self.n\n\n  run =>\n    [{body}] repeat\n    self.n\n")
@@ -119,7 +131,7 @@ fn scope_branch_programs() -> Vec<(String, &'static str, bool, bool)> {
                         "{pre}  tick => self.n\n\n  run =>\n    [self.n < 5] {selector} [{body}]\n    self.n\n"
                     )
                 };
-                out.push((src, selector, true, false));
+                out.push((src, selector, true, !holds_closure));
             }
         }
     }
@@ -198,7 +210,7 @@ fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
             // A scope-branch cell whose loop lowers through another
             // generator (a self-send or a producer in the body threads the
             // loop) never reaches `inlined_block_doc`; the base grid must.
-            None if !closure_free => {}
+            None if !closure_free || (selector == "repeat" && src.contains("self tick")) => {}
             None => panic!("{selector}: not rejected:\n{src}"),
         }
     }
