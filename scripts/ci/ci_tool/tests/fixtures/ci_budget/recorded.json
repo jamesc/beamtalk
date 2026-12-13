@@ -1,0 +1,546 @@
+{
+ "runs": [
+  {
+   "id": 49132267199,
+   "run_attempt": 1,
+   "conclusion": "success",
+   "run_started_at": "2026-12-13T16:09:57Z",
+   "updated_at": "2026-12-13T16:44:23Z"
+  },
+  {
+   "id": 49131674430,
+   "run_attempt": 1,
+   "conclusion": "success",
+   "run_started_at": "2026-12-13T16:04:19Z",
+   "updated_at": "2026-12-13T16:36:01Z"
+  },
+  {
+   "id": 49128337062,
+   "run_attempt": 1,
+   "conclusion": "success",
+   "run_started_at": "2026-12-13T15:32:36Z",
+   "updated_at": "2026-12-13T16:11:00Z"
+  },
+  {
+   "id": 49132321912,
+   "run_attempt": 2,
+   "conclusion": "success",
+   "run_started_at": "2026-12-13T16:43:50Z",
+   "updated_at": "2026-12-13T16:54:49Z"
+  }
+ ],
+ "jobs": {
+  "49132267199": [
+   {
+    "name": "changes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:13:28Z",
+    "completed_at": "2026-12-13T16:13:37Z"
+   },
+   {
+    "name": "check-release-build",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:17:51Z",
+    "completed_at": "2026-12-13T16:20:15Z"
+   },
+   {
+    "name": "test-desktop",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:18:00Z",
+    "completed_at": "2026-12-13T16:19:25Z"
+   },
+   {
+    "name": "otp-matrix",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:21:12Z",
+    "completed_at": "2026-12-13T16:22:41Z"
+   },
+   {
+    "name": "docs-checks",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:18:56Z",
+    "completed_at": "2026-12-13T16:19:09Z"
+   },
+   {
+    "name": "check-exec-windows",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:15:01Z",
+    "completed_at": "2026-12-13T16:15:25Z"
+   },
+   {
+    "name": "core-diff-modes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:17:09Z",
+    "completed_at": "2026-12-13T16:37:20Z"
+   },
+   {
+    "name": "lint",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:19:42Z",
+    "completed_at": "2026-12-13T16:26:36Z"
+   },
+   {
+    "name": "test-rust (4)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:20:43Z",
+    "completed_at": "2026-12-13T16:31:58Z"
+   },
+   {
+    "name": "test-vscode",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:22:29Z",
+    "completed_at": "2026-12-13T16:22:47Z"
+   },
+   {
+    "name": "test-rust (3)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:17:47Z",
+    "completed_at": "2026-12-13T16:25:31Z"
+   },
+   {
+    "name": "test-integration-b",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:24:12Z",
+    "completed_at": "2026-12-13T16:34:12Z"
+   },
+   {
+    "name": "test-rust (1)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:22:50Z",
+    "completed_at": "2026-12-13T16:38:11Z"
+   },
+   {
+    "name": "test-runtime-order",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:26:38Z",
+    "completed_at": "2026-12-13T16:38:38Z"
+   },
+   {
+    "name": "test-integration-a",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:25:22Z",
+    "completed_at": "2026-12-13T16:34:02Z"
+   },
+   {
+    "name": "test-rust (2)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:27:37Z",
+    "completed_at": "2026-12-13T16:38:14Z"
+   },
+   {
+    "name": "test-corpus",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:13:37Z",
+    "completed_at": "2026-12-13T16:13:37Z"
+   },
+   {
+    "name": "test-beam (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:29:55Z",
+    "completed_at": "2026-12-13T16:38:27Z"
+   },
+   {
+    "name": "test-runtime (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:29:11Z",
+    "completed_at": "2026-12-13T16:44:14Z"
+   },
+   {
+    "name": "test-dialyzer",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:22:42Z",
+    "completed_at": "2026-12-13T16:22:41Z"
+   },
+   {
+    "name": "ci-ok",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:44:17Z",
+    "completed_at": "2026-12-13T16:44:23Z"
+   }
+  ],
+  "49131674430": [
+   {
+    "name": "changes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:05:41Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "docs-checks",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:06:10Z",
+    "completed_at": "2026-12-13T16:06:21Z"
+   },
+   {
+    "name": "lint",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:06:36Z",
+    "completed_at": "2026-12-13T16:14:33Z"
+   },
+   {
+    "name": "check-release-build",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:09:51Z",
+    "completed_at": "2026-12-13T16:12:26Z"
+   },
+   {
+    "name": "test-rust (1)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:08:10Z",
+    "completed_at": "2026-12-13T16:18:23Z"
+   },
+   {
+    "name": "test-rust (3)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:06:36Z",
+    "completed_at": "2026-12-13T16:18:58Z"
+   },
+   {
+    "name": "otp-matrix",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:12:33Z",
+    "completed_at": "2026-12-13T16:14:00Z"
+   },
+   {
+    "name": "test-runtime-order",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:18:26Z",
+    "completed_at": "2026-12-13T16:29:55Z"
+   },
+   {
+    "name": "test-integration-b",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:10:18Z",
+    "completed_at": "2026-12-13T16:20:31Z"
+   },
+   {
+    "name": "test-rust (4)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:15:36Z",
+    "completed_at": "2026-12-13T16:25:30Z"
+   },
+   {
+    "name": "test-rust (2)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:14:39Z",
+    "completed_at": "2026-12-13T16:27:00Z"
+   },
+   {
+    "name": "test-integration-a",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:10:15Z",
+    "completed_at": "2026-12-13T16:19:42Z"
+   },
+   {
+    "name": "test-corpus",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:05:49Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "test-vscode",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:05:49Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "core-diff-modes",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:05:49Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "test-desktop",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:05:49Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "check-exec-windows",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:05:49Z",
+    "completed_at": "2026-12-13T16:05:49Z"
+   },
+   {
+    "name": "test-runtime (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:18:50Z",
+    "completed_at": "2026-12-13T16:34:36Z"
+   },
+   {
+    "name": "test-dialyzer (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:19:03Z",
+    "completed_at": "2026-12-13T16:24:10Z"
+   },
+   {
+    "name": "test-beam (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:20:17Z",
+    "completed_at": "2026-12-13T16:30:58Z"
+   },
+   {
+    "name": "ci-ok",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:35:56Z",
+    "completed_at": "2026-12-13T16:36:00Z"
+   }
+  ],
+  "49128337062": [
+   {
+    "name": "changes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:34:14Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "docs-checks",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:35:02Z",
+    "completed_at": "2026-12-13T15:35:14Z"
+   },
+   {
+    "name": "lint",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:52:50Z",
+    "completed_at": "2026-12-13T16:00:05Z"
+   },
+   {
+    "name": "check-release-build",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:43:51Z",
+    "completed_at": "2026-12-13T15:46:46Z"
+   },
+   {
+    "name": "test-integration-b",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:36:32Z",
+    "completed_at": "2026-12-13T15:46:24Z"
+   },
+   {
+    "name": "test-rust (4)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:53:31Z",
+    "completed_at": "2026-12-13T16:00:12Z"
+   },
+   {
+    "name": "otp-matrix",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:49:35Z",
+    "completed_at": "2026-12-13T15:51:18Z"
+   },
+   {
+    "name": "test-integration-a",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:38:25Z",
+    "completed_at": "2026-12-13T15:49:15Z"
+   },
+   {
+    "name": "test-rust (1)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:53:01Z",
+    "completed_at": "2026-12-13T16:05:52Z"
+   },
+   {
+    "name": "test-rust (3)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:45:13Z",
+    "completed_at": "2026-12-13T15:53:28Z"
+   },
+   {
+    "name": "test-rust (2)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:54:17Z",
+    "completed_at": "2026-12-13T16:07:10Z"
+   },
+   {
+    "name": "check-exec-windows",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "test-vscode",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "test-corpus",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "core-diff-modes",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "test-desktop",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "test-runtime-order",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:34:23Z",
+    "completed_at": "2026-12-13T15:34:22Z"
+   },
+   {
+    "name": "test-beam (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:55:06Z",
+    "completed_at": "2026-12-13T16:06:07Z"
+   },
+   {
+    "name": "test-runtime (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T15:56:04Z",
+    "completed_at": "2026-12-13T16:09:48Z"
+   },
+   {
+    "name": "test-dialyzer",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T15:51:19Z",
+    "completed_at": "2026-12-13T15:51:19Z"
+   },
+   {
+    "name": "ci-ok",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:10:54Z",
+    "completed_at": "2026-12-13T16:11:00Z"
+   }
+  ],
+  "49132321912": [
+   {
+    "name": "test-runtime-order",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:43:54Z",
+    "completed_at": "2026-12-13T16:54:41Z"
+   },
+   {
+    "name": "changes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:12:31Z",
+    "completed_at": "2026-12-13T16:12:41Z"
+   },
+   {
+    "name": "test-integration-a",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:17:43Z",
+    "completed_at": "2026-12-13T16:27:06Z"
+   },
+   {
+    "name": "check-exec-windows",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:43:52Z",
+    "completed_at": "2026-12-13T16:12:41Z"
+   },
+   {
+    "name": "test-rust (3)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:19:17Z",
+    "completed_at": "2026-12-13T16:29:06Z"
+   },
+   {
+    "name": "test-corpus",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:43:52Z",
+    "completed_at": "2026-12-13T16:12:41Z"
+   },
+   {
+    "name": "check-release-build",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:19:46Z",
+    "completed_at": "2026-12-13T16:23:29Z"
+   },
+   {
+    "name": "core-diff-modes",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:13:39Z",
+    "completed_at": "2026-12-13T16:29:52Z"
+   },
+   {
+    "name": "test-rust (4)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:13:11Z",
+    "completed_at": "2026-12-13T16:22:42Z"
+   },
+   {
+    "name": "test-beam (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:27:48Z",
+    "completed_at": "2026-12-13T16:36:20Z"
+   },
+   {
+    "name": "test-integration-b",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:19:11Z",
+    "completed_at": "2026-12-13T16:28:20Z"
+   },
+   {
+    "name": "test-dialyzer",
+    "conclusion": "skipped",
+    "started_at": "2026-12-13T16:43:52Z",
+    "completed_at": "2026-12-13T16:17:27Z"
+   },
+   {
+    "name": "test-rust (2)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:23:36Z",
+    "completed_at": "2026-12-13T16:34:11Z"
+   },
+   {
+    "name": "test-rust (1)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:23:21Z",
+    "completed_at": "2026-12-13T16:34:45Z"
+   },
+   {
+    "name": "test-runtime (29)",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:26:03Z",
+    "completed_at": "2026-12-13T16:43:26Z"
+   },
+   {
+    "name": "otp-matrix",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:16:04Z",
+    "completed_at": "2026-12-13T16:17:27Z"
+   },
+   {
+    "name": "docs-checks",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:23:36Z",
+    "completed_at": "2026-12-13T16:23:51Z"
+   },
+   {
+    "name": "lint",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:22:48Z",
+    "completed_at": "2026-12-13T16:30:53Z"
+   },
+   {
+    "name": "test-desktop",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:13:42Z",
+    "completed_at": "2026-12-13T16:17:12Z"
+   },
+   {
+    "name": "test-vscode",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:14:36Z",
+    "completed_at": "2026-12-13T16:15:01Z"
+   },
+   {
+    "name": "ci-ok",
+    "conclusion": "success",
+    "started_at": "2026-12-13T16:54:44Z",
+    "completed_at": "2026-12-13T16:54:48Z"
+   }
+  ]
+ }
+}

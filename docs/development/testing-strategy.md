@@ -1360,6 +1360,60 @@ To see the same report locally: `just test-bunit --junit bunit.xml`, then
 For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
 `just test-ci-ok` runs the script's own tests.
 
+### Pull-request time: target, budgets and job timeouts (BT-6087, ADR 0159 decision 9)
+
+**Job timeouts change what fails a pull request.** A test job whose run passes twice its budget is
+cancelled and fails by name; before this, the limits (20 to 35 minutes) were set without a measurement.
+Some went down and some went up, see the table below.
+
+A pull request that touches code should take **14 minutes** of wall-clock and **78 runner-minutes**
+(median, Linux). Both numbers, the tolerance and every job's budget are in one file,
+[`scripts/ci/ci-budget.toml`](../../scripts/ci/ci-budget.toml), changed by pull request.
+
+- **The check.** `just ci-budget` (`bt-ci ci-budget`) reads the last 20 successful pull-request runs of
+  `ci.yml` through the REST API (`per_page=100&page=N`, paged explicitly) and prints the medians, the
+  slowest job against its budget, and every job's median and 90th percentile. It counts a run that
+  succeeded on its first attempt (a re-run's timings span two attempts) and ran `test-rust` (so a docs-only
+  run is out). Wall-clock is the run's start to its last update, so it includes time spent waiting for a
+  runner; runner-minutes are the sum of the jobs' durations. `nightly.yml`'s `ci-budget` job runs it once a day and writes the
+  table to the job summary. It exits 1 when either median is more than 10% over target, and `ci-triage.yml`
+  files an issue for the failed Nightly run, as it does for any other. It is **not** a required check, not a
+  `needs` of `ci-ok` and not a gate of `publish-nightly`: one run is too noisy to block on, and the check
+  reports a trend.
+- **The timeouts.** A job marked `timeout = "2x"` in the file has `timeout-minutes` equal to twice its
+  budget in `ci.yml`; `ci_tool/tests/test_ci_budget.py` fails when they differ, when a `test-*` job is not
+  `2x`, or when a job has no budget. A `generous` job keeps a limit that is not derived from its budget:
+  the ones that build cold (`core-diff-modes`, `check-release-build`; a `Cargo.toml` change misses the Rust
+  cache), the test jobs whose sample holds no cold-cache run (`test-desktop`, `test-dialyzer`, `test-vscode`;
+  each says why in a `reason` line, and the test requires one) and the jobs that are not tests. There is no `build` job yet; when build-once lands (ADR 0159 step B), it
+  gets `generous`.
+- **How a budget was chosen.** `max(ceil(1.25 x p90), 5)` minutes, from the job's durations over 28
+  successful first-attempt runs that touched code (2026-12-13, the job layout of that day). A budget sits
+  above the busiest runs seen, not above the median, so a loaded day does not fail a pull request. Queue
+  time is not in a job's duration. The measurements are in the pull request that added the file (BT-6087).
+
+| Job | Median | p90 | Budget | `timeout-minutes` (was) |
+|---|---|---|---|---|
+| `test-rust` (per shard) | 10.2 | 12.8 | 16 | 32 (30) |
+| `test-runtime` | 15.0 | 17.2 | 22 | 44 (20) |
+| `test-runtime-order` | 12.9 | 15.4 | 20 | 40 (20) |
+| `test-beam` | 9.5 | 10.9 | 14 | 28 (20) |
+| `test-dialyzer` | 5.6 | 6.5 | 9 | 20, kept (`generous`: a cold PLT) |
+| `test-integration-a` | 9.5 | 11.4 | 15 | 30 (35) |
+| `test-integration-b` | 10.5 | 12.6 | 16 | 32 (35) |
+| `test-desktop` | 3.6 | 4.3 | 5 | 30, kept (`generous`: a cold Tauri build) |
+| `test-vscode` | 0.3 | 0.4 | 5 | 15, kept (`generous`: `npm install` on a cache miss) |
+| `test-corpus` | not measured (a PR runs it only with `ci:corpus`) | | 15 | 30 (30) |
+
+**When the check fails.** The two medians are over target; the job summary names the slowest jobs. Read
+the per-job table: a job over its budget is the first suspect, and the slowest-test summaries (above)
+name the tests. Then either fix the cause (split the job, move a test to a cheaper layer, see the ADR's
+test pyramid) or, when the target itself is wrong for the suite as it now is, change the number in
+`ci-budget.toml` in a pull request that says why. Do not raise a `timeout-minutes` on its own: change the budget
+and the timeout together, so the file and the workflow agree. Re-measure the budgets after each ADR 0159 step
+(`just ci-budget --runs 40`, then read the per-job p90). Wall-clock includes runner queue time, so
+a day with many open pull requests reads slower than the suite is.
+
 ### The CI tool (`bt-ci`)
 
 The logic that decides which jobs run and whether a workflow is consistent lives in one
@@ -1380,6 +1434,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci dependabot` | every composite action directory is listed in `dependabot.yml` | `check_dependabot.py` |
 | `bt-ci nextest-partition FULL SHARD...` | sharded nextest runs cover every test exactly once (`just check-rust-platform-partition`) | `check_nextest_partition.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
+| `bt-ci ci-budget [--runs N]` | the median wall-clock and runner-minutes of recent pull-request runs against the target (`just ci-budget`; `just test-ci-ok` runs its tests); `nightly.yml` runs it daily | new (BT-6087) |
 | `bt-ci ci-table shards\|count\|gates\|match\|check` | the reader of `scripts/ci/ci-table.toml` (BT-6086): shard matrices, path gates, and the check that the table agrees with the workflows | the `matches` shell in `changes`, `ci-changed`'s pattern arrays, `linux_rust_shards` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
 
@@ -1417,7 +1472,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
-| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `fixtures` | data the scripts above read |
+| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
 
 ### Opt-in CI checks
 

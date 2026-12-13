@@ -755,6 +755,36 @@ jobs:
     with:
       skip_install: true
 
+  # ─── PR time budget (BT-6087, ADR 0159 decision 9) ──────────────────
+  # Reads the last 20 successful pull-request runs of ci.yml that touched code and
+  # prints their median wall-clock and runner-minutes against the target in
+  # scripts/ci/ci-budget.toml (14 min, 78 runner-minutes). Fails when either median is
+  # more than 10% over, so ci-triage.yml files an issue like it does for any Nightly
+  # failure. Report-only: not a required check, not a `needs` of `ci-ok` (ci.yml) and
+  # not a gate of `publish-nightly`, so a slow week never blocks the nightly build.
+  # Runs every day, whether or not main moved: the runs it reads are pull requests'.
+  ci-budget:
+    if: ${{ !inputs.bench_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # list the runs and jobs of ci.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
+            scripts/ci/ci-budget.toml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Report PR time against the target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/bt-ci ci-budget --repo "${GITHUB_REPOSITORY}"
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
     # The window jobs gate the publish: a nightly build has passed the full
