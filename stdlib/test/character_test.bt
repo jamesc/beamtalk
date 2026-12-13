@@ -22,6 +22,11 @@ TestCase subclass: CharacterTest
     self assert: $\t equals: 9
     self assert: ($A =:= $A)
     self deny: ($A =:= $B)
+    // BT-6138: a comparison stored in a variable is the boolean, not a codepoint.
+    isEqual := $A =:= $A
+    self assert: isEqual equals: true
+    isSame := $A == $A
+    self assert: isSame equals: true
     self assert: ($A /= $B)
     self assert: ($A < $B)
     self assert: ($B > $A)

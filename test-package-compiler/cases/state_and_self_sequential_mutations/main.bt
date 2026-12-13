@@ -12,15 +12,16 @@
 // `Object subclass:` cannot declare instance data at all, so no legitimate
 // `.bt` source can exercise `ValueTypeContext.self_version` field mutation).
 //
-// Multiple *sequential* mutations in one method (State1 -> State2) pin the
-// counter discipline this service must preserve exactly under the ADR 0111
-// `VersionedVar` unification.
+// Multiple *sequential* mutations in one method pin the write ordering. Since
+// ADR 0156 actor fields live in the `$bt_actor_state` process-dictionary cell,
+// so each write is an in-order read-modify-write of the cell rather than a
+// versioned `State1`/`State2` rebinding (see `targeted.rs`).
 
 Actor subclass: SeqStateCtr
   state: n = 0
   state: label = "start"
 
-  // Two sequential field mutations: State1 -> State2.
+  // Two sequential field mutations: two cell read-modify-writes.
   incrementTwice =>
     self.n := self.n + 1
     self.n := self.n + 1

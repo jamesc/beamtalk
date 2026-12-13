@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6138: a character comparison stored in a variable is the boolean, never
+// the codepoint. (Bare `=` is not an operator: see errors.btscript.)
+
+$A =:= $A
+// => true
+
+x := $A =:= $A
+// => true
+
+x
+// => true
+
+y := $A == $A
+// => true
+
+y
+// => true
