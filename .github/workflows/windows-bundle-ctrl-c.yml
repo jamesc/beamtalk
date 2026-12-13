@@ -1,0 +1,89 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# BT-5971: beamtalk-uat's J6 Ctrl-C step failed on the Windows release bundle, while the
+# in-repo console tests (a cargo-built debug binary) passed. Build the bundle from the PR,
+# extract it, and run the uat-relay Ctrl-C test against the extracted beamtalk.exe, as uat
+# does. Label-gated (`ci:all-platforms`), read-only, no secrets; never a required check.
+
+name: Windows bundle Ctrl-C
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, opened, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:all-platforms' && '-label-noop' || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  bundle-ctrl-c:
+    name: Ctrl-C on the Windows release bundle
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'ci:all-platforms') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:all-platforms')
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: profile-${{ hashFiles('Cargo.toml') }}
+
+      - name: Build
+        run: just build
+
+      - name: Build Rust (release)
+        run: cargo build --release --locked --quiet
+
+      - name: Build standard library (release)
+        shell: bash
+        run: ./target/release/beamtalk.exe build-stdlib
+
+      - name: Build MCP example corpus
+        shell: bash
+        run: cargo run --release --locked --bin build-corpus --quiet
+
+      - name: Package zip
+        id: package
+        shell: bash
+        run: scripts/ci/package-release.sh nightly windows-x86_64
+
+      - name: Extract the bundle
+        shell: bash
+        run: |
+          rm -rf bundle-under-test
+          mkdir bundle-under-test
+          7z x -obundle-under-test "${{ steps.package.outputs.archive }}" >/dev/null
+          bin="$(pwd)/$(ls -d bundle-under-test/beamtalk-*)/bin/beamtalk.exe"
+          "$bin" --version
+          echo "BEAMTALK_BUNDLE_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Ctrl-C through the uat relay, against the bundle
+        shell: bash
+        run: >-
+          cargo nextest run -p beamtalk-cli --test cli
+          --no-fail-fast --no-capture
+          -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'

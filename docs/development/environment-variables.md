@@ -137,6 +137,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `BEAMTALK_TEST_COOKIE` | MCP client tests: cookie of the shared REPL. |
 | `BEAMTALK_EXEC_TEST_BIN` | `beamtalk-exec` end-to-end tests (`crates/beamtalk-exec/tests/port_protocol.rs`): binary to test instead of the one Cargo built, e.g. an older build to show what a test catches. |
 | `BT_DESCENDANTS_HELPER` | `beamtalk-process` unit tests (`descendants.rs`): set by the kill-and-reap test on the copy of the test binary it re-runs, so the copy runs the helper that kills its own children; not for manual use. |
+| `BEAMTALK_BUNDLE_BIN` | `cli_repl_console` relay test (BT-5971): path of the `beamtalk` to drive instead of the one Cargo built, e.g. `bin/beamtalk.exe` of an extracted Windows release zip. The bundle then finds its own runtime, as beamtalk-uat's does. |
 | `BEAMTALK_BIN` | `desktop/e2e/attach-cycle.sh`: path of the `beamtalk` CLI; default `target/debug/beamtalk`. |
 | `BT_ATTACH_LAUNCHER` | `desktop/e2e/attach-cycle.sh`: path of the LiveView release launcher; default `dist-liveview/bin/server`. (The desktop shell's own override is `BEAMTALK_ATTACH_LAUNCHER`.) |
 | `BT_E2E_WORKSPACE_ID` | `desktop/e2e/attach-cycle.sh`: workspace id the e2e run creates; default `bt2989_desktop_e2e`. |

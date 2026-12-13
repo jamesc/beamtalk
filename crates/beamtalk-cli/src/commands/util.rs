@@ -753,10 +753,55 @@ pub fn find_files(path: &Utf8Path, extensions: &[&str]) -> Result<Vec<Utf8PathBu
 /// Register a SIGINT handler that sets the returned flag, alongside any other
 /// handler already installed (e.g. rustyline's). Callers poll and reset the
 /// flag to interrupt a running evaluation.
+///
+/// On Windows the console's own Ctrl-C event sets the flag too (BT-5971): signal-hook
+/// reaches it only through the C runtime's `signal`, which the release `beamtalk.exe`
+/// never saw fire on a pseudo console.
 pub(crate) fn sigint_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    #[cfg(windows)]
+    console_ctrl_c::register(&flag);
     let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, std::sync::Arc::clone(&flag));
     flag
+}
+
+/// The Windows console's Ctrl-C event, taken directly with `SetConsoleCtrlHandler`.
+#[cfg(windows)]
+mod console_ctrl_c {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, Once, PoisonError};
+
+    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+
+    /// Every flag [`register`] was given; the handler sets them all.
+    static FLAGS: Mutex<Vec<Arc<AtomicBool>>> = Mutex::new(Vec::new());
+    static INSTALL: Once = Once::new();
+
+    /// Runs on a thread the system starts for the event.
+    unsafe extern "system" fn on_ctrl(ctrl_type: u32) -> i32 {
+        if ctrl_type != CTRL_C_EVENT {
+            return 0;
+        }
+        for flag in FLAGS.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        1
+    }
+
+    pub(super) fn register(flag: &Arc<AtomicBool>) {
+        FLAGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(flag));
+        INSTALL.call_once(|| {
+            // SAFETY: plain Win32 calls with a handler that has the required signature.
+            // `(None, 0)` clears an "ignore Ctrl-C" setting inherited from the parent.
+            unsafe {
+                SetConsoleCtrlHandler(None, 0);
+                SetConsoleCtrlHandler(Some(on_ctrl), 1);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
