@@ -545,7 +545,7 @@ fn fold_body_block_arg_chunks_cover_the_corpus() {
     for (ctx, prelude) in PRELUDES {
         assert_chunks_cover(
             &format!("fold-body block-arg ({ctx})"),
-            &block_arg_sources(prelude),
+            || block_arg_sources(prelude),
             BLOCK_ARG_CHUNKS,
         );
     }
@@ -845,5 +845,5 @@ chunk_tests!(SCOPE_CHUNKS, run_scope_chunk;
 /// BT-6111: the chunks of [`scope_rows`] are exactly its rows (same rows, same order, same count).
 #[test]
 fn fold_body_statements_chunks_cover_the_corpus() {
-    assert_chunks_cover("fold-body scope", &scope_rows(), SCOPE_CHUNKS);
+    assert_chunks_cover("fold-body scope", scope_rows, SCOPE_CHUNKS);
 }

@@ -74,16 +74,26 @@ pub(crate) fn chunk<T>(items: &[T], index: usize, of: usize) -> &[T] {
     &items[index * n / of..(index + 1) * n / of]
 }
 
-/// BT-6111: the chunks of `items` are exactly `items`: their concatenation equals the full
-/// corpus (same programs, same order), their lengths add up to its length, and none is empty.
-/// Every split corpus proof has a test calling this over its full corpus, so a split cannot
-/// quietly drop or repeat a program.
+/// BT-6111: the chunks of a generated corpus are exactly the corpus.
+///
+/// Each chunk test runs in its own nextest process and regenerates the corpus there, so the
+/// split is only sound if the generator is deterministic: `generate` is called twice and the two
+/// corpora must be identical (a `HashMap` iteration order, or any other per-process state, would
+/// fail here, since every map instance seeds its own order). Then the chunks' concatenation must
+/// equal the corpus (same programs, same order), their lengths must add up to its length, and
+/// none may be empty. Every split corpus proof has a test calling this with its generator.
 pub(crate) fn assert_chunks_cover<T: PartialEq + std::fmt::Debug>(
     what: &str,
-    items: &[T],
+    generate: impl Fn() -> Vec<T>,
     of: usize,
 ) {
-    let chunks: Vec<&[T]> = (0..of).map(|i| chunk(items, i, of)).collect();
+    let items = generate();
+    assert!(
+        items == generate(),
+        "{what}: the corpus generator is not deterministic, so chunks run in separate processes \
+         could overlap or drop programs"
+    );
+    let chunks: Vec<&[T]> = (0..of).map(|i| chunk(&items, i, of)).collect();
     let counted: usize = chunks.iter().map(|c| c.len()).sum();
     assert_eq!(
         counted,

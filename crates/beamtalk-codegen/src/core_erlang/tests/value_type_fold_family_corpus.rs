@@ -968,8 +968,8 @@ chunk_tests!(ORACLE_CHUNKS, run_oracle_chunk;
 /// compile-only proof above covers.
 #[test]
 fn oracle_chunks_cover_the_corpus() {
+    assert_chunks_cover("conditional-arm oracle", arm_oracle_programs, ORACLE_CHUNKS);
     let programs = arm_oracle_programs();
-    assert_chunks_cover("conditional-arm oracle", &programs, ORACLE_CHUNKS);
     let compiled: Vec<(String, String)> = arm_programs();
     let oracle: Vec<(String, String)> = programs
         .iter()

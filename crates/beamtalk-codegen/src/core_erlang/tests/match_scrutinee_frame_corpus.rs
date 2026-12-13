@@ -163,7 +163,7 @@ chunk_tests!(FRAME_CHUNKS, run_frame_chunk;
 /// BT-6111: the chunks of [`rows`] are exactly its rows (same rows, same order, same count).
 #[test]
 fn match_scrutinee_frame_chunks_cover_the_corpus() {
-    assert_chunks_cover("match-scrutinee", &rows(), FRAME_CHUNKS);
+    assert_chunks_cover("match-scrutinee", rows, FRAME_CHUNKS);
 }
 
 /// Scrutinees holding a local assignment (BT-3910's trigger of the splice,

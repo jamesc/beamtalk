@@ -550,7 +550,7 @@ chunk_tests!(PURE_CHUNKS, run_pure_condition_chunk;
 /// same count).
 #[test]
 fn compiled_pure_condition_chunks_cover_the_corpus() {
-    assert_chunks_cover("pure while-condition", &pure_condition_rows(), PURE_CHUNKS);
+    assert_chunks_cover("pure while-condition", pure_condition_rows, PURE_CHUNKS);
 }
 
 /// BT-4602: with the pre-BT-4015 gate
