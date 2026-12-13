@@ -216,6 +216,106 @@ class StampAndGitBash(unittest.TestCase):
         out.assert_called_once_with("custom")
 
 
+class BuildAndClean(unittest.TestCase):
+    def test_rm_rf_removes_trees_files_and_missing_paths(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "a/b").mkdir(parents=True)
+            (root / "a/b/f").write_text("x")
+            (root / "a/b/ro").write_text("x")
+            (root / "a/b/ro").chmod(0o444)
+            (root / "file").write_text("x")
+            for name in ("a", "file", "missing"):
+                j.rm_rf(root / name, strict=True)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_rm_rf_strict_reports_and_lax_ignores(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "f"
+            f.write_text("x")
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("no")), \
+                    mock.patch.object(j, "out"):
+                j.rm_rf(f, strict=False)
+                with self.assertRaises(SystemExit):
+                    j.rm_rf(f, strict=True)
+
+    def test_cargo_cache_purge_asks_first_and_deletes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / ".cargo/registry/cache"
+            cache.mkdir(parents=True)
+            with mock.patch.object(Path, "home", return_value=Path(d)), mock.patch.object(j, "out"), \
+                    mock.patch("builtins.input", return_value=""):
+                self.assertEqual(j.cmd_purge_cargo_cache(None), 0)
+            self.assertFalse(cache.exists())
+            cache.mkdir(parents=True)
+            with mock.patch.object(Path, "home", return_value=Path(d)), mock.patch.object(j, "out"), \
+                    mock.patch("builtins.input", side_effect=EOFError):
+                self.assertEqual(j.cmd_purge_cargo_cache(None), 1)
+            self.assertTrue(cache.exists())
+
+    def test_erlang_compile_takes_the_lock_on_linux_only(self):
+        for platform, expected in (("linux", ["flock", ".rebar3-compile.lock", "rebar3", "compile"]),
+                                   ("darwin", ["rebar3", "compile"]), ("win32", ["rebar3", "compile"])):
+            with mock.patch.object(j.sys, "platform", platform), \
+                    mock.patch.object(j, "run", return_value=0) as run:
+                j.cmd_erlang_compile(None)
+            self.assertEqual(run.call_args.args[0], expected, platform)
+
+    def test_hex_bridge_is_a_noop_outside_a_cloud_container(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        popen.assert_not_called()
+
+    def test_hex_bridge_leaves_a_live_proxy_alone(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
+                mock.patch.object(j, "IS_WINDOWS", False), \
+                mock.patch.object(j, "port_open", return_value=True), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        popen.assert_not_called()
+
+    def test_hex_bridge_starts_a_dead_proxy_detached_and_still_exits_zero(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
+                mock.patch.object(j, "IS_WINDOWS", False), \
+                mock.patch.object(j, "port_open", return_value=False), \
+                mock.patch.object(j.time, "sleep"), mock.patch.object(j, "out"), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
+    def test_human_size(self):
+        self.assertEqual([j.human_size(n) for n in (500, 2048, 5 * 1024 * 1024)], ["500B", "2.0K", "5.0M"])
+
+    def test_build_vscode_needs_npm_and_the_lsp_binary(self):
+        with mock.patch.object(j, "have", return_value=False), mock.patch.object(j, "out"):
+            self.assertEqual(j.cmd_build_vscode(None), 1)
+        with mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out") as out, \
+                mock.patch.object(j, "ROOT", Path("/nonexistent")):
+            self.assertEqual(j.cmd_build_vscode(None), 1)
+        self.assertIn("   Build first: just build-lsp", [c.args[0] for c in out.call_args_list])
+
+    def test_build_vscode_installs_from_the_lockfile_on_unix_and_with_install_on_windows(self):
+        import tempfile
+        for windows, verb in ((False, "ci"), (True, "install")):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                name = "beamtalk-lsp.exe" if windows else "beamtalk-lsp"
+                (root / "target/debug").mkdir(parents=True)
+                (root / "target/debug" / name).write_bytes(b"x" * 10)
+                (root / "editors/vscode").mkdir(parents=True)
+                with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                        mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out"), \
+                        mock.patch.object(j, "run", return_value=0) as run:
+                    self.assertEqual(j.cmd_build_vscode(None), 0)
+                self.assertEqual(run.call_args_list[0].args[0], ["npm", verb, "--quiet"])
+                self.assertEqual(run.call_args_list[1].args[0], ["npm", "run", "compile"])
+                self.assertTrue((root / "editors/vscode/bin" / name).is_file())
+
+
 class Resolve(unittest.TestCase):
     def test_program_resolved_through_which(self):
         with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
