@@ -5,14 +5,15 @@
 The macOS leg runs `just test-rust-platform` as nextest `count:i/N` partitions
 across N jobs. These tests pin that:
 
-* the macOS matrix entries are shards 1..N of one N (N >= 2), and every other
-  OS runs unsharded;
+* the macOS matrix entries are shards 1..N of one N (N >= 2, the table's
+  `platform-checks-macos` entry), and every other OS runs unsharded;
 * an unsharded leg runs the whole subset and lints; a shard runs its
   partition, and the last shard lints;
 * shard 1 runs the partition check with the same N, and only one shard saves
   the Rust cache the shards share;
 * ci.yml's Linux `test-rust` job (BT-6076) is a matrix of shards 1..N, N being
-  the Justfile's one `linux_rust_shards`, each running `just test-rust-shard`,
+  the `test-rust` row of scripts/ci/ci-table.toml (which the Justfile's
+  `linux_rust_shards` reads too), each running `just test-rust-shard`,
   with the doctests' shard, the partition proof and the hermetic-home check
   each in exactly one shard;
 * `bt-ci nextest-partition` (scripts/ci/ci_tool/nextest_partition.py) rejects a gap, an overlap or a stray
@@ -29,6 +30,7 @@ import yaml
 
 from ci_tool import nextest_partition as cnp
 import nextest_slowest as slowest
+from ci_tool import ci_table
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS_YML = ROOT / ".github/workflows/platform-checks.yml"
@@ -54,6 +56,7 @@ class Matrix(unittest.TestCase):
         counts = {e["shards"] for e in mac}
         self.assertEqual(len(counts), 1, "every macOS shard names the same shard count")
         n = counts.pop()
+        self.assertEqual(n, ci_table.load()["other"]["platform-checks-macos"]["shards"])
         self.assertEqual(sorted(e["shard"] for e in mac), list(range(1, n + 1)))
 
     def test_other_oses_run_unsharded(self):
@@ -131,21 +134,23 @@ def linux_step(name):
 
 
 def linux_rust_shards():
-    m = re.search(r'^linux_rust_shards := "(\d+)"$', JUSTFILE.read_text(), re.M)
-    assert m, "Justfile sets linux_rust_shards once"
-    return int(m.group(1))
+    return ci_table.shard_count(ci_table.load(), "test-rust")
 
 
 class LinuxRustShards(unittest.TestCase):
     """ci.yml's `test-rust` job (BT-6076, ADR 0159 step A)."""
 
-    def test_the_matrix_is_shards_one_to_the_justfiles_count(self):
+    def test_the_matrix_is_shards_one_to_the_tables_count(self):
         n = linux_rust_shards()
         self.assertGreaterEqual(n, 2)
-        self.assertEqual(linux_job()["strategy"]["matrix"]["shard"], list(range(1, n + 1)))
+        # Not a literal: the `changes` job turns the table row into the matrix.
+        self.assertEqual(linux_job()["strategy"]["matrix"]["shard"], ci_table.matrix_expression("test-rust"))
+        self.assertEqual(ci_table.shard_matrix(ci_table.load())["test-rust"], list(range(1, n + 1)))
 
-    def test_the_count_is_set_once(self):
-        self.assertEqual(len(re.findall(r"^linux_rust_shards :=", JUSTFILE.read_text(), re.M)), 1)
+    def test_the_count_is_set_once_in_the_table_and_the_justfile_reads_it(self):
+        defs = re.findall(r"^linux_rust_shards :=.*$", JUSTFILE.read_text(), re.M)
+        self.assertEqual(len(defs), 1)
+        self.assertIn("ci-table count test-rust", defs[0])
         self.assertNotIn("shards", linux_job()["strategy"]["matrix"])
 
     def test_every_shard_builds_and_runs_its_slice(self):

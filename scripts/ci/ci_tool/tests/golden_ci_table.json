@@ -1,0 +1,479 @@
+{
+ "actions": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "true",
+   "erlang_order": "none",
+   "exec": "true",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "true"
+  },
+  "paths": [
+   ".github/actions/corpus-tier/action.yml"
+  ]
+ },
+ "both-order": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "both",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_runtime/src/x.erl",
+   "runtime/apps/beamtalk_stdlib/src/y.erl"
+  ]
+ },
+ "broker": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "true",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "crates/beamtalk-desktop-broker/a.rs"
+  ]
+ },
+ "cargo": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "true",
+   "erlang_order": "none",
+   "exec": "true",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "Cargo.lock"
+  ]
+ },
+ "ci-yml": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "true",
+   "erlang_order": "none",
+   "exec": "true",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "true"
+  },
+  "paths": [
+   ".github/workflows/ci.yml"
+  ]
+ },
+ "cli-core-diff": {
+  "old": {
+   "core_diff_modes": "true",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "crates/beamtalk-cli/src/commands/build_stdlib/a.rs"
+  ]
+ },
+ "crates-core": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "crates/beamtalk-core/src/lib.rs"
+  ]
+ },
+ "desktop": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "true",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "desktop/src-tauri/x.rs"
+  ]
+ },
+ "docs": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "docs/foo.md"
+  ]
+ },
+ "empty": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": []
+ },
+ "exec": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "true",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "crates/beamtalk-exec/src/lib.rs"
+  ]
+ },
+ "harness": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "both",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "scripts/ci/eunit-isolation.escript"
+  ]
+ },
+ "hrl": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "runtime",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "true"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_runtime/include/beamtalk.hrl"
+  ]
+ },
+ "justfile": {
+  "old": {
+   "core_diff_modes": "true",
+   "desktop": "true",
+   "erlang_order": "both",
+   "exec": "false",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "true"
+  },
+  "paths": [
+   "Justfile"
+  ]
+ },
+ "learn": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "docs/learning/ch1.md"
+  ]
+ },
+ "mixed": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "README.md",
+   "crates/beamtalk-lsp/x.rs",
+   "examples/a.bt"
+  ]
+ },
+ "rebar": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "both",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "true",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "runtime/rebar.config.script"
+  ]
+ },
+ "repl": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "crates/beamtalk-repl/src/a.rs"
+  ]
+ },
+ "runtime-fixture": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "runtime",
+   "exec": "false",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "true"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_runtime/test/fixtures/a.json"
+  ]
+ },
+ "runtime-src": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "runtime",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_runtime/src/x.erl"
+  ]
+ },
+ "scripts-ci": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "scripts/ci/foo.py"
+  ]
+ },
+ "section": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "true",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "true"
+  },
+  "paths": [
+   "crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json"
+  ]
+ },
+ "stdlib-only": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "stdlib",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_stdlib/src/y.erl"
+  ]
+ },
+ "tool-versions": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "true",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   ".tool-versions"
+  ]
+ },
+ "toolchain": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "true",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "true",
+   "vscode": "false"
+  },
+  "paths": [
+   "rust-toolchain.toml"
+  ]
+ },
+ "vscode": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "false",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "true"
+  },
+  "paths": [
+   "editors/vscode/src/a.ts"
+  ]
+ },
+ "window": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "none",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "false",
+   "otp_window": "true",
+   "runtime": "false",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "otp-support.toml"
+  ]
+ },
+ "workspace-only": {
+  "old": {
+   "core_diff_modes": "false",
+   "desktop": "false",
+   "erlang_order": "runtime",
+   "exec": "false",
+   "fixture_readers": "false",
+   "learn": "true",
+   "otp_window": "false",
+   "runtime": "true",
+   "rust": "false",
+   "vscode": "false"
+  },
+  "paths": [
+   "runtime/apps/beamtalk_workspace/src/z.erl"
+  ]
+ }
+}

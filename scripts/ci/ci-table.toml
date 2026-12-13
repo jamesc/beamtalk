@@ -1,0 +1,382 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6086 (ADR 0159 decision 8): the one table of what CI runs.
+#
+# `bt-ci ci-table` (scripts/ci/ci_tool/ci_table.py) is its only reader, and it reads
+# it for
+#   * ci.yml's `changes` job: the shard matrix of each sharded job (`shards`) and the
+#     path gates (`[gate.*]`), which it writes as the `changes` outputs;
+#   * the Justfile: `linux_rust_shards` is this table's `test-rust` row, and
+#     `just ci-changed` takes its path lists from the `[gate.*]` tables;
+#   * scripts/ci/check_ci_recipes.py (`just check-ci-recipes`): each row's `recipes`
+#     must be what ci.yml's job calls, and every recipe it calls must be reachable
+#     from `just ci` (or listed [ci_only] in ci-recipes.toml);
+#   * `bt-ci ci-table check` (part of `just test-ci-ok`): each row agrees with ci.yml
+#     (the job exists, its `needs`, the `changes` outputs its `if:` reads and its
+#     matrix), every ci.yml job has a row, every gate output exists in `changes`, and
+#     the other workflows that run the same shards (corpus.yml, platform-checks.yml)
+#     use the shard numbers listed here.
+# To change what CI runs (a shard count, a job's recipes, a path gate) edit this file;
+# the check names whatever else has to follow.
+#
+# Job rows. One per job id of ci.yml (`changes` and `ci-ok` are the plumbing and have
+# none).
+#   group   the ADR 0159 decision 8 row the job belongs to
+#   needs   the job's `needs:` in ci.yml, in order
+#   gates   the `changes` outputs the job's `if:` reads (none: it runs whenever `changes`
+#           lets code jobs run, or always, as ci-ok's check requires)
+#   shards  how many matrix legs the job has (1: not a matrix over shards). More than 1
+#           means ci.yml's matrix is `fromJSON(needs.changes.outputs.shards)['<job>']`.
+#   recipes the `just` recipes the job's steps call (checked against ci.yml)
+
+[job.docs-checks]
+group = "lint"
+needs = ["changes"]
+gates = []
+shards = 1
+recipes = ["lint-docs-refs", "lint-env-docs"]
+
+[job.lint]
+group = "lint"
+needs = ["changes"]
+gates = ["code"]
+shards = 1
+recipes = [
+  "check-codegen-boundary",
+  "check-surface-drift",
+  "clippy",
+  "dialyzer-specs",
+  "fmt-check",
+  "lint-repo",
+  "test-github-extension",
+  "test-grammar",
+]
+
+[job.test-rust]
+group = "rust"
+needs = ["changes"]
+gates = ["code"]
+shards = 4
+recipes = [
+  "build",
+  "check-cli-reference",
+  "check-rust-linux-partition",
+  "check-slow-cli-tier",
+  "test-fixture-readers",
+  "test-hermetic-home",
+  "test-rust-shard",
+]
+
+[job.test-vscode]
+group = "static"
+needs = ["changes"]
+gates = ["vscode"]
+shards = 1
+recipes = ["test-vscode"]
+
+[job.test-desktop]
+group = "static"
+needs = ["changes"]
+gates = ["desktop"]
+shards = 1
+recipes = ["test-desktop"]
+
+[job.check-release-build]
+group = "release"
+needs = ["changes"]
+gates = ["rust"]
+shards = 1
+recipes = ["check-release-build"]
+
+[job.check-exec-windows]
+group = "release"
+needs = ["changes"]
+gates = ["exec"]
+shards = 1
+recipes = []
+
+[job.core-diff-modes]
+group = "release"
+needs = ["changes"]
+gates = ["core_diff_modes"]
+shards = 1
+recipes = ["core-diff-modes", "core-diff-relocation"]
+
+# Runs in the merge queue only (dormant until BT-6069); corpus.yml runs the same two
+# shards on a push to main and on a PR with `ci:corpus`.
+[job.test-corpus]
+group = "corpus"
+needs = ["changes"]
+gates = ["corpus"]
+shards = 2
+recipes = ["build-stdlib", "test-corpus"]
+
+[job.otp-matrix]
+group = "build"
+needs = ["changes"]
+gates = ["code"]
+shards = 1
+recipes = ["otp-matrix"]
+
+[job.test-beam]
+group = "beam"
+needs = ["otp-matrix"]
+gates = []
+shards = 1
+recipes = [
+  "build",
+  "build-examples",
+  "test-bunit",
+  "test-examples",
+  "test-metamorphic",
+  "test-stdlib",
+]
+
+[job.test-runtime]
+group = "eunit"
+needs = ["otp-matrix"]
+gates = []
+shards = 1
+recipes = ["build", "test-runtime"]
+
+[job.test-runtime-order]
+group = "eunit"
+needs = ["changes"]
+gates = ["erlang_order"]
+shards = 1
+recipes = ["test-isolation"]
+
+[job.test-dialyzer]
+group = "beam"
+needs = ["changes", "otp-matrix"]
+gates = ["runtime", "otp_window"]
+shards = 1
+recipes = ["build", "dialyzer", "dialyzer-specs"]
+
+[job.test-integration-a]
+group = "integration-a"
+needs = ["changes"]
+gates = ["code"]
+shards = 1
+recipes = ["build", "test-learn", "test-repl-protocol", "verify-generated-builtins"]
+
+[job.test-integration-b]
+group = "integration-b"
+needs = ["changes"]
+gates = ["code"]
+shards = 1
+recipes = ["build", "test-integration", "test-mcp", "test-parity"]
+
+# Other workflows' shards of the same tests. Their matrices are written in those files
+# (a job there has no `changes` job to read this from) and `bt-ci ci-table check` fails
+# when they differ from `shards` here.
+#   corpus.yml          the two `test-corpus` shards above
+#   platform-checks.yml the macOS `test-rust-platform` shards (a different filterset
+#                       from `test-rust`, so its own count; BT-5771)
+[other.corpus-yml]
+file = ".github/workflows/corpus.yml"
+job = "test-corpus"
+shards_of = "test-corpus"
+
+[other.platform-checks-macos]
+file = ".github/workflows/platform-checks.yml"
+job = "platform-check"
+shards = 2
+
+# Path gates. Each is the list of shell globs (`*` crosses `/`, so `dir/*` is a prefix
+# match) a changed path is matched against; a gate is true when any changed path
+# matches any pattern. `scope`:
+#   ci        a `changes` output of ci.yml (true for every gate on a push to main, a
+#             dispatch and a merge-queue run, except those the workflow sets itself)
+#   internal  read by `changes` to compute another output (`erlang_order`)
+#   local     read by `just ci-changed` only; CI does not gate on it
+# `just ci-changed` names a gate with `bt-ci ci-table match <gate>`.
+
+[gate.core_diff_modes]
+scope = "ci"
+patterns = [
+  "crates/beamtalk-cli/src/commands/build_stdlib/*",
+  "crates/beamtalk-cli/src/commands/test.rs",
+  "crates/beamtalk-cli/src/commands/test_stdlib.rs",
+  "crates/beamtalk-cli/src/commands/util.rs",
+  "scripts/ci/core_diff_normalise.py",
+  "Justfile",
+]
+
+# The chapters' doctests run against the compiler, the runtime and the stdlib (BT-4931),
+# so any change to those runs them, not just changes to the guide itself.
+[gate.learn]
+scope = "ci"
+patterns = [
+  "docs/learning/*",
+  ".github/workflows/ci.yml",
+  ".github/actions/*",
+  "Justfile",
+  "crates/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "runtime/*",
+  "stdlib/*",
+]
+
+[gate.runtime]
+scope = "ci"
+patterns = ["runtime/*"]
+
+# BT-6051: the order-dependence check. The harness (escript, recipe, action, test_support,
+# rebar config) runs both parts; otherwise the part the diff touches.
+[gate.order_harness]
+scope = "internal"
+patterns = [
+  "scripts/ci/eunit-isolation.escript",
+  ".github/actions/beam-suite-order/action.yml",
+  "runtime/rebar.config*",
+  "runtime/apps/beamtalk_test_support/*",
+  "Justfile",
+]
+
+[gate.order_runtime]
+scope = "internal"
+patterns = [
+  "runtime/apps/beamtalk_runtime/*",
+  "runtime/apps/beamtalk_workspace/*",
+  "runtime/apps/beamtalk_compiler/*",
+]
+
+[gate.order_stdlib]
+scope = "internal"
+patterns = ["runtime/apps/beamtalk_stdlib/*"]
+
+# BT-6082 (ADR 0159 decision 2): the files that define the OTP support window and what
+# builds against it.
+[gate.otp_window]
+scope = "ci"
+patterns = ["otp-support.toml", ".tool-versions", "runtime/rebar.config*"]
+
+# Anything that changes the release Rust build or what `just check-release-build` scans.
+[gate.rust]
+scope = "ci"
+patterns = [
+  "crates/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  "clippy.toml",
+  "Justfile",
+  ".github/workflows/*",
+  ".github/actions/*",
+  "scripts/ci/*",
+]
+
+# BT-5057: beamtalk-exec has `#[cfg(unix)]` / `#[cfg(windows)]` halves.
+[gate.exec]
+scope = "ci"
+patterns = [
+  "crates/beamtalk-exec/*",
+  "crates/beamtalk-etf/*",
+  "crates/beamtalk-process/*",
+  "crates/beamtalk-build/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  ".github/workflows/ci.yml",
+  ".github/actions/*",
+]
+
+# BT-5033: the extension, and what its tests read from outside editors/vscode.
+[gate.vscode]
+scope = "ci"
+patterns = [
+  "editors/vscode/*",
+  "runtime/apps/beamtalk_runtime/include/beamtalk.hrl",
+  "runtime/apps/*/test/fixtures/*",
+  "crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json",
+  "Justfile",
+  ".github/workflows/ci.yml",
+  ".github/actions/*",
+]
+
+# BT-5033: the corpus-tier tests that read the runtime's shared fixtures.
+[gate.fixture_readers]
+scope = "ci"
+patterns = [
+  "runtime/apps/*/test/fixtures/*",
+  "crates/beamtalk-core/*",
+  "crates/beamtalk-codegen/*",
+  "crates/beamtalk-repl/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "Justfile",
+  ".github/workflows/ci.yml",
+  ".github/actions/*",
+]
+
+# The desktop app's own paths (the crate, the workspace crates it links, the root manifest
+# and lockfile those crates take their `.workspace = true` deps from, the recipe and ci.yml).
+[gate.desktop]
+scope = "ci"
+patterns = [
+  "desktop/*",
+  "crates/beamtalk-desktop-broker/*",
+  "crates/beamtalk-desktop-shell/*",
+  "crates/beamtalk-env/*",
+  "crates/beamtalk-workspace/*",
+  "crates/beamtalk-process/*",
+  "crates/beamtalk-repl-protocol/*",
+  "crates/beamtalk-build/*",
+  "crates/beamtalk-cerl-doc/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "Justfile",
+  ".github/workflows/ci.yml",
+  ".github/actions/*",
+]
+
+# `just ci-changed`'s own skips (CI runs these suites without a path gate or on a
+# different one; locally a skip trades a same-machine safety net for speed).
+# Scoped to the actual workspace/REPL server surface, not all of runtime/ or stdlib/:
+# those are covered by `just test` (test-runtime, test-stdlib, test-bunit), which run
+# regardless.
+[gate.workspace]
+scope = "local"
+patterns = [
+  "runtime/apps/beamtalk_workspace/*",
+  "crates/beamtalk-cli/src/commands/workspace/*",
+  "crates/beamtalk-cli/src/repl_startup.rs",
+  "crates/beamtalk-cli/tests/repl_protocol.rs",
+  "crates/beamtalk-mcp/*",
+  "tests/repl-protocol/*",
+]
+
+[gate.parity]
+scope = "local"
+patterns = [
+  "crates/beamtalk-parity-tests/*",
+  "crates/beamtalk-lsp/*",
+  "crates/beamtalk-mcp/*",
+  "runtime/apps/beamtalk_workspace/*",
+  "crates/beamtalk-cli/src/commands/workspace/*",
+]
+
+[gate.cluster]
+scope = "local"
+patterns = [
+  "examples/cluster/*",
+  "runtime/*",
+  "crates/beamtalk-cli/src/commands/workspace/*",
+]
+
+[gate.erlang]
+scope = "local"
+patterns = ["runtime/*", "stdlib/*", "scripts/validate_specs.escript"]
+
+[gate.install]
+scope = "local"
+patterns = [
+  "scripts/install*",
+  "scripts/ci/package-release.sh",
+  "crates/beamtalk-cli/*",
+  "runtime/*",
+  "Justfile",
+]

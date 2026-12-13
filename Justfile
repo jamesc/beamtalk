@@ -308,41 +308,19 @@ ci-changed:
       changed_files="$(git status --porcelain | awk '{print $2}')"
     fi
 
+    # The path lists are scripts/ci/ci-table.toml's `[gate.*]`, the same tables ci.yml's
+    # `changes` job reads (BT-6086). `workspace`, `parity`, `cluster`, `erlang` and `install`
+    # are local-only gates (scoped to the actual workspace/REPL server surface, not all of
+    # runtime/ or stdlib/: those are covered by `just test`, which runs regardless); `rust`
+    # is CI's own `rust` gate.
+    # Fails closed: if the table cannot be read, the gate counts as matched and the suite runs.
     matches_any() {
-      local file
-      while IFS= read -r file; do
-        [[ -z "$file" ]] && continue
-        for pattern in "$@"; do
-          # shellcheck disable=SC2053
-          [[ "$file" == $pattern ]] && return 0
-        done
-      done <<< "$changed_files"
-      return 1
+      local answer
+      answer="$(printf '%s\n' "$changed_files" | python3 scripts/ci/bt-ci ci-table match "$1")" || return 0
+      [[ "$answer" == true ]]
     }
 
-    # Scoped to the actual workspace/REPL server surface, not all of runtime/
-    # or stdlib/ — those are already covered by `just test` (test-runtime,
-    # test-stdlib, test-bunit) above, which run regardless.
-    WORKSPACE_PATTERNS=(
-      'runtime/apps/beamtalk_workspace/*'
-      'crates/beamtalk-cli/src/commands/workspace/*'
-      'crates/beamtalk-cli/src/repl_startup.rs'
-      'crates/beamtalk-cli/tests/repl_protocol.rs'
-      'crates/beamtalk-mcp/*' 'tests/repl-protocol/*'
-    )
-    PARITY_PATTERNS=(
-      'crates/beamtalk-parity-tests/*' 'crates/beamtalk-lsp/*'
-      'crates/beamtalk-mcp/*' 'runtime/apps/beamtalk_workspace/*'
-      'crates/beamtalk-cli/src/commands/workspace/*'
-    )
-    CLUSTER_PATTERNS=(
-      'examples/cluster/*' 'runtime/*' 'crates/beamtalk-cli/src/commands/workspace/*'
-    )
-    ERLANG_PATTERNS=( 'runtime/*' 'stdlib/*' 'scripts/validate_specs.escript' )
-    RUST_PATTERNS=( 'crates/*' 'Cargo.toml' 'Cargo.lock' 'Justfile' '.github/workflows/*' 'scripts/ci/*' )
-    INSTALL_PATTERNS=( 'scripts/install*' 'scripts/ci/package-release.sh' 'crates/beamtalk-cli/*' 'runtime/*' 'Justfile' )
-
-    if matches_any "${WORKSPACE_PATTERNS[@]}"; then
+    if matches_any workspace; then
       just test-integration
       just test-mcp
       just test-repl-protocol
@@ -350,26 +328,26 @@ ci-changed:
       echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration-a/-b jobs still run them)"
     fi
 
-    if matches_any "${PARITY_PATTERNS[@]}"; then
+    if matches_any parity; then
       just test-parity
     else
       echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration-b job still runs it)"
     fi
 
-    if matches_any "${CLUSTER_PATTERNS[@]}"; then
+    if matches_any cluster; then
       just test-cluster
     else
       echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main, nightly and ci:uat)"
     fi
 
-    if matches_any "${ERLANG_PATTERNS[@]}"; then
+    if matches_any erlang; then
       just dialyzer
       just dialyzer-specs
     else
       echo "⏭️  runtime/stdlib paths untouched — skipping dialyzer/dialyzer-specs (CI's test-dialyzer job still runs them)"
     fi
 
-    if matches_any "${RUST_PATTERNS[@]}"; then
+    if matches_any rust; then
       # BT-6049: the slow beamtalk-cli end-to-end tier, which CI runs on main, nightly
       # and `ci:uat` only (full-env.yml). test-cli-slow runs check-slow-cli-tier first.
       just test-cli-slow
@@ -381,7 +359,7 @@ ci-changed:
       echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate; test-cli-slow on main, nightly and ci:uat)"
     fi
 
-    if matches_any "${INSTALL_PATTERNS[@]}"; then
+    if matches_any install; then
       just test-install
     else
       echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main, nightly and ci:uat)"
@@ -1090,9 +1068,14 @@ test-cache-keys:
 # and only approves and auto-merges patch/minor dependabot PRs.
 # test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
 # nextest partitions 1..N that together run every test exactly once.
+# `bt-ci ci-table check` (BT-6086): scripts/ci/ci-table.toml, the one table of jobs, shard
+# counts, `needs`, gates and recipes, agrees with ci.yml, corpus.yml, platform-checks.yml,
+# the Justfile and the corpus-tier action; test_ci_table and test_golden_ci_table pin its
+# reader and the path gates (recorded from the shell they replaced).
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
+    @python3 scripts/ci/bt-ci ci-table check
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1643,11 +1626,10 @@ platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-enc
 # chained after other recipes): its parameter would swallow the next recipe name.
 test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_skip_cargo_args PARTITION)
 
-# The number of Linux `test-rust` shards (ADR 0159 decision 5): the one place it
-# is set. ci.yml's `test-rust` matrix lists shards 1..N and
-# scripts/ci/test_ci_platforms.py fails if it does not. The shard table of ADR
-# 0159 decision 8 (BT-6086) takes this number over.
-linux_rust_shards := "4"
+# The number of Linux `test-rust` shards (ADR 0159 decision 5, 8): the `test-rust` row of
+# scripts/ci/ci-table.toml, the one place it is set. ci.yml's `test-rust` matrix is built
+# from the same row (`bt-ci ci-table shards`), so the two cannot differ.
+linux_rust_shards := shell(py + " scripts/ci/bt-ci ci-table count test-rust")
 
 # Shard SHARD (1..`linux_rust_shards`) of `test-rust`: nextest's `slice:i/N` deals
 # the tests round-robin over the whole filtered list, so slow tests spread across

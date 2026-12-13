@@ -5,8 +5,9 @@
 Two kinds of gate are read:
 
 * every positive `paths:` list item in `.github/workflows/*.yml`;
-* every argument of a `matches` / `flag matches` call in a workflow's shell
-  (ci.yml's `changes` job decides which jobs run from those).
+* every argument of a `matches` / `flag matches` call in a workflow's shell;
+* every pattern of every `[gate.*]` in scripts/ci/ci-table.toml (BT-6086: ci.yml's
+  `changes` job and `just ci-changed` decide what runs from those).
 
 A gate whose literal no longer names anything (a file became a directory, a
 module moved) silently stops enabling its job. Patterns are shell-style globs
@@ -24,7 +25,7 @@ import shlex
 from pathlib import Path
 from typing import Collection, Iterator
 
-from . import core
+from . import ci_table, core
 
 PATHS_KEY = re.compile(r"^\s*paths:\s*$")
 LIST_ITEM = re.compile(r"""^\s*-\s+(['"]?)(.+?)\1\s*(#.*)?$""")
@@ -91,6 +92,10 @@ def find_stale(root: Path, files: Collection[str]) -> list[str]:
                 continue
             if not has_match(pat, files):
                 stale.append(f"{wf.relative_to(root)}:{no}: '{pat}' matches nothing in the repo")
+    if (root / ci_table.TABLE).exists():
+        for gate, pat in ci_table.gate_patterns(ci_table.load(root)):
+            if not has_match(pat, files):
+                stale.append(f"{ci_table.TABLE}: gate {gate}: '{pat}' matches nothing in the repo")
     return stale
 
 
