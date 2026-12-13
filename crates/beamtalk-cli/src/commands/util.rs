@@ -752,7 +752,6 @@ mod console_ctrl_c {
         if ctrl_type != CTRL_C_EVENT {
             return 0;
         }
-        eprintln!("[bt-5971] console ctrl handler ran"); // TEMP BT-5971
         for flag in FLAGS.lock().unwrap_or_else(PoisonError::into_inner).iter() {
             flag.store(true, Ordering::SeqCst);
         }

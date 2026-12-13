@@ -1,11 +1,12 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-# BT-5971 experiment (temporary): beamtalk-uat's J6 Ctrl-C step fails on the Windows
-# release bundle. Build that bundle from the PR, extract it, and run the relay test
-# against the extracted beamtalk.exe. Label-gated, read-only, no secrets.
+# BT-5971: beamtalk-uat's J6 Ctrl-C step failed on the Windows release bundle, while the
+# in-repo console tests (a cargo-built debug binary) passed. Build the bundle from the PR,
+# extract it, and run the uat-relay Ctrl-C test against the extracted beamtalk.exe, as uat
+# does. Label-gated (`ci:all-platforms`), read-only, no secrets; never a required check.
 
-name: Windows bundle (BT-5971)
+name: Windows bundle Ctrl-C
 
 on:
   pull_request:
@@ -57,21 +58,32 @@ jobs:
       - name: Build Rust (release)
         run: cargo build --release --locked --quiet
 
-      # Bisect: the release-profile binary in the checkout, with the checkout's runtime.
-      - name: A - release binary, dev runtime
-        id: variant_a
-        continue-on-error: true
+      - name: Build standard library (release)
         shell: bash
-        env:
-          BEAMTALK_BUNDLE_BIN: ${{ github.workspace }}/target/release/beamtalk.exe
-          BEAMTALK_BUNDLE_DEV_PINS: "1"
+        run: ./target/release/beamtalk.exe build-stdlib
+
+      - name: Build MCP example corpus
+        shell: bash
+        run: cargo run --release --locked --bin build-corpus --quiet
+
+      - name: Package zip
+        id: package
+        shell: bash
+        run: scripts/ci/package-release.sh nightly windows-x86_64
+
+      - name: Extract the bundle
+        shell: bash
+        run: |
+          rm -rf bundle-under-test
+          mkdir bundle-under-test
+          7z x -obundle-under-test "${{ steps.package.outputs.archive }}" >/dev/null
+          bin="$(pwd)/$(ls -d bundle-under-test/beamtalk-*)/bin/beamtalk.exe"
+          "$bin" --version
+          echo "BEAMTALK_BUNDLE_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Ctrl-C through the uat relay, against the bundle
+        shell: bash
         run: >-
           cargo nextest run -p beamtalk-cli --test cli
           --no-fail-fast --no-capture
           -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'
-
-      - name: Result
-        shell: bash
-        run: |
-          echo "A(release bin, dev runtime)=${{ steps.variant_a.outcome }}"
-          [ "${{ steps.variant_a.outcome }}" = success ]

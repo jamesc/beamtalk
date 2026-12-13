@@ -558,7 +558,7 @@ struct RelayRepl {
 }
 
 /// The `beamtalk` the relay test runs: the extracted release bundle's when
-/// `BEAMTALK_BUNDLE_BIN` is set (the `windows-bundle-experiment` job), else the dev build.
+/// `BEAMTALK_BUNDLE_BIN` is set (the `windows-bundle-ctrl-c` job), else the dev build.
 fn relay_beamtalk() -> (std::path::PathBuf, bool) {
     match std::env::var_os("BEAMTALK_BUNDLE_BIN") {
         Some(bin) => (bin.into(), true),
@@ -567,10 +567,9 @@ fn relay_beamtalk() -> (std::path::PathBuf, bool) {
 }
 
 /// `lib/env.ts` `childEnv`: an isolated home and a private epmd. A bundle gets no
-/// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does,
-/// unless `BEAMTALK_BUNDLE_DEV_PINS` asks for them.
+/// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does.
 fn apply_uat_env(cmd: &mut std::process::Command, home: &std::path::Path, epmd: u16, bundle: bool) {
-    if !bundle || std::env::var_os("BEAMTALK_BUNDLE_DEV_PINS").is_some() {
+    if !bundle {
         cmd.envs(cli_common::test_env());
     }
     cmd.env_remove("RUST_LOG")
