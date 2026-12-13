@@ -24,7 +24,7 @@
 //! root, in a conditional arm, a `Letrec` loop body, a fold body and an
 //! `on:do:`/`ensure:` arm alike.
 //!
-//! [`match_scrutinee_frame_corpus_compiles`] proves it over scrutinee x arms x
+//! [`run_frame_chunk`] (one test per chunk, BT-6111) proves it over scrutinee x arms x
 //! arm write x position x frame x actor context: every row passes the debug
 //! verifier and compiles through `erlc`.
 //! [`local_assignment_scrutinee_corpus_compiles`] and
@@ -55,7 +55,7 @@ use super::loop_body_conditional_receiver_corpus::{
 };
 use super::match_scrutinee_state_corpus::INLINE_HEADERS;
 use super::while_condition_binding_corpus::repl_report;
-use super::{assert_all_compile_through_erlc, assert_parses, codegen};
+use super::{assert_all_compile_through_erlc, assert_chunks_cover, assert_parses, chunk, codegen};
 
 /// `match:` scrutinees whose evaluation advances `State`: BT-4000's
 /// self-send receivers, and the issue's send to a parameter (`xs first`, a
@@ -131,15 +131,39 @@ fn source(method: &str) -> String {
 
 /// BT-5289: every row passes the debug verifier and compiles through `erlc`
 /// (one run per context; bisected to the failing rows on failure).
-#[test]
-fn match_scrutinee_frame_corpus_compiles() {
+///
+/// BT-6111: the corpus is split into [`FRAME_CHUNKS`] contiguous chunks, one test each (the
+/// whole corpus took 215 s on a CI runner; the Linux nextest limit is 120 s).
+/// [`match_scrutinee_frame_chunks_cover_the_corpus`] checks the chunks are the corpus. The
+/// size floor holds for the whole corpus in every chunk.
+fn run_frame_chunk(index: usize) {
     let rows = rows();
     assert!(
         rows.len() >= 1000,
         "only {} rows; the corpus has thinned out",
         rows.len()
     );
-    assert_rows_pass("match-scrutinee", &rows, method, source);
+    assert_rows_pass(
+        "match-scrutinee",
+        chunk(&rows, index, FRAME_CHUNKS),
+        method,
+        source,
+    );
+}
+
+chunk_tests!(FRAME_CHUNKS, run_frame_chunk;
+    match_scrutinee_frame_corpus_compiles_chunk0 = 0,
+    match_scrutinee_frame_corpus_compiles_chunk1 = 1,
+    match_scrutinee_frame_corpus_compiles_chunk2 = 2,
+    match_scrutinee_frame_corpus_compiles_chunk3 = 3,
+    match_scrutinee_frame_corpus_compiles_chunk4 = 4,
+    match_scrutinee_frame_corpus_compiles_chunk5 = 5,
+);
+
+/// BT-6111: the chunks of [`rows`] are exactly its rows (same rows, same order, same count).
+#[test]
+fn match_scrutinee_frame_chunks_cover_the_corpus() {
+    assert_chunks_cover("match-scrutinee", &rows(), FRAME_CHUNKS);
 }
 
 /// Scrutinees holding a local assignment (BT-3910's trigger of the splice,

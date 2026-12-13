@@ -30,7 +30,7 @@
 use super::field_assignment_value_position::{
     VT_FOLD_REJECTING_SHAPES, VT_HEADER, VT_POSITIONS, VT_SHAPES, is_fold_writing_position,
 };
-use super::{codegen, verifier_report};
+use super::{assert_chunks_cover, chunk, codegen, verifier_report};
 use crate::core_erlang::control_flow::SoloBoolean;
 use crate::core_erlang::fault::Fault;
 use crate::core_erlang::{CodegenOptions, generate_module_surfacing_verifier};
@@ -939,9 +939,13 @@ fn generated_field_writing_folds_in_conditional_arms_compile_with_a_silent_verif
     );
 }
 
-#[test]
-fn generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run() {
-    let programs = arm_oracle_programs();
+/// BT-6111: the oracle programs are split into [`ORACLE_CHUNKS`] contiguous chunks, one test
+/// each (the whole corpus took 310 s on a CI runner; the Linux nextest limit is 120 s). Each
+/// chunk compiles its programs as one module and runs them against the oracle, as the whole
+/// corpus did. [`oracle_chunks_cover_the_corpus`] checks the chunks are the corpus.
+fn run_oracle_chunk(index: usize) {
+    let all_programs = arm_oracle_programs();
+    let programs = chunk(&all_programs, index, ORACLE_CHUNKS);
     let methods: Vec<&str> = programs.iter().map(|(_, m, _)| m.as_str()).collect();
     let src = format!("{VT_HEADER}\n{}", methods.join("\n"));
     // Debug codegen: the `ThreadedIr` verifier is on and panics on any finding.
@@ -953,7 +957,7 @@ fn generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_
         return;
     };
     let mut mismatches = Vec::new();
-    for (name, method, expected) in &programs {
+    for (name, method, expected) in programs {
         match observed.get(name) {
             Some(got) if got == expected => {}
             other => mismatches.push(format!(
@@ -972,5 +976,34 @@ fn generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_
             .cloned()
             .collect::<Vec<_>>()
             .join("\n\n")
+    );
+}
+
+chunk_tests!(ORACLE_CHUNKS, run_oracle_chunk;
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk0 = 0,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk1 = 1,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk2 = 2,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk3 = 3,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk4 = 4,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk5 = 5,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk6 = 6,
+    generated_field_writing_folds_in_conditional_arms_agree_with_the_oracle_when_run_chunk7 = 7,
+);
+
+/// BT-6111: the chunks of [`arm_oracle_programs`] are exactly its programs (same programs, same
+/// order, same count), and they are the programs of [`arm_programs`], the corpus the
+/// compile-only proof above covers.
+#[test]
+fn oracle_chunks_cover_the_corpus() {
+    let programs = arm_oracle_programs();
+    assert_chunks_cover("conditional-arm oracle", &programs, ORACLE_CHUNKS);
+    let compiled: Vec<(String, String)> = arm_programs();
+    let oracle: Vec<(String, String)> = programs
+        .iter()
+        .map(|(n, m, _)| (n.clone(), m.clone()))
+        .collect();
+    assert_eq!(
+        oracle, compiled,
+        "the oracle corpus is not the compile corpus"
     );
 }

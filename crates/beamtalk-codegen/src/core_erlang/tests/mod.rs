@@ -62,6 +62,73 @@ pub(crate) fn assert_compiles_through_erlc(module_name: &str, core_erlang: &str)
     assert_all_compile_through_erlc(&[(module_name, core_erlang)]);
 }
 
+/// BT-6111: the `index`th of `of` contiguous, deterministic chunks of a generated corpus.
+///
+/// A corpus proof that takes over a minute on a CI runner (the Linux nextest limit is 120 s,
+/// ADR 0159 decision 4) is one test per chunk, each over `chunk(&rows, i, CHUNKS)`. The chunks
+/// partition `items` in order: chunk `i` is `items[i * n / of .. (i + 1) * n / of]`.
+/// [`assert_chunks_cover`] is the check that no program is lost or run twice.
+pub(crate) fn chunk<T>(items: &[T], index: usize, of: usize) -> &[T] {
+    assert!(index < of, "chunk {index} of {of}");
+    let n = items.len();
+    &items[index * n / of..(index + 1) * n / of]
+}
+
+/// BT-6111: the chunks of `items` are exactly `items`: their concatenation equals the full
+/// corpus (same programs, same order), their lengths add up to its length, and none is empty.
+/// Every split corpus proof has a test calling this over its full corpus, so a split cannot
+/// quietly drop or repeat a program.
+pub(crate) fn assert_chunks_cover<T: PartialEq + std::fmt::Debug>(
+    what: &str,
+    items: &[T],
+    of: usize,
+) {
+    let chunks: Vec<&[T]> = (0..of).map(|i| chunk(items, i, of)).collect();
+    let counted: usize = chunks.iter().map(|c| c.len()).sum();
+    assert_eq!(
+        counted,
+        items.len(),
+        "{what}: the {of} chunks hold {counted} programs, the corpus {}",
+        items.len()
+    );
+    assert!(
+        chunks.iter().all(|c| !c.is_empty()),
+        "{what}: a chunk of {of} is empty ({} programs)",
+        items.len()
+    );
+    let union: Vec<&T> = chunks.iter().flat_map(|c| c.iter()).collect();
+    assert!(
+        union.iter().copied().eq(items.iter()),
+        "{what}: the chunks' union is not the full corpus"
+    );
+}
+
+/// BT-6111: one `#[test]` per chunk of a split corpus proof, and the chunk count they imply.
+///
+/// `chunk_tests!(COUNT, run; name0 = 0, name1 = 1, ...)` defines `const COUNT` as the number
+/// of tests listed (so the count a `chunk(&rows, i, COUNT)` divides by cannot differ from the
+/// tests that run), checks at compile time that the indices are `0, 1, 2, ...` in order, and
+/// makes each `name_i` call `run(i)`.
+macro_rules! chunk_tests {
+    ($count:ident, $run:ident; $($name:ident = $i:literal),+ $(,)?) => {
+        const $count: usize = [$($i),+].len();
+        const _: () = {
+            let indices = [$($i),+];
+            let mut k = 0;
+            while k < indices.len() {
+                assert!(indices[k] == k, "chunk_tests! indices must be 0, 1, 2, ...");
+                k += 1;
+            }
+        };
+        $(
+            #[test]
+            fn $name() {
+                $run($i);
+            }
+        )+
+    };
+}
+
 /// Compiles every `(row name, Core Erlang)` pair through `erlc +from_core` in
 /// one batched invocation (BT-4886), instead of one tempdir + `erlc` spawn per
 /// row, and panics if any row is rejected.

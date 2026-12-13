@@ -38,7 +38,7 @@
 //! reads (`block_facts::while_condition_threads`): a condition with no state
 //! effect that writes a local, in every compiled method context (class methods
 //! included) and with any literal body, the unary form's empty one included.
-//! [`compiled_pure_condition_writes_are_carried`] lowers those rows, as a
+//! [`run_pure_condition_chunk`] (one test per chunk, BT-6111) lowers those rows, as a
 //! method statement and nested in an arm, a `do:`, an outer loop, an
 //! assignment and every other block role Phase 0 accepts the loop in, with a
 //! silent verifier and through `erlc`;
@@ -46,7 +46,7 @@
 //! verifier catches the dropped write on every row, the plain lowering's
 //! included.
 
-use super::{assert_compiles_through_erlc, codegen};
+use super::{assert_chunks_cover, assert_compiles_through_erlc, chunk, codegen};
 use crate::core_erlang::fault::{self, Fault};
 use crate::core_erlang::{CodeGenContext, CodeGenError, CoreErlangGenerator};
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
@@ -493,11 +493,15 @@ fn pure_condition_rows() -> Vec<(String, String)> {
 /// condition that writes none (both `ConditionFamilyNotCarried`). The Phase 0
 /// check accepts each row (`block_facts::while_condition_threads`);
 /// `stdlib/test/bt4313unary_while_test.bt` runs representative ones.
-#[test]
-fn compiled_pure_condition_writes_are_carried() {
-    let rows = pure_condition_rows();
-    assert!(rows.len() >= 1200, "the corpus has thinned out");
-    let failures: Vec<String> = rows
+///
+/// BT-6111: the rows are split into [`PURE_CHUNKS`] contiguous chunks, one test each (the
+/// whole corpus took 336 s on a CI runner; the Linux nextest limit is 120 s).
+/// [`compiled_pure_condition_chunks_cover_the_corpus`] checks the chunks are the corpus. The
+/// size floor holds for the whole corpus in every chunk.
+fn run_pure_condition_chunk(index: usize) {
+    let all_rows = pure_condition_rows();
+    assert!(all_rows.len() >= 1200, "the corpus has thinned out");
+    let failures: Vec<String> = chunk(&all_rows, index, PURE_CHUNKS)
         .iter()
         .filter_map(|(label, src)| match super::verifier_report(src, None) {
             Some(r) => Some(format!("{label}: {r}\n{src}")),
@@ -514,6 +518,24 @@ fn compiled_pure_condition_writes_are_carried() {
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+chunk_tests!(PURE_CHUNKS, run_pure_condition_chunk;
+    compiled_pure_condition_writes_are_carried_chunk0 = 0,
+    compiled_pure_condition_writes_are_carried_chunk1 = 1,
+    compiled_pure_condition_writes_are_carried_chunk2 = 2,
+    compiled_pure_condition_writes_are_carried_chunk3 = 3,
+    compiled_pure_condition_writes_are_carried_chunk4 = 4,
+    compiled_pure_condition_writes_are_carried_chunk5 = 5,
+    compiled_pure_condition_writes_are_carried_chunk6 = 6,
+    compiled_pure_condition_writes_are_carried_chunk7 = 7,
+);
+
+/// BT-6111: the chunks of [`pure_condition_rows`] are exactly its rows (same rows, same order,
+/// same count).
+#[test]
+fn compiled_pure_condition_chunks_cover_the_corpus() {
+    assert_chunks_cover("pure while-condition", &pure_condition_rows(), PURE_CHUNKS);
 }
 
 /// BT-4602: with the pre-BT-4015 gate

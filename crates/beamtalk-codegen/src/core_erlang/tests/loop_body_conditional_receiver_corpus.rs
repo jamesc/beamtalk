@@ -27,7 +27,7 @@
 //! [`loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering`] shows
 //! the fault-injection proof against the pre-fix lowering was retired, BT-5982.
 
-use super::{assert_compiles_through_erlc, assert_parses, codegen};
+use super::{assert_chunks_cover, assert_compiles_through_erlc, assert_parses, chunk, codegen};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) const HELPERS: &str = "  done => false
@@ -490,16 +490,21 @@ fn block_arg_sources(prelude: &str) -> Vec<(String, String)> {
 /// BT-4017: every row passes the debug verifier, compiles through `erlc`, and
 /// holds no raw-tuple unpack of its conditional (one module per context;
 /// bisected to the failing rows on failure).
-#[test]
-fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
+///
+/// BT-6111: each context's rows are split into [`BLOCK_ARG_CHUNKS`] contiguous chunks, one
+/// test each (the whole corpus took 150 s on a CI runner; the Linux nextest limit is 120 s).
+/// [`fold_body_block_arg_chunks_cover_the_corpus`] checks the chunks are the corpus. The size
+/// floor holds for each context's whole corpus in every chunk.
+fn run_block_arg_chunk(index: usize) {
     let mut failures = Vec::new();
     for (ctx, prelude) in PRELUDES {
-        let rows = block_arg_sources(prelude);
+        let all_rows = block_arg_sources(prelude);
         assert!(
-            rows.len() >= 1500,
+            all_rows.len() >= 1500,
             "only {} rows; the corpus has thinned out",
-            rows.len()
+            all_rows.len()
         );
+        let rows = chunk(&all_rows, index, BLOCK_ARG_CHUNKS);
         let methods: Vec<String> = rows
             .iter()
             .map(|(_, src)| src[HEADER.len() + HELPERS.len()..].to_string())
@@ -525,6 +530,25 @@ fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+chunk_tests!(BLOCK_ARG_CHUNKS, run_block_arg_chunk;
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk0 = 0,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk1 = 1,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk2 = 2,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk3 = 3,
+);
+
+/// BT-6111: in every context the chunks of [`block_arg_sources`] are exactly its rows.
+#[test]
+fn fold_body_block_arg_chunks_cover_the_corpus() {
+    for (ctx, prelude) in PRELUDES {
+        assert_chunks_cover(
+            &format!("fold-body block-arg ({ctx})"),
+            &block_arg_sources(prelude),
+            BLOCK_ARG_CHUNKS,
+        );
+    }
 }
 
 /// The issue's repro (BT-4017), with a silent verifier, through `erlc` and

@@ -24,17 +24,6 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 platform = { host = 'cfg(not(target_os = "linux"))' }
 slow-timeout = { period = "60s", terminate-after = 10, on-timeout = "fail" }
 
-# The corpus tier (`just test-corpus`, its own workflow and the `ci:corpus` label) holds four
-# heavy proofs that take over 120 s on a CI runner (one ran past 300 s), which the 120 s Linux
-# limit below cut off (main's Corpus Tier was red from 297cfa1). Until they are split
-# (BT-6111), the corpus filterset gets the 10-minute limit the non-Linux legs use for every
-# test: a hang still fails by name. Same filter as `corpus_tests`
-# in the Justfile; it must stay above the Linux override, since the first match wins.
-[[profile.default.overrides]]
-platform = { host = 'cfg(target_os = "linux")' }
-filter = 'package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_corpus|^repl_local_producer::/))'
-slow-timeout = { period = "60s", terminate-after = 10, on-timeout = "fail" }
-
 # BT-6079 (ADR 0159 decision 4): Linux gets one hard limit too. A hung test used to be found
 # only when the job's own timeout expired, 20 to 45 minutes later and without a name. A test
 # still running after 120 s (a warning at 60 s, terminate after two periods) is a named
