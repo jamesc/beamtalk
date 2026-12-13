@@ -90,6 +90,7 @@ mod actor_pending_actions;
 mod actor_trap_exit_on_terminate;
 mod class_kind_and_value_accessors;
 mod class_registration;
+mod declared_init_keys;
 mod direct_class_self;
 mod dispatch_and_lifecycle;
 mod late_field_read;

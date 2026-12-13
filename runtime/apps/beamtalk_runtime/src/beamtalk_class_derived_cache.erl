@@ -39,7 +39,7 @@ Keys are caller-chosen terms; namespace them with a leading tag
 whose first element is a pid rather than a tag, so it collides with no tagged
 key; every class send held in a variable builds and copies it, and a tag
 would cost two heap words per send, BT-5267),
-`{inherited_target, Class, Selector}`, `{declared_fields, Class}`,
+`{inherited_target, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
 `{chain_has_user_new1, Class}`, `{chain_has_user_new0, Class}`,
 `module_to_class_map` (a bare atom: the whole module -> class-name map),
 `{module_class, Module}` (one module's `{ok, Class} | not_found` answer behind
