@@ -175,7 +175,7 @@ bytes_text(Bin) ->
 -doc """
 Signal that the current test should be skipped.
 
-Throws {bunit_skip, Reason}, caught by run_test_method/4 as a {skip, ...}
+Throws {bunit_skip, Reason}, caught by run_test_method_body/4 as a {skip, ...}
 result. A skipped test is neither a pass nor a failure.
 
 Example:
@@ -1109,10 +1109,13 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     LimitMs = test_timeout_ms(ClassName, MethodName),
     Parent = self(),
     ResultRef = make_ref(),
+    %% The test process starts its own watcher before any user code, so there
+    %% is no gap in which a killed caller leaves the test running (BT-5189).
     {Pid, MonRef} = spawn_monitor(fun() ->
+        Self = self(),
+        _ = spawn(fun() -> kill_with_runner(Parent, Self) end),
         Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
     end),
-    _ = spawn(fun() -> kill_with_runner(Parent, Pid) end),
     receive
         {ResultRef, Result} ->
             erlang:demonitor(MonRef, [flush]),
@@ -1122,16 +1125,16 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     after LimitMs ->
         %% Kill, then wait for the DOWN so the test process is gone before the
         %% next test starts (processes linked to it get the exit signal
-        %% asynchronously). A result sent just before the kill is dropped.
+        %% asynchronously). A result sent as the limit expired is kept: a real
+        %% pass or failure beats a timeout message, and the mailbox stays clean.
         exit(Pid, kill),
         receive
             {'DOWN', MonRef, process, Pid, _} -> ok
         end,
         receive
-            {ResultRef, _} -> ok
-        after 0 -> ok
-        end,
-        {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
+            {ResultRef, Late} -> Late
+        after 0 -> {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
+        end
     end.
 
 -doc """
