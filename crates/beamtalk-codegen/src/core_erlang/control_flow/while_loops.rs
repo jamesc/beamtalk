@@ -235,33 +235,36 @@ impl CoreErlangGenerator {
         // independent: one that cannot (a captured-local write, a non-literal
         // block, outside a cell-mode method) keeps its per-iteration fun.
         let construct = if negate { "whileFalse:" } else { "whileTrue:" };
-        let (cond_bind, cond_scrutinee) = match self.inlined_block_expr_doc(condition)? {
-            Some(expr) => {
-                let value = self.fresh_temp_var("CondVal");
-                (
-                    docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
-                    docvec![leaf::var(value)],
-                )
-            }
-            None => {
-                let cond_var = self.fresh_temp_var("CondFun");
-                let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
-                // BT-4366: the condition apply sits inside the loop's `letrec`,
-                // so it carries the send's line itself.
-                let apply = self.annotate_current_send_call(docvec![
-                    "apply ",
-                    leaf::var(cond_var.clone()),
-                    " ()"
-                ]);
-                (
-                    docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
-                    apply,
-                )
-            }
-        };
-        let body_step = match self.inlined_block_expr_doc(body)? {
-            Some(expr) => docvec![" let _ = ", expr, " in"],
-            None => {
+        let (cond_bind, cond_scrutinee) =
+            if let Some(expr) = self.inlined_block_expr_doc(condition)? {
+                {
+                    let value = self.fresh_temp_var("CondVal");
+                    (
+                        docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
+                        docvec![leaf::var(value)],
+                    )
+                }
+            } else {
+                {
+                    let cond_var = self.fresh_temp_var("CondFun");
+                    let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
+                    // BT-4366: the condition apply sits inside the loop's `letrec`,
+                    // so it carries the send's line itself.
+                    let apply = self.annotate_current_send_call(docvec![
+                        "apply ",
+                        leaf::var(cond_var.clone()),
+                        " ()"
+                    ]);
+                    (
+                        docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
+                        apply,
+                    )
+                }
+            };
+        let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
+            docvec![" let _ = ", expr, " in"]
+        } else {
+            {
                 let body_var = self.fresh_temp_var("BodyFun");
                 let body_code = self.inlined_block_doc(body, construct, "body")?;
                 let apply = self.annotate_current_send_call(docvec![
