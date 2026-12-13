@@ -918,17 +918,7 @@ fn extract_dep_protocol_alias_metadata(
     }
 }
 
-/// A dependency's source scan before cross-file trait flattening: its class
-/// indexes plus the trait users and protocols to flatten them with.
-struct DepIndexScan {
-    class_module_index: HashMap<String, String>,
-    class_infos: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    trait_users: beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector,
-    metadata: DepProtocolAliasMetadata,
-    dep_name: String,
-}
-
-/// The exports of a [`DepIndexScan`], matching `ResolvedDependency`'s fields.
+/// A dependency's exports, matching `ResolvedDependency`'s fields.
 pub(crate) type DepIndexExports = (
     HashMap<String, String>,
     Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
@@ -937,101 +927,6 @@ pub(crate) type DepIndexExports = (
     Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     beamtalk_core::semantic_analysis::ProtocolSourceMap,
 );
-
-impl DepIndexScan {
-    /// Flattens cross-file trait provisions (BT-3673) into the exported
-    /// `ClassInfo`s, against the dependency's own protocols and then
-    /// `extra_protocol_defs` — those of the dependencies it may `uses:`
-    /// (BT-3678).
-    fn into_exports(
-        self,
-        extra_protocol_defs: impl IntoIterator<Item = beamtalk_core::ast::ProtocolDefinition>,
-    ) -> DepIndexExports {
-        let Self {
-            class_module_index,
-            mut class_infos,
-            trait_users,
-            metadata,
-            dep_name,
-        } = self;
-        trait_users.flatten(&mut class_infos, extra_protocol_defs, Some(&dep_name));
-        // BT-4615: after flattening, which replaces trait-users' infos.
-        let mut metadata = metadata;
-        beamtalk_project::dependency_aliases::expand_dependency_class_aliases(
-            &metadata.alias_infos,
-            &mut class_infos,
-            &mut metadata.protocol_infos,
-        );
-        // BT-4707: the exported protocol ASTs too — flattened (above) against
-        // the unexpanded ones in this dependency's own alias scope.
-        beamtalk_project::dependency_aliases::expand_dependency_protocol_defs(
-            &metadata.alias_infos,
-            &mut metadata.protocol_defs,
-        );
-        (
-            class_module_index,
-            class_infos,
-            metadata.protocol_infos,
-            metadata.protocol_defs,
-            metadata.alias_infos,
-            metadata.protocol_sources,
-        )
-    }
-}
-
-/// [`DepIndexScan::into_exports`], or empty exports for a dependency without
-/// source files.
-fn exports_or_empty(
-    scan: Option<DepIndexScan>,
-    extra_protocol_defs: impl IntoIterator<Item = beamtalk_core::ast::ProtocolDefinition>,
-) -> DepIndexExports {
-    scan.map_or_else(
-        || {
-            (
-                HashMap::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                beamtalk_core::semantic_analysis::ProtocolSourceMap::new(),
-            )
-        },
-        |scan| scan.into_exports(extra_protocol_defs),
-    )
-}
-
-/// Scans a dependency's sources without compiling or flattening; see
-/// [`build_dep_class_index`]. `Ok(None)` when it has no source files.
-fn scan_dep_index(dep_root: &Utf8Path, dep_name: &str) -> Result<Option<DepIndexScan>> {
-    // `stubs/` is excluded (ADR 0075) — it's type-only and never
-    // compiled.
-    let src_dir = dep_root.join("src");
-    let source_files = beamtalk_core::file_walker::collect_project_source_files(dep_root)?;
-    if source_files.is_empty() {
-        return Ok(None);
-    }
-
-    let source_root = if src_dir.exists() {
-        Some(src_dir)
-    } else {
-        None
-    };
-
-    let (class_module_index, _, class_infos, cached_asts) =
-        crate::commands::build::build_class_module_index(
-            &source_files,
-            source_root.as_deref(),
-            dep_name,
-        )?;
-
-    Ok(Some(DepIndexScan {
-        class_module_index,
-        class_infos,
-        trait_users: crate::commands::build::package_trait_users(&cached_asts, Some(dep_name)),
-        metadata: extract_dep_protocol_alias_metadata(&cached_asts, dep_name),
-        dep_name: dep_name.to_string(),
-    }))
-}
 
 /// Build a class module index for a dependency without compiling.
 ///
@@ -1053,9 +948,36 @@ pub(crate) fn build_dep_class_index(
     dep_name: &str,
     prior_deps: &[ResolvedDependency],
 ) -> Result<DepIndexExports> {
-    Ok(exports_or_empty(
-        scan_dep_index(dep_root, dep_name)?,
-        prior_protocol_defs(prior_deps),
+    // The one dependency scanner, shared with `lint` (BT-6045); the module a
+    // class compiles to is `build`'s naming rule, applied here.
+    let scan = beamtalk_package::dependency_classes::scan_dependency_sources(dep_root, dep_name)?;
+    let src_dir = dep_root.join("src");
+    let source_root = src_dir.exists().then_some(src_dir);
+    let mut index = crate::commands::build::Pass1Index::default();
+    for file in &scan.files {
+        let module_name = crate::commands::build::package_module_name(
+            &file.path,
+            source_root.as_deref(),
+            dep_name,
+        )?;
+        index.add_file(&crate::commands::build::FileIndex {
+            class_module_index: file
+                .class_names
+                .iter()
+                .map(|class| (class.clone(), module_name.clone()))
+                .collect(),
+            class_superclass_index: HashMap::new(),
+            class_infos: Vec::new(),
+        });
+    }
+    let exports = scan.into_exports(prior_protocol_defs(prior_deps));
+    Ok((
+        index.class_module_index,
+        exports.class_infos,
+        exports.protocol_infos,
+        exports.protocol_defs,
+        exports.alias_infos,
+        exports.protocol_sources,
     ))
 }
 
@@ -1689,6 +1611,103 @@ mod tests {
         assert!(
             !dep.ebin_path.join("bt@dep@gone.beam").exists(),
             "beam of a deleted dependency module must be removed"
+        );
+    }
+
+    /// BT-6045: `beamtalk build`'s dependency index and the offline scan
+    /// `lint` / MCP `lint` use read a dependency through one scanner, so they
+    /// export the same classes — package stamp, `surface_incomplete`, provided
+    /// methods — protocols and aliases. Before, the offline scan left classes
+    /// unstamped and never marked a parse-error file's classes incomplete.
+    #[test]
+    fn build_and_lint_export_the_same_dependency_classes() {
+        let temp = TempDir::new().unwrap();
+        let app_dir = temp.path().join("app");
+        let dep_dir = temp.path().join("dep_a");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::create_dir_all(&dep_dir).unwrap();
+        write_manifest(
+            &app_dir,
+            "app",
+            "0.1.0",
+            "[dependencies]\ndep_a = { path = \"../dep_a\" }\n",
+        );
+        write_manifest(&dep_dir, "dep_a", "0.1.0", "");
+        write_source(
+            &dep_dir,
+            "tagged.bt",
+            "internal type Secret = Integer\n\n\
+             Protocol define: Tagged\n  name -> String\n\n  tag -> Secret => 1\n",
+        );
+        write_source(
+            &dep_dir,
+            "widget.bt",
+            "Object subclass: Widget\n  uses: Tagged\n  name -> String => \"w\"\n",
+        );
+        write_source(
+            &dep_dir,
+            "broken.bt",
+            "Object subclass: Broken\n  fine -> Integer => 1\n  bad -> Integer => (1 +\n",
+        );
+
+        let dep_root = Utf8PathBuf::from_path_buf(dep_dir).unwrap();
+        let app_root = Utf8PathBuf::from_path_buf(app_dir).unwrap();
+        let (_, build_classes, build_protocols, build_defs, build_aliases, _) =
+            build_dep_class_index(&dep_root, "dep_a", &[]).unwrap();
+        let offline =
+            beamtalk_package::dependency_classes::resolve_dependency_class_infos_with_sources(
+                &app_root,
+            );
+
+        let describe =
+            |classes: &[beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo]| {
+                let mut rows: Vec<String> = classes
+                    .iter()
+                    .map(|c| {
+                        let mut methods: Vec<&str> =
+                            c.methods.iter().map(|m| m.selector.as_str()).collect();
+                        methods.sort_unstable();
+                        format!(
+                            "{} package={:?} incomplete={} methods={methods:?}",
+                            c.name, c.package, c.surface_incomplete
+                        )
+                    })
+                    .collect();
+                rows.sort();
+                rows
+            };
+        let build_rows = describe(&build_classes);
+        assert_eq!(build_rows, describe(&offline.class_infos));
+        assert!(
+            build_rows
+                .iter()
+                .any(|r| r.starts_with("Broken ") && r.contains("incomplete=true")),
+            "a parse-error file's classes are marked incomplete: {build_rows:?}"
+        );
+        assert!(
+            build_rows
+                .iter()
+                .any(|r| r.starts_with("Widget package=Some(\"dep_a\")") && r.contains("\"tag\"")),
+            "classes are stamped with the package and carry flattened provisions: {build_rows:?}"
+        );
+
+        let names = |defs: &[beamtalk_core::ast::ProtocolDefinition]| {
+            defs.iter()
+                .map(|d| d.name.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&build_defs), names(&offline.protocol_defs));
+        assert_eq!(build_protocols.len(), offline.protocol_infos.len());
+        assert_eq!(
+            build_aliases
+                .iter()
+                .map(|a| a.name.clone())
+                .collect::<Vec<_>>(),
+            offline
+                .alias_infos
+                .iter()
+                .map(|a| a.name.clone())
+                .collect::<Vec<_>>()
         );
     }
 }
