@@ -577,7 +577,7 @@ fn test_raw_mfa_shows_raw_frames_bt_4821() {
         .stderr(contains(
             "[bt@cli_subprocess_fixture@test@deep_fail_test:testDeep/1]",
         ))
-        .stderr(contains("[beamtalk_test_case:run_test_method/5]"))
+        .stderr(contains("[beamtalk_test_case:run_test_method_body/4]"))
         .stderr(contains("--raw-mfa shows all").not());
 }
 

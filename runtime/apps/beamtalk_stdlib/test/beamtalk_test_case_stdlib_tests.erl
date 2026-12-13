@@ -12,7 +12,7 @@ beamtalk_runtime/test/ (a different instrumentation scope).
 
 Targets uncovered paths: skip/1 atom/other, fail/1 atom/other,
 should_raise/2 type errors, execute_tests/5 with real methods,
-format_results/2 all branches, and run_test_method/5 failure catch clauses.
+format_results/2 all branches, and run_test_method/5 (its body's failure catch clauses).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -808,3 +808,35 @@ run_all_ffi_unknown_class_test() ->
     %% This atom is never registered in any loaded module — badarg → does_not_understand
     ClassRef = {?BT_CLASS_OBJECT_TAG, 'BeamtalkNightlyCoverageXyzUniq99999', self()},
     ?assertBtError(does_not_understand, beamtalk_test_case:runAll(ClassRef)).
+
+%%% ============================================================================
+%%% BT-6080: per-test timeout (resolver and message; the kill path is in BUnit)
+%%% ============================================================================
+
+resolve_timeout_default_test() ->
+    Default = beamtalk_test_case:resolve_timeout(#{}, testA),
+    ?assert(is_integer(Default) andalso Default > 0),
+    ?assertEqual(Default, beamtalk_test_case:resolve_timeout(not_a_map, testA)).
+
+resolve_timeout_raise_is_honoured_for_that_selector_only_test() ->
+    Default = beamtalk_test_case:resolve_timeout(#{}, testA),
+    Raised = Default * 2,
+    ?assertEqual(Raised, beamtalk_test_case:resolve_timeout(#{testA => Raised}, testA)),
+    ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => Raised}, testB)).
+
+resolve_timeout_ignores_non_positive_values_test() ->
+    Default = beamtalk_test_case:resolve_timeout(#{}, testA),
+    ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => 0}, testA)),
+    ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => -5}, testA)),
+    ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => <<"1">>}, testA)).
+
+resolve_timeout_clamps_to_the_largest_receive_after_value_test() ->
+    ?assertEqual(
+        16#FFFFFFFF, beamtalk_test_case:resolve_timeout(#{testA => 5000000000}, testA)
+    ).
+
+timeout_message_names_class_selector_and_limit_test() ->
+    Msg = beamtalk_test_case:timeout_message('FooTest', testBar, 1234),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"FooTest">>)),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"testBar">>)),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"1234 ms">>)).
