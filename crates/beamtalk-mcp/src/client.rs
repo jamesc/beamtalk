@@ -22,7 +22,8 @@ use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::instrument;
 
-use crate::connection::{Connection, SendFailure, Submitted};
+use beamtalk_repl_protocol::call::{CallError, CallTimeouts, Link, call};
+use beamtalk_repl_protocol::connection::{Connection, discard_pushes};
 
 /// The `ChangeLog` author of an MCP `save_method` (ADR 0082: MCP saves are
 /// `agent`, not the connection's own `repl`/human).
@@ -112,7 +113,7 @@ const PORT_REDISCOVERY_WINDOW: Duration = Duration::from_secs(5);
 /// WebSocket handler now uses `idle_timeout => infinity`, but TCP intermediaries
 /// (proxies, OS connection tracking) can still close idle connections. The ping
 /// also acts as a health check — a failed ping causes the keepalive task to stop,
-/// and the next `send`/`send_once` call will trigger a reconnect.
+/// and the next `send` call will trigger a reconnect.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Async WebSocket client for the beamtalk REPL protocol.
@@ -157,14 +158,6 @@ impl std::fmt::Debug for ReplClient {
 /// How long [`ReplClient::abandon`] waits for the `interrupted` reply of a
 /// request it has just told the server to stop.
 const ABANDON_GRACE: Duration = Duration::from_secs(2);
-
-/// The `op` of a request.
-fn op_of(request: &serde_json::Value) -> &str {
-    request
-        .get("op")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-}
 
 /// Ops the server serialises per connection even when it runs the others as
 /// jobs: an eval holds the session's one eval slot (`eval_busy` otherwise).
@@ -222,7 +215,7 @@ impl ReplClient {
             perform_auth_handshake(&mut ws, cookie, resume, nonce.as_deref(), true).await?;
         verify_server_versions(&mut ws).await?;
 
-        let conn = Connection::start(ws, request_jobs);
+        let conn = Connection::start(ws, request_jobs, discard_pushes());
         let keepalive_abort = spawn_keepalive(Arc::clone(&conn)).abort_handle();
 
         Ok(Self {
@@ -381,7 +374,7 @@ impl ReplClient {
 
         // Swap in the new socket, port, and session. Requests still waiting on
         // the old socket fail, and the old socket closes.
-        let conn = Connection::start(ws, request_jobs);
+        let conn = Connection::start(ws, request_jobs, discard_pushes());
         let old = {
             let mut slot = self
                 .conn
@@ -409,30 +402,6 @@ impl ReplClient {
         }
 
         Ok(resumed)
-    }
-
-    /// Replace `failed` after a request on it failed, unless another request
-    /// already did (several requests can be in flight on one socket, and they
-    /// fail together). Returns what [`Self::reconnect`] does; `true` when the
-    /// socket had already been replaced.
-    async fn reconnect_after(&self, failed: &Arc<Connection>) -> Result<bool, String> {
-        let _replacing = self.reconnecting.lock().await;
-        if !Arc::ptr_eq(&self.conn(), failed) {
-            return Ok(true);
-        }
-        self.reconnect().await
-    }
-
-    /// Begin a request: take the gate when this request must not overlap
-    /// others, and return the socket to use.
-    async fn begin(&self, op: &str) -> (Option<tokio::sync::OwnedMutexGuard<()>>, Arc<Connection>) {
-        let conn = self.conn();
-        if conn.request_jobs() && !is_serial_op(op) {
-            return (None, conn);
-        }
-        let guard = Arc::clone(&self.gate).lock_owned().await;
-        // A reconnect may have replaced the socket while this call queued.
-        (Some(guard), self.conn())
     }
 
     /// `request` as the text to send and the `id` that matches its reply,
@@ -559,95 +528,26 @@ impl ReplClient {
         ))
     }
 
-    /// Send a JSON request and receive a JSON response.
+    /// Send a JSON request and receive its JSON response.
     ///
-    /// Times out after [`REPL_IO_TIMEOUT`] to prevent hanging MCP calls
-    /// if the REPL becomes unresponsive.
-    ///
-    /// On communication failure, attempts to reconnect and retry the request
-    /// once. **Caution:** if the server processed the request before the read
-    /// failed, retrying will re-execute it. Callers should be aware of
-    /// duplicate-execution risk for mutating operations.
-    ///
-    /// The REPL protocol may send intermediate streaming messages (e.g.
-    /// `out` chunks) before the final response. This method loops until
-    /// it receives a message with a `status` field, which indicates the
-    /// final response.
-    #[instrument(skip(self, request))]
+    /// The request is sent once, with [`REPL_IO_TIMEOUT`] to write and to wait
+    /// for the reply. When the connection fails, the shared core
+    /// ([`beamtalk_repl_protocol::call::call`]) decides from the op's `access`
+    /// class whether to resend it: a read-only op is resent once on a fresh
+    /// connection, any other op is never resent and the error says its outcome
+    /// is unknown.
     pub async fn send(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
-        let (request, _) = self.prepare(request)?;
-        let op = op_of(&request).to_string();
-
-        // Attempt once, and on failure try to reconnect and retry exactly once.
-        for attempt in 0..2 {
-            let (gate, conn) = self.begin(&op).await;
-
-            let io_future = async {
-                let mut submitted = conn
-                    .submit(&request)
-                    .await
-                    .map_err(|f| f.message().to_string())?;
-                submitted.wait().await
-            };
-
-            match tokio::time::timeout(REPL_IO_TIMEOUT, io_future).await {
-                Ok(Ok(resp)) => return Ok(resp),
-                Ok(Err(e)) => {
-                    // Don't retry on parse/deserialization errors, or a 1009 close
-                    // (BT-5780) — reconnecting won't help.
-                    if e.starts_with("Failed to parse")
-                        || e.starts_with("Failed to deserialize")
-                        || e == frame_limit::request_too_large_message(None)
-                    {
-                        return Err(e);
-                    }
-                    if attempt == 0 {
-                        drop(gate); // release before reconnecting
-                        tracing::warn!("Send failed, attempting reconnect: {e}");
-                        if let Err(re) = self.reconnect_after(&conn).await {
-                            return Err(format!(
-                                "REPL connection lost. Attempted reconnect but failed: {re}. \
-                                 Try restarting the MCP server."
-                            ));
-                        }
-                        continue; // retry
-                    }
-                    return Err(format!(
-                        "REPL connection was restored but the operation failed: {e}"
-                    ));
-                }
-                Err(_) => {
-                    let timeout_err = format!(
-                        "REPL I/O timed out after {}s — the REPL may be unresponsive",
-                        REPL_IO_TIMEOUT.as_secs()
-                    );
-                    if attempt == 0 {
-                        drop(gate);
-                        tracing::warn!("{timeout_err} — attempting reconnect");
-                        if let Err(re) = self.reconnect_after(&conn).await {
-                            return Err(format!(
-                                "{timeout_err}. Attempted reconnect but failed: {re}. \
-                                 Try restarting the MCP server."
-                            ));
-                        }
-                        continue; // retry
-                    }
-                    return Err(timeout_err);
-                }
-            }
-        }
-
-        unreachable!("send loop always returns on all paths")
+        self.send_with_timeout(request, REPL_IO_TIMEOUT).await
     }
 
     /// Send an eval operation.
     ///
-    /// Uses [`send_once`] (no retry) because eval mutates workspace bindings.
+    /// Uses [`send`](Self::send) (never resent: not a read-only op) because eval mutates workspace bindings.
     /// A retry after reconnect would re-execute the same code if the server
     /// already processed the request before the connection dropped.
     #[cfg(test)]
     pub async fn eval(&self, code: &str) -> Result<ReplResponse, String> {
-        self.send_once(&RequestBuilder::eval(code)).await
+        self.send(&RequestBuilder::eval(code)).await
     }
 
     /// Evaluate an expression with optional trace mode.
@@ -656,7 +556,7 @@ impl ReplClient {
     /// behaves identically to the plain `eval` operation. When true, sets
     /// `trace: true` in the protocol request and returns `steps` in the response.
     ///
-    /// Uses [`send_once`] (no retry) because eval mutates workspace bindings —
+    /// Uses [`send`](Self::send) (never resent: not a read-only op) because eval mutates workspace bindings —
     /// a retry after reconnect could re-execute code the server already ran.
     pub async fn evaluate_with_options(
         &self,
@@ -677,7 +577,7 @@ impl ReplClient {
         tracing::debug!(op = "eval", code_len = code.len(), trace, "REPL request");
         let request = RequestBuilder::eval_with_trace(code, trace);
         let result = self
-            .send_once_with_timeout(&request, timeout.unwrap_or_else(eval_io_timeout))
+            .send_with_timeout(&request, timeout.unwrap_or_else(eval_io_timeout))
             .await;
         tracing::debug!(op = "eval", ok = result.is_ok(), "REPL response");
         result
@@ -708,15 +608,15 @@ impl ReplClient {
 
     /// Send an unload operation to remove a class from the workspace.
     ///
-    /// Uses [`send_once`] (no retry) — a retry after the class was already
+    /// Uses [`send`](Self::send) (never resent: not a read-only op) — a retry after the class was already
     /// unloaded would produce a not-found error.
     pub async fn unload(&self, module: &str) -> Result<ReplResponse, String> {
-        self.send_once(&RequestBuilder::unload(module)).await
+        self.send(&RequestBuilder::unload(module)).await
     }
 
     /// Send a `save-method` operation: durably install a method (BT-5203).
     ///
-    /// Uses [`send_once`] (no retry): the op appends a `ChangeLog` entry, so a
+    /// Uses [`send`](Self::send) (never resent: not a read-only op): the op appends a `ChangeLog` entry, so a
     /// retry after a dropped connection could record the patch twice. The patch
     /// is recorded as an agent's (ADR 0082), not as the connection's own author.
     pub async fn save_method(
@@ -725,7 +625,7 @@ impl ReplClient {
         selector: &str,
         source: &str,
     ) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::save_method_by(class, selector, source, MCP_SAVE_METHOD_AUTHOR),
             eval_io_timeout(),
         )
@@ -733,10 +633,10 @@ impl ReplClient {
     }
 
     /// Send a `save-class` operation: create a class from source at a path
-    /// (BT-5203). Uses [`send_once`] (no retry), like [`save_method`](Self::save_method).
+    /// (BT-5203). Uses [`send`](Self::send) (never resent: not a read-only op), like [`save_method`](Self::save_method).
     /// The new class is recorded as an agent's (ADR 0082).
     pub async fn save_class(&self, source: &str, path: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::save_class_by(source, path, MCP_SAVE_CLASS_AUTHOR),
             eval_io_timeout(),
         )
@@ -744,10 +644,10 @@ impl ReplClient {
     }
 
     /// Send a `remove-method` operation: remove an instance-side method
-    /// (BT-5728). Uses [`send_once`] (no retry): a retry after the removal
+    /// (BT-5728). Uses [`send`](Self::send) (never resent: not a read-only op): a retry after the removal
     /// landed would answer `selector_not_found`. Recorded as an agent's.
     pub async fn remove_method(&self, class: &str, selector: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::remove_method_by(class, selector, MCP_REMOVE_METHOD_AUTHOR),
             eval_io_timeout(),
         )
@@ -755,19 +655,19 @@ impl ReplClient {
     }
 
     /// Send a `remove-class` operation: remove a class from memory (BT-5728).
-    /// Uses [`send_once`] (no retry), like [`remove_method`](Self::remove_method).
+    /// Uses [`send`](Self::send) (never resent: not a read-only op), like [`remove_method`](Self::remove_method).
     pub async fn remove_class(&self, class: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::remove_class_by(class, MCP_REMOVE_CLASS_AUTHOR),
             eval_io_timeout(),
         )
         .await
     }
 
-    /// Send a `rename-class` operation (BT-5728). Uses [`send_once`] (no
-    /// retry): a retry after the rename landed would find no class to rename.
+    /// Send a `rename-class` operation (BT-5728). Uses [`send`](Self::send) (never
+    /// resent: not a read-only op): a retry after the rename landed would find no class to rename.
     pub async fn rename_class(&self, class: &str, new_name: &str) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::rename_class_by(class, new_name, MCP_RENAME_CLASS_AUTHOR),
             eval_io_timeout(),
         )
@@ -775,14 +675,14 @@ impl ReplClient {
     }
 
     /// Send a `rename-method` operation for an instance-side method (BT-5728).
-    /// Uses [`send_once`] (no retry), like [`rename_class`](Self::rename_class).
+    /// Uses [`send`](Self::send) (never resent: not a read-only op), like [`rename_class`](Self::rename_class).
     pub async fn rename_method(
         &self,
         class: &str,
         selector: &str,
         new_selector: &str,
     ) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::rename_method_by(
                 class,
                 selector,
@@ -809,14 +709,14 @@ impl ReplClient {
     /// Send a `flush` operation: write pending `ChangeLog` entries to disk
     /// (BT-5204), optionally scoped, optionally applying the destructive tier.
     ///
-    /// Uses [`send_once`] (no retry): a retry after a dropped connection could
+    /// Uses [`send`](Self::send) (never resent: not a read-only op): a retry after a dropped connection could
     /// run a second flush after the first one landed.
     pub async fn flush(
         &self,
         scope: beamtalk_repl_protocol::FlushScope<'_>,
         confirm_destructive: bool,
     ) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(
+        self.send_with_timeout(
             &RequestBuilder::flush(scope, confirm_destructive),
             eval_io_timeout(),
         )
@@ -963,7 +863,7 @@ impl ReplClient {
 
     /// Send a test operation to run `BUnit` tests for a specific class.
     ///
-    /// Uses [`send_once_with_timeout`] (no retry) — tests may have side effects;
+    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — tests may have side effects;
     /// a retry could run the same test suite twice and produce misleading results.
     /// Uses the extended test timeout (default 120 s, configurable via
     /// `BEAMTALK_MCP_TEST_TIMEOUT`) since test suites can take much longer than
@@ -978,7 +878,7 @@ impl ReplClient {
 
     /// Send a test operation scoped to a specific source file path.
     ///
-    /// Uses [`send_once_with_timeout`] (no retry) — see [`test_class`] for rationale.
+    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — see [`test_class`] for rationale.
     pub async fn test_file(&self, file: &str, profile: bool) -> Result<ReplResponse, String> {
         self.send_test(RequestBuilder::test_file(file), profile)
             .await
@@ -986,7 +886,7 @@ impl ReplClient {
 
     /// Send a test-all operation to run all `BUnit` tests.
     ///
-    /// Uses [`send_once_with_timeout`] (no retry) — see [`test_class`] for rationale.
+    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — see [`test_class`] for rationale.
     pub async fn test_all(&self, profile: bool) -> Result<ReplResponse, String> {
         self.send_test(RequestBuilder::test_all(), profile).await
     }
@@ -1002,8 +902,7 @@ impl ReplClient {
         } else {
             request
         };
-        self.send_once_with_timeout(&request, test_io_timeout())
-            .await
+        self.send_with_timeout(&request, test_io_timeout()).await
     }
 
     /// Send a describe operation for capability discovery.
@@ -1037,7 +936,7 @@ impl ReplClient {
     /// Runs the code, so it is sent once and never retried. It waits as long as
     /// a test run; the workspace's own 30 s eval timeout still bounds the code.
     pub async fn profile(&self, code: &str, top: Option<u32>) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(&RequestBuilder::profile(code, top), test_io_timeout())
+        self.send_with_timeout(&RequestBuilder::profile(code, top), test_io_timeout())
             .await
     }
 
@@ -1093,7 +992,7 @@ impl ReplClient {
 
     /// Send a load-project operation.
     ///
-    /// Uses [`send_once`] (no retry) because `load-project` loads multiple files
+    /// Uses [`send`](Self::send) (never resent: not a read-only op) because `load-project` loads multiple files
     /// sequentially on the server side. A retry after a partial success would
     /// re-execute already-completed file loads, causing class redefinitions and
     /// duplicate errors in the response.
@@ -1103,130 +1002,39 @@ impl ReplClient {
         include_tests: bool,
         force: bool,
     ) -> Result<ReplResponse, String> {
-        self.send_once(&RequestBuilder::with_package_name(
+        self.send(&RequestBuilder::with_package_name(
             RequestBuilder::load_project_with_force(path, include_tests, force),
             beamtalk_package::manifest::package_name_for_project(path).as_deref(),
         ))
         .await
     }
 
-    /// Send a JSON request and receive a JSON response for non-idempotent operations.
-    ///
-    /// Unlike [`send`], this method uses a narrower reconnect policy to reduce
-    /// double-execution risk:
-    ///
-    /// - **Send phase** — reconnects and retries only when the WebSocket is
-    ///   definitively closed *before* the send starts
-    ///   ([`tungstenite::Error::ConnectionClosed`] / [`tungstenite::Error::AlreadyClosed`]).
-    ///   These errors guarantee the request was never transmitted, so a retry is safe.
-    ///   Send timeouts and other I/O errors are propagated directly without a retry,
-    ///   because partial transmission cannot be ruled out.
-    ///
-    /// - **Receive phase** — receive failures are propagated without reconnect.
-    ///   Once a request is in-flight, the server may have processed it; retrying
-    ///   would cause double-execution.
-    ///
-    /// Used by: [`eval`], [`evaluate_with_options`], [`load_file`], [`load_project`],
-    /// [`reload`], [`clear`], [`unload`].
-    ///
-    /// Test methods ([`test_class`], [`test_file`], [`test_all`]) call
-    /// [`send_once_with_timeout`] directly with a longer timeout.
-    async fn send_once(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
-        self.send_once_with_timeout(request, REPL_IO_TIMEOUT).await
-    }
-
-    /// Like [`send_once`] but with an explicit receive-phase I/O timeout.
-    ///
-    /// Used for operations that may take longer than the default 30 s timeout
-    /// (e.g. running a full test suite via [`test_class`], [`test_file`], [`test_all`]).
-    async fn send_once_with_timeout(
+    /// Like [`send`](Self::send) with an explicit reply timeout, for requests
+    /// that may run longer than [`REPL_IO_TIMEOUT`] (a test suite, a profile).
+    /// The write timeout stays [`REPL_IO_TIMEOUT`]: sending a small JSON
+    /// message is fast.
+    #[instrument(skip(self, request))]
+    async fn send_with_timeout(
         &self,
         request: &serde_json::Value,
         timeout: Duration,
     ) -> Result<ReplResponse, String> {
         let (request, _) = self.prepare(request)?;
-        let op = op_of(&request).to_string();
-
-        for attempt in 0..2 {
-            let (gate, conn) = self.begin(&op).await;
-
-            // Send phase: apply REPL_IO_TIMEOUT so a half-open TCP connection
-            // (send buffer full, OS hasn't yet detected the dead link) cannot block forever.
-            // The send timeout is always the default — sending a small JSON message is fast.
-            let mut submitted =
-                match tokio::time::timeout(REPL_IO_TIMEOUT, conn.submit(&request)).await {
-                    Ok(Ok(submitted)) => submitted,
-                    Ok(Err(SendFailure::Closed(e))) if attempt == 0 => {
-                        // Connection was definitively closed before the send started —
-                        // the server never saw the request, so reconnecting is safe.
-                        drop(gate); // release before reconnecting
-                        tracing::warn!("send_once: connection closed ({e}), attempting reconnect");
-                        if let Err(re) = self.reconnect_after(&conn).await {
-                            return Err(format!(
-                                "REPL connection lost. Attempted reconnect but failed: {re}. \
-                                 The server may have restarted; try restarting the MCP server."
-                            ));
-                        }
-                        continue; // retry with fresh connection
-                    }
-                    Ok(Err(failure)) => {
-                        // Other send error (I/O error, protocol error, or second-attempt
-                        // closed-connection): cannot guarantee the server received nothing,
-                        // so do not retry. Close the socket so the next call is forced
-                        // onto a fresh connection.
-                        tracing::warn!(
-                            "send_once: send failed ({}); closing socket",
-                            failure.message()
-                        );
-                        conn.close().await;
-                        return Err(match failure {
-                            SendFailure::Closed(e) | SendFailure::Other(e) => e,
-                        });
-                    }
-                    Err(_) => {
-                        // Send timed out: request may have been partially transmitted.
-                        tracing::warn!("send_once: send timed out; closing socket");
-                        conn.close().await;
-                        return Err(format!(
-                            "REPL I/O timed out after {}s — the REPL may be unresponsive",
-                            REPL_IO_TIMEOUT.as_secs()
-                        ));
-                    }
-                };
-
-            // Receive phase: the request is now in-flight.
-            // Do NOT reconnect — the server may have already processed the request.
-            let result = if let Ok(result) = tokio::time::timeout(timeout, submitted.wait()).await {
-                result
-            } else {
-                Self::abandon(&mut submitted, gate).await;
-                Err(format!(
-                    "REPL I/O timed out after {}s — the REPL may be unresponsive",
-                    timeout.as_secs()
-                ))
-            };
-            if result.is_err() && !conn.request_jobs() {
-                // Quarantine the socket: a late server response for this failed
-                // request must not reach the next call.
-                tracing::warn!("send_once receive phase failed; closing socket");
-                conn.close().await;
-            }
-            return result;
-        }
-
-        unreachable!("send_once loop always returns on attempt 1")
-    }
-
-    /// Give up on a request that outlived its timeout without dropping the
-    /// connection it runs on. The server is told to stop it
-    /// (`interrupt {target}`), and the request's `interrupted` reply is waited
-    /// for briefly, with `gate` still held, so the next eval does not find the
-    /// session busy. A connection that did not opt in has no such message; the
-    /// caller closes it instead.
-    async fn abandon(submitted: &mut Submitted, gate: Option<tokio::sync::OwnedMutexGuard<()>>) {
-        submitted.cancel();
-        let _ = tokio::time::timeout(ABANDON_GRACE, submitted.wait()).await;
-        drop(gate);
+        call(
+            self,
+            &request,
+            CallTimeouts {
+                write: REPL_IO_TIMEOUT,
+                reply: timeout,
+                abandon_grace: ABANDON_GRACE,
+            },
+        )
+        .await
+        .map_err(|e| match e {
+            // The MCP server is the process the user restarts.
+            CallError::ReconnectFailed { .. } => format!("{e} Try restarting the MCP server."),
+            other => other.to_string(),
+        })
     }
 
     /// Send a list-classes operation.
@@ -1253,6 +1061,33 @@ impl ReplClient {
 
 // Response types (`ReplResponse`, `ActorInfo`, `ClassInfo`) are imported from
 // `beamtalk_repl_protocol` and re-exported at the top of this module.
+
+/// How [`call`] reaches this client's live socket and replaces a dead one.
+impl Link for ReplClient {
+    /// Begin a request: take the gate when this request must not overlap
+    /// others, and return the socket to use.
+    async fn begin(&self, op: &str) -> (Option<tokio::sync::OwnedMutexGuard<()>>, Arc<Connection>) {
+        let conn = self.conn();
+        if conn.request_jobs() && !is_serial_op(op) {
+            return (None, conn);
+        }
+        let guard = Arc::clone(&self.gate).lock_owned().await;
+        // A reconnect may have replaced the socket while this call queued.
+        (Some(guard), self.conn())
+    }
+
+    /// Replace `failed` after a request on it failed, unless another request
+    /// already did (several requests can be in flight on one socket, and they
+    /// fail together). Returns what [`ReplClient::reconnect`] does; `true` when
+    /// the socket had already been replaced.
+    async fn reconnect_after(&self, failed: &Arc<Connection>) -> Result<bool, String> {
+        let _replacing = self.reconnecting.lock().await;
+        if !Arc::ptr_eq(&self.conn(), failed) {
+            return Ok(true);
+        }
+        self.reconnect().await
+    }
+}
 
 /// Spawn a background task that sends WebSocket Ping frames at [`KEEPALIVE_INTERVAL`].
 ///
@@ -2791,12 +2626,12 @@ mod tests {
         result
     }
 
-    /// Verifies that `send_once` operations automatically reconnect when the WebSocket
+    /// Verifies that mutating operations automatically reconnect when the WebSocket
     /// is closed between requests.
     ///
     /// Before the fix, closing the socket and calling `evaluate_with_options` would
     /// return "Trying to work with closed connection" permanently — requiring Claude
-    /// Code to be restarted. After the fix, `send_once` detects a stale-before-send
+    /// Code to be restarted. After the fix, `send` detects a stale-before-send
     /// connection, reconnects once, and succeeds transparently.
     #[tokio::test]
     #[ignore = "integration test"]
@@ -2816,7 +2651,7 @@ mod tests {
             // (e.g. idle timeout, cowboy restart, or session process crash).
             client.conn().close().await;
 
-            // evaluate_with_options goes through send_once.  It must reconnect
+            // evaluate_with_options goes through send.  It must reconnect
             // transparently and return the correct result.
             let resp = client.evaluate_with_options("staleOnce + 1", false).await?;
             assert!(

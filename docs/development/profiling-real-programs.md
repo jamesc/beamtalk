@@ -520,6 +520,17 @@ Only `no_ssa_opt` matters; the other flags are inside the run-to-run spread or m
 (`no_bsm_opt`, `no_share_opt` leave work for later passes), and adding them to `no_ssa_opt`
 saves nothing.
 
+**Benchmarks and profiling need the optimised profile (BT-6099).** The dev profile is not
+representative of run-time speed: on `benchmarks/vs-elixir` row 11f (`[a > i] whileTrue:` in
+`timesRepeat:`) it measured 191 ns, 20 reductions, 27 words against 60 ns, 19 reductions, 7 words
+with the same `.core` and full `erlc` passes, because the loop-exit map, tuple and `maps:get` are no
+longer optimised away. Build with `beamtalk build --optimize` (or `run`/`test --optimize`) before
+measuring. `benchmarks/vs-elixir/run.sh`, `benchee.sh`, `benchmarks/dispatch-overhead/run.sh` and
+the `runtime/perf/real_programs` and `runtime/perf/actor_real_bench` build scripts do this, and
+the first three print the profile in their header. Results from before BT-5993 landed, or taken
+without `--optimize`, are not comparable. `toolchain.py` deliberately keeps the dev profile: it
+measures build time.
+
 **Decision: the default (dev) build passes `no_ssa_opt`; `beamtalk release` and
 `beamtalk build --escript` do not.** Behaviour is the same (the SSA optimiser only rewrites code;
 the stdlib, BUnit, test-corpus, exdura and symphony suites pass), the generated code is slower, and

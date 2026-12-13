@@ -59,6 +59,9 @@ enum Command {
         #[arg(long)]
         force: bool,
 
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
+
         /// Package the project as a single-file executable escript (ADR 0099)
         #[arg(long)]
         escript: bool,
@@ -163,6 +166,11 @@ enum Command {
         /// passed to the program.
         #[arg(long)]
         raw_mfa: bool,
+
+        /// Compile with full BEAM optimisation. Service mode (`beamtalk run .`)
+        /// always does; script mode defaults to the fast dev profile.
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
     },
 
     /// Create a new Beamtalk project (library by default, --app for application)
@@ -367,6 +375,9 @@ enum Command {
 
         #[command(flatten)]
         warnings: commands::WarningFlags,
+
+        #[command(flatten)]
+        optimize: commands::OptimizeFlag,
 
         /// Max concurrent test classes. 0 = auto (scheduler count), 1 = sequential.
         #[arg(long, short = 'j', default_value = "0")]
@@ -708,16 +719,17 @@ fn dispatch_command(
             stdlib_mode,
             warnings,
             force,
+            optimize,
             escript,
             entry,
             format,
             output,
         } => {
-            let options = beamtalk_core::CompilerOptions {
+            let options = optimize.apply(beamtalk_core::CompilerOptions {
                 stdlib_mode,
                 allow_primitives,
                 ..warnings.compiler_options()
-            };
+            });
             if escript && format == commands::OutputFormat::Json {
                 miette::bail!("`--format json` is not supported with `--escript`");
             }
@@ -789,6 +801,7 @@ fn dispatch_command(
             connect,
             workspace,
             raw_mfa,
+            optimize,
         } => commands::run::run(
             paths,
             env,
@@ -798,6 +811,7 @@ fn dispatch_command(
             connect,
             workspace.as_deref(),
             raw_mfa,
+            optimize,
         ),
         Command::New { name, app } => commands::new::new_project(&name, app),
         Command::Clean { deps, all, dry_run } => commands::clean::run(deps, all, dry_run),
@@ -860,12 +874,15 @@ fn dispatch_command(
         Command::Test {
             path,
             warnings,
+            optimize,
             jobs,
             quiet,
             raw_mfa,
             profile,
             format,
-        } => commands::test::run_tests(env, &path, warnings, jobs, quiet, raw_mfa, profile, format),
+        } => commands::test::run_tests(
+            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, format,
+        ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),
         Command::Version { args } => commands::version::run(&args),
@@ -997,6 +1014,7 @@ mod tests {
             stdlib_mode: false,
             warnings: commands::WarningFlags::default(),
             force: false,
+            optimize: commands::OptimizeFlag::default(),
             escript: false,
             format: commands::OutputFormat::Text,
             entry: Some("Greeter main:".to_string()),
@@ -1017,6 +1035,7 @@ mod tests {
             stdlib_mode: false,
             warnings: commands::WarningFlags::default(),
             force: false,
+            optimize: commands::OptimizeFlag::default(),
             escript: false,
             format: commands::OutputFormat::Text,
             entry: None,
@@ -1076,6 +1095,39 @@ mod tests {
         let cli = Cli::try_parse_from(["beamtalk", "--print-sysroot"]).expect("parses");
         assert!(cli.print_sysroot);
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn optimize_flag_parses_on_build_run_and_test_only() {
+        // BT-6099: opt-in full BEAM optimisation; off unless asked for.
+        let opt = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
+            Some(
+                Command::Build { optimize, .. }
+                | Command::Run { optimize, .. }
+                | Command::Test { optimize, .. },
+            ) => optimize.optimize,
+            other => panic!("unexpected command {other:?}"),
+        };
+        for cmd in ["build", "run", "test"] {
+            assert!(!opt(&["beamtalk", cmd]), "{cmd}: off by default");
+            assert!(opt(&["beamtalk", cmd, "--optimize"]), "{cmd}: opt-in");
+        }
+        assert!(Cli::try_parse_from(["beamtalk", "check", "--optimize"]).is_err());
+    }
+
+    #[test]
+    fn optimize_flag_sets_optimize_beam() {
+        let off = commands::OptimizeFlag::default();
+        let on = commands::OptimizeFlag { optimize: true };
+        assert!(
+            !off.apply(beamtalk_core::CompilerOptions::default())
+                .optimize_beam
+        );
+        let applied = on.apply(beamtalk_core::CompilerOptions {
+            allow_primitives: true,
+            ..Default::default()
+        });
+        assert!(applied.optimize_beam && applied.allow_primitives);
     }
 
     #[test]

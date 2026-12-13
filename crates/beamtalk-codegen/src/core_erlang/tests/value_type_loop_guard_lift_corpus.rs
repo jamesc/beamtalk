@@ -112,7 +112,7 @@ fn cells() -> Vec<Cell> {
 }
 
 /// The census (`meth=`, `mode=`) pairs of the loops of `src`.
-fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
+pub(super) fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
     let run = || capture(|| codegen(src)).1;
     let lines = match fault {
         Some(f) => crate::core_erlang::fault::with(f, run),
