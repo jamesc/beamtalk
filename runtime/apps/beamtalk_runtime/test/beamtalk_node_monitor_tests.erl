@@ -27,6 +27,18 @@ and are exercised by `beamtalk_dist_shape_skew_tests`.
 %% Setup / teardown
 %%====================================================================
 
+%% White-box accessors for `#state{}` (not exported; addressed positionally):
+%% own_name (2), class_subs (3), skew tally (4). `skew_count/1` only counts
+%% skewed classes, so entry presence, the self-identity and the subscription
+%% refs have no public reader, and a connected peer cannot be faked without
+%% writing the tally.
+monitor_state() ->
+    sys:get_state(beamtalk_node_monitor).
+
+update_monitor_state(Fun) ->
+    sys:replace_state(beamtalk_node_monitor, Fun),
+    ok.
+
 %% Reset own_name (element 2) and skew (element 4) in the gen_server state
 %% so every test starts from a clean baseline.  The record is not exported
 %% from the source module, so we address the elements positionally.
@@ -39,7 +51,7 @@ reset_state() ->
         'peer@host' => beamtalk_node_monitor:peer_entry(make_ref()),
         'peer@testhost' => beamtalk_node_monitor:peer_entry(make_ref())
     },
-    sys:replace_state(beamtalk_node_monitor, fun(S) ->
+    update_monitor_state(fun(S) ->
         setelement(4, setelement(2, S, undefined), Connected)
     end).
 
@@ -169,11 +181,11 @@ own_nodedown_clears_own_name_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
             FakeSelf = 'fake_self@testhost',
-            sys:replace_state(beamtalk_node_monitor, fun(S) -> setelement(2, S, FakeSelf) end),
+            update_monitor_state(fun(S) -> setelement(2, S, FakeSelf) end),
             beamtalk_node_monitor ! {nodedown, FakeSelf, [{nodedown_reason, net_tick_timeout}]},
             %% Sync: skew_count is a gen_server:call, serialised after the info.
             beamtalk_node_monitor:skew_count('any@node'),
-            State = sys:get_state(beamtalk_node_monitor),
+            State = monitor_state(),
             ?assertEqual(undefined, element(2, State))
         end
     ]}.
@@ -217,7 +229,7 @@ skew_detected_for_unconnected_node_leaves_no_entry_test_() ->
 
 %% The monitor's tally map (record element 4, see reset_state/0).
 skew_map() ->
-    element(4, sys:get_state(beamtalk_node_monitor)).
+    beamtalk_dist_shape_skew_tests:skew_map().
 
 %% Cast a check result for `Peer`'s current connection to the running
 %% monitor, stamped newer than any earlier one from this helper. A peer with
@@ -288,15 +300,15 @@ reload_reads_one_class_entry_not_full_manifest_test_() ->
 self_peer(Classes) ->
     Gen = make_ref(),
     Entry = beamtalk_node_monitor:peer_entry(Gen),
-    sys:replace_state(beamtalk_node_monitor, fun(S) ->
+    update_monitor_state(fun(S) ->
         setelement(4, S, #{node() => Entry#{peer_gen := Gen, classes := Classes}})
     end),
     Gen.
 
 %% Whether the monitor told its "peer" (itself) about `ClassName`.
 notified(ClassName) ->
-    _ = sys:get_state(beamtalk_node_monitor),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     #{reload_seq := Seqs} = maps:get(node(), skew_map()),
     maps:is_key(ClassName, Seqs).
 
@@ -317,7 +329,7 @@ removal_notification_test_() ->
             Gen = self_peer(#{}),
             Older = beamtalk_node_monitor:new_stamp(),
             Newer = beamtalk_node_monitor:new_stamp(),
-            sys:replace_state(beamtalk_node_monitor, fun(S) ->
+            update_monitor_state(fun(S) ->
                 #{node() := Entry} = Skew = element(4, S),
                 Classes = #{'Bt5729Class' => {Newer, {skewed, 1, 2}}},
                 setelement(4, S, Skew#{node() := Entry#{classes := Classes}})
@@ -339,7 +351,7 @@ peer_reload_of_unknown_class_adds_no_entry_test_() ->
     {setup, fun setup/0, fun teardown/1, fun() ->
         Peer = 'peer@host',
         PeerGen = make_ref(),
-        sys:replace_state(beamtalk_node_monitor, fun(S) ->
+        update_monitor_state(fun(S) ->
             #{Peer := Entry} = Skew = element(4, S),
             setelement(4, S, Skew#{Peer := Entry#{peer_gen := PeerGen}})
         end),
@@ -349,7 +361,7 @@ peer_reload_of_unknown_class_adds_no_entry_test_() ->
             beamtalk_node_monitor,
             {peer_class_checked, Peer, PeerGen, Class, Entry, beamtalk_node_monitor:new_stamp()}
         ),
-        _ = sys:get_state(beamtalk_node_monitor),
+        ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
         beamtalk_test_wait:until(
             fun() -> not beamtalk_dist_shape_skew_tests:connect_checks_running() end, 10000
         ),
@@ -412,7 +424,7 @@ version_read_for_unconnected_peer_not_announced_test_() ->
 terminate_with_subscription_ref_unsubscribes_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
-            State = sys:get_state(beamtalk_node_monitor),
+            State = monitor_state(),
             ?assertMatch([_, _], element(3, State)),
             Pid = whereis(beamtalk_node_monitor),
             Ref = erlang:monitor(process, Pid),
@@ -428,7 +440,7 @@ terminate_with_subscription_ref_unsubscribes_test_() ->
 terminate_without_subscription_ref_is_noop_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
-            sys:replace_state(beamtalk_node_monitor, fun(S) -> setelement(3, S, []) end),
+            update_monitor_state(fun(S) -> setelement(3, S, []) end),
             Pid = whereis(beamtalk_node_monitor),
             Ref = erlang:monitor(process, Pid),
             ok = gen_server:stop(beamtalk_node_monitor),
@@ -467,7 +479,7 @@ own_nodeup_sets_own_name_test_() ->
             beamtalk_node_monitor ! {nodeup, OwnNode, []},
             %% Sync: a gen_server:call serialises after the handle_info.
             beamtalk_node_monitor:skew_count('any@node'),
-            State = sys:get_state(beamtalk_node_monitor),
+            State = monitor_state(),
             ?assertEqual(OwnNode, element(2, State))
         end
     ]}.
@@ -859,7 +871,7 @@ finish_check(Pid, OwnVersion) ->
     Ref = erlang:monitor(process, Pid),
     Pid ! {go, OwnVersion},
     ?awaitMessage({'DOWN', Ref, process, Pid, _}, 5000),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok.
 
 %%====================================================================
@@ -1001,7 +1013,7 @@ connect_checks_test_() ->
         end,
         fun(X) ->
             beamtalk_node_monitor ! {nodedown, ?PEER5265, [{nodedown_reason, disconnect}]},
-            _ = sys:get_state(beamtalk_node_monitor),
+            ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
             meck:unload([beamtalk_announcements, beamtalk_release, beamtalk_node]),
             teardown(X)
         end,
@@ -1042,7 +1054,7 @@ connect_checks_test_() ->
             {"after a restart, the skew a connection already had is not announced; a change is",
                 fun() ->
                     Gen = make_ref(),
-                    sys:replace_state(beamtalk_node_monitor, fun(S) ->
+                    update_monitor_state(fun(S) ->
                         Entry = beamtalk_node_monitor:peer_entry(Gen, existing),
                         setelement(4, S, maps:put(?PEER5265, Entry, element(4, S)))
                     end),
@@ -1066,7 +1078,7 @@ connect_checks_test_() ->
                         beamtalk_node_monitor,
                         {skew_detected, ?PEER5265, Gen, 2, 'Bt5265New', {1, 2}}
                     ),
-                    _ = sys:get_state(beamtalk_node_monitor),
+                    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
                     ?assertEqual([{1, 2}], shape_skews_announced()),
                     %% ...and so is a change the next `hello` check finds (the
                     %% peer's notification of it was dropped before its

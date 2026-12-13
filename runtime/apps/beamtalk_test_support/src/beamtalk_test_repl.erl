@@ -12,8 +12,36 @@ construction and cross-reference table reset. Replaces the per-file
 """.
 
 -export([
-    make_msg/3, clear_xref/0, ensure_xref/0, release_xref/0, assert_error_response/1, fake_self/2
+    make_msg/3,
+    clear_xref/0,
+    ensure_xref/0,
+    release_xref/0,
+    assert_error_response/1,
+    fake_self/2,
+    inject_shell_worker/4,
+    inject_shell_worker/5
 ]).
+
+-doc """
+Install a stand-in eval worker in a `beamtalk_repl_shell` (BT-6066).
+
+White-box: pins the shell's state as `{SessionId, ReplState, Worker}` with
+`Worker = {Pid, MonitorRef, Reply} | undefined`. No public API installs a
+worker without a real eval. `MonFun(Worker)` builds the monitor ref and
+`StateFun(ReplState)` the new REPL state; both run inside the shell process, so a
+monitor taken in `MonFun` is the shell's, as a real eval worker's is.
+""".
+-spec inject_shell_worker(pid(), pid(), fun((pid()) -> term()), term()) -> ok.
+inject_shell_worker(Shell, Worker, MonFun, Reply) ->
+    inject_shell_worker(Shell, Worker, MonFun, Reply, fun(State) -> State end).
+
+-spec inject_shell_worker(pid(), pid(), fun((pid()) -> term()), term(), fun((term()) -> term())) ->
+    ok.
+inject_shell_worker(Shell, Worker, MonFun, Reply, StateFun) ->
+    sys:replace_state(Shell, fun({SId, State, _W}) ->
+        {SId, StateFun(State), {Worker, MonFun(Worker), Reply}}
+    end),
+    ok.
 
 -doc "Build a REPL `protocol_msg` with no params.".
 -spec make_msg(binary(), binary(), binary() | undefined) -> tuple().

@@ -22,11 +22,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tracing::{debug, info, warn};
@@ -34,6 +34,8 @@ use tracing::{debug, info, warn};
 use beamtalk_language_service::{
     NavQuery, NavQueryResponse, NavSite, NavSymbolClass, NavSymbolsResponse,
 };
+use beamtalk_repl_protocol::call::{CallError, CallTimeouts, Retry, SingleConnection, call_with};
+use beamtalk_repl_protocol::connection::{Connection, PushSink, StartOptions};
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, handshake, ws_client};
 
 /// How long to wait for individual WebSocket reads / writes during the auth
@@ -287,9 +289,9 @@ struct ReloadFindingsResponse {
 /// WebSocket client to a running Beamtalk workspace.
 ///
 /// Single-connection, single-process. Cloneable handle so async tasks can
-/// share it (the inner socket is mutex-protected). When the last clone is
-/// dropped the inner reader/writer tasks are aborted (via [`Drop`] for
-/// `RuntimeInner`) so the WebSocket is reliably torn down — no need to call
+/// share it (the shared connection core matches each reply to its request by
+/// `id`). When the last clone is dropped the core's socket task ends and the
+/// WebSocket is reliably torn down — no need to call
 /// [`RuntimeClient::close`] explicitly. `close` is still available for
 /// callers that want to tear down eagerly.
 #[derive(Clone)]
@@ -298,40 +300,12 @@ pub struct RuntimeClient {
 }
 
 struct RuntimeInner {
-    /// Sender half of the writer task channel. The LSP side calls
-    /// `send_call(...)` which sends a request + correlation oneshot here; the
-    /// writer task serialises to the socket and the reader task fulfills the
-    /// oneshot when the reply arrives.
-    sender: mpsc::Sender<EvalRequest>,
-    /// Listener task handle; aborted on drop (and by `close()` in tests).
-    listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Writer task handle; same purpose as `listener`.
-    writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-struct EvalRequest {
-    request: serde_json::Value,
-    id: String,
-    reply_to: oneshot::Sender<Result<ReplResponse, RuntimeError>>,
-}
-
-impl Drop for RuntimeInner {
-    fn drop(&mut self) {
-        // Abort the writer/listener tasks so the WebSocket is reliably torn
-        // down when the last `RuntimeClient` handle is dropped. By the time
-        // `Drop` runs the inner `Arc` has reached refcount zero, so
-        // `try_lock` cannot contend with any other holder of these mutexes.
-        if let Ok(mut g) = self.writer.try_lock()
-            && let Some(h) = g.take()
-        {
-            h.abort();
-        }
-        if let Ok(mut g) = self.listener.try_lock()
-            && let Some(h) = g.take()
-        {
-            h.abort();
-        }
-    }
+    /// The connection core: it owns the socket, matches replies to requests
+    /// by `id`, and hands every push frame to the sink [`connect_to`] gave it.
+    /// Dropping the last handle closes the socket.
+    ///
+    /// [`connect_to`]: RuntimeClient::connect_to
+    conn: Arc<Connection>,
 }
 
 impl RuntimeClient {
@@ -449,28 +423,26 @@ impl RuntimeClient {
 
         info!(port, "LSP runtime client connected to workspace");
 
-        // Split the socket so the reader and writer halves can run
-        // independently. The reader dispatches replies + push frames; the
-        // writer serialises eval submissions.
-        let (sink, stream) = ws.split();
-        let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(PendingMap::default()));
-        let (req_tx, req_rx) = mpsc::channel::<EvalRequest>(64);
-
-        let writer = tokio::spawn(writer_task(sink, req_rx, Arc::clone(&pending)));
-        let listener = tokio::spawn(listener_task(
-            stream,
-            pending,
-            flush_tx,
-            class_changed_tx,
-            reload_check_tx,
-        ));
-
+        // Replies are matched to requests by `id` and never guessed, and
+        // giving up on one request leaves the socket open for the rest
+        // (`strict_ids`). Frames that are not replies go to `handle_push_frame`.
+        let sink: PushSink = Arc::new(move |frame: serde_json::Value| {
+            if frame.get("type").and_then(|v| v.as_str()) == Some("push") {
+                handle_push_frame(&frame, &flush_tx, &class_changed_tx, &reload_check_tx);
+            }
+        });
+        let conn = Connection::start_with(
+            ws,
+            StartOptions {
+                request_jobs: false,
+                sink,
+                prompts_to_sink: Arc::default(),
+                untagged_replies: false,
+                strict_ids: true,
+            },
+        );
         Ok(Self {
-            inner: Arc::new(RuntimeInner {
-                sender: req_tx,
-                listener: Mutex::new(Some(listener)),
-                writer: Mutex::new(Some(writer)),
-            }),
+            inner: Arc::new(RuntimeInner { conn }),
         })
     }
 
@@ -593,158 +565,64 @@ impl RuntimeClient {
         Ok(payload.findings)
     }
 
-    /// Send `request` through the eval channel and wait up to `IO_TIMEOUT` for
-    /// the reply. `op` names the operation (e.g. `"eval"`, `"nav-query"`) and
-    /// is interpolated into every error message so failures are easy to
-    /// diagnose. Returns the inner `Result<ReplResponse, RuntimeError>` carried
-    /// by the oneshot channel, with transport-level failures (timeout, shutdown,
-    /// dropped channel) converted to `Err(RuntimeError::Protocol)` and
-    /// propagated early.
+    /// Send `request` and wait up to `IO_TIMEOUT` for the reply. `op` names
+    /// the operation (e.g. `"eval"`, `"nav-query"`) and is interpolated into
+    /// every error message so failures are easy to diagnose.
+    ///
+    /// The language server never reconnects ([`Retry::Never`]): the core sends
+    /// the request once and reports a failure, and the editor decides whether
+    /// to try again. Transport failures surface as `RuntimeError::Protocol`.
     async fn dispatch_request(
         &self,
         request: serde_json::Value,
         id: &str,
         op: &str,
     ) -> Result<ReplResponse, RuntimeError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        let req = EvalRequest {
-            request,
-            id: id.to_string(),
-            reply_to: reply_tx,
+        let timeouts = CallTimeouts {
+            write: IO_TIMEOUT,
+            reply: IO_TIMEOUT,
+            // Nothing to interrupt: the server was not asked to run jobs.
+            abandon_grace: Duration::ZERO,
         };
-        self.inner
-            .sender
-            .send(req)
-            .await
-            .map_err(|_| RuntimeError::Protocol("runtime client shut down".to_string()))?;
-
-        tokio::time::timeout(IO_TIMEOUT, reply_rx)
-            .await
-            .map_err(|_| {
-                RuntimeError::Protocol(format!(
-                    "{op} timed out after {}s waiting for reply (id={id})",
-                    IO_TIMEOUT.as_secs()
-                ))
-            })?
-            .map_err(|_| {
-                RuntimeError::Protocol(format!("{op} reply channel dropped before response"))
-            })?
+        call_with(
+            &SingleConnection(Arc::clone(&self.inner.conn)),
+            &request,
+            timeouts,
+            Retry::Never,
+        )
+        .await
+        .map_err(|e| call_failure(e, op, id))
     }
 
-    /// Close the underlying connection and abort the listener/writer tasks.
-    /// Safe to call multiple times. Used to tear down the losing client when
-    /// two attach calls race; otherwise `Drop` aborts the tasks.
+    /// Close the underlying connection. Safe to call multiple times. Used to
+    /// tear down the losing client when two attach calls race; otherwise
+    /// dropping the last handle closes it.
     pub async fn close(&self) {
-        if let Some(handle) = self.inner.writer.lock().await.take() {
-            handle.abort();
-        }
-        if let Some(handle) = self.inner.listener.lock().await.take() {
-            handle.abort();
-        }
+        self.inner.conn.close().await;
     }
 }
 
-#[derive(Default)]
-struct PendingMap {
-    by_id: std::collections::HashMap<String, oneshot::Sender<Result<ReplResponse, RuntimeError>>>,
-}
-
-async fn writer_task(
-    mut sink: futures_util::stream::SplitSink<WsStream, Message>,
-    mut req_rx: mpsc::Receiver<EvalRequest>,
-    pending: Arc<Mutex<PendingMap>>,
-) {
-    while let Some(EvalRequest {
-        request,
-        id,
-        reply_to,
-    }) = req_rx.recv().await
-    {
-        let body = match serde_json::to_string(&request) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = reply_to.send(Err(RuntimeError::Protocol(format!(
-                    "failed to serialise eval request: {e}"
-                ))));
-                continue;
-            }
-        };
-        pending.lock().await.by_id.insert(id.clone(), reply_to);
-        if let Err(e) = sink.send(Message::Text(body.into())).await {
-            // Pull the reply_to back out so we can fail it. If something else
-            // already removed it (e.g. the listener task), nothing to do.
-            if let Some(tx) = pending.lock().await.by_id.remove(&id) {
-                let _ = tx.send(Err(RuntimeError::Protocol(format!(
-                    "websocket send failed: {e}"
-                ))));
-            }
-            break;
+/// A [`CallError`] as the `RuntimeError` this client has always reported for
+/// it.
+fn call_failure(e: CallError, op: &str, id: &str) -> RuntimeError {
+    RuntimeError::Protocol(match e {
+        CallError::Timeout { secs } => {
+            format!("{op} timed out after {secs}s waiting for reply (id={id})")
         }
-    }
-}
-
-async fn listener_task(
-    mut stream: futures_util::stream::SplitStream<WsStream>,
-    pending: Arc<Mutex<PendingMap>>,
-    flush_tx: mpsc::UnboundedSender<FlushEvent>,
-    class_changed_tx: mpsc::UnboundedSender<ClassChangedEvent>,
-    reload_check_tx: mpsc::UnboundedSender<ReloadCheckEvent>,
-) {
-    while let Some(msg) = stream.next().await {
-        match msg {
-            Ok(Message::Text(text)) => {
-                let value: serde_json::Value = match serde_json::from_str(&text) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        warn!(error = %e, frame = %text, "runtime: unparseable frame");
-                        continue;
-                    }
-                };
-                // Push frame? Dispatch and continue.
-                if value.get("type").and_then(|v| v.as_str()) == Some("push") {
-                    handle_push_frame(&value, &flush_tx, &class_changed_tx, &reload_check_tx);
-                    continue;
-                }
-                // Otherwise it's a reply to a pending request — look up by id.
-                if let Some(id) = value.get("id").and_then(|v| v.as_str()) {
-                    let id = id.to_string();
-                    let tx_opt = pending.lock().await.by_id.remove(&id);
-                    if let Some(tx) = tx_opt {
-                        match serde_json::from_value::<ReplResponse>(value) {
-                            Ok(resp) => {
-                                let _ = tx.send(Ok(resp));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(Err(RuntimeError::Protocol(format!(
-                                    "failed to parse runtime reply: {e}"
-                                ))));
-                            }
-                        }
-                    } else {
-                        debug!(id, "runtime: reply for unknown id");
-                    }
-                }
-            }
-            Ok(Message::Close(_)) => {
-                debug!("runtime: websocket closed by server");
-                break;
-            }
-            Ok(_) => {
-                // Ignore binary / ping / pong frames.
-            }
-            Err(e) => {
-                warn!(error = %e, "runtime: websocket error");
-                break;
-            }
+        CallError::NotSent(m) if m == "REPL WebSocket connection closed" => {
+            "runtime client shut down".to_string()
         }
-    }
-    // Drain pending requests with a transport error so callers don't hang.
-    let mut p = pending.lock().await;
-    for (_id, tx) in p.by_id.drain() {
-        let _ = tx.send(Err(RuntimeError::Protocol(
-            "runtime websocket closed before reply".to_string(),
-        )));
-    }
+        CallError::NotSent(m) => format!("websocket send failed: {m}"),
+        CallError::ConnectionLost { cause, .. } => {
+            warn!(%cause, "runtime: websocket closed before reply");
+            "runtime websocket closed before reply".to_string()
+        }
+        CallError::Fatal(m) => match m.strip_prefix("Failed to deserialize response: ") {
+            Some(rest) => format!("failed to parse runtime reply: {rest}"),
+            None => m,
+        },
+        other => other.to_string(),
+    })
 }
 
 fn handle_push_frame(
@@ -1443,8 +1321,8 @@ mod tests {
     // ------------------------------------------------------------------
     // Fake workspace: an in-process WebSocket server speaking just enough of
     // the REPL wire protocol (`docs/repl-protocol.md`) to drive
-    // `connect_to` / `perform_auth_handshake` / `writer_task` /
-    // `listener_task` end-to-end without a BEAM node. Everything below the
+    // `connect_to` / `perform_auth_handshake` and the connection core's
+    // socket task end-to-end without a BEAM node. Everything below the
     // handshake is scripted by the test, so error branches that a real
     // workspace never produces on demand (auth failure, a truncated
     // handshake, a malformed reply, a socket that closes mid-request) are
@@ -2186,19 +2064,22 @@ mod tests {
             .expect("works before close");
 
         client.close().await;
-        // `close` aborts the writer task, which drops the request receiver.
-        // Abort takes effect on the aborted task's next poll, so poll for the
+        // `close` ends the connection task, which drops its command receiver.
+        // The task ends on its next poll, so poll for the
         // observable consequence rather than sleeping a guessed interval. The
         // sleep (rather than a bare `yield_now`) keeps this correct if the
         // test is ever moved to a multi-thread runtime, where yielding does
         // not guarantee another worker gets scheduled.
         for _ in 0..500 {
-            if client.inner.sender.is_closed() {
+            if client.inner.conn.is_closed() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        assert!(client.inner.sender.is_closed(), "writer task did not stop");
+        assert!(
+            client.inner.conn.is_closed(),
+            "connection task did not stop"
+        );
 
         let err = client
             .send_call(&crate::server::CommandCall::Eval("1".to_string()))

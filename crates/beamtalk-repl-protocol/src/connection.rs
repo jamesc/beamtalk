@@ -104,6 +104,14 @@ pub struct StartOptions {
     /// the one request in flight, as clients did before replies were matched
     /// by `id`. Only the blocking client sets it.
     pub untagged_replies: bool,
+    /// Deliver a reply only to the request whose `id` it carries, even
+    /// without `request_jobs`: a reply for an unknown id, or an unparseable
+    /// frame, is dropped rather than given to the one request in flight. A
+    /// client that pipelines requests on one socket (the language server)
+    /// sets it, and giving up on one request then leaves the socket open: a
+    /// late reply is dropped by id instead of being taken for the next
+    /// request's.
+    pub strict_ids: bool,
 }
 
 /// A sink that drops every push, for a client that renders none.
@@ -155,6 +163,7 @@ fn id_key(id: Option<&serde_json::Value>) -> Option<String> {
 pub struct Connection {
     commands: mpsc::UnboundedSender<Command>,
     request_jobs: bool,
+    strict_ids: bool,
     /// Request id -> op, for every request that has been written and not yet
     /// answered or given up on. Read by [`Self::in_flight`].
     in_flight: Arc<std::sync::Mutex<HashMap<String, String>>>,
@@ -172,18 +181,20 @@ impl Connection {
                 sink,
                 prompts_to_sink: Arc::default(),
                 untagged_replies: false,
+                strict_ids: false,
             },
         )
     }
 
     /// [`Self::start`] with every option.
     pub fn start_with(ws: Ws, options: StartOptions) -> Arc<Self> {
-        let request_jobs = options.request_jobs;
+        let (request_jobs, strict_ids) = (options.request_jobs, options.strict_ids);
         let (commands, inbox) = mpsc::unbounded_channel();
         tokio::spawn(run(ws, inbox, options));
         Arc::new(Self {
             commands,
             request_jobs,
+            strict_ids,
             in_flight: Arc::default(),
         })
     }
@@ -192,6 +203,20 @@ impl Connection {
     /// may arrive in any order and `interrupt` is answered at once.
     pub fn request_jobs(&self) -> bool {
         self.request_jobs
+    }
+
+    /// Whether giving up on a request leaves the socket usable: replies are
+    /// matched by `id` alone (jobs, or `strict_ids`), so a late reply for the
+    /// abandoned request is dropped. Otherwise the socket must be closed.
+    #[must_use]
+    pub fn keeps_socket_when_abandoned(&self) -> bool {
+        self.request_jobs || self.strict_ids
+    }
+
+    /// Whether the socket task has ended: the connection was closed or lost.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.commands.is_closed()
     }
 
     /// `(id, op)` of every request written and not yet answered.
@@ -377,7 +402,7 @@ impl Submitted {
         }
         if self.conn.request_jobs {
             self.conn.interrupt_detached(&self.key);
-        } else {
+        } else if !self.conn.strict_ids {
             self.conn.close_detached();
         }
     }
@@ -417,7 +442,11 @@ async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, options: S
         sink,
         prompts_to_sink,
         untagged_replies,
+        strict_ids,
     } = options;
+    // Without `request_jobs`, no reply is guessed unless it is the only
+    // request in flight; `strict_ids` turns the guess off too.
+    let match_by_id_only = request_jobs || strict_ids;
     let mut pending: HashMap<String, oneshot::Sender<RawReply>> = HashMap::new();
     let ended: String = loop {
         tokio::select! {
@@ -530,7 +559,7 @@ async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, options: S
             frame = ws_client::read_text(&mut ws) => match frame {
                 Ok(text) => route(
                     &mut pending,
-                    request_jobs,
+                    match_by_id_only,
                     (&sink, &prompts_to_sink, untagged_replies),
                     &text,
                 ),
@@ -572,7 +601,7 @@ fn is_prompt(frame: &serde_json::Value) -> bool {
 /// Deliver one text frame to the request it answers.
 fn route(
     pending: &mut HashMap<String, oneshot::Sender<RawReply>>,
-    request_jobs: bool,
+    match_by_id_only: bool,
     (sink, prompts_to_sink, untagged_replies): (&PushSink, &std::sync::atomic::AtomicBool, bool),
     text: &str,
 ) {
@@ -580,7 +609,7 @@ fn route(
         Ok(v) => v,
         Err(e) => {
             // With one request in flight the garbage is that request's reply.
-            if !request_jobs
+            if !match_by_id_only
                 && pending.len() == 1
                 && let Some(key) = pending.keys().next().cloned()
                 && let Some(reply) = pending.remove(&key)
@@ -595,7 +624,7 @@ fn route(
     // Replies carry a `status`; `out` chunks and pushes do not: those go to
     // the sink, never to a waiting request.
     let untagged_reply = untagged_replies
-        && !request_jobs
+        && !match_by_id_only
         && pending.len() == 1
         && parsed.get("out").is_none()
         && parsed.get("push").is_none()
@@ -612,7 +641,7 @@ fn route(
     let key = by_id.or_else(|| {
         // Not opted in: exactly one request is in flight, so the reply is its,
         // whatever `id` it echoes (or omits).
-        (!request_jobs && pending.len() == 1)
+        (!match_by_id_only && pending.len() == 1)
             .then(|| pending.keys().next().cloned())
             .flatten()
     });

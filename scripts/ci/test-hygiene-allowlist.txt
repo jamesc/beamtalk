@@ -45,15 +45,13 @@ replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_state_otp_tests.
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.erl	1	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_node_monitor_tests.erl	7	pre-existing; to be classified in BT-6066
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_node_monitor_tests.erl	1	white-box on purpose: monitor_state/update_monitor_state pin the #state{} record (BT-6066 batch 1)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	1	pre-existing; to be classified in BT-6066
+replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	2	clear_xref (pre-existing); inject_shell_worker is white-box on purpose: pins the repl shell {SessionId, State, Worker} tuple (BT-6066 batch 1)
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_session_api_tests.erl	1	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_repl_shell_tests.erl	7	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_join_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_lifecycle_tests.erl	2	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_primitives_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_changelog_tests.erl	1	pre-existing; to be classified in BT-6066
