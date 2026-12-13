@@ -2614,6 +2614,7 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
         &module,
         crate::semantic_analysis::AnalysisContext::default().with_pre_loaded_classes(pre_loaded),
     )
+    .result
     .class_hierarchy;
     let anchor = |name: &str| h.get_class(name).expect(name).auto_ctors.clone();
     assert_eq!(

@@ -9,6 +9,7 @@ use super::*;
 
 fn messages(src: &str) -> Vec<String> {
     analyse(&parse_bt(src))
+        .result
         .diagnostics
         .into_iter()
         .map(|d| d.message.to_string())

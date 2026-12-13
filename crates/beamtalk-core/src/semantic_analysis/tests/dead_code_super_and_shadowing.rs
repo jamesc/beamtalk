@@ -205,6 +205,7 @@ fn test_super_in_class_scope_gives_error() {
 /// The cascade-on-`super` errors `analyse` reports for `src`.
 fn super_cascade_errors(src: &str) -> Vec<Diagnostic> {
     analyse(&parse_bt(src))
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.message.contains("cascade cannot be sent to `super`"))
@@ -258,6 +259,7 @@ fn super_value_errors(kind: &str, class_side: bool, body: &str) -> Vec<Diagnosti
     let side = if class_side { "class " } else { "" };
     let src = format!("{kind} subclass: Probe\n  {side}run => {body}");
     analyse(&parse_bt(&src))
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| {
@@ -313,6 +315,7 @@ fn a_cast_to_super_is_an_error() {
                 let side = if class_side { "class " } else { "" };
                 let src = format!("{kind} subclass: Probe\n  {side}run => {body}");
                 let errors: Vec<Diagnostic> = analyse(&parse_bt(&src))
+                    .result
                     .diagnostics
                     .into_iter()
                     .filter(|d| d.message.contains("cannot be sent to `super`"))

@@ -394,7 +394,11 @@ pub fn analyse_file_with_types(
             .filter(|d| d.category.is_some() || d.severity == Severity::Error),
     );
     let diags = finalize_with_context(module, source, diags, unresolved_ffi_checked, true, &ctx);
-    (diags, analysis.class_hierarchy, analysis.type_map)
+    (
+        diags,
+        analysis.result.class_hierarchy,
+        analysis.result.type_map,
+    )
 }
 
 /// Decides whether a diagnostic should be kept, deduplicating repeat

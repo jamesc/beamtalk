@@ -8,7 +8,7 @@
 
 use super::common::*;
 
-fn analyse_source(source: &str) -> crate::semantic_analysis::AnalysisResult {
+fn analyse_source(source: &str) -> crate::semantic_analysis::AnalysedModule {
     let module = parse_ok(source);
     crate::semantic_analysis::analyse(&module)
 }

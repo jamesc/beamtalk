@@ -258,7 +258,7 @@ pub(crate) fn codegen_checked(src: &str, module_name: &str) -> String {
     code
 }
 
-/// `analyse_full` + `CodegenOptions::with_analysis` over an already parsed
+/// `analyse_full` + `generate_analysed_module` over an already parsed
 /// `module`: the only path that sees protocols/aliases declared in the same
 /// module (the self-sufficient path has no such registry).
 fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> String {
@@ -266,9 +266,9 @@ fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> Str
         module,
         beamtalk_core::semantic_analysis::AnalysisContext::default(),
     );
-    crate::core_erlang::generate_module(
-        module,
-        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
+    crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("test"),
     )
     .expect("codegen should succeed")
 }

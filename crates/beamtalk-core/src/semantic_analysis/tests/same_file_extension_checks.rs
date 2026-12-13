@@ -25,7 +25,7 @@ fn same_file_extension_shadowing_internal_method_warns_once() {
             "Object subclass: Base\n  internal helper => 1\n",
         ));
     let src = "Base subclass: Sub\n  go => 2\nSub >> helper => 2\n";
-    let d = analyse_full(&parse_bt(src), ctx).diagnostics;
+    let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     let hits = d
         .iter()
         .filter(|d| d.message.contains("shadows internal method"))
@@ -38,7 +38,7 @@ fn same_file_child_specs_extension_warns_once() {
     let ctx = AnalysisContext::default()
         .with_pre_loaded_classes(declared_by("app", "Actor subclass: Worker\n  go => nil\n"));
     let src = "Supervisor subclass: MySup\n  go => nil\nMySup >> childSpecs => #(Worker)\n";
-    let d = analyse_full(&parse_bt(src), ctx).diagnostics;
+    let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     let hits = d
         .iter()
         .filter(|d| d.message.contains("no explicit `class supervisionPolicy`"))
@@ -82,7 +82,9 @@ fn nested_string_hints(d: &[Diagnostic]) -> usize {
 fn same_file_native_delegate_extension_is_hinted() {
     let src = "Object subclass: Names native: my_names\n  size => 0\n\
                Names >> has: names :: List(String) => self delegate\n";
-    let d = analyse_full(&parse_bt(src), AnalysisContext::default()).diagnostics;
+    let d = analyse_full(&parse_bt(src), AnalysisContext::default())
+        .result
+        .diagnostics;
     assert_eq!(nested_string_hints(&d), 1, "{d:?}");
 }
 
@@ -100,7 +102,9 @@ fn same_file_self_delegate_keeps_the_native_checks() {
     // Same-file is folded into the class and codegen lowers it through the
     // backing module, so the native delegate checks run on it.
     let src = format!("{NATIVE_VALUE}Host >> cross => self delegate\n");
-    let d = analyse_full(&parse_bt(&src), AnalysisContext::default()).diagnostics;
+    let d = analyse_full(&parse_bt(&src), AnalysisContext::default())
+        .result
+        .diagnostics;
     assert!(
         has(
             &d,
@@ -110,7 +114,9 @@ fn same_file_self_delegate_keeps_the_native_checks() {
     );
 
     let src = format!("{NATIVE_VALUE}Host >> case: x :: Integer -> Integer => self delegate\n");
-    let d = analyse_full(&parse_bt(&src), AnalysisContext::default()).diagnostics;
+    let d = analyse_full(&parse_bt(&src), AnalysisContext::default())
+        .result
+        .diagnostics;
     assert!(has(&d, "lowers to the Erlang function `case`"), "{d:?}");
 }
 

@@ -521,7 +521,7 @@ fn analyse_source(source: &str) -> Vec<Diagnostic> {
     let (module, parse_diagnostics) =
         crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
     assert!(parse_diagnostics.is_empty(), "{parse_diagnostics:?}");
-    analyse(&module).diagnostics
+    analyse(&module).result.diagnostics
 }
 
 #[test]

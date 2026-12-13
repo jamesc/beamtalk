@@ -911,7 +911,7 @@ mod tests {
                         in_beamtalk = false;
                         checked += 1;
                         let (module, mut diags) = parse(lex_with_eof(&snippet));
-                        diags.extend(analyse(&module).diagnostics);
+                        diags.extend(analyse(&module).result.diagnostics);
                         for d in diags.iter().filter(|d| d.severity == Severity::Error) {
                             failures.push(format!("{file}: {}\n---\n{snippet}---", d.message));
                         }

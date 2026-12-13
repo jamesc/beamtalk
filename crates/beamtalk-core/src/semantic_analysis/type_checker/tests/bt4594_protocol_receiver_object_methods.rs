@@ -159,6 +159,7 @@ fn union_member_protocol_unknown_selector_is_missing() {
 fn dnu_diagnostics(source: &str) -> Vec<(Severity, String)> {
     let module = parse_ok(source);
     crate::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.category == Some(DiagnosticCategory::Dnu))

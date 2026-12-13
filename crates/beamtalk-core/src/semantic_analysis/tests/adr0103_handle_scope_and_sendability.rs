@@ -117,6 +117,7 @@ fn sendability_diags(src: &str) -> Vec<Diagnostic> {
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _) = crate::source_analysis::parse(tokens);
     analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.category == Some(crate::source_analysis::DiagnosticCategory::Sendability))

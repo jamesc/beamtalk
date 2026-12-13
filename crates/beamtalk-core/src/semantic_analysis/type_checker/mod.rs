@@ -33,7 +33,7 @@ thread_local! {
     /// [`TypeChecker::check_module`] — the actual full type-checking pass (a
     /// costly operation to run twice per file). Used by a codegen test to
     /// verify that a driver threading an
-    /// `AnalysisResult` into codegen via `CodegenOptions::with_analysis` doesn't
+    /// `AnalysisResult` into codegen via `generate_analysed_module` doesn't
     /// trigger a second pass. `#[cfg(any(test, feature = "test"))]` — compiled
     /// out of plain release/production builds, so it has no runtime cost or
     /// behavioural effect there (ADR 0117 Decision step 5): the

@@ -7,7 +7,9 @@
 //! and it shows the `|>` as written.
 
 use super::paren_transparency::{source_entry, without_reflected_text};
-use crate::core_erlang::{CodegenOptions, generate_module_with_warnings};
+use crate::core_erlang::{
+    CodegenOptions, generate_analysed_module_with_warnings, generate_module_with_warnings,
+};
 use beamtalk_core::ast::Module;
 use beamtalk_core::semantic_analysis::{
     AnalysisContext, analyse_full, lower_analysed_module_for_codegen,
@@ -52,15 +54,11 @@ fn both_paths(module: &Module) -> [(&'static str, String); 2] {
     let self_sufficient = generate_module_with_warnings(module, CodegenOptions::new("piper"))
         .expect("compiles")
         .code;
-    let analysis = analyse_full(module, AnalysisContext::default());
-    let mut lowered = module.clone();
-    lower_analysed_module_for_codegen(&mut lowered, &analysis);
-    let analysed = generate_module_with_warnings(
-        &lowered,
-        CodegenOptions::new("piper").with_analysis(analysis),
-    )
-    .expect("compiles")
-    .code;
+    let mut analysis = analyse_full(module, AnalysisContext::default());
+    lower_analysed_module_for_codegen(&mut analysis);
+    let analysed = generate_analysed_module_with_warnings(analysis, CodegenOptions::new("piper"))
+        .expect("compiles")
+        .code;
     [("self-sufficient", self_sufficient), ("analysed", analysed)]
 }
 

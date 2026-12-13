@@ -342,6 +342,7 @@ fn uninstantiable_new_errors(source: &str) -> Vec<crate::source_analysis::Diagno
     let tokens = crate::source_analysis::lex_with_eof(source);
     let (module, _) = crate::source_analysis::parse(tokens);
     analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| {
@@ -423,6 +424,7 @@ Value subclass: Caller
     let tokens = crate::source_analysis::lex_with_eof(source);
     let (module, _) = crate::source_analysis::parse(tokens);
     let spawn_errors: Vec<_> = analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.message.contains("spawn"))

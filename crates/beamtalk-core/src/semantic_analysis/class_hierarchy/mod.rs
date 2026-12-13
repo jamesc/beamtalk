@@ -48,7 +48,7 @@ thread_local! {
     /// [`ClassHierarchy::build_with_options`] (which [`ClassHierarchy::build`]
     /// delegates to) — the from-scratch hierarchy construction pass. Used by a
     /// codegen test to verify that a driver threading an `AnalysisResult` into
-    /// codegen via `CodegenOptions::with_analysis` doesn't trigger a second
+    /// codegen via `generate_analysed_module` doesn't trigger a second
     /// build. `#[cfg(any(test, feature = "test"))]` — compiled out of plain
     /// release/production builds (ADR 0117 Decision step 5): the `feature =
     /// "test"` half exists because the codegen test that reads this lives in

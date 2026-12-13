@@ -641,6 +641,7 @@ Object subclass: Foo
         assert!(diags.is_empty(), "the compile error reports it: {diags:?}");
         let (module, _) = parse(lex_with_eof(src));
         let errors: Vec<_> = beamtalk_core::semantic_analysis::analyse(&module)
+            .result
             .diagnostics
             .into_iter()
             .filter(|d| d.message.contains("`x`"))

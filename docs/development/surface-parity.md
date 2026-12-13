@@ -1395,8 +1395,8 @@ flattening implementation):
   protocol has no provisions (never carried), is "no source available" rather
   than silently flattening the project's same-named protocol. Where the package
   is unknown (REPL/script sessions, `beamtalk test` fixtures, offline MCP scan,
-  codegen's re-flattening in `lower_module_for_codegen`, which only runs on
-  analysis-accepted code) an unstamped protocol answers any qualifier, as
+  codegen compiles the tree `analyse_full` flattened, which only reaches
+  codegen for analysis-accepted code) an unstamped protocol answers any qualifier, as
   before. LSP / `ProjectIndex` stamp a dependency file's protocols from its
   `_build/deps/<name>/` path, and its `$project` placeholder `current_package`
   (a file under no registered workspace root, e.g. a manifest-less workspace or

@@ -12,7 +12,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 
-use beamtalk_codegen::core_erlang::{CodegenOptions, generate_module};
+use beamtalk_codegen::core_erlang::{CodegenOptions, generate_analysed_module, generate_module};
 use beamtalk_core::semantic_analysis::{analyse, lower_analysed_module_for_codegen};
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 
@@ -106,22 +106,20 @@ const INPUTS: &[BenchInput] = &[
 // Shared pipeline helper
 // ---------------------------------------------------------------------------
 
-/// Run the full lex → parse → analyse → `lower_module_for_codegen` → codegen
+/// Run the full lex → parse → analyse → `lower_analysed_module_for_codegen` → codegen
 /// pipeline for one source module and return the generated Core Erlang string.
 ///
 /// All three end-to-end / project benchmarks use this helper so that any new
 /// pipeline stage only needs to be added here — not in each call site.
 fn compile_module_full(module_name: &str, source: &str) -> String {
     let tokens = lex_with_eof(source);
-    let (mut module, _) = parse(tokens);
-    let analysis = analyse(&module);
+    let (module, _) = parse(tokens);
+    let mut analysis = analyse(&module);
     // Drivers prepare the AST (writeback trio) at this boundary,
     // before codegen — matches the fixed pipeline's actual call sequence.
-    lower_analysed_module_for_codegen(&mut module, &analysis);
-    let opts = CodegenOptions::new(module_name)
-        .with_source(source)
-        .with_analysis(analysis);
-    generate_module(&module, opts).expect("compile must succeed")
+    lower_analysed_module_for_codegen(&mut analysis);
+    let opts = CodegenOptions::new(module_name).with_source(source);
+    generate_analysed_module(analysis, opts).expect("compile must succeed")
 }
 
 // ---------------------------------------------------------------------------
@@ -251,8 +249,8 @@ fn bench_codegen(c: &mut Criterion) {
     group.finish();
 }
 
-/// Threads `analyse`'s `AnalysisResult` into codegen via
-/// `CodegenOptions::with_analysis` — the pipeline every real driver
+/// Hands `analyse`'s `AnalysedModule` to codegen via
+/// `generate_analysed_module` — the pipeline every real driver
 /// (CLI build, compiler-port) uses, so this benchmark measures the
 /// analyse+codegen path real code actually takes, not a doubled-up
 /// analyse-then-codegen-re-derives-its-own-view path.
