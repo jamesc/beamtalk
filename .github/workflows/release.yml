@@ -90,7 +90,7 @@ env:
 
 jobs:
   # ─── The full OTP window, green for this commit (BT-6082) ──────────────
-  # scripts/ci/otp_window_green.py reads the jobs of the runs on this commit
+  # `bt-ci otp-window-green` (scripts/ci/ci_tool/otp_window_green.py) reads the jobs of the runs on this commit
   # (ci.yml, nightly.yml, otp-window.yml; never a pull request's) and reports
   # `green=true` only when every suite has a successful job on every OTP in
   # otp-support.toml. If it cannot read them, that is `false`: the window runs.
@@ -110,14 +110,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             otp-support.toml
-            scripts/ci/otp_window_green.py
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
 
       - name: Is the full OTP window green for this commit?
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/otp_window_green.py "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 -I scripts/ci/bt-ci otp-window-green "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # No green window yet: run it here, before anything is built or attached.
   otp-window:

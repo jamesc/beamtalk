@@ -1,13 +1,13 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for otp_window_green.py (BT-6082), and that the workflows name their jobs as it expects."""
+"""Tests for ci_tool.otp_window_green (ported from test_otp_window_green.py, BT-6082), and that the workflows name their jobs as it expects."""
 
 import unittest
 from pathlib import Path
 
-import otp_window_green as g
+from ci_tool import otp_window_green as g
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def job(name, conclusion="success"):

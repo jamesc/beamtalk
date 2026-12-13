@@ -4,7 +4,7 @@
 # BT-6047: which `just` recipes each ci.yml job runs, and which of them `just ci`
 # deliberately does not.
 #
-# `scripts/ci/check_ci_recipes.py` (`just check-ci-recipes`, part of `lint`) fails
+# `bt-ci ci-recipes` (`scripts/ci/ci_tool/ci_recipes.py`, `just check-ci-recipes`, part of `lint`) fails
 # when
 #   * a [jobs] row differs from what ci.yml (plus the composite actions it uses)
 #     actually calls;

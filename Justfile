@@ -1061,10 +1061,10 @@ check-cli-reference: build-rust
 # [ci_only] list (with a reason) in scripts/ci/ci-recipes.toml, and that table's job
 # rows match ci.yml.
 check-ci-recipes:
-    @python3 scripts/ci/check_ci_recipes.py
+    @python3 scripts/ci/bt-ci ci-recipes
 
 test-check-ci-recipes:
-    @cd scripts/ci && python3 -m unittest -q test_check_ci_recipes
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_recipes
 
 # Test (BT-5032, `bt-ci workflow-paths`): every repo path literal in a workflow's `paths:` filter or the
 # ci.yml `changes` job's `matches` gate names something that exists, so a renamed
@@ -1092,7 +1092,7 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1139,12 +1139,12 @@ test-vscode-marketplace:
 test-promote-verify:
     @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify ci_tool.tests.test_golden_promote_verify
 
-# Test (BT-5767): check_version_ahead.py fails when VERSION is not strictly
+# Test (BT-5767, `bt-ci version-ahead`): the check fails when VERSION is not strictly
 # greater than the latest published release (the missed post-release bump,
 # releasing.md step 6) and passes for the next minor, a release-prep VERSION and
 # a patch for an older minor. nightly.yml runs the check before it publishes.
 test-version-ahead:
-    @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_version_ahead
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
 test-uat-dispatch-payload:
@@ -1394,7 +1394,7 @@ check-pins:
 # Fail if a directory holding a composite `action.yml` is missing from dependabot.yml's
 # github-actions directories (BT-5137): the central action pins live in those files.
 check-dependabot:
-    @python3 scripts/ci/check_dependabot.py
+    @python3 scripts/ci/bt-ci dependabot
 
 # Fail if fuzz/ or desktop/src-tauri/ drift from the root [workspace.lints] (BT-5087)
 check-lint-parity:

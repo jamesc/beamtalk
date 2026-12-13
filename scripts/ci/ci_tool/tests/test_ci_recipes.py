@@ -1,10 +1,10 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for check_ci_recipes (BT-6047): synthetic Justfile and workflow."""
+"""Tests for ci_tool.ci_recipes (ported from test_check_ci_recipes.py, BT-6047): synthetic Justfile and workflow."""
 
 import unittest
 
-import check_ci_recipes as c
+from ci_tool import ci_recipes as c
 
 
 def recipe(deps=(), body=()):

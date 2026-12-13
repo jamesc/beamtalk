@@ -1,0 +1,13 @@
+{
+ "rust-suites": {
+  "a": {
+   "testcases": {
+    "t2": {
+     "filter-match": {
+      "status": "matches"
+     }
+    }
+   }
+  }
+ }
+}
