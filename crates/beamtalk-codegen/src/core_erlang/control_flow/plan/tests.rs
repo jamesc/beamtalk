@@ -297,7 +297,7 @@ fn nested_counted_loop_is_not_a_guard_in_any_scope() {
 }
 
 #[test]
-fn value_type_keeps_the_fold_field_write_and_condition_guards() {
+fn value_type_lifts_the_field_write_guard_and_keeps_the_condition_guard() {
     let threaded = vec!["x".to_string()];
     // BT-6096: a letrec loop carries `Self` as a family parameter, so a field
     // write no longer sends it to `StateAcc` ...
@@ -316,8 +316,9 @@ fn value_type_keeps_the_fold_field_write_and_condition_guards() {
         &clean_effects()
     ));
     // ... (the line above: outside a cell scope and a value type it still does), and a
-    // fold (a tuple accumulator carries no family yet) keeps the guard.
-    assert!(!ThreadingPlan::select_tuple_acc(
+    // fold carries `Self` in the `{Acc, Self}` wrapper around its tuple accumulator
+    // (BT-6096), so a field write no longer sends it to `StateAcc` either.
+    assert!(ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
         CodeGenContext::ValueType,

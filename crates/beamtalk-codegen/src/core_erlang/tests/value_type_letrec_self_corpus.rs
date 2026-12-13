@@ -239,26 +239,21 @@ impl Before {
     fn setup(self, lp: &str) -> String {
         match self {
             Self::Nothing => lp.to_string(),
-            Self::FieldWrite => format!("self.m := self.m + 100\n    {lp}"),
+            Self::FieldWrite => format!("self.m := self.m + 1\n    {lp}"),
             Self::SameLoopTwice => format!("{lp}\n    {lp}"),
         }
     }
 
-    /// The oracle for `body` run in `kind`'s loop after this setup.
-    fn oracle(self, kind: Kind, body: &[Stmt]) -> Result<State, i64> {
+    /// The oracle for one loop (`run`: its final state, or its early `^`
+    /// answer, from a given start) after this setup.
+    fn oracle(self, run: impl Fn(State) -> Result<State, i64>) -> Result<State, i64> {
         match self {
-            Self::Nothing => kind.oracle(START, body),
-            Self::FieldWrite => kind.oracle(
-                State {
-                    m: START.m + 100,
-                    ..START
-                },
-                body,
-            ),
-            Self::SameLoopTwice => {
-                let first = kind.oracle(START, body)?;
-                kind.oracle(first, body)
-            }
+            Self::Nothing => run(START),
+            Self::FieldWrite => run(State {
+                m: START.m + 1,
+                ..START
+            }),
+            Self::SameLoopTwice => run(run(START)?),
         }
     }
 }
@@ -272,7 +267,7 @@ fn grid_programs() -> Vec<Program> {
                 let lp = before.setup(&kind.source(&body));
                 let method =
                     format!("  {name} =>\n    t := 0\n    {lp}\n    #(self.m, self.n, t)\n");
-                let expected = match before.oracle(kind, &body) {
+                let expected = match before.oracle(|from| kind.oracle(from, &body)) {
                     Ok(end) => format!("[{},{},{}]", end.m, end.n, end.t),
                     Err(answer) => answer.to_string(),
                 };
@@ -302,51 +297,58 @@ fn condition_bodies() -> Vec<Vec<Stmt>> {
     ]
 }
 
-/// A `while` loop whose *condition reads a field the body writes*: the
+/// The final state (or early answer) of a `while` loop on `m` from `from`:
+/// both `[self.m < 20] whileTrue:` and `[self.m >= 20] whileFalse:` run while
+/// `m < 20`, until the condition ends the loop.
+fn condition_oracle(from: State, body: &[Stmt]) -> Result<State, i64> {
+    let mut state = from;
+    let mut i = 0;
+    while state.m < 20 && i < 50 {
+        i += 1;
+        for stmt in body {
+            if let Some(answer) = stmt.run(i, &mut state) {
+                return Err(answer);
+            }
+        }
+    }
+    assert!(i < 50, "the oracle loop must end");
+    Ok(state)
+}
+
+/// A `while` loop whose *condition reads a field the body writes*, from every
+/// [`Before`] start (so a loop that begins at a later `Self` version too): the
 /// condition must see the iteration's carried `Self`, not the pre-loop one
 /// (a stale read never ends the loop). `negate` is `whileFalse:`.
 fn condition_programs(first_index: usize) -> Vec<Program> {
     let mut out = Vec::new();
     for negate in [false, true] {
         for body in condition_bodies() {
-            let name = format!("probe{}", first_index + out.len());
-            let stmts = body
-                .iter()
-                .map(|s| s.source().replace("{e}", "i"))
-                .collect::<Vec<_>>()
-                .join(". ");
-            let head = if negate {
-                "[self.m >= 20] whileFalse:"
-            } else {
-                "[self.m < 20] whileTrue:"
-            };
-            let method = format!(
-                "  {name} =>\n    t := 0\n    i := 0\n    {head} [i := i + 1. {stmts}]\n    #(self.m, self.n, t)\n"
-            );
-            // The oracle: run until the condition ends the loop.
-            let mut state = START;
-            let mut i = 0;
-            let mut answer = None;
-            'outer: while state.m < 20 && i < 50 {
-                i += 1;
-                for stmt in &body {
-                    if let Some(a) = stmt.run(i, &mut state) {
-                        answer = Some(a);
-                        break 'outer;
-                    }
-                }
+            for before in Before::ALL {
+                let name = format!("probe{}", first_index + out.len());
+                let stmts = body
+                    .iter()
+                    .map(|s| s.source().replace("{e}", "i"))
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                let head = if negate {
+                    "[self.m >= 20] whileFalse:"
+                } else {
+                    "[self.m < 20] whileTrue:"
+                };
+                let lp = before.setup(&format!("i := 0\n    {head} [i := i + 1. {stmts}]"));
+                let method =
+                    format!("  {name} =>\n    t := 0\n    {lp}\n    #(self.m, self.n, t)\n");
+                let expected = match before.oracle(|from| condition_oracle(from, &body)) {
+                    Ok(end) => format!("[{},{},{}]", end.m, end.n, end.t),
+                    Err(answer) => answer.to_string(),
+                };
+                out.push(Program {
+                    name,
+                    method,
+                    expected,
+                    direct: true,
+                });
             }
-            assert!(i < 50, "the oracle loop must end:\n{method}");
-            let expected = answer.map_or_else(
-                || format!("[{},{},{}]", state.m, state.n, state.t),
-                |a| a.to_string(),
-            );
-            out.push(Program {
-                name,
-                method,
-                expected,
-                direct: true,
-            });
         }
     }
     out
@@ -439,10 +441,20 @@ fn a_nested_fold_reading_self_after_a_write_sees_the_iterations_self() {
         expected: "[13,20,31]".to_string(),
         direct: true,
     };
-    assert_agree_with_the_oracle(&[method(
+    let programs = [method(
         "probe0",
         "1 to: 3 do: [:e | self.m := self.m + e. #(1) do: [:x | t := t + self.m]]",
-    )]);
+    )];
+    // The outer loop is the `DirectParams` letrec this test is about.
+    for p in &programs {
+        let found = modes(&module(std::slice::from_ref(p)), None);
+        assert!(
+            found.iter().any(|(_, mode)| mode == "DirectParams"),
+            "{found:?}\n{}",
+            p.method
+        );
+    }
+    assert_agree_with_the_oracle(&programs);
 }
 
 /// Proof 3: dropping the family's loop parameter is the verifier's catch, in
