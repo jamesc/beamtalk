@@ -739,6 +739,22 @@ pub(in crate::core_erlang) enum VerifyError {
     /// [`verify_condition_writes_in_map`].
     ConditionWriteNotInMap { local: String, at: Span },
 
+    /// BT-6094: the condition or body of a loop a cell-mode actor method runs
+    /// in place (`whileTrue:`, `whileFalse:`, `repeat`) was lowered as an
+    /// actor closure: wrapped in a creation-time `take()` capture, so each
+    /// field access in it goes through the runtime API (`get/3`, `put/3`
+    /// with the `at_home` check) every iteration. The block never leaves the
+    /// method, so ADR 0156 gives it the inline cell form of straight-line
+    /// method code; the API path is for a block that can run outside its
+    /// actor. `erlc`-clean and behaves the same, only slower (~20 reductions
+    /// per iteration). `block` is `"condition"` or `"body"`, `construct` the
+    /// loop's selector. Checked by [`verify_inlined_loop_block`].
+    InlinedLoopBlockOnApiPath {
+        construct: &'static str,
+        block: &'static str,
+        at: Span,
+    },
+
     /// BT-4178: a tuple-accumulator fold body resolved the actor-state map
     /// (a field read, a `^`'s carried state, a closure's capture, a nested
     /// loop's seed) to `read_from`, which is not the fold's entry state
@@ -1455,6 +1471,29 @@ fn condition_families_not_carried(
 pub(in crate::core_erlang) struct ConditionWriteSite {
     pub(in crate::core_erlang) span: Span,
     pub(in crate::core_erlang) writes: Vec<(String, String)>,
+}
+
+/// BT-6094, [`VerifyError::InlinedLoopBlockOnApiPath`] over the lowered
+/// `fun` of an inlined loop's condition or body in a cell-mode method body.
+///
+/// The inline form is a bare `fun`. The actor-closure lowering
+/// (`with_actor_closure`) is the only thing that puts a `let _ASCapture = ...
+/// in` ahead of one, so a lowered block that opens with it was built as a
+/// closure.
+pub(in crate::core_erlang) fn verify_inlined_loop_block(
+    lowered: &beamtalk_cerl_doc::Document<'static>,
+    construct: &'static str,
+    block: &'static str,
+    at: Span,
+) -> Option<VerifyError> {
+    lowered
+        .to_pretty_string()
+        .starts_with("let _ASCapture")
+        .then_some(VerifyError::InlinedLoopBlockOnApiPath {
+            construct,
+            block,
+            at,
+        })
 }
 
 /// BT-4584, [`VerifyError::ConditionWriteNotInMap`] over one carried loop
