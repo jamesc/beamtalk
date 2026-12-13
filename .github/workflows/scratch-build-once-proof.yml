@@ -1,0 +1,489 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# SCRATCH, BT-6085 (ADR 0159 phase 3): proof step for "build once".
+# Lives on a branch only; it must never reach main. Manual dispatch only (no
+# pull_request, no push trigger). One `build` job builds, packs and uploads three
+# artifacts; consumer jobs download them and run each suite with NO cargo build
+# and NO rebar3 compile of the default profile (a `cargo` shim on PATH fails the
+# job if anything calls cargo).
+name: Scratch build-once proof (BT-6085)
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_probe:
+        description: Run only the overwrite probe (open question 5)
+        type: boolean
+        default: false
+      overwrite:
+        description: Pass overwrite true to the probe's upload
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # ─── The build job ──────────────────────────────────────────────────────
+  build:
+    if: ${{ !inputs.only_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
+          erlang-cache: 'true'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      - name: just build (the step A build)
+        run: just build
+
+      - name: What just build left behind (outside target/)
+        run: |
+          echo "## Generated, untracked or ignored, outside target/" >> "$GITHUB_STEP_SUMMARY"
+          git status --porcelain --ignored | grep -v ' target/$' | tee untracked.txt
+          sed 's/^[!?]* //' untracked.txt > untracked-paths.txt
+          { echo '```'; du -sh $(cat untracked-paths.txt) 2>/dev/null; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh target target/debug target/debug/deps 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -la target/debug | head -40
+
+      - name: Binary left by just build (hash, test-feature leak check)
+        run: |
+          leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
+          for b in beamtalk beamtalk-compiler-port beamtalk-exec beamtalk-lsp beamtalk-mcp; do
+            [ -x target/debug/$b ] || { echo "$b: missing after just build"; continue; }
+            n=$(nm -C target/debug/$b 2>/dev/null | grep -cE "$leak_re" || true)
+            echo "after-just-build $b sha256=$(sha256sum target/debug/$b | cut -c1-16) test-leak-symbols=$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      # nextest archive FIRST: its binaries are built with --all-targets feature
+      # unification (dev-dependency `test` features on).
+      - name: nextest archive
+        run: |
+          cargo nextest archive --lib --bins --tests --examples --archive-file rust-tests.tar.zst
+          ls -la rust-tests.tar.zst
+
+      - name: Binaries from the archive build (hash, test-feature leak check)
+        run: |
+          leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
+          for b in beamtalk beamtalk-compiler-port beamtalk-exec beamtalk-lsp beamtalk-mcp; do
+            n=$(nm -C target/debug/$b 2>/dev/null | grep -cE "$leak_re" || true)
+            echo "before-bins-build $b sha256=$(sha256sum target/debug/$b | cut -c1-16) test-leak-symbols=$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      # The `bins` artifact: a plain `cargo build --bins`, no test features.
+      - name: cargo build --bins
+        run: cargo build --bins
+
+      - name: Binaries from cargo build --bins (hash, test-feature leak check)
+        run: |
+          leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
+          for b in beamtalk beamtalk-compiler-port beamtalk-exec beamtalk-lsp beamtalk-mcp; do
+            n=$(nm -C target/debug/$b 2>/dev/null | grep -cE "$leak_re" || true)
+            echo "bins-build $b sha256=$(sha256sum target/debug/$b | cut -c1-16) test-leak-symbols=$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Pack bins (tar)
+        run: |
+          tar -cf bins.tar -C . target/debug/beamtalk target/debug/beamtalk-compiler-port target/debug/beamtalk-exec target/debug/beamtalk-lsp target/debug/beamtalk-mcp
+          ls -la bins.tar
+      - name: Pack bins (tar.zst, for the upload experiment)
+        run: |
+          tar -cf - -C . target/debug/beamtalk target/debug/beamtalk-compiler-port target/debug/beamtalk-exec target/debug/beamtalk-lsp target/debug/beamtalk-mcp | zstd -T0 -3 -o bins.tar.zst
+          ls -la bins.tar.zst
+
+      - name: Pack beam (tar)
+        run: |
+          # runtime/_build, plus everything else `just build` generated outside target/
+          # (listed by the step above): stdlib ebin, the example corpus.
+          paths="$(cat untracked-paths.txt | grep -v '^untracked' | tr '\n' ' ')"
+          echo "packing: $paths"
+          tar -cf beam.tar $paths
+          ls -la beam.tar
+          tar -tvf beam.tar | awk '{print $1}' | cut -c1 | sort | uniq -c | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "symlinks in beam.tar: $(tar -tvf beam.tar | grep -c '^l')"
+
+      - name: Upload rust-tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rust-tests
+          path: rust-tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - name: Upload bins (tar, default compression)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bins
+          path: bins.tar
+          retention-days: 1
+      - name: Upload bins-zst (tar.zst, no recompression)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bins-zst
+          path: bins.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - name: Upload beam (tar, default compression)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beam
+          path: beam.tar
+          retention-days: 1
+
+      # Sources the consumers also need to compare against.
+      - name: Record the build's absolute workspace path
+        run: echo "built at $PWD"
+
+  # ─── Rust: one nextest partition from the archive ───────────────────────
+  rust:
+    needs: build
+    name: rust (${{ matrix.layout }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [same, alt]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain (no cache, no build)
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      - name: Choose the workspace path
+        run: |
+          root="$GITHUB_WORKSPACE"
+          if [ "${{ matrix.layout }}" = alt ]; then
+            root="$RUNNER_TEMP/relocated/bt-alt-root"
+            mkdir -p "$(dirname "$root")"
+            cp -a "$GITHUB_WORKSPACE" "$root"
+          fi
+          echo "BT_ROOT=$root" >> "$GITHUB_ENV"
+          echo "workspace for this run: $root (checkout is $GITHUB_WORKSPACE)"
+
+      - name: Download rust-tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rust-tests
+          path: ${{ runner.temp }}/dl
+
+      - name: Run slice 1 of 4 of the fast tier from the archive
+        working-directory: ${{ env.BT_ROOT }}
+        env:
+          NEXTEST_PROFILE: platform
+        run: |
+          fast='not (package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_corpus|^repl_local_producer::/)))'
+          cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests.tar.zst" \
+            --extract-to "$BT_ROOT" --extract-overwrite --workspace-remap "$BT_ROOT" \
+            --no-fail-fast --status-level fail --final-status-level fail \
+            -E "$fast" --partition slice:1/4
+
+      - name: Extra - layout of the extracted tree
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.BT_ROOT }}
+        run: |
+          ls -la target | head; ls -la target/debug | head -30
+          find target -type l | head -5
+          echo "symlinks under target: $(find target -type l | wc -l)"
+
+  # ─── Corpus tier: one partition from the archive (open question 6) ──────
+  corpus:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+      - uses: ./.github/actions/install-nextest
+      - name: Download rust-tests, bins, beam
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: ${{ runner.temp }}/dl
+      - name: Unpack beam and bins
+        run: |
+          tar -xf "$RUNNER_TEMP/dl/beam/beam.tar"
+          tar -xf "$RUNNER_TEMP/dl/bins/bins.tar"
+      - name: Corpus partition slice 1 of 6 from the archive
+        env:
+          BEAMTALK_REQUIRE_RUNTIME: "1"
+          BEAMTALK_REQUIRE_ERLANG: "1"
+        run: |
+          corpus='package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_corpus|^repl_local_producer::/))'
+          cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests/rust-tests.tar.zst" \
+            --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
+            --no-fail-fast --status-level fail --final-status-level fail \
+            -E "$corpus" --partition slice:1/6
+
+  # ─── BUnit from the downloaded `bins` and `beam` ────────────────────────
+  bunit:
+    needs: build
+    name: bunit (${{ matrix.layout }}, OTP ${{ matrix.otp }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { layout: same, otp: '29' }
+          - { layout: alt, otp: '29' }
+          - { layout: same, otp: '28' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Erlang only (no Rust, no cache)
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust: 'false'
+          rust-cache: 'false'
+          just: 'false'
+          otp-version: ${{ matrix.otp }}
+
+      - name: Shim cargo so any call fails the job
+        run: |
+          mkdir -p "$RUNNER_TEMP/shim"
+          printf '#!/bin/sh\necho "SHIM: cargo was called: $*" >&2\nexit 97\n' > "$RUNNER_TEMP/shim/cargo"
+          chmod +x "$RUNNER_TEMP/shim/cargo"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+
+      - name: Choose the workspace path
+        run: |
+          root="$GITHUB_WORKSPACE"
+          if [ "${{ matrix.layout }}" = alt ]; then
+            root="$RUNNER_TEMP/relocated/bt-alt-root"
+            mkdir -p "$(dirname "$root")"
+            cp -a "$GITHUB_WORKSPACE" "$root"
+          fi
+          echo "BT_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Download bins
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bins
+          path: ${{ runner.temp }}/dl-bins
+      - name: Download beam
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: beam
+          path: ${{ runner.temp }}/dl-beam
+      - name: Download bins-zst (experiment, discarded)
+        if: matrix.layout == 'same' && matrix.otp == '29'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bins-zst
+          path: ${{ runner.temp }}/dl-bins-zst
+      - name: Download rust-tests (experiment, discarded)
+        if: matrix.layout == 'same' && matrix.otp == '29'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rust-tests
+          path: ${{ runner.temp }}/dl-rust-tests
+
+      - name: Unpack bins and beam
+        working-directory: ${{ env.BT_ROOT }}
+        run: |
+          time tar -xf "$RUNNER_TEMP/dl-bins/bins.tar"
+          time tar -xf "$RUNNER_TEMP/dl-beam/beam.tar"
+          ls -la target/debug
+          find . -path ./node_modules -prune -o -type l -print | head -3
+      - name: Unpack bins-zst (experiment)
+        if: matrix.layout == 'same' && matrix.otp == '29'
+        run: |
+          mkdir -p "$RUNNER_TEMP/zst-test"
+          time (zstd -dc "$RUNNER_TEMP/dl-bins-zst/bins.tar.zst" | tar -xf - -C "$RUNNER_TEMP/zst-test")
+
+      - name: Which beamtalk is this (hash, test-feature leak check)
+        working-directory: ${{ env.BT_ROOT }}
+        run: |
+          leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
+          n=$(nm -C target/debug/beamtalk | grep -cE "$leak_re" || true)
+          echo "bunit-consumer beamtalk sha256=$(sha256sum target/debug/beamtalk | cut -c1-16) test-leak-symbols=$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          erl -noshell -eval 'io:format("OTP ~s~n",[erlang:system_info(otp_release)]), halt().'
+
+      - name: Test stdlib (bootstrap scripts), run only
+        working-directory: ${{ env.BT_ROOT }}/stdlib
+        run: ../target/debug/beamtalk test-stdlib --warnings-as-errors --quiet
+
+      - name: Test BUnit, run only
+        working-directory: ${{ env.BT_ROOT }}/stdlib
+        run: ../target/debug/beamtalk test --warnings-as-errors --quiet
+
+  # ─── EUnit from the downloaded runtime/_build ───────────────────────────
+  eunit:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Erlang only, OTP 29 (the build is on 28)
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust: 'false'
+          rust-cache: 'false'
+          just: 'false'
+          otp-version: '29'
+      - name: Shim cargo so any call fails the job
+        run: |
+          mkdir -p "$RUNNER_TEMP/shim"
+          printf '#!/bin/sh\necho "SHIM: cargo was called: $*" >&2\nexit 97\n' > "$RUNNER_TEMP/shim/cargo"
+          chmod +x "$RUNNER_TEMP/shim/cargo"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+      - name: Download bins
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bins
+          path: ${{ runner.temp }}/dl-bins
+      - name: Download beam
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: beam
+          path: ${{ runner.temp }}/dl-beam
+      - name: Unpack bins and beam
+        run: |
+          tar -xf "$RUNNER_TEMP/dl-bins/bins.tar"
+          tar -xf "$RUNNER_TEMP/dl-beam/beam.tar"
+          ls runtime/_build; ls runtime/_build/default/lib | head -30
+      - name: EUnit test-profile compile (rebar3 as test compile)
+        working-directory: runtime
+        run: |
+          rebar3 as test compile 2>&1 | tee "$RUNNER_TEMP/test-compile.log" | tail -40
+          echo "Compiling lines: $(grep -c 'Compiling' "$RUNNER_TEMP/test-compile.log")"
+          grep 'Compiling' "$RUNNER_TEMP/test-compile.log" | head -50
+      - name: EUnit runtime+workspace+compiler
+        working-directory: runtime
+        env:
+          BEAMTALK_NO_FILE_LOG: '1'
+          BEAMTALK_NO_FOREGROUND_PRUNE: '1'
+          ERL_EPMD_PORT: '4373'
+        run: rebar3 eunit --cover=false 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
+      - name: EUnit stdlib
+        working-directory: runtime
+        env:
+          BEAMTALK_NO_FILE_LOG: '1'
+          BEAMTALK_NO_FOREGROUND_PRUNE: '1'
+          ERL_EPMD_PORT: '4373'
+        run: rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
+
+  # ─── Integration suites: the archived test binary run directly ──────────
+  integration:
+    needs: build
+    name: integration (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup toolchain (Erlang and nextest, no cache, no build)
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+      - uses: ./.github/actions/install-nextest
+      - name: Download rust-tests, bins, beam
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: ${{ runner.temp }}/dl
+          pattern: '{rust-tests,bins,beam}'
+      - name: Unpack (archive first, bins over it, beam)
+        run: |
+          # nextest unpacks the archive into the checkout without running anything
+          cargo nextest list --archive-file "$RUNNER_TEMP/dl/rust-tests/rust-tests.tar.zst" \
+            --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
+            --message-format json > "$RUNNER_TEMP/list.json"
+          jq -r '."rust-suites" | to_entries[] | [.key, .value."binary-path", .value.cwd] | @tsv' "$RUNNER_TEMP/list.json" | head -80
+          sha256sum target/debug/beamtalk | cut -c1-16
+          tar -xf "$RUNNER_TEMP/dl/bins/bins.tar"
+          tar -xf "$RUNNER_TEMP/dl/beam/beam.tar"
+          sha256sum target/debug/beamtalk | cut -c1-16
+          leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
+          echo "integration-consumer beamtalk test-leak-symbols=$(nm -C target/debug/beamtalk | grep -cE "$leak_re" || true)"
+      - name: Shim cargo so any call fails the job
+        run: |
+          mkdir -p "$RUNNER_TEMP/shim"
+          printf '#!/bin/sh\necho "SHIM: cargo was called: $*" >&2\nexit 97\n' > "$RUNNER_TEMP/shim/cargo"
+          chmod +x "$RUNNER_TEMP/shim/cargo"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+      - name: Define the runner of one archived test binary
+        run: |
+          cat > "$RUNNER_TEMP/runbin.sh" <<'EOF'
+          #!/usr/bin/env bash
+          # runbin.sh BINARY_ID -- libtest args...   (what `cargo test` does: cwd = package dir)
+          set -euo pipefail
+          id="$1"; shift; shift
+          path=$(jq -r --arg id "$id" '."rust-suites"[$id]."binary-path"' "$RUNNER_TEMP/list.json")
+          cwd=$(jq -r --arg id "$id" '."rust-suites"[$id].cwd' "$RUNNER_TEMP/list.json")
+          [ "$path" != null ] || { echo "no such binary id: $id"; exit 1; }
+          echo "== $id  ($path, cwd $cwd): $*"
+          (cd "$cwd" && CARGO_MANIFEST_DIR="$cwd" "$path" "$@")
+          EOF
+          chmod +x "$RUNNER_TEMP/runbin.sh"
+      - name: REPL protocol (cargo test --test repl_protocol -- --ignored)
+        if: matrix.group == 'a'
+        run: "$RUNNER_TEMP/runbin.sh beamtalk-cli::repl_protocol -- --ignored"
+      - name: MCP (cargo test -p beamtalk-mcp -- --ignored --test-threads=1)
+        if: matrix.group == 'b'
+        run: |
+          for id in $(jq -r '."rust-suites" | keys[] | select(startswith("beamtalk-mcp"))' "$RUNNER_TEMP/list.json"); do
+            "$RUNNER_TEMP/runbin.sh" "$id" -- --ignored --test-threads=1
+          done
+      - name: Workspace integration (cargo test --bin beamtalk -- --ignored --test-threads=1)
+        if: matrix.group == 'b'
+        run: "$RUNNER_TEMP/runbin.sh 'beamtalk-cli::bin/beamtalk' -- --ignored --test-threads=1"
+      - name: Parity (cargo test -p beamtalk-parity-tests --test parity -- --ignored --test-threads=1)
+        if: matrix.group == 'b'
+        run: "$RUNNER_TEMP/runbin.sh beamtalk-parity-tests::parity -- --ignored --test-threads=1"
+      - name: Dump workspace startup logs
+        if: failure()
+        run: |
+          epmd -names || true
+          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -6); do
+            echo "=== $f ==="; tail -40 "$f"
+          done
+
+  # ─── Open question 5: does a re-run of all jobs need overwrite: true? ───
+  overwrite-probe:
+    if: ${{ inputs.only_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "attempt ${{ github.run_attempt }}" > probe.txt
+          head -c 1000000 /dev/urandom >> probe.txt
+      - name: Upload probe (overwrite=${{ inputs.overwrite }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe
+          path: probe.txt
+          overwrite: ${{ inputs.overwrite }}
+          retention-days: 1
