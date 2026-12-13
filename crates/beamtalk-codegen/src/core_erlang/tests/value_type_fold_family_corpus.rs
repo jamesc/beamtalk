@@ -483,6 +483,55 @@ fn field_writing_folds_with_an_outer_local_are_tuple_acc_and_agree_with_the_orac
     );
 }
 
+/// A field write the fold cannot carry is refused at compile time, never dropped: a keyed
+/// dictionary fold (`doWithKey:`: no `Self` slot, `SELF_THREADING_FOLDS` names only the list
+/// folds) and a field-writing fold nested in a loop (nothing unpacks the inner fold's `Self`).
+/// Both carry an outer local, so lifting the field-write guard moved their plan to
+/// `TupleAcc`; this pins that they still get the structured rejection (the same one as with
+/// the guards put back), not a silent drop. A dictionary `do:` is the list fold over
+/// `to_list`, so it *does* carry `Self`, in the wrapper.
+#[test]
+fn field_writes_a_fold_cannot_carry_are_refused_not_dropped() {
+    use crate::core_erlang::CodeGenError;
+    let refused = [
+        // a keyed dictionary fold with an outer local and a field write
+        "  run =>\n    t := 0\n    d := #{#a => 1}\n    d doWithKey: [:k :v | self.m := self.m + v. t := t + v]\n    t\n",
+        // a field-writing fold nested in a counted loop, with an outer local
+        "  run =>\n    t := 0\n    1 to: 3 do: [:i | #(1, 2) do: [:x | t := t + x. self.m := t]]\n    t\n",
+        // the same nested in a `while` loop
+        "  run =>\n    t := 0\n    i := 0\n    [i < 3] whileTrue: [i := i + 1. #(1, 2) do: [:x | t := t + x. self.m := t]]\n    t\n",
+    ];
+    for method in refused {
+        let src = format!("{VT_HEADER}\n{method}");
+        for fault in [None, Some(Fault::KeepValueTypeLoopGuards)] {
+            let error = match fault {
+                Some(f) => crate::core_erlang::fault::with(f, || super::codegen_error(&src)),
+                None => super::codegen_error(&src),
+            };
+            assert!(
+                matches!(
+                    error,
+                    Some(
+                        CodeGenError::FieldAssignmentInUnsupportedBlock { .. }
+                            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { .. }
+                    )
+                ),
+                "expected a structured rejection (fault {fault:?}), got {error:?}\n{method}"
+            );
+        }
+    }
+
+    // A dictionary `do:` is the list fold over `to_list`: it carries `Self` in the wrapper.
+    let carried = format!(
+        "{VT_HEADER}\n  run =>\n    t := 0\n    d := #{{#a => 1}}\n    d do: [:v | self.m := self.m + v. t := t + v]\n    t\n"
+    );
+    let core = codegen(&carried);
+    assert!(
+        core.contains("call 'erlang':'element'(2, _FoldAcc"),
+        "the dictionary do: must carry Self in the accumulator wrapper:\n{core}"
+    );
+}
+
 /// With the guards put back (`KeepValueTypeLoopGuards`, the pre-BT-6096 behaviour) every
 /// such fold is `StateAcc` again: the lift is what moved them to `TupleAcc`.
 #[test]
