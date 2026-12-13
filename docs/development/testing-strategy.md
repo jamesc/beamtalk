@@ -1223,6 +1223,35 @@ parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
 spends about 5 min on its build), not the ADR's first draft. Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
+### Test timeouts (BT-6079, ADR 0159 decision 4)
+
+A test that runs past its framework's timeout fails the pull request, even if it is correct.
+Both limits sit far above a normal run because shared runners are noisy (run time varies by a
+factor of two between runs of one commit); read them as a ceiling, not a budget.
+
+| Framework | Timeout | Where |
+|---|---|---|
+| Rust (nextest, Linux) | 120 s: a warning at 60 s, terminate after two periods. A hit is a named `TIMEOUT` failure. One value for every Rust test. | `.config/nextest.toml` (macOS and Windows keep their own 10-minute limit; `bt_5648` keeps its own) |
+| Erlang (EUnit) | 5 s per test by default. A raise, `{timeout, N, Fun}`, must be on the allowlist. | `scripts/ci/eunit-timeout-allowlist.txt`, checked by `just lint-eunit-timeouts` |
+
+The slowest Rust test on a CI runner was 61 s when this landed. A Rust test that gets near 120 s
+is split, not given a longer limit.
+
+**Adding an EUnit raise.** Prefer no raise: pass a short timeout into the code under test, or
+wait with `beamtalk_test_wait`. If the test really needs more than 5 s, add the `{timeout, N,
+Fun}` and add or bump one line in the allowlist:
+
+```
+eunit-timeout<TAB>runtime/apps/<app>/test/<module>.erl<TAB><N> raises: <why it needs more than 5 s>
+```
+
+The format is `banned-patterns-allowlist.txt`'s, and `N` is the module's exact number of raises
+(one line per module; one reason may cover them all). The lint parses the Erlang forms, so
+comments and strings do not count. A new raise fails it, and so does an entry that lists more
+than the module has: lower the count or delete the line when a raise goes. The lines marked
+`baseline` are the raises that existed when the list was made; shortening them is not yet done.
+`just test-lint-eunit-timeouts` is the lint's self-test.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so

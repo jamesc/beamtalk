@@ -1,0 +1,75 @@
+# Allowlist for scripts/ci/lint-eunit-timeouts.escript (BT-6079, ADR 0159 decision 4).
+# Each line: eunit-timeout<TAB><path><TAB><N> raise(s): <reason>. N is the exact number of `{timeout, N, Fun}` raises in the module:
+# a new raise fails the lint, and so does an entry that lists more than the module has (stale). A reason says why the test needs
+# more than EUnit's 5 s default. Entries tagged 'baseline' are the raises that existed when the list was made (BT-6079); they
+# carry the reason their module's setup suggests, not a per-test review. Shortening them is out of scope here.
+# Add a line (or bump N) when a new test needs a raise, with the reason; delete or lower it when a raise goes.
+eunit-timeout	runtime/apps/beamtalk_compiler/test/beamtalk_compiler_port_atoms_tests.erl	2 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_compiler/test/beamtalk_compiler_server_tests.erl	3 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_compiler/test/beamtalk_compiler_tests.erl	1 raise: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_registry_started_at_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	8 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tracing_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	31 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_behaviour_intrinsics_tests.erl	1 raise: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_dispatch_tests.erl	3 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_metadata_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_monitor_tests.erl	1 raise: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	8 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_row_atomic_tests.erl	4 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_sup_tests.erl	4 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_codegen_simulation_tests.erl	2 raises: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_crash_report_filter_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_actor_tests.erl	3 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_bounded_wait_tests.erl	5 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_class_ref_entry_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_class_scope_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_failure_class_tests.erl	5 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_global_scope_tests.erl	14 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_partition_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_registered_send_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_remote_spawn_tests.erl	2 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	25 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_test_helper_tests.erl	4 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wire_compiled_actor_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wire_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wirecheck_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_hot_reload_tests.erl	7 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_native_actor_announce_tests.erl	2 raises: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_node_tests.erl	6 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_remove_supervised_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_script_harness_tests.erl	2 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_stop_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	11 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	8 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_array_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_reactive_subprocess_tests.erl	1 raise: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_string_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_subprocess_tests.erl	1 raise: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_eval_limits_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_git_tests.erl	2 raises: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_recheck_tests.erl	17 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_release_launcher_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_release_wire_check_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_alias_change_recheck_tests.erl	12 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl	3 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl	4 raises: baseline; spawns an OS process or port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_changelog_entries_tests.erl	8 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_hot_reload_scan_tests.erl	2 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_leaf_change_recheck_tests.erl	7 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_precheck_tests.erl	6 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_recheck_tests.erl	14 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_shape_recheck_tests.erl	15 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl	31 raises: baseline; compiles Beamtalk source through the compiler port
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_op_term_contract_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_edit_tests.erl	10 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_session_api_tests.erl	5 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_state_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_session_join_tests.erl	14 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_session_lifecycle_tests.erl	2 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_changelog_tests.erl	6 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_interleaving_tests.erl	1 raise: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl	2 raises: baseline; starts the runtime or workspace application tree in setup

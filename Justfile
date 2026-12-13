@@ -1206,6 +1206,7 @@ lint-repo: \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
+    lint-eunit-timeouts \
     lint-test-hygiene \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
@@ -1218,6 +1219,7 @@ lint-repo: \
     test-core-diff-normalise \
     test-determine-version \
     test-install-script \
+    test-lint-eunit-timeouts \
     test-lint-stamp \
     test-liveview-workspace-files \
     test-promote-verify \
@@ -1577,6 +1579,26 @@ lint-test-hygiene:
 [windows]
 lint-test-hygiene:
     @echo "lint-test-hygiene: skipped on Windows (covered by Linux CI)"
+
+# Guard (BT-6079, ADR 0159 decision 4): every raised EUnit `{timeout, N, Fun}` in
+# runtime/apps/*/test/*.erl is on scripts/ci/eunit-timeout-allowlist.txt with a reason, and
+# an entry whose raise is gone fails. Unix-only; Linux CI covers it.
+[unix]
+lint-eunit-timeouts:
+    @escript scripts/ci/lint-eunit-timeouts.escript
+
+[windows]
+lint-eunit-timeouts:
+    @echo "lint-eunit-timeouts: skipped on Windows (covered by Linux CI)"
+
+# Test (BT-6079): lint-eunit-timeouts fails on an unlisted raise and on a stale entry.
+[unix]
+test-lint-eunit-timeouts:
+    @bash scripts/ci/test-lint-eunit-timeouts.sh
+
+[windows]
+test-lint-eunit-timeouts:
+    @echo "test-lint-eunit-timeouts: skipped on Windows (covered by Linux CI)"
 
 # Guard (BT-4616): no old-style `catch Expr` in runtime/perf/benchmark Erlang
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.
