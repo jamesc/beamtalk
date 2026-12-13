@@ -1294,6 +1294,60 @@ parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
 spends about 5 min on its build), not the ADR's first draft. Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
+### Build once, run only (BT-6089, ADR 0159 step B)
+
+Every test recipe is "build, then its run-only form". The run-only form, named with a `run-`
+prefix (`just run-test-bunit` for `just test-bunit`), tests the build already in the tree: it checks the build is there, fails naming what is missing when it is not, and
+never calls `cargo build`, `build-stdlib` or `rebar3 compile`. The plain recipe keeps its name and
+behaviour: its dependencies build, then `run-test-x` runs. There is one implementation of each
+run step (`scripts/ci/just_recipes.py`).
+
+**The artifacts.** `just pack-build [DIR]` (default `target/ci-build`) packs a finished
+`just build` into three files; `just unpack-build [DIR]` puts `bins` and `beam` into a checkout.
+
+| Artifact | Contents | Made by |
+|---|---|---|
+| `rust-tests.tar.zst` | the nextest archive: every test binary | `just pack-rust-tests` (also run by `pack-build`) |
+| `bins.tar` | `beamtalk`, `beamtalk-compiler-port`, `beamtalk-exec`, `beamtalk-lsp`, `beamtalk-mcp` from a plain `cargo build --bins`, `target/share`, and the workspace path | `pack-build` |
+| `beam.tar` | `runtime/_build`, the stdlib `ebin`, `runtime/.rebar3-compile.lock` | `pack-build` |
+
+The tars keep symlinks and file modes (`runtime/_build` holds relative symlinks). `bins` is separate
+from the nextest archive because the archive's binaries carry the dev-dependency `test` features
+(the BT-4749 leak): BUnit, stdlib and the other `beamtalk` suites run the plain binary from `bins`.
+`build-bins` and `unpack-build` also copy the five binaries to `target/plain/debug`, and the recipes
+that run `beamtalk` (`run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-examples`, `run-build-examples`)
+use that copy with `BEAMTALK_RUNTIME_DIR` set, so a `beamtalk` suite always runs the binary that ships.
+The nextest archive is never extracted over the checkout: each run-only Rust or integration recipe
+extracts it into a private directory under `target/` (removed afterwards) with the workspace path
+unchanged, so the `env!` paths baked into the test binaries name the `bins` in `target/debug`.
+Extracting over `target/debug` would swap those for builds with the test features on, and
+`just ci` runs groups side by side that exec them (a write to a running binary fails).
+`unpack-build` fails when the checkout is not at the path the build was made at, because the
+test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in. Every consumer unpacks `bins` and
+`beam`; the Rust and integration recipes also take the archive (`BEAMTALK_RUST_ARCHIVE`, default
+`target/ci-build/rust-tests.tar.zst`), which each run-only recipe extracts into a private directory itself.
+
+**The run-only recipes** (the shard table's `run_only` column in `scripts/ci/ci-table.toml` lists
+them per job; ci.yml still calls the plain forms until BT-6090):
+
+| Run-only recipe | What it runs |
+|---|---|
+| `run-test-rust-shard N`, `run-test-rust` | the fast tier from the archive, `slice:N/M` or whole. No doctests |
+| `run-test-corpus`, `run-test-cli-slow`, `run-test-fixture-readers`, `run-check-slow-cli-tier`, `run-check-rust-linux-partition` | the same archive with the other filtersets (or a listing) |
+| `run-test-hermetic-home` | the archived `beamtalk-cli` lib and bin test binaries, run directly with `HOME` at an empty directory; no recompile |
+| `run-test-repl-protocol`, `-parity`, `-integration`, `-mcp` | the archived test binary run directly with the libtest flags `cargo test` used (`--ignored`, plus `--test-threads=1` for parity, integration and MCP); one process, so one pooled workspace for parity |
+| `run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-examples`, `run-build-examples` | the `beamtalk` in `target/debug` |
+| `run-test-runtime` | `rebar3 eunit`; sets `BEAMTALK_RUN_ONLY=1`, which makes the pre-hook skip its `cargo build`. The test profile is still compiled |
+
+**Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
+--doc` needs the full target directory. `just test-doctests` runs them for every package (so the
+integration packages too); `test-rust-shard 1` runs it, and the build job will.
+
+**`just ci`** runs `build` and `pack-build` once, then each group's run-only recipes. The Rust group
+extracts the archive over `target/`; BUnit and the rest take the plain `beamtalk` from `bins`.
+Use a run-only recipe when the build is there (after `just build`, `just ci`, or `unpack-build`);
+otherwise use the plain recipe.
+
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
 
 A test that runs past its framework's timeout fails the pull request, even if it is correct.

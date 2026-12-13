@@ -17,25 +17,13 @@ main([]) ->
         _          -> filename:join([RepoRoot, "target", "debug", "beamtalk"])
     end,
 
-    %% Ensure beamtalk binary is built
-    CargoBin = case os:type() of
-        {win32, _} -> os:find_executable("cargo.exe");
-        _          -> os:find_executable("cargo")
-    end,
-    case CargoBin of
-        false ->
-            io:format(standard_error, "cargo not found in PATH~n", []),
-            halt(1);
-        _ -> ok
-    end,
-    CargoPort = open_port({spawn_executable, CargoBin},
-                          [{args, ["build", "--bin", "beamtalk", "--quiet"]},
-                           exit_status, stderr_to_stdout, binary]),
-    case collect_port_output(CargoPort, []) of
-        {ok, _} -> ok;
-        {error, Reason, Output} ->
-            io:format(standard_error, "cargo build failed (~p)~n~s", [Reason, Output]),
-            halt(1)
+    %% Ensure beamtalk binary is built. The run-only recipes (`just run-test-runtime`,
+    %% ADR 0159 step B) test a downloaded build and must never build: they set
+    %% BEAMTALK_RUN_ONLY=1 and the binary in target/debug is taken as given (the check
+    %% below still fails, naming it, when it is missing).
+    case os:getenv("BEAMTALK_RUN_ONLY") of
+        "1" -> ok;
+        _   -> cargo_build_beamtalk()
     end,
 
     %% Verify the binary exists
@@ -244,6 +232,27 @@ build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename, 
 
 %% @private Run beamtalk build on a source file.
 %% Uses open_port/spawn_executable to avoid cmd.exe quoting issues on Windows.
+cargo_build_beamtalk() ->
+    CargoBin = case os:type() of
+        {win32, _} -> os:find_executable("cargo.exe");
+        _          -> os:find_executable("cargo")
+    end,
+    case CargoBin of
+        false ->
+            io:format(standard_error, "cargo not found in PATH~n", []),
+            halt(1);
+        _ -> ok
+    end,
+    CargoPort = open_port({spawn_executable, CargoBin},
+                          [{args, ["build", "--bin", "beamtalk", "--quiet"]},
+                           exit_status, stderr_to_stdout, binary]),
+    case collect_port_output(CargoPort, []) of
+        {ok, _} -> ok;
+        {error, Reason, Output} ->
+            io:format(standard_error, "cargo build failed (~p)~n~s", [Reason, Output]),
+            halt(1)
+    end.
+
 run_beamtalk(Beamtalk, SrcFile) ->
     Port = open_port({spawn_executable, Beamtalk},
                      [{args, ["build", SrcFile]},

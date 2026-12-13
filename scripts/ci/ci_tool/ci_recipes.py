@@ -109,6 +109,9 @@ def covered(recipes: dict[str, Any], root: str) -> set[str]:
     though nothing names it.
     """
     reach = reachable(recipes, root)
+    # BT-6089: a recipe is "build, then its run-only form", so reaching `run-X` after a shared
+    # build is running `X`: ci.yml's `X` is covered by a `just ci` that runs `run-X`.
+    reach |= {name for name in recipes if f"run-{name}" in reach}
     changed = True
     while changed:
         changed = False

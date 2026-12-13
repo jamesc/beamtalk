@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for just_recipes (BT-6048): the path-sensitive EUnit module convention."""
 
+import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,7 +90,7 @@ class EunitRun(unittest.TestCase):
             seen.append((cmd, env))
             return rc, text
 
-        args = j.argparse.Namespace(epmd_port="4373")
+        args = j.argparse.Namespace(epmd_port="4373", run_only=False)
         patched = {k: v for k, v in (env_extra or {}).items()}
         with mock.patch.dict(j.os.environ, patched, clear=False), \
                 mock.patch.object(j, "capture", side_effect=fake_capture), \
@@ -122,7 +124,7 @@ class EunitRun(unittest.TestCase):
         proc = mock.MagicMock()
         proc.stdout = iter(["one\n", "two\n"])
         proc.wait.return_value = 0
-        args = j.argparse.Namespace(epmd_port="4373")
+        args = j.argparse.Namespace(epmd_port="4373", run_only=False)
         with mock.patch.dict(j.os.environ, {"BEAMTALK_EUNIT_PROGRESS": "1"}), \
                 mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
                 mock.patch.object(j, "capture") as cap, \
@@ -508,3 +510,85 @@ class Summary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunOnly(unittest.TestCase):
+    """BT-6089: the run-only recipes test the build in the tree and never build one."""
+
+    def test_a_missing_build_fails_naming_it_and_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(j, "ROOT", Path(root)), \
+                mock.patch.object(j, "run") as run, mock.patch.object(j, "out") as out:
+            code = j.cmd_run_lang(j.argparse.Namespace(what="bunit", extra=""))
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+        said = "\n".join(c.args[0] for c in out.call_args_list)
+        self.assertIn("run-test-bunit: no build to test", said)
+        self.assertIn("target/debug/beamtalk", said)
+
+    def test_a_missing_archive_fails_naming_it(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(j, "out") as out:
+            self.assertFalse(j.require_archive("run-test-mcp", str(Path(root) / "x.tar.zst")))
+        self.assertIn("x.tar.zst", out.call_args_list[0].args[0])
+
+    def test_runtime_run_only_sets_the_switch_the_prehook_reads(self):
+        seen = []
+
+        def fake_capture(cmd, env=None, cwd=None):
+            seen.append(env)
+            return 0, "ok\n"
+
+        with mock.patch.object(j, "require_build", return_value=True), \
+                mock.patch.object(j, "capture", side_effect=fake_capture), mock.patch.object(j, "out"):
+            self.assertEqual(j.cmd_runtime(j.argparse.Namespace(epmd_port="1", run_only=True)), 0)
+        self.assertTrue(seen and all(e["BEAMTALK_RUN_ONLY"] == "1" for e in seen))
+
+    def test_doctests_run_in_shard_one_only(self):
+        with mock.patch.object(j, "cargo_summary", return_value=0) as cs, mock.patch.object(j, "out"):
+            j.cmd_doctests(j.argparse.Namespace(shard="2"))
+            cs.assert_not_called()
+            j.cmd_doctests(j.argparse.Namespace(shard="1"))
+            self.assertEqual(cs.call_count, 1)
+            j.cmd_doctests(j.argparse.Namespace(shard=""))
+            self.assertEqual(cs.call_count, 2)
+
+    def test_pack_and_unpack_keep_symlinks_modes_and_refuse_another_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, art = Path(tmp, "src"), Path(tmp, "dst"), Path(tmp, "art")
+            for root in (src, dst):
+                (root / "runtime/apps/beamtalk_stdlib/ebin").mkdir(parents=True)
+                (root / "target/debug").mkdir(parents=True)
+            (src / "runtime/_build/default/lib").mkdir(parents=True)
+            (src / "runtime/_build/default/lib/x.beam").write_text("beam")
+            os.symlink("x.beam", src / "runtime/_build/default/lib/link")
+            (src / "runtime/.rebar3-compile.lock").write_text("")
+            (src / "runtime/apps/beamtalk_stdlib/ebin/a.beam").write_text("a")
+            for b in j.BUNDLE_BINS:
+                f = src / f"target/debug/{b}{j.EXE}"
+                f.write_text("bin")
+                f.chmod(0o755)
+            art.mkdir()
+            with mock.patch.object(j, "ROOT", src), mock.patch.object(j, "out"), \
+                    mock.patch.object(j, "run", return_value=0):
+                (src / "target/debug/.beamtalk-build-workspace").write_text("")
+                (art / j.RUST_ARCHIVE).write_text("")
+                # `cargo` is mocked: pack the tars as `pack-build` does after it.
+                j.tar_pack(art / j.BINS_TAR, [f"target/debug/{b}{j.EXE}" for b in j.BUNDLE_BINS])
+                (src / j.WORKSPACE_MARK).write_text(str(src))
+                j.tar_pack(art / j.BINS_TAR, [f"target/debug/{b}{j.EXE}" for b in j.BUNDLE_BINS] + [j.WORKSPACE_MARK])
+                j.tar_pack(art / j.BEAM_TAR, j.BEAM_PATHS)
+            with mock.patch.object(j, "ROOT", dst), mock.patch.object(j, "out") as out:
+                self.assertEqual(j.cmd_unpack_build(j.argparse.Namespace(dir=str(art))), 1)
+                self.assertIn("same path", "\n".join(c.args[0] for c in out.call_args_list))
+            with mock.patch.object(j, "ROOT", src), mock.patch.object(j, "out"):
+                shutil.rmtree(src / "runtime/_build")
+                self.assertEqual(j.cmd_unpack_build(j.argparse.Namespace(dir=str(art))), 0)
+            link = src / "runtime/_build/default/lib/link"
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), "x.beam")
+            if os.name != "nt":
+                self.assertTrue(os.access(src / "target/debug/beamtalk", os.X_OK))
+            # `bins` is also copied where extracting the nextest archive cannot replace it.
+            with mock.patch.object(j, "ROOT", src):
+                self.assertTrue(j.beamtalk_exe().is_file())
+                self.assertEqual(j.beamtalk_exe().parent, src / "target/plain/debug")

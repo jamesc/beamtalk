@@ -11,9 +11,17 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 root="$(pwd)"
 filter="$1"
 # stdout is the JSON listing; build errors and warnings stay on stderr.
-list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# BEAMTALK_NEXTEST_ARCHIVE (the run-only form, BT-6089): list a nextest archive's tests, extracted
+# into a private directory (not over target/debug), instead of building them.
+if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
+    mkdir -p "$tmp/extract"
+    targets=(--archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" --extract-overwrite --workspace-remap "$root")
+else
+    targets=(--lib --bins --tests --examples)
+fi
+list() { cargo nextest list "${targets[@]}" --message-format json -E "$filter" "$@"; }
 list > "$tmp/full.json"
 shards=()
 for i in $(seq 1 $3); do list --partition "$2:$i/$3" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done

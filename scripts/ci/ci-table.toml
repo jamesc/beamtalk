@@ -29,6 +29,13 @@
 #   shards  how many matrix legs the job has (1: not a matrix over shards). More than 1
 #           means ci.yml's matrix is `fromJSON(needs.changes.outputs.shards)['<job>']`.
 #   recipes the `just` recipes the job's steps call (checked against ci.yml)
+#   run_only the run-only forms (`run-<recipe>`, BT-6089, ADR 0159 step B) of those recipes
+#           that have one: what the job calls once it tests a downloaded build instead of
+#           building (BT-6090 moves ci.yml, and then this column into `recipes`). The
+#           Justfile defines each; `bt-ci ci-table check` fails on one that is not `run-` +
+#           a recipe of the row, and on a recipe of the row that has a `run-` form and is
+#           missing here. `build`, `check-cli-reference` and `test-doctests` are build steps
+#           and have none.
 
 [job.docs-checks]
 group = "lint"
@@ -67,6 +74,7 @@ recipes = [
   "test-hermetic-home",
   "test-rust-shard",
 ]
+run_only = ["run-check-rust-linux-partition", "run-check-slow-cli-tier", "run-test-fixture-readers", "run-test-hermetic-home", "run-test-rust-shard"]
 
 [job.test-vscode]
 group = "static"
@@ -111,6 +119,7 @@ needs = ["changes"]
 gates = ["corpus"]
 shards = 2
 recipes = ["build-stdlib", "test-corpus"]
+run_only = ["run-test-corpus"]
 
 [job.otp-matrix]
 group = "build"
@@ -132,6 +141,7 @@ recipes = [
   "test-metamorphic",
   "test-stdlib",
 ]
+run_only = ["run-build-examples", "run-test-bunit", "run-test-examples", "run-test-metamorphic", "run-test-stdlib"]
 
 [job.test-runtime]
 group = "eunit"
@@ -139,6 +149,7 @@ needs = ["otp-matrix"]
 gates = []
 shards = 1
 recipes = ["build", "test-runtime"]
+run_only = ["run-test-runtime"]
 
 [job.test-runtime-order]
 group = "eunit"
@@ -160,6 +171,7 @@ needs = ["changes"]
 gates = ["code"]
 shards = 1
 recipes = ["build", "test-learn", "test-repl-protocol", "verify-generated-builtins"]
+run_only = ["run-test-learn", "run-test-repl-protocol"]
 
 [job.test-integration-b]
 group = "integration-b"
@@ -167,6 +179,7 @@ needs = ["changes"]
 gates = ["code"]
 shards = 1
 recipes = ["build", "test-integration", "test-mcp", "test-parity"]
+run_only = ["run-test-integration", "run-test-mcp", "run-test-parity"]
 
 # Other workflows' shards of the same tests. Their matrices are written in those files
 # (a job there has no `changes` job to read this from) and `bt-ci ci-table check` fails

@@ -162,10 +162,17 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(s["run"].strip(), 'just build && just test-rust-shard "${{ matrix.shard }}"')
 
     def test_the_recipe_deals_slices_over_the_fast_tier(self):
+        # BT-6089: the shard recipe is "pack the archive, run the run-only form, doctests";
+        # the run-only form deals `slice:SHARD/N` of the fast filterset.
+        text = JUSTFILE.read_text()
         self.assertRegex(
-            JUSTFILE.read_text(),
-            r'(?m)^test-rust-shard SHARD: \(_test-rust "" fast_filterset "" "slice:" \+ SHARD \+ "/" \+ linux_rust_shards\)$',
+            text,
+            r'(?m)^test-rust-shard SHARD: pack-rust-tests \(run-test-rust-shard SHARD\) \(test-doctests SHARD\)$',
         )
+        run = text[text.index("\nrun-test-rust-shard SHARD:"):]
+        run = run[: run.index("\n\n", 1)]
+        self.assertIn("'--filterset={{ fast_filterset }}'", run)
+        self.assertIn("'--partition=slice:{{ SHARD }}/{{ linux_rust_shards }}'", run)
 
     def test_one_shard_proves_the_partition(self):
         s = linux_step("Shards cover every test once")
@@ -180,12 +187,10 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
     def test_the_doctests_run_in_shard_one(self):
-        # `_test-rust` (one body, scripts/ci/just_recipes.py since BT-6048) runs them only
-        # when the partition spec starts `x:1/`; the shard recipe (pinned above) passes
-        # `slice:SHARD/N`, so shard 1 alone gets them. test_just_recipes runs the body
-        # for each shard and checks which one invokes `cargo test --doc`.
+        # `test-doctests SHARD` (scripts/ci/just_recipes.py `doctests`) runs them only for
+        # shard 1 (the run-only form runs no doctests); test_just_recipes runs the body.
         script = (JUSTFILE.parent / "scripts/ci/just_recipes.py").read_text()
-        self.assertIn('doc = bool(re.match(r"^[a-z]+:1/", part))', script)
+        self.assertIn('if args.shard and args.shard != "1":', script)
 
     def test_the_cli_reference_check_runs_in_one_shard(self):
         self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 3")

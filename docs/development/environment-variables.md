@@ -46,6 +46,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_REGISTRY` | Overrides the package registry index location (`crates/beamtalk-cli/src/commands/deps/registry.rs`). |
 | `BEAMTALK_REGISTRY_CACHE_DIR` | Overrides where a git-backed registry index is cached. |
 | `BEAMTALK_NO_FILE_LOG` | `1` disables the workspace file logger (`workspace.log`). |
+| `BEAMTALK_RUN_ONLY` | `1` makes the `rebar3 eunit` pre-hook (`compile_fixtures.escript`) skip its `cargo build --bin beamtalk` and take `target/debug/beamtalk` as given. `just run-test-runtime` sets it (BT-6089). |
+| `BEAMTALK_NEXTEST_ARCHIVE` | Path of a nextest archive for `scripts/ci/check-rust-partition.sh` to list instead of building the test binaries. `just run-check-rust-partition` sets it (BT-6089). |
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
 | `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. With it set, `test-runtime` also streams its output as it arrives on every platform; nightly.yml's Windows job sets it (BT-5865, BT-6048). |
 | `BEAMTALK_EUNIT_SUREFIRE_DIR` | Set, `runtime/rebar.config.script` makes `rebar3 eunit` also write a surefire XML per module into this directory. `just test-isolation-groups-shadow` uses it to compare the test cases with the node-group run (BT-6078). |
