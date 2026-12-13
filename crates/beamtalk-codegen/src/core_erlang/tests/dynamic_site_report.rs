@@ -37,11 +37,9 @@ fn report_full(src: &str) -> Vec<String> {
         &module,
         beamtalk_core::semantic_analysis::AnalysisContext::default(),
     );
-    let result = crate::core_erlang::generate_module_with_warnings(
-        &module,
-        crate::core_erlang::CodegenOptions::new("test")
-            .with_analysis(analysis)
-            .with_codegen_diagnostics(true),
+    let result = crate::core_erlang::generate_analysed_module_with_warnings(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("test").with_codegen_diagnostics(true),
     )
     .expect("codegen should succeed");
     result

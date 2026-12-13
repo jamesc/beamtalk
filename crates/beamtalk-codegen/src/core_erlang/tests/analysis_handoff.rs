@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! verifies that threading a driver's `AnalysisResult` into codegen
-//! via `CodegenOptions::with_analysis` skips codegen's own re-derivation of
+//! verifies that handing a driver's `AnalysedModule` to codegen
+//! (`generate_analysed_module`) skips codegen's own re-derivation of
 //! the class hierarchy, semantic facts, and inferred method return types —
 //! the duplicate work this issue eliminates.
 //!
@@ -15,12 +15,12 @@
 //! this test's own thread accumulates is meaningful. See
 //! `CHECK_MODULE_CALL_COUNT`'s doc for the full rationale.
 //!
-//! This file also includes `with_analysis_trusts_driver_prepared_module`
-//! and `with_analysis_without_driver_prep_omits_writeback` (below) — these pin
-//! the *new* contract `CodegenOptions::with_analysis` documents: codegen no
-//! longer runs the writeback trio itself when the hand-off is trustworthy, so
-//! a driver that forgets `semantic_analysis::lower_module_for_codegen` gets
-//! silently incomplete output rather than codegen quietly covering for it.
+//! This file also includes `analysed_module_trusts_driver_lowering`
+//! and `analysed_module_without_driver_lowering_omits_writeback` (below) — these pin
+//! the hand-off contract: codegen does not run the writeback trio itself when
+//! the hand-off is trustworthy, so a driver that forgets
+//! `semantic_analysis::lower_analysed_module_for_codegen` gets silently
+//! incomplete output rather than codegen quietly covering for it.
 
 use beamtalk_core::semantic_analysis::class_hierarchy::BUILD_CALL_COUNT;
 use beamtalk_core::semantic_analysis::facts::COMPUTE_SEMANTIC_FACTS_CALL_COUNT;
@@ -30,11 +30,11 @@ use beamtalk_core::semantic_analysis::{
 };
 use beamtalk_core::test_helpers::test_support::parse_ok;
 
-/// A driver that runs `analyse_full` and threads the result into codegen via
-/// `with_analysis` performs each of the three costly passes exactly once —
+/// A driver that runs `analyse_full` and hands the result to
+/// `generate_analysed_module` performs each of the three costly passes exactly once —
 /// codegen makes zero *additional* calls of its own.
 #[test]
-fn with_analysis_skips_codegen_re_derivation() {
+fn analysed_module_skips_codegen_re_derivation() {
     let module = parse_ok("Object subclass: Greeter\n  greet => \"hello\".\n");
 
     let build_before = BUILD_CALL_COUNT.with(std::cell::Cell::get);
@@ -58,9 +58,9 @@ fn with_analysis_skips_codegen_re_derivation() {
         "analyse_full should run the type checker exactly once"
     );
 
-    let code = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("greeter").with_analysis(analysis),
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("greeter"),
     )
     .expect("codegen should succeed");
     assert!(code.contains("greet"));
@@ -85,7 +85,7 @@ fn with_analysis_skips_codegen_re_derivation() {
     );
 }
 
-/// Baseline: without `with_analysis`, codegen computes its own — confirming
+/// Baseline: without an analysed module, codegen computes its own — confirming
 /// the counters actually detect a re-derivation (i.e. the assertions above
 /// aren't vacuously true because codegen never calls these functions at all).
 #[test]
@@ -133,7 +133,7 @@ fn base_class_info(
 
 /// Real multi-file package drivers (`compile_source_with_bindings`,
 /// compiler-port's `handle_compile`) feed the *same* cross-file class list to
-/// both `AnalysisContext::with_pre_loaded_classes` (for `analyse_full`) and
+/// both `AnalysisContext::with_package` (for `analyse_full`) and
 /// `CodegenOptions::with_class_hierarchy`/`with_class_superclass_index` (for
 /// codegen) — see `write_core_erlang_with_bindings`'s own doc comment. This
 /// guards against a regression where that overlap stops being a no-op: if
@@ -144,7 +144,7 @@ fn base_class_info(
 /// real multi-file package build, while every other test here only exercises
 /// the empty-cross-file-metadata (REPL/single-file) case.
 #[test]
-fn with_analysis_skips_re_derivation_with_overlapping_cross_file_metadata() {
+fn analysed_module_skips_re_derivation_with_overlapping_cross_file_metadata() {
     let module =
         parse_ok("Object subclass: Bar\n  useFoo: f => f.\n\nBar subclass: Baz\n  hi => \"hi\".\n");
 
@@ -160,10 +160,9 @@ fn with_analysis_skips_re_derivation_with_overlapping_cross_file_metadata() {
     let build_before = BUILD_CALL_COUNT.with(std::cell::Cell::get);
     let check_before = CHECK_MODULE_CALL_COUNT.with(std::cell::Cell::get);
 
-    let analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_classes(vec![foo_info.clone()]),
-    );
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(vec![foo_info.clone()]);
+    let analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert_eq!(
         BUILD_CALL_COUNT.with(std::cell::Cell::get) - build_before,
         1
@@ -173,19 +172,18 @@ fn with_analysis_skips_re_derivation_with_overlapping_cross_file_metadata() {
         1
     );
 
-    let code = crate::core_erlang::generate_module(
-        &module,
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
         crate::core_erlang::CodegenOptions::new("bar")
             .with_class_hierarchy(vec![foo_info])
-            .with_class_superclass_index(superclass_index)
-            .with_analysis(analysis),
+            .with_class_superclass_index(superclass_index),
     )
     .expect("codegen should succeed");
     assert!(code.contains("useFoo"));
 
     // The overlap must be recognised as a no-op: codegen must not fall back
     // to rebuilding the hierarchy or re-running the type checker just
-    // because `pre_class_hierarchy`/`class_superclass_index` were non-empty.
+    // because `CodegenOptions::package`/`class_superclass_index` were non-empty.
     assert_eq!(
         BUILD_CALL_COUNT.with(std::cell::Cell::get) - build_before,
         1,
@@ -200,23 +198,23 @@ fn with_analysis_skips_re_derivation_with_overlapping_cross_file_metadata() {
     );
 }
 
-/// a driver that calls `lower_module_for_codegen` on its own module
-/// — using the same `AnalysisResult` it goes on to hand to `with_analysis`
+/// a driver that calls `lower_analysed_module_for_codegen` on its analysed
+/// module before handing it to `generate_analysed_module`
 /// — gets the return-type writeback reflected in the generated `-spec`: an
 /// unannotated method whose body infers to `Integer` gets a spec entry
 /// (`generate_method_spec` returns `None` for an entirely unannotated
 /// method — see its doc — so the spec's mere presence, not just its
 /// content, proves the writeback ran).
 #[test]
-fn with_analysis_trusts_driver_prepared_module() {
-    let mut module = parse_ok("Object subclass: Foo\n  bar => 42.\n");
-    let analysis = analyse_full(&module, AnalysisContext::default());
+fn analysed_module_trusts_driver_lowering() {
+    let module = parse_ok("Object subclass: Foo\n  bar => 42.\n");
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
 
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
 
-    let code = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("foo").with_analysis(analysis),
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("foo"),
     )
     .expect("codegen should succeed");
     assert!(
@@ -226,28 +224,27 @@ fn with_analysis_trusts_driver_prepared_module() {
     );
 }
 
-/// The inverse: a driver that hands off `AnalysisResult` via
-/// `with_analysis` WITHOUT first calling `lower_module_for_codegen` no
-/// longer gets the writeback applied on its behalf — codegen trusts the
-/// hand-off is already prepared instead of re-running it. This pins the
-/// contract documented on `CodegenOptions::with_analysis` and is the
-/// behavioural counterpart to `with_analysis_skips_codegen_re_derivation`'s
+/// The inverse: a driver that hands off an `AnalysedModule` WITHOUT first
+/// calling `lower_analysed_module_for_codegen` does not get the writeback
+/// applied on its behalf — codegen trusts the hand-off is already prepared
+/// instead of re-running it. This pins the hand-off contract and is the
+/// behavioural counterpart to `analysed_module_skips_codegen_re_derivation`'s
 /// call-count assertions above (which prove *no work happens*; this proves
 /// *the AST is consequently unprepared*).
 #[test]
-fn with_analysis_without_driver_prep_omits_writeback() {
+fn analysed_module_without_driver_lowering_omits_writeback() {
     let module = parse_ok("Object subclass: Foo\n  bar => 42.\n");
     let analysis = analyse_full(&module, AnalysisContext::default());
 
-    let code = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("foo").with_analysis(analysis),
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("foo"),
     )
     .expect("codegen should succeed");
     assert!(
         !code.contains("{'type', 0, 'integer', []}"),
         "expected no writeback-derived spec without a prior \
-         `lower_module_for_codegen` call; got:\n{code}"
+         `lower_analysed_module_for_codegen` call; got:\n{code}"
     );
 }
 
@@ -264,12 +261,12 @@ fn with_analysis_without_driver_prep_omits_writeback() {
 /// correctly infers `bar => 42` as `Integer`), corrupt the driver's own
 /// `method_return_types` map to `String` before writing it back — exactly as
 /// if an earlier, less-informed pass had gotten it wrong — then hand the
-/// *same* (corrupted) map to codegen via `with_analysis`, together with a
+/// *same* (corrupted) analysed module to codegen, together with a
 /// `with_class_hierarchy` stub codegen's own analysis never saw (forcing the
 /// fallback). The correct, freshly-reinferred `Integer` must win.
 #[test]
-fn with_analysis_refreshes_stale_return_type_when_hand_off_invalidated() {
-    let mut module = parse_ok("Object subclass: Foo\n  bar => 42.\n");
+fn stale_hand_off_refreshes_stale_return_type() {
+    let module = parse_ok("Object subclass: Foo\n  bar => 42.\n");
     let mut analysis = analyse_full(&module, AnalysisContext::default());
 
     let key: beamtalk_core::semantic_analysis::type_checker::MethodReturnKey =
@@ -284,26 +281,24 @@ fn with_analysis_refreshes_stale_return_type_when_hand_off_invalidated() {
         .method_return_types
         .insert(key, InferredType::known("String"));
 
-    // A real driver's own `lower_module_for_codegen` call, using the now-stale map.
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    // A real driver's own lowering, using the now-stale map.
+    lower_analysed_module_for_codegen(&mut analysis);
     assert!(
         matches!(
-            &module.classes[0].methods[0].return_type,
+            &analysis.module.classes[0].methods[0].return_type,
             Some(beamtalk_core::ast::TypeAnnotation::Simple(id)) if id.name == "String"
         ),
         "test setup: the module should carry the corrupted String writeback \
          before codegen ever sees it; got:\n{:?}",
-        module.classes[0].methods[0].return_type
+        analysis.module.classes[0].methods[0].return_type
     );
 
     // A class stub codegen's own `add_from_beam_meta` hasn't seen before —
     // this is what actually invalidates the driver's hand-off.
     let unrelated_info = base_class_info("Unrelated", "Object");
-    let code = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("foo")
-            .with_class_hierarchy(vec![unrelated_info])
-            .with_analysis(analysis),
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("foo").with_class_hierarchy(vec![unrelated_info]),
     )
     .expect("codegen should succeed");
     assert!(
@@ -324,12 +319,12 @@ fn with_analysis_refreshes_stale_return_type_when_hand_off_invalidated() {
 /// `class_send` through the class `gen_server`.
 #[test]
 fn beamtalk_class_named_emits_direct_call_in_batch_compile() {
-    let mut module = parse_ok("Object subclass: Foo\n  find => Beamtalk classNamed: #Integer.\n");
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    lower_analysed_module_for_codegen(&mut module, &analysis);
-    let code = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("foo").with_analysis(analysis),
+    let module = parse_ok("Object subclass: Foo\n  find => Beamtalk classNamed: #Integer.\n");
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
+    lower_analysed_module_for_codegen(&mut analysis);
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("foo"),
     )
     .expect("codegen should succeed");
     assert!(
@@ -358,27 +353,24 @@ fn stale_hand_off_never_reflattens_against_the_stdlib() {
     };
     // The package's own `Comparable`, declared in another file.
     let other_file = parse_ok("Protocol define: Comparable\n  < other -> Boolean\n\n  foo => 42\n");
-    let mut module = parse_ok(
+    let module = parse_ok(
         "Value subclass: Rank\n  uses: Comparable\n  field: level :: Integer = 0\n\n  \
          < other => self.level < other level\n",
     );
-    let analysis = analyse_full(
-        &module,
-        AnalysisContext::default()
-            .with_pre_loaded_protocol_defs(carried_protocols(&other_file, None)),
-    );
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_protocol_defs(carried_protocols(&other_file, None));
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         first_wins_protocol_map(carried_protocols(&other_file, None)).contains_key("Comparable"),
         "test setup: the package's own Comparable is carried"
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
 
     // A class stub analysis never saw — invalidates the hand-off.
-    let code = crate::core_erlang::generate_module(
-        &module,
+    let code = crate::core_erlang::generate_analysed_module(
+        analysis,
         crate::core_erlang::CodegenOptions::new("rank")
-            .with_class_hierarchy(vec![base_class_info("Unrelated", "Object")])
-            .with_analysis(analysis),
+            .with_class_hierarchy(vec![base_class_info("Unrelated", "Object")]),
     )
     .expect("codegen should succeed");
     assert!(

@@ -16,22 +16,23 @@ passes it to a `*_known` function. `beamtalk_object_instances` is deleted
 -define(CLASS_STATS_KEY(Class), {beamtalk_string, <<"class:", Class/binary>>}).
 
 setup() ->
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     {module, telemetry} = code:ensure_loaded(telemetry),
-    Started =
-        case whereis(beamtalk_trace_store) of
-            undefined ->
-                {ok, _} = beamtalk_trace_store:start_link(),
-                true;
-            _ ->
-                false
-        end,
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     beamtalk_trace_store:clear(),
-    Started.
+    %% BT-6101: class aggregates are recorded only while stats are on
+    %% (BT-5984); remember the prior flag so cleanup restores it.
+    WasOn = beamtalk_trace_store:stats_enabled(),
+    ok = beamtalk_trace_store:enable_stats(),
+    {Kind =:= started, WasOn}.
 
 %% A bare `beamtalk_trace_store` left running makes the next module's
 %% `ensure_all_started(beamtalk_runtime)` fail with `already_started` (BT-4962).
-cleanup(Started) ->
+cleanup({Started, StatsWasOn}) ->
+    case StatsWasOn of
+        true -> ok;
+        false -> ok = beamtalk_trace_store:disable_stats()
+    end,
     Started andalso beamtalk_test_proc:stop_registered(beamtalk_trace_store),
     ok.
 

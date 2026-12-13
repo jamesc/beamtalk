@@ -19,6 +19,7 @@
 //! - `docs/ADR/0025-gradual-typing-and-protocols.md` — Phase 1
 
 use crate::ast::Module;
+use crate::ast::normalize::NormalisedModule;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -33,7 +34,7 @@ thread_local! {
     /// [`TypeChecker::check_module`] — the actual full type-checking pass (a
     /// costly operation to run twice per file). Used by a codegen test to
     /// verify that a driver threading an
-    /// `AnalysisResult` into codegen via `CodegenOptions::with_analysis` doesn't
+    /// `AnalysisResult` into codegen via `generate_analysed_module` doesn't
     /// trigger a second pass. `#[cfg(any(test, feature = "test"))]` — compiled
     /// out of plain release/production builds, so it has no runtime cost or
     /// behavioural effect there (ADR 0117 Decision step 5): the
@@ -942,7 +943,26 @@ impl TypeChecker {
     ) {
         // BT-4238: every phase below reads the operand-normalised tree (see
         // `check_module`).
-        let module = &*crate::ast::normalize::normalised(module);
+        self.check_normalised_with_protocols_and_aliases(
+            &NormalisedModule::new(module),
+            hierarchy,
+            protocol_registry,
+            alias_registry,
+        );
+    }
+
+    /// [`Self::check_module_with_protocols_and_aliases`] for a module already
+    /// known to be operand-normalised (BT-6043): `analyse_full` hands in its
+    /// prepared tree and no second [`needs_normalising`](crate::ast::normalize::needs_normalising)
+    /// scan runs.
+    pub fn check_normalised_with_protocols_and_aliases(
+        &mut self,
+        normalised: &NormalisedModule<'_>,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        alias_registry: &AliasRegistry,
+    ) {
+        let module: &Module = normalised;
         // Store protocol registry for respondsTo: narrowing.
         // This allows detect_narrowing to refine Dynamic → protocol type.
         self.protocol_registry = Some(Arc::new(protocol_registry.clone()));
@@ -956,7 +976,7 @@ impl TypeChecker {
         self.alias_registry = Some(Arc::new(alias_registry.clone()));
 
         // Run the standard type checking pass first
-        self.check_normalised_module(module, hierarchy);
+        self.check_normalised_module(normalised, hierarchy);
 
         // Clear the protocol registry after the main pass — it's borrowed by
         // the caller for the remaining protocol-specific passes below via

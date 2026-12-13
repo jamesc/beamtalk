@@ -29,24 +29,22 @@ telemetry handler callbacks, and telemetry_poller VM stats.
 
 setup() ->
     %% Ensure telemetry is available
-    {ok, _} = application:ensure_all_started(telemetry),
-    {ok, _} = application:ensure_all_started(telemetry_poller),
+    ok = beamtalk_test_boot:telemetry(),
     %% Start the trace store if not already running
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, _Pid} = beamtalk_trace_store:start_link();
-        _Pid ->
-            ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_trace_store),
     %% Start from empty aggregates: actor sends in earlier suites (recorded
     %% directly since BT-4113) must not leak into these counts.
-    beamtalk_trace_store:clear().
+    beamtalk_trace_store:clear(),
+    %% BT-5984: the aggregates are recorded and served only while stats are
+    %% on (owner-approved contract change: they used to be always on).
+    ok = beamtalk_trace_store:enable_stats().
 
 cleanup(_State) ->
     %% Clear all data between tests
     try
         beamtalk_trace_store:clear(),
-        beamtalk_trace_store:disable()
+        beamtalk_trace_store:disable(),
+        beamtalk_trace_store:disable_stats()
     catch
         _:_ -> ok
     end,
@@ -249,7 +247,7 @@ direct_insert_and_query_test_() ->
                 %% gen_server mailbox, ensuring the sweep_eviction
                 %% message has been processed.
                 beamtalk_trace_store ! sweep_eviction,
-                sys:get_state(beamtalk_trace_store),
+                ok = beamtalk_test_wait:sync(beamtalk_trace_store),
 
                 %% After sweep, exactly ExpectedAfterSweep events
                 %% should remain for our pid. Filter by TestPid to
@@ -519,15 +517,15 @@ direct_insert_and_query_test_() ->
                 ClassPidA = idle_process(),
                 ClassPidB = idle_process(),
                 Pid = proc_lib:spawn(?MODULE, init, [x]),
-                ok = beamtalk_test_wait:until(fun() ->
-                    {dictionary, D} = erlang:process_info(Pid, dictionary),
-                    lists:keymember('$initial_call', 1, D)
-                end),
+                ok = beamtalk_test_wait:until(fun() -> proc_lib:initial_call(Pid) =/= false end),
                 register(beamtalk_class_registry:registry_name(ClassA), ClassPidA),
                 register(beamtalk_class_registry:registry_name(ClassB), ClassPidB),
-                ets:insert(beamtalk_backing_module_index, [
-                    {?MODULE, ClassA, ClassPidA}, {?MODULE, ClassB, ClassPidB}
-                ]),
+                ok = beamtalk_class_registry:record_backing_module_entry(
+                    ClassA, #{backing_module => ?MODULE}, ClassPidA
+                ),
+                ok = beamtalk_class_registry:record_backing_module_entry(
+                    ClassB, #{backing_module => ?MODULE}, ClassPidB
+                ),
                 try
                     ?assertEqual(2, length(beamtalk_actor_scan:info(Pid))),
                     Result = beamtalk_trace_store:bottlenecks(100000),
@@ -682,10 +680,7 @@ take_store_direct() ->
             _:_ -> ok
         end,
     beamtalk_test_wait:until(fun() -> whereis(beamtalk_trace_store) =:= undefined end),
-    case whereis(beamtalk_ets_heir) of
-        undefined -> {ok, _} = beamtalk_ets_heir:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_ets_heir),
     {ok, _} = beamtalk_trace_store:start_link(),
     ok.
 
@@ -2193,6 +2188,7 @@ idle_process() ->
 idle_actor(Class) ->
     Parent = self(),
     Pid = spawn(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker the actor scan reads (ADR 0150).
         erlang:put('$beamtalk_actor', Class),
         Parent ! {ready, self()},
         receive
@@ -2281,6 +2277,7 @@ sweep_reclaims_dead_pid_rows_test_() ->
                 beamtalk_trace_store:record_dispatch(
                     Ghost, capped_method, 10, ok, sync, 'Cap'
                 ),
+                %% White-box on purpose: pins the per-pid aggregation table's row cap (`beamtalk_agg_pid`); `get_stats/1` hides rows without a keys entry.
                 ?assertEqual([], ets:lookup(beamtalk_agg_pid, {Ghost, capped_method})),
                 ?assertEqual(#{}, beamtalk_trace_store:get_stats(Ghost)),
                 %% ... but its class aggregates still record.
@@ -2298,6 +2295,7 @@ sweep_reclaims_dead_pid_rows_test_() ->
                 beamtalk_test_wait:until(fun() -> ets:info(beamtalk_agg_pid, size) =:= 0 end),
                 Live = idle_process(),
                 beamtalk_trace_store:record_dispatch(Live, capped_method, 10, ok, sync, 'Cap'),
+                %% White-box on purpose: the per-pid aggregation row layout `{{Pid, Selector}, Ref, Base, Class}`.
                 ?assertMatch([_], ets:lookup(beamtalk_agg_pid, {Live, capped_method})),
                 Live ! stop
             end)},
@@ -2413,6 +2411,7 @@ free_list_slots_sharing_a_base_stay_distinct_test_() ->
         ?_test(begin
             beamtalk_trace_store:enable(),
             beamtalk_trace_store:clear(),
+            %% White-box on purpose: the free-slot table layout `{{Shard, Ref, Base}}` is what slot reuse is tested against.
             ets:delete_all_objects(beamtalk_agg_free_slots),
             RefA = atomics:new(64, [{signed, true}]),
             RefB = atomics:new(64, [{signed, true}]),
@@ -2513,6 +2512,53 @@ upgrade_resets_aggregates_test_() ->
                             telemetry:list_handlers([beamtalk, actor, dispatch, stop])
                     ]
                 )
+            end)},
+        {"code_change derives the stats flag a pre-BT-5984 release never wrote (BT-6091)",
+            ?_test(begin
+                Upgrade = fun() ->
+                    StorePid = whereis(beamtalk_trace_store),
+                    ok = sys:suspend(StorePid),
+                    try
+                        ?assertEqual(ok, sys:change_code(StorePid, beamtalk_trace_store, "2", []))
+                    after
+                        ok = sys:resume(StorePid)
+                    end
+                end,
+                PrevEnv = application:get_env(beamtalk_runtime, tracing_stats),
+                try
+                    %% Opt-in default: no flag, no tracing, no env -> off.
+                    beamtalk_trace_store:disable(),
+                    beamtalk_trace_store:disable_stats(),
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    application:unset_env(beamtalk_runtime, tracing_stats),
+                    Upgrade(),
+                    ?assertEqual(false, persistent_term:get(beamtalk_tracing_stats)),
+                    ?assertNot(beamtalk_trace_store:stats_enabled()),
+
+                    %% The app env turns it on.
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    application:set_env(beamtalk_runtime, tracing_stats, true),
+                    Upgrade(),
+                    ?assert(beamtalk_trace_store:stats_enabled()),
+
+                    %% A flag already set keeps the run-time choice.
+                    beamtalk_trace_store:disable_stats(),
+                    Upgrade(),
+                    ?assertNot(beamtalk_trace_store:stats_enabled()),
+
+                    %% Tracing on implies stats on: the old release had the
+                    %% aggregates always on, so keep them across the upgrade.
+                    application:unset_env(beamtalk_runtime, tracing_stats),
+                    beamtalk_trace_store:enable(),
+                    persistent_term:erase(beamtalk_tracing_stats),
+                    Upgrade(),
+                    ?assert(beamtalk_trace_store:stats_enabled())
+                after
+                    case PrevEnv of
+                        {ok, V} -> application:set_env(beamtalk_runtime, tracing_stats, V);
+                        undefined -> application:unset_env(beamtalk_runtime, tracing_stats)
+                    end
+                end
             end)}
     ]}.
 
@@ -2771,6 +2817,7 @@ free_list_churn_stays_flat_test_() ->
                 try
                     %% Simulate the pre-sharding layout: any process may
                     %% delete a named table.
+                    %% White-box on purpose: rebuilds the pre-BT-4120 `set` free-slot table to test the `code_change/3` migration.
                     true = ets:delete(beamtalk_agg_free_slots),
                     _ = ets:new(beamtalk_agg_free_slots, [named_table, public, set]),
                     Ref = atomics:new(8, [{signed, true}]),
@@ -2785,6 +2832,7 @@ free_list_churn_stays_flat_test_() ->
                 beamtalk_trace_store:enable(),
                 P = idle_process(),
                 beamtalk_trace_store:record_dispatch(P, ping, 1, ok, sync, 'Counter'),
+                %% White-box on purpose: per-pid aggregation row layout, as above.
                 ?assertMatch([_], ets:lookup(beamtalk_agg_pid, {P, ping})),
                 P ! stop
             end)}
@@ -2829,6 +2877,7 @@ sweep_remote_pid_test_() ->
             Local = idle_process(),
             beamtalk_trace_store:record_dispatch(Local, ping, 10, ok, sync, 'Counter'),
             [{_, Ref, Base, _}] = ets:take(beamtalk_agg_pid, {Local, ping}),
+            %% White-box on purpose: plants a remote-pid row and its keys entry directly to test the sweep reclaims rows older code left (BT-4206).
             true = ets:delete(beamtalk_agg_pid_keys, Local),
             true = ets:insert(beamtalk_agg_pid, {{Remote, ping}, Ref, Base, 'Counter'}),
             true = ets:insert(beamtalk_agg_pid_keys, {Remote, ping}),
@@ -2849,6 +2898,7 @@ sweep_remote_pid_test_() ->
             ?assertMatch(#{PidKey := _}, beamtalk_trace_store:get_stats(Live)),
             %% Simulate the clear/0 race for a live actor: row present,
             %% keys entry gone, so its stats are invisible to get_stats/1.
+            %% White-box on purpose: reproduces the clear/0 race (row present, keys entry gone) that the sweep must repair (BT-4206).
             true = ets:delete(beamtalk_agg_pid_keys, Live),
             ?assertEqual(#{}, beamtalk_trace_store:get_stats(Live)),
             %% The sweep keeps the row and re-indexes it (BT-4206).
@@ -2963,6 +3013,7 @@ chunked_sweep_stale_continuation_test_() ->
             ?assertEqual(true, beamtalk_trace_store:sweep_pending(Store)),
             %% A continuation for another table, deleted since: `select/1`
             %% rejects it with `badarg`, as it does for a deleted pid table.
+            %% White-box on purpose: the continuation is private store state (record element 4); the test plants one for a deleted table.
             Foreign = ets:new(bt4124_foreign, []),
             true = ets:insert(Foreign, [{a}, {b}, {c}]),
             {_, ForeignCont} = ets:select(Foreign, [{'_', [], ['$_']}], 1),

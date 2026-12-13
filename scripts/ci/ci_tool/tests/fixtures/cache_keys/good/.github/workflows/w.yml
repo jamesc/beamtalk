@@ -1,0 +1,12 @@
+jobs:
+  a:
+    steps:
+      - uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('a') }}-src-${{ hashFiles('b') }}
+          restore-keys: |
+            ${{ runner.os }}-erlang-beam-${{ hashFiles('a') }}-
+      - uses: actions/cache@v4
+        with:
+          key: 'cargo-${{ hashFiles("Cargo.lock") }}'
+          restore-keys: cargo-

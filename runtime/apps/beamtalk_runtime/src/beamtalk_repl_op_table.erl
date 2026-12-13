@@ -131,19 +131,19 @@ ops() ->
             <<"test">>,
             beamtalk_repl_ops_dev,
             [],
-            [<<"class">>, <<"file">>, <<"run">>],
+            [<<"class">>, <<"file">>, <<"run">>, <<"profile">>],
             always,
             execute,
-            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061).">>
         ),
         e(
             <<"test-all">>,
             beamtalk_repl_ops_dev,
             [],
-            [<<"run">>],
+            [<<"run">>, <<"profile">>],
             always,
             execute,
-            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061).">>
         ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
         e(
@@ -408,6 +408,17 @@ ops() ->
         %% --- Tracing and performance (ADR 0069) ---
         e(<<"enable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
         e(<<"disable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(<<"enable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(
+            <<"profile">>,
+            beamtalk_repl_ops_perf,
+            [<<"code">>],
+            [<<"top">>],
+            always,
+            execute,
+            <<"Evaluates `code` as `Tracing profile: [code] top: N` and answers `{value, wall_ms, methods}`, the report `Tracing profile:` builds (BT-6061).">>
+        ),
+        e(<<"disable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
         e(
             <<"get-traces">>,
             beamtalk_repl_ops_perf,

@@ -20,6 +20,9 @@ Tests all actor behaviors:
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
+%% BT-6081: an `initialize` that outlasts the shortened (200 ms) initialize timeout.
+-define(SLOW_INIT_MS, 600).
+
 %% Logger handler callback for the stacktrace-capture tests below
 -export([bt4657_wait/0, init/1]).
 %% BT-3582: `fun ?MODULE:F/A` external fun refs stored in `__methods__` maps
@@ -64,6 +67,7 @@ compiled_init(InitArgs) ->
     ok = beamtalk_test_class:ensure_fixture_loaded('Counter', 'bt@counter'),
     beamtalk_test_proc:in_fresh_process(fun() ->
         Result = 'bt@counter':init(InitArgs),
+        %% White-box: reads the `'$beamtalk_actor'` process-dictionary marker `init/1` writes (the key actor scans use, ADR 0150).
         {Result, erlang:get('$beamtalk_actor')}
     end).
 
@@ -214,6 +218,7 @@ code_change_preserves_state_test() ->
     {ok, Counter} = test_counter:start_link(100),
 
     %% Simulate code change
+    %% White-box: `code_change/3` takes the raw gen_server state, which only `sys:get_state` returns.
     State = sys:get_state(Counter),
     {ok, NewState} = test_actor_host:code_change(old_version, State, extra),
 
@@ -458,6 +463,7 @@ large_state_handling_test() ->
 
     {ok, Pid} = beamtalk_actor:start_link(test_counter, 0),
 
+    %% White-box: adds a non-field key to the state map to pin that dispatch ignores it; no public call writes an arbitrary state key.
     %% Set large state via sys:replace_state
     sys:replace_state(Pid, fun(State) ->
         State#{large_data => LargeData}
@@ -576,6 +582,7 @@ gen_server_callback_edge_cases_test() ->
     Result = gen_server:call(Counter, {getValue, []}, 5000),
     ?assertEqual(5, Result),
 
+    %% White-box on purpose: the test is that the actor answers the OTP `sys` protocol, so it must call `sys:get_state/replace_state`.
     %% Test sys messages (get_state, replace_state)
     State = sys:get_state(Counter),
     ?assertMatch(#{value := 5}, State),
@@ -1427,14 +1434,17 @@ safe_spawn_failing_initialize_always_reports_real_reason_test_() ->
 %%% BT-3992: startup ends when `initialize` returns (initialize ack)
 
 safe_spawn_does_not_wait_for_initialize_continuation_test_() ->
-    %% A continuation requested by `initialize` that runs past the 5 s
-    %% initialize timeout neither delays nor fails the spawn; it still runs
-    %% before the first message, and the ack target never reaches the state.
+    %% A continuation requested by `initialize` that runs past the initialize
+    %% timeout (shortened to 200 ms, BT-6081) neither delays nor fails the spawn;
+    %% it still runs before the first message, and the ack target never reaches
+    %% the state.
     {timeout, 30, fun() ->
         T0 = erlang:monotonic_time(millisecond),
-        {ok, Pid} = beamtalk_actor:safe_spawn(
-            test_init_ack_actor, #{mode => slow_continue, delay => 6000}
-        ),
+        {ok, Pid} = with_short_initialize_timeout(fun() ->
+            beamtalk_actor:safe_spawn(
+                test_init_ack_actor, #{mode => slow_continue, delay => ?SLOW_INIT_MS}
+            )
+        end),
         ?assert(erlang:monotonic_time(millisecond) - T0 < 2000),
         ?assert(is_process_alive(Pid)),
         State = gen_server:call(Pid, get_state, 15000),
@@ -1450,9 +1460,11 @@ safe_spawn_named_does_not_wait_for_initialize_continuation_test_() ->
         Name = bt_3992_named_ack_actor,
         unregister_if_alive(Name),
         T0 = erlang:monotonic_time(millisecond),
-        {ok, Pid} = beamtalk_actor_registry:'spawnAs'(
-            Name, test_init_ack_actor, #{mode => slow_continue, delay => 6000}
-        ),
+        {ok, Pid} = with_short_initialize_timeout(fun() ->
+            beamtalk_actor_registry:'spawnAs'(
+                Name, test_init_ack_actor, #{mode => slow_continue, delay => ?SLOW_INIT_MS}
+            )
+        end),
         ?assert(erlang:monotonic_time(millisecond) - T0 < 2000),
         unlink(Pid),
         ?assertEqual(Pid, whereis(Name)),
@@ -1503,15 +1515,17 @@ spawn_named_for_caller_unlinks_before_continuations_can_kill_caller_test_() ->
     end}.
 
 safe_spawn_slow_initialize_times_out_and_kills_test_() ->
-    %% `initialize` itself is still bounded by the 5 s timeout: the spawn
-    %% fails with `timeout` and the actor is killed.
+    %% `initialize` itself is still bounded by the initialize timeout (shortened
+    %% to 200 ms, BT-6081): the spawn fails with `timeout` and the actor is killed.
     {timeout, 30, fun() ->
         Before = erlang:processes(),
         ?assertEqual(
             {error, timeout},
-            beamtalk_actor:safe_spawn(
-                test_init_ack_actor, #{mode => slow_initialize, delay => 7000}
-            )
+            with_short_initialize_timeout(fun() ->
+                beamtalk_actor:safe_spawn(
+                    test_init_ack_actor, #{mode => slow_initialize, delay => ?SLOW_INIT_MS}
+                )
+            end)
         ),
         Leaked = [
             P
@@ -1604,6 +1618,7 @@ safe_spawn_monitored_async_is_a_proc_lib_gen_server_test() ->
     {ok, {Pid, MonRef}} = beamtalk_actor:safe_spawn_monitored_async(
         test_async_init_actor, #{mode => ok}
     ),
+    %% White-box: pins the proc_lib bookkeeping (`$ancestors`, `$initial_call`) that `sys` and observer read.
     ?assertMatch(#{mode := ok}, sys:get_state(Pid)),
     {dictionary, Dict} = process_info(Pid, dictionary),
     %% Its own parent, like an unlinked `gen_server:start*` actor.
@@ -1707,7 +1722,10 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
                     begin
                         {monitors, Before} = process_info(self(), monitors),
                         ?assertEqual(
-                            Expected, beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+                            Expected,
+                            with_short_initialize_timeout(fun() ->
+                                beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+                            end)
                         ),
                         {monitors, After} = process_info(self(), monitors),
                         ?assertEqual(Before, After),
@@ -1721,9 +1739,15 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
             end}}
      || {Label, Args, Expected} <- [
             {"initialize crashes", #{mode => crash}, {error, {error, function_clause}}},
-            {"initialize times out", #{mode => slow_initialize, delay => 7000}, {error, timeout}}
+            {"initialize times out", #{mode => slow_initialize, delay => ?SLOW_INIT_MS},
+                {error, timeout}}
         ]
     ].
+
+%% BT-6081: the initialize timeout is 5 s in production. A test of its timeout
+%% path shortens it and uses an `initialize` that outlasts the short one.
+with_short_initialize_timeout(Fun) ->
+    beamtalk_test_boot:with_app_env(beamtalk_runtime, initialize_timeout_ms, 200, Fun).
 
 %% Drop DOWN messages left in this (shared) eunit process by earlier tests, so
 %% a "no stray DOWN" assertion only sees messages from its own spawn.
@@ -1738,6 +1762,7 @@ safe_spawn_fallback_strips_ack_target_from_merged_state_test() ->
     %% consuming the ack target (an actor module compiled before BT-3992)
     %% still starts, and the target does not stay in its state.
     {ok, Pid} = beamtalk_actor:safe_spawn(test_merging_init_actor, #{value => 7}),
+    %% White-box: asserts the init-ack target is not left in the actor's state map.
     State = sys:get_state(Pid),
     ?assertEqual(7, maps:get(value, State)),
     ?assertNot(maps:is_key('$bt_init_ack', State)),
@@ -1793,6 +1818,7 @@ take_init_ack_test() ->
         after 0 -> missing
         end
     ),
+    %% White-box: pins the `'$bt_init_ack'` process-dictionary slot that holds the ack target while an actor initialises (BT-3992).
     ?assertEqual(undefined, get('$bt_init_ack')),
     %% `initializing`: stripped, announced, and kept for ack_initialized/2.
     ?assertEqual(#{value => 1}, beamtalk_actor:take_init_ack(Args, initializing)),
@@ -1881,6 +1907,7 @@ get_trace_context_empty_when_unset_test() ->
 
 get_trace_context_ignores_non_map_test() ->
     %% get_trace_context returns #{} when pdict has a non-map value
+    %% White-box: pins the `'$beamtalk_trace_ctx'` process-dictionary key as the carrier of the trace context.
     put('$beamtalk_trace_ctx', not_a_map),
     ?assertEqual(#{}, beamtalk_actor_ctx:get_trace_context()),
     erase('$beamtalk_trace_ctx').
@@ -1911,6 +1938,7 @@ get_causal_ctx_empty_when_unset_test() ->
     ?assertEqual(#{}, beamtalk_actor_ctx:get_causal_ctx()).
 
 get_causal_ctx_with_trace_id_only_test() ->
+    %% White-box: pins the `'$beamtalk_trace_id'` / `'$beamtalk_span_id'` / `'$beamtalk_parent_span_id'` process-dictionary keys that make up the causal context.
     put('$beamtalk_trace_id', 42),
     erase('$beamtalk_span_id'),
     erase('$beamtalk_parent_span_id'),
@@ -2088,6 +2116,7 @@ restore_propagated_ctx_restores_causal_context_test() ->
         causal => #{trace_id => 10, span_id => 20}
     },
     beamtalk_actor:restore_propagated_ctx(PropCtx),
+    %% White-box: pins that `restore_propagated_ctx/1` writes the causal ids to the process dictionary.
     ?assertEqual(10, get('$beamtalk_trace_id')),
     ?assertEqual(20, get('$beamtalk_parent_span_id')),
     erase('$beamtalk_trace_id'),
@@ -2095,6 +2124,7 @@ restore_propagated_ctx_restores_causal_context_test() ->
 
 restore_propagated_ctx_clears_stale_causal_context_test() ->
     %% When no causal key in PropCtx, stale IDs are erased
+    %% White-box: pins that `restore_propagated_ctx/1` erases stale causal ids from the process dictionary.
     put('$beamtalk_trace_id', 999),
     put('$beamtalk_span_id', 888),
     PropCtx = #{otel => undefined, trace_ctx => #{}},
@@ -2110,10 +2140,12 @@ restore_propagated_ctx_restores_call_stack_test() ->
         call_stack => [FakePid]
     },
     beamtalk_actor:restore_propagated_ctx(PropCtx),
+    %% White-box: pins `'$bt_call_stack'` in the process dictionary as the propagated call stack.
     ?assertEqual([FakePid], get('$bt_call_stack')),
     erase('$bt_call_stack').
 
 restore_propagated_ctx_erases_call_stack_when_absent_test() ->
+    %% White-box: pins `'$bt_call_stack'` in the process dictionary as the propagated call stack.
     put('$bt_call_stack', [list_to_pid("<0.111.0>")]),
     PropCtx = #{otel => undefined, trace_ctx => #{}},
     beamtalk_actor:restore_propagated_ctx(PropCtx),
@@ -2122,6 +2154,7 @@ restore_propagated_ctx_erases_call_stack_when_absent_test() ->
 restore_propagated_ctx_non_map_is_noop_test() ->
     %% Non-map argument is silently ignored: returns ok and leaves the
     %% process's existing trace context untouched.
+    %% White-box: pins `'$bt_call_stack'` in the process dictionary as the propagated call stack.
     Marker = [{'Marker', bt4900}],
     put('$bt_call_stack', Marker),
     try
@@ -2708,6 +2741,7 @@ reserved_name_non_atom_test() ->
 
 actor_carries_process_dict_marker_test() ->
     {ok, Counter} = test_counter:start_link(0),
+    %% White-box on purpose: the test is that an actor carries the `'$beamtalk_actor'` process-dictionary marker.
     {dictionary, Dict} = erlang:process_info(Counter, dictionary),
     ?assertEqual({'$beamtalk_actor', 'Counter'}, lists:keyfind('$beamtalk_actor', 1, Dict)),
     gen_server:stop(Counter).
@@ -3217,6 +3251,7 @@ code_change_with_hot_reload_extra_test() ->
 sync_send_with_existing_call_stack_runs_cleanly_test() ->
     FakePid1 = list_to_pid("<0.900.0>"),
     FakePid2 = list_to_pid("<0.901.0>"),
+    %% White-box: seeds the `'$bt_call_stack'` process-dictionary entry that `sync_send/3` reads.
     put('$bt_call_stack', [FakePid1, FakePid2]),
     try
         {ok, Counter} = test_counter:start_link(0),
@@ -3233,6 +3268,7 @@ sync_send_with_existing_call_stack_runs_cleanly_test() ->
 restore_propagated_ctx_invalid_call_stack_cleared_test() ->
     %% When the call_stack value is not a list, it should be erased rather
     %% than stored (covers the `_ -> erase(...)` branch at line 1249).
+    %% White-box: pins `'$bt_call_stack'` in the process dictionary as the propagated call stack.
     put('$bt_call_stack', [list_to_pid("<0.777.0>")]),
     PropCtx = #{
         otel => undefined,
@@ -3581,6 +3617,7 @@ bt1990_named_lookup_wrong_class_returns_error_test() ->
             %% module but rebrand its $beamtalk_actor marker via a separate
             %% process.
             Foreign = spawn(fun() ->
+                %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor of another class.
                 erlang:put('$beamtalk_actor', 'NotACounter'),
                 receive
                     stop -> ok
@@ -3672,7 +3709,7 @@ local_temp_not_published_as_changed_slot_test_() ->
         ?_test(begin
             Self = self(),
             ok = beamtalk_object_watch:subscribe(Self, Self),
-            _ = sys:get_state(beamtalk_object_watch),
+            ok = beamtalk_test_wait:sync(beamtalk_object_watch),
             ?assert(beamtalk_object_watch:is_watched(Self)),
             OldState = #{'__class_mod__' => some_mod, total => 0},
             %% `total` changes (a real field) and a `__local__gaps` temp appears —
@@ -3698,7 +3735,7 @@ unchanged_state_publishes_nothing_test_() ->
         ?_test(begin
             Self = self(),
             ok = beamtalk_object_watch:subscribe(Self, Self),
-            _ = sys:get_state(beamtalk_object_watch),
+            ok = beamtalk_test_wait:sync(beamtalk_object_watch),
             ?assert(beamtalk_object_watch:is_watched(Self)),
             State = #{'__class_mod__' => some_mod, total => 3},
             ok = beamtalk_actor:notify_state_change(State, State),
@@ -3718,10 +3755,7 @@ unchanged_state_publishes_nothing_test_() ->
     end}.
 
 bt2717_watch_setup() ->
-    case whereis(beamtalk_object_watch) of
-        undefined -> {ok, _} = beamtalk_object_watch:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_object_watch),
     [beamtalk_object_watch:unsubscribe(P, self()) || P <- beamtalk_object_watch:watched_pids()],
     ok.
 
@@ -3789,12 +3823,18 @@ pid_class_name_native_backing_module_test() ->
     register(beamtalk_class_registry_name(Other), OtherPid),
     try
         %% A stale row (class process gone) is ignored.
-        ets:insert(beamtalk_backing_module_index, {Backing, Stale, self()}),
-        ets:insert(beamtalk_backing_module_index, {Backing, Live, LivePid}),
+        ok = beamtalk_class_registry:record_backing_module_entry(
+            Stale, #{backing_module => Backing}, self()
+        ),
+        ok = beamtalk_class_registry:record_backing_module_entry(
+            Live, #{backing_module => Backing}, LivePid
+        ),
         ?assertEqual(Live, beamtalk_actor_registry:pid_class_name(Pid)),
         ?assertEqual(nil, beamtalk_actor_registry:pid_class_name(Helper)),
         %% Two live classes sharing the module are ambiguous.
-        ets:insert(beamtalk_backing_module_index, {Backing, Other, OtherPid}),
+        ok = beamtalk_class_registry:record_backing_module_entry(
+            Other, #{backing_module => Backing}, OtherPid
+        ),
         ?assertEqual(nil, beamtalk_actor_registry:pid_class_name(Pid)),
         %% BT-4664: the candidates stay visible, and `named:` resolves
         %% through them instead of reporting a non-Beamtalk process.
@@ -3834,10 +3874,7 @@ bt4664_hint(#beamtalk_error{hint = {beamtalk_string, Bin}}) -> Bin;
 bt4664_hint(#beamtalk_error{hint = Bin}) when is_binary(Bin) -> Bin.
 
 wait_for_initial_call(Pid) ->
-    beamtalk_test_wait:until(fun() ->
-        {dictionary, Dict} = erlang:process_info(Pid, dictionary),
-        lists:keymember('$initial_call', 1, Dict)
-    end).
+    beamtalk_test_wait:until(fun() -> proc_lib:initial_call(Pid) =/= false end).
 
 beamtalk_class_registry_name(ClassName) ->
     beamtalk_class_registry:registry_name(ClassName).
@@ -4273,6 +4310,7 @@ bt3958_raising_runtime_continuation_step_raises_test() ->
     %% wrapped Exception object; the step queued behind it never runs.
     {ok, Actor} = test_throwing_actor:start_link(),
     unlink(Actor),
+    %% White-box: captures the raw gen_server state to hand to the callback after the actor has stopped.
     State = sys:get_state(Actor),
     gen_server:stop(Actor),
     ?assertBtError(

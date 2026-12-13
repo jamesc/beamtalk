@@ -62,6 +62,83 @@ pub(crate) fn assert_compiles_through_erlc(module_name: &str, core_erlang: &str)
     assert_all_compile_through_erlc(&[(module_name, core_erlang)]);
 }
 
+/// BT-6111: the `index`th of `of` contiguous, deterministic chunks of a generated corpus.
+///
+/// A corpus proof that takes over a minute on a CI runner (the Linux nextest limit is 120 s,
+/// ADR 0159 decision 4) is one test per chunk, each over `chunk(&rows, i, CHUNKS)`. The chunks
+/// partition `items` in order: chunk `i` is `items[i * n / of .. (i + 1) * n / of]`.
+/// [`assert_chunks_cover`] is the check that no program is lost or run twice.
+pub(crate) fn chunk<T>(items: &[T], index: usize, of: usize) -> &[T] {
+    assert!(index < of, "chunk {index} of {of}");
+    let n = items.len();
+    &items[index * n / of..(index + 1) * n / of]
+}
+
+/// BT-6111: the chunks of a generated corpus are exactly the corpus.
+///
+/// Each chunk test runs in its own nextest process and regenerates the corpus there, so the
+/// split is only sound if the generator is deterministic: `generate` is called twice and the two
+/// corpora must be identical (a `HashMap` iteration order, or any other per-process state, would
+/// fail here, since every map instance seeds its own order). Then the chunks' concatenation must
+/// equal the corpus (same programs, same order), their lengths must add up to its length, and
+/// none may be empty. Every split corpus proof has a test calling this with its generator.
+pub(crate) fn assert_chunks_cover<T: PartialEq + std::fmt::Debug>(
+    what: &str,
+    generate: impl Fn() -> Vec<T>,
+    of: usize,
+) {
+    let items = generate();
+    assert!(
+        items == generate(),
+        "{what}: the corpus generator is not deterministic, so chunks run in separate processes \
+         could overlap or drop programs"
+    );
+    let chunks: Vec<&[T]> = (0..of).map(|i| chunk(&items, i, of)).collect();
+    let counted: usize = chunks.iter().map(|c| c.len()).sum();
+    assert_eq!(
+        counted,
+        items.len(),
+        "{what}: the {of} chunks hold {counted} programs, the corpus {}",
+        items.len()
+    );
+    assert!(
+        chunks.iter().all(|c| !c.is_empty()),
+        "{what}: a chunk of {of} is empty ({} programs)",
+        items.len()
+    );
+    let union: Vec<&T> = chunks.iter().flat_map(|c| c.iter()).collect();
+    assert!(
+        union.iter().copied().eq(items.iter()),
+        "{what}: the chunks' union is not the full corpus"
+    );
+}
+
+/// BT-6111: one `#[test]` per chunk of a split corpus proof, and the chunk count they imply.
+///
+/// `chunk_tests!(COUNT, run; name0 = 0, name1 = 1, ...)` defines `const COUNT` as the number
+/// of tests listed (so the count a `chunk(&rows, i, COUNT)` divides by cannot differ from the
+/// tests that run), checks at compile time that the indices are `0, 1, 2, ...` in order, and
+/// makes each `name_i` call `run(i)`.
+macro_rules! chunk_tests {
+    ($count:ident, $run:ident; $($name:ident = $i:literal),+ $(,)?) => {
+        const $count: usize = [$($i),+].len();
+        const _: () = {
+            let indices = [$($i),+];
+            let mut k = 0;
+            while k < indices.len() {
+                assert!(indices[k] == k, "chunk_tests! indices must be 0, 1, 2, ...");
+                k += 1;
+            }
+        };
+        $(
+            #[test]
+            fn $name() {
+                $run($i);
+            }
+        )+
+    };
+}
+
 /// Compiles every `(row name, Core Erlang)` pair through `erlc +from_core` in
 /// one batched invocation (BT-4886), instead of one tempdir + `erlc` spawn per
 /// row, and panics if any row is rejected.
@@ -237,6 +314,86 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
     .expect("codegen should succeed")
 }
 
+/// BT-6053: [`codegen`]'s stricter sibling. Differs on purpose: parses with
+/// operand-paren normalisation ([`parse_normalised`]), rejects a source with a
+/// parse **Error**, passes `src` to codegen (`with_source`), and checks the
+/// output through `erlc` under `module_name`.
+pub(crate) fn codegen_checked(src: &str, module_name: &str) -> String {
+    let (module, diagnostics) = parse_normalised(src);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
+        "fixture failed to parse: {diagnostics:?}"
+    );
+    let code = crate::core_erlang::generate_module(
+        &module,
+        crate::core_erlang::CodegenOptions::new(module_name).with_source(src),
+    )
+    .expect("codegen should succeed");
+    assert_compiles_through_erlc(module_name, &code);
+    code
+}
+
+/// `analyse_full` + `generate_analysed_module` over an already parsed
+/// `module`: the only path that sees protocols/aliases declared in the same
+/// module (the self-sufficient path has no such registry).
+fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> String {
+    let analysis = beamtalk_core::semantic_analysis::analyse_full(
+        module,
+        beamtalk_core::semantic_analysis::AnalysisContext::default(),
+    );
+    crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("test"),
+    )
+    .expect("codegen should succeed")
+}
+
+/// BT-6053: full-analysis codegen of `src`, parsed with operand-paren
+/// normalisation ([`parse_normalised`]) and rejecting only parse **Errors**.
+/// [`codegen_with_full_analysis_strict_parse`] differs on purpose in the parse.
+pub(crate) fn codegen_with_full_analysis(src: &str) -> String {
+    let (module, diagnostics) = parse_normalised(src);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
+        "fixture failed to parse: {diagnostics:?}"
+    );
+    codegen_module_with_full_analysis(&module)
+}
+
+/// BT-6053: full-analysis codegen of `src`, parsed with
+/// `test_support::parse_ok` (no operand-paren normalisation; rejects parse
+/// Errors and Warnings). [`codegen_with_full_analysis`] differs on purpose in
+/// the parse.
+pub(crate) fn codegen_with_full_analysis_strict_parse(src: &str) -> String {
+    codegen_module_with_full_analysis(&beamtalk_core::test_helpers::test_support::parse_ok(src))
+}
+
+/// BT-6034: parses `src` and runs codegen, answering the error it refuses with
+/// (`None` if it compiles). The refusal tests of a `sort:` comparator that
+/// writes an outer local, which semantic analysis rejects before codegen.
+pub(crate) fn codegen_error(src: &str) -> Option<crate::core_erlang::CodeGenError> {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    crate::core_erlang::generate_module(&module, crate::core_erlang::CodegenOptions::new("test"))
+        .err()
+}
+
+/// BT-6034: asserts codegen refuses `src` because a `sort:` comparator assigns a
+/// captured variable (never lowering it, never dropping the write).
+pub(crate) fn assert_sort_comparator_write_refused(label: &str, src: &str) {
+    match codegen_error(src) {
+        Some(crate::core_erlang::CodeGenError::UnsupportedFeature { feature, .. }) => assert!(
+            feature.contains("`sort:` comparator that assigns a captured variable"),
+            "[{label}] wrong refusal: {feature}"
+        ),
+        other => panic!("[{label}] expected the sort: comparator refusal, got {other:?}:\n{src}"),
+    }
+}
+
 /// Asserts that `src` parses with no diagnostics at all.
 ///
 /// [`codegen_named`] discards parse diagnostics and emits whatever survived
@@ -378,7 +535,6 @@ mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
 mod cascade_operand_state_corpus;
-mod cell_loop_guard_lift_corpus;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
@@ -407,6 +563,7 @@ mod fresh_temp_namespace;
 mod gen_server;
 mod guard_returns;
 mod inline_block_local_in_loop_corpus;
+mod inlined_loop_cell_corpus;
 mod keyed_fold_corpus;
 mod late_field_operand_order;
 mod late_field_operand_order_corpus;
@@ -431,6 +588,7 @@ mod nested_counted_loop_lift_corpus;
 mod nlr;
 mod nlr_closure_call_corpus;
 mod nlr_in_field_writing_loop_corpus;
+mod no_state_acc_corpus;
 mod number_comparison_right_operand;
 mod number_comparison_right_operand_corpus;
 mod on_do_emission;
@@ -466,7 +624,8 @@ mod value_inherited_target;
 mod value_position_assignment_agreement;
 mod value_type_conditional_family_verifier_corpus;
 mod value_type_fold_family_corpus;
-mod value_type_loop_guard_lift_corpus;
+mod value_type_letrec_self_corpus;
+mod value_type_self_only_corpus;
 mod verifier_surfacing;
 mod while_condition_binding_corpus;
 mod while_condition_carrier_corpus;

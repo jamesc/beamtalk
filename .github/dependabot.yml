@@ -75,6 +75,10 @@ updates:
   # GitHub Actions: workflows live under .github/workflows (found from `/`); the composite actions under .github/actions are separate directories (BT-5087).
   - package-ecosystem: "github-actions"
     directories:
+      - "/.github/actions/beam-suite-beam"
+      - "/.github/actions/beam-suite-dialyzer"
+      - "/.github/actions/beam-suite-order"
+      - "/.github/actions/beam-suite-runtime"
       - "/"
       - "/.github/actions/claude-triage"
       - "/.github/actions/corpus-tier"

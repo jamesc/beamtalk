@@ -68,6 +68,7 @@ fn rebar3_windows_launchers_run_directly() {
 
 #[test]
 fn test_build_without_native_dir_is_unaffected() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // Packages without native/ should build exactly as before.
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -78,7 +79,7 @@ fn test_build_without_native_dir_is_unaffected() {
         "[package]\nname = \"no_native\"\nversion = \"0.1.0\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -105,6 +106,7 @@ fn test_build_prunes_orphaned_native_package_locks() {
     // must be pruned by the build, or the runtime tries to boot them.
     use crate::commands::deps::lockfile::{Lockfile, NativePackageLock};
 
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -118,7 +120,7 @@ fn test_build_prunes_orphaned_native_package_locks() {
     lockfile.insert_native(NativePackageLock::hex("cowlib", "2.13.0", "abc123"));
     lockfile.write(&project_path).unwrap();
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -140,6 +142,7 @@ fn test_build_prunes_orphaned_native_package_locks() {
 #[test]
 #[ignore = "requires erlc"]
 fn test_build_with_native_erlang() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // ADR 0072 Phase 1: build should discover and compile native/*.erl files
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -162,7 +165,7 @@ fn test_build_with_native_erlang() {
         "-module(hello_native).\n-export([greet/0]).\ngreet() -> <<\"hello\">>.\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
     assert!(result.is_ok(), "Build should succeed: {result:?}");
 
     // Native BEAM file should exist in _build/dev/native/ebin/
@@ -194,16 +197,18 @@ fn test_build_with_native_erlang() {
 
 #[test]
 fn test_no_collision_single_package_no_native() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // Packages without native/ should pass collision check trivially.
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
 
-    let result = check_native_module_collisions(&project_path, "test_pkg", &[]);
+    let result = check_native_module_collisions(env, &project_path, "test_pkg", &[]);
     assert!(result.is_ok(), "No native dir should pass: {result:?}");
 }
 
 #[test]
 fn test_no_collision_single_package_with_native() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // A single package with native modules should not trigger collision.
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -219,12 +224,13 @@ fn test_no_collision_single_package_with_native() {
         "-module(my_helper).\n-export([hello/0]).\nhello() -> ok.\n",
     );
 
-    let result = check_native_module_collisions(&project_path, "my_pkg", &[]);
+    let result = check_native_module_collisions(env, &project_path, "my_pkg", &[]);
     assert!(result.is_ok(), "Single package should pass: {result:?}");
 }
 
 #[test]
 fn test_collision_between_root_and_dependency() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // Root package and a dependency both define the same native module name.
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -267,7 +273,7 @@ fn test_collision_between_root_and_dependency() {
         stubs_dir: None,
     }];
 
-    let result = check_native_module_collisions(&project_path, "root_pkg", &deps);
+    let result = check_native_module_collisions(env, &project_path, "root_pkg", &deps);
     assert!(result.is_err(), "Should detect collision");
 
     let err_msg = format!("{:?}", result.unwrap_err());
@@ -287,6 +293,7 @@ fn test_collision_between_root_and_dependency() {
 
 #[test]
 fn test_collision_between_two_dependencies() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // Two dependencies define the same native module name (root has none).
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -348,7 +355,7 @@ fn test_collision_between_two_dependencies() {
         },
     ];
 
-    let result = check_native_module_collisions(&project_path, "root_pkg", &deps);
+    let result = check_native_module_collisions(env, &project_path, "root_pkg", &deps);
     assert!(result.is_err(), "Should detect collision between deps");
 
     let err_msg = format!("{:?}", result.unwrap_err());
@@ -368,6 +375,7 @@ fn test_collision_between_two_dependencies() {
 
 #[test]
 fn test_no_collision_different_native_modules() {
+    let env = &beamtalk_cli::env::Env::from_process();
     // Root and dependency have native modules with different names — no collision.
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
@@ -410,7 +418,7 @@ fn test_no_collision_different_native_modules() {
         stubs_dir: None,
     }];
 
-    let result = check_native_module_collisions(&project_path, "root_pkg", &deps);
+    let result = check_native_module_collisions(env, &project_path, "root_pkg", &deps);
     assert!(
         result.is_ok(),
         "Different module names should pass: {result:?}"
@@ -421,6 +429,7 @@ fn test_no_collision_different_native_modules() {
 
 #[test]
 fn test_native_module_named_like_otp_module_is_rejected() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let native_dir = project_path.join("native");
@@ -430,7 +439,7 @@ fn test_native_module_named_like_otp_module_is_rejected() {
         "-module(lists).\n-export([hello/0]).\nhello() -> ok.\n",
     );
 
-    let err = check_native_module_collisions(&project_path, "my_pkg", &[]).unwrap_err();
+    let err = check_native_module_collisions(env, &project_path, "my_pkg", &[]).unwrap_err();
     let msg = format!("{err:?}")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -444,6 +453,7 @@ fn test_native_module_named_like_otp_module_is_rejected() {
 
 #[test]
 fn test_native_module_in_runtime_namespace_is_rejected() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let native_dir = project_path.join("native");
@@ -453,7 +463,7 @@ fn test_native_module_in_runtime_namespace_is_rejected() {
         "-module(beamtalk_object).\n-export([hello/0]).\nhello() -> ok.\n",
     );
 
-    let err = check_native_module_collisions(&project_path, "my_pkg", &[]).unwrap_err();
+    let err = check_native_module_collisions(env, &project_path, "my_pkg", &[]).unwrap_err();
     let msg = format!("{err:?}")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -467,6 +477,7 @@ fn test_native_module_in_runtime_namespace_is_rejected() {
 #[test]
 #[ignore = "requires erlc"]
 fn test_deleted_native_module_beam_is_removed() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(
@@ -483,16 +494,16 @@ fn test_deleted_native_module_beam_is_removed() {
         );
     }
     let ebin = BuildLayout::new(&project).native_ebin_dir();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(ebin.join("old_mod.beam").exists());
 
     fs::remove_file(native.join("old_mod.erl")).unwrap();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(ebin.join("keep_mod.beam").exists());
     assert!(!ebin.join("old_mod.beam").exists(), "stale native beam");
 
     fs::remove_file(native.join("keep_mod.erl")).unwrap();
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(!ebin.join("keep_mod.beam").exists(), "last native beam");
 }
 
@@ -501,6 +512,7 @@ fn test_deleted_native_module_beam_is_removed() {
 #[test]
 #[ignore = "requires erlc"]
 fn test_dropped_application_and_emptied_corpus_are_pruned() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     let manifest = project.join("beamtalk.toml");
@@ -516,7 +528,7 @@ fn test_dropped_application_and_emptied_corpus_are_pruned() {
     let build_dir = layout.ebin_dir();
     let callback = build_dir.join("beamtalk_prune_app_app.beam");
     let class_corpus = build_dir.parent().unwrap().join("class_corpus.json");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(callback.exists(), "callback generated");
     assert!(class_corpus.exists(), "class corpus generated");
 
@@ -526,7 +538,7 @@ fn test_dropped_application_and_emptied_corpus_are_pruned() {
     );
     fs::remove_file(project.join("src/app_sup.bt")).unwrap();
     write_test_file(&project.join("src/main.bt"), "main := [42].");
-    build(project.as_str(), &default_options(), false).unwrap();
+    build(env, project.as_str(), &default_options(), false).unwrap();
     assert!(!callback.exists(), "stale callback beam removed");
     assert!(!build_dir.join("beamtalk_prune_app_app.erl").exists());
     assert!(!class_corpus.exists(), "stale class corpus removed");
@@ -538,6 +550,7 @@ fn test_dropped_application_and_emptied_corpus_are_pruned() {
 #[test]
 #[ignore = "requires erlc"]
 fn test_native_prune_keeps_path_dependency_native_beams() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let helper = root.join("helper");
@@ -570,12 +583,12 @@ fn test_native_prune_keeps_path_dependency_native_beams() {
     );
 
     let ebin = BuildLayout::new(&app).native_ebin_dir();
-    build(app.as_str(), &default_options(), false).unwrap();
+    build(env, app.as_str(), &default_options(), false).unwrap();
     assert!(ebin.join("app_native.beam").exists());
     assert!(ebin.join("helper_native.beam").exists());
 
     // Second build prunes against the project's *and* the dependency's modules.
-    build(app.as_str(), &default_options(), false).unwrap();
+    build(env, app.as_str(), &default_options(), false).unwrap();
     assert!(ebin.join("app_native.beam").exists());
     assert!(
         ebin.join("helper_native.beam").exists(),
@@ -584,7 +597,7 @@ fn test_native_prune_keeps_path_dependency_native_beams() {
 
     // The project drops its last native module; the dependency's stays.
     fs::remove_file(app.join("native/app_native.erl")).unwrap();
-    build(app.as_str(), &default_options(), false).unwrap();
+    build(env, app.as_str(), &default_options(), false).unwrap();
     assert!(!ebin.join("app_native.beam").exists());
     assert!(ebin.join("helper_native.beam").exists());
 }

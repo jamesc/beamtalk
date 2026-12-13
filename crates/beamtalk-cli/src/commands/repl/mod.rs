@@ -44,6 +44,8 @@
 //! {"id": "msg-001", "error": "Undefined variable: foo", "status": ["done", "error"]}
 //! ```
 
+use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +62,7 @@ pub(crate) use beamtalk_repl_protocol::ReplResponse;
 use beamtalk_repl_protocol::ActorInfo;
 
 use crate::commands::workspace;
+use crate::commands::{OutputFormat, human_line};
 
 use beamtalk_core::source_analysis::{
     entry_line, is_input_complete, leaves_string_open, needs_blank_line_to_complete,
@@ -97,12 +100,72 @@ use process::{
 
 // Response types re-exported from beamtalk-repl-protocol above.
 
+/// The project root a workspace is started for: the nearest enclosing project
+/// of the current directory, canonicalized.
+///
+/// The workspace records its project path canonicalized, and every source
+/// file the REPL loads is compared with it (is this class's file inside the
+/// project, so that `:flush-destructive` may delete it?). A working
+/// directory spelled with a Windows 8.3 short name (`C:\Users\RUNNER~1\...`,
+/// what `%TEMP%` is on a GitHub runner) must be spelled the same way
+/// (BT-5968). Shared by `beamtalk repl` and `beamtalk workspace start`.
+pub(crate) fn startup_project_root() -> Result<PathBuf> {
+    let current_dir = std::env::current_dir().into_diagnostic()?;
+    let project_root = beamtalk_project::discover_project_root(&current_dir);
+    Ok(beamtalk_core::paths::canonicalize(&project_root).unwrap_or(project_root))
+}
+
+/// The OTP application name from the `[application]` config of the project's
+/// `beamtalk.toml`, so the supervisor is started after workspace bootstrap.
+/// The OTP app atom is the Erlang application name derived from the package name.
+pub(crate) fn otp_app_name_for(project_root: &Path) -> Option<String> {
+    camino::Utf8Path::from_path(project_root).and_then(|root| {
+        let manifest = match beamtalk_package::manifest::find_manifest(root) {
+            Ok(Some(m)) => m,
+            Ok(None) => return None,
+            Err(e) => {
+                warn!("Failed to read beamtalk.toml: {e}");
+                return None;
+            }
+        };
+        match beamtalk_package::manifest::find_application_config(root) {
+            Ok(Some(_app)) => Some(manifest.name),
+            Ok(None) => None,
+            Err(e) => {
+                warn!("Failed to read [application] config: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// The program's root package, from the Rust-parsed manifest (BT-3651).
+/// Recorded as the `root_package` runtime fact in the workspace node; a bare
+/// `beamtalk repl` outside a project records none.
+pub(crate) fn root_package_for(project_root: &Path) -> Option<String> {
+    camino::Utf8Path::from_path(project_root)
+        .and_then(|root| {
+            beamtalk_package::manifest::find_manifest(root)
+                .ok()
+                .flatten()
+        })
+        .map(|m| m.name)
+}
+
 /// Auto-compile a package if `beamtalk.toml` is present in the project root.
 ///
 /// Returns a list of extra code paths to add to the workspace node.
 /// On compile failure, prints errors but returns an empty list so the REPL
 /// can still start without the package classes.
-fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
+///
+/// The "Compiled …" summary goes through [`human_line`] with `format`, so a
+/// caller that owns stdout for JSON (`workspace start --format json`) keeps it
+/// clean; `beamtalk repl` passes [`OutputFormat::Text`] and is unchanged.
+pub(crate) fn auto_compile_package(
+    env: &Env,
+    project_root: &Path,
+    format: OutputFormat,
+) -> Vec<PathBuf> {
     // Parse manifest to get package name for summary message
     let Some(project_root_utf8) = camino::Utf8Path::from_path(project_root) else {
         eprintln!("Warning: project path is not valid UTF-8, skipping auto-compile");
@@ -120,7 +183,7 @@ fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
     };
 
     let options = beamtalk_core::CompilerOptions::default();
-    match crate::commands::build::build(project_root_utf8.as_str(), &options, false) {
+    match crate::commands::build::build(env, project_root_utf8.as_str(), &options, false) {
         Ok(()) => {
             let repl_layout = beamtalk_core::build_layout::BuildLayout::new(project_root_utf8);
             let ebin_path = repl_layout.ebin_dir();
@@ -131,12 +194,15 @@ fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
                     .filter(|e| e.path().extension().is_some_and(|ext| ext == "beam"))
                     .count()
             });
-            println!(
-                "Compiled {} v{} ({} {})",
-                pkg_manifest.name,
-                pkg_manifest.version,
-                beam_count,
-                if beam_count == 1 { "class" } else { "classes" }
+            human_line(
+                format,
+                &format!(
+                    "Compiled {} v{} ({} {})",
+                    pkg_manifest.name,
+                    pkg_manifest.version,
+                    beam_count,
+                    if beam_count == 1 { "class" } else { "classes" }
+                ),
             );
 
             // Use BeamEnvironment for unified code path collection.
@@ -166,7 +232,9 @@ fn auto_compile_package(project_root: &Path) -> Vec<PathBuf> {
 /// Returns an empty vec if the path is not valid UTF-8 or the lockfile
 /// doesn't exist. Propagates lockfile parse errors so REPL startup
 /// doesn't silently miss required OTP apps.
-fn collect_hex_dep_names_for_project(project_root: &std::path::Path) -> Result<Vec<String>> {
+pub(crate) fn collect_hex_dep_names_for_project(
+    project_root: &std::path::Path,
+) -> Result<Vec<String>> {
     let Some(root) = camino::Utf8Path::from_path(project_root) else {
         return Ok(Vec::new());
     };
@@ -206,6 +274,8 @@ pub(crate) fn should_stop_workspace(
     reason = "bools map directly to CLI flags (foreground, persistent, no_color, confirm_network)"
 )]
 pub fn run(
+    paths: &BeamtalkPaths,
+    env: &Env,
     port_arg: Option<u16>,
     node_arg: Option<String>,
     foreground: bool,
@@ -219,7 +289,7 @@ pub fn run(
     log_level: &str,
 ) -> Result<()> {
     // Initialize color support
-    color::init(no_color);
+    color::init(env, no_color);
 
     // Validate log level against OTP logger levels (also prevents eval injection)
     {
@@ -246,10 +316,10 @@ pub fn run(
     }
 
     // Resolve port and node name using priority logic
-    let port = resolve_port(port_arg)?;
+    let port = resolve_port(env, port_arg)?;
 
     // Node name: CLI --node > BEAMTALK_NODE_NAME > None
-    let node_name = resolve_node_name(node_arg);
+    let node_name = resolve_node_name(env, node_arg);
 
     println!(
         "Beamtalk v{}",
@@ -259,49 +329,9 @@ pub fn run(
     println!();
 
     // Discover project root for BEAM working directory
-    let current_dir = std::env::current_dir().into_diagnostic()?;
-    let project_root = beamtalk_project::discover_project_root(&current_dir);
-    // The workspace records its project path canonicalized, and every source
-    // file the REPL loads is compared with it (is this class's file inside the
-    // project, so that `:flush-destructive` may delete it?). A working
-    // directory spelled with a Windows 8.3 short name (`C:\Users\RUNNER~1\...`,
-    // what `%TEMP%` is on a GitHub runner) must be spelled the same way
-    // (BT-5968).
-    let project_root = beamtalk_core::paths::canonicalize(&project_root).unwrap_or(project_root);
-
-    // Read [application] config from beamtalk.toml so the OTP application
-    // supervisor is started after workspace bootstrap.
-    // The OTP app atom is the Erlang application name derived from the package name.
-    let otp_app_name: Option<String> =
-        camino::Utf8Path::from_path(&project_root).and_then(|root| {
-            let manifest = match beamtalk_package::manifest::find_manifest(root) {
-                Ok(Some(m)) => m,
-                Ok(None) => return None,
-                Err(e) => {
-                    warn!("Failed to read beamtalk.toml: {e}");
-                    return None;
-                }
-            };
-            match beamtalk_package::manifest::find_application_config(root) {
-                Ok(Some(_app)) => Some(manifest.name),
-                Ok(None) => None,
-                Err(e) => {
-                    warn!("Failed to read [application] config: {e}");
-                    None
-                }
-            }
-        });
-
-    // The program's root package, from the Rust-parsed manifest (BT-3651).
-    // Recorded as the `root_package` runtime fact in the workspace node; a
-    // bare `beamtalk repl` outside a project records none.
-    let root_package: Option<String> = camino::Utf8Path::from_path(&project_root)
-        .and_then(|root| {
-            beamtalk_package::manifest::find_manifest(root)
-                .ok()
-                .flatten()
-        })
-        .map(|m| m.name);
+    let project_root = startup_project_root()?;
+    let otp_app_name = otp_app_name_for(&project_root);
+    let root_package = root_package_for(&project_root);
 
     // Choose startup mode: workspace (default) or foreground (debug)
     let (beam_guard_opt, is_new_workspace, workspace_id_opt, connect_host, connect_port, cookie): (
@@ -317,7 +347,7 @@ pub fn run(
 
         // BT-5045: auto-compile the package like the workspace path, so
         // foreground starts with the package's classes loadable too.
-        let extra_code_paths = auto_compile_package(&project_root);
+        let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names from lockfile (includes transitive
         // deps), after auto-compile which may update beamtalk.lock.
@@ -345,6 +375,8 @@ pub fn run(
             cookie: fg_cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(
+            paths,
+            env,
             node_name.as_ref(),
             &project_root,
             &extra_code_paths,
@@ -382,18 +414,19 @@ pub fn run(
         // Workspace mode: start or connect to detached node
 
         // Use the same runtime paths as foreground mode
-        let beamtalk_cli::repl_startup::DiscoveredRuntime { paths, .. } =
-            beamtalk_cli::repl_startup::discover_beam_paths()?;
+        let beamtalk_cli::repl_startup::DiscoveredRuntime {
+            paths: beam_paths, ..
+        } = beamtalk_cli::repl_startup::discover_beam_paths()?;
 
         // Warn if stdlib is not compiled (directory may exist without .beam files)
-        if !beamtalk_cli::repl_startup::has_beam_files(&paths.stdlib_ebin) {
+        if !beamtalk_cli::repl_startup::has_beam_files(&beam_paths.stdlib_ebin) {
             warn!(
                 "Stdlib not compiled — run `beamtalk build-stdlib` to enable stdlib classes in REPL"
             );
         }
 
         // Auto-compile package if beamtalk.toml is present
-        let extra_code_paths = auto_compile_package(&project_root);
+        let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
         // ADR 0072: Collect hex dep names AFTER auto-compile, which may
         // create/update beamtalk.lock with resolved native packages.
@@ -412,9 +445,11 @@ pub fn run(
         };
 
         let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
+            env,
+            paths,
             &project_root,
             workspace_name,
-            &paths,
+            &beam_paths,
             &extra_code_paths,
             &ws_config,
         )?;
@@ -452,12 +487,12 @@ pub fn run(
         }
 
         // Display workspace info
-        if let Ok(metadata) = workspace::get_workspace_metadata(&workspace_id) {
+        if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
             println!("  Project:   {}", metadata.project_path.display());
         }
 
         // Read workspace cookie for WebSocket authentication (ADR 0020)
-        let ws_cookie = workspace::read_workspace_cookie(&workspace_id)?;
+        let ws_cookie = workspace::read_workspace_cookie(paths, &workspace_id)?;
 
         println!();
 
@@ -472,7 +507,12 @@ pub fn run(
     };
 
     // Connect to REPL backend
-    let mut client = connect_with_retries(&connect_host, connect_port, &cookie)?;
+    let mut client = connect_with_retries(
+        &paths.workspaces_base_dir()?,
+        &connect_host,
+        connect_port,
+        &cookie,
+    )?;
 
     println!("Connected to REPL backend on port {connect_port}.");
     if let Some(session_id) = client.session_id() {
@@ -519,14 +559,22 @@ pub fn run(
     // (BT-5562). A null stdin (`beamtalk-mcp --start` runs `beamtalk repl
     // --port 0` with one) is at end of input at once: the detached workspace
     // is already up and its port printed, so the command returns promptly.
-    let repl_res = repl_loop(&mut client, &connect_host, connect_port, &cookie);
+    let repl_res = repl_loop(
+        paths,
+        env,
+        &mut client,
+        &connect_host,
+        connect_port,
+        &cookie,
+    );
 
     // BEAM child is cleaned up automatically by BeamChildGuard::drop()
 
     // Ephemeral mode: stop workspace node on REPL exit (only in workspace mode)
     if should_stop_workspace(ephemeral, beam_guard_opt.is_some(), is_new_workspace)
         && let Some(workspace_id) = workspace_id_opt
-        && let Err(e) = crate::commands::workspace::stop_workspace(Some(&workspace_id), false)
+        && let Err(e) =
+            crate::commands::workspace::stop_workspace(env, paths, Some(&workspace_id), false)
     {
         eprintln!("Warning: failed to stop workspace {workspace_id}: {e}");
     }
@@ -828,6 +876,8 @@ fn add_entry_line(line_buffer: &mut Vec<String>, line: &str) {
 /// types `:exit` / `:quit`, presses Ctrl-D (end of input), or a communication
 /// error occurs.
 pub(crate) fn repl_loop(
+    paths: &BeamtalkPaths,
+    env: &Env,
     client: &mut ReplClient,
     host: &str,
     port: u16,
@@ -835,8 +885,14 @@ pub(crate) fn repl_loop(
 ) -> Result<()> {
     let mut input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         LineSource::editor(
-            ReplHelper::new(host, port, cookie, client.session_id()),
-            history_path()?,
+            ReplHelper::new(
+                &paths.workspaces_base_dir()?,
+                host,
+                port,
+                cookie,
+                client.session_id(),
+            ),
+            history_path(paths, env)?,
         )?
     } else {
         LineSource::piped()
@@ -1110,6 +1166,7 @@ mod tests {
     /// Uses `#[serial(env_var)]` because it modifies the `BEAMTALK_RUNTIME_DIR`
     /// environment variable, which is process-global state.
     #[test]
+    // serial: sets BEAMTALK_RUNTIME_DIR, which `repl_startup::find_runtime_dir` (the lib, not yet on `Env`) reads from the process (BT-6056 follow-up)
     #[serial(env_var)]
     fn find_runtime_dir_respects_env_var() {
         // Create a temp directory with the expected structure (needs rebar.config)
@@ -1131,6 +1188,7 @@ mod tests {
     /// Uses `#[serial(env_var)]` because it modifies the `BEAMTALK_RUNTIME_DIR`
     /// environment variable, which is process-global state.
     #[test]
+    // serial: sets BEAMTALK_RUNTIME_DIR, which `repl_startup::find_runtime_dir` (the lib, not yet on `Env`) reads from the process (BT-6056 follow-up)
     #[serial(env_var)]
     fn find_runtime_dir_env_var_requires_rebar_config() {
         // Create a temp directory WITHOUT rebar.config
@@ -1328,69 +1386,49 @@ mod tests {
     #[test]
     fn resolve_port_cli_flag_takes_priority() {
         // CLI flag should override everything
-        let result = resolve_port(Some(9999));
+        let result = resolve_port(&Env::default(), Some(9999));
         assert_eq!(result.unwrap(), 9999);
     }
 
     #[test]
     fn resolve_port_cli_flag_default_still_takes_priority() {
         // Even if CLI flag is 0 (the default), it should be used
-        let result = resolve_port(Some(DEFAULT_REPL_PORT));
+        let result = resolve_port(&Env::default(), Some(DEFAULT_REPL_PORT));
         assert_eq!(result.unwrap(), DEFAULT_REPL_PORT);
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_port_default_without_env() {
         // When no CLI flag and no env var, should return the default
-        // (0 = OS-assigned). The env var is cleared first so a developer's
+        // (0 = OS-assigned). The environment is a value, so a developer's
         // own BEAMTALK_REPL_PORT cannot change the answer (BT-5034).
-        let prev = std::env::var("BEAMTALK_REPL_PORT").ok();
-        // SAFETY: runs single-threaded via #[serial(env_var)]; restored below.
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
-        let result = resolve_port(None);
-        if let Some(prev) = prev {
-            // SAFETY: as above.
-            unsafe { std::env::set_var("BEAMTALK_REPL_PORT", prev) };
-        }
+        let result = resolve_port(&Env::default(), None);
         assert_eq!(result.unwrap(), DEFAULT_REPL_PORT);
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_port_env_var_used_when_no_cli_flag() {
         // Set env var and verify it's used when no CLI flag
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::set_var("BEAMTALK_REPL_PORT", "9123") };
-        let result = resolve_port(None);
-        // SAFETY: Restoring env var set earlier in this test
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
+        let env = Env::from_pairs([("BEAMTALK_REPL_PORT", "9123")]);
+        let result = resolve_port(&env, None);
 
         assert_eq!(result.unwrap(), 9123);
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_port_cli_flag_overrides_env_var() {
         // Even with env var set, CLI flag should win
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::set_var("BEAMTALK_REPL_PORT", "9123") };
-        let result = resolve_port(Some(9456));
-        // SAFETY: Restoring env var set earlier in this test
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
+        let env = Env::from_pairs([("BEAMTALK_REPL_PORT", "9123")]);
+        let result = resolve_port(&env, Some(9456));
 
         assert_eq!(result.unwrap(), 9456);
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_port_invalid_env_var_returns_error() {
         // Invalid env var should return an error
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::set_var("BEAMTALK_REPL_PORT", "not_a_number") };
-        let result = resolve_port(None);
-        // SAFETY: Restoring env var set earlier in this test
-        unsafe { std::env::remove_var("BEAMTALK_REPL_PORT") };
+        let env = Env::from_pairs([("BEAMTALK_REPL_PORT", "not_a_number")]);
+        let result = resolve_port(&env, None);
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
@@ -1399,40 +1437,29 @@ mod tests {
 
     #[test]
     fn resolve_node_name_cli_flag_takes_priority() {
-        let result = resolve_node_name(Some("mynode@localhost".to_string()));
+        let result = resolve_node_name(&Env::default(), Some("mynode@localhost".to_string()));
         assert_eq!(result, Some("mynode@localhost".to_string()));
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_node_name_none_without_env() {
         // When no CLI flag and no env var, should return None
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
-        let result = resolve_node_name(None);
+        let result = resolve_node_name(&Env::default(), None);
         assert!(result.is_none());
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_node_name_env_var_used_when_no_cli_flag() {
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::set_var("BEAMTALK_NODE_NAME", "envnode@localhost") };
-        let result = resolve_node_name(None);
-        // SAFETY: Restoring env var set earlier in this test
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
+        let env = Env::from_pairs([("BEAMTALK_NODE_NAME", "envnode@localhost")]);
+        let result = resolve_node_name(&env, None);
 
         assert_eq!(result, Some("envnode@localhost".to_string()));
     }
 
     #[test]
-    #[serial(env_var)]
     fn resolve_node_name_cli_flag_overrides_env_var() {
-        // SAFETY: This test runs single-threaded via #[serial], restoring env var after
-        unsafe { std::env::set_var("BEAMTALK_NODE_NAME", "envnode@localhost") };
-        let result = resolve_node_name(Some("clinode@localhost".to_string()));
-        // SAFETY: Restoring env var set earlier in this test
-        unsafe { std::env::remove_var("BEAMTALK_NODE_NAME") };
+        let env = Env::from_pairs([("BEAMTALK_NODE_NAME", "envnode@localhost")]);
+        let result = resolve_node_name(&env, Some("clinode@localhost".to_string()));
 
         assert_eq!(result, Some("clinode@localhost".to_string()));
     }

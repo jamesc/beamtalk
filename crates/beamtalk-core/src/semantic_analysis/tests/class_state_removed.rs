@@ -7,6 +7,7 @@ use super::*;
 
 fn errors(src: &str) -> Vec<(String, Option<String>)> {
     analyse(&parse_bt(src))
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.severity == crate::source_analysis::Severity::Error)
@@ -64,7 +65,7 @@ fn expect_does_not_suppress_class_side_self_field_error() {
         "Object subclass: Foo\n  class count =>\n    @expect all\n    self.count\n",
     ] {
         let module = parse_bt(src);
-        let mut diags = analyse(&module).diagnostics;
+        let mut diags = analyse(&module).result.diagnostics;
         crate::compilation::diagnostics_policy::apply_expect_directives_excluding_lint_only(
             &module, &mut diags,
         );

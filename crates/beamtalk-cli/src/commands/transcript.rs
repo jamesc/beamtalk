@@ -9,7 +9,9 @@
 //! similar to `tail -f` on a log file. Uses the existing REPL TCP protocol
 //! to poll the `TranscriptStream` actor's ring buffer.
 
+use beamtalk_cli::env::BeamtalkPaths;
 use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -28,12 +30,12 @@ const POLL_INTERVAL_MS: u64 = 500;
 const READ_TIMEOUT_MS: u64 = 10_000;
 
 /// Run the transcript viewer command.
-pub fn run(name_or_id: Option<&str>, recent: Option<usize>) -> Result<()> {
+pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize>) -> Result<()> {
     // Resolve workspace by name/ID or current directory (same as workspace stop/status/attach)
-    let workspace_id = workspace::lifecycle::resolve_workspace_id_or_cwd(name_or_id)?;
+    let workspace_id = workspace::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
     // Check workspace exists
-    if !workspace::workspace_exists(&workspace_id)? {
+    if !workspace::workspace_exists(paths, &workspace_id)? {
         return Err(match name_or_id {
             Some(name) => {
                 miette!(
@@ -48,22 +50,27 @@ pub fn run(name_or_id: Option<&str>, recent: Option<usize>) -> Result<()> {
     }
 
     // Get node info
-    let node_info = workspace::get_node_info(&workspace_id)?
+    let node_info = workspace::get_node_info(paths, &workspace_id)?
         .ok_or_else(|| miette!("No workspace found. Start one with `beamtalk repl`."))?;
 
     // Verify node is actually running
-    if !workspace::is_node_running(&node_info, Some(&workspace_id)) {
-        workspace::cleanup_stale_node_info(&workspace_id)?;
+    if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
+        workspace::cleanup_stale_node_info(paths, &workspace_id)?;
         return Err(miette!(
             "No workspace found. Start one with `beamtalk repl`."
         ));
     }
 
     // Read workspace cookie for WebSocket authentication (ADR 0020)
-    let cookie = workspace::read_workspace_cookie(&workspace_id)?;
+    let cookie = workspace::read_workspace_cookie(paths, &workspace_id)?;
 
     // Connect to workspace REPL backend
-    let mut client = TranscriptClient::connect(node_info.connect_host(), node_info.port, &cookie)?;
+    let mut client = TranscriptClient::connect(
+        &paths.workspaces_base_dir()?,
+        node_info.connect_host(),
+        node_info.port,
+        &cookie,
+    )?;
 
     // Set up Ctrl-C handler.
     //
@@ -140,8 +147,9 @@ struct TranscriptClient {
 
 impl TranscriptClient {
     /// Connect to the workspace backend at the given host and port.
-    fn connect(host: &str, port: u16, cookie: &str) -> Result<Self> {
+    fn connect(workspaces_root: &Path, host: &str, port: u16, cookie: &str) -> Result<Self> {
         let inner = ProtocolClient::connect(
+            workspaces_root,
             host,
             port,
             cookie,
@@ -336,7 +344,12 @@ mod tests {
         fn connect_fails_against_unbound_port() {
             // `closed_port` never has a listener (BT-4058): no bind/drop
             // window for a parallel test to steal the port through.
-            let Err(err) = TranscriptClient::connect("127.0.0.1", closed_port(), "cookie") else {
+            let Err(err) = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                closed_port(),
+                "cookie",
+            ) else {
                 panic!("expected connect to fail against an unbound port");
             };
             assert!(err.to_string().contains("Failed to connect"));
@@ -345,7 +358,12 @@ mod tests {
         #[test]
         fn connect_fails_on_auth_error() {
             let port = spawn_auth_error_server("bad cookie");
-            let Err(err) = TranscriptClient::connect("127.0.0.1", port, "wrong") else {
+            let Err(err) = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "wrong",
+            ) else {
                 panic!("expected connect to fail on auth_error");
             };
             assert!(err.to_string().contains("bad cookie"));
@@ -362,8 +380,13 @@ mod tests {
                     ));
                 }
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert_eq!(entries, vec!["hello\n", "world\n"]);
         }
@@ -377,8 +400,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert!(entries.is_empty());
         }
@@ -392,8 +420,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert_eq!(entries, vec!["solo"]);
         }
@@ -405,8 +438,13 @@ mod tests {
                     serde_json::json!({"status": ["done"]}).to_string().into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert!(entries.is_empty());
         }
@@ -420,8 +458,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let err = client.fetch_recent().unwrap_err();
             assert!(err.to_string().contains("eval failed"));
         }
@@ -445,30 +488,36 @@ mod tests {
 
         #[test]
         fn missing_workspace_with_name_errors() {
-            let err = run(Some("bt3349-transcript-no-such-workspace"), None).unwrap_err();
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
+            let err = run(paths, Some("bt3349-transcript-no-such-workspace"), None).unwrap_err();
             assert!(err.to_string().contains("does not exist"), "got: {err}");
         }
 
         #[test]
         fn node_not_running_errors_and_cleans_up() {
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
             // `closed_port` never has a listener (BT-4058) — the TCP
             // liveness probe in `is_node_running` fails, with no bind/drop
             // window for a parallel test to steal the port through.
-            let fixture = WorkspaceFixture::new("not-running", closed_port(), 4_194_304);
+            let fixture = WorkspaceFixture::new(paths, "not-running", closed_port(), 4_194_304);
 
-            let err = run(Some(&fixture.id), None).unwrap_err();
+            let err = run(paths, Some(&fixture.id), None).unwrap_err();
             assert!(err.to_string().contains("No workspace found"), "got: {err}");
         }
 
         #[test]
         fn empty_cookie_errors() {
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("local_addr").port();
-            let fixture = WorkspaceFixture::new("empty-cookie", port, std::process::id());
+            let fixture = WorkspaceFixture::new(paths, "empty-cookie", port, std::process::id());
             // Overwrite the fixture's default "cookie" with an empty one.
-            save_workspace_cookie(&fixture.id, "").expect("save empty cookie");
+            save_workspace_cookie(paths, &fixture.id, "").expect("save empty cookie");
 
-            let err = run(Some(&fixture.id), None).unwrap_err();
+            let err = run(paths, Some(&fixture.id), None).unwrap_err();
             assert!(
                 err.to_string().contains("cookie is missing or empty"),
                 "got: {err}"
@@ -478,13 +527,16 @@ mod tests {
 
         #[test]
         fn connect_handshake_rejected_errors() {
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
             // `spawn_auth_error_server` fails the handshake before `run` would
             // reach `ctrlc::set_handler`, so this stays safe alongside the
             // other tests in this module.
             let port = spawn_auth_error_server("bad cookie");
-            let fixture = WorkspaceFixture::new("handshake-rejected", port, std::process::id());
+            let fixture =
+                WorkspaceFixture::new(paths, "handshake-rejected", port, std::process::id());
 
-            let err = run(Some(&fixture.id), None).unwrap_err();
+            let err = run(paths, Some(&fixture.id), None).unwrap_err();
             assert!(err.to_string().contains("bad cookie"), "got: {err}");
         }
     }

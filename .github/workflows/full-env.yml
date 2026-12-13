@@ -1,0 +1,148 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+name: Full-environment tier
+
+# The in-repo checks that need a full environment, run on a push to main, in the
+# nightly and on a PR that carries `ci:uat` (BT-6049). They used to be per-PR
+# jobs in ci.yml and required checks:
+#
+#   test-install   `just install` into a fresh prefix from a clean checkout, then
+#                  the installed layout (stdlib class beams against the stdlib
+#                  app, headers, `new` and `run`). beamtalk-uat's J1 and J2 assert
+#                  the published bundle does the install, `--version`, `doctor`
+#                  and new-to-run steps, but not the layout checks.
+#   test-cluster   examples/cluster on three release nodes on this runner. J5
+#                  asserts part of it (connect, a named send, a class over the
+#                  wire, shape skew, NodeDown), not remote spawn, global names,
+#                  or a node lost mid-call.
+#   test-cli-slow  the `beamtalk-cli` end-to-end tests that build a release and
+#                  boot a node (`slow_cli_tests` in the Justfile), 15 to 45 s each.
+#
+# Nothing here is a required check: a PR that wants one adds `ci:uat` (which also
+# starts uat-pr.yml's gate on the PR's bundle). Main runs all three on every
+# merge as the backstop, and ci-triage.yml triages a red main run. nightly.yml
+# calls this workflow without `test-install`, whose per-platform runs it already
+# has. The rule for what belongs here and what in uat is in
+# docs/development/testing-strategy.md.
+on:
+  # No path filter on main, as in corpus.yml.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip_install:
+        description: 'Skip test-install (nightly.yml has its own per-platform runs)'
+        required: false
+        type: boolean
+        default: false
+
+# A PR run cancels its superseded run; a push to main is keyed on its SHA and
+# never cancelled. A label event for any other label gets its own group (and the
+# jobs' `if:` skips it), so it can't cancel a real run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  CARGO_INCREMENTAL: "0"
+  # BT-5034: a missing erlc/erl fails the Rust compile checks instead of skipping them.
+  BEAMTALK_REQUIRE_ERLANG: "1"
+
+jobs:
+  # `just install` once shipped no stdlib class beams from a fresh checkout and
+  # nothing caught it (BT-4119). It deliberately restores no runtime/_build
+  # cache, so the build is a clean-checkout build (an old _build could hide
+  # exactly this class of bug). ~9 min. Linux only; nightly.yml, edge.yml and
+  # release.yml run it per platform.
+  test-install:
+    if: >-
+      !inputs.skip_install &&
+      (github.event_name != 'pull_request' ||
+       (contains(github.event.pull_request.labels.*.name, 'ci:uat') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'ci:uat')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-key-prefix: install
+
+      - name: Smoke test install (clean checkout)
+        run: just test-install
+
+  # examples/cluster runs on three release nodes on this runner: remote spawn,
+  # sync sends and casts, Values on the wire, a cluster-wide name, NodeUp /
+  # NodeDown, and a worker node halted mid-call with its job reassigned (BT-5143).
+  # The script removes every node it starts and fails if one is left running or
+  # registered with epmd. `timeout` bounds the whole job; the scenario itself is
+  # bounded to 120 s inside the script.
+  test-cluster:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:uat') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'ci:uat'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Build
+        run: just build
+
+      - name: Three-node cluster scenario
+        run: just test-cluster
+
+      - name: Dump epmd state on failure
+        if: failure()
+        run: epmd -names || true
+
+  # The slow `beamtalk-cli` end-to-end tier (`slow_cli_tests`, BT-6049). The
+  # tests need the built runtime and stdlib, and nextest for the filterset.
+  test-cli-slow:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:uat') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'ci:uat'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      # build first: the CLI integration tests exec the real `beamtalk` binary
+      # against the built runtime and stdlib.
+      - name: Build and slow CLI tier
+        run: just build && just test-cli-slow

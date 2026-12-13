@@ -9,20 +9,23 @@
 //! requested reference (tag, branch, or rev). Resolves each checkout to an
 //! exact commit SHA for lockfile pinning.
 
+use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::GitReference;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
-use std::process::Command;
 use tracing::{debug, info};
 
 use super::lockfile::LockEntry;
+use crate::commands::git_exec;
 
 // The URL screen lives in `beamtalk-package` so the manifest parser applies the
 // same rules (BT-5068); re-exported so existing `git::validate_git_url` call
 // sites are unchanged.
-pub use beamtalk_package::manifest::{
-    check_git_transport, insecure_git_allowed, redact_url_credentials, validate_git_reference,
-    validate_git_url,
+pub use beamtalk_package::manifest::{validate_git_reference, validate_git_url};
+
+// The transport screen is owned by the git wrapper (BT-6039).
+use crate::commands::git_exec::{
+    check_git_transport, insecure_git_allowed, redact_url_credentials,
 };
 
 /// Refuse a plaintext git URL (`http://`, `git://`) unless
@@ -72,6 +75,7 @@ pub struct ResolvedGitDep {
 /// - The URL is plaintext (`http://`, `git://`) and
 ///   `BEAMTALK_ALLOW_INSECURE_GIT=1` is not set
 pub fn resolve_git_dep(
+    env: &Env,
     name: &str,
     url: &str,
     reference: &GitReference,
@@ -126,7 +130,7 @@ pub fn resolve_git_dep(
 
     // Clone the repository
     info!(name, url = %redact_url_credentials(url), "Cloning git dependency");
-    clone_repo(name, url, &checkout_path)?;
+    clone_repo(env, name, url, &checkout_path)?;
 
     // Check out the requested reference
     checkout_ref(name, reference, &checkout_path)?;
@@ -205,62 +209,23 @@ pub fn resolve_git_dep(
 /// arbitrary shell command — is disabled for the duration of the clone. Both
 /// matter because a registry dependency's URL comes from the registry index
 /// rather than from the user's own `beamtalk.toml`.
-fn clone_repo(name: &str, url: &str, target: &Utf8Path) -> Result<()> {
+fn clone_repo(env: &Env, name: &str, url: &str, target: &Utf8Path) -> Result<()> {
     validate_git_url(name, url)?;
 
-    let Some(mut cmd) = clone_command(url, target) else {
-        miette::bail!("Invalid checkout path '{target}' for dependency '{name}'");
-    };
-    let output = cmd
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to execute 'git clone' for dependency '{name}'"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        miette::bail!(
-            "Failed to clone git dependency '{name}' from '{url}'\n\n\
-             git clone failed:\n{stderr}\n\n\
+    git_exec::clone(
+        url,
+        target.as_std_path(),
+        None,
+        git_exec::network_timeout(env),
+    )
+    .map_err(|e| {
+        miette::miette!(
+            "Failed to clone git dependency '{name}' from '{url}'\n\n{e}\n\n\
              Check that the URL is correct and accessible."
-        );
-    }
+        )
+    })?;
 
     Ok(())
-}
-
-/// Build the `git clone` command for [`clone_repo`], or `None` if `target`
-/// has no final path component to clone into.
-///
-/// The command runs with an explicit `current_dir` (`target`'s parent, which
-/// the caller has already created) instead of inheriting the process cwd. The
-/// cwd is process-global and a child captures it at spawn time: if another
-/// thread has temporarily moved the cwd into a directory that it then deletes
-/// (as the `#[serial(cwd)]` unit tests do — `serial` only orders them among
-/// themselves, not against this code), the child starts in a vanished
-/// directory and git fails with "Unable to read current working directory"
-/// (BT-4016). The destination is passed relative to that `current_dir`, so it
-/// lands in the same place whether `target` is absolute or relative.
-fn clone_command(url: &str, target: &Utf8Path) -> Option<Command> {
-    let dest = target.file_name()?;
-    // An empty parent means `target` is a bare relative name, which can only
-    // be relative to the process cwd.
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_str().is_empty())
-        .unwrap_or(Utf8Path::new("."));
-
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-c",
-        "protocol.ext.allow=never",
-        "clone",
-        "--quiet",
-        "--",
-        url,
-        dest,
-    ])
-    .current_dir(parent);
-    Some(cmd)
 }
 
 /// Describe a git reference for use in an error message, e.g. `tag 'v1.0.0'`.
@@ -288,15 +253,14 @@ fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> R
         GitReference::Rev(rev) => rev.clone(),
     };
 
-    let output = Command::new("git")
-        .args(["checkout", "--quiet", "--detach", &checkout_target])
-        .current_dir(repo_path)
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to execute 'git checkout' for dependency '{name}'"))?;
+    let checkout_args = ["checkout", "--quiet", "--detach", checkout_target.as_str()];
+    let output =
+        git_exec::run_local_unchecked(&checkout_args, repo_path.as_std_path()).map_err(|e| {
+            miette::miette!("Failed to run 'git checkout' for dependency '{name}': {e}")
+        })?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success {
+        let stderr = &output.stderr;
         miette::bail!(
             "Failed to check out {ref_type} '{ref_value}' for dependency '{name}'\n\n\
              git checkout failed:\n{stderr}\n\n\
@@ -309,24 +273,20 @@ fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> R
 
 /// Resolve the current HEAD to an exact commit SHA.
 fn resolve_head_sha(name: &str, repo_path: &Utf8Path) -> Result<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repo_path)
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| {
-            format!("Failed to execute 'git rev-parse HEAD' for dependency '{name}'")
+    let output = git_exec::run_local_unchecked(&["rev-parse", "HEAD"], repo_path.as_std_path())
+        .map_err(|e| {
+            miette::miette!("Failed to run 'git rev-parse HEAD' for dependency '{name}': {e}")
         })?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success {
+        let stderr = &output.stderr;
         miette::bail!(
             "Failed to resolve commit SHA for dependency '{name}'\n\n\
              git rev-parse failed:\n{stderr}"
         );
     }
 
-    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let sha = output.stdout_trimmed().to_string();
     if sha.is_empty() {
         miette::bail!("git rev-parse HEAD returned empty SHA for dependency '{name}'");
     }
@@ -353,7 +313,9 @@ pub(super) fn verify_checkout(name: &str, repo_path: &Utf8Path, expected_sha: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
+    use std::process::Command;
     use tempfile::TempDir;
 
     /// BT-5107/BT-5135: plaintext fails on first resolve and locked builds
@@ -379,21 +341,22 @@ mod tests {
     /// a tempdir it is about to delete.
     #[test]
     fn test_clone_command_pins_cwd_to_target_parent() {
-        let cmd =
-            clone_command("file:///repo", Utf8Path::new("/project/_build/deps/my_dep")).unwrap();
-        assert_eq!(
-            cmd.get_current_dir(),
-            Some(std::path::Path::new("/project/_build/deps"))
-        );
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args.last().unwrap(), &"my_dep");
+        let plan = git_exec::clone_plan(
+            "file:///repo",
+            std::path::Path::new("/project/_build/deps/my_dep"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.cwd, std::path::Path::new("/project/_build/deps"));
+        assert_eq!(plan.args.last().unwrap(), "my_dep");
     }
 
     #[test]
     fn test_clone_command_bare_relative_target_clones_into_cwd() {
-        let cmd = clone_command("file:///repo", Utf8Path::new("my_dep")).unwrap();
-        assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new(".")));
-        assert!(clone_command("file:///repo", Utf8Path::new("/")).is_none());
+        let plan =
+            git_exec::clone_plan("file:///repo", std::path::Path::new("my_dep"), None).unwrap();
+        assert_eq!(plan.cwd, std::path::Path::new("."));
+        assert!(git_exec::clone_plan("file:///repo", std::path::Path::new("/"), None).is_none());
     }
 
     /// Create a bare git repo with a single commit, a tag, and a branch.
@@ -438,20 +401,6 @@ mod tests {
         (repo_dir, url, sha)
     }
 
-    fn run_git(dir: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
     fn get_git_sha(dir: &std::path::Path) -> String {
         let output = Command::new("git")
             .args(["rev-parse", "HEAD"])
@@ -463,11 +412,13 @@ mod tests {
 
     #[test]
     fn test_resolve_git_dep_with_tag() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -485,11 +436,13 @@ mod tests {
 
     #[test]
     fn test_resolve_git_dep_with_branch() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Branch("develop".to_string()),
@@ -503,11 +456,13 @@ mod tests {
 
     #[test]
     fn test_resolve_git_dep_with_rev() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Rev(expected_sha.clone()),
@@ -521,11 +476,13 @@ mod tests {
 
     #[test]
     fn test_rev_starting_with_dash_is_rejected() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, _sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let err = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Rev("--exec=touch owned".to_string()),
@@ -546,6 +503,7 @@ mod tests {
     /// before git runs and without leaving a checkout behind.
     #[test]
     fn test_tag_or_branch_starting_with_dash_is_rejected_before_clone() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, _sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
@@ -554,7 +512,7 @@ mod tests {
             GitReference::Tag("--upload-pack=touch owned".to_string()),
             GitReference::Branch("--upload-pack=touch owned".to_string()),
         ] {
-            let err = resolve_git_dep("test_dep", &url, &reference, &project_root, None)
+            let err = resolve_git_dep(env, "test_dep", &url, &reference, &project_root, None)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -576,6 +534,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_symlink_out_of_the_checkout_is_rejected() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (repo, url, _sha) = create_test_repo();
         let outside = TempDir::new().unwrap();
         std::os::unix::fs::symlink(outside.path(), repo.path().join("src")).unwrap();
@@ -587,6 +546,7 @@ mod tests {
         let head = get_git_sha(repo.path());
 
         let err = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Rev(head),
@@ -609,9 +569,11 @@ mod tests {
     /// BT-5425: an option-looking ssh host is refused by beamtalk, not by git.
     #[test]
     fn test_option_like_ssh_host_is_rejected_before_git() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
         let err = resolve_git_dep(
+            env,
             "sshpkg",
             "ssh://-oProxyCommand=touch${IFS}owned/x",
             &GitReference::Tag("v0.1.0".to_string()),
@@ -629,12 +591,14 @@ mod tests {
 
     #[test]
     fn test_skip_reclone_when_lockfile_matches() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         // First clone
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -657,6 +621,7 @@ mod tests {
         };
 
         let result2 = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -678,12 +643,14 @@ mod tests {
     /// whatever commit the reference resolves to now.
     #[test]
     fn test_reclone_then_lock_mismatch_fails() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, _expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         // First clone
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -708,6 +675,7 @@ mod tests {
         };
 
         let err = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -735,6 +703,7 @@ mod tests {
     /// second commit while the lock still pins the first.
     #[test]
     fn test_fresh_clone_fails_when_tag_has_moved_since_locking() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (repo, url, first_sha) = create_test_repo();
 
         // Move the tag onto a second commit, as if the upstream maintainer
@@ -761,6 +730,7 @@ mod tests {
         };
 
         let err = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -784,6 +754,7 @@ mod tests {
     /// rather than silently following the branch tip on every fresh clone.
     #[test]
     fn test_fresh_clone_fails_when_branch_has_advanced_since_locking() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (repo, url, first_sha) = create_test_repo();
 
         // Advance the tracked branch past the commit that was locked.
@@ -806,6 +777,7 @@ mod tests {
         };
 
         let err = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Branch("develop".to_string()),
@@ -830,6 +802,7 @@ mod tests {
     /// here) would have mismatched.
     #[test]
     fn test_update_style_call_with_no_lock_entry_succeeds_despite_moved_tag() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (repo, url, first_sha) = create_test_repo();
 
         std::fs::write(repo.path().join("second.txt"), "content").unwrap();
@@ -843,6 +816,7 @@ mod tests {
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -863,11 +837,13 @@ mod tests {
     /// silently kept building the previously locked commit.
     #[test]
     fn test_reclone_when_requested_ref_differs_from_lock() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -889,6 +865,7 @@ mod tests {
         };
 
         let result2 = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Branch("develop".to_string()),
@@ -908,11 +885,13 @@ mod tests {
     /// remote must not license reusing the checkout.
     #[test]
     fn test_reclone_when_requested_url_differs_from_lock() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, expected_sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -933,6 +912,7 @@ mod tests {
         };
 
         let result2 = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v1.0.0".to_string()),
@@ -947,10 +927,12 @@ mod tests {
 
     #[test]
     fn test_resolve_git_dep_rejects_dangerous_url() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "evil",
             "ext::sh -c 'touch /tmp/beamtalk_pwned'",
             &GitReference::Tag("v1.0.0".to_string()),
@@ -963,10 +945,12 @@ mod tests {
 
     #[test]
     fn test_error_on_unreachable_url() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "bad_dep",
             "https://example.invalid/nonexistent/repo.git",
             &GitReference::Tag("v1.0.0".to_string()),
@@ -984,11 +968,13 @@ mod tests {
 
     #[test]
     fn test_error_on_nonexistent_tag() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_repo, url, _sha) = create_test_repo();
         let project_dir = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
 
         let result = resolve_git_dep(
+            env,
             "test_dep",
             &url,
             &GitReference::Tag("v99.99.99".to_string()),

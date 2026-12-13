@@ -7,7 +7,8 @@ use beamtalk_etf::{map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, analyse_module, class_name_pairs, extract_class_indexes,
+    AmbientContext, analyse_module, class_name_pairs, codegen_package, extract_class_indexes,
+    share_classes,
 };
 use crate::decode::{
     extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
@@ -20,6 +21,7 @@ use crate::respond::{
     compile_ok_response, diagnostic_error_response, error_response, format_codegen_error,
     with_verifier_warnings,
 };
+use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
 
 use super::inline_definitions::{derive_class_module_name, handle_inline_protocol_definition};
 
@@ -34,7 +36,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .and_then(term_to_bool)
         .unwrap_or(false);
 
-    let pre_class_hierarchy = extract_class_hierarchy(request);
+    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
     // A class/protocol-defining compile needs the ambient protocol
     // cache too, not just `diagnostics/3` — see `extract_protocol_registry`'s
     // doc. Without this, a live REPL `compile` of a class whose method
@@ -115,9 +117,9 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // Semantic analysis (also capturing `referenced_aliases`, shipped back in
     // the response so the Erlang side can populate `beamtalk_alias_xref`'s
     // alias-name -> dependent-class index at class install time) plus
-    // `@primitive` validation. The full `AnalysisResult` is threaded into
-    // codegen below via `CodegenOptions::with_analysis` so it doesn't re-derive
-    // the class hierarchy, semantic facts and inferred return types.
+    // `@primitive` validation. The full `AnalysedModule` is threaded into
+    // codegen below so it doesn't re-derive the prepared tree, class
+    // hierarchy, semantic facts and inferred return types.
     // BT-5800 (ADR 0070 §3): the same package class-name errors `beamtalk
     // build` reports, so `load_project` rejects what the build rejects.
     // Whole-file compiles of user code only; finalized with the other
@@ -128,15 +130,17 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         }
         _ => Vec::new(),
     };
+    let analysis_package = PackageContext::new()
+        .with_shared_classes(pre_class_hierarchy.clone())
+        .with_protocols(pre_loaded_protocols)
+        .with_protocol_defs(pre_loaded_protocol_defs)
+        .with_aliases(pre_loaded_aliases.clone());
     let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
         AmbientContext {
             known_vars: &[],
-            class_hierarchy: pre_class_hierarchy.clone(),
-            protocols: pre_loaded_protocols,
-            protocol_defs: pre_loaded_protocol_defs,
-            aliases: pre_loaded_aliases.clone(),
+            package: &analysis_package,
             scope: &scope,
             stdlib_mode,
             stdlib_shadowing: !stdlib_mode,
@@ -202,8 +206,11 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &warning_msgs,
             &class_superclass_index,
             class_module_index,
-            pre_class_hierarchy,
-            pre_loaded_aliases,
+            codegen_package(
+                &pre_class_hierarchy,
+                pre_loaded_aliases,
+                ProtocolSourceMap::new(),
+            ),
             module_name_override.as_deref(),
             stdlib_mode,
             &referenced_aliases,
@@ -224,20 +231,22 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
 
     // Generate Core Erlang
     let warning_msgs = warnings_from_diag_infos(&warnings);
-    let mut codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
-        .with_class_hierarchy(pre_class_hierarchy)
-        .with_pre_loaded_aliases(pre_loaded_aliases)
-        .with_source_path_opt(embedded_path.as_deref())
-        .with_protocol_sources(codegen_protocol_sources);
-    // Prepare the AST at the driver boundary using the same analysis handed off
-    // to codegen just below — codegen no longer schedules this writeback itself.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut module, &analysis);
-    codegen_options = codegen_options.with_analysis(analysis);
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-        &module,
+        .with_package(codegen_package(
+            &pre_class_hierarchy,
+            pre_loaded_aliases,
+            codegen_protocol_sources,
+        ))
+        .with_source_path_opt(embedded_path.as_deref());
+    // Lower the analysed (prepared) tree at the driver boundary; codegen
+    // compiles it as is.
+    let mut analysis = analysis;
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
+    match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+        analysis,
         codegen_options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_ok_response(

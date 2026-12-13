@@ -99,6 +99,10 @@ pub(crate) struct DiagInfo {
     /// (ADR 0105 Phase 1: the re-check orchestration filters
     /// findings by category).
     pub(crate) category: Option<String>,
+    /// What the diagnostic is about, as the compiler's typed subject (BT-6062),
+    /// so the workspace's live-edit recheck attributes it without parsing
+    /// `message`. `None` when the diagnostic carries none.
+    pub(crate) subject: Option<beamtalk_core::source_analysis::DiagnosticSubject>,
     /// Byte offset where the diagnosed span begins.
     pub(crate) start: u32,
     /// Byte offset where the diagnosed span ends.
@@ -125,6 +129,7 @@ pub(crate) fn partition_diagnostics(
             hint: d.hint.as_ref().map(ToString::to_string),
             severity: "error".to_string(),
             category: diag_category(d),
+            subject: d.subject.clone(),
             start: d.span.start(),
             end: d.span.end(),
         })
@@ -146,6 +151,7 @@ pub(crate) fn partition_diagnostics(
                 _ => "warning".to_string(),
             },
             category: diag_category(d),
+            subject: d.subject.clone(),
             start: d.span.start(),
             end: d.span.end(),
         })

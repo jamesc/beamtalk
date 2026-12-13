@@ -24,10 +24,11 @@ fn analyse_ext(preloaded: &[(&str, &str)], ext_src: &str) -> Vec<Diagnostic> {
     for (package, src) in preloaded {
         classes.extend(declared_by(package, src));
     }
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(classes);
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(classes);
-    analyse_full(&parse_bt(ext_src), ctx).diagnostics
+        .with_package(&package);
+    analyse_full(&parse_bt(ext_src), ctx).result.diagnostics
 }
 
 fn leaks(d: &[Diagnostic]) -> Vec<&Diagnostic> {
@@ -38,10 +39,12 @@ fn leaks(d: &[Diagnostic]) -> Vec<&Diagnostic> {
 
 /// The message the inline form of the same method produces, for comparison.
 fn inline_leak_message(class_src: &str) -> String {
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(declared_by("app", TOKEN_BUFFER));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by("app", TOKEN_BUFFER));
-    let d = analyse_full(&parse_bt(class_src), ctx).diagnostics;
+        .with_package(&package);
+    let d = analyse_full(&parse_bt(class_src), ctx).result.diagnostics;
     let hits = leaks(&d);
     assert_eq!(hits.len(), 1, "{d:?}");
     hits[0].message.to_string()
@@ -143,11 +146,13 @@ fn standalone_naming_another_packages_internal_class_stays_e0401_only() {
 fn same_file_extension_leak_is_reported_once() {
     // Folded into the class body, so the inline path reports it; the
     // standalone path must not report it a second time.
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(declared_by("app", TOKEN_BUFFER));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by("app", TOKEN_BUFFER));
+        .with_package(&package);
     let src = "Object subclass: Parser\n  go => 1\n\
                Parser >> tokenize: s :: String -> TokenBuffer => nil\n";
-    let d = analyse_full(&parse_bt(src), ctx).diagnostics;
+    let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     assert_eq!(leaks(&d).len(), 1, "{d:?}");
 }

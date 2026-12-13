@@ -13,6 +13,11 @@ Tests hot code reloading, actor migration, and module replacement.
 -include("beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
+%% BT-6081: a test of the change-wait timeout passes a short wait to the reload
+%% and a migration that outlasts it, instead of waiting out the 5 s default.
+-define(SHORT_WAIT, #{change_wait_ms => 200}).
+-define(SLOW_MIGRATION_MS, 700).
+
 %% gen_server callbacks for a minimal test actor used to exercise
 %% trigger_code_change/2,3 success paths via sys:change_code/4.
 -behaviour(gen_server).
@@ -388,7 +393,7 @@ test_field_migration_typed_no_default_class_adds_new_field() ->
 %% only for real actor spawns, and firing it during a code_change would
 %% double-report actor starts.
 test_field_migration_initialize_class_no_telemetry() ->
-    {ok, _} = application:ensure_all_started(telemetry),
+    ok = beamtalk_test_boot:telemetry(),
     %% The start/stop events are opt-in (BT-4997): without this the test would
     %% pass whatever the migration did.
     ok = beamtalk_telemetry:enable_lifecycle_events(),
@@ -654,7 +659,7 @@ code_change(_OldVsn, _State, {slow_fail, Ms}) ->
     timer:sleep(Ms),
     {error, slow_failure};
 code_change(_OldVsn, State, {slow, Ms}) ->
-    %% sleep: simulates a migration slower than sys:change_code's 5 s timeout
+    %% sleep: simulates a migration slower than the caller's change wait
     timer:sleep(Ms),
     {ok, State};
 code_change(_OldVsn, State, _Extra) ->
@@ -717,10 +722,12 @@ try_change_code_timeout_logs_error_and_resumes_when_change_finishes_test_() ->
         {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
         try
             {ok, 0, Failures} =
-                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {slow, 6500}),
+                beamtalk_hot_reload:trigger_code_change(
+                    ?MODULE, [Pid], {slow, ?SLOW_MIGRATION_MS}, ?SHORT_WAIT
+                ),
             ?assertEqual([{Pid, timeout}], Failures),
             ?awaitMessage({hot_reload_log_event, #{level := error}}, 1000),
-            %% The slow migration (6.5 s) is still running: suspended for now ...
+            %% The slow migration is still running: suspended for now ...
             ?assertEqual(suspended, sys_state(Pid)),
             %% ... and resumed by the worker once it finishes.
             ok = beamtalk_test_wait:until(fun() -> running =:= sys_state(Pid) end, 15000)
@@ -742,7 +749,9 @@ late_migration_failure_is_reported_test_() ->
         {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
         try
             {ok, 0, [{Pid, timeout}]} =
-                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {slow_fail, 6500}),
+                beamtalk_hot_reload:trigger_code_change(
+                    ?MODULE, [Pid], {slow_fail, ?SLOW_MIGRATION_MS}, ?SHORT_WAIT
+                ),
             ?awaitMessage(
                 {late_failure, ?MODULE, Pid, {error, {left_suspended, _}}}, 15000
             ),
@@ -823,7 +832,9 @@ slow_failing_migration_is_not_resumed_test_() ->
         unlink(Pid),
         try
             {ok, 0, [{Pid, timeout}]} =
-                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {slow_fail, 6000}),
+                beamtalk_hot_reload:trigger_code_change(
+                    ?MODULE, [Pid], {slow_fail, ?SLOW_MIGRATION_MS}, ?SHORT_WAIT
+                ),
             %% `status` is a system message, so it answers only after the failing
             %% migration has finished; the actor must still be suspended then.
             ?assertEqual(suspended, sys_state(Pid))
@@ -846,14 +857,17 @@ overlapping_reload_does_not_resume_a_failed_migration_test_() ->
         Parent = self(),
         spawn(fun() ->
             beamtalk_hot_reload:trigger_code_change(
-                ?MODULE, [Pid], {slow_fail_notify, 7000, Parent}
+                ?MODULE, [Pid], {slow_fail_notify, ?SLOW_MIGRATION_MS, Parent}, ?SHORT_WAIT
             )
         end),
         try
             ?awaitMessage(change_started, 5000),
-            %% Reload B queues behind A's migration; its caller gives up at 5 s.
+            %% Reload B queues behind A's migration; its caller gives up after the
+            %% short wait.
             {ok, 0, [{Pid, timeout}]} =
-                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {fail, second}),
+                beamtalk_hot_reload:trigger_code_change(
+                    ?MODULE, [Pid], {fail, second}, ?SHORT_WAIT
+                ),
             %% `status` is a system message: it answers only after A has failed and
             %% B's worker has retried (and failed too).
             ?assertEqual(suspended, sys_state(Pid))
@@ -877,14 +891,14 @@ overlapping_reload_reruns_the_later_migration_test_() ->
         Parent = self(),
         spawn(fun() ->
             beamtalk_hot_reload:trigger_code_change(
-                ?MODULE, [Pid], {slow_mark_notify, 6000, Parent, a}
+                ?MODULE, [Pid], {slow_mark_notify, ?SLOW_MIGRATION_MS, Parent, a}, ?SHORT_WAIT
             )
         end),
         try
             ?awaitMessage(change_started, 5000),
-            %% B's caller gives up at 5 s; its worker is queued behind A.
+            %% B's caller gives up after the short wait; its worker is queued behind A.
             {ok, 0, [{Pid, timeout}]} =
-                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {mark, b}),
+                beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], {mark, b}, ?SHORT_WAIT),
             ok = beamtalk_test_wait:until(
                 fun() ->
                     running =:= sys_state(Pid) andalso

@@ -9,24 +9,7 @@
 //! guard is the contract. These tests run the full-analysis path, the only
 //! one that sees the protocol registry.
 
-use super::{assert_compiles_through_erlc, parse_normalised};
-use beamtalk_core::semantic_analysis::{AnalysisContext, analyse_full};
-
-fn codegen_with_full_analysis(src: &str) -> String {
-    let (module, diagnostics) = parse_normalised(src);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
-        "fixture failed to parse: {diagnostics:?}"
-    );
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
-    )
-    .expect("codegen should succeed")
-}
+use super::{assert_compiles_through_erlc, codegen_with_full_analysis};
 
 /// The caller (first class: `generate_module` compiles only that one) sends
 /// `protoLabel` to a `Namer`-typed parameter.

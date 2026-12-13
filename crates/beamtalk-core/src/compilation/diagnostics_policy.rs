@@ -670,7 +670,7 @@ pub fn compute_diagnostics_with_known_vars(
         module,
         crate::semantic_analysis::AnalysisContext::default().with_known_vars(known_vars),
     );
-    all_diagnostics.extend(analysis_result.diagnostics);
+    all_diagnostics.extend(analysis_result.result.diagnostics);
     // No `[diagnostics]` table on this path: opt-in lints stay off. Every
     // `@expect` category is validated, as `apply_expect_directives` does.
     finalize_diagnostics(
@@ -935,13 +935,13 @@ fn collect_method_directives(
 /// run (a protocol with no users, or a `beamtalk lint <subset>` run that
 /// skipped them, must not turn a valid `@expect` into a warning).
 pub fn apply_protocol_expect_directives(
-    protocols: &[crate::ast::ProtocolDefinition],
+    protocols: &[impl std::borrow::Borrow<crate::ast::ProtocolDefinition>],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // Directives per protocol name; first definition wins, like
     // `ProtocolRegistry::add_pre_loaded` and the protocol source map.
     let mut by_protocol: BTreeMap<&str, Vec<ExpectDirectiveEntry>> = BTreeMap::new();
-    for protocol in protocols {
+    for protocol in protocols.iter().map(std::borrow::Borrow::borrow) {
         by_protocol
             .entry(protocol.name.name.as_str())
             .or_insert_with(|| {

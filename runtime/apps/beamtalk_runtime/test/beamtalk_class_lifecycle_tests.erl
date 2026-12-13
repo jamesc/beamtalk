@@ -25,10 +25,7 @@ setup() ->
     beamtalk_test_boot:registry(),
     beamtalk_class_shadow_flags:mark_ready(),
     beamtalk_protocol_registry:init(),
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     ok.
 
 teardown(_) ->

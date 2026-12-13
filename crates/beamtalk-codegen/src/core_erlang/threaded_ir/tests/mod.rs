@@ -22,6 +22,7 @@
 //! - [`local_rebind`] — ADR 0131 §2 `LocalRebind` lowering per (frame mode ×
 //!   membership), and the `ConstructTuple`/`DiscardLocals`/`MethodBody`/
 //!   `BranchArm` nodes
+//! - [`direct_params_family`] — BT-6096 `DirectParamsFamilyNotCarried` over a letrec loop
 //! - [`fold_family`] — BT-3827 `FoldFamilyNotCarried` over fold lambda bodies
 //! - [`fold_locals`] — BT-3863 `FoldLocalsNotCarried` over fold lambda bodies
 //! - [`nlr_throw`] — the `NlrThrow` node's rendering and `NlrThrowWithoutSlot`
@@ -58,6 +59,7 @@ fn lower_and_render(ir: &[ThreadedStmt]) -> Document<'static> {
 mod catch_boundary;
 mod class_method_scope;
 mod close_and_value;
+mod direct_params_family;
 mod dual_run;
 mod ensure_catch;
 mod fold_family;

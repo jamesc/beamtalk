@@ -52,6 +52,9 @@ TestResult is a tagged map:
     result_to_json/1
 ]).
 
+%% Profiling a whole run (BT-6061)
+-export([profile_run/1, attach_profile/2]).
+
 -type test_result() :: #{?BT_CLASS_TAG_KEY := 'TestResult', atom() => term()}.
 -export_type([test_result/0]).
 
@@ -490,7 +493,7 @@ result_to_json(
             <<"duration">> => Duration,
             <<"tests">> => [serialize_test_result(T) || T <- Tests]
         },
-        iolist_to_binary(json:encode(JsonStruct))
+        iolist_to_binary(json:encode(with_profile_json(JsonStruct, Result)))
     catch
         Class:Reason:Stacktrace ->
             ?LOG_ERROR(
@@ -501,6 +504,30 @@ result_to_json(
             ),
             degraded_result_json(Result, Reason)
     end.
+
+-doc """
+Run a whole test run under a profile (BT-6061): `Run` answers a `test_result()`;
+the result comes back with a `profile` key holding the report
+(`beamtalk_tracing:run_profiled/2`, value left out) of what the run cost. Used
+by `beamtalk test --profile` and the REPL `test`/`test-all` ops, so both report
+the same table. The stats are on for the run and restored after it.
+""".
+-spec profile_run(fun(() -> test_result())) -> test_result().
+profile_run(Run) ->
+    Report = beamtalk_tracing:run_profiled(Run, beamtalk_tracing:default_profile_top()),
+    attach_profile(maps:get(value, Report), Report).
+
+-doc "Put a profile report (its `value` left out) on a result as its `profile`.".
+-spec attach_profile(test_result(), map()) -> test_result().
+attach_profile(Result, Report) ->
+    Result#{profile => maps:remove(value, Report)}.
+
+-doc "Add the `profile` document to a result's JSON when the run was profiled.".
+-spec with_profile_json(map(), map()) -> map().
+with_profile_json(Json, #{profile := Report}) ->
+    Json#{<<"profile">> => beamtalk_tracing:profile_json(Report)};
+with_profile_json(Json, _Result) ->
+    Json.
 
 -doc """
 Counts-only JSON used when the full result document can't be encoded.
@@ -549,9 +576,17 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
             _ ->
                 Base0
         end,
+    %% BT-6080: seconds the test took, for the slowest-test summary.
+    Base2 =
+        case Test of
+            #{duration := Seconds} when is_number(Seconds) ->
+                Base#{<<"duration">> => Seconds};
+            _ ->
+                Base
+        end,
     case Test of
         #{error := Error} ->
-            Base1 = Base#{<<"error">> => error_text(Error)},
+            Base1 = Base2#{<<"error">> => error_text(Error)},
             case Test of
                 #{frames := Frames} when is_list(Frames) ->
                     Base1#{<<"frames">> => [serialize_frame(F) || F <- Frames]};
@@ -559,7 +594,7 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
                     Base1
             end;
         _ ->
-            Base
+            Base2
     end.
 
 -doc """
@@ -644,14 +679,14 @@ run_class_by_name(ClassName) ->
             make_test_result(0, 0, 0, 0, 0.0, []);
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = beamtalk_test_case:run_suite_lifecycle(
+            Timed = beamtalk_test_case:run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        beamtalk_test_case:run_test_method(
+                        beamtalk_test_case:run_test_method_timed(
                             ClassName, Module, Method, FlatMethods, SuiteFixture
                         )
                      || Method <- TestMethods
@@ -660,7 +695,7 @@ run_class_by_name(ClassName) ->
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            Structured = beamtalk_test_case:structure_results(ClassName, Results, Duration),
+            Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
             structured_to_test_result(Structured)
     end.
 
@@ -669,14 +704,14 @@ run_class_by_name(ClassName) ->
 run_method_by_name(ClassName, TestName) ->
     {_TestMethods, FlatMethods, Module} = discover_methods_via_registry(ClassName),
     StartTime = erlang:monotonic_time(millisecond),
-    Results = beamtalk_test_case:run_suite_lifecycle(
+    Timed = beamtalk_test_case:run_suite_lifecycle(
         ClassName,
         Module,
         FlatMethods,
         [TestName],
         fun(SuiteFixture) ->
             [
-                beamtalk_test_case:run_test_method(
+                beamtalk_test_case:run_test_method_timed(
                     ClassName, Module, TestName, FlatMethods, SuiteFixture
                 )
             ]
@@ -684,7 +719,7 @@ run_method_by_name(ClassName, TestName) ->
     ),
     EndTime = erlang:monotonic_time(millisecond),
     Duration = (EndTime - StartTime) / 1000.0,
-    Structured = beamtalk_test_case:structure_results(ClassName, Results, Duration),
+    Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
     structured_to_test_result(Structured).
 
 -doc """
@@ -1018,27 +1053,8 @@ mutating the image behind a pane that says the run stopped.
 -spec spawn_class_worker(atom(), pid(), reference()) -> {pid(), reference()}.
 spawn_class_worker(ClassName, Parent, Ref) ->
     {Pid, MonRef} = spawn_class_worker_process(ClassName, Parent, Ref),
-    _ = spawn(fun() -> kill_with_runner(Parent, Pid) end),
+    _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Pid) end),
     {Pid, MonRef}.
-
--doc """
-Kill `Worker` if `Runner` dies before it; return once either is gone. A
-process already gone when monitored yields an immediate `noproc` `DOWN`, so
-neither ordering race leaves the worker running or this watcher waiting.
-""".
--spec kill_with_runner(pid(), pid()) -> ok.
-kill_with_runner(Runner, Worker) ->
-    RunnerRef = erlang:monitor(process, Runner),
-    WorkerRef = erlang:monitor(process, Worker),
-    receive
-        {'DOWN', WorkerRef, process, Worker, _} ->
-            erlang:demonitor(RunnerRef, [flush]),
-            ok;
-        {'DOWN', RunnerRef, process, Runner, _} ->
-            exit(Worker, kill),
-            erlang:demonitor(WorkerRef, [flush]),
-            ok
-    end.
 
 -spec spawn_class_worker_process(atom(), pid(), reference()) -> {pid(), reference()}.
 spawn_class_worker_process(ClassName, Parent, Ref) ->

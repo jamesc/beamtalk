@@ -643,6 +643,14 @@ impl RequestBuilder {
         Self::no_param("test-all")
     }
 
+    /// Mark a `test` / `test-all` request as profiled (BT-6061): the reply's
+    /// results carry a `profile` report of the slowest methods of the run.
+    #[must_use]
+    pub fn profiled(mut request: serde_json::Value) -> serde_json::Value {
+        request["profile"] = serde_json::Value::Bool(true);
+        request
+    }
+
     // --- Documentation operations ---
 
     /// Build an `erlang-help` request.
@@ -773,6 +781,34 @@ impl RequestBuilder {
     #[must_use]
     pub fn disable_tracing() -> serde_json::Value {
         Self::no_param("disable-tracing")
+    }
+
+    /// Build an `enable-stats` request (BT-5984).
+    #[must_use]
+    pub fn enable_stats() -> serde_json::Value {
+        Self::no_param("enable-stats")
+    }
+
+    /// Build a `disable-stats` request (BT-5984).
+    #[must_use]
+    pub fn disable_stats() -> serde_json::Value {
+        Self::no_param("disable-stats")
+    }
+
+    /// Build a `profile` request (BT-6061): evaluate `code` under
+    /// `Tracing profile:` and report its slowest methods. `top` is the row count
+    /// (the server's default when `None`).
+    #[must_use]
+    pub fn profile(code: &str, top: Option<u32>) -> serde_json::Value {
+        let mut req = serde_json::json!({
+            "op": "profile",
+            "id": next_msg_id(),
+            "code": code
+        });
+        if let Some(n) = top {
+            req["top"] = serde_json::json!(n);
+        }
+        req
     }
 
     /// Build a `get-traces` request with optional filters (ADR 0069).
@@ -1395,6 +1431,32 @@ mod tests {
     }
 
     #[test]
+    fn profile_request_carries_code_and_optional_top() {
+        let req = RequestBuilder::profile("Counter spawn", None);
+        assert_eq!(req["op"], "profile");
+        assert_eq!(req["code"], "Counter spawn");
+        assert!(req.get("top").is_none());
+        let req = RequestBuilder::profile("1 + 1", Some(3));
+        assert_eq!(req["top"], 3);
+    }
+
+    #[test]
+    fn profiled_marks_a_test_request() {
+        let req = RequestBuilder::profiled(RequestBuilder::test_all());
+        assert_eq!(req["op"], "test-all");
+        assert_eq!(req["profile"], true);
+        let req = RequestBuilder::profiled(RequestBuilder::test_class("CounterTest"));
+        assert_eq!(req["class"], "CounterTest");
+        assert_eq!(req["profile"], true);
+    }
+
+    #[test]
+    fn enable_and_disable_stats_requests_have_correct_op() {
+        assert_eq!(RequestBuilder::enable_stats()["op"], "enable-stats");
+        assert_eq!(RequestBuilder::disable_stats()["op"], "disable-stats");
+    }
+
+    #[test]
     fn get_traces_all_none_has_only_op() {
         let req = RequestBuilder::get_traces(None, None, None, None, None, None);
         assert_eq!(req["op"], "get-traces");
@@ -1556,6 +1618,9 @@ mod tests {
             RequestBuilder::test_class("C"),
             RequestBuilder::test_file("f"),
             RequestBuilder::test_all(),
+            RequestBuilder::profiled(RequestBuilder::test_all()),
+            RequestBuilder::profiled(RequestBuilder::test_class("C")),
+            RequestBuilder::profile("c", Some(1)),
             RequestBuilder::erlang_help("m", Some("f")),
             RequestBuilder::describe(),
             RequestBuilder::health(),
@@ -1567,6 +1632,8 @@ mod tests {
             RequestBuilder::reload_findings(),
             RequestBuilder::enable_tracing(),
             RequestBuilder::disable_tracing(),
+            RequestBuilder::enable_stats(),
+            RequestBuilder::disable_stats(),
             RequestBuilder::get_traces(
                 Some("a"),
                 Some("s"),

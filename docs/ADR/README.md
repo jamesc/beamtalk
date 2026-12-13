@@ -185,6 +185,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0156](0156-single-home-for-actor-state-in-compiled-methods.md) | A Single Home for Actor State in Compiled Methods | Implemented (2026-12-11) | 2026-12-09 |
 | [0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) | One Owner for Live-Image Edits and Per-Request Jobs in the Workspace | Accepted (2026-12-09) | 2026-12-09 |
 | [0158](0158-class-row-as-single-store-for-class-facts.md) | The ETS Class Row as the Single Store for Class Facts, and the Future of the Per-Class Process | Accepted (partially) | 2026-12-09 |
+| [0159](0159-how-tests-are-built-split-and-run.md) | How Tests Are Built, Split and Run in CI and Locally ([evidence](0159-test-build-split-run-evidence.md)) | Accepted | 2026-12-12 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

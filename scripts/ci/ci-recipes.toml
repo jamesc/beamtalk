@@ -1,0 +1,179 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6047: which `just` recipes each ci.yml job runs, and which of them `just ci`
+# deliberately does not.
+#
+# `scripts/ci/check_ci_recipes.py` (`just check-ci-recipes`, part of `lint`) fails
+# when
+#   * a [jobs] row differs from what ci.yml (plus the composite actions it uses)
+#     actually calls;
+#   * ci.yml calls a recipe that `just ci` does not reach and that is not in
+#     [ci_only];
+#   * a [ci_only] entry has no reason, is not called by ci.yml, or is in fact
+#     reachable from `just ci`.
+# Add a recipe to a job here when you add it to ci.yml, and put it in `ci` (the
+# ci-group-* recipes in the Justfile) unless it cannot run on a dev machine.
+
+[jobs]
+test-corpus = ["build-stdlib", "test-corpus"]
+docs-checks = ["lint-docs-refs", "lint-env-docs"]
+lint = [
+  "check-codegen-boundary",
+  "check-surface-drift",
+  "clippy",
+  "dialyzer-specs",
+  "fmt-check",
+  "lint-repo",
+  "test-github-extension",
+  "test-grammar",
+]
+test-rust = [
+  "build",
+  "check-cli-reference",
+  "check-rust-linux-partition",
+  "check-slow-cli-tier",
+  "test-fixture-readers",
+  "test-hermetic-home",
+  "test-rust-shard",
+]
+test-vscode = ["test-vscode"]
+test-desktop = ["test-desktop"]
+check-release-build = ["check-release-build"]
+core-diff-modes = ["core-diff-modes", "core-diff-relocation"]
+otp-matrix = ["otp-matrix"]
+test-beam = [
+  "build",
+  "build-examples",
+  "test-bunit",
+  "test-examples",
+  "test-metamorphic",
+  "test-stdlib",
+]
+test-runtime = ["build", "test-runtime"]
+test-runtime-order = ["test-isolation"]
+test-dialyzer = ["build", "dialyzer", "dialyzer-specs"]
+test-integration-a = [
+  "build",
+  "test-learn",
+  "test-repl-protocol",
+  "verify-generated-builtins",
+]
+test-integration-b = ["build", "test-integration", "test-mcp", "test-parity"]
+
+# Recipes ci.yml calls that `just ci` does not reach, each with the reason.
+[ci_only]
+test-desktop = "needs the Tauri system packages (webkit2gtk-4.1, glib, gtk3) that a dev machine does not have; ci.yml installs them per platform"
+otp-matrix = "prints the OTP version matrix for a CI job to fan out over; there is nothing to run locally"
+check-rust-linux-partition = "proves the `slice:i/N` shards of the CI `test-rust` job cover the fast tier exactly once (BT-6076); `just ci` runs `test-rust` unsharded, so there is no partition to check locally"
+test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
+test-isolation = "runs the EUnit suites in an order `test-runtime` never uses, 6 minutes per mode (BT-6051); CI scopes it to the node a diff touches (`changes.erlang_order`), so there is no single run for `just ci` to repeat, which already runs the one-node `test-runtime`"
+
+# Recipes `ci` reaches that `ci-changed` never runs, each with the reason.
+[ci_changed_skips]
+verify-threaded-ir = "`ci-changed` runs `test`, whose test-stdlib and test-bunit already hit every ThreadedIr verify() in the dev profile (BT-3149); the census pass would only recompile the same corpus"
+
+# BT-6048: recipes the Unix `ci` reaches that the Windows `ci` (the `[windows] ci:` list
+# in the Justfile) does not, each group with its reason. `just check-ci-recipes` fails when
+# the two lists differ and a recipe is on neither side of this table.
+
+[[windows_ci_skips]]
+reason = "The recipe is Unix-only (`just_recipes.py unix-only`, bash/escript/npm tooling): on Windows it prints `skipped on Windows (covered by Linux CI)` and Linux CI runs it."
+recipes = [
+  "lint-banned-patterns",
+  "lint-binary-literal-encoding",
+  "lint-cluster-gate",
+  "lint-compiler-made-names",
+  "lint-coverage-skips",
+  "lint-duplicate-erlang-modules",
+  "lint-eunit-timeouts",
+  "lint-nlr-tuple-matches",
+  "lint-old-style-catch",
+  "lint-removed-facade-names",
+  "lint-test-hygiene",
+  "lint-workaround-comments",
+  "test-check-stdlib-class-beams",
+  "test-determine-version",
+  "test-github-extension",
+  "test-grammar",
+  "test-lint-eunit-timeouts",
+  "test-lint-stamp",
+  "test-liveview-workspace-files",
+  "test-publish-guard",
+  "test-publish-rolling-release",
+  "test-refresh-edge",
+  "test-setup-cloud",
+  "test-sign-macos-nested-binaries",
+  "test-uat-dispatch-payload",
+  "test-vscode",
+  "test-vscode-marketplace",
+  "dialyzer-specs",
+]
+
+[[windows_ci_skips]]
+reason = "Platform-independent repo checks, lints and tooling tests (they read sources, Python and shell scripts): ci.yml's `lint` job runs them on Linux, and the Windows leg of ci-platforms.yml runs `platform-lint` instead."
+recipes = [
+  "check-ci-recipes",
+  "check-cli-reference",
+  "check-codegen-boundary",
+  "check-dependabot",
+  "check-lint-parity",
+  "check-pins",
+  "lint",
+  "lint-repo",
+  "lint-rust",
+  "lint-erlang",
+  "lint-js",
+  "lint-beamtalk",
+  "lint-beamtalk-stdlib",
+  "lint-elixir",
+  "lint-docs-refs",
+  "lint-env-docs",
+  "lint-path-test-modules",
+  "fmt-check-beamtalk",
+  "fmt-check-elixir",
+  "fmt-check-erlang",
+  "fmt-check-js",
+  "test-cache-keys",
+  "test-check-ci-recipes",
+  "test-ci-ok",
+  "test-core-diff-normalise",
+  "test-just-recipes",
+  "test-promote-verify",
+  "test-threading-mode-histogram",
+  "test-version-ahead",
+  "test-vs-elixir-nightly",
+  "test-workflow-paths",
+  "verify-generated-builtins",
+]
+
+[[windows_ci_skips]]
+reason = "Release builds and install smoke tests: ci.yml runs them on Linux (check-release-build, test-install); Windows packaging is exercised by nightly.yml and release.yml."
+recipes = [
+  "build-release",
+  "build-rust-release",
+  "check-release-build",
+  "install",
+  "test-install",
+  "test-install-script",
+]
+
+[[windows_ci_skips]]
+reason = "Core Erlang snapshot diffs across worktrees: core-diff.yml and ci.yml's core-diff-modes job run them on Linux."
+recipes = [
+  "core-diff-modes",
+  "core-diff-relocation",
+  "core-diff-snapshot",
+]
+
+[[windows_ci_skips]]
+reason = "Suites that boot the BEAM runtime, Dialyzer and the examples: ci.yml runs them on Linux (test-beam, test-dialyzer, test-cluster, test-rust); the Windows leg runs the full EUnit and BUnit suites nightly only (testing-strategy.md)."
+recipes = [
+  "coverage-build",
+  "dialyzer",
+  "test-cluster",
+  "test-examples",
+  "build-examples",
+  "test-learn",
+  "test-hermetic-home",
+]

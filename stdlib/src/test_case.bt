@@ -91,6 +91,27 @@ Value subclass: TestCase
   /// ```
   class serial -> Boolean => false
 
+  /// Per-test timeout overrides, in milliseconds, keyed by test selector.
+  ///
+  /// A test that runs past its timeout is stopped and fails with a message
+  /// naming the class, the selector and the limit; the rest of the class still
+  /// runs. The default is far above a normal test (see
+  /// `docs/development/testing-strategy.md`, "Test timeouts"), so a raise is
+  /// rare: first try to make the test faster. Override to raise the limit for
+  /// the named tests only.
+  ///
+  /// Each test (`setUp`, the test and `tearDown`) runs in its own process, not
+  /// the caller's: it does not see the caller's process dictionary (REPL
+  /// session context), and a resource `setUpOnce` creates that only its owner
+  /// may write cannot be written from a test.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// TestCase subclass: ReindexTest
+  ///   class testTimeouts -> Dictionary => #{#testFullReindex => 60000}
+  /// ```
+  class testTimeouts -> Dictionary => #{}
+
   // === Fixture lifecycle ===
 
   /// Prepare the test fixture. Called before each test method.

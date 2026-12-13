@@ -43,14 +43,7 @@ setup() ->
     %% Use an already-running supervised server when one exists (the runtime app
     %% starts the bus under the supervisor); otherwise stand a fresh one up for
     %% tests that run outside the application.
-    Pid =
-        case whereis(beamtalk_announcements) of
-            undefined ->
-                {ok, P} = beamtalk_announcements:start_link(),
-                P;
-            P ->
-                P
-        end,
+    {_, Pid} = beamtalk_test_boot:ensure_server(beamtalk_announcements),
     clear_all_subscriptions(),
     Pid.
 
@@ -75,6 +68,7 @@ clear_all_subscriptions() ->
             beamtalk_announcements:delivery_pids()
         ),
         ets:delete_all_objects(beamtalk_announcement_delivery),
+        %% White-box: resets the bus's monitor map (record field 2) and delivery-process map (field 3); no public reset exists, and none should be added only for tests.
         sys:replace_state(beamtalk_announcements, fun(S) ->
             %% Clear the in-state monitor map (record field 2) and the delivery
             %% process map (field 3).
@@ -1085,18 +1079,16 @@ announce_with_remote_subscriber_test_() ->
 %% their own setup that ensures a fresh bus exists after the test completes,
 %% avoiding interference with other test fixtures.
 heir_crash_survival_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% The live runtime is supervising the singleton bus. This test needs
-            %% exclusive control of the bus lifecycle (stop + kill + restart),
-            %% which would fight the supervisor (restart intensity, already_started
-            %% races) and orphan the heir'd tables onto the real supervisor,
-            %% destabilising sibling children. Exercised in the standalone EUnit
-            %% context where no supervisor owns the bus.
-            {"heir crash-survival (skipped: live runtime supervises the bus)", ?_test(ok)};
-        undefined ->
-            heir_crash_survival_impl()
-    end.
+    %% The live runtime is supervising the singleton bus. This test needs
+    %% exclusive control of the bus lifecycle (stop + kill + restart),
+    %% which would fight the supervisor (restart intensity, already_started
+    %% races) and orphan the heir'd tables onto the real supervisor,
+    %% destabilising sibling children. Exercised in the standalone EUnit
+    %% context where no supervisor owns the bus.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir crash-survival (skipped: live runtime supervises the bus)",
+        fun heir_crash_survival_impl/0
+    ).
 
 heir_crash_survival_impl() ->
     {timeout, 15,
@@ -1185,14 +1177,10 @@ heir_crash_survival_impl() ->
 %% Verifies that a subscriber which dies *after* restart is still auto-pruned via
 %% the re-armed monitor. This confirms re-arm actually wires up working monitors.
 heir_rearm_monitor_fires_on_later_death_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% See heir_crash_survival_test_/0 — skipped under the live runtime;
-            %% exercised in the standalone EUnit context.
-            {"heir re-arm monitor (skipped: live runtime supervises the bus)", ?_test(ok)};
-        undefined ->
-            heir_rearm_monitor_fires_on_later_death_impl()
-    end.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir re-arm monitor (skipped: live runtime supervises the bus)",
+        fun heir_rearm_monitor_fires_on_later_death_impl/0
+    ).
 
 heir_rearm_monitor_fires_on_later_death_impl() ->
     {timeout, 15,
@@ -1258,15 +1246,10 @@ heir_rearm_monitor_fires_on_later_death_impl() ->
 %% in init. The remote row is re-monitored (cross-node monitor) and left to the
 %% `DOWN` for cleanup; the live local subscription must survive and keep working.
 heir_rearm_with_remote_subscriber_test_() ->
-    case whereis(beamtalk_runtime_sup) of
-        Sup when is_pid(Sup) ->
-            %% See heir_crash_survival_test_/0 — skipped under the live runtime;
-            %% exercised in the standalone EUnit context.
-            {"heir re-arm with remote subscriber (skipped: live runtime supervises the bus)",
-                ?_test(ok)};
-        undefined ->
-            heir_rearm_with_remote_subscriber_impl()
-    end.
+    beamtalk_test_boot:skip_if_runtime_supervised(
+        "heir re-arm with remote subscriber (skipped: live runtime supervises the bus)",
+        fun heir_rearm_with_remote_subscriber_impl/0
+    ).
 
 heir_rearm_with_remote_subscriber_impl() ->
     {timeout, 15,
@@ -1405,6 +1388,7 @@ run_handler_arity0_test_() ->
         %% Async path: announce/2 → deliver/3 → claim_row not_found → ok
         ?_test(begin
             SubRef = make_ref(),
+            %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
             true = ets:insert(
                 beamtalk_announcement_by_class,
                 {{beamtalk_system_announcer, 'OrphanAsyncEvent', SubRef}}
@@ -1414,6 +1398,7 @@ run_handler_arity0_test_() ->
         %% Sync path: announceAndWait/2 → do_announce_and_wait → claim_row not_found → skip
         ?_test(begin
             SubRef2 = make_ref(),
+            %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
             true = ets:insert(
                 beamtalk_announcement_by_class,
                 {{beamtalk_system_announcer, 'OrphanSyncEvent', SubRef2}}
@@ -1437,6 +1422,7 @@ a_remote_pid() ->
 %% asserts, and the direct insert also models the heir-surviving stale row.
 insert_subscription_row(Class, Pid, Handler, Once) ->
     SubRef = make_ref(),
+    %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
     true = ets:insert(
         beamtalk_announcement_subs,
         {SubRef, beamtalk_system_announcer, Class, Pid, Handler, Once}
@@ -1489,13 +1475,8 @@ stop_idle(Pid) ->
 %% Ensure the bus process is registered and running. Used by the heir tests that
 %% operate independently of the `{setup, ...}` fixtures.
 ensure_bus() ->
-    case whereis(beamtalk_announcements) of
-        undefined ->
-            {ok, _} = beamtalk_announcements:start_link(),
-            ok;
-        _Pid ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    ok.
 
 %% Stop any running bus and delete existing ETS tables so a fresh bus can be
 %% started with the correct heir. Used by heir tests that need to control the
@@ -1512,6 +1493,7 @@ stop_existing_bus() ->
     end,
     %% Delete any leftover tables so they get recreated with the correct heir.
     try
+        %% White-box: drops the announcement tables so they are recreated with the correct heir.
         ets:delete(beamtalk_announcement_subs)
     catch
         _:_ -> ok
@@ -1528,13 +1510,9 @@ stop_existing_bus() ->
 %% app running), returns `existing` and `stop_heir_process/1` is a no-op.
 %% Otherwise starts one, unlinked from the test process.
 ensure_heir_process() ->
-    case whereis(beamtalk_ets_heir) of
-        undefined ->
-            {ok, Pid} = beamtalk_ets_heir:start_link(),
-            unlink(Pid),
-            {started, Pid};
-        _Pid ->
-            existing
+    case beamtalk_test_boot:ensure_server(beamtalk_ets_heir, [], #{unlink => true}) of
+        {started, _} = Started -> Started;
+        {running, _} -> existing
     end.
 
 stop_heir_process(existing) ->
@@ -2207,6 +2185,7 @@ do_once_orphan_follows_subscriber() ->
     ?assert(is_pid(DeliveryPid)),
     %% What an announcer killed between `claim_row` and the send leaves behind.
     [{SubRef, Ref, Class, Sub, _, true}] = ets:take(beamtalk_announcement_subs, SubRef),
+    %% White-box on purpose: leaves what an announcer killed between `claim_row` and the send leaves behind.
     true = ets:delete(beamtalk_announcement_by_class, {Ref, Class, SubRef}),
     ?assert(is_process_alive(DeliveryPid)),
     beamtalk_test_proc:kill_and_wait(Sub),
@@ -2592,6 +2571,7 @@ adopt_without_row_test_() ->
                             fun({SubRef, Class}) ->
                                 [{SubRef, Ref, Class, Sub, _, _}] =
                                     ets:take(beamtalk_announcement_subs, SubRef),
+                                %% White-box on purpose: reproduces what each announcer crash window leaves in the by-class index.
                                 true = ets:delete(
                                     beamtalk_announcement_by_class, {Ref, Class, SubRef}
                                 )
@@ -2629,6 +2609,7 @@ delivery_exit_without_table_test_() ->
                         SubRef, {bus, erlang:monitor(process, Bus)}, SubMon
                     )
                 end),
+                %% White-box on purpose: plants a delivery row, then hides the table, to test a delivery process exiting after the table is gone (BT-6021).
                 true = ets:insert(beamtalk_announcement_delivery, {SubRef, Pid}),
                 Table = beamtalk_announcement_delivery,
                 Hidden = beamtalk_announcement_delivery_hidden,
@@ -2642,6 +2623,7 @@ delivery_exit_without_table_test_() ->
                     end
                 after
                     Table = ets:rename(Hidden, Table),
+                    %% White-box: removes the delivery row planted above.
                     ets:delete(Table, SubRef)
                 end
             end)}

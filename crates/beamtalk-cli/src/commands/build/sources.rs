@@ -4,7 +4,9 @@
 //! Source-file discovery, module-name computation, and per-file Core Erlang /
 //! BEAM compilation (Pass 2).
 
-use crate::beam_compiler::{BeamCompiler, CompileContext, compile_source_with_bindings};
+use crate::beam_compiler::{
+    BeamCompiler, BeamProfile, CompileContext, compile_source_with_bindings,
+};
 use beamtalk_core::file_walker::{FileWalker, collect_project_source_files};
 use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -114,12 +116,12 @@ pub(crate) fn package_module_name(
 /// package naming convention for package builds) and the corresponding
 /// `.core` output path.
 pub(crate) fn compute_file_module_pairs(
-    env: &BuildEnvironment,
+    build_env: &BuildEnvironment,
 ) -> Result<Vec<(Utf8PathBuf, String, Utf8PathBuf)>> {
-    let pkg_manifest = env.pkg_manifest();
+    let pkg_manifest = build_env.pkg_manifest();
     let mut pairs = Vec::new();
 
-    for file in &env.source_files {
+    for file in &build_env.source_files {
         let stem = file
             .file_stem()
             .ok_or_else(|| miette::miette!("File '{}' has no name", file))?;
@@ -135,11 +137,11 @@ pub(crate) fn compute_file_module_pairs(
         // ADR 0026: Package mode uses bt@{package}@{relative_path} naming
         // ADR 0016: Single-file mode uses bt@{module} naming
         let module_name = if let Some(pkg) = pkg_manifest {
-            package_module_name(file, env.source_root.as_deref(), &pkg.name)?
+            package_module_name(file, build_env.source_root.as_deref(), &pkg.name)?
         } else {
             crate::commands::util::bt_module_name_from_stem(stem)
         };
-        let core_file = env.build_dir.join(format!("{module_name}.core"));
+        let core_file = build_env.build_dir.join(format!("{module_name}.core"));
         pairs.push((file.clone(), module_name, core_file));
     }
 
@@ -229,6 +231,7 @@ pub(crate) fn compile_file(
 pub(crate) fn compile_to_beam(
     build_dir: &Utf8Path,
     core_files: &[Utf8PathBuf],
+    optimize_beam: bool,
     changed_count: usize,
     unchanged_count: usize,
     total_files: usize,
@@ -249,7 +252,12 @@ pub(crate) fn compile_to_beam(
     let beam_count = if core_files.is_empty() {
         0
     } else {
-        let compiler = BeamCompiler::new(build_dir.to_path_buf());
+        let compiler =
+            BeamCompiler::new(build_dir.to_path_buf()).with_beam_profile(if optimize_beam {
+                BeamProfile::Optimized
+            } else {
+                BeamProfile::Dev
+            });
         let beam_files = compiler
             .compile_batch(core_files)
             .wrap_err("Failed to compile Core Erlang to BEAM")?;

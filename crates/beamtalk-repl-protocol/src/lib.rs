@@ -11,6 +11,12 @@
 //! backend. Having a single source of truth prevents the two clients from
 //! diverging when the protocol evolves.
 
+#[cfg(feature = "ws-client")]
+pub mod blocking;
+#[cfg(feature = "ws-client")]
+pub mod call;
+#[cfg(feature = "ws-client")]
+pub mod connection;
 pub mod format;
 pub mod frame_limit;
 pub mod handshake;

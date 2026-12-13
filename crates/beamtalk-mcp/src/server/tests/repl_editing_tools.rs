@@ -901,6 +901,8 @@ fn tool_router_registers_every_tool_exactly_once() {
         "search_classes",
         "enable_tracing",
         "disable_tracing",
+        "enable_stats",
+        "disable_stats",
         "get_traces",
         "export_traces",
         "actor_stats",
@@ -918,6 +920,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "list_changes",
         "dirty_methods",
         "precheck_method",
+        "profile",
         "recheck_image",
     ];
     for name in expected {

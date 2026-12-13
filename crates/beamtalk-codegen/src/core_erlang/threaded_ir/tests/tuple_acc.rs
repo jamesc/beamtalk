@@ -3,7 +3,7 @@
 
 //! ADR 0111 Phase C `TupleAcc` unpack invariants: flat
 //! unpack-mode-mismatch, early-exit accumulator liveness, the
-//! `select_tuple_acc`/`select_direct_params` structural exclusions, and the
+//! `ModeChoice::select` structural exclusions, and the
 //! `lower_and_render` shim for `TupleAccUnpack` rendering.
 
 use super::*;
@@ -33,30 +33,6 @@ fn verify_tuple_acc_unpack_invariant(
         span,
     );
     verify(std::slice::from_ref(&stmt))
-}
-
-/// Invariant class 3: the recursive inter-construct `StateAcc`-fallback
-/// invariant `list_op_needs_stateacc_fallback_recursive` encodes. Compares
-/// `direct_params_selected` against `BodyEffects::has_non_tuple_safe_list_op`
-/// (an independently computed recursive scan of the loop body for nested
-/// list ops that need a `StateAcc` fallback).
-///
-/// No production call site — `select_direct_params`'s own
-/// `!effects.has_non_tuple_safe_list_op` conjunct already makes
-/// `direct_params_selected && inner_needs_stateacc_fallback` unconditionally
-/// unreachable by inspection of that one function (`control_flow/mod.rs`) —
-/// see the module docs for the full
-/// rationale, shared verbatim. Kept as a regression pin.
-fn verify_nested_list_op_stateacc_compat(
-    direct_params_selected: bool,
-    inner_needs_stateacc_fallback: bool,
-    span: Span,
-) -> Vec<VerifyError> {
-    if direct_params_selected && inner_needs_stateacc_fallback {
-        vec![VerifyError::NestedStateAccFallbackUnderDirectParams { at: span }]
-    } else {
-        Vec::new()
-    }
 }
 
 // ── ADR 0111 Phase C: invariant class 1 — flat positional-unpack
@@ -91,7 +67,7 @@ fn verify_tuple_acc_unpack_mode_mismatch_fires_in_stateacc_fallback_context() {
     let param = AccParam::new("StateAcc");
     let target = local("sum", 1, frame);
     let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::TupleAccUnpack {
@@ -109,7 +85,7 @@ fn verify_tuple_acc_unpack_mode_mismatch_fires_in_stateacc_fallback_context() {
     assert_eq!(
         errors,
         vec![VerifyError::TupleAccUnpackModeMismatch {
-            mode: ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody),
+            mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
             at: span(),
         }]
     );
@@ -258,38 +234,6 @@ fn verify_tuple_acc_no_family_fires_for_tuple_acc_with_family() {
     assert_eq!(
         verify_tuple_acc_no_family(&ThreadingMode::DirectParams, false, span()),
         Vec::new()
-    );
-}
-
-// ── Invariant class 3 — recursive inter-construct StateAcc fallback ────
-
-#[test]
-fn verify_nested_list_op_stateacc_compat_silent_when_direct_params_not_selected() {
-    assert_eq!(
-        verify_nested_list_op_stateacc_compat(false, true, span()),
-        Vec::new()
-    );
-}
-
-#[test]
-fn verify_nested_list_op_stateacc_compat_silent_when_no_nested_fallback() {
-    assert_eq!(
-        verify_nested_list_op_stateacc_compat(true, false, span()),
-        Vec::new()
-    );
-}
-
-#[test]
-fn verify_nested_list_op_stateacc_compat_fires_when_both_true() {
-    // Simulates the regression `select_direct_params`'s own
-    // `!effects.has_non_tuple_safe_list_op` guard prevents today: a
-    // DirectParams loop containing a nested list op whose inner block
-    // needs a StateAcc fallback — DirectParams has no StateAcc map for
-    // that inner `{value, StateAcc}` result to unpack into.
-    let errors = verify_nested_list_op_stateacc_compat(true, true, span());
-    assert_eq!(
-        errors,
-        vec![VerifyError::NestedStateAccFallbackUnderDirectParams { at: span() }]
     );
 }
 

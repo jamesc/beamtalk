@@ -39,7 +39,7 @@ use tracing::{debug, info, instrument, warn};
 
 mod compile_source;
 pub use compile_source::{
-    ClassHierarchyContext, CompileContext, ProvisionSink, compile_source,
+    ClassHierarchyContext, CompileContext, CoreErlangInput, ProvisionSink, compile_source,
     write_core_erlang_with_bindings,
 };
 pub(crate) use compile_source::{
@@ -76,6 +76,34 @@ fn write_core_erlang_bytes(bytes: impl AsRef<[u8]>, output_path: &Utf8Path) -> R
         .wrap_err_with(|| format!("Failed to write Core Erlang to '{output_path}'"))
 }
 
+/// How much of `erlc`'s optimiser a package build runs (BT-5993).
+///
+/// The BEAM compile is most of a package build, and `beam_ssa_opt` is about
+/// half of it. [`Dev`](Self::Dev) skips the SSA optimiser (`no_ssa_opt`) and
+/// leaves behaviour unchanged; [`Optimized`](Self::Optimized) is what
+/// `beamtalk release` and `beamtalk escript` ship. `Optimized` is the default
+/// of [`BeamCompiler::new`], so a caller that does not choose gets full
+/// optimisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BeamProfile {
+    /// Every `erlc` optimisation pass.
+    #[default]
+    Optimized,
+    /// Skip the SSA optimiser: much faster to compile, slower code.
+    Dev,
+}
+
+impl BeamProfile {
+    /// The extra `compile:forms/2` options this profile adds, as the Erlang
+    /// term list the build worker accepts (`[]` when there are none).
+    const fn extra_options(self) -> Option<&'static str> {
+        match self {
+            Self::Optimized => None,
+            Self::Dev => Some("no_ssa_opt"),
+        }
+    }
+}
+
 /// BEAM bytecode compiler.
 ///
 /// Handles compilation of Core Erlang to BEAM bytecode through the
@@ -84,6 +112,8 @@ fn write_core_erlang_bytes(bytes: impl AsRef<[u8]>, output_path: &Utf8Path) -> R
 pub struct BeamCompiler {
     /// Output directory for BEAM files.
     output_dir: Utf8PathBuf,
+    /// Optimisation level of the BEAM compile.
+    profile: BeamProfile,
 }
 
 impl BeamCompiler {
@@ -102,7 +132,17 @@ impl BeamCompiler {
     /// let compiler = BeamCompiler::new(Utf8PathBuf::from("build"));
     /// ```
     pub fn new(output_dir: Utf8PathBuf) -> Self {
-        Self { output_dir }
+        Self {
+            output_dir,
+            profile: BeamProfile::default(),
+        }
+    }
+
+    /// Sets the optimisation level (default: [`BeamProfile::Optimized`]).
+    #[must_use]
+    pub fn with_beam_profile(mut self, profile: BeamProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     /// Compiles Core Erlang files to BEAM bytecode.
@@ -217,7 +257,7 @@ impl BeamCompiler {
             .ok_or_else(|| miette::miette!("Failed to capture compiler stderr"))?;
 
         // Send formatted input to compiler and close stdin
-        let input = format_compilation_input(&self.output_dir, core_files)?;
+        let input = format_compilation_input(&self.output_dir, core_files, self.profile)?;
         stdin
             .write_all(input.as_bytes())
             .into_diagnostic()
@@ -349,6 +389,7 @@ fn require_build_worker(compiler_ebin: &std::path::Path) -> Result<&std::path::P
 fn format_compilation_input(
     output_dir: &Utf8PathBuf,
     core_files: &[Utf8PathBuf],
+    profile: BeamProfile,
 ) -> Result<String> {
     let abs_output_dir = beamtalk_core::paths::canonicalize(output_dir)
         .into_diagnostic()
@@ -371,8 +412,12 @@ fn format_compilation_input(
         })
         .collect();
 
+    // `{OutDir, Files}` for full optimisation, `{OutDir, Files, [Opts]}` otherwise.
+    let extra = profile
+        .extra_options()
+        .map_or_else(String::new, |opts| format!(",[{opts}]"));
     Ok(format!(
-        "{{\"{}\",[{}]}}.\n",
+        "{{\"{}\",[{}]{extra}}}.\n",
         escape_erlang_string(&abs_output_dir_str),
         core_files_str.join(",")
     ))
@@ -541,6 +586,7 @@ mod tests {
     /// must fail with the missing-runtime error instead of falling back to a
     /// legacy backend (which used to compile successfully here).
     #[test]
+    // serial: sets BEAMTALK_RUNTIME_DIR / BEAMTALK_COMPILER, which this module reads from the process (BT-6056 follow-up)
     #[serial_test::serial(env_var)]
     fn retired_backend_env_var_does_not_enable_a_fallback() {
         let temp = TempDir::new().unwrap();
@@ -573,6 +619,22 @@ mod tests {
         let msg = format!("{}", result.expect_err("must not fall back to escript"));
         assert!(msg.contains("beamtalk_compiler app"), "{msg}");
         assert!(msg.contains("just build"), "{msg}");
+    }
+
+    #[test]
+    fn compilation_input_names_the_profile_options() {
+        let temp = TempDir::new().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let files = [dir.join("a.core")];
+        let full = format_compilation_input(&dir, &files, BeamProfile::Optimized).unwrap();
+        assert!(full.ends_with("a.core\"]}.\n"), "{full}");
+        let dev = format_compilation_input(&dir, &files, BeamProfile::Dev).unwrap();
+        assert!(dev.ends_with("a.core\"],[no_ssa_opt]}.\n"), "{dev}");
+    }
+
+    #[test]
+    fn default_profile_is_fully_optimized() {
+        assert_eq!(BeamProfile::default(), BeamProfile::Optimized);
     }
 
     // Tests for is_valid_module_name

@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""BT-6047: `just ci` runs what CI runs.
+
+scripts/ci/ci-recipes.toml is the one table that maps each ci.yml job to the
+`just` recipes it runs, plus the explicit "CI-only" list: recipes ci.yml calls
+that `just ci` deliberately does not reach, each with a reason.
+
+This check fails when:
+  * a job's recipes (parsed from ci.yml and the composite actions it uses)
+    differ from the table row for that job;
+  * ci.yml calls a recipe that is neither reachable from `ci` nor CI-only;
+  * a CI-only entry has no reason, names a recipe ci.yml no longer calls, or
+    is in fact reachable from `ci` (a stale entry);
+  * (BT-6048) the Windows `ci` (the `[windows] ci:` dependency list in the Justfile)
+    and the Unix `ci` differ without saying so: every recipe the Unix `ci` reaches
+    must be reached by the Windows one or sit in a [[windows_ci_skips]] group with a
+    reason; a skip entry that Windows runs after all, that Unix `ci` no longer reaches
+    or that is not a recipe is stale; and the Windows `ci` may not run anything the
+    Unix one does not;
+  * `ci-changed` does not name every recipe `ci` reaches (it may skip some by
+    path, but a recipe added to `ci` has to be added there too). The `ci-*`
+    orchestration recipes are exempt, and so is anything under
+    [ci_changed_skips] with a reason.
+
+Run as `python3 scripts/ci/check_ci_recipes.py`; `just check-ci-recipes` does.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+TABLE = ROOT / "scripts/ci/ci-recipes.toml"
+WORKFLOW = ROOT / ".github/workflows/ci.yml"
+
+_JUST_CALL = re.compile(r"(?<![\w./-])(?:just|ci_group)\s+(?:--[\w-]+\s+)*((?:[A-Za-z][\w-]*[ \t]*)+)")
+
+
+def recipes_called(text: str, known: set[str]) -> set[str]:
+    """Recipes named by `just a b c` invocations in a shell snippet.
+
+    Comment lines are ignored. Only words that are real recipes count, so
+    arguments (`just test-corpus count:1/2`) do not.
+    """
+    found: set[str] = set()
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for m in _JUST_CALL.finditer(line):
+            for word in m.group(1).split():
+                if word in known:
+                    found.add(word)
+    return found
+
+
+def load_recipes() -> dict:
+    out = subprocess.run(
+        ["just", "--dump", "--dump-format", "json"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return json.loads(out)["recipes"]
+
+
+def body_text(recipe: dict) -> str:
+    lines = []
+    for line in recipe["body"]:
+        lines.append("".join(p for p in line if isinstance(p, str)))
+    return "\n".join(lines)
+
+
+def reachable(recipes: dict, root: str) -> set[str]:
+    """Recipes `root` runs: its dependencies and the `just X` calls in bodies."""
+    known = set(recipes)
+    seen: set[str] = set()
+    todo = [root]
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in recipes:
+            continue
+        seen.add(name)
+        r = recipes[name]
+        todo += [d["recipe"] for d in r["dependencies"]]
+        todo += sorted(recipes_called(body_text(r), known))
+    return seen - {root}
+
+
+def covered(recipes: dict, root: str) -> set[str]:
+    """`reachable`, plus the pure aggregates whose every dependency is reachable.
+
+    `fmt-check` is `fmt-check-rust fmt-check-erlang ...` with no body of its own;
+    `just ci` runs each of those through `lint`, so the aggregate is covered even
+    though nothing names it.
+    """
+    reach = reachable(recipes, root)
+    changed = True
+    while changed:
+        changed = False
+        for name, r in recipes.items():
+            deps = [d["recipe"] for d in r["dependencies"]]
+            if name not in reach and not body_text(r).strip() and deps and all(d in reach for d in deps):
+                reach.add(name)
+                changed = True
+    return reach
+
+
+def job_recipes(workflow: dict, known: set[str]) -> dict[str, set[str]]:
+    jobs: dict[str, set[str]] = {}
+    for job, spec in workflow["jobs"].items():
+        found: set[str] = set()
+        for step in spec.get("steps") or []:
+            if "run" in step:
+                found |= recipes_called(step["run"], known)
+            uses = step.get("uses", "")
+            if uses.startswith("./.github/actions/"):
+                action = yaml.safe_load(
+                    (ROOT / uses[2:] / "action.yml").read_text(encoding="utf-8")
+                )
+                for sub in action.get("runs", {}).get("steps", []):
+                    if "run" in sub:
+                        found |= recipes_called(sub["run"], known)
+        if found:
+            jobs[job] = found
+    return jobs
+
+
+def windows_ci_roots(justfile_text: str) -> list[str]:
+    """The dependencies of the `[windows]` `ci` recipe, read from the Justfile text."""
+    m = re.search(r"^\[windows\]\n(?:\[[^\n]*\]\n)*ci:([^\n]*)$", justfile_text, re.MULTILINE)
+    return m.group(1).split() if m else []
+
+
+def windows_ci_errors(recipes: dict, roots: list[str], table: dict, unix_reach: set[str]) -> list[str]:
+    """Differences between the Unix and Windows `ci` that nobody wrote down (BT-6048)."""
+    errors: list[str] = []
+    if not roots:
+        return ["no `[windows]` `ci:` recipe found in the Justfile (the Windows `ci` list)"]
+    win_reach = set(roots)
+    for root in roots:
+        if root not in recipes:
+            errors.append(f"the Windows `ci` depends on `{root}`, which is not a recipe")
+        win_reach |= reachable(recipes, root)
+    skipped: dict[str, str] = {}
+    for group in table.get("windows_ci_skips", []):
+        reason = str(group.get("reason", "")).strip()
+        if not reason:
+            errors.append(f"[[windows_ci_skips]] group {sorted(group.get('recipes', []))[:3]} has no reason")
+        for name in group.get("recipes", []):
+            if name in skipped:
+                errors.append(f"[[windows_ci_skips]] lists `{name}` twice")
+            skipped[name] = reason
+    for name in sorted(skipped):
+        if name not in recipes:
+            errors.append(f"[[windows_ci_skips]] `{name}` is not a recipe")
+        elif name not in unix_reach:
+            errors.append(f"[[windows_ci_skips]] `{name}` is not reached by the Unix `ci`; remove the entry")
+        if name in win_reach:
+            errors.append(f"[[windows_ci_skips]] `{name}` is reached by the Windows `ci`; remove the entry")
+    for name in sorted(n for n in unix_reach - win_reach - set(skipped) if not n.startswith("ci-")):
+        errors.append(
+            f"the Unix `ci` reaches `{name}` but the Windows `ci` neither runs it nor lists it "
+            f"under [[windows_ci_skips]] with a reason"
+        )
+    # An aggregate with no body of its own (`test`) counts when everything it depends on is reached.
+    unix_covered = covered(recipes, "ci")
+    for name in sorted(win_reach - unix_covered):
+        errors.append(f"the Windows `ci` runs `{name}`, which the Unix `ci` does not reach")
+    return errors
+
+
+def check(
+    recipes: dict,
+    workflow: dict,
+    table: dict,
+    ci_changed_text: str | None = None,
+    windows_roots: list[str] | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    known = set(recipes)
+    parsed = job_recipes(workflow, known)
+    rows = {j: set(r) for j, r in table.get("jobs", {}).items()}
+    ci_only: dict[str, str] = table.get("ci_only", {})
+    reach = covered(recipes, "ci")
+
+    for job in sorted(set(parsed) | set(rows)):
+        if job not in rows:
+            errors.append(f"ci.yml job `{job}` runs {sorted(parsed[job])} but has no row in the table")
+        elif job not in parsed:
+            errors.append(f"table row `{job}` names no job that runs a just recipe in ci.yml")
+        elif parsed[job] != rows[job]:
+            errors.append(
+                f"job `{job}`: ci.yml runs {sorted(parsed[job])}, table says {sorted(rows[job])}"
+            )
+
+    called = set().union(*parsed.values()) if parsed else set()
+    for name in sorted(called):
+        if name not in reach and name not in ci_only:
+            errors.append(
+                f"ci.yml calls `just {name}`, which `just ci` does not reach and is not on the "
+                f"[ci_only] list: add it to `ci` or list it with a reason"
+            )
+    for name, reason in sorted(ci_only.items()):
+        if not str(reason).strip():
+            errors.append(f"[ci_only] `{name}` has no reason")
+        if name not in recipes:
+            errors.append(f"[ci_only] `{name}` is not a recipe")
+        elif name not in called:
+            errors.append(f"[ci_only] `{name}` is not called by ci.yml any more; remove the entry")
+        if name in reach:
+            errors.append(f"[ci_only] `{name}` is reachable from `just ci`; remove the entry")
+
+    if windows_roots is not None:
+        errors += windows_ci_errors(recipes, windows_roots, table, reachable(recipes, "ci"))
+
+    if "ci-changed" in recipes:
+        text = ci_changed_text if ci_changed_text is not None else body_text(recipes["ci-changed"])
+        named = recipes_called(text, known) | {
+            d["recipe"] for d in recipes["ci-changed"]["dependencies"]
+        }
+        covered_by = set(named)
+        for n in named:
+            covered_by |= reachable(recipes, n) | {n}
+        skips = table.get("ci_changed_skips", {})
+        for name in sorted(skips):
+            if not str(skips[name]).strip():
+                errors.append(f"[ci_changed_skips] `{name}` has no reason")
+            if name in named:
+                errors.append(f"[ci_changed_skips] `{name}` is named by `ci-changed`; remove the entry")
+        for name in sorted(
+            n
+            for n in reachable(recipes, "ci") - covered_by - set(skips)
+            if not n.startswith("ci-")
+        ):
+            errors.append(
+                f"`just ci` reaches `{name}` but `ci-changed` never names it "
+                f"(it may skip it by path, but it has to say so)"
+            )
+    return errors
+
+
+def main() -> int:
+    recipes = load_recipes()
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
+    justfile = (ROOT / "Justfile").read_text(encoding="utf-8")
+    errors = check(recipes, workflow, table, windows_roots=windows_ci_roots(justfile))
+    for e in errors:
+        print(f"❌ {e}", file=sys.stderr)
+    if errors:
+        return 1
+    print("✅ ci-recipes: every recipe ci.yml calls is reachable from `just ci` or listed CI-only")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

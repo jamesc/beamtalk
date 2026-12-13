@@ -11,6 +11,7 @@ use std::time::Duration;
 
 #[test]
 fn build_reads_the_manifest_only_after_the_project_lock_is_free() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(
@@ -19,12 +20,13 @@ fn build_reads_the_manifest_only_after_the_project_lock_is_free() {
     );
     write_test_file(&project.join("src/main.bt"), "main := [1].");
 
-    let held = crate::commands::dir_lock::lock_project_build(&project).unwrap();
+    let held = crate::commands::dir_lock::lock_project_build(env, &project).unwrap();
     let (tx, rx) = mpsc::channel();
     let builder = std::thread::spawn({
         let project = project.clone();
         move || {
-            let r = build(project.as_str(), &default_options(), false);
+            let env = beamtalk_cli::env::Env::from_process();
+            let r = build(&env, project.as_str(), &default_options(), false);
             tx.send(()).unwrap();
             r
         }
@@ -66,12 +68,13 @@ fn build_reads_the_manifest_only_after_the_project_lock_is_free() {
 /// always locks and runs the step.
 #[test]
 fn check_locks_and_runs_native_step_only_when_it_writes_build_dir() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(&project.join("src/main.bt"), "main := [1].");
     let layout = BuildLayout::new(&project);
     let state = |p: &camino::Utf8Path| {
-        let lock = lock_check_build(p.as_str()).unwrap();
+        let lock = lock_check_build(env, p.as_str()).unwrap();
         (lock.is_locked(), lock.run_native_step())
     };
 

@@ -144,10 +144,16 @@ compile_method(ClassSource, MethodSource, Options) ->
 -doc """
 Get diagnostics for source code (no code generation).
 
-Returns `{ok, [#{message, severity, category, start, end}]}' or `{error,
-Diagnostics}'. `category' (ADR 0105 Phase 1) is a binary label
+Returns `{ok, [#{message, severity, category, subject, start, end}]}' or
+`{error, Diagnostics}'. `category' (ADR 0105 Phase 1) is a binary label
 (`<<"Dnu">>', `<<"Type">>', ...) when the checker tagged one, or the atom
-`undefined' otherwise.
+`undefined' otherwise. `subject' (BT-6062) is the compiler's typed
+`DiagnosticSubject' — what the diagnostic is about — as a map
+`#{kind := Kind, ...}' with binary-valued fields, or the atom `undefined'
+when it carries none. Kinds: `unknown_selector' (`selector'), `state_key'
+(`class', `key'), `match_scrutinee' (`classes'), `unresolved_class'
+(`class'), `pre_loaded_alias_collision'. Consumers such as
+`beamtalk_recheck' attribute diagnostics from it, never from `message'.
 """.
 -spec diagnostics(binary()) ->
     {ok, [map()]} | {error, [binary()]}.

@@ -10,7 +10,7 @@ use super::*;
 fn diags(src: &str) -> Vec<Diagnostic> {
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _) = crate::source_analysis::parse(tokens);
-    analyse(&module).diagnostics
+    analyse(&module).result.diagnostics
 }
 
 #[test]

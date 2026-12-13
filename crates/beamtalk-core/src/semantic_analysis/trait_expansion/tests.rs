@@ -5,20 +5,8 @@
 
 use super::*;
 use crate::source_analysis::Severity;
-
-/// Lex + parse a source string into a `Module`, asserting zero diagnostics
-/// (Lint included). Stricter than `test_support::parse_ok`, which ignores
-/// Lint; kept local because fixture sources here must be completely clean.
-fn parse_source(source: &str) -> Module {
-    use crate::source_analysis::{lex_with_eof, parse};
-    let tokens = lex_with_eof(source);
-    let (module, diagnostics) = parse(tokens);
-    assert!(
-        diagnostics.is_empty(),
-        "fixture source failed to parse cleanly: {diagnostics:?}\nsource:\n{source}"
-    );
-    module
-}
+use crate::test_helpers::test_support::parse_clean;
+use std::sync::Arc;
 
 fn find_class<'a>(module: &'a Module, name: &str) -> &'a ClassDefinition {
     module
@@ -36,7 +24,7 @@ fn find_method<'a>(class: &'a ClassDefinition, selector: &str) -> Option<&'a Met
 
 #[test]
 fn class_body_wins_over_a_single_provision() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Describable
   printString -> String => \"a describable thing\"
 
@@ -76,7 +64,7 @@ fn synthesised_value_accessor_ranks_as_class_body_too() {
     // (it's synthesised later, at `ClassHierarchy::build` time) — this pass
     // must still treat `size` as owned by the class because of the slot,
     // not just because of a hand-written method.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Sized
   size -> Integer => 0
 
@@ -104,7 +92,7 @@ fn class_wins_suppresses_conflict_between_two_providers_too() {
     // ADR 0127 §4: the class's own definition beats *both* provisions, so
     // no exclusion — and no conflict error — is needed (the ADR's own
     // `Report` example).
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Labelled
   printString -> String => \"labelled\"
 
@@ -129,7 +117,7 @@ Value subclass: Report
 
 #[test]
 fn two_protocols_providing_the_same_selector_conflict() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Labelled
   printString -> String => \"labelled\"
 
@@ -166,7 +154,7 @@ Value subclass: Report
 
 #[test]
 fn excluding_drops_just_that_selector() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Describable
   printString -> String => \"a thing\"
   summary -> String => \"a summary\"
@@ -199,7 +187,7 @@ Value subclass: Report
 
 #[test]
 fn excluding_resolves_a_conflict_between_two_providers() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Labelled
   printString -> String => \"labelled\"
 
@@ -229,7 +217,7 @@ Value subclass: Report
 
 #[test]
 fn uses_of_a_protocol_with_no_provisions_is_a_hint_not_an_error() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Printable
   asString -> String
 
@@ -256,7 +244,7 @@ Value subclass: Report
 
 #[test]
 fn uses_of_an_unknown_protocol_is_an_error() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: Report
   uses: NoSuchProtocol",
     );
@@ -271,7 +259,7 @@ fn uses_of_an_unknown_protocol_is_an_error() {
 
 #[test]
 fn uses_of_a_stdlib_protocol_flattens_with_nothing_carried() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: Bag2
   uses: Enumerable(Integer)
   field: items :: List(Integer) = #()
@@ -314,7 +302,7 @@ Value subclass: Rank
 
 #[test]
 fn a_carried_or_local_protocol_wins_over_the_stdlib_one() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   max: other => #local
@@ -340,7 +328,7 @@ Value subclass: Rank
 /// stdlib file, BT-3915); a bare `uses: Comparable` there is the local one.
 #[test]
 fn qualified_stdlib_use_beside_a_local_namesake_is_recorded_as_stdlib() {
-    let module = parse_source(
+    let module = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   max: other => #local
@@ -372,7 +360,7 @@ Value subclass: Rank
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert!(find_method(find_class(&flattened, "Rank"), "between:and:").is_some());
 
-    let local = parse_source(
+    let local = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   max: other => #local
@@ -392,7 +380,7 @@ Value subclass: Rank
 /// provisions.
 #[test]
 fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
-    let other_file = parse_source("Protocol define: Comparable\n  < other -> Boolean");
+    let other_file = parse_clean("Protocol define: Comparable\n  < other -> Boolean");
     let carried = carried_protocols(&other_file, None);
     assert_eq!(
         carried.len(),
@@ -401,7 +389,7 @@ fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
     );
     assert_eq!(
         carried_protocols(
-            &parse_source("Protocol define: Sized\n  size -> Integer"),
+            &parse_clean("Protocol define: Sized\n  size -> Integer"),
             None
         )
         .len(),
@@ -409,7 +397,7 @@ fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
         "every requirements-only protocol is carried so a cross-file `uses:` resolves (BT-5881)"
     );
     let external = first_wins_protocol_map(carried);
-    let module = parse_source(
+    let module = parse_clean(
         "Value subclass: Rank
   uses: Comparable
   field: level :: Integer = 0
@@ -433,7 +421,7 @@ fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
 
 #[test]
 fn the_stdlib_itself_never_falls_back_to_the_baked_protocols() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: Rank
   uses: Comparable
   field: level :: Integer = 0
@@ -454,8 +442,8 @@ fn the_stdlib_itself_never_falls_back_to_the_baked_protocols() {
 
 /// A dependency `dep` declaring its own provision-bearing `Comparable`, as
 /// `beamtalk build` carries it: stamped with the dependency's package.
-fn dependency_comparable() -> HashMap<EcoString, ProtocolDefinition> {
-    let dep_file = parse_source(
+fn dependency_comparable() -> ProtocolDefMap {
+    let dep_file = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   depOnly => #dep",
@@ -464,7 +452,7 @@ fn dependency_comparable() -> HashMap<EcoString, ProtocolDefinition> {
 }
 
 fn rank_using(protocol: &str) -> Module {
-    parse_source(&format!(
+    parse_clean(&format!(
         "Value subclass: Rank
   uses: {protocol}
   field: level :: Integer = 0
@@ -523,12 +511,12 @@ fn qualified_dependency_use_resolves_to_the_dependency_namesake() {
 /// shadows the stdlib's, and wins the bare name over the dependency's too.
 #[test]
 fn own_package_namesake_still_shadows_with_a_dependency_namesake_present() {
-    let own_file = parse_source(
+    let own_file = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   ownOnly => #own",
     );
-    let dep_file = parse_source(
+    let dep_file = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   depOnly => #dep",
@@ -580,7 +568,7 @@ typed Actor subclass: WorkerPool
 
 Object subclass: Caller
   class idle: pool :: WorkerPool -> Integer => pool count: [:w | w isIdle]";
-    let module = parse_source(source);
+    let module = parse_clean(source);
     let result = crate::semantic_analysis::analyse_full(
         &module,
         crate::semantic_analysis::AnalysisContext::default(),
@@ -611,7 +599,7 @@ Object subclass: Caller
 /// single `ProtocolDefinition`, for building an `external_protocols` map the
 /// way a caller carrying a trait's AST in from another file/package would.
 fn parse_protocol_def(source: &str) -> ProtocolDefinition {
-    let module = parse_source(source);
+    let module = parse_clean(source);
     assert_eq!(
         module.protocols.len(),
         1,
@@ -633,9 +621,9 @@ fn uses_resolves_against_an_externally_carried_protocol() {
   max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]",
     );
     let mut external = HashMap::new();
-    external.insert(comparable.name.name.clone(), comparable);
+    external.insert(comparable.name.name.clone(), Arc::new(comparable));
 
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: Version
   uses: Comparable
   field: major :: Integer = 0
@@ -669,9 +657,9 @@ fn package_qualified_uses_resolves_against_an_externally_carried_protocol() {
   describe -> String => \"parses \" ++ self raw",
     );
     let mut external = HashMap::new();
-    external.insert(parseable.name.name.clone(), parseable);
+    external.insert(parseable.name.name.clone(), Arc::new(parseable));
 
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: LenientParser
   uses: json@Parseable
   field: raw :: String = \"\"",
@@ -698,7 +686,7 @@ fn package_qualified_uses_with_no_carried_source_names_the_missing_source() {
     // No `external_protocols` entry at all — the dependency shipped no
     // source (and there's no `'__beamtalk_protocol_source'/0` reader on this
     // path) — the diagnostic must say so distinctly from a bare-name typo.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: LenientParser
   uses: json@Parseable
   field: raw :: String = \"\"",
@@ -725,9 +713,12 @@ fn same_module_protocol_wins_over_an_externally_carried_one_of_the_same_name() {
   greeting -> String => \"external hello\"",
     );
     let mut external = HashMap::new();
-    external.insert(external_version.name.name.clone(), external_version);
+    external.insert(
+        external_version.name.name.clone(),
+        Arc::new(external_version),
+    );
 
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Greetable
   greeting -> String => \"local hello\"
 
@@ -756,7 +747,7 @@ Value subclass: Greeter
 
 #[test]
 fn self_in_a_provision_becomes_the_using_class_non_generic() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Comparable
   < other :: Self -> Boolean
 
@@ -794,7 +785,7 @@ Value subclass: Version
 
 #[test]
 fn self_in_a_provision_becomes_the_generic_user_applied_to_its_own_params() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Comparable
   < other :: Self -> Boolean
 
@@ -840,7 +831,7 @@ Value subclass: Pair(A, B)
 
 #[test]
 fn uses_type_arg_substitutes_the_protocols_type_param() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Enumerable(E)
   elements -> List(E)
 
@@ -867,7 +858,7 @@ fn method_local_type_var_colliding_with_the_class_type_param_is_alpha_renamed() 
     // ADR 0127 §3, "Type-parameter substitution and hygiene":
     // `Pair(A, B) uses: Enumerable(A)` must not let `inject:into:`'s own
     // method-local `A` collapse into the class's `A`.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Enumerable(E)
   elements -> List(E)
 
@@ -962,7 +953,7 @@ fn body_local_typed_assignment_substitutes_the_protocols_type_param() {
     // was left as `E` after flattening, which the type checker cannot
     // resolve inside the *using* class's body (`E` only exists inside
     // `Enumerable`'s own methods).
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Enumerable(E)
   elements -> List(E)
 
@@ -996,7 +987,7 @@ fn body_local_typed_assignment_gets_the_same_hygienic_rename_as_a_signature_one(
     // but for a body-local annotation instead of a parameter — a
     // method-local `A` inside the body must not collapse into the using
     // class's own `A` type param either.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Enumerable(E)
   elements -> List(E)
 
@@ -1048,7 +1039,7 @@ fn flattened_methods_are_appended_in_deterministic_selector_order() {
     // it, or codegen's emitted function order (and anything else that reads
     // `class.methods` positionally) would vary across compiler runs of the
     // exact same source.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Protocol define: Multi
   zebra -> String => \"z\"
   apple -> String => \"a\"
@@ -1078,7 +1069,7 @@ Value subclass: Fruit
 
 #[test]
 fn class_with_no_uses_is_untouched() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Value subclass: Plain
   field: x :: Integer = 0",
     );
@@ -1101,7 +1092,7 @@ fn class_with_no_uses_is_untouched() {
 /// without pulling in every other analysis phase (name resolution, type
 /// checking, …) that would add unrelated diagnostics to every assertion.
 fn analyse(source: &str) -> Vec<Diagnostic> {
-    let mut module = parse_source(source);
+    let mut module = parse_clean(source);
     let (mut diagnostics, origins) = expand_module(&mut module, &HashMap::new());
 
     let (mut hierarchy, hierarchy_diags) = ClassHierarchy::build(&module);
@@ -1825,7 +1816,7 @@ fn last_widget_selectors(files: &[&str]) -> Vec<String> {
     let mut infos = Vec::new();
     let mut collector = TraitUserCollector::default();
     for file in files {
-        let module = parse_source(file);
+        let module = parse_clean(file);
         infos.extend(ClassHierarchy::extract_class_infos(&module));
         collector.add(&module);
     }
@@ -1905,7 +1896,7 @@ fn package_qualified_uses_resolves_against_that_packages_protocol_only() {
         carried_retryable("pkg_a", "aTag"),
         carried_retryable("pkg_b", "bTag"),
     ]);
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Widget
   uses: pkg_b@Retryable
   name -> String => \"w\"",
@@ -1927,7 +1918,7 @@ fn package_qualified_uses_resolves_each_package_independently() {
         carried_retryable("pkg_a", "aTag"),
         carried_retryable("pkg_b", "bTag"),
     ]);
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: FromA
   uses: pkg_a@Retryable
   name -> String => \"a\"
@@ -1950,7 +1941,7 @@ fn bare_uses_still_resolves_to_the_first_definition() {
         carried_retryable("pkg_a", "aTag"),
         carried_retryable("pkg_b", "bTag"),
     ]);
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Widget
   uses: Retryable
   name -> String => \"w\"",
@@ -1966,7 +1957,7 @@ fn bare_uses_still_resolves_to_the_first_definition() {
 fn package_qualified_uses_of_a_package_without_that_protocol_is_not_captured_by_another() {
     // Only `pkg_a` declares `Retryable`: `pkg_b@Retryable` must not resolve to it.
     let external = first_wins_protocol_map([carried_retryable("pkg_a", "aTag")]);
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Widget
   uses: pkg_b@Retryable
   name -> String => \"w\"",
@@ -1991,7 +1982,7 @@ fn check_after_hierarchy_validates_against_the_protocol_the_qualifier_names() {
         carried_retryable("pkg_a", "aTag"),
         carried_retryable("pkg_b", "bTag"),
     ]);
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Widget
   uses: pkg_b@Retryable excluding: #(#bTag)
   name -> String => \"w\"",
@@ -2024,10 +2015,10 @@ Object subclass: Lenient
 
 fn expand_in_package(
     qualifier: &str,
-    external: &HashMap<EcoString, ProtocolDefinition>,
+    external: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> (Module, Vec<Diagnostic>) {
-    let mut module = parse_source(&OWN_PARSER.replace("{qualifier}", qualifier));
+    let mut module = parse_clean(&OWN_PARSER.replace("{qualifier}", qualifier));
     let (diagnostics, _origins) = expand_module_in_package(&mut module, external, current_package);
     (module, diagnostics)
 }
@@ -2069,7 +2060,7 @@ fn qualifier_of_a_dependency_without_provisions_does_not_resolve_the_current_pac
 #[test]
 fn qualifier_resolves_against_a_sibling_files_protocol_of_the_current_package() {
     // The protocol lives in another file of the same package, carried unstamped.
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Lenient
   uses: my_app@Parser
   raw -> String => \"x\"",
@@ -2106,7 +2097,7 @@ fn registry_resolves_a_bare_stdlib_name_as_uses_does() {
     use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
     use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 
-    let dep_file = parse_source(
+    let dep_file = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
   depOnly => #dep",
@@ -2150,8 +2141,8 @@ fn registry_keeps_own_and_non_stdlib_protocols_by_bare_name() {
     use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
     use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 
-    let own = parse_source("Protocol define: Comparable\n  ownOnly -> Boolean");
-    let dep = parse_source(
+    let own = parse_clean("Protocol define: Comparable\n  ownOnly -> Boolean");
+    let dep = parse_clean(
         "Protocol define: Comparable\n  depOnly -> Boolean\n\nProtocol define: Gadget\n  spin -> Boolean",
     );
     let mut infos = ProtocolRegistry::extract_protocol_infos(&own);
@@ -2177,7 +2168,7 @@ fn registry_keeps_own_and_non_stdlib_protocols_by_bare_name() {
 /// user package's `uses:` instead of reporting "unknown protocol".
 #[test]
 fn uses_requirements_only_stdlib_protocol_resolves_bt_5881() {
-    let mut module = parse_source(
+    let mut module = parse_clean(
         "Object subclass: Foo
   uses: Printable
 

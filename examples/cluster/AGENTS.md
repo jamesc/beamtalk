@@ -20,7 +20,7 @@ cluster/
 │   ├── node_supervisor.bt   # Root supervisor
 │   └── demo.bt              # The coordinator scenario (Demo run / Demo main:)
 ├── test/                # BUnit tests (single node)
-├── scripts/e2e.sh       # Multi-node end-to-end run (CI: `just test-cluster`)
+├── scripts/e2e.sh       # Multi-node end-to-end run (CI: `just test-cluster`, in `full-env.yml`)
 └── README.md            # The exact commands to start the nodes
 ```
 

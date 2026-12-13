@@ -56,12 +56,15 @@ fn sort_comparator_with_nested_loop_after_field_write() {
     );
 }
 
-/// BT-3771: the comparator's statement shapes, now lowered by the shared fold-body
-/// dispatch, in every context that reaches the mutating `sort:` path.
+/// BT-3771: the comparator's statement shapes, lowered by the shared fold-body
+/// dispatch, in every context that reaches the `sort:` path. BT-6034: a
+/// comparator may not assign an outer local, so these are the shapes that write
+/// only a field or a block-local, or only read the captured local; the rows that
+/// assigned an outer local are in `sort_comparator_outer_local_write_shapes_are_refused`.
 #[test]
 fn sort_comparator_statement_shapes_compile() {
     for src in [
-        // A local assignment / field assignment / self-send before the predicate.
+        // A field assignment / self-send before the predicate.
         "Actor subclass: S1
   state: n = 0
 
@@ -69,49 +72,101 @@ fn sort_comparator_statement_shapes_compile() {
 
   probe =>
     c := 0.
-    a := #(3, 1, 2) sort: [:e :f | c := c + 1. c < 9].
     b := #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. e < f].
     d := #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. self h0: e].
     c
 ",
-        // The predicate is itself the last statement's assignment: to a block-local, to a
-        // threaded outer local, and to a field (the comparator answers the assigned value).
+        // The predicate is itself the last statement's assignment: to a block-local
+        // and to a field (the comparator answers the assigned value).
         "Actor subclass: S4
   state: n = 0
 
   probe =>
     c := false.
     #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. r := e < f].
-    #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. c := e < f].
     #(3, 1, 2) sort: [:e :f | self.n := e < f].
     c
 ",
-        // A conditional with a threaded write, and a non-local return.
+        // A non-local return that only reads the captured local.
         "Actor subclass: S2
   state: n = 0
 
   probe =>
     c := 0.
-    #(3, 1, 2) sort: [:e :f | e > 2 ifTrue: [c := c + 1]. e < f].
     #(3, 1, 2) sort: [:e :f | e > 5 ifTrue: [^c]. self.n := self.n + 1. e < f].
     c
 ",
-        // A value-type method and a class method.
-        "Value subclass: S3
+    ] {
+        check(src);
+    }
+}
+
+/// BT-6034 (owner-approved contract change): the rows of
+/// `sort_comparator_statement_shapes_compile` whose comparator assigned an outer
+/// local (a plain assignment, the predicate itself, a threaded conditional write)
+/// in an actor, a value-type method and a class method. They compiled through the
+/// process-dictionary lowering; semantic analysis now rejects them
+/// (`Escape::SortComparator`) and codegen refuses them.
+#[test]
+fn sort_comparator_outer_local_write_shapes_are_refused() {
+    for (label, src) in [
+        (
+            "actor: local assignment before the predicate",
+            "Actor subclass: S1
+  state: n = 0
+
+  probe =>
+    c := 0.
+    a := #(3, 1, 2) sort: [:e :f | c := c + 1. c < 9].
+    c
+",
+        ),
+        (
+            "actor: the predicate is an assignment to a threaded outer local",
+            "Actor subclass: S4
+  state: n = 0
+
+  probe =>
+    c := false.
+    #(3, 1, 2) sort: [:e :f | self.n := self.n + 1. c := e < f].
+    c
+",
+        ),
+        (
+            "actor: a conditional with a threaded write",
+            "Actor subclass: S2
+  state: n = 0
+
+  probe =>
+    c := 0.
+    #(3, 1, 2) sort: [:e :f | e > 2 ifTrue: [c := c + 1]. e < f].
+    c
+",
+        ),
+        (
+            "value type",
+            "Value subclass: S3
   state: x = 0
 
   probe =>
     c := 0.
     #(3, 1, 2) sort: [:e :f | c := c + 1. e < f].
     c
+",
+        ),
+        (
+            "class method",
+            "Value subclass: S3
+  state: x = 0
 
   class cprobe =>
     c := 0.
     #(3, 1, 2) sort: [:e :f | c := c + 1. e < f].
     c
 ",
+        ),
     ] {
-        check(src);
+        super::assert_sort_comparator_write_refused(label, src);
     }
 }
 

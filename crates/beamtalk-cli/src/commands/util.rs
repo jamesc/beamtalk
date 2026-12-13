@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -637,12 +638,10 @@ fn parse_snapshot_only(value: Option<&std::ffi::OsStr>, have_snapshot_dir: bool)
 /// Bind the returned guard even where its value is never read directly
 /// (`let (dir, _guard) = core_output_dir()?;`) — dropping it early deletes a
 /// temp directory a caller is still writing into.
-pub(crate) fn core_output_dir() -> Result<(Utf8PathBuf, CoreOutputDir)> {
-    let snapshot_dir = std::env::var_os("BEAMTALK_CORE_SNAPSHOT_DIR");
-    let snapshot_only = parse_snapshot_only(
-        std::env::var_os(CORE_SNAPSHOT_ONLY_VAR).as_deref(),
-        snapshot_dir.is_some(),
-    )?;
+pub(crate) fn core_output_dir(env: &Env) -> Result<(Utf8PathBuf, CoreOutputDir)> {
+    let snapshot_dir = env.var_os("BEAMTALK_CORE_SNAPSHOT_DIR");
+    let snapshot_only =
+        parse_snapshot_only(env.var_os(CORE_SNAPSHOT_ONLY_VAR), snapshot_dir.is_some())?;
     if let Some(dir) = snapshot_dir {
         // `var_os`, checked for presence the same way `build_stdlib.rs`'s
         // `want_core_snapshot` does — and, unlike `env::var`, one that
@@ -785,13 +784,14 @@ pub(crate) mod tests {
     /// A real beam from the installed OTP passes, and fails once truncated.
     #[test]
     fn beam_is_well_formed_accepts_a_real_otp_beam() {
-        let Ok(out) = beamtalk_workspace::erl_command()
-            .args([
-                "-noshell",
-                "-eval",
-                "io:format(\"~s\", [code:which(lists)]), halt().",
-            ])
-            .output()
+        let Ok(out) =
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+                .args([
+                    "-noshell",
+                    "-eval",
+                    "io:format(\"~s\", [code:which(lists)]), halt().",
+                ])
+                .output()
         else {
             return;
         };

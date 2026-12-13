@@ -56,8 +56,9 @@ fn names(v: &[String]) -> String {
 
 /// `resolve_dependency_graph`: `Ok("name[:via|via]...")` or `Err(kind)`.
 fn resolve(f: &Fixture) -> String {
+    let env = &beamtalk_cli::env::Env::from_process();
     let options = beamtalk_core::CompilerOptions::default();
-    match graph::resolve_dependency_graph(&f.root, &options) {
+    match graph::resolve_dependency_graph(env, &f.root, &options) {
         Ok(deps) => {
             let items: Vec<String> = deps
                 .iter()

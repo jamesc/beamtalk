@@ -157,7 +157,7 @@ fn seed_handler_source(backend: &Backend, tag: &str) -> (Utf8PathBuf, Url) {
     let path = Utf8PathBuf::from_path_buf(unique_temp_dir(tag).with_extension("bt"))
         .expect("temp path is UTF-8");
     {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(path.clone(), HANDLER_SOURCE.to_string());
     }
     let uri = Url::from_file_path(path.as_std_path()).expect("file URI");

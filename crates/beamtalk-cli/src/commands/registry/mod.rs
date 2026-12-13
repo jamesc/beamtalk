@@ -19,6 +19,7 @@ pub mod cli;
 mod layout;
 mod renderer;
 
+use beamtalk_cli::env::Env;
 use camino::Utf8PathBuf;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
@@ -45,7 +46,7 @@ use renderer::{write_detail_page, write_index_page};
 /// or a local directory missing its `packages/` subdirectory), or if writing
 /// the output fails.
 #[instrument(skip_all, fields(index, output = %output_dir))]
-pub fn run_site(index: &str, output_dir: &str) -> Result<()> {
+pub fn run_site(env: &Env, index: &str, output_dir: &str) -> Result<()> {
     info!("Generating registry site");
     let output_path = Utf8PathBuf::from(output_dir);
     // `registry site` runs outside any Beamtalk project, so there is no
@@ -59,8 +60,8 @@ pub fn run_site(index: &str, output_dir: &str) -> Result<()> {
         .map_err(|p| miette::miette!("Current directory is not valid UTF-8: {}", p.display()))?;
 
     let location = registry::classify_location(&cwd, index);
-    let index_root = registry::ensure_index(&location, &cwd, false)?;
-    let (_, entries) = registry::list_all_entries_recovering(&location, &cwd, index_root)?;
+    let index_root = registry::ensure_index(env, &location, &cwd, false)?;
+    let (_, entries) = registry::list_all_entries_recovering(env, &location, &cwd, index_root)?;
 
     // Validate the index before touching the file system: a failed command
     // must not leave an empty output directory behind (BT-5400).
@@ -115,6 +116,7 @@ tag = "release-0.2.1"
 
     #[test]
     fn test_run_site_generates_index_and_detail_pages() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_index_dir, index_root) = make_index(&[
             ("yaml", YAML_ENTRY),
             (
@@ -125,7 +127,7 @@ tag = "release-0.2.1"
         let out_dir = TempDir::new().unwrap();
         let out_root = utf8(&out_dir);
 
-        run_site(index_root.as_str(), out_root.as_str()).unwrap();
+        run_site(env, index_root.as_str(), out_root.as_str()).unwrap();
 
         assert!(out_root.join("index.html").exists());
         assert!(out_root.join("style.css").exists());
@@ -149,11 +151,12 @@ tag = "release-0.2.1"
 
     #[test]
     fn test_run_site_empty_registry_renders_without_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_index_dir, index_root) = make_index(&[]);
         let out_dir = TempDir::new().unwrap();
         let out_root = utf8(&out_dir);
 
-        run_site(index_root.as_str(), out_root.as_str()).unwrap();
+        run_site(env, index_root.as_str(), out_root.as_str()).unwrap();
 
         assert!(out_root.join("index.html").exists());
         let index_html = fs::read_to_string(out_root.join("index.html")).unwrap();
@@ -162,16 +165,18 @@ tag = "release-0.2.1"
 
     #[test]
     fn test_run_site_creates_output_dir() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_index_dir, index_root) = make_index(&[("yaml", YAML_ENTRY)]);
         let out_dir = TempDir::new().unwrap();
         let out_root = utf8(&out_dir).join("nested/site");
 
-        run_site(index_root.as_str(), out_root.as_str()).unwrap();
+        run_site(env, index_root.as_str(), out_root.as_str()).unwrap();
         assert!(out_root.join("index.html").exists());
     }
 
     #[test]
     fn test_run_site_missing_index_errors_without_partial_output() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A path that isn't an existing directory is treated as a git URL,
         // so `ensure_index` locks a registry cache before the clone fails.
         let _cache = IsolatedRegistryCache::new();
@@ -179,7 +184,7 @@ tag = "release-0.2.1"
         let out_root = utf8(&out_dir);
         let missing = out_root.join("does-not-exist-as-a-registry");
 
-        let err = run_site(missing.as_str(), out_root.as_str()).unwrap_err();
+        let err = run_site(env, missing.as_str(), out_root.as_str()).unwrap_err();
         assert!(!format!("{err:?}").is_empty());
     }
 }

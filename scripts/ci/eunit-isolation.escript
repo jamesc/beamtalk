@@ -14,10 +14,18 @@
 %% Usage (from runtime/, after `just build-stdlib`; use `just test-isolation`):
 %%
 %%   eunit-isolation.escript alone   [--jobs N] [--only M1,M2]
-%%   eunit-isolation.escript reverse [--only M1,M2]
-%%   eunit-isolation.escript random  [--seed S] [--only M1,M2]
+%%   eunit-isolation.escript reverse [--part P] [--only M1,M2]
+%%   eunit-isolation.escript random  [--seed S] [--part P] [--only M1,M2]
 %%   eunit-isolation.escript forward [--only M1,M2]       (control: sorted order)
 %%   eunit-isolation.escript culprit VICTIM [--jobs N]    (who pollutes VICTIM?)
+%%   eunit-isolation.escript groups  [--groups N] [--group I] [--check-cases DIR]
+%%                                                         (node groups, BT-6078)
+%%
+%% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
+%% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
+%% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
+%% A failure in reverse, random, forward or alone ends with the commands that
+%% reproduce it: the seed (random), the module alone, and `culprit`.
 %%
 %% Any mode takes `--skip-prepare` to reuse the existing `_build/test` instead of
 %% running rebar3 first (debugging only: it must be up to date).
@@ -35,8 +43,27 @@
 %%            alone: runs `[X, VICTIM]` in a fresh node for every other module X
 %%            and lists the X after which VICTIM fails, i.e. who leaves state behind.
 %%
-%% "Group" mirrors the normal run: runtime+workspace+compiler suites share a
-%% node, stdlib suites run in a second one (`just test-runtime`).
+%%   groups   the whole suite as N fresh nodes at once (N = the number of cores, or
+%%            `--groups N` / EUNIT_ISOLATION_GROUPS). A module goes to group
+%%            `erlang:phash2(ModuleName, N)`: no timing file, and a new module does
+%%            not move any other. rebar3 starts once, for the compile. Each node has
+%%            its own working directory (`_build/isolation/group_I/cwd`) for the
+%%            files the test sys.config writes by relative path. A failure prints
+%%            the group, the module and the command that reruns that group:
+%%            `--group I` runs only group I of N. `--check-cases DIR` compares the
+%%            test cases the nodes ran with the surefire XML of a `rebar3 eunit` run
+%%            made with BEAMTALK_EUNIT_SUREFIRE_DIR=DIR (same count, same names),
+%%            and a mismatch fails the run. The result and times are also written to
+%%            `_build/isolation/groups-summary.md` for the CI job summary.
+%%            Shadow only: `just test-runtime` still runs `rebar3 eunit` (BT-6084).
+%%
+%% The suites are the modules `runtime/rebar.config.script` computes for
+%% `rebar3 eunit` (`beamtalk_eunit_modules`, derived from `eunit_tests`,
+%% `EunitApps` and `EunitExcluded`) and for `rebar3 eunit --dir=apps/beamtalk_stdlib/test`.
+%% This script has no discovery of its own. In `alone`/`reverse`/`random`/`forward`
+%% the "group" mirrors the normal run: the runtime+workspace+compiler+test_support
+%% suites share a node, stdlib suites run in a second one (`just test-runtime`).
+%% `--only` takes a suite name or a `M_tests` companion of one.
 %%
 %% Each node gets the environment `just test-runtime` uses
 %% (BEAMTALK_NO_FILE_LOG=1, BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off), the
@@ -49,22 +76,35 @@
 
 -mode(compile).
 
--define(RUNTIME_APPS, [beamtalk_runtime, beamtalk_workspace, beamtalk_compiler]).
--define(STDLIB_APPS, [beamtalk_stdlib]).
 -define(NODE_TIMEOUT_MS, 900000).
+%% A node group runs about a quarter of the suite: it never takes longer than the
+%% serial run (about 11 minutes), and this leaves room for a slow runner.
+-define(GROUP_TIMEOUT_MS, 1800000).
 
 main(Args) ->
     {Mode, Opts} = parse_args(Args),
     ok = file:set_cwd(runtime_root()),
+    case Mode of
+        groups -> main_groups(Opts);
+        _ -> main_orders(Mode, Opts)
+    end.
+
+main_orders(Mode, Opts) ->
     Seed = seed(Mode, Opts),
     Only = maps:get(only, Opts, all),
     Groups =
         case maps:get(order, Opts, undefined) of
             undefined ->
+                {RuntimeMods, StdlibMods} = module_set(),
+                Part = maps:get(part, Opts, all),
                 [
-                    {runtime, discover(?RUNTIME_APPS, Only)},
-                    {stdlib, discover(?STDLIB_APPS, Only)}
-                ];
+                    {runtime, only(RuntimeMods, Only)}
+                 || Part =:= all orelse Part =:= runtime
+                ] ++
+                    [
+                        {stdlib, only(StdlibMods, Only)}
+                     || Part =:= all orelse Part =:= stdlib
+                    ];
             %% An explicit order (from `--print-order`, minimised by hand or by a
             %% delta-debugging driver) runs exactly these modules, in this order,
             %% in one node: reproduces an order dependency with fewer modules.
@@ -74,6 +114,7 @@ main(Args) ->
                 [{list_to_atom("custom_" ++ integer_to_list(erlang:phash2(Order))), Order}]
         end,
     Total = lists:sum([length(M) || {_, M} <- Groups]),
+    erlang:put(isolation_part, maps:get(part, Opts, all)),
     Total > 0 orelse fail("no EUnit modules found (--only filter too narrow?)"),
     maps:get(print_order, Opts, false) andalso print_order(Mode, Groups, Seed),
     maps:get(skip_prepare, Opts, false) orelse prepare(),
@@ -104,11 +145,15 @@ main(Args) ->
 parse_args(["culprit", Victim | Rest]) ->
     {culprit, (parse_opts(Rest, #{}))#{victim => Victim}};
 parse_args([ModeStr | Rest]) when
-    ModeStr =:= "alone"; ModeStr =:= "reverse"; ModeStr =:= "random"; ModeStr =:= "forward"
+    ModeStr =:= "alone";
+    ModeStr =:= "reverse";
+    ModeStr =:= "random";
+    ModeStr =:= "forward";
+    ModeStr =:= "groups"
 ->
     {list_to_atom(ModeStr), parse_opts(Rest, #{})};
 parse_args(_) ->
-    fail("usage: eunit-isolation.escript alone|reverse|random|forward|culprit VICTIM [--jobs N] [--skip-prepare] [--seed S] [--only M1,M2]").
+    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--only M1,M2]").
 
 parse_opts([], Acc) ->
     Acc;
@@ -122,6 +167,14 @@ parse_opts(["--jobs", N | Rest], Acc) ->
     parse_opts(Rest, Acc#{jobs => list_to_integer(N)});
 parse_opts(["--seed", S | Rest], Acc) ->
     parse_opts(Rest, Acc#{seed => list_to_integer(S)});
+parse_opts(["--groups", N | Rest], Acc) ->
+    parse_opts(Rest, Acc#{groups => list_to_integer(N)});
+parse_opts(["--group", I | Rest], Acc) ->
+    parse_opts(Rest, Acc#{group => list_to_integer(I)});
+parse_opts(["--check-cases", Dir | Rest], Acc) ->
+    parse_opts(Rest, Acc#{check_cases => filename:absname(Dir)});
+parse_opts(["--part", P | Rest], Acc) when P =:= "runtime"; P =:= "stdlib"; P =:= "all" ->
+    parse_opts(Rest, Acc#{part => list_to_atom(P)});
 parse_opts(["--only", L | Rest], Acc) ->
     parse_opts(Rest, Acc#{only => string:tokens(L, ",")});
 parse_opts([Other | _], _) ->
@@ -156,28 +209,33 @@ runtime_root() ->
     Script = filename:absname(escript:script_name()),
     filename:join([filename:dirname(filename:dirname(filename:dirname(Script))), "runtime"]).
 
-%% A module is a suite when it defines a zero-arity `*_test` / `*_test_`
-%% function (EUnit's own discovery rule, the same one runtime/rebar.config.script
-%% uses to decide which test-dir modules run).
-discover(Apps, Only) ->
-    Mods = lists:usort([
-        filename:basename(F, ".erl")
-     || App <- Apps,
-        Sub <- ["src", "test"],
-        F <- filelib:wildcard(
-            filename:join(["apps", atom_to_list(App), Sub, "**", "*.erl"])
-        ),
-        defines_tests(F)
-    ]),
-    case Only of
-        all -> Mods;
-        Names -> [M || M <- Mods, lists:member(M, Names)]
+%% The EUnit suites, as `{RuntimeAndWorkspaceAndCompilerSuites, StdlibSuites}`:
+%% the `beamtalk_eunit_modules` runtime/rebar.config.script derives from the same
+%% values as `eunit_tests`. The script is evaluated here the way rebar3 evaluates
+%% it (CONFIG and SCRIPT bound), so rebar3 does not start to learn the list and
+%% there is no second copy of the discovery rule.
+module_set() ->
+    ConfigFile = filename:join(runtime_root(), "rebar.config"),
+    Script = ConfigFile ++ ".script",
+    {ok, Config} = file:consult(ConfigFile),
+    case file:script(Script, [{'CONFIG', Config}, {'SCRIPT', Script}]) of
+        {ok, Evaluated} ->
+            case proplists:get_value(beamtalk_eunit_modules, Evaluated) of
+                #{runtime := R, stdlib := S} ->
+                    {[atom_to_list(M) || M <- R], [atom_to_list(M) || M <- S]};
+                Other ->
+                    fail(io_lib:format("rebar.config.script gave no beamtalk_eunit_modules: ~p", [Other]))
+            end;
+        {error, Reason} ->
+            fail(io_lib:format("cannot evaluate rebar.config.script: ~p", [Reason]))
     end.
 
-defines_tests(File) ->
-    {ok, Src} = file:read_file(File),
-    match =:=
-        re:run(Src, "^[a-z][A-Za-z0-9_@]*_test_?\\(\\)\\s*->", [multiline, {capture, none}]).
+%% `--only` names suites; the name of a suite's `M_tests` companion (which EUnit
+%% runs with M) selects M.
+only(Mods, all) ->
+    Mods;
+only(Mods, Names) ->
+    [M || M <- Mods, lists:member(M, Names) orelse lists:member(M ++ "_tests", Names)].
 
 %%% ── preparation ──────────────────────────────────────────────────────────
 
@@ -211,6 +269,212 @@ order(random, Mods, Seed) ->
     rand:seed(exsss, {Seed, Seed, Seed}),
     [M || {_, M} <- lists:sort([{rand:uniform(), M} || M <- Mods])].
 
+%%% ── node groups (BT-6078) ───────────────────────────────────────────────
+
+main_groups(Opts) ->
+    N = maps:get(groups, Opts, default_groups()),
+    N >= 1 orelse fail("--groups must be at least 1"),
+    {RuntimeMods, StdlibMods} = module_set(),
+    All = lists:sort(only(RuntimeMods, maps:get(only, Opts, all)) ++ only(StdlibMods, maps:get(only, Opts, all))),
+    Groups0 = [{I, [M || M <- All, group_of(M, N) =:= I]} || I <- lists:seq(0, N - 1)],
+    Groups =
+        case maps:get(group, Opts, all) of
+            all -> Groups0;
+            G when G >= 0, G < N -> [{G, Mods} || {I, Mods} <- Groups0, I =:= G];
+            G -> fail(io_lib:format("--group ~b is outside 0..~b", [G, N - 1]))
+        end,
+    Total = lists:sum([length(M) || {_, M} <- Groups]),
+    Total > 0 orelse fail("no EUnit modules found (--only filter too narrow?)"),
+    PrepStart = erlang:monotonic_time(millisecond),
+    maps:get(skip_prepare, Opts, false) orelse prepare(),
+    PrepMs = erlang:monotonic_time(millisecond) - PrepStart,
+    Paths = code_paths(),
+    io:format("Mode: groups, ~b modules in ~b node groups at once~n", [Total, length(Groups)]),
+    [io:format("  group ~b/~b: ~b modules~n", [I, N, length(Mods)]) || {I, Mods} <- Groups],
+    Start = erlang:monotonic_time(millisecond),
+    Results = run_groups(Groups, N, Paths),
+    Elapsed = erlang:monotonic_time(millisecond) - Start,
+    Check =
+        case maps:get(check_cases, Opts, undefined) of
+            undefined -> not_requested;
+            RefDir -> check_cases(RefDir, [I || {I, _} <- Groups], maps:get(group, Opts, all) =/= all)
+        end,
+    write_summary(N, Groups, Results, Elapsed, PrepMs, Check),
+    report(groups, undefined, Results, Elapsed, Check).
+
+%% The module name decides the group, nothing else: erlang:phash2/2 is portable
+%% across OTP versions and runs, so a module keeps its group until N changes.
+group_of(Mod, N) -> erlang:phash2(Mod, N).
+
+default_groups() ->
+    case os:getenv("EUNIT_ISOLATION_GROUPS") of
+        false ->
+            case erlang:system_info(logical_processors_available) of
+                C when is_integer(C), C >= 1 -> C;
+                _ -> max(1, erlang:system_info(schedulers))
+            end;
+        V ->
+            list_to_integer(V)
+    end.
+
+%% One fresh node per group, all at once. Each result carries its group.
+run_groups(Groups, N, Paths) ->
+    Parent = self(),
+    Refs = [
+        {I, spawn_monitor(fun() ->
+            Parent ! {group_done, self(), run_group(I, N, Mods, Paths)}
+        end)}
+     || {I, Mods} <- Groups, Mods =/= []
+    ],
+    lists:append([await_group(I, Pid, MRef, N) || {I, {Pid, MRef}} <- Refs]).
+
+await_group(I, Pid, MRef, N) ->
+    receive
+        {group_done, Pid, Rs} ->
+            erlang:demonitor(MRef, [flush]),
+            progress_group(I, N, Rs),
+            Rs;
+        {'DOWN', MRef, process, Pid, Why} ->
+            fail(io_lib:format("node group ~b runner died: ~p", [I, Why]))
+    end.
+
+run_group(I, N, Mods, Paths) ->
+    Tag = "group_" ++ integer_to_list(I),
+    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => ?GROUP_TIMEOUT_MS}),
+    leak_report(report_dir(Tag), Mods),
+    [R#{group => I, groups => N} || R <- Rs].
+
+progress_group(I, N, Rs) ->
+    Failed = [M || #{module := M, failures := F} <- Rs, F > 0],
+    io:format(
+        "  group ~b/~b done: ~b modules, ~b failed~n",
+        [I, N, length(Rs), length(Failed)]
+    ).
+
+%% Prints, for a failed module, where it ran and how to run just that group again.
+repro_lines(#{module := M, group := I, groups := N}) ->
+    io_lib:format(
+        "  ~s: group ~b of ~b\n"
+        "    rerun the group:  just test-isolation groups --groups ~b --group ~b\n"
+        "    rerun the module: just test-isolation alone --only ~s\n"
+        "    its files:        runtime/_build/isolation/group_~b/ (cwd/ holds what the node wrote)\n",
+        [M, I, N, N, I, M, I]
+    );
+repro_lines(#{module := M}) ->
+    io_lib:format("  ~s\n", [M]).
+
+%% The commands that reproduce a failure of an ordered mode (BT-6051): the same
+%% order again (the seed, for random), each failed module alone, and `culprit`,
+%% which names the module that leaves the state behind.
+order_repro(Mode, Seed, Failed) ->
+    Part =
+        case erlang:get(isolation_part) of
+            P when P =:= runtime; P =:= stdlib -> io_lib:format(" --part ~s", [P]);
+            _ -> ""
+        end,
+    Again =
+        case Seed of
+            undefined -> io_lib:format("just test-isolation ~s~s", [Mode, Part]);
+            _ -> io_lib:format("just test-isolation ~s --seed ~b~s", [Mode, Seed, Part])
+        end,
+    [
+        io_lib:format("  same order again:  ~s~n", [Again]),
+        [
+            io_lib:format(
+                "  ~s~n    alone:   just test-isolation alone --only ~s~n"
+                "    culprit: just test-isolation culprit ~s~n",
+                [M, M, M]
+            )
+         || #{module := M} <- Failed
+        ]
+    ].
+
+%% The cases a `rebar3 eunit` run ran (surefire XML in RefDir, written because
+%% BEAMTALK_EUNIT_SUREFIRE_DIR was set) against the cases the node groups ran
+%% (the XML each node wrote). Names are the `name` attribute of each `<testcase>`;
+%% the lists are compared as multisets, so a case counted twice shows. With
+%% `--group I` only some groups ran, so only the count of what ran is shown.
+check_cases(RefDir, GroupIds, Partial) ->
+    Ref = case_names(RefDir),
+    Ran = lists:sort(lists:append([
+        case_names(report_dir("group_" ++ integer_to_list(I))) || I <- GroupIds
+    ])),
+    Ref =/= [] orelse fail("--check-cases: no surefire XML in " ++ RefDir ++ " (run `rebar3 eunit` with BEAMTALK_EUNIT_SUREFIRE_DIR set first)"),
+    case Partial of
+        true ->
+            {partial, length(Ran), length(Ref)};
+        false ->
+            Missing = Ref -- Ran,
+            Extra = Ran -- Ref,
+            case {Missing, Extra} of
+                {[], []} -> {ok, length(Ran)};
+                _ -> {mismatch, length(Ref), length(Ran), Missing, Extra}
+            end
+    end.
+
+case_names(Dir) ->
+    lists:sort(lists:append([
+        begin
+            {ok, Xml} = file:read_file(F),
+            case re:run(Xml, "<testcase[^>]*?\\sname=\"([^\"]*)\"", [global, {capture, [1], binary}]) of
+                {match, Ms} -> [N || [N] <- Ms];
+                nomatch -> []
+            end
+        end
+     || F <- filelib:wildcard(filename:join(Dir, "TEST-*.xml"))
+    ])).
+
+check_lines(not_requested) ->
+    "case check: not requested (--check-cases DIR)";
+check_lines({ok, N}) ->
+    io_lib:format("case check: OK, ~b cases, the same names as the rebar3 run", [N]);
+check_lines({partial, Ran, Ref}) ->
+    io_lib:format("case check: not compared (one group ran: ~b cases of ~b in the rebar3 run)", [Ran, Ref]);
+check_lines({mismatch, Ref, Ran, Missing, Extra}) ->
+    io_lib:format(
+        "case check: MISMATCH, rebar3 run ~b cases, node groups ~b~n"
+        "  ~b only in the rebar3 run (first 20):~n~s"
+        "  ~b only in the node groups (first 20):~n~s",
+        [Ref, Ran, length(Missing), name_lines(Missing), length(Extra), name_lines(Extra)]
+    ).
+
+name_lines(Names) ->
+    [["    ", unescape(N), "\n"] || N <- lists:sublist(Names, 20)].
+
+%% Markdown for the CI job summary: what ran, how long, and whether it agrees
+%% with the rebar3 run. Written even when the run fails.
+write_summary(N, Groups, Results, ElapsedMs, PrepMs, Check) ->
+    Tests = lists:sum([T || #{tests := T} <- Results]),
+    Failed = [R || R = #{failures := F} <- Results, F > 0],
+    Rows = [
+        io_lib:format(
+            "| ~b | ~b | ~b | ~b | ~.1f |~n",
+            [
+                I,
+                length(Mods),
+                lists:sum([T || #{group := G, tests := T} <- Results, G =:= I]),
+                length([x || #{group := G, failures := F} <- Results, G =:= I, F > 0]),
+                lists:sum([Ms || #{group := G, time_ms := Ms} <- Results, G =:= I]) / 1000
+            ]
+        )
+     || {I, Mods} <- Groups
+    ],
+    Md = [
+        io_lib:format("### EUnit node groups (shadow)~n~n", []),
+        io_lib:format(
+            "~b groups at once, ~b modules, ~b tests, ~b modules failed, **wall time ~.1fs** "
+            "(plus ~.1fs for the one rebar3 start that compiles the test build)~n~n",
+            [N, length(Results), Tests, length(Failed), ElapsedMs / 1000, PrepMs / 1000]
+        ),
+        io_lib:format("~s~n~n", [check_lines(Check)]),
+        "| group | modules | tests | failed modules | summed module time (s) |\n",
+        "|---|---|---|---|---|\n",
+        Rows
+    ],
+    File = filename:absname(filename:join(["_build", "isolation", "groups-summary.md"])),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, Md).
+
 %%% ── running nodes ────────────────────────────────────────────────────────
 
 node_env() ->
@@ -242,8 +506,14 @@ pool(Pending, Jobs, Running, Acc, Parent, Paths) ->
 %% Runs `[X, Victim]` in a fresh node for every other module X; returns one
 %% result per X whose run made the victim fail (and is then reported as failing
 %% under X's name, so the table lists the polluters). Prints each polluter.
-culprit(Victim, Mods, Paths, Jobs) ->
-    lists:member(Victim, Mods) orelse fail("unknown module: " ++ Victim),
+culprit(Victim0, Mods, Paths, Jobs) ->
+    %% A `M_tests` companion names the suite M that runs it.
+    Victim =
+        case lists:member(Victim0, Mods) of
+            true -> Victim0;
+            false -> lists:foldl(fun(M, V) -> case M ++ "_tests" of Victim0 -> M; _ -> V end end, Victim0, Mods)
+        end,
+    lists:member(Victim, Mods) orelse fail("unknown module: " ++ Victim0),
     Others = [M || M <- Mods, M =/= Victim],
     io:format("Mode: culprit for ~s, ~b candidates, ~b parallel nodes~n", [Victim, length(Others), Jobs]),
     Parent = self(),
@@ -315,11 +585,25 @@ leak_report(Dir, [Mod | Rest], Prev) ->
 %% halts the VM, an OOM, the timeout) marks every module that never reported as
 %% crashed.
 run_node(Mods, Paths, Tag) ->
+    run_node(Mods, Paths, Tag, #{}).
+
+%% Opts: `cwd` (a per-node working directory, created under the report
+%% directory; default the runtime root, as in a rebar3 run) and `timeout_ms`.
+run_node(Mods, Paths, Tag, Opts) ->
     Dir = report_dir(Tag),
     %% Start from an empty report directory: a `.status` or XML file left by an
     %% earlier run would make a node that died before reporting look green.
     _ = file:del_dir_r(Dir),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
+    Cwd =
+        case maps:get(cwd, Opts, false) of
+            false ->
+                ".";
+            true ->
+                C = filename:join(Dir, "cwd"),
+                ok = filelib:ensure_dir(filename:join(C, "x")),
+                C
+        end,
     PROBE = "Probe = fun() -> Bare = [N || N <- registered(), lists:prefix(\"beamtalk\", atom_to_list(N)), P <- [whereis(N)], is_pid(P), (case process_info(P, dictionary) of {dictionary, D} -> (case proplists:get_value('$ancestors', D) of [A | _] when is_pid(A) -> not is_process_alive(A); _ -> false end); _ -> false end)], Heirless = lists:sort([T || T <- ets:all(), is_atom(T), lists:prefix(\"beamtalk\", atom_to_list(T)), ets:info(T, heir) =:= none]), AppUp = lists:keymember(beamtalk_runtime, 1, application:which_applications()), Classes = (catch length(beamtalk_local_pg:local_members(beamtalk_classes))), {lists:sort(Bare), Heirless, AppUp, Classes} end",
     Eval = lists:flatten(
         io_lib:format(
@@ -346,12 +630,13 @@ run_node(Mods, Paths, Tag) ->
             "-noshell",
             "-noinput",
             "-config",
-            "apps/beamtalk_runtime/test/sys.config",
+            %% Absolute: a node group's working directory is not the runtime root.
+            filename:absname("apps/beamtalk_runtime/test/sys.config"),
             "-eval",
             Eval
         ],
     T0 = erlang:monotonic_time(millisecond),
-    {_Status, Out} = cmd("erl", Args, node_env()),
+    {_Status, Out} = cmd("erl", Args, node_env(), Cwd, maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS)),
     Wall = erlang:monotonic_time(millisecond) - T0,
     Rs = [collect(M, Dir, Out, Wall, length(Mods)) || M <- Mods],
     case Mods of
@@ -468,8 +753,14 @@ tail(Bin, _) -> Bin.
 %% Counts from the surefire XML eunit wrote for the module (and its `_tests`
 %% companion, which eunit:test/2 on a module atom also runs).
 read_surefire(Dir, Mod) ->
-    Files = filelib:wildcard(filename:join(Dir, "TEST-" ++ Mod ++ "*.xml")) ++
-        filelib:wildcard(filename:join(Dir, "TEST-" ++ Mod ++ "_tests.xml")),
+    Files = [
+        F
+     || F <- [
+            filename:join(Dir, "TEST-" ++ Mod ++ ".xml"),
+            filename:join(Dir, "TEST-" ++ Mod ++ "_tests.xml")
+        ],
+        filelib:is_regular(F)
+    ],
     Xmls = [X || F <- lists:usort(Files), {ok, X} <- [file:read_file(F)]],
     Tests = lists:sum([attr(X, "tests") || X <- Xmls]),
     Fails = lists:sum([attr(X, "failures") + attr(X, "errors") || X <- Xmls]),
@@ -506,6 +797,9 @@ unescape(B) ->
 %%% ── report ───────────────────────────────────────────────────────────────
 
 report(Mode, Seed, Results, ElapsedMs) ->
+    report(Mode, Seed, Results, ElapsedMs, not_requested).
+
+report(Mode, Seed, Results, ElapsedMs, Check) ->
     Sorted = lists:sort(fun(#{module := A}, #{module := B}) -> A =< B end, Results),
     io:format("~n~-60s ~8s ~9s ~9s~n", ["module", "tests", "failures", "time"]),
     io:format("~s~n", [lists:duplicate(89, $-)]),
@@ -528,13 +822,26 @@ report(Mode, Seed, Results, ElapsedMs) ->
         "~b modules, ~b tests, ~b modules failed, wall time ~.1fs~n",
         [length(Sorted), TotalTests, length(Failed), ElapsedMs / 1000]
     ),
-    case Failed of
-        [] ->
+    Mode =:= groups andalso io:format("~s~n", [check_lines(Check)]),
+    CheckFailed =
+        case Check of
+            {mismatch, _, _, _, _} -> true;
+            _ -> false
+        end,
+    case {Failed, CheckFailed} of
+        {[], false} ->
             io:format("OK: every module passes (~s)~n", [Mode]),
             halt(0);
+        {[], true} ->
+            io:format("FAILED (~s): every module passes but the case check does not~n", [Mode]),
+            halt(1);
         _ ->
             io:format("~n===== failure detail =====~n"),
             [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Failed],
+            Mode =:= groups andalso
+                io:format("~n===== where the failures ran =====~n~s", [[repro_lines(R) || R <- Failed]]),
+            Mode =/= groups andalso Mode =/= culprit andalso
+                io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Failed)]),
             io:format(
                 "~nFAILED (~s~s): ~s~n",
                 [
@@ -554,13 +861,16 @@ report(Mode, Seed, Results, ElapsedMs) ->
 %% Runs an executable with env, returns {ExitStatus, Output} (stderr merged),
 %% killing it after ?NODE_TIMEOUT_MS.
 cmd(Exe, Args, Env) ->
+    cmd(Exe, Args, Env, ".", ?NODE_TIMEOUT_MS).
+
+cmd(Exe, Args, Env, Cwd, TimeoutMs) ->
     Path = os:find_executable(Exe),
     Path =/= false orelse fail("executable not found: " ++ Exe),
     Port = open_port(
         {spawn_executable, Path},
-        [exit_status, stderr_to_stdout, binary, {args, Args}, {env, Env}, {cd, "."}]
+        [exit_status, stderr_to_stdout, binary, {args, Args}, {env, Env}, {cd, Cwd}]
     ),
-    collect_port(Port, [], erlang:monotonic_time(millisecond) + ?NODE_TIMEOUT_MS).
+    collect_port(Port, [], erlang:monotonic_time(millisecond) + TimeoutMs).
 
 collect_port(Port, Acc, Deadline) ->
     Left = max(0, Deadline - erlang:monotonic_time(millisecond)),

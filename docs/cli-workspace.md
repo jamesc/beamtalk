@@ -19,6 +19,7 @@ Commands:
   attach      Attach a REPL to a running workspace (without starting one)
   transcript  Stream Transcript output from a running workspace
   logs        View workspace log files
+  start       Start (or reuse) this project's workspace and report where it listens
   create      Create a new named workspace
   prune       Delete on-disk state for stopped and stale workspaces
   help        Print this message or the help of the given subcommand(s)
@@ -161,6 +162,31 @@ Options:
 
       --path
           Print the log file path and exit
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## `beamtalk workspace start`
+
+```text
+Start (or reuse) this project's workspace and report where it listens
+
+Starts the detached workspace node for the current project, or reuses the one already running, then prints its port and workspace id. With `--format json` stdout is exactly one `{"port": N, "workspace_id": "..."}` object (see docs/cli-json-output.md); it is what `beamtalk-mcp --start` reads. Unlike `beamtalk repl`, it opens no REPL.
+
+Usage: beamtalk workspace start [OPTIONS]
+
+Options:
+      --format <FORMAT>
+          Output format (`text` or `json` for machine-readable consumption)
+          
+          [default: text]
+
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+      --idle-timeout <IDLE_TIMEOUT>
+          Max idle seconds before a newly started workspace auto-stops (default: 4 hours). Ignored when the workspace is already running
 
   -h, --help
           Print help (see a summary with '-h')

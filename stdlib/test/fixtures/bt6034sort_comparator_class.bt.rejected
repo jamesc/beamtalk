@@ -1,0 +1,416 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6034 (owner-approved contract change): the class-side column of the `sort:`
+// comparators that write an OUTER LOCAL, moved here from `mutation_matrix_class.bt`, where
+// they compiled and threaded the write through the process dictionary
+// (`generate_list_sort_with_mutations`, now deleted). `lists:sort/2` chooses the
+// order and number of comparisons, so such a write is order-dependent: every
+// method below is now a compile error ("`n` is assigned in a block used as the
+// comparator of `sort:`"), reported at the assignment.
+// Inert: the runner discovers only `.bt`;
+// `adr0133_rejected_fixtures_report_the_escaping_assignment` and
+// `bt6034_sort_comparator_fixtures_name_the_comparator` (beamtalk-core) are the
+// assertions. Each method has exactly one writing comparator.
+
+Object subclass: Bt6034SortComparatorClass
+
+  class sortLocalMutation: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]
+    n
+
+  class sortLocalMutationResult: items tally: tally =>
+    n := 0
+    items
+      sort: [:a :b |
+        n := n + 1
+        tally bump
+        a < b
+      ]
+
+  class sortInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfFalse: items flag: f tally: tally =>
+    n := 0
+    f
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfElseTrueArm: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+      ifFalse: [
+        nil
+      ]
+    n
+
+  class sortInIfElseFalseArm: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        nil
+      ]
+      ifFalse: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNil: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfNotNil: items flag: f tally: tally =>
+    n := 0
+    f
+      ifNotNil: [:v |
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortResultInIfTrue: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+
+  class sortInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortInIfTrueOnDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortInIfTrueTryDo: items flag: f tally: tally =>
+    n := 0
+    f
+      ifTrue: [
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortResultInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+    ] on: Error do: [:e | nil]
+
+  class sortResultInTryDo: items tally: tally =>
+    n := 0
+    Result
+      tryDo: [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+
+  class sortInHandler: items tally: tally =>
+    n := 0
+    [Error signal: "boom"]
+      on: Error
+      do: [:e |
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ]
+    n
+
+  class sortNonLastInOnDo: items tally: tally =>
+    n := 0
+    [
+      items
+        sort: [:a :b |
+          n := n + 1
+          tally bump
+          a < b
+        ]
+      42
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortInNestedOnDo: items tally: tally =>
+    n := 0
+    [
+      [
+        items
+          sort: [:a :b |
+            n := n + 1
+            tally bump
+            a < b
+          ]
+      ] on: Error do: [:e | nil]
+    ] on: Error do: [:e | nil]
+    n
+
+  class sortOnDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInDo: items tally: tally =>
+    n := 0
+    #(1, 2)
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInToDo: items tally: tally =>
+    n := 0
+    1
+      to: 2
+      do: [:i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInTimes: items tally: tally =>
+    n := 0
+    2
+      timesRepeat: [
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n
+
+  class sortOnDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+        acc + i
+      ]
+    n
+
+  class sortTryDoInInject: items tally: tally =>
+    n := 0
+    #(1, 2)
+      inject: 0
+      into: [:acc :i |
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+        acc + i
+      ]
+    n
+
+  class sortOnDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        [
+          items
+            sort: [:a :b |
+              n := n + 1
+              tally bump
+              a < b
+            ]
+        ] on: Error do: [:e | nil]
+      ]
+    n
+
+  class sortTryDoInWhile: items tally: tally =>
+    n := 0
+    k := 0
+    [k < 2]
+      whileTrue: [
+        k := k + 1
+        Result
+          tryDo: [
+            items
+              sort: [:a :b |
+                n := n + 1
+                tally bump
+                a < b
+              ]
+          ]
+      ]
+    n

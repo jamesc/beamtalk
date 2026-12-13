@@ -36,7 +36,9 @@ use crate::source_analysis::Severity;
 /// post-hoc validator rather than by `TypeChecker::check_module` itself.
 fn check_source_full(src: &str) -> Vec<Diagnostic> {
     let module = parse_source(src);
-    crate::semantic_analysis::analyse(&module).diagnostics
+    crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics
 }
 
 fn sendability(diags: &[Diagnostic]) -> Vec<&Diagnostic> {

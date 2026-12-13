@@ -23,7 +23,6 @@
 
 /// Async TCP client for communicating with a running beamtalk REPL.
 mod client;
-mod connection;
 /// MCP server implementation that exposes REPL operations as tools.
 mod server;
 /// Workspace discovery for locating a running REPL server's port.
@@ -37,7 +36,6 @@ use tokio::io::AsyncBufReadExt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{self, EnvFilter, reload};
-use workspace::{parse_repl_port, parse_workspace_id};
 
 /// Beamtalk MCP server — interact with live beamtalk objects.
 #[derive(Parser, Debug)]
@@ -241,26 +239,28 @@ fn beamtalk_launcher() -> std::path::PathBuf {
     beamtalk_env::sibling_binary("beamtalk").unwrap_or_else(|| "beamtalk".into())
 }
 
-/// Start a beamtalk workspace for the current directory by running `beamtalk repl`.
+/// Start (or reuse) the beamtalk workspace for the current directory by running
+/// `beamtalk workspace start --format json` (BT-6040).
 ///
-/// Shells out to `beamtalk repl --port 0 --idle-timeout N` with stdin closed so the
-/// process exits once the workspace node is up. The node continues running
-/// detached. The assigned port is read by **streaming** `beamtalk repl` stdout
-/// line-by-line until the port line appears, rather than waiting for the pipe to
-/// reach EOF. On Windows, Rust spawns children with `bInheritHandles = TRUE`
-/// and there is no `CLOEXEC`, so a detached BEAM grandchild could inherit
-/// `beamtalk repl`'s stdout pipe handle and keep its write end open after
-/// `beamtalk repl` exits. Both binaries now clear the inherit flag on their
-/// own stdio first thing in `main` (`beamtalk_process::std_handles`, BT-5376),
-/// but reading only until the port line keeps this independent of that, and a
-/// bounded timeout makes a genuinely stuck boot fail loudly instead of
-/// hanging. The cookie is then read from workspace storage.
+/// The command prints one JSON object, `{port, workspace_id}` (see
+/// `docs/cli-json-output.md`), read through [`beamtalk_workspace::WorkspaceStart`] —
+/// the same type the CLI renders it with — so nothing here depends on
+/// `beamtalk repl`'s human-readable banner. The node continues running
+/// detached. stdout is **streamed** line-by-line until the document appears,
+/// rather than read to EOF: on Windows, Rust spawns children with
+/// `bInheritHandles = TRUE` and there is no `CLOEXEC`, so a detached BEAM
+/// grandchild could inherit the launcher's stdout pipe handle and keep its
+/// write end open after the launcher exits. Both binaries clear the inherit
+/// flag on their own stdio first thing in `main` (`beamtalk_process::std_handles`,
+/// BT-5376), but reading only until the document keeps this independent of
+/// that, and a bounded timeout makes a genuinely stuck boot fail loudly
+/// instead of hanging. The cookie is then read from workspace storage.
 async fn start_workspace(
     workspace_id: Option<&str>,
 ) -> Result<(u16, String, Option<String>), Box<dyn std::error::Error>> {
     let idle_timeout = beamtalk_workspace::idle_timeout_seconds_from_env();
 
-    // Cap the wait for `beamtalk repl` to report its port. A stuck boot fails
+    // Cap the wait for `beamtalk workspace start` to report. A stuck boot fails
     // with a clear error instead of hanging the MCP server indefinitely.
     let boot_timeout_secs: u64 = std::env::var("BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS")
         .ok()
@@ -269,78 +269,30 @@ async fn start_workspace(
 
     eprintln!("No running workspace found — starting beamtalk workspace...");
 
-    // stderr is inherited (surfaces `beamtalk repl` diagnostics on the MCP
-    // server's own stderr log) rather than piped: a piped stderr would face the
-    // same Windows grandchild-handle-inheritance leak as stdout, and draining it
-    // would be one more thing that can block boot.
     // The `beamtalk` of this install, beside this binary, not whichever comes
     // first on PATH: another install there would start a workspace of another
     // version (BT-5411). PATH is only the fallback for a lone `beamtalk-mcp`.
-    let beamtalk = beamtalk_launcher();
-    let mut child = tokio::process::Command::new(&beamtalk)
-        .args([
-            "repl",
-            "--port",
-            "0",
-            "--idle-timeout",
-            &idle_timeout.to_string(),
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .map_err(|e| -> Box<dyn std::error::Error> {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "beamtalk not found next to beamtalk-mcp or on PATH — install beamtalk or start \
-                 the workspace manually with 'beamtalk repl'"
-                    .into()
-            } else {
-                format!("Failed to run {}: {e}", beamtalk.display()).into()
-            }
-        })?;
+    let mut command = tokio::process::Command::new(beamtalk_launcher());
+    command.args([
+        "workspace",
+        "start",
+        "--format",
+        "json",
+        "--idle-timeout",
+        &idle_timeout.to_string(),
+    ]);
+    let started =
+        launch_workspace(command, std::time::Duration::from_secs(boot_timeout_secs)).await?;
+    let (port, started_id) = (started.port, started.workspace_id);
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("failed to capture beamtalk repl stdout")?;
-
-    // Stream stdout until the port line appears (or we time out). Note: port and
-    // workspace ID parsing depends on `beamtalk repl` stdout format — if REPL
-    // output changes, update `parse_repl_port` / `parse_workspace_id` and tests.
-    let (port, captured) =
-        read_port_from_boot(stdout, std::time::Duration::from_secs(boot_timeout_secs))
-            .await
-            .map_err(|e| -> Box<dyn std::error::Error> {
-                // The launcher is best-effort cleaned up; the detached node (if any) is
-                // independent and unaffected.
-                let _ = child.start_kill();
-                e
-            })?;
-
-    // Reap the launcher in the background so it doesn't linger as a zombie. We do
-    // NOT block on it: on Windows the leaked stdout pipe means we can't rely on
-    // the process being fully drainable, and the workspace node is already up.
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-
-    // Determine workspace ID: use explicit ID, or parse from stdout, or derive from cwd
-    let ws_id = if let Some(id) = workspace_id {
-        id.to_string()
-    } else {
-        parse_workspace_id(&captured).unwrap_or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .and_then(|p| workspace::generate_workspace_id(&p))
-                .unwrap_or_default()
-        })
-    };
+    // An explicit workspace id is used as given, else the one the start reported.
+    let ws_id = workspace_id.map_or(started_id, str::to_string);
 
     // Read cookie from workspace storage
     let cookie = workspace::read_cookie_file(&ws_id).ok_or_else(|| {
         format!(
             "Workspace started on port {port} but could not read cookie for workspace '{ws_id}' — \
-             try running 'beamtalk repl' manually"
+             try running 'beamtalk workspace start' manually"
         )
     })?;
 
@@ -357,28 +309,82 @@ async fn start_workspace(
     Ok((port, cookie, Some(ws_id)))
 }
 
-/// Read `beamtalk repl` stdout until the assigned port is reported.
+/// Run the `beamtalk workspace start --format json` command and return the
+/// workspace it reports.
 ///
-/// Streams the launcher's stdout line-by-line, accumulating it, and returns as
-/// soon as `parse_repl_port` matches a line — without waiting for EOF. This
-/// avoids the Windows hang where the detached BEAM grandchild keeps the stdout
-/// pipe's write end open. The whole read is bounded by `timeout`; on
-/// expiry, or if stdout closes before a port is seen, a clear error is returned.
+/// stderr is inherited (surfaces the command's diagnostics on the MCP server's
+/// own stderr log) rather than piped: a piped stderr would face the same
+/// Windows grandchild-handle-inheritance leak as stdout, and draining it would
+/// be one more thing that can block boot. The launcher is reaped in the
+/// background; the workspace node is detached and independent of it.
+async fn launch_workspace(
+    mut command: tokio::process::Command,
+    timeout: std::time::Duration,
+) -> Result<beamtalk_workspace::WorkspaceStart, Box<dyn std::error::Error>> {
+    let program = command
+        .as_std()
+        .get_program()
+        .to_string_lossy()
+        .into_owned();
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .map_err(|e| -> Box<dyn std::error::Error> {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "beamtalk not found next to beamtalk-mcp or on PATH — install beamtalk or start \
+                 the workspace manually with 'beamtalk workspace start'"
+                    .into()
+            } else {
+                format!("Failed to run {program}: {e}").into()
+            }
+        })?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("failed to capture beamtalk workspace start stdout")?;
+
+    let started = match read_start_from_boot(stdout, timeout).await {
+        Ok(started) => started,
+        Err(e) => {
+            // The launcher is best-effort cleaned up; the detached node (if any) is
+            // independent and unaffected. Its exit status, when it already has one,
+            // says why no workspace was reported.
+            // stdout reaches EOF a moment before the exit is reaped, so wait
+            // (briefly) rather than ask once: `try_wait` can still say "running".
+            let status =
+                match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+                    Ok(Ok(status)) => format!(" (exit status: {status})"),
+                    _ => String::new(),
+                };
+            let _ = child.start_kill();
+            return Err(format!("{e}{status}").into());
+        }
+    };
+
+    // Reap the launcher in the background so it doesn't linger as a zombie. We do
+    // NOT block on it: on Windows the leaked stdout pipe means we can't rely on
+    // the process being fully drainable, and the workspace node is already up.
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(started)
+}
+
+/// Read `beamtalk workspace start --format json` stdout until its JSON document
+/// arrives.
 ///
-/// Output-ordering invariant: `beamtalk repl` MUST print the `Workspace: <id>`
-/// line *before* the port line. Reading stops at the port line, so any line
-/// emitted after it (the workspace ID included) is not captured and
-/// `parse_workspace_id` would fall back to the cwd-derived ID. The fallback keeps
-/// the workspace usable, but the ordering is a protocol contract between the REPL
-/// output layer and this reader — do not reorder those lines in `beamtalk repl`
-/// without updating `read_port_from_boot`. The
-/// `read_port_from_boot_captures_workspace_line_before_port` test pins it.
-///
-/// Returns the parsed port and the captured stdout (for workspace-ID parsing).
-async fn read_port_from_boot<R>(
+/// Streams stdout line-by-line, accumulating it, and returns as soon as a line
+/// parses as a [`beamtalk_workspace::WorkspaceStart`] — without waiting for EOF
+/// (see [`start_workspace`] for why). The whole read is bounded by `timeout`; on
+/// expiry, or if stdout closes before the document is seen (the start failed;
+/// its reason is on stderr), a clear error is returned.
+async fn read_start_from_boot<R>(
     stdout: R,
     timeout: std::time::Duration,
-) -> Result<(u16, String), Box<dyn std::error::Error>>
+) -> Result<beamtalk_workspace::WorkspaceStart, Box<dyn std::error::Error>>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -389,45 +395,41 @@ where
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err(format!(
-                "beamtalk repl did not report a port within {timeout:?} — workspace boot stalled.\n\
-                 Captured output:\n{captured}"
-            )
-            .into());
+            return Err(boot_stalled(timeout, &captured).into());
         }
 
         match tokio::time::timeout(remaining, lines.next_line()).await {
             // A line arrived.
             Ok(Ok(Some(line))) => {
-                let port = parse_repl_port(&line);
+                if let Ok(started) = beamtalk_workspace::WorkspaceStart::parse(&line) {
+                    return Ok(started);
+                }
                 captured.push_str(&line);
                 captured.push('\n');
-                if let Some(port) = port {
-                    return Ok((port, captured));
-                }
             }
-            // stdout reached EOF before a port line — the launcher exited early.
+            // stdout reached EOF before the document — the launcher exited early.
             Ok(Ok(None)) => {
                 return Err(format!(
-                    "beamtalk repl stdout closed before reporting a port — \
-                     workspace failed to start.\nCaptured output:\n{captured}"
+                    "`beamtalk workspace start` exited without reporting a workspace — \
+                     workspace failed to start (see its error above).\nCaptured output:\n{captured}"
                 )
                 .into());
             }
             // I/O error reading the pipe.
             Ok(Err(e)) => {
-                return Err(format!("error reading beamtalk repl output: {e}").into());
+                return Err(format!("error reading beamtalk workspace start output: {e}").into());
             }
             // Overall deadline elapsed mid-read.
-            Err(_) => {
-                return Err(format!(
-                    "beamtalk repl did not report a port within {timeout:?} — workspace boot stalled.\n\
-                     Captured output:\n{captured}"
-                )
-                .into());
-            }
+            Err(_) => return Err(boot_stalled(timeout, &captured).into()),
         }
     }
+}
+
+fn boot_stalled(timeout: std::time::Duration, captured: &str) -> String {
+    format!(
+        "`beamtalk workspace start` did not report a workspace within {timeout:?} — \
+         workspace boot stalled.\nCaptured output:\n{captured}"
+    )
 }
 
 /// Poll TCP until the server accepts connections or the timeout expires.
@@ -588,65 +590,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_port_from_boot_returns_on_port_line() {
-        // The port line need not be the last line — the function must stop as
+    async fn read_start_from_boot_returns_on_the_document() {
+        // The document need not be the last line — the function must stop as
         // soon as it appears rather than reading on to EOF (depending on EOF is
         // the Windows hang). The genuine never-EOF case is covered by
-        // read_port_from_boot_errors_on_timeout.
-        let out = b"Welcome to beamtalk REPL\n\
-                    Connected to REPL backend on port 9876.\n\
-                    trailing line after the port\n"
+        // read_start_from_boot_errors_on_timeout.
+        let out = b"Compiled demo v0.1.0 (3 classes)\n\
+                    {\"port\":9876,\"workspace_id\":\"abc123def456\"}\n\
+                    trailing line after the document\n"
             .as_slice();
-        let (port, captured) = read_port_from_boot(out, std::time::Duration::from_secs(5))
+        let started = read_start_from_boot(out, std::time::Duration::from_secs(5))
             .await
-            .expect("should parse port");
-        assert_eq!(port, 9876);
-        assert!(captured.contains("Connected to REPL backend on port 9876."));
+            .expect("should parse the document");
+        assert_eq!(started.port, 9876);
+        assert_eq!(started.workspace_id, "abc123def456");
     }
 
     #[tokio::test]
-    async fn read_port_from_boot_captures_workspace_line_before_port() {
-        // The workspace line is printed before the port line, so the captured
-        // text used for workspace-ID parsing includes it.
-        let out = b"  Workspace: abc123def456 (new)\n\
-                    Connected to REPL backend on port 5555.\n"
-            .as_slice();
-        let (port, captured) = read_port_from_boot(out, std::time::Duration::from_secs(5))
+    async fn read_start_from_boot_reads_what_the_cli_renders() {
+        let rendered = beamtalk_workspace::WorkspaceStart {
+            port: 5555,
+            workspace_id: "deadbeef1234".to_string(),
+        };
+        let out = format!("{}\n", rendered.to_json());
+        let started = read_start_from_boot(out.as_bytes(), std::time::Duration::from_secs(5))
             .await
-            .expect("should parse port");
-        assert_eq!(port, 5555);
-        assert_eq!(
-            parse_workspace_id(&captured),
-            Some("abc123def456".to_string())
-        );
+            .expect("should parse what to_json renders");
+        assert_eq!(started, rendered);
     }
 
     #[tokio::test]
-    async fn read_port_from_boot_errors_on_eof_without_port() {
+    async fn read_start_from_boot_errors_on_eof_without_document() {
+        // A failed start prints nothing (or non-JSON text) on stdout and exits.
         let out = b"Welcome to beamtalk REPL\nsome other output\n".as_slice();
-        let err = read_port_from_boot(out, std::time::Duration::from_secs(5))
+        let err = read_start_from_boot(out, std::time::Duration::from_secs(5))
             .await
-            .expect_err("should error when no port is reported");
+            .expect_err("should error when no workspace is reported");
+        let msg = err.to_string();
         assert!(
-            err.to_string().contains("before reporting a port"),
-            "unexpected error: {err}"
+            msg.contains("exited without reporting a workspace")
+                && msg.contains("some other output"),
+            "unexpected error: {msg}"
         );
     }
 
     #[tokio::test]
-    async fn read_port_from_boot_errors_on_timeout() {
-        // A stream that never closes and never emits a port line should time out
+    async fn read_start_from_boot_errors_on_timeout() {
+        // A stream that never closes and never emits the document should time out
         // and return the "boot stalled" error — not hang forever. This is the
         // Windows hazard: the detached BEAM grandchild holds the stdout
         // pipe open so EOF never arrives, so the deadline must bound the wait.
         use tokio::io::AsyncWriteExt;
         let (reader, mut writer) = tokio::io::duplex(256);
         writer
-            .write_all(b"startup line with no port\n")
+            .write_all(b"startup line with no document\n")
             .await
             .unwrap();
         // writer is intentionally kept open so the stream never reaches EOF.
-        let err = read_port_from_boot(reader, std::time::Duration::from_millis(50))
+        let err = read_start_from_boot(reader, std::time::Duration::from_millis(50))
             .await
             .expect_err("should time out");
         assert!(
@@ -654,6 +655,131 @@ mod tests {
             "unexpected error: {err}"
         );
         drop(writer);
+    }
+
+    // --- launch_workspace (MCP startup) ---
+
+    /// A launcher that prints `stdout` and exits with `code`, the same on every
+    /// platform: `cat`/`type` a file in `dir`, or just exit. Arguments carry no
+    /// spaces or quotes, so `cmd /C` needs no quoting.
+    fn stub_launcher(
+        dir: &std::path::Path,
+        stdout: Option<&str>,
+        code: i32,
+    ) -> tokio::process::Command {
+        let mut cmd = if cfg!(windows) {
+            let mut c = tokio::process::Command::new("cmd");
+            c.arg("/C");
+            c
+        } else {
+            tokio::process::Command::new("sh")
+        };
+        cmd.current_dir(dir);
+        match (stdout, cfg!(windows)) {
+            (Some(text), windows) => {
+                std::fs::write(dir.join("out.txt"), text).unwrap();
+                if windows {
+                    cmd.args(["type", "out.txt"]);
+                } else {
+                    cmd.args(["-c", "cat out.txt"]);
+                }
+            }
+            (None, true) => {
+                cmd.args(["exit", &code.to_string()]);
+            }
+            (None, false) => {
+                cmd.args(["-c", &format!("exit {code}")]);
+            }
+        }
+        cmd
+    }
+
+    #[tokio::test]
+    async fn launch_workspace_reports_a_new_workspace() {
+        // A new workspace: the package compile summary goes to stderr under
+        // `--format json`, so stdout is just the document.
+        let dir = tempfile::tempdir().unwrap();
+        let doc = beamtalk_workspace::WorkspaceStart {
+            port: 41234,
+            workspace_id: "0123456789ab".to_string(),
+        };
+        let cmd = stub_launcher(dir.path(), Some(&format!("{}\n", doc.to_json())), 0);
+        let started = launch_workspace(cmd, std::time::Duration::from_secs(30))
+            .await
+            .expect("a new workspace should be reported");
+        assert_eq!(started, doc);
+    }
+
+    #[tokio::test]
+    async fn launch_workspace_reports_an_existing_workspace_the_same_way() {
+        // Reusing a running workspace prints the same document (the human
+        // "already running" line is on stderr), so two starts agree.
+        let dir = tempfile::tempdir().unwrap();
+        let doc = beamtalk_workspace::WorkspaceStart {
+            port: 41234,
+            workspace_id: "0123456789ab".to_string(),
+        };
+        let first = launch_workspace(
+            stub_launcher(dir.path(), Some(&doc.to_json()), 0),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+        let second = launch_workspace(
+            stub_launcher(dir.path(), Some(&doc.to_json()), 0),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(second, doc);
+    }
+
+    #[tokio::test]
+    async fn launch_workspace_failure_names_the_exit_status() {
+        // `workspace start` failed (its reason is on the inherited stderr): no
+        // document on stdout, a non-zero exit.
+        let dir = tempfile::tempdir().unwrap();
+        let err = launch_workspace(
+            stub_launcher(dir.path(), None, 3),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .expect_err("a failed start must not report a workspace");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("exited without reporting a workspace") && msg.contains('3'),
+            "the error should say the start failed and how it exited: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn launch_workspace_rejects_the_repl_banner() {
+        // The interactive banner is no longer a source of the port or id.
+        let dir = tempfile::tempdir().unwrap();
+        let banner = "  Workspace: abc123def456 (new)\nConnected to REPL backend on port 5555.\n";
+        let err = launch_workspace(
+            stub_launcher(dir.path(), Some(banner), 0),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .expect_err("the banner must not be parsed");
+        assert!(
+            err.to_string().contains("without reporting a workspace"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn launch_workspace_names_a_missing_beamtalk() {
+        let cmd = tokio::process::Command::new("beamtalk-does-not-exist-bt-6040");
+        let err = launch_workspace(cmd, std::time::Duration::from_secs(5))
+            .await
+            .expect_err("a missing launcher is an error");
+        assert!(
+            err.to_string().contains("beamtalk not found"),
+            "unexpected error: {err}"
+        );
     }
 
     // --- wait_for_tcp_ready ---

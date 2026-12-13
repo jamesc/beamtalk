@@ -51,6 +51,7 @@ to avoid temp files on disk.
     register_aliases/1,
     get_aliases/0,
     resolve_completion_type/1,
+    resolve_completion_type/2,
     find_senders_in_source/2,
     find_all_sends_in_source/1,
     find_references_to_in_source/2,
@@ -458,9 +459,18 @@ is unavailable.
 """.
 -spec resolve_completion_type(binary()) -> {ok, atom()} | {error, type_unknown}.
 resolve_completion_type(Expression) ->
+    resolve_completion_type(Expression, ?QUICK_CALL_TIMEOUT_MS).
+
+-doc """
+`resolve_completion_type/1` with the call timeout in ms (default 5000). A server
+that does not answer in time is `{error, type_unknown}`; a test of that path
+passes a short timeout (BT-6081).
+""".
+-spec resolve_completion_type(binary(), pos_integer()) -> {ok, atom()} | {error, type_unknown}.
+resolve_completion_type(Expression, TimeoutMs) ->
     safe_call(
         {resolve_completion_type, Expression},
-        ?QUICK_CALL_TIMEOUT_MS,
+        TimeoutMs,
         {error, type_unknown},
         {error, type_unknown}
     ).

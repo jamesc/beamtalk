@@ -12,6 +12,11 @@ changes nothing in the compiler or the runtime.
 
 ## Running it
 
+Benchmarks need the **optimised BEAM profile** (BT-6099). The default dev build passes
+`no_ssa_opt` (BT-5993), which made row 11f 3x slower (191 ns against 60 ns) and cannot be compared
+with `results/`. `run.sh` and `benchee.sh` build with `--optimize` and print
+`# beamtalk BEAM profile: optimized` in the run header; they need a compiler that has the flag.
+
 ```bash
 just bench-vs-elixir                      # 7 interleaved rounds, all rows
 just bench-vs-elixir bench 9 1a,7a,12b    # 9 rounds, chosen rows (row "0" always runs)
@@ -20,7 +25,7 @@ just bench-vs-elixir invalidate 20        # invalidate/1 over N subclasses x K s
 ```
 
 or `benchmarks/vs-elixir/run.sh [bench|profile|invalidate] [ROUNDS] [ROWS]`. The script
-builds the Beamtalk package with `beamtalk build --force`, compiles the mix
+builds the Beamtalk package with `beamtalk build --force --optimize`, compiles the mix
 project, compiles the harness, then starts one `erl` node with the Beamtalk
 runtime and stdlib, Elixir, and both sides' modules on the code path.
 `BEAMTALK=/path/to/beamtalk` picks the compiler; its sysroot supplies the

@@ -8,6 +8,7 @@
 //! Provides `beamtalk deps {add, list, update}` subcommands for managing
 //! package dependencies declared in `beamtalk.toml`.
 
+use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::Subcommand;
@@ -92,7 +93,7 @@ pub enum DepsCommand {
 }
 
 /// Run the given deps subcommand.
-pub fn run(command: DepsCommand) -> Result<()> {
+pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
     let project_root = find_project_root()?;
     // `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
     // clone into `_build/deps/` (BT-5075); `list` only reads, and every write
@@ -101,6 +102,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
         None
     } else {
         Some(crate::commands::dir_lock::lock_project_build(
+            env,
             &project_root,
         )?)
     };
@@ -114,6 +116,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
             branch,
             rev,
         } => run_add(
+            env,
             &project_root,
             &name,
             path.as_deref(),
@@ -124,7 +127,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
             rev,
         ),
         DepsCommand::List { format } => run_list(&project_root, format),
-        DepsCommand::Update { name } => run_update(&project_root, name.as_deref()),
+        DepsCommand::Update { name } => run_update(env, &project_root, name.as_deref()),
     }
 }
 
@@ -135,6 +138,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
 /// Add a dependency to `beamtalk.toml` and resolve it.
 #[allow(clippy::too_many_arguments)] // one field per clap flag on `DepsCommand::Add`
 fn run_add(
+    env: &Env,
     project_root: &Utf8Path,
     name: &str,
     path: Option<&str>,
@@ -191,7 +195,7 @@ fn run_add(
 
         // Resolve the git dep to validate URL and ref, and get the SHA
         let reference = build_git_reference(tag, branch, rev)?;
-        let resolved = git::resolve_git_dep(name, url, &reference, project_root, None)?;
+        let resolved = git::resolve_git_dep(env, name, url, &reference, project_root, None)?;
         // The fetched package must be the one `name` says, or every later
         // command refuses the manifest this would write (BT-5399).
         discard_checkout_on_error(&resolved.checkout_path, || {
@@ -221,6 +225,7 @@ fn run_add(
         // registry: pin to --version if given, else the latest published
         // release.
         let (fragment, display, entry) = add_registry_dependency(
+            env,
             project_root,
             name,
             &manifest.package.name,
@@ -231,6 +236,7 @@ fn run_add(
     };
 
     edit_manifest_and_lock(
+        env,
         project_root,
         &manifest_path,
         name,
@@ -246,6 +252,7 @@ fn run_add(
 /// and its closure ([`lock_added_dependency`]); on a failure, put both files
 /// back as they were.
 fn edit_manifest_and_lock(
+    env: &Env,
     project_root: &Utf8Path,
     manifest_path: &Utf8Path,
     name: &str,
@@ -271,7 +278,7 @@ fn edit_manifest_and_lock(
         }
     };
     append_dependency_to_manifest(manifest_path, toml_fragment)?;
-    if let Err(err) = lock_added_dependency(project_root, lock_entry) {
+    if let Err(err) = lock_added_dependency(env, project_root, lock_entry) {
         let restored = restore_after_failed_add(
             manifest_path,
             &original_manifest,
@@ -299,13 +306,17 @@ fn edit_manifest_and_lock(
 /// the one `beamtalk build` and `deps update` run, with nothing unlocked, so
 /// existing pins stay put and a project committed straight after `deps add` is
 /// reproducible.
-fn lock_added_dependency(project_root: &Utf8Path, entry: Option<LockEntry>) -> Result<()> {
+fn lock_added_dependency(
+    env: &Env,
+    project_root: &Utf8Path,
+    entry: Option<LockEntry>,
+) -> Result<()> {
     if let Some(entry) = entry {
         let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
         lockfile.insert(entry);
         lockfile.write(project_root)?;
     }
-    let relocked = graph::relock_dependency_graph(project_root, &graph::Unlock::Nothing)?;
+    let relocked = graph::relock_dependency_graph(env, project_root, &graph::Unlock::Nothing)?;
     // A path dependency with no git or registry packages below it needs no
     // lockfile; don't create an empty one.
     if relocked.lockfile.is_empty() && Lockfile::read(project_root)?.is_none() {
@@ -376,13 +387,14 @@ fn add_path_dependency(
 /// Returns the `beamtalk.toml` fragment (`name = "X.Y.Z"`) and a
 /// human-readable display string for the "Added dependency" message.
 fn add_registry_dependency(
+    env: &Env,
     project_root: &Utf8Path,
     name: &str,
     root_name: &str,
     version: Option<&str>,
     registry_config: Option<&manifest::RegistryConfig>,
 ) -> Result<(String, String, LockEntry)> {
-    let registry_location = registry::resolve_registry_location(project_root, registry_config);
+    let registry_location = registry::resolve_registry_location(env, project_root, registry_config);
 
     let release = if let Some(v) = version {
         // Validate the exact-version format up front, with the same message a
@@ -390,9 +402,9 @@ fn add_registry_dependency(
         // index. Only the error side of `validate_registry_dependency` is
         // wanted here — the `DependencySpec` it also builds is unused.
         manifest::validate_registry_dependency(name, v).map(|_| ())?;
-        registry::resolve_release(project_root, &registry_location, name, v)?
+        registry::resolve_release(env, project_root, &registry_location, name, v)?
     } else {
-        registry::resolve_latest_release(project_root, &registry_location, name)?
+        registry::resolve_latest_release(env, project_root, &registry_location, name)?
     };
 
     // The index is third-party data (same threat model as the git URLs it
@@ -410,7 +422,7 @@ fn add_registry_dependency(
     // Resolve the release's (git url, tag) through the ordinary git machinery
     // to validate it and pin an exact SHA.
     let reference = GitReference::Tag(release.tag.clone());
-    let resolved = git::resolve_git_dep(name, &release.git, &reference, project_root, None)?;
+    let resolved = git::resolve_git_dep(env, name, &release.git, &reference, project_root, None)?;
 
     // Catch a registry index that points this version at the wrong tag (or a
     // package whose tag and beamtalk.toml have drifted apart) right now,
@@ -441,7 +453,7 @@ fn add_registry_dependency(
         resolved_sha: resolved.resolved_sha.clone(),
         registry_version: Some(super::lockfile::RegistryVersion {
             version: release.version.clone(),
-            registry: Some(registry::registry_identity(registry_config)),
+            registry: Some(registry::registry_identity(env, registry_config)),
         }),
     };
 
@@ -752,7 +764,7 @@ fn shorten_git_url(url: &str) -> String {
 /// versions so the next build re-resolves via rebar3 — all of them, or just
 /// the named one (direct or transitive). Native locks are cleared whenever
 /// `beamtalk.lock` has any, including ones only a dependency declares.
-pub(super) fn run_update(project_root: &Utf8Path, name: Option<&str>) -> Result<()> {
+pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>) -> Result<()> {
     let manifest_path = project_root.join("beamtalk.toml");
     let manifest = manifest::parse_manifest_full(&manifest_path)?;
 
@@ -787,7 +799,7 @@ pub(super) fn run_update(project_root: &Utf8Path, name: Option<&str>) -> Result<
     if let Some(target_name) = name {
         // Update a single dep — check existence before emptiness
         if !manifest.dependencies.contains_key(target_name) {
-            if unlock_native_package(project_root, target_name)? {
+            if unlock_native_package(env, project_root, target_name)? {
                 return Ok(());
             }
             miette::bail!("Dependency '{target_name}' not found in beamtalk.toml");
@@ -799,6 +811,7 @@ pub(super) fn run_update(project_root: &Utf8Path, name: Option<&str>) -> Result<
             );
         }
         relock(
+            env,
             project_root,
             &manifest,
             old_lock.as_ref(),
@@ -814,6 +827,7 @@ pub(super) fn run_update(project_root: &Utf8Path, name: Option<&str>) -> Result<
         // Native locks are cleared in the same write, so the next build
         // re-resolves them via rebar3.
         relock(
+            env,
             project_root,
             &manifest,
             old_lock.as_ref(),
@@ -834,6 +848,7 @@ pub(super) fn run_update(project_root: &Utf8Path, name: Option<&str>) -> Result<
 /// The lock is written once, after the whole graph resolved: a conflict or
 /// fetch failure anywhere leaves it exactly as it was.
 fn relock(
+    env: &Env,
     project_root: &Utf8Path,
     manifest: &manifest::ParsedManifest,
     old_lock: Option<&Lockfile>,
@@ -848,14 +863,14 @@ fn relock(
         .any(|spec| matches!(spec.source, DependencySource::Registry { .. }));
     if has_registry_deps || has_registry_locks {
         let registry_location =
-            registry::resolve_registry_location(project_root, manifest.registry.as_ref());
+            registry::resolve_registry_location(env, project_root, manifest.registry.as_ref());
         // Refresh once for the whole batch rather than once per dependency —
         // a moved tag or corrected index entry must be picked up before
         // resolving, without N redundant index clones/pulls.
-        registry::ensure_index(&registry_location, project_root, true)?;
+        registry::ensure_index(env, &registry_location, project_root, true)?;
     }
 
-    let mut relocked = graph::relock_dependency_graph(project_root, unlock)?;
+    let mut relocked = graph::relock_dependency_graph(env, project_root, unlock)?;
     if clear_native_locks {
         relocked.lockfile.clear_native_packages();
     }
@@ -892,7 +907,7 @@ fn relock(
 /// re-resolves it: drop its `beamtalk.lock` entry and its rebar3 checkout —
 /// rebar3 keeps an existing checkout that no `rebar.lock` entry moves.
 /// Returns `false` if no native package of that name is locked.
-fn unlock_native_package(project_root: &Utf8Path, name: &str) -> Result<bool> {
+fn unlock_native_package(env: &Env, project_root: &Utf8Path, name: &str) -> Result<bool> {
     let is_locked = |lockfile: &Option<Lockfile>| {
         lockfile
             .as_ref()
@@ -907,7 +922,7 @@ fn unlock_native_package(project_root: &Utf8Path, name: &str) -> Result<bool> {
     // Same lock a build's native step holds while it rewrites `beamtalk.lock`
     // and touches the checkouts; read the lockfile again under it.
     let _native_build_lock =
-        crate::commands::dir_lock::lock_dir(&layout.native_dir(), "native build")?;
+        crate::commands::dir_lock::lock_dir(env, &layout.native_dir(), "native build")?;
     let Some(mut lockfile) = Lockfile::read(project_root)? else {
         return Ok(false);
     };
@@ -979,6 +994,7 @@ mod tests {
 
     use super::*;
     use crate::commands::deps::lockfile::LOCKFILE_NAME;
+    use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
     use clap::Parser;
     use std::process::Command;
@@ -1018,18 +1034,18 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
-        run_git_cmd(path, &["init"]);
-        run_git_cmd(path, &["config", "user.email", "test@test.com"]);
-        run_git_cmd(path, &["config", "user.name", "Test"]);
-        run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
+        run_git(path, &["init"]);
+        run_git(path, &["config", "user.email", "test@test.com"]);
+        run_git(path, &["config", "user.name", "Test"]);
+        run_git(path, &["config", "commit.gpgsign", "false"]);
 
         let content = format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n{tail}");
         std::fs::write(path.join("beamtalk.toml"), content).unwrap();
 
-        run_git_cmd(path, &["add", "."]);
-        run_git_cmd(path, &["commit", "-m", "initial"]);
-        run_git_cmd(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
-        run_git_cmd(path, &["branch", "develop"]);
+        run_git(path, &["add", "."]);
+        run_git(path, &["commit", "-m", "initial"]);
+        run_git(path, &["tag", "-m", "v1.0.0", "v1.0.0"]);
+        run_git(path, &["branch", "develop"]);
 
         let sha = get_git_sha(path);
         // file:// URLs need forward slashes. On Windows, paths don't start with
@@ -1041,20 +1057,6 @@ mod tests {
         }
         let url = format!("file://{path_str}");
         (dir, url, sha)
-    }
-
-    fn run_git_cmd(dir: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
     fn get_git_sha(dir: &std::path::Path) -> String {
@@ -1186,8 +1188,10 @@ supervisor = \"AppSup\"
 
     #[test]
     fn test_add_path_dep_validates_existence() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let result = run_add(
+            env,
             &root,
             "missing_dep",
             Some("../nonexistent"),
@@ -1204,12 +1208,14 @@ supervisor = \"AppSup\"
 
     #[test]
     fn test_add_path_dep_validates_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
 
         // Create a dep directory without beamtalk.toml
         std::fs::create_dir_all(root.join("nodeps")).unwrap();
 
         let result = run_add(
+            env,
             &root,
             "nodeps",
             Some("nodeps"),
@@ -1229,10 +1235,21 @@ supervisor = \"AppSup\"
 
     #[test]
     fn test_add_path_dep_success() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         create_path_dep(&root, "utils");
 
-        let result = run_add(&root, "utils", Some("utils"), None, None, None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "utils",
+            Some("utils"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let content = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
@@ -1245,6 +1262,7 @@ supervisor = \"AppSup\"
     #[cfg(unix)] // a literal backslash is a legal directory-name character on Unix
     #[test]
     fn test_add_path_dep_with_backslash_is_escaped() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         // The directory is `lib\foo`; the package in it is `foo`, as the
         // dependency key says (`deps add` reads its manifest, BT-5390).
@@ -1256,7 +1274,18 @@ supervisor = \"AppSup\"
         )
         .unwrap();
 
-        run_add(&root, "foo", Some("lib\\foo"), None, None, None, None, None).unwrap();
+        run_add(
+            env,
+            &root,
+            "foo",
+            Some("lib\\foo"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
         assert!(
@@ -1325,6 +1354,7 @@ supervisor = \"AppSup\"
     /// manifest edit leaves no orphan lock entry.
     #[test]
     fn test_add_git_dep_failed_manifest_edit_leaves_no_lock_entry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_git_dir, url, _sha) = create_git_dep("jsonlib", "1.0.0");
         // `[dependencies]` as a non-table makes the edited manifest invalid.
@@ -1336,6 +1366,7 @@ supervisor = \"AppSup\"
         let before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
 
         let result = run_add(
+            env,
             &root,
             "jsonlib",
             None,
@@ -1356,6 +1387,7 @@ supervisor = \"AppSup\"
 
     #[test]
     fn test_add_rejects_duplicate() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         create_path_dep(&root, "utils");
 
@@ -1369,7 +1401,17 @@ utils = { path = \"utils\" }
 ";
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_add(&root, "utils", Some("utils"), None, None, None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "utils",
+            Some("utils"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("already exists"), "Error: {err}");
@@ -1377,8 +1419,10 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_rejects_invalid_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let result = run_add(
+            env,
             &root,
             "BadName",
             Some("whatever"),
@@ -1395,8 +1439,10 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_rejects_self_dependency() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let result = run_add(
+            env,
             &root,
             "my_app",
             Some("somewhere"),
@@ -1413,10 +1459,12 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_git_dep_with_tag() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_git_dir, url, _sha) = create_git_dep("json_lib", "1.0.0");
 
         let result = run_add(
+            env,
             &root,
             "json_lib",
             None,
@@ -1444,11 +1492,13 @@ utils = { path = \"utils\" }
     /// NAME, before writing anything, and leaves no checkout behind.
     #[test]
     fn test_add_git_dep_rejects_mismatched_package_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("consumer");
         let before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
         let (_git_dir, url, _sha) = create_git_dep("libdep", "1.0.0");
 
         let err = run_add(
+            env,
             &root,
             "wrongname",
             None,
@@ -1479,12 +1529,14 @@ utils = { path = \"utils\" }
     /// is not NAME (including the project itself under another name).
     #[test]
     fn test_add_path_dep_rejects_mismatched_package_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("selfdep");
         create_path_dep(&root, "utils");
         let before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
 
         for (name, path, found) in [("other", ".", "selfdep"), ("helpers", "utils", "utils")] {
-            let err = run_add(&root, name, Some(path), None, None, None, None, None).unwrap_err();
+            let err =
+                run_add(env, &root, name, Some(path), None, None, None, None, None).unwrap_err();
             let msg = err.to_string();
             assert!(msg.contains("mismatched package name"), "{name}: {msg}");
             assert!(msg.contains(name) && msg.contains(found), "{name}: {msg}");
@@ -1541,10 +1593,21 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_with_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, url) = setup_registry_dep(&root, "yaml");
 
-        let result = run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        );
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let content = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
@@ -1564,10 +1627,11 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_without_version_uses_latest() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        let result = run_add(&root, "yaml", None, None, None, None, None, None);
+        let result = run_add(env, &root, "yaml", None, None, None, None, None, None);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let content = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
@@ -1583,6 +1647,7 @@ utils = { path = \"utils\" }
     /// straight after `deps add`, before any build.
     #[test]
     fn test_add_registry_dep_locks_its_transitive_closure() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_http_git, http_url, http_sha) = create_git_dep("http", "1.0.0");
         let (_web_git, web_url, _web_sha) = create_git_dep_with_manifest_tail(
@@ -1602,7 +1667,7 @@ utils = { path = \"utils\" }
         }
         set_registry_url(&root, &index_root);
 
-        let result = run_add(&root, "web", None, None, None, None, None, None);
+        let result = run_add(env, &root, "web", None, None, None, None, None, None);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let lock = Lockfile::read(&root)
@@ -1622,6 +1687,7 @@ utils = { path = \"utils\" }
     /// neither `beamtalk.toml` nor `beamtalk.lock`.
     #[test]
     fn test_add_dep_with_unresolvable_transitive_changes_nothing() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_web_git, web_url, _web_sha) = create_git_dep_with_manifest_tail(
             "web",
@@ -1631,6 +1697,7 @@ utils = { path = \"utils\" }
         let manifest_before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
 
         let result = run_add(
+            env,
             &root,
             "web",
             None,
@@ -1682,6 +1749,7 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_latest_rejects_malformed_index_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The index is third-party data (the same threat model for the git
         // URLs it hands out applies equally to the version string): a
         // malformed `version` in the index must not reach the manifest
@@ -1694,7 +1762,7 @@ utils = { path = \"utils\" }
         let (_index_dir, index_root) = create_registry_index("yaml", entry);
         set_registry_url(&root, &index_root);
 
-        let result = run_add(&root, "yaml", None, None, None, None, None, None);
+        let result = run_add(env, &root, "yaml", None, None, None, None, None, None);
         assert!(result.is_err(), "malformed index version must be rejected");
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("exact version"), "Error: {err}");
@@ -1708,11 +1776,22 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_unknown_package() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, index_root) = create_registry_index("yaml", "name = \"yaml\"\n");
         set_registry_url(&root, &index_root);
 
-        let result = run_add(&root, "does_not_exist", None, None, None, None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "does_not_exist",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("not found in the registry"), "Error: {err}");
@@ -1720,10 +1799,21 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_unknown_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        let result = run_add(&root, "yaml", None, None, Some("9.9.9"), None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("9.9.9"),
+            None,
+            None,
+            None,
+        );
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("Available versions"), "Error: {err}");
@@ -1731,10 +1821,21 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_rejects_malformed_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        let result = run_add(&root, "yaml", None, None, Some("1.0"), None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0"),
+            None,
+            None,
+            None,
+        );
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1745,6 +1846,7 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_add_registry_dep_version_mismatch_is_an_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         // The index claims "1.0.0", but the tag it points at (defaulting to
         // "v1.0.0", matching `create_git_dep`'s fixed tag) actually declares
@@ -1755,7 +1857,17 @@ utils = { path = \"utils\" }
         let (_index_dir, index_root) = create_registry_index("yaml", &entry);
         set_registry_url(&root, &index_root);
 
-        let result = run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None);
+        let result = run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        );
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("version mismatch"), "Error: {err}");
@@ -1797,10 +1909,22 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_list_with_registry_dep() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
+        run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         let result = run_list(&root, crate::commands::OutputFormat::Text);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
@@ -1842,6 +1966,7 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_update_no_git_deps() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         create_path_dep(&root, "utils");
 
@@ -1855,13 +1980,15 @@ utils = { path = \"utils\" }
 ";
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_update(&root, None);
+        let result = run_update(env, &root, None);
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_update_unlocks_single_native_package() {
         use super::super::lockfile::NativePackageLock;
+
+        let env = &beamtalk_cli::env::Env::from_process();
 
         let (_dir, root) = create_project("my_app");
         let mut lockfile = Lockfile::new();
@@ -1874,7 +2001,7 @@ utils = { path = \"utils\" }
         std::fs::create_dir_all(&checkout).unwrap();
 
         // `cowlib` is transitive — not in beamtalk.toml — but can be unlocked.
-        run_update(&root, Some("cowlib")).unwrap();
+        run_update(env, &root, Some("cowlib")).unwrap();
 
         let lockfile = Lockfile::read(&root).unwrap().unwrap();
         assert!(lockfile.get_native("cowlib").is_none());
@@ -1888,12 +2015,14 @@ utils = { path = \"utils\" }
     fn test_update_clears_native_locks_without_root_native_deps() {
         use super::super::lockfile::NativePackageLock;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let (_dir, root) = create_project("my_app");
         let mut lockfile = Lockfile::new();
         lockfile.insert_native(NativePackageLock::hex("gun", "2.1.0", "A").at_level(0));
         lockfile.write(&root).unwrap();
 
-        run_update(&root, None).unwrap();
+        run_update(env, &root, None).unwrap();
 
         assert!(
             Lockfile::read(&root)
@@ -1904,8 +2033,9 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_update_rejects_unknown_dep() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
-        let result = run_update(&root, Some("nonexistent"));
+        let result = run_update(env, &root, Some("nonexistent"));
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("not found"), "Error: {err}");
@@ -1913,6 +2043,7 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_update_rejects_path_dep() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         create_path_dep(&root, "utils");
 
@@ -1926,7 +2057,7 @@ utils = { path = \"utils\" }
 ";
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_update(&root, Some("utils"));
+        let result = run_update(env, &root, Some("utils"));
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("path dependency"), "Error: {err}");
@@ -1934,6 +2065,7 @@ utils = { path = \"utils\" }
 
     #[test]
     fn test_update_git_dep() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_git_dir, url, _sha) = create_git_dep("json_lib", "1.0.0");
 
@@ -1949,7 +2081,7 @@ json_lib = {{ git = \"{url}\", branch = \"develop\" }}
         );
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_update(&root, Some("json_lib"));
+        let result = run_update(env, &root, Some("json_lib"));
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         // Verify lockfile was created/updated
@@ -1959,6 +2091,7 @@ json_lib = {{ git = \"{url}\", branch = \"develop\" }}
 
     #[test]
     fn test_update_all_git_deps() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_git_dir1, url1, _sha1) = create_git_dep("dep_a", "1.0.0");
         let (_git_dir2, url2, _sha2) = create_git_dep("dep_b", "2.0.0");
@@ -1976,7 +2109,7 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
         );
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_update(&root, None);
+        let result = run_update(env, &root, None);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let lock_content = std::fs::read_to_string(root.join(LOCKFILE_NAME)).unwrap();
@@ -1990,12 +2123,24 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
 
     #[test]
     fn test_update_registry_dep_reresolves_sha() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, url) = setup_registry_dep(&root, "yaml");
 
-        run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
+        run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
-        let result = run_update(&root, Some("yaml"));
+        let result = run_update(env, &root, Some("yaml"));
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         // The pinned version is untouched — only the resolved SHA may move.
@@ -2007,12 +2152,25 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
 
     #[test]
     fn test_update_all_includes_registry_deps() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
         let (_git_dir2, url2, _sha2) = create_git_dep("dep_b", "2.0.0");
 
-        run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
         run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        run_add(
+            env,
             &root,
             "dep_b",
             None,
@@ -2024,7 +2182,7 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
         )
         .unwrap();
 
-        let result = run_update(&root, None);
+        let result = run_update(env, &root, None);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
         let lock_content = std::fs::read_to_string(root.join(LOCKFILE_NAME)).unwrap();
@@ -2034,10 +2192,22 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
 
     #[test]
     fn test_update_registry_dep_unknown_version_is_an_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, _index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
+        run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         // Simulate the version having been removed from the index after it
         // was pinned — a real scenario `deps update` should surface clearly.
@@ -2045,7 +2215,7 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
         let content = content.replace("yaml = \"1.0.0\"", "yaml = \"9.9.9\"");
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_update(&root, Some("yaml"));
+        let result = run_update(env, &root, Some("yaml"));
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("Available versions"), "Error: {err}");
@@ -2053,10 +2223,22 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
 
     #[test]
     fn test_update_registry_dep_version_mismatch_is_an_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = create_project("my_app");
         let (_index_dir, index_root, _git_dir, _url) = setup_registry_dep(&root, "yaml");
 
-        run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
+        run_add(
+            env,
+            &root,
+            "yaml",
+            None,
+            None,
+            Some("1.0.0"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         // Simulate the index later being repointed at a repo that still
         // tags "v1.0.0" (the default `deps update` re-resolves to) but whose
@@ -2067,7 +2249,7 @@ dep_b = {{ git = \"{url2}\", tag = \"v1.0.0\" }}
             format!("name = \"yaml\"\n\n[[versions]]\nversion = \"1.0.0\"\ngit = \"{bad_url}\"\n");
         std::fs::write(index_root.join("packages").join("yaml.toml"), bad_entry).unwrap();
 
-        let result = run_update(&root, Some("yaml"));
+        let result = run_update(env, &root, Some("yaml"));
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("version mismatch"), "Error: {err}");

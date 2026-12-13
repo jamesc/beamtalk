@@ -15,7 +15,7 @@ use crate::ast::{ClassDefinition, Module};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 mod builtins;
 pub(crate) mod class_info;
 mod class_map;
@@ -48,7 +48,7 @@ thread_local! {
     /// [`ClassHierarchy::build_with_options`] (which [`ClassHierarchy::build`]
     /// delegates to) — the from-scratch hierarchy construction pass. Used by a
     /// codegen test to verify that a driver threading an `AnalysisResult` into
-    /// codegen via `CodegenOptions::with_analysis` doesn't trigger a second
+    /// codegen via `generate_analysed_module` doesn't trigger a second
     /// build. `#[cfg(any(test, feature = "test"))]` — compiled out of plain
     /// release/production builds (ADR 0117 Decision step 5): the `feature =
     /// "test"` half exists because the codegen test that reads this lives in
@@ -78,9 +78,9 @@ pub struct ClassHierarchy {
     classes: class_map::ClassMap,
     /// Per-class selector → method-vec index for instance methods.
     /// Enables O(1) selector lookups instead of linear scans.
-    method_indexes: SelectorIndexMap,
+    method_indexes: Arc<SelectorIndexMap>,
     /// Per-class selector → method-vec index for class methods.
-    class_method_indexes: SelectorIndexMap,
+    class_method_indexes: Arc<SelectorIndexMap>,
     /// Names of synthetic protocol class entries.
     ///
     /// Tracked so `merge()` can prefer real class definitions over
@@ -170,11 +170,11 @@ impl ClassHierarchy {
             if let Some(info) = self.classes.get_unrecorded(name) {
                 let mi = Self::build_selector_index(&info.methods);
                 let cmi = Self::build_selector_index(&info.class_methods);
-                self.method_indexes.insert(name.clone(), mi);
-                self.class_method_indexes.insert(name.clone(), cmi);
+                Arc::make_mut(&mut self.method_indexes).insert(name.clone(), mi);
+                Arc::make_mut(&mut self.class_method_indexes).insert(name.clone(), cmi);
             } else {
-                self.method_indexes.remove(name);
-                self.class_method_indexes.remove(name);
+                Arc::make_mut(&mut self.method_indexes).remove(name);
+                Arc::make_mut(&mut self.class_method_indexes).remove(name);
             }
         }
     }
@@ -185,8 +185,8 @@ impl ClassHierarchy {
     /// so that `resolves_selector` / `find_method` use O(1) lookups.
     pub fn rebuild_all_indexes(&mut self) {
         let (mi, cmi) = Self::build_all_indexes(&self.classes);
-        self.method_indexes = mi;
-        self.class_method_indexes = cmi;
+        self.method_indexes = Arc::new(mi);
+        self.class_method_indexes = Arc::new(cmi);
     }
     /// Build a class hierarchy from built-in definitions and a parsed module.
     ///
@@ -218,7 +218,7 @@ impl ClassHierarchy {
         {
             let (mi, cmi) = Self::build_all_indexes(&hierarchy.classes);
             debug_assert!(
-                mi == hierarchy.method_indexes && cmi == hierarchy.class_method_indexes,
+                mi == *hierarchy.method_indexes && cmi == *hierarchy.class_method_indexes,
                 "incremental reindex diverged from a full rebuild"
             );
         }
@@ -313,8 +313,8 @@ impl ClassHierarchy {
     pub fn empty() -> Self {
         Self {
             classes: class_map::ClassMap::from(HashMap::new()),
-            method_indexes: HashMap::new(),
-            class_method_indexes: HashMap::new(),
+            method_indexes: Arc::default(),
+            class_method_indexes: Arc::default(),
             protocol_classes: HashSet::new(),
             knowledge_scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(
             ),
@@ -338,8 +338,8 @@ impl ClassHierarchy {
                 let (method_indexes, class_method_indexes) = Self::build_all_indexes(&classes);
                 Self {
                     classes,
-                    method_indexes,
-                    class_method_indexes,
+                    method_indexes: Arc::new(method_indexes),
+                    class_method_indexes: Arc::new(class_method_indexes),
                     protocol_classes: HashSet::new(),
                     knowledge_scope:
                         crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(),
@@ -380,19 +380,30 @@ impl ClassHierarchy {
     /// from scratch.
     #[must_use]
     pub fn generated_stdlib_aliases() -> Vec<crate::semantic_analysis::alias_registry::AliasInfo> {
-        static STDLIB_ALIASES: OnceLock<Vec<crate::semantic_analysis::alias_registry::AliasInfo>> =
-            OnceLock::new();
-        STDLIB_ALIASES
-            .get_or_init(|| {
-                let mut aliases = builtins::stdlib_aliases();
-                for info in &mut aliases {
-                    info.package = Some(EcoString::from(
-                        crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE,
-                    ));
-                }
-                aliases
-            })
-            .clone()
+        Self::generated_stdlib_aliases_shared()
+            .iter()
+            .map(|alias| (**alias).clone())
+            .collect()
+    }
+
+    /// [`Self::generated_stdlib_aliases`] as the shared entries themselves,
+    /// built once per process: analysis seeds every file's alias registry from
+    /// these without copying them.
+    #[must_use]
+    pub fn generated_stdlib_aliases_shared()
+    -> &'static [Arc<crate::semantic_analysis::alias_registry::AliasInfo>] {
+        static STDLIB_ALIASES: OnceLock<
+            Vec<Arc<crate::semantic_analysis::alias_registry::AliasInfo>>,
+        > = OnceLock::new();
+        STDLIB_ALIASES.get_or_init(|| {
+            let mut aliases = builtins::stdlib_aliases();
+            for info in &mut aliases {
+                info.package = Some(EcoString::from(
+                    crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE,
+                ));
+            }
+            aliases.into_iter().map(Arc::new).collect()
+        })
     }
 
     /// How complete the knowledge injected into this hierarchy is.
@@ -705,17 +716,48 @@ impl ClassHierarchy {
     pub fn add_from_beam_meta(&mut self, classes: Vec<ClassInfo>) -> bool {
         let mut inserted: Vec<EcoString> = Vec::new();
         for info in classes {
-            if !Self::is_builtin_class(&info.name)
-                && let std::collections::hash_map::Entry::Vacant(e) =
-                    self.classes.entry(info.name.clone())
-            {
-                inserted.push(info.name.clone());
-                e.insert(info);
+            if !Self::is_builtin_class(&info.name) {
+                let name = info.name.clone();
+                if self.classes.insert_if_vacant(name.clone(), info) {
+                    inserted.push(name);
+                }
             }
         }
         // Only the inserted classes need indexing; builtin indexes stay (BT-5910).
         self.reindex_classes(inserted.iter());
         !inserted.is_empty()
+    }
+    /// [`Self::add_from_beam_meta`] for classes that are already shared: each
+    /// entry is added as another pointer to the same `ClassInfo`, never a copy
+    /// (the package's classes are folded into every file's hierarchy this way,
+    /// see [`PackageContext`](crate::semantic_analysis::PackageContext)). Same
+    /// rules: builtins and names already present are skipped.
+    pub fn add_shared_classes<'a>(
+        &mut self,
+        classes: impl IntoIterator<Item = &'a Arc<ClassInfo>>,
+    ) -> bool {
+        let mut inserted: Vec<EcoString> = Vec::new();
+        for info in classes {
+            if !Self::is_builtin_class(&info.name)
+                && self
+                    .classes
+                    .insert_shared_if_vacant(info.name.clone(), Arc::clone(info))
+            {
+                inserted.push(info.name.clone());
+            }
+        }
+        self.reindex_classes(inserted.iter());
+        !inserted.is_empty()
+    }
+    /// Whether this hierarchy's entry for `name` is the very `ClassInfo`
+    /// allocation `shared` points to — i.e. it was folded in by
+    /// [`Self::add_shared_classes`] and not copied since. Not a read of the
+    /// hierarchy for analysis: it records nothing.
+    #[must_use]
+    pub fn shares_class_with(&self, name: &str, shared: &Arc<ClassInfo>) -> bool {
+        self.classes
+            .get_arc_unrecorded(name)
+            .is_some_and(|own| Arc::ptr_eq(own, shared))
     }
     /// Set the `package` field on all non-builtin classes that don't already
     /// have a package assigned (ADR 0071).
@@ -725,19 +767,21 @@ impl ClassHierarchy {
     /// already carry their own package from the `__beamtalk_meta/0` map.
     pub fn stamp_package(&mut self, package: &str) {
         let pkg: EcoString = EcoString::from(package);
-        for (name, info) in &mut self.classes {
-            if info.package.is_none() && !Self::is_builtin_class(name) {
-                info.package = Some(pkg.clone());
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, info| info.package.is_none() && !Self::is_builtin_class(name))
+        {
+            info.package = Some(pkg.clone());
         }
     }
     /// Rewrites every non-builtin class in place (BT-4778: expanding a
     /// dependency's internal aliases in the signatures the LSP indexes).
     pub fn map_class_infos(&mut self, mut f: impl FnMut(&mut ClassInfo)) {
-        for (name, info) in &mut self.classes {
-            if !Self::is_builtin_class(name) {
-                f(info);
-            }
+        for (_, info) in self
+            .classes
+            .iter_mut_where(|name, _| !Self::is_builtin_class(name))
+        {
+            f(info);
         }
     }
     /// Extract `ClassInfo` entries from a parsed module without diagnostics.
@@ -797,6 +841,12 @@ impl ClassHierarchy {
             .cloned()
             .collect()
     }
+    /// Iterate every class as the shared entry it is stored as, so a caller can
+    /// hand a class on (a [`PackageContext`](crate::semantic_analysis::PackageContext))
+    /// without copying it. Records a whole-hierarchy scan (BT-4586).
+    pub fn iter_shared_classes(&self) -> impl Iterator<Item = (&EcoString, &Arc<ClassInfo>)> {
+        self.classes.iter_shared()
+    }
     /// Iterate every class. Records a whole-hierarchy scan (BT-4586).
     pub fn iter_classes(&self) -> impl Iterator<Item = (&EcoString, &ClassInfo)> {
         self.classes.iter()
@@ -813,8 +863,8 @@ impl ClassHierarchy {
     /// Insert (or replace) a class entry under `name`. A write: not recorded.
     ///
     /// **Important:** call [`rebuild_all_indexes()`](Self::rebuild_all_indexes) afterwards.
-    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) -> Option<ClassInfo> {
-        self.classes.insert(name, info)
+    pub fn insert_class(&mut self, name: EcoString, info: ClassInfo) {
+        self.classes.insert(name, info);
     }
     /// Merge another hierarchy's user-defined classes into this one.
     ///
@@ -859,8 +909,8 @@ impl ClassHierarchy {
         for name in names {
             if !builtins::is_builtin_class(name) {
                 self.classes.remove(name);
-                self.method_indexes.remove(name);
-                self.class_method_indexes.remove(name);
+                Arc::make_mut(&mut self.method_indexes).remove(name);
+                Arc::make_mut(&mut self.class_method_indexes).remove(name);
                 self.protocol_classes.remove(name);
             }
         }

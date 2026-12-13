@@ -41,8 +41,7 @@ pub(in crate::core_erlang) struct LoopMode {
     /// `with_branch_context` resets `state_version` to 0 and `in_loop_body`
     /// starts rendering that same accessor as `StateAcc*`). A direct-params
     /// loop's body is guaranteed to contain no field WRITES
-    /// (`ThreadingPlan::select_direct_params`'s `!body_analysis.has_state_effects()`
-    /// guard), so the state map is never rebuilt inside the loop — this
+    /// that rebind the `State` (`ModeChoice::select`), so the state map is never rebuilt inside the loop — this
     /// captured name stays correct on every iteration, and (unlike
     /// `StateAcc`/`StateAcc0`) is still a real, lexically-in-scope Core
     /// Erlang variable, since the loop's `letrec` fun is a genuine closure
@@ -58,7 +57,7 @@ pub(in crate::core_erlang) struct LoopMode {
     ///
     /// BT-4178: a tuple-accumulator fold binds no `StateAcc` map either (its
     /// lambda's accumulator is a tuple of locals), and its body writes no
-    /// field (`ThreadingPlan::select_tuple_acc`), so
+    /// field that rebinds the `State` (`ModeChoice::select`), so
     /// `generate_foldl_loop_body` captures the fold's entry state here too.
     pub(in crate::core_erlang) direct_params_outer_state_var: Option<String>,
     /// BT-4178: one log per tuple-accumulator fold body being lowered,

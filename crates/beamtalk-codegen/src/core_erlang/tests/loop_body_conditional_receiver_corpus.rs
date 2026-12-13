@@ -27,7 +27,7 @@
 //! [`loop_body_conditional_receiver_corpus_reports_the_pre_fix_lowering`] shows
 //! the fault-injection proof against the pre-fix lowering was retired, BT-5982.
 
-use super::{assert_compiles_through_erlc, assert_parses, codegen};
+use super::{assert_chunks_cover, assert_compiles_through_erlc, assert_parses, chunk, codegen};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) const HELPERS: &str = "  done => false
@@ -490,16 +490,21 @@ fn block_arg_sources(prelude: &str) -> Vec<(String, String)> {
 /// BT-4017: every row passes the debug verifier, compiles through `erlc`, and
 /// holds no raw-tuple unpack of its conditional (one module per context;
 /// bisected to the failing rows on failure).
-#[test]
-fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
+///
+/// BT-6111: each context's rows are split into [`BLOCK_ARG_CHUNKS`] contiguous chunks, one
+/// test each (the whole corpus took 150 s on a CI runner; the Linux nextest limit is 120 s).
+/// [`fold_body_block_arg_chunks_cover_the_corpus`] checks the chunks are the corpus. The size
+/// floor holds for each context's whole corpus in every chunk.
+fn run_block_arg_chunk(index: usize) {
     let mut failures = Vec::new();
     for (ctx, prelude) in PRELUDES {
-        let rows = block_arg_sources(prelude);
+        let all_rows = block_arg_sources(prelude);
         assert!(
-            rows.len() >= 1500,
+            all_rows.len() >= 1500,
             "only {} rows; the corpus has thinned out",
-            rows.len()
+            all_rows.len()
         );
+        let rows = chunk(&all_rows, index, BLOCK_ARG_CHUNKS);
         let methods: Vec<String> = rows
             .iter()
             .map(|(_, src)| src[HEADER.len() + HELPERS.len()..].to_string())
@@ -525,6 +530,25 @@ fn fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack() {
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+chunk_tests!(BLOCK_ARG_CHUNKS, run_block_arg_chunk;
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk0 = 0,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk1 = 1,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk2 = 2,
+    fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack_chunk3 = 3,
+);
+
+/// BT-6111: in every context the chunks of [`block_arg_sources`] are exactly its rows.
+#[test]
+fn fold_body_block_arg_chunks_cover_the_corpus() {
+    for (ctx, prelude) in PRELUDES {
+        assert_chunks_cover(
+            &format!("fold-body block-arg ({ctx})"),
+            || block_arg_sources(prelude),
+            BLOCK_ARG_CHUNKS,
+        );
+    }
 }
 
 /// The issue's repro (BT-4017), with a silent verifier, through `erlc` and
@@ -653,6 +677,28 @@ fn scope_rows() -> Vec<(String, String)> {
     out
 }
 
+/// BT-6034: the fold-corpus row of the `sort:` comparator is `FOLDS`' last
+/// entry (`fold{N}`), and a row of it whose statement assigns the outer local
+/// `n` (`ARMS[1]`) is a compile error, an owner-approved contract change: the
+/// comparator order is `lists:sort/2`'s, so the write is order-dependent.
+fn is_sort_outer_write_row(name: &str, body: &str) -> bool {
+    name.starts_with(&format!("fold{} ", FOLDS.len() - 1)) && body.contains("n := n - 1")
+}
+
+/// BT-6034: `(sort: rows assigning `n`, field-write rows)` of the rows given (the scope
+/// corpus, or one chunk of it, BT-6111); a row that is both counts as a sort row only.
+fn scope_row_counts(rows: &[(String, String)]) -> (usize, usize) {
+    let sort_write_rows = rows
+        .iter()
+        .filter(|(name, body)| is_sort_outer_write_row(name, body))
+        .count();
+    let field_write_rows = rows
+        .iter()
+        .filter(|(name, body)| body.contains("self.f :=") && !is_sort_outer_write_row(name, body))
+        .count();
+    (sort_write_rows, field_write_rows)
+}
+
 fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
     let side = if ctx.class_side { "class " } else { "" };
     format!(
@@ -666,32 +712,41 @@ fn scope_method(ctx: &ScopeContext, i: usize, body: &str) -> String {
 /// row writing the field `f` inside the fold body in a value-type or `TestCase`
 /// method, which a language rule rejects with a structured error.
 /// (One `erlc` module per context; bisected to the failing rows on failure.)
-#[test]
-fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
-    let rows = scope_rows();
-    let field_write_rows = rows
-        .iter()
-        .filter(|(_, body)| body.contains("self.f :="))
-        .count();
+///
+/// BT-6111: the rows are split into [`SCOPE_CHUNKS`] contiguous chunks, one test each (the whole
+/// corpus took 111 s on a CI runner and then timed out at the 120 s Linux limit).
+/// [`fold_body_statements_chunks_cover_the_corpus`] checks the chunks are the corpus. The size
+/// floors hold for the whole corpus in every chunk, and the exact per-context accounting below
+/// is of the chunk's own rows (their tallies), so every row is still accounted for once.
+fn run_scope_chunk(index: usize) {
+    let all_rows = scope_rows();
+    let (all_sort_rows, all_field_rows) = scope_row_counts(&all_rows);
     // Guard against the corpus thinning out: exact per-context accounting
     // below only proves the rows that exist, so pin a floor on the row set
     // and on the rows every context must compile (1938 / 1235 today).
     assert!(
-        rows.len() >= 1500,
-        "scope corpus shrank to {} rows; expected >= 1500",
-        rows.len()
+        all_sort_rows >= 20,
+        "only {all_sort_rows} sort: rows write `n`"
     );
     assert!(
-        rows.len() - field_write_rows >= 1000,
-        "only {} of {} scope rows are non-field-write rows; expected >= 1000",
-        rows.len() - field_write_rows,
-        rows.len()
+        all_rows.len() >= 1500,
+        "scope corpus shrank to {} rows; expected >= 1500",
+        all_rows.len()
     );
+    assert!(
+        all_rows.len() - all_field_rows >= 1000,
+        "only {} of {} scope rows are non-field-write rows; expected >= 1000",
+        all_rows.len() - all_field_rows,
+        all_rows.len()
+    );
+    let rows = chunk(&all_rows, index, SCOPE_CHUNKS);
+    let (sort_write_rows, field_write_rows) = scope_row_counts(rows);
     let mut failures = Vec::new();
     let mut counts = Vec::new();
     for ctx in SCOPE_CONTEXTS {
         let mut compiled = Vec::new();
         let mut rejected = 0usize;
+        let mut sort_rejected = 0usize;
         for (i, (name, body)) in rows.iter().enumerate() {
             let m = scope_method(ctx, i, body);
             let src = format!("{}{}{m}", ctx.header, ctx.helpers);
@@ -702,6 +757,16 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
                 // are immutable; a `TestCase` field write in a nested block
                 // has no channel back). (No context is class-side: a class
                 // has no slots, ADR 0153.)
+                // BT-6034: a `sort:` comparator that assigns the outer local.
+                Ok(ScopeCodegen::Rejected) if is_sort_outer_write_row(name, body) => {
+                    sort_rejected += 1;
+                }
+                Ok(ScopeCodegen::Compiles(_)) if is_sort_outer_write_row(name, body) => {
+                    failures.push(format!(
+                        "{} / {name}: a sort: comparator assigning `n` compiled\n{src}",
+                        ctx.name
+                    ));
+                }
                 Ok(ScopeCodegen::Rejected) if !ctx.class_side && body.contains("self.f :=") => {
                     rejected += 1;
                 }
@@ -719,7 +784,7 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
             }
         }
         counts.push(format!(
-            "{}: {} compile, {rejected} rejected",
+            "{}: {} compile, {rejected} rejected, {sort_rejected} sort: rejected",
             ctx.name,
             compiled.len()
         ));
@@ -727,14 +792,22 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
         // rejected field-write rows, and an instance context rejects all of
         // them (none slips through to compile), a class-side context none.
         let expected_rejected = if ctx.class_side { 0 } else { field_write_rows };
-        if compiled.len() + rejected != rows.len() || rejected != expected_rejected {
+        if sort_rejected != sort_write_rows {
             failures.push(format!(
-                "{}: {} compile + {rejected} rejected of {} rows; expected {} compile + \
-                 {expected_rejected} rejected",
+                "{}: {sort_rejected} sort: rows rejected; expected {sort_write_rows}",
+                ctx.name
+            ));
+        }
+        if compiled.len() + rejected + sort_rejected != rows.len() || rejected != expected_rejected
+        {
+            failures.push(format!(
+                "{}: {} compile + {rejected} rejected + {sort_rejected} sort: rejected of {} \
+                 rows; expected {} compile + {expected_rejected} rejected + {sort_write_rows} \
+                 sort: rejected",
                 ctx.name,
                 compiled.len(),
                 rows.len(),
-                rows.len() - expected_rejected
+                rows.len() - expected_rejected - sort_write_rows
             ));
         }
         let methods: String = compiled.iter().map(|(_, m, _)| m.as_str()).collect();
@@ -758,4 +831,19 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+chunk_tests!(SCOPE_CHUNKS, run_scope_chunk;
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk0 = 0,
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk1 = 1,
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk2 = 2,
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk3 = 3,
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk4 = 4,
+    fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack_chunk5 = 5,
+);
+
+/// BT-6111: the chunks of [`scope_rows`] are exactly its rows (same rows, same order, same count).
+#[test]
+fn fold_body_statements_chunks_cover_the_corpus() {
+    assert_chunks_cover("fold-body scope", scope_rows, SCOPE_CHUNKS);
 }

@@ -94,7 +94,7 @@ impl CoreErlangGenerator {
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
         let body_var = self.fresh_temp_var("BodyFun");
-        let body_code = self.expression_doc(body)?;
+        let body_code = self.inlined_block_doc(body, "repeat", "body")?;
         Ok(docvec![
             "letrec ",
             leaf::fname(loop_fn.clone(), 0),
@@ -488,16 +488,11 @@ impl CoreErlangGenerator {
         let exit_arm = docvec!["<'false'> when 'true' -> ", exit_arm_tuple, " end "];
 
         let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, ir_frame)];
-        for param in &family_params {
-            // ADR 0111 Addendum 15: see `Self::rebase_loop_seed`'s doc
-            // comment for why this loop's own family `produces` entry must
-            // be `Gensym`-seeded, not the method's live (possibly nonzero)
-            // version.
-            let real_seed = param.real_seed(ir_frame);
-            let gensym_seed = param.gensym_seed(ir_frame);
-            Self::rebase_loop_seed(&mut body_stmts, &real_seed, &gensym_seed);
-            produces.push(gensym_seed);
-        }
+        produces.extend(Self::carried_family_produces(
+            &mut body_stmts,
+            &family_params,
+            ir_frame,
+        ));
         // See `ConditionalLoop::outer_args`'s doc comment: the value
         // actually live at the call site for `produces[0]` is whatever
         // `generate_pack_prefix` produced above, never necessarily the
@@ -568,6 +563,10 @@ impl CoreErlangGenerator {
         // OUTER call's own argument can differ from that generic name (e.g.
         // a method parameter's own gensym'd `Args`-pattern binding).
         let initial_direct_args = plan.initial_direct_args(self);
+        // BT-6096: a value-type body that writes a field carries `Self` as a
+        // trailing fun parameter next to the locals (`capture_loop_family_params`,
+        // BT-3515), captured before the body lowers.
+        let family_params = plan.capture_loop_family_params(self);
 
         let scope = DirectParamsLoopScope {
             plan,
@@ -587,21 +586,31 @@ impl CoreErlangGenerator {
                 lowered
             },
             // Build exit StateAcc using the INITIAL param names (current iteration values).
-            |this| {
-                let exit_stateacc = plan.generate_exit_stateacc(&param_names, this);
+            |this, (_, ir_frame)| {
+                let exit_stateacc =
+                    plan.generate_exit_stateacc(&param_names, &family_params, *ir_frame, this);
                 docvec!["<'false'> when 'true' -> ", exit_stateacc, " end "]
             },
         )?;
         let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
         let condition_value = ValueRef::Doc(frame.condition_value.clone());
-        let (body_stmts, ir_frame) = outcome.lowered;
+        let (mut body_stmts, ir_frame) = outcome.lowered;
         let exit_arm = outcome.exit_stateacc;
 
-        let produces: Vec<VersionedVar> = plan
+        let mut produces: Vec<VersionedVar> = plan
             .threaded_locals
             .iter()
             .map(|name| VersionedVar::new(VersionPrefix::Local(name.clone()), 0, ir_frame))
             .collect();
+        // The family entries follow the locals; `outer_args` below covers the
+        // locals only, so each family's outer argument falls through to the
+        // generic derivation (its `Gensym` name, the live `Self`).
+        let carried = Self::carried_family_produces(&mut body_stmts, &family_params, ir_frame);
+        // Test-only: the family's loop parameter is dropped, so the verifier's
+        // `DirectParamsFamilyNotCarried` is shown to fire on a real compile.
+        if !fault!(DropLetrecFamilyParam) {
+            produces.extend(carried);
+        }
 
         let ir = vec![ThreadedStmt::ConditionalLoop {
             fn_name: frame.fn_name.clone(),
@@ -894,23 +903,28 @@ mod bt2363_nested_counted_loops {
     use crate::core_erlang::tests::codegen;
 
     // A nested `timesRepeat:` mutating an outer local must thread the inner
-    // loop's `{value, StateAcc}` result back out through the OUTER loop. Previously the
+    // loop's result back out through the OUTER loop. Previously the
     // outer loop was emitted as a plain `beamtalk_message_dispatch:send` (no threading)
     // and the inner mutation was dropped, returning 0 instead of the accumulated value.
     #[test]
     fn test_nested_times_repeat_threads_outer_local() {
         let src = "Object subclass: NestedRepro\n\n  run =>\n    total := 0\n    3 timesRepeat: [2 timesRepeat: [total := total + 1]]\n    total\n";
         let code = codegen(src);
-        // Outer loop must thread via StateAcc (not direct-params), so it can unpack the
-        // inner loop's tuple result.
+        // BT-6095: the outer loop threads `total` as a plain loop parameter
+        // (direct-params), not through a `StateAcc` map: the inner loop hands
+        // `total` back in its result and the outer loop rebinds it.
         assert!(
-            code.contains("fun (_loopidx") && code.contains(", StateAcc) ->"),
-            "outer nested-loop must use StateAcc threading, not direct-params. Got:\n{code}"
+            code.contains("fun (_loopidx") && code.contains(", Total@) ->"),
+            "outer nested-loop must thread `total` as a direct-params loop parameter. Got:\n{code}"
+        );
+        assert!(
+            !code.contains(", StateAcc) ->"),
+            "no loop here may use StateAcc threading. Got:\n{code}"
         );
         // ADR 0131 Phase 2b: the inner loop is a local-threading producer in the
-        // outer loop's `StateAcc` frame: its tuple result is bound to a carrier,
-        // `total` is read back from element(2) of it and `Put` into the outer
-        // loop's own `StateAcc`, which the next outer iteration receives.
+        // outer loop: its tuple result is bound to a carrier, and `total` is
+        // read back from element(2) of it and rebound, which the next outer
+        // iteration receives as its loop parameter.
         assert!(
             code.contains("let _ThreadedResult"),
             "outer loop must bind the inner loop result to a producer carrier. Got:\n{code}"
@@ -920,8 +934,11 @@ mod bt2363_nested_counted_loops {
             "outer loop must extract element(2) of the inner loop tuple. Got:\n{code}"
         );
         assert!(
-            code.contains("let StateAcc1 = call 'maps':'put'('__local__total'"),
-            "the rebound `total` must be Put into the outer StateAcc. Got:\n{code}"
+            code.contains("let _total@")
+                && code.contains(
+                    "maps':'get'('__local__total', call 'erlang':'element'(2, _ThreadedResult"
+                ),
+            "the rebound `total` must be read back from the inner loop result. Got:\n{code}"
         );
         // `total` is packed/unpacked under the __local__ key throughout.
         assert!(

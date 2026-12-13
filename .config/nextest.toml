@@ -24,6 +24,16 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 platform = { host = 'cfg(not(target_os = "linux"))' }
 slow-timeout = { period = "60s", terminate-after = 10, on-timeout = "fail" }
 
+# BT-6079 (ADR 0159 decision 4): Linux gets one hard limit too. A hung test used to be found
+# only when the job's own timeout expired, 20 to 45 minutes later and without a name. A test
+# still running after 120 s (a warning at 60 s, terminate after two periods) is a named
+# TIMEOUT failure (`on-timeout = "fail"`), even if it is correct: this changes what fails a
+# pull request. One value for every kind of Rust test; the slowest on a CI runner was 61 s
+# when this landed. Read the limit as a ceiling for a noisy runner, not a budget.
+[[profile.default.overrides]]
+platform = { host = 'cfg(target_os = "linux")' }
+slow-timeout = { period = "60s", terminate-after = 2, on-timeout = "fail" }
+
 # BT-5771: ci-platforms.yml's platform-check legs select this profile
 # (NEXTEST_PROFILE) for a JUnit report, whose slowest binaries and tests the leg
 # prints in its job summary. Everything else, the default profile's overrides

@@ -157,6 +157,7 @@ impl FixtureCompiler<'_> {
                     // assertions paired with `// =>` comments; skip the
                     // module-expression lint to avoid false positives.
                     skip_module_expression_lint: true,
+                    optimize_beam: false,
                     warnings_as_errors: self.warnings_as_errors,
                     current_package: None,
                     knowledge_scope: beamtalk_core::semantic_analysis::KnowledgeScope::default(),
@@ -168,7 +169,9 @@ impl FixtureCompiler<'_> {
                         beamtalk_core::ffi_type_specs::collect_installed_erlang_modules(),
                 };
                 let hierarchy = ClassHierarchyContext {
-                    pre_loaded_aliases: pre_loaded_aliases.to_vec(),
+                    package: beamtalk_core::semantic_analysis::PackageContext::new()
+                        .with_aliases(pre_loaded_aliases.to_vec())
+                        .into_shared(),
                     ..Default::default()
                 };
                 (options, hierarchy)

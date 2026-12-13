@@ -59,6 +59,7 @@ fn test_compute_relative_module_invalid_dir_name() {
 
 #[test]
 fn test_build_with_manifest_generates_package_module_name() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -68,7 +69,7 @@ fn test_build_with_manifest_generates_package_module_name() {
         "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -87,13 +88,14 @@ fn test_build_with_manifest_generates_package_module_name() {
 
 #[test]
 fn test_build_without_manifest_preserves_bt_prefix() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
     write_test_file(&src_path.join("counter.bt"), "counter := [42].");
     // No beamtalk.toml
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -111,6 +113,7 @@ fn test_build_without_manifest_preserves_bt_prefix() {
 
 #[test]
 fn test_build_with_manifest_subdirectory() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -122,7 +125,7 @@ fn test_build_with_manifest_subdirectory() {
         "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");
@@ -140,6 +143,7 @@ fn test_build_with_manifest_subdirectory() {
 
 #[test]
 fn test_build_with_manifest_creates_build_dev_ebin() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -149,7 +153,7 @@ fn test_build_with_manifest_creates_build_dev_ebin() {
         "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     // Verify _build/dev/ebin/ directory structure exists
     let ebin_dir = project_path.join("_build/dev/ebin");
@@ -166,13 +170,14 @@ fn test_build_with_manifest_creates_build_dev_ebin() {
 
 #[test]
 fn test_build_without_manifest_uses_build_dir() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
     write_test_file(&src_path.join("main.bt"), "main := [42].");
     // No beamtalk.toml
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     // Verify build/ directory is used (not _build/)
     let build_dir = project_path.join("build");
@@ -197,6 +202,7 @@ fn test_build_without_manifest_uses_build_dir() {
 
 #[test]
 fn test_build_with_manifest_generates_app_file() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project_path = create_test_project(&temp);
     let src_path = project_path.join("src");
@@ -206,7 +212,7 @@ fn test_build_with_manifest_generates_app_file() {
         "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\ndescription = \"Test app\"\n",
     );
 
-    let result = build(project_path.as_str(), &default_options(), false);
+    let result = build(env, project_path.as_str(), &default_options(), false);
 
     if let Err(e) = result {
         let error_msg = format!("{e:?}");

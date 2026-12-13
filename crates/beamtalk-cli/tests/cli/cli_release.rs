@@ -126,14 +126,15 @@ fn release_output_protected_dirs_are_refused_and_untouched_test() {
     // A version-manager shim for `erl` (mise, asdf, scoop) can read its
     // config from HOME, so resolve the real OTP `bin/` first and put it on
     // PATH, on every platform.
-    let otp_root = beamtalk_workspace::erl_command()
-        .args([
-            "-noshell",
-            "-eval",
-            "io:format(\"~s\", [code:root_dir()]), halt().",
-        ])
-        .output()
-        .expect("run erl");
+    let otp_root =
+        beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+            .args([
+                "-noshell",
+                "-eval",
+                "io:format(\"~s\", [code:root_dir()]), halt().",
+            ])
+            .output()
+            .expect("run erl");
     let otp_bin = std::path::PathBuf::from(String::from_utf8(otp_root.stdout).unwrap()).join("bin");
     let path = std::env::join_paths(
         std::iter::once(otp_bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -453,20 +454,21 @@ fn release_builds_staged_tree_and_boot_artifacts() {
         .find(|e| e.file_name().to_string_lossy().starts_with("ranch-"))
         .expect("a staged ranch-* dir must exist (checked above)");
     let ranch_staged_ebin = ranch_lib_entry.path().join("ebin");
-    let ranch_load_check = beamtalk_workspace::erl_command()
-        .arg("-noshell")
-        .arg("-noinput")
-        .arg("-pa")
-        .arg(&ranch_staged_ebin)
-        .arg("-eval")
-        .arg(
-            "case code:which(ranch_app) of \
+    let ranch_load_check =
+        beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+            .arg("-noshell")
+            .arg("-noinput")
+            .arg("-pa")
+            .arg(&ranch_staged_ebin)
+            .arg("-eval")
+            .arg(
+                "case code:which(ranch_app) of \
                  non_existing -> halt(1); \
                  _ -> halt(0) \
              end.",
-        )
-        .status()
-        .expect("spawn erl to check the staged ranch module is loadable");
+            )
+            .status()
+            .expect("spawn erl to check the staged ranch module is loadable");
     assert!(
         ranch_load_check.success(),
         "staged ranch_app module is not loadable directly from the staged ebin dir {} \
@@ -504,7 +506,7 @@ fn release_builds_staged_tree_and_boot_artifacts() {
     let release_dir_for_boot_var = beamtalk_cli::path_util::to_forward_slash(
         output_dir.to_str().expect("output_dir must be UTF-8"),
     );
-    let status = beamtalk_workspace::erl_command()
+    let status = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .arg("-noshell")
         .arg("-noinput")
         .arg("-boot")
@@ -722,7 +724,7 @@ fn release_no_include_erts_skips_erts_and_still_boots_test() {
     let boot_eval = "timer:sleep(200), \
          Ok = is_pid(erlang:whereis(beamtalk_workspace_sup)), \
          case Ok of true -> halt(0); false -> halt(1) end.";
-    let status = beamtalk_workspace::erl_command()
+    let status = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .arg("-noshell")
         .arg("-noinput")
         .arg("-boot")
@@ -808,7 +810,7 @@ fn release_strip_beams_removes_debug_info_but_keeps_meta_test() {
          halt(0).",
         beam = fixture_sup_beam.to_str().unwrap().replace('\\', "/"),
     );
-    let status = beamtalk_workspace::erl_command()
+    let status = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .arg("-noshell")
         .arg("-noinput")
         .arg("-eval")
@@ -1407,24 +1409,6 @@ fn release_writes_launcher_scripts_test() {
     assert!(!cmd_content.contains(output_dir.to_str().unwrap()));
 }
 
-#[test]
-fn release_launcher_version_verb_test() {
-    let project = cli_common::fixture_project();
-    let output_dir = project.path().join("dist");
-    build_release_fixture(project.path(), &output_dir);
-
-    let out = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l2")
-        .arg("version")
-        .output()
-        .expect("spawn bin/<name> version");
-    assert!(out.status.success(), "{out:?}");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("cli_subprocess_fixture") && stdout.contains("0.1.0"),
-        "unexpected `version` output: {stdout}"
-    );
-}
-
 /// Full launcher lifecycle over a real, running release node: `foreground`
 /// boots it, `ping` observes it live, `eval` dispatches into a **separate**
 /// throwaway VM, `rpc` dispatches into the **running** node over
@@ -1793,7 +1777,7 @@ fn write_tls_optfiles(dir: &std::path::Path) {
         Write("no_hostname_check.conf", [{server, Srv ++ [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},
                                          {client, Cli ++ [{verify, verify_peer}, {server_name_indication, disable}]}]),
         halt()."#;
-    let status = beamtalk_workspace::erl_command()
+    let status = beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
         .args(["-noshell", "-eval", eval, "-extra"])
         .arg(dir)
         .status()

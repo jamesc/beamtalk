@@ -17,10 +17,10 @@ use super::reload::{
     OpenPathsHandle, class_changed_listener, reload_check_listener, seed_reload_diagnostics,
 };
 use super::{Backend, FetchContentParams, FetchContentResult, LoadedTypeCache};
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::runtime::{
     ClassChangedEvent, FlushEvent, ReloadCheckEvent, RuntimeClient, RuntimeError,
@@ -41,7 +41,7 @@ impl Backend {
     pub fn new(client: Client) -> Self {
         let publisher = super::publish::Publisher {
             client: client.clone(),
-            service: Arc::new(Mutex::new(SimpleLanguageService::new())),
+            service: Arc::new(RwLock::new(SimpleLanguageService::new())),
             versions: Arc::new(Mutex::new(HashMap::new())),
             stdlib_paths: Arc::new(Mutex::new(HashSet::new())),
             reload_diagnostics: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -59,8 +59,8 @@ impl Backend {
             publish_lock: Arc::clone(&publisher.publish_lock),
             next_open_generation: std::sync::atomic::AtomicU64::new(0),
             dirty_files: Mutex::new(HashSet::new()),
-            diagnostic_generation: Mutex::new(HashMap::new()),
-            interface_baselines: Mutex::new(HashMap::new()),
+            diagnostic_generation: Arc::new(Mutex::new(HashMap::new())),
+            interface_baselines: Arc::new(Mutex::new(HashMap::new())),
             preload_config: Mutex::new(None),
             startup_preload_failures: std::sync::atomic::AtomicU32::new(0),
             root_preload_failures: Mutex::new(RootPreloadFailures::default()),
@@ -88,7 +88,7 @@ impl Backend {
             delegate_to_runtime: std::sync::atomic::AtomicBool::new(false),
             reload_check_listener: tokio::sync::Mutex::new(None),
             reload_diagnostics: Arc::clone(&publisher.reload_diagnostics),
-            cross_file_republish: super::publish::CrossFileRepublish::default(),
+            cross_file_republish: Arc::default(),
             publisher,
         }
     }
@@ -274,7 +274,7 @@ impl Backend {
             NavQuery::SendersOf(selector) => {
                 let selector_name = selector.clone();
                 let ast_fallback = || -> Vec<tower_lsp::lsp_types::Location> {
-                    let svc = self.service.lock_recover();
+                    let svc = self.service.read_recover();
                     let locs = svc.find_selector_declarations(selector_name.as_str());
                     bt_locations_to_lsp(&svc, locs)
                 };
@@ -287,7 +287,7 @@ impl Backend {
                 .await
             }
             NavQuery::ReferencesTo(class_name) => {
-                let svc = self.service.lock_recover();
+                let svc = self.service.read_recover();
                 let locs = svc.find_class_declarations(class_name.as_str());
                 bt_locations_to_lsp(&svc, locs)
             }
@@ -410,7 +410,10 @@ impl Backend {
         // `kill_on_drop` makes the timeout actually stop `erl`: dropping the
         // timed-out future kills the child instead of leaving a blocked
         // thread and a running process behind (BT-5029).
-        let mut cmd = tokio::process::Command::new("erl");
+        let mut cmd = tokio::process::Command::from(
+            beamtalk_process::erl::ErlCommand::probe(&beamtalk_process::erl::Env::from_process())
+                .into_command(),
+        );
         cmd.args([
             "-noshell",
             "-eval",
@@ -584,7 +587,7 @@ impl Backend {
         };
 
         {
-            let mut svc = self.service.lock_recover();
+            let mut svc = self.service.write_recover();
             for (root, helpers) in test_helpers {
                 svc.set_test_helper_modules(root, helpers);
             }
@@ -611,7 +614,7 @@ impl Backend {
                 registry.module_count(),
                 registry.function_count()
             );
-            let mut svc = self.service.lock_recover();
+            let mut svc = self.service.write_recover();
             svc.set_native_types(registry);
         }
         if !known_erlang_modules.modules().is_empty() {
@@ -619,7 +622,7 @@ impl Backend {
                 count = known_erlang_modules.modules().len(),
                 "Loaded project-known Erlang modules for unresolved_ffi"
             );
-            let mut svc = self.service.lock_recover();
+            let mut svc = self.service.write_recover();
             svc.set_known_erlang_modules(known_erlang_modules);
         }
     }
@@ -686,7 +689,7 @@ impl Backend {
                 table.len()
             );
         }
-        let mut svc = self.service.lock_recover();
+        let mut svc = self.service.write_recover();
         svc.set_diagnostics_overrides(table);
     }
 
@@ -761,7 +764,7 @@ impl Backend {
                 root_packages.len()
             );
         }
-        let mut svc = self.service.lock_recover();
+        let mut svc = self.service.write_recover();
         svc.set_root_packages(root_packages);
         svc.set_root_qualifier_packages(qualifier_packages);
     }
@@ -805,7 +808,7 @@ impl Backend {
             }
         }
 
-        let mut svc = self.service.lock_recover();
+        let mut svc = self.service.write_recover();
         // One batch, so a large dependency's package-wide alias expansion
         // runs once, not once per file (BT-4778 review).
         svc.update_files(
@@ -942,7 +945,7 @@ impl Backend {
         self.spend_preload_budget(loaded.budget_used, loaded.budget_exhausted);
         {
             let stdlib_paths = self.stdlib_paths.lock_recover().clone();
-            let mut svc = self.service.lock_recover();
+            let mut svc = self.service.write_recover();
             // (Lock order service → versions matches `did_close`.)
             let versions = self.versions.lock_recover();
             // A stdlib file keeps its stdlib classification (as in
@@ -1127,7 +1130,7 @@ impl Backend {
         };
 
         let content = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             svc.file_source(&path)
         };
 
@@ -1148,7 +1151,7 @@ impl Backend {
         }
         let path = uri_to_path(uri)?;
         let source = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             svc.file_source(&path)?
         };
 
@@ -1185,7 +1188,7 @@ impl Backend {
         }
         let path = self.resolve_path_for_uri(uri)?;
         let source = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             svc.file_source(&path)?
         };
         let start = position_to_offset(range.start, &source);
@@ -1482,7 +1485,7 @@ impl Backend {
             .await
             .unwrap_or(None)
         };
-        let mut svc = self.service.lock_recover();
+        let mut svc = self.service.write_recover();
         svc.set_file_native_types(path, registry);
     }
 
@@ -1527,15 +1530,15 @@ fn root_type_registry(
 /// `guard_notification`) or early return mid-preload cannot leave
 /// diagnostics suppressed for the rest of the session (BT-5131).
 pub(in crate::server) struct PreloadGuard {
-    service: Arc<Mutex<SimpleLanguageService>>,
+    service: Arc<RwLock<SimpleLanguageService>>,
     /// Set by `finish()`: after it, `Drop` must not touch the flag, which a
     /// later load (holding `root_load_lock` once ours is released) may own.
     finished: bool,
 }
 
 impl PreloadGuard {
-    pub(in crate::server) fn begin(service: &Arc<Mutex<SimpleLanguageService>>) -> Self {
-        service.lock_recover().set_preload_in_progress(true);
+    pub(in crate::server) fn begin(service: &Arc<RwLock<SimpleLanguageService>>) -> Self {
+        service.write_recover().set_preload_in_progress(true);
         Self {
             service: Arc::clone(service),
             finished: false,
@@ -1547,7 +1550,7 @@ impl PreloadGuard {
     pub(in crate::server) fn finish(&mut self) {
         if !self.finished {
             self.finished = true;
-            self.service.lock_recover().set_preload_in_progress(false);
+            self.service.write_recover().set_preload_in_progress(false);
         }
     }
 }

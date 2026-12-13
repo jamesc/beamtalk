@@ -538,7 +538,7 @@ The instrumented `gen_server:call` shared by `sync_send/3` (via
 `sync_send_remote/4`) and `sync_send/4`.
 
 The dispatch span (ADR 0069 Phase 2a) measures caller-perspective round-trip
-time and records the always-on aggregate; it emits telemetry events only
+time and records the class aggregate while stats are on; it emits telemetry events only
 when dispatch events are enabled (BT-4113). A raise inside the span is
 re-raised with its original class and reason, so the outer try/catch can
 convert exits into structured errors.

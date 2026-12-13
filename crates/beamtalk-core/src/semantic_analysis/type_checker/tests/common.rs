@@ -451,7 +451,9 @@ pub(super) fn type_dnu_diags(source: &str) -> Vec<Diagnostic> {
 /// must parse without any diagnostic (BT-4678).
 pub(super) fn analyse_diags(source: &str) -> Vec<Diagnostic> {
     let module = parse_ok(source);
-    crate::semantic_analysis::analyse(&module).diagnostics
+    crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics
 }
 
 /// Messages of the `Type` and `Dnu` diagnostics from [`analyse_diags`].

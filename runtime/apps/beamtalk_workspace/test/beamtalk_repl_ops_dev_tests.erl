@@ -1860,10 +1860,7 @@ methods_op_tags_synthetic_source_status() ->
     %% fixture method), but xref doesn't know that — tagging its xref row
     %% `synthetic` here exercises the ws op's tagging path exactly as it
     %% would run against a real `Value subclass:`'s generated accessor.
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     ok = beamtalk_xref:register_class('WidgetDev', [
         #{
             class_side => false,
@@ -1920,10 +1917,7 @@ methods_op_state_vars_carry_line_when_registered() ->
     %% beamtalk_xref is a beamtalk_runtime_sup worker; this app's eunit run
     %% doesn't necessarily boot that supervision tree, so stand one up
     %% on-demand exactly like beamtalk_xref_tests:setup/0 does.
-    case whereis(beamtalk_xref) of
-        undefined -> {ok, _} = beamtalk_xref:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
     ok = beamtalk_xref:register_state_vars('WidgetDev', [
         #{name => width, line => 12},
         #{name => height, line => 13}
@@ -2279,6 +2273,31 @@ handle_test_all_returns_response_test() ->
     ?assert(is_map(Decoded)),
     ?assert(maps:is_key(<<"status">>, Decoded)).
 
+handle_test_profile_must_be_a_boolean_test() ->
+    %% BT-6061: `profile` is true or false; anything else is an invalid_argument
+    %% error, and no run starts.
+    Msg = beamtalk_test_repl:make_msg(<<"test-all">>, <<"tp-1">>, undefined),
+    Decoded = json:decode(
+        beamtalk_repl_ops_dev:handle(<<"test-all">>, #{<<"profile">> => <<"yes">>}, Msg, self())
+    ),
+    ?assertNot(maps:is_key(<<"results">>, Decoded)),
+    ?assertMatch(<<_/binary>>, maps:get(<<"error">>, Decoded)),
+    ?assertNotEqual(nomatch, binary:match(maps:get(<<"error">>, Decoded), <<"'profile' must be">>)).
+
+handle_test_profile_passes_an_error_through_test() ->
+    %% BT-6061: a profiled run that fails to start answers the error as it is.
+    Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"tp-2">>, undefined),
+    Decoded = json:decode(
+        beamtalk_repl_ops_dev:handle(
+            <<"test">>,
+            #{<<"file">> => <<"test/no_such_test_xyz99999.bt">>, <<"profile">> => true},
+            Msg,
+            self()
+        )
+    ),
+    ?assertNot(maps:is_key(<<"results">>, Decoded)),
+    ?assert(maps:is_key(<<"error">>, Decoded)).
+
 handle_test_missing_file_is_an_error_test() ->
     %% BT-5412: a test file that does not exist is an error naming the file,
     %% never a green run of zero tests.
@@ -2331,14 +2350,8 @@ handle_list_tests_returns_classes_term_test() ->
 %% if a prior test in the same `rebar3 eunit` run left one behind. A store
 %% that was already running (owned by some other test) is left alone.
 with_findings_store(TestFun) ->
-    Started =
-        case whereis(beamtalk_workspace_findings_store) of
-            undefined ->
-                {ok, _} = beamtalk_workspace_findings_store:start_link(),
-                true;
-            _Pid ->
-                false
-        end,
+    {Kind, _} = beamtalk_test_boot:ensure_server(beamtalk_workspace_findings_store),
+    Started = Kind =:= started,
     try
         TestFun()
     after

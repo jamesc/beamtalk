@@ -16,6 +16,8 @@
 //! returns the shell. If the service is already running, reports the existing port
 //! and exits 0 (idempotent).
 
+use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -48,13 +50,20 @@ use beamtalk_package::manifest;
 ///   included), each frame's display name beside its raw MFA, instead of the
 ///   visible frames. Script mode and `--connect`; rejected for service mode.
 #[instrument(skip_all, fields(class_or_dot = %class_or_dot))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
+)]
 pub fn run(
+    paths: &BeamtalkPaths,
+    env: &Env,
     class_or_dot: &str,
     selector: Option<&str>,
     args: &[String],
     connect: bool,
     workspace: Option<&str>,
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<()> {
     info!("Starting run command");
 
@@ -94,7 +103,7 @@ pub fn run(
             // Service mode: requires [application] section
             let app_config = manifest::find_application_config(&project_root)?;
             match app_config {
-                Some(app) => run_package_as_otp_application(&project_root, &pkg, &app),
+                Some(app) => run_package_as_otp_application(env, paths, &project_root, &pkg, &app),
                 None => Err(miette!(
                     "No entry point defined for `beamtalk run .`\n\
                      \n\
@@ -109,11 +118,28 @@ pub fn run(
         }
         (class_name, Some(sel)) if connect => {
             // Connected mode: dispatch into a live shared workspace.
-            run_connected(&project_root, class_name, sel, args, workspace, raw_mfa)
+            run_connected(
+                paths,
+                &project_root,
+                class_name,
+                sel,
+                args,
+                workspace,
+                raw_mfa,
+            )
         }
         (class_name, Some(sel)) => {
             // Script mode: beamtalk run ClassName selector [args...]
-            run_script(&project_root, &pkg, class_name, sel, args, raw_mfa)
+            run_script(
+                env,
+                &project_root,
+                &pkg,
+                class_name,
+                sel,
+                args,
+                raw_mfa,
+                optimize,
+            )
         }
         (class_name, None) if class_name != "." => {
             // Got class name but no selector
@@ -141,13 +167,14 @@ pub fn run(
 
 /// Auto-build the Beamtalk runtime in dev mode if its ebin directory is missing.
 fn ensure_runtime_built(
+    env: &Env,
     runtime_dir: &std::path::Path,
     layout: repl_startup::RuntimeLayout,
     paths: &repl_startup::BeamPaths,
 ) -> Result<()> {
     if layout == repl_startup::RuntimeLayout::Dev && !paths.runtime_ebin.exists() {
         info!("Building Beamtalk runtime...");
-        let status = crate::commands::build::native::rebar3_tool_command()?
+        let status = crate::commands::build::native::rebar3_tool_command(env)?
             .arg("compile")
             .current_dir(runtime_dir)
             .status()
@@ -224,18 +251,23 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// Builds the project, discovers the runtime layout, constructs the BEAM
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
+#[allow(clippy::too_many_arguments)] // the script's entry point plus env and the BEAM profile
 fn prepare_eval_environment(
+    env: &Env,
     project_root: &Utf8PathBuf,
     root_package: &str,
     class_name: &str,
     selector: &str,
     args: &[String],
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<Vec<OsString>> {
     eprintln!("Building...");
+    // Script/eval mode stays on the fast dev profile unless `--optimize` (BT-6099).
     super::build::build(
+        env,
         project_root.as_str(),
-        &beamtalk_core::CompilerOptions::default(),
+        &optimize.apply(beamtalk_core::CompilerOptions::default()),
         false,
     )?;
 
@@ -244,7 +276,7 @@ fn prepare_eval_environment(
         layout,
         paths,
     } = repl_startup::discover_beam_paths()?;
-    ensure_runtime_built(&runtime_dir, layout, &paths)?;
+    ensure_runtime_built(env, &runtime_dir, layout, &paths)?;
 
     let layout = BuildLayout::new(project_root);
 
@@ -292,13 +324,19 @@ fn prepare_eval_environment(
 /// Starts a fresh run-mode workspace (no REPL server, not registered in
 /// `~/.beamtalk/workspaces/`), bootstraps all project classes, dispatches the
 /// class message, and exits when it returns.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and the run flags travel as explicit arguments (BT-6056, BT-6099)"
+)]
 fn run_script(
+    env: &Env,
     project_root: &Utf8PathBuf,
     pkg: &manifest::PackageManifest,
     class_name: &str,
     selector: &str,
     program_args: &[String],
     raw_mfa: bool,
+    optimize: super::OptimizeFlag,
 ) -> Result<()> {
     let is_keyword = validate_class_and_selector(class_name, selector)?;
 
@@ -320,17 +358,19 @@ fn run_script(
     info!(class = %class_name, selector = %selector, "Running script");
 
     let args = prepare_eval_environment(
+        env,
         project_root,
         &pkg.name,
         class_name,
         selector,
         program_args,
         raw_mfa,
+        optimize,
     )?;
 
     eprintln!("\nRunning {class_name}>>{selector}...");
 
-    let mut cmd = beamtalk_workspace::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
     cmd.arg("-noshell")
         .args(&args)
         .current_dir(project_root.as_std_path())
@@ -338,7 +378,7 @@ fn run_script(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary() {
+    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
         cmd.env(
             beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
             compiler_port,
@@ -415,6 +455,7 @@ fn forwarded_exit_code(status: std::process::ExitStatus) -> Option<i32> {
 /// — mirroring `beamtalk_script_harness`'s implicit exit contract, but driven by
 /// the protocol's `exit_code` / error reply rather than the node's own exit code.
 fn run_connected(
+    paths: &BeamtalkPaths,
     project_root: &Utf8PathBuf,
     class_name: &str,
     selector: &str,
@@ -447,14 +488,14 @@ fn run_connected(
     // node already holds the compiled project).
     let workspace_id =
         workspace::workspace_id_for_project(project_root.as_std_path(), workspace_name)?;
-    let Some(node_info) = workspace::get_node_info(&workspace_id)? else {
+    let Some(node_info) = workspace::get_node_info(paths, &workspace_id)? else {
         miette::bail!(
             "No workspace is registered for this project.\n\
              Start one first — `beamtalk repl` (interactive) or `beamtalk run .` \
              (service) — or omit `--connect` to run in a fresh node."
         );
     };
-    if !workspace::is_node_running(&node_info, Some(&workspace_id)) {
+    if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
         miette::bail!(
             "The workspace for this project (`{workspace_id}`) is registered but not \
              running.\n\
@@ -463,12 +504,12 @@ fn run_connected(
         );
     }
 
-    let cookie = workspace::read_workspace_cookie(&workspace_id)?;
+    let cookie = workspace::read_workspace_cookie(paths, &workspace_id)?;
     let host = node_info.connect_host().to_string();
     let port = node_info.port;
 
     eprintln!("Connecting to workspace {workspace_id} (port {port})...");
-    let mut client = connect_with_retries(&host, port, &cookie)?;
+    let mut client = connect_with_retries(&paths.workspaces_base_dir()?, &host, port, &cookie)?;
 
     eprintln!("Running {class_name}>>{selector} (connected)...\n");
 
@@ -626,6 +667,8 @@ fn format_program_args_list(program_args: &[String]) -> String {
 /// All status/progress output goes to stderr, matching script and connected
 /// mode: `beamtalk run`'s stdout is program output only.
 fn run_package_as_otp_application(
+    env: &Env,
+    paths: &BeamtalkPaths,
     project_root: &Utf8PathBuf,
     pkg: &manifest::PackageManifest,
     app_config: &manifest::ApplicationConfig,
@@ -633,7 +676,9 @@ fn run_package_as_otp_application(
     info!(name = %pkg.name, "Running as OTP service (workspace-first)");
 
     // Early probe: if the workspace+app is already running, skip building entirely.
-    if let Some(port) = probe_running_workspace_app(project_root.as_std_path(), &pkg.name) {
+    if let Some(port) =
+        probe_running_workspace_app(env, paths, project_root.as_std_path(), &pkg.name)
+    {
         eprintln!(
             "{} v{} is already running (REPL port {})\nConnect with: beamtalk repl",
             pkg.name, pkg.version, port
@@ -641,19 +686,25 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
+    // A service is long-running: build time matters least and run-time speed
+    // most, so it defaults to the optimised BEAM profile (BT-6099).
     eprintln!("Building...");
     super::build::build(
+        env,
         project_root.as_str(),
-        &beamtalk_core::CompilerOptions::default(),
+        &beamtalk_core::CompilerOptions {
+            optimize_beam: true,
+            ..Default::default()
+        },
         false,
     )?;
 
     let repl_startup::DiscoveredRuntime {
         runtime_dir,
         layout,
-        paths,
+        paths: beam_paths,
     } = repl_startup::discover_beam_paths()?;
-    ensure_runtime_built(&runtime_dir, layout, &paths)?;
+    ensure_runtime_built(env, &runtime_dir, layout, &beam_paths)?;
 
     let layout = BuildLayout::new(project_root);
 
@@ -676,20 +727,24 @@ fn run_package_as_otp_application(
     };
 
     let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
+        env,
+        paths,
         project_root.as_std_path(),
         None,
-        &paths,
+        &beam_paths,
         &extra_code_paths,
         &ws_config,
     )?;
 
     if !is_new {
         let already_running = ensure_otp_app_in_workspace(
+            env,
+            paths,
             &node_info.node_name,
             &workspace_id,
             &pkg.name,
             &ebin_dir,
-            &paths,
+            &beam_paths,
             project_root.as_std_path(),
         )?;
 
@@ -741,9 +796,11 @@ fn node_name_flag(node_name: &str) -> &'static str {
 /// it.
 ///
 /// A named node starts epmd if none is running, so this goes through
-/// `cookie_env::erl_command` (the resolved real `erl`, BT-5185), which pins
+/// `ErlCommand::node` (the resolved real `erl`, BT-5185), which pins
 /// epmd's bind address (BT-3987).
 fn run_hidden_client(
+    paths: &BeamtalkPaths,
+    env: &Env,
     args: &[OsString],
     project_root: &std::path::Path,
     cookie: &str,
@@ -751,43 +808,52 @@ fn run_hidden_client(
     // BT-5126 / BT-5185: the node boots its cookie from a private home, never
     // from argv; the guard outlives the node.
     let cookie_home = cookie_env::CookieHome::new(cookie)?;
-    hidden_client_command(args, project_root, &cookie_home).output()
+    hidden_client_command(paths, env, args, project_root, &cookie_home).output()
 }
 
 /// The command [`run_hidden_client`] runs.
 fn hidden_client_command(
+    paths: &BeamtalkPaths,
+    env: &Env,
     args: &[OsString],
     project_root: &std::path::Path,
     cookie_home: &cookie_env::CookieHome,
 ) -> Command {
-    let mut cmd = cookie_env::erl_command();
+    let mut cmd = beamtalk_process::erl::ErlCommand::node(env, paths.root().ok());
     cmd.arg("-noshell")
         .arg("-hidden")
         .args(args)
         // BT-5127: pin this client's distribution listener to loopback too.
-        .args(beamtalk_workspace::loopback_dist_args())
+        .args(beamtalk_process::erl::loopback_dist_args(env))
         // BT-5756: a named client starts epmd when none answers; spawned in
         // the project, that epmd would hold the project directory open on
         // Windows. The client only makes RPCs with absolute paths, so it
         // needs no project cwd of its own.
-        .current_dir(repl_startup::ErlSpawnDir::for_project(project_root).cwd());
-    cookie_home.apply(&mut cmd);
-    cmd
+        .current_dir(repl_startup::ErlSpawnDir::for_project(env, project_root).cwd());
+    cookie_home.apply(&mut cmd, env);
+    cmd.into_command()
 }
 
 /// Probe whether the named OTP application is already running in the project's workspace.
 ///
 /// Returns `Some(port)` if the application is running, `None` otherwise.
 /// Failures are swallowed — callers fall through to the normal startup path.
-fn probe_running_workspace_app(project_root: &std::path::Path, app_name: &str) -> Option<u16> {
+fn probe_running_workspace_app(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    project_root: &std::path::Path,
+    app_name: &str,
+) -> Option<u16> {
     let workspace_id = workspace::workspace_id_for_project(project_root, None).ok()?;
-    let node_info = workspace::get_node_info(&workspace_id).ok()??;
-    if !workspace::is_node_running(&node_info, Some(&workspace_id)) {
+    let node_info = workspace::get_node_info(paths, &workspace_id).ok()??;
+    if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
         return None;
     }
 
-    let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths().ok()?;
-    let cookie = workspace::read_workspace_cookie(&workspace_id).ok()?;
+    let repl_startup::DiscoveredRuntime {
+        paths: beam_paths, ..
+    } = repl_startup::discover_beam_paths().ok()?;
+    let cookie = workspace::read_workspace_cookie(paths, &workspace_id).ok()?;
     let pid = std::process::id();
     let client_node = format!("beamtalk_run_probe_{pid}@localhost");
 
@@ -804,13 +870,13 @@ fn probe_running_workspace_app(project_root: &std::path::Path, app_name: &str) -
         node = node_info.node_name,
     );
 
-    let mut args = repl_startup::beam_pa_args(&paths);
+    let mut args = repl_startup::beam_pa_args(&beam_paths);
     args.push(OsString::from(node_name_flag(&client_node)));
     args.push(OsString::from(&client_node));
     args.push(OsString::from("-eval"));
     args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
 
-    let output = run_hidden_client(&args, project_root, &cookie).ok()?;
+    let output = run_hidden_client(paths, env, &args, project_root, &cookie).ok()?;
 
     if output.status.success()
         && String::from_utf8_lossy(&output.stdout)
@@ -826,7 +892,13 @@ fn probe_running_workspace_app(project_root: &std::path::Path, app_name: &str) -
 /// Ensure the named OTP application is running inside an existing workspace node.
 ///
 /// Returns `true` if the app was already running, `false` if it was just started.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
+)]
 fn ensure_otp_app_in_workspace(
+    env: &Env,
+    paths: &BeamtalkPaths,
     workspace_node: &str,
     workspace_id: &str,
     app_name: &str,
@@ -834,7 +906,7 @@ fn ensure_otp_app_in_workspace(
     beam_paths: &repl_startup::BeamPaths,
     project_root: &std::path::Path,
 ) -> Result<bool> {
-    let cookie = workspace::read_workspace_cookie(workspace_id)?;
+    let cookie = workspace::read_workspace_cookie(paths, workspace_id)?;
 
     let pid = std::process::id();
     let client_node = format!("beamtalk_run_rpc_{pid}@localhost");
@@ -862,7 +934,7 @@ fn ensure_otp_app_in_workspace(
     args.push(OsString::from("-eval"));
     args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
 
-    let output = run_hidden_client(&args, project_root, &cookie)
+    let output = run_hidden_client(paths, env, &args, project_root, &cookie)
         .map_err(|e| miette!("Failed to start RPC probe: {e}\nIs Erlang/OTP installed?"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -923,12 +995,27 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_no_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let src_path = temp.path().join("src");
         fs::create_dir_all(&src_path).unwrap();
         fs::write(src_path.join("main.bt"), "main := [42].").unwrap();
 
-        let result = with_cwd(temp.path(), || run(".", None, &[], false, None, false));
+        let result = with_cwd(temp.path(), || {
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
+        });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -942,6 +1029,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_connect_rejects_dot_service_mode() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // `--connect` is a script-mode feature; `beamtalk run . --connect` is rejected
         // before any service-mode work.
         let temp = TempDir::new().unwrap();
@@ -949,7 +1039,19 @@ mod tests {
             &temp,
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
-        let result = with_cwd(temp.path(), || run(".", None, &[], true, None, false));
+        let result = with_cwd(temp.path(), || {
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                true,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
+        });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -961,6 +1063,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_connect_unary_entry_rejects_args() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // The connected path applies the same unary-entry argument guard as run_script,
         // and does so before attempting any workspace discovery (so no live node needed).
         let temp = TempDir::new().unwrap();
@@ -970,7 +1075,17 @@ mod tests {
         );
         let args = vec!["Alice".to_string()];
         let result = with_cwd(temp.path(), || {
-            run("Greeter", Some("run"), &args, true, None, false)
+            run(
+                paths,
+                env,
+                "Greeter",
+                Some("run"),
+                &args,
+                true,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -983,6 +1098,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_connect_validates_class_name() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // An invalid class name is rejected in connected mode (validation runs before
         // discovery), so a `--workspace` (implies `--connect`) with a bad class fails fast.
         let temp = TempDir::new().unwrap();
@@ -991,7 +1109,17 @@ mod tests {
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
         let result = with_cwd(temp.path(), || {
-            run("bad", Some("main:"), &[], false, Some("ws"), false)
+            run(
+                paths,
+                env,
+                "bad",
+                Some("main:"),
+                &[],
+                false,
+                Some("ws"),
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1004,13 +1132,28 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_dot_no_application() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         create_test_project_with_manifest(
             &temp,
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
 
-        let result = with_cwd(temp.path(), || run(".", None, &[], false, None, false));
+        let result = with_cwd(temp.path(), || {
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
+        });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1022,13 +1165,28 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_class_missing_selector() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         create_test_project_with_manifest(
             &temp,
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
 
-        let result = with_cwd(temp.path(), || run("Main", None, &[], false, None, false));
+        let result = with_cwd(temp.path(), || {
+            run(
+                paths,
+                env,
+                "Main",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
+        });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1040,6 +1198,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_invalid_class_name_lowercase() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         create_test_project_with_manifest(
             &temp,
@@ -1047,7 +1208,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run("main", Some("run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "main",
+                Some("run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1060,6 +1231,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_path_like_string_requires_selector() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // Path-like strings are treated as class names (not paths); a missing selector
         // triggers a clear "Missing selector" error rather than a path-not-found error.
         let temp = TempDir::new().unwrap();
@@ -1068,7 +1242,17 @@ mod tests {
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n",
         );
         let result = with_cwd(temp.path(), || {
-            run("/looks/like/path", None, &[], false, None, false)
+            run(
+                paths,
+                env,
+                "/looks/like/path",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1081,6 +1265,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_invalid_selector_uppercase() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         create_test_project_with_manifest(
             &temp,
@@ -1088,7 +1275,17 @@ mod tests {
         );
 
         let result = with_cwd(temp.path(), || {
-            run("Main", Some("Run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "Main",
+                Some("Run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
@@ -1101,6 +1298,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_with_syntax_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let temp = TempDir::new().unwrap();
         let src_path = temp.path().join("src");
         fs::create_dir_all(&src_path).unwrap();
@@ -1112,7 +1312,17 @@ mod tests {
         .unwrap();
 
         let result = with_cwd(temp.path(), || {
-            run("Main", Some("run"), &[], false, None, false)
+            run(
+                paths,
+                env,
+                "Main",
+                Some("run"),
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
         });
         assert!(result.is_err());
     }
@@ -1120,6 +1330,9 @@ mod tests {
     #[test]
     #[serial(cwd)]
     fn test_run_old_package_start_field_rejected() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // The old [package] start = "module" key is gone. Unknown keys are an
         // error (BT-5076), so the manifest fails to parse and names the key
         // instead of silently ignoring it.
@@ -1129,7 +1342,19 @@ mod tests {
             "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\nstart = \"main\"\n",
         );
 
-        let result = with_cwd(temp.path(), || run(".", None, &[], false, None, false));
+        let result = with_cwd(temp.path(), || {
+            run(
+                paths,
+                env,
+                ".",
+                None,
+                &[],
+                false,
+                None,
+                false,
+                crate::commands::OptimizeFlag::default(),
+            )
+        });
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(
@@ -1208,9 +1433,12 @@ mod tests {
 
     #[test]
     fn test_hidden_client_command_is_not_spawned_in_the_project_bt_5756() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let project = tempfile::TempDir::new().unwrap();
         let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(&[], project.path(), &home);
+        let cmd = hidden_client_command(paths, env, &[], project.path(), &home);
         let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
         assert!(
             !cwd.starts_with(project.path()),
@@ -1221,11 +1449,14 @@ mod tests {
 
     #[test]
     fn test_hidden_client_command_pins_epmd_address() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         // BT-3987: the probe/RPC client is a named node, so it must hand erl
         // an explicit epmd address (the value rule is beamtalk_workspace's).
         let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
         let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(&args, std::path::Path::new("."), &home);
+        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
         let epmd = cmd
             .get_envs()
             .find(|(k, _)| *k == std::ffi::OsStr::new("ERL_EPMD_ADDRESS"))
@@ -1237,9 +1468,12 @@ mod tests {
     /// (unless the operator opted out with a non-loopback `ERL_EPMD_ADDRESS`).
     #[test]
     fn test_hidden_client_command_pins_dist_interface() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
         let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(&args, std::path::Path::new("."), &home);
+        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
         let cmd_argv: Vec<_> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1247,7 +1481,7 @@ mod tests {
         let pinned = cmd_argv.iter().any(|a| a == "inet_dist_use_interface");
         assert_eq!(
             pinned,
-            beamtalk_workspace::loopback_dist_args().contains(&"inet_dist_use_interface")
+            beamtalk_process::erl::loopback_dist_args(env).contains(&"inet_dist_use_interface")
         );
     }
 
@@ -1256,9 +1490,12 @@ mod tests {
     /// cookie home.
     #[test]
     fn test_hidden_client_command_keeps_cookie_out_of_argv() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let env = &beamtalk_cli::env::Env::from_process();
         let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
         let home = cookie_env::CookieHome::new("s3cr3t-cookie").unwrap();
-        let cmd = hidden_client_command(&args, std::path::Path::new("."), &home);
+        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
         assert!(
             cmd.get_args().all(|a| {
                 let a = a.to_string_lossy();

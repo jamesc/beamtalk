@@ -304,6 +304,7 @@ mod tests {
 
     fn of_category(src: &str, category: DiagnosticCategory) -> Vec<Diagnostic> {
         analyse(&module_of(src))
+            .result
             .diagnostics
             .into_iter()
             .filter(|d| d.category == Some(category))
@@ -318,7 +319,7 @@ mod tests {
     /// Diagnostics left after `@expect` directives are applied.
     fn after_expect(src: &str) -> Vec<Diagnostic> {
         let module = module_of(src);
-        let mut diags = analyse(&module).diagnostics;
+        let mut diags = analyse(&module).result.diagnostics;
         apply_expect_directives(&module, &mut diags);
         diags
     }

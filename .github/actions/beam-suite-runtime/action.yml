@@ -1,0 +1,62 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6082 (ADR 0159 decision 2): test-runtime: the Erlang runtime EUnit suites on one OTP.
+# One definition, called by ci.yml (one OTP on a push to main and on a pull
+# request; the whole window when a PR touches the window files) and by
+# nightly.yml (every OTP in the window, every night). The caller checks the
+# repository out first. scripts/ci/ci-recipes.toml lists the recipes it runs.
+name: BEAM suite (runtime)
+description: "test-runtime: the Erlang runtime EUnit suites on one OTP."
+inputs:
+  otp:
+    description: OTP major to run the suite on
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Setup Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        otp-version: ${{ inputs.otp }}
+        rust-cache-shared-key: linux-test
+        erlang-cache: 'true'
+        erlang-cache-infix: -otp${{ inputs.otp }}
+
+    - name: Build
+      shell: bash
+      run: just build
+
+    # BT-6080 (ADR 0159 decision 4): rebar3 also writes one surefire XML per
+    # module there, for the slowest-test summary below. A test over its budget
+    # never fails the run; only the 5 s EUnit timeout does.
+    - name: Test Erlang runtime (unit tests)
+      shell: bash
+      env:
+        BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ runner.temp }}/eunit-surefire
+      run: mkdir -p "$BEAMTALK_EUNIT_SUREFIRE_DIR" && just test-runtime
+
+    - name: Slowest EUnit tests and modules
+      if: always()
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ -d "$RUNNER_TEMP/eunit-surefire" ]; then
+          python3 -I scripts/ci/nextest_slowest.py "$RUNNER_TEMP/eunit-surefire" \
+            "EUnit (test-runtime, OTP ${{ inputs.otp }})" --unit module \
+            --binaries 10 --tests 15 --test-budget 1 --binary-budget 10 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "no EUnit surefire reports to summarise"
+        fi
+
+    # BT-3937: test/sys.config writes warning-level logger output (e.g. the
+    # ERTS `bad_dist_ext` warning behind a killed dist connection on OTP 27)
+    # to beamtalk_test_warnings.log, below the console's error floor.
+    - name: Upload runtime test warning log
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: runtime-test-warnings-otp${{ inputs.otp }}
+        path: runtime/**/beamtalk_test_warnings.log
+        if-no-files-found: warn

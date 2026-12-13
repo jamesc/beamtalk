@@ -138,7 +138,7 @@ pub fn apply_return_type_writeback_from_map(
 ///
 /// Codegen's "untrusted hand-off" fallback (`generate_module_with_warnings`)
 /// re-infers return types against a fuller, cross-file-enriched hierarchy when a
-/// driver's own `lower_module_for_codegen` call (against a narrower hierarchy) may be
+/// driver's own `lower_analysed_module_for_codegen` call (against a narrower hierarchy) may be
 /// stale. But by the time that fallback runs, the driver has *already* written the
 /// narrower inference's answers into `module` — and both `infer_method_return_types`
 /// (via `resolve_self_delegate_return_type`, which trusts an already-populated

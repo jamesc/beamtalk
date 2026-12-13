@@ -902,6 +902,33 @@ pub enum DiagnosticSubject {
     UnresolvedClass(EcoString),
     /// A collision between two pre-loaded (cross-file/package) type aliases.
     PreLoadedAliasCollision,
+    /// A `DiagnosticCategory::Dnu` diagnostic: a receiver does not understand
+    /// `selector`. The workspace's live-edit recheck (`beamtalk_recheck`)
+    /// attributes a removed selector to the diagnostics it caused by this
+    /// subject, never by the message text.
+    UnknownSelector {
+        /// The selector the receiver does not understand, as written at the
+        /// send (`"foo"`, `"at:put:"`).
+        selector: EcoString,
+    },
+    /// A `spawnWith:` state-key diagnostic (`Type` category): an unknown key
+    /// or a value that does not match the slot's declared type. Recheck
+    /// attributes it to a changed state field by this subject.
+    StateKey {
+        /// The class being spawned.
+        class: EcoString,
+        /// The state key (slot name) the diagnostic is about.
+        key: EcoString,
+    },
+    /// A match-exhaustiveness diagnostic (`Type` category) whose verdict
+    /// depends on the scrutinee's classes being leaves of the hierarchy.
+    /// Recheck attributes it to a class that stopped being a leaf by this
+    /// subject.
+    MatchScrutinee {
+        /// Every class named by the scrutinee type (union members and type
+        /// arguments included), sorted and unique.
+        classes: Vec<EcoString>,
+    },
 }
 
 /// File identity for a diagnostic raised inside a flattened trait provision

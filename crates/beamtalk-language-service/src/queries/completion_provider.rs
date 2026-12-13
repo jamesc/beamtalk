@@ -29,9 +29,7 @@ use crate::queries::cursor_context::{ClassContext, find_class_context};
 use crate::queries::erlang_modules;
 use crate::queries::shape_keys;
 use crate::queries::signature_text;
-use crate::queries::{
-    enrich_hierarchy_with_inferred_returns, protocols_for_module, type_of_parsed,
-};
+use crate::queries::{FileAnalysis, protocols_for_module, type_of_parsed};
 use crate::{Completion, CompletionKind, Position};
 use beamtalk_core::ast::normalize::canonical_operand;
 use beamtalk_core::ast::{
@@ -179,6 +177,46 @@ pub fn compute_completions_with_registries(
     alias_registry: Option<&Arc<AliasRegistry>>,
     protocol_registry: Option<Arc<ProtocolRegistry>>,
 ) -> Vec<Completion> {
+    compute_completions_with_analysis(
+        module,
+        source,
+        position,
+        hierarchy,
+        current_package,
+        native_types,
+        alias_registry,
+        protocol_registry,
+        &|registry| {
+            Arc::new(FileAnalysis::compute(
+                module,
+                hierarchy,
+                native_types,
+                registry,
+                alias_registry,
+            ))
+        },
+    )
+}
+
+/// [`compute_completions_with_registries`] reading the file's type pass from
+/// `analysis` rather than running it (BT-6041).
+///
+/// `analysis` is called at most once, with the file's protocol registry, and
+/// only when the completion reaches the type pass: an `Erlang` module
+/// completion, a `self.` completion or a shape-key completion answers
+/// without one. The service hands back its cached [`FileAnalysis`].
+#[allow(clippy::too_many_arguments)] // the project context the type pass is threaded through
+pub(crate) fn compute_completions_with_analysis(
+    module: &Module,
+    source: &str,
+    position: Position,
+    hierarchy: &ClassHierarchy,
+    current_package: Option<&str>,
+    native_types: Option<&Arc<NativeTypeRegistry>>,
+    alias_registry: Option<&Arc<AliasRegistry>>,
+    protocol_registry: Option<Arc<ProtocolRegistry>>,
+    analysis: &dyn Fn(&Arc<ProtocolRegistry>) -> Arc<FileAnalysis>,
+) -> Vec<Completion> {
     // Validate position is within bounds
     let offset = match position.to_byte_offset(source) {
         Some(o) => o.get(),
@@ -221,28 +259,13 @@ pub fn compute_completions_with_registries(
         return keys;
     }
     let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
-    // Enrich hierarchy with inferred return types and get the type map in a single
-    // TypeChecker pass. The TypeChecker consults its own
-    // inferred method_return_types during chain resolution, so a second pass is
-    // no longer needed for correct chain completion filtering.
-    let enriched_hierarchy;
-    let (hierarchy, type_map) = {
-        let (enriched, type_map) = enrich_hierarchy_with_inferred_returns(
-            module,
-            hierarchy,
-            native_types,
-            &protocol_registry,
-            alias_registry,
-        );
-        let h = match enriched {
-            Some(h) => {
-                enriched_hierarchy = h;
-                &enriched_hierarchy
-            }
-            None => hierarchy,
-        };
-        (h, type_map)
-    };
+    // The file's type map and the hierarchy with its inferred return types
+    // overlaid, from the one TypeChecker pass. The TypeChecker consults its
+    // own inferred method_return_types during chain resolution, so a second
+    // pass is no longer needed for correct chain completion filtering.
+    let analysis = analysis(&protocol_registry);
+    let hierarchy = analysis.hierarchy(hierarchy);
+    let type_map = analysis.type_map();
     // Below the type pass the lookups only read the registries, so they take
     // plain references.
     let alias_registry = alias_registry.map(AsRef::as_ref);
@@ -251,8 +274,8 @@ pub fn compute_completions_with_registries(
     // pipeline value before the `|>`, not whatever expression precedes the
     // cursor (ADR 0145 § 2, consequence 3).
     let receiver_type = match pipeline_receiver_end(source, offset) {
-        Some(end) => find_pipeline_receiver_type(module, end, &type_map),
-        None => find_receiver_type(module, offset, &type_map),
+        Some(end) => find_pipeline_receiver_type(module, end, type_map),
+        None => find_receiver_type(module, offset, type_map),
     };
     // Add keyword completions (context-aware for field:/state: by class kind)
     add_keyword_completions(&mut completions, &context, hierarchy);

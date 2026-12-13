@@ -3901,6 +3901,18 @@ processItems =>
 
 ### What Works and What Doesn't
 
+**A `sort:` comparator may not assign a captured local** (BT-6034). `lists:sort/2` chooses the order and the number of comparisons, so a write made inside the comparator would depend on an unspecified call order, and the comparator must answer a plain boolean, so there is no channel to hand the write back. The compiler reports the assignment in every scope (actor, class, value type, script, REPL). Reads of captured variables are fine. Compute the value outside the sort, or fold with `inject:into:` or a loop:
+
+```beamtalk
+// ❌ ERROR: `n` is assigned in a block used as the comparator of `sort:`
+n := 0
+items sort: [:a :b | n := n + 1. a < b]
+
+// ✅ the number of elements is known without counting comparisons
+n := items size
+items sort: [:a :b | a < b]
+```
+
 **A block that assigns a captured local may not escape** ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), which made ADR 0131 §6's error the permanent rule). A block literal that assigns a local of the enclosing method (a *Tier 2 block value*, ADR 0041) may only be written where the compiler lowers it in place: as the block of a control-flow message (`whileTrue:`, `do:`, `inject:into:`, the conditionals, `on:do:`/`ensure:` with both blocks written in place, `Result tryDo:`, `[...] value`, and the handlers of a `Dictionary`'s `at:ifAbsent:`, `at:ifPresent:` and `at:ifPresent:ifAbsent:` in a method body, a conditional or `on:do:` block, or a loop or fold body). A block that escapes is a compile error in every context (class, value-type and actor methods, and the REPL), reported at the assignment and naming the shape:
 
 | Shape | Message |
@@ -7610,15 +7622,57 @@ the REPL.
 
 The `Tracing` class provides actor observability and performance telemetry. It is a sealed, class-only facade (like `System` and `Logger`) — all methods are class-side, there are no instances. See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the full design. To emit your own application events, use `Telemetry` ([Application Telemetry Events](#application-telemetry-events-adr-0069-amendment)).
 
-Two levels of instrumentation are available:
+Tracing is opt-in, at two levels. While both are off (the default) an actor send does no tracing work beyond reading one flag ([ADR 0069 amendment, BT-5984](ADR/0069-actor-observability-and-tracing.md#amendment-2026-12-12-aggregates-are-opt-in-bt-5984)):
 
-- **Always-on aggregates** — per-class, per-method call counts and durations with negligible overhead (~120ns/call). No setup required. They are recorded directly on the send path and do not depend on the opt-in actor-dispatch telemetry events ([below](#application-telemetry-events-adr-0069-amendment)).
-- **Detailed trace events** — individual call/return/error records captured to a ring buffer. Requires explicit `Tracing enable`. Enabling also collects per-actor detail (see below).
+- **Aggregate stats** — per-class, per-method exact call counts and durations. Turned on with `Tracing enableStats` (or the app env `{beamtalk_runtime, tracing_stats, true}` at boot). They are recorded directly on the send path and do not depend on the opt-in actor-dispatch telemetry events ([below](#application-telemetry-events-adr-0069-amendment)). While they are off `stats`, `statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer empty (`#{}` or `[]`, never an error).
+- **Detailed trace events** — individual call/return/error records captured to a ring buffer, plus per-actor aggregates. Requires explicit `Tracing enable`, which implies `enableStats`.
+
+`bottlenecks:`, `healthFor:` and `systemHealth` read live process state, so they work with both levels off.
+
+### Finding What Is Slow: `Tracing profile:`
+
+Start here. `Tracing profile: [ ... ]` turns the per-class stats on for one block, runs it, puts the stats back as they were (also when the block raises), and answers a `TracingProfile`: the block's value, its wall time and the methods that cost the most.
+
+```beamtalk
+c := Counter spawn
+profile := Tracing profile: [10 timesRepeat: [c increment]. c getValue]
+profile value
+// => 10
+profile
+// => Profile: 0.412 ms wall, value 10
+//      method                            calls    total us     mean us  errors
+//      Counter>>increment                   10         212      21.200       0
+//      Counter>>getValue                     1          18      18.000       0
+profile methods first
+// => #{#class => "Counter", #selector => #increment, #calls => 10, #total_us => 212, #mean_us => 21.2, #errors => 0}
+
+// The 3 most expensive methods instead of 10
+Tracing profile: [workload run] top: 3
+```
+
+- `methods` is a list of dictionaries, ordered by total time then call count, at most `top` (default 10). `errors` counts calls that raised or timed out. `profile asDictionary` is `#{#value, #wall_ms, #methods}`, the shape the MCP `profile` tool returns.
+- Only what ran during the block is counted. Earlier activity is excluded, and stats that were already on stay on with their numbers untouched. A block that raises restores the stats, then re-raises.
+- Profiles may overlap (nested, or from several processes). Each one reports everything that ran on the node in its own window.
+- Only actor sends are counted. A block passed to `profile:` can read variables of the surrounding code but not assign them (ADR 0133): return the value from the block instead.
+- A non-Block argument raises `type_error`; `top:` must be a positive Integer.
+- The same report is available from MCP (`profile`, and `profile: true` on the `test` tool) and the CLI (`beamtalk test --profile`, in `--format json` as `profile`). See [surface parity](development/surface-parity.md).
 
 ### Tracing Lifecycle
 
 ```beamtalk
-// Enable detailed trace capture
+// Record only the per-class aggregates (cheap; no per-actor rows or events)
+Tracing enableStats
+// => nil
+
+// Check if stats are recorded
+Tracing isStatsEnabled
+// => true
+
+// Stop recording them (stats, hotMethods: etc. then answer empty)
+Tracing disableStats
+// => nil
+
+// Enable detailed trace capture (implies enableStats)
 Tracing enable
 // => nil
 
@@ -7626,7 +7680,7 @@ Tracing enable
 Tracing isEnabled
 // => true
 
-// Disable trace capture (class aggregates continue;
+// Disable trace capture (class aggregates continue if stats are on;
 // per-actor detail is dropped)
 Tracing disable
 // => nil
@@ -7636,17 +7690,17 @@ Tracing clear
 // => nil
 ```
 
-### Aggregate Stats (Always-On)
+### Aggregate Stats (Opt-In)
 
-Aggregate stats are collected for every actor dispatch, even when trace capture is disabled. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
+Aggregate stats are collected for every actor dispatch while stats are on (`Tracing enableStats`, or `Tracing enable`), even when trace capture is disabled. They are off by default. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
 
 ```beamtalk
-// All stats: class entries always, plus per-actor entries while enabled
+// All stats: class entries while stats are on, plus per-actor entries while tracing is enabled
 Tracing stats
 // => #{...}  (Dictionary keyed by "class:<Class>", and by pid while enabled)
 
 // Stats for a specific actor (only collected while tracing is enabled;
-// answers #{} when tracing is off)
+// answers #{} when tracing or stats are off)
 Tracing statsFor: myCounter
 // => #{...}
 ```
@@ -7727,7 +7781,9 @@ Tracing maxEvents: 50000
 c := Counter spawn
 10 timesRepeat: [c increment]
 
-// 2. Check always-on aggregates (no enable needed)
+// 2. Turn on the per-class aggregates (off by default; `Tracing enable` implies this)
+Tracing enableStats
+c increment
 (Tracing stats at: "class:Counter") at: "methods"
 // => #{"increment" => #{calls => 10, ...}, ...}
 
@@ -8773,7 +8829,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 
 | Class | Description |
 |-------|-------------|
-| **Tracing** | Actor observability and performance telemetry — always-on aggregates + opt-in trace capture ([ADR 0069](ADR/0069-actor-observability-and-tracing.md)) |
+| **Tracing** | Actor observability and performance telemetry — opt-in aggregates (`enableStats`) + opt-in trace capture ([ADR 0069](ADR/0069-actor-observability-and-tracing.md)) |
 
 **Reflection and meta:**
 

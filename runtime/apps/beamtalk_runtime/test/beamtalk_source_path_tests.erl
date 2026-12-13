@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_source_path_tests).
+-beamtalk_path_sensitive(true).
 
 -include_lib("eunit/include/eunit.hrl").
 

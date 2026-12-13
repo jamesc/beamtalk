@@ -1,0 +1,7 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'sumDo:'/2 = fun (Self, _coll@1) ->
+    let Sum@ = 0 in
+let _temp@3 = _coll@1 in let _temp@4 = case call 'erlang':'is_list'(_temp@3) of <'true'> when 'true' -> _temp@3 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@3) end in let _temp@5 = fun (Each@, _AccSt@2) -> let Sum@ = _AccSt@2 in let _Sum@13 = let _BinLeft@6 = Sum@ in let _BinRight@7 = Each@ in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@6, _BinRight@7) of <_BinCoerceTry@8> -> _BinCoerceTry@8 catch <_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11> -> case {_BinCoerceType@9, _BinCoerceError@10} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@7) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@7, 'plusFromNumber:', [_BinLeft@6], '+') end <_BinCoerceOther@12> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '+', [_BinRight@7]) end in _Sum@13 in let _FoldResult@14 = call 'lists':'foldl'(_temp@5, Sum@, _temp@4) in let Sum@ = _FoldResult@14 in     Sum@

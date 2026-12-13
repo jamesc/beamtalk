@@ -13,7 +13,7 @@ BT=${1:?beamtalk binary}
 OUT=$(realpath -m "${2:?out dir}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT/core"
-(cd "$HERE" && BEAMTALK_CORE_SNAPSHOT_DIR="$OUT/core" "$BT" build --force)
+(cd "$HERE" && BEAMTALK_CORE_SNAPSHOT_DIR="$OUT/core" "$BT" build --force --optimize)
 cp "$HERE"/_build/dev/ebin/*.beam "$OUT/"
 for core in "$HERE"/_build/dev/ebin/bt@rb@*.core; do
   base=$(basename "$core" .core)

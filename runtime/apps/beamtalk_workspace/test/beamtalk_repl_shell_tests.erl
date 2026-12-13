@@ -137,6 +137,23 @@ show_codegen_returns_core_erlang() ->
     ?assert(is_list(Warnings)),
     beamtalk_repl_shell:stop(Pid).
 
+%% White-box helpers. The shell's state is the tuple `{SessionId, ReplState,
+%% Worker}` with `Worker = {Pid, MonitorRef, Reply} | undefined`; the tests
+%% below pin that shape, the pending-mutation queue inside `ReplState`, and
+%% that a state-preserving message leaves the tuple untouched. None of it has a
+%% public reader. A stand-in worker is installed with
+%% `beamtalk_test_repl:inject_shell_worker/4,5`.
+shell_state(Pid) ->
+    sys:get_state(Pid).
+
+%% Public-API view of "no eval running": `show_codegen/2` is refused with
+%% `eval_busy` exactly while the shell holds a worker.
+shell_idle(Pid) ->
+    case beamtalk_repl_shell:show_codegen(Pid, "42") of
+        {error, #beamtalk_error{kind = eval_busy}, _} -> false;
+        {ok, _, _} -> true
+    end.
+
 show_codegen_rejects_during_eval() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-codegen-busy">>),
     %% Park the eval worker: a process that never finishes stands in for a
@@ -146,9 +163,7 @@ show_codegen_rejects_during_eval() ->
             release -> ok
         end
     end),
-    sys:replace_state(Pid, fun({SId, State, undefined}) ->
-        {SId, State, {Worker, make_ref(), {async, self()}}}
-    end),
+    beamtalk_test_repl:inject_shell_worker(Pid, Worker, fun(_) -> make_ref() end, {async, self()}),
     ?assertMatch(
         {error, #beamtalk_error{kind = eval_busy}, _},
         beamtalk_repl_shell:show_codegen(Pid, "42")
@@ -184,7 +199,7 @@ handle_info_ignored() ->
 
 code_change_preserves_state() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-code-1">>),
-    State = sys:get_state(Pid),
+    State = shell_state(Pid),
     {ok, NewState} = beamtalk_repl_shell:code_change(old_vsn, State, extra),
     ?assertEqual(State, NewState),
     beamtalk_repl_shell:stop(Pid).
@@ -274,11 +289,11 @@ class_removed_event_is_ignored_test_() ->
         [
             ?_test(begin
                 {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-class-removed-1">>),
-                Before = sys:get_state(Pid),
+                Before = shell_state(Pid),
                 Pid ! {class_removed, 'BT1242TestClass', bt1242_shell_test_module},
                 ok = beamtalk_test_wait:sync(Pid),
                 ?assert(is_process_alive(Pid)),
-                ?assertEqual(Before, sys:get_state(Pid)),
+                ?assertEqual(Before, shell_state(Pid)),
                 beamtalk_repl_shell:stop(Pid)
             end),
             %% class_removed for unknown module must not crash the shell.
@@ -302,14 +317,14 @@ class_removed_event_is_ignored_test_() ->
                     end
                 end),
                 FakeFrom = self(),
-                sys:replace_state(Pid, fun({SId, State, _W}) ->
-                    {SId, State, {FakeWorkerPid, make_ref(), FakeFrom}}
-                end),
-                Before = sys:get_state(Pid),
+                beamtalk_test_repl:inject_shell_worker(
+                    Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom
+                ),
+                Before = shell_state(Pid),
                 Pid ! {class_removed, 'BT1242PendingClass', bt1242_shell_pending_removal},
                 ok = beamtalk_test_wait:sync(Pid),
                 ?assert(is_process_alive(Pid)),
-                ?assertEqual(Before, sys:get_state(Pid)),
+                ?assertEqual(Before, shell_state(Pid)),
                 beamtalk_repl_shell:stop(Pid)
             end)
         ]
@@ -353,12 +368,9 @@ interrupt_returns_shell_to_idle() ->
     %% Use {async, Self} so reply_eval sends a message rather than
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
     FakeFrom = {async, self()},
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        {SId, State, {FakeWorkerPid, make_ref(), FakeFrom}}
-    end),
+    beamtalk_test_repl:inject_shell_worker(Pid, FakeWorkerPid, fun(_) -> make_ref() end, FakeFrom),
     ok = beamtalk_repl_shell:interrupt(Pid),
-    {_SId, _CleanState, Worker} = sys:get_state(Pid),
-    ?assertEqual(undefined, Worker),
+    ?assert(shell_idle(Pid)),
     ?assertNot(is_process_alive(FakeWorkerPid)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -374,18 +386,15 @@ worker_crash_returns_shell_to_idle() ->
     erlang:demonitor(MonRef, [flush]),
     %% Use {async, Self} so reply_eval sends a message rather than
     %% calling gen_server:reply (which requires a {Pid,Tag} tuple).
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        WorkerMonRef = erlang:monitor(process, FakeWorkerPid),
-        {SId, State, {FakeWorkerPid, WorkerMonRef, {async, Self}}}
-    end),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid, FakeWorkerPid, fun(W) -> erlang:monitor(process, W) end, {async, Self}
+    ),
     %% Kill the fake worker — shell receives DOWN
     exit(FakeWorkerPid, kill),
     %% Wait for the shell to handle the worker's DOWN, not merely for
     %% the worker to die: the DOWN reaches the shell on its own signal
     %% path, unordered against this process's calls.
-    beamtalk_test_wait:until(fun() ->
-        element(3, sys:get_state(Pid)) =:= undefined
-    end),
+    beamtalk_test_wait:until(fun() -> shell_idle(Pid) end),
     ?assert(is_process_alive(Pid)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -402,15 +411,21 @@ setup_shell_with_mutations(SessionId, Locals, Mutations) ->
             _ -> ok
         end
     end),
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        State1 = beamtalk_repl_state:set_bindings(Locals, State),
-        State2 = lists:foldl(
-            fun(M, S) -> beamtalk_repl_state:add_pending_mutation(M, S) end,
-            State1,
-            Mutations
-        ),
-        {SId, State2, {FakeWorkerPid, make_ref(), {async, self()}}}
-    end),
+    Self = self(),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid,
+        FakeWorkerPid,
+        fun(_) -> make_ref() end,
+        {async, Self},
+        fun(State) ->
+            State1 = beamtalk_repl_state:set_bindings(Locals, State),
+            lists:foldl(
+                fun(M, S) -> beamtalk_repl_state:add_pending_mutation(M, S) end,
+                State1,
+                Mutations
+            )
+        end
+    ),
     {Pid, FakeWorkerPid}.
 
 pending_mutations_test_() ->
@@ -429,7 +444,7 @@ enqueue_mutation_appends() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-enqueue-1">>),
     ok = beamtalk_repl_shell:enqueue_mutation(Pid, {put, x, 1}),
     ok = beamtalk_repl_shell:enqueue_mutation(Pid, {put, y, 2}),
-    {_SId, State, _W} = sys:get_state(Pid),
+    {_SId, State, _W} = shell_state(Pid),
     ?assertEqual(
         [{put, x, 1}, {put, y, 2}],
         beamtalk_repl_state:get_pending_mutations(State)
@@ -449,7 +464,7 @@ pending_mutations_applied_on_success() ->
     ok = beamtalk_test_wait:sync(Pid),
     {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
     ?assertEqual(#{x => 1, y => 2, w => 7}, Bindings),
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
+    {_SId, CleanState, undefined} = shell_state(Pid),
     ?assertEqual([], beamtalk_repl_state:get_pending_mutations(CleanState)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -482,7 +497,7 @@ pending_clear_dropped_on_error() ->
     {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
     %% put applied, keep preserved, clear dropped
     ?assertEqual(#{keep => 42, x => 1}, Bindings),
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
+    {_SId, CleanState, undefined} = shell_state(Pid),
     ?assertEqual([], beamtalk_repl_state:get_pending_mutations(CleanState)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -497,7 +512,7 @@ pending_mutations_drained_on_interrupt() ->
     {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
     %% clear wipes existing+x, then y is set after clear
     ?assertEqual(#{y => 2}, Bindings),
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
+    {_SId, CleanState, undefined} = shell_state(Pid),
     ?assertEqual([], beamtalk_repl_state:get_pending_mutations(CleanState)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -510,18 +525,23 @@ pending_mutations_discarded_on_crash() ->
         end
     end),
     erlang:demonitor(MonRef, [flush]),
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        State1 = beamtalk_repl_state:set_bindings(#{existing => 5}, State),
-        State2 = beamtalk_repl_state:add_pending_mutation({put, x, 1}, State1),
-        WorkerMonRef = erlang:monitor(process, FakeWorkerPid),
-        {SId, State2, {FakeWorkerPid, WorkerMonRef, {async, self()}}}
-    end),
+    Self = self(),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid,
+        FakeWorkerPid,
+        fun(W) -> erlang:monitor(process, W) end,
+        {async, Self},
+        fun(State) ->
+            State1 = beamtalk_repl_state:set_bindings(#{existing => 5}, State),
+            beamtalk_repl_state:add_pending_mutation({put, x, 1}, State1)
+        end
+    ),
     exit(FakeWorkerPid, kill),
     beamtalk_test_wait:dead(FakeWorkerPid),
     {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
     %% Mutation discarded: existing preserved, x NOT applied
     ?assertEqual(#{existing => 5}, Bindings),
-    {_SId, CleanState, undefined} = sys:get_state(Pid),
+    {_SId, CleanState, undefined} = shell_state(Pid),
     ?assertEqual([], beamtalk_repl_state:get_pending_mutations(CleanState)),
     beamtalk_repl_shell:stop(Pid).
 
@@ -568,12 +588,9 @@ script_exit_replies_and_terminates_session() ->
             _ -> ok
         end
     end),
-    %% Capture the test pid here: the replace_state fun runs in the
-    %% gen_server process, so `self()` inside it would be the shell.
-    Self = self(),
-    sys:replace_state(Pid, fun({SId, State, _W}) ->
-        {SId, State, {FakeWorkerPid, make_ref(), {async, Self}}}
-    end),
+    beamtalk_test_repl:inject_shell_worker(
+        Pid, FakeWorkerPid, fun(_) -> make_ref() end, {async, self()}
+    ),
     %% The worker→shell result is the 5-tuple
     %% {script_exit, Code, Output, Warnings, WorkerState}.
     WorkerState = worker_state_with_bindings(#{}),

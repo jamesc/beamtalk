@@ -99,7 +99,7 @@ pub(super) use ir::CallSiteLine;
 // BT-4405: the loop `fn_name`s, one source for producers and test scanners.
 pub(super) use fold_acc::{
     ACC_LIST, AccSlot, BoolArm, FoldAccBody, FoldAccValue, bool_arm_clause, render_bool_case,
-    render_tuple,
+    render_tuple, tuple_with_tail,
 };
 pub(super) use ir::RebindFrameKind;
 #[cfg(test)]
@@ -118,9 +118,9 @@ pub(super) use ir::{LOCAL_STATE_KEY_PREFIX, canonical_families};
 pub(super) use verify::{
     ClassMethodDefect, ConditionWriteSite, RacingConstruct, SequencedSibling, VerifyError,
     verify_condition_writes_in_map, verify_fold_family_carried, verify_fold_locals_carried,
-    verify_fold_result_list_declared, verify_keyed_fold_call, verify_producer_sites_threaded,
-    verify_repl_producer_sites_threaded, verify_sibling_reads, verify_tuple_acc_no_family,
-    verify_tuple_acc_state_reads,
+    verify_fold_result_list_declared, verify_inlined_loop_block, verify_keyed_fold_call,
+    verify_producer_sites_threaded, verify_repl_producer_sites_threaded, verify_sibling_reads,
+    verify_tuple_acc_no_family, verify_tuple_acc_state_reads,
 };
 
 // `AccParam`/`CloseContext` have no production caller by name

@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The workflows are ready for a GitHub merge queue on main (BT-5247).
 
+DORMANT until the organization move (BT-6069): there is no merge queue, so the
+`merge_group` pieces these tests pin have never run. They stay, and these tests
+keep passing, so the queue can be turned on without rework.
+
 In a merge queue every required check must also report on the queue's test
 commit, which GitHub builds and announces with a `merge_group` event. These
 tests pin that:
@@ -23,6 +27,7 @@ tests pin that:
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -46,6 +51,7 @@ NOT_REQUIRED = {
     "ci-platforms.yml": "label-gated (`ci:all-platforms`) and path-filtered; stays PR-only",
     "core-diff.yml": "label-gated (`ci:core-diff`); compares against the PR base",
     "corpus.yml": "label-gated (`ci:corpus`) early run on PRs; the queue runs the tier as ci.yml's test-corpus (BT-5915)",
+    "full-env.yml": "label-gated (`ci:uat`) on PRs; runs test-install, test-cluster and the slow CLI tier on main and nightly (BT-6049)",
     "uat-pr.yml": "label-gated (`ci:uat`); informational beamtalk-uat edge-fast run, PR-only",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
@@ -138,6 +144,11 @@ class CiWorkflow(unittest.TestCase):
             for gate in FULL_GATES:
                 self.assertEqual(out.get(gate), "true", f"{event}: {gate}")
             self.assertEqual(out.get("desktop"), "false", event)
+
+    def test_erlang_order_is_none_on_a_push_and_both_on_a_queue_entry_or_dispatch(self):
+        for event, want in (("push", "none"), ("merge_group", "both"), ("workflow_dispatch", "both")):
+            _, out = self.run_gates(event)
+            self.assertEqual(out.get("erlang_order"), want, event)
 
     def test_an_unknown_event_fails_instead_of_guessing_the_gates(self):
         code, out = self.run_gates("schedule")
@@ -247,6 +258,140 @@ def jobs_named(name):
         for job in (load(path).get("jobs") or {}).values():
             if job.get("name") == name:
                 yield path.name, job
+
+
+class PullRequestBase(unittest.TestCase):
+    """A `pull_request` run diffs against the merge commit's first parent (BT-6070).
+
+    `pull_request.base.sha` is main's tip when the PR was opened and can lag
+    current main, but the checked-out merge commit is built on current main, so
+    diffing against `base.sha` also lists what main gained since. The gates must
+    see only the PR's own change.
+    """
+
+    GIT = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+
+    def setUp(self):
+        self.doc = load(CI_YML)
+
+    def git(self, cwd, *args):
+        return subprocess.run([*self.GIT, *args], cwd=cwd, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit_file(self, repo, name, text):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", f"add {name}")
+
+    def run_pr(self, pr_files, main_gained, deep_origin=True):
+        """Build main (lagging base `b0`, then `main_gained` files), a PR branch off
+        `b0` adding `pr_files`, and their merge commit; check the merge commit out at
+        depth 1 as actions/checkout does and run the gate script with BASE_SHA = b0.
+        Returns (exit code, outputs, base, first_parent)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            origin, work = tmp / "origin", tmp / "work"
+            origin.mkdir()
+            self.git(origin, "init", "-q", "-b", "main")
+            self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            self.commit_file(origin, "README.md", "a")
+            base = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "checkout", "-q", "-b", "pr")
+            for name in pr_files:
+                self.commit_file(origin, name, "pr")
+            self.git(origin, "checkout", "-q", "main")
+            for name in main_gained:
+                self.commit_file(origin, name, "main")
+            first_parent = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+            merge = self.git(origin, "rev-parse", "HEAD")
+            self.git(tmp, "init", "-q", str(work))
+            self.git(work, "remote", "add", "origin", f"file://{origin}")
+            self.git(work, "fetch", "-q", "--depth=1", "origin", merge)
+            self.git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+            (work / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "scripts/ci/bt-ci", work / "scripts/ci/bt-ci")
+            shutil.copytree(ROOT / "scripts/ci/ci_tool", work / "scripts/ci/ci_tool",
+                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            (work / ".github/workflows").mkdir(parents=True)
+            (work / ".github/workflows/ci.yml").write_text(CI_YML.read_text())
+            out = tmp / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": base, "GITHUB_OUTPUT": str(out)}
+            proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
+                                  capture_output=True, text=True, check=False)
+            pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+            return proc.returncode, pairs, base, first_parent, proc.stderr
+
+    def test_a_docs_only_pr_does_not_run_code_jobs_when_the_base_lags_main(self):
+        # main gained a Rust file and a runtime file since the PR's recorded base.
+        code, out, base, parent, err = self.run_pr(
+            ["docs/ADR/0159.md"], ["crates/beamtalk-core/src/x.rs", "runtime/apps/a/src/a.erl"])
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual(base, parent, "the scenario must have a lagging base")
+        for gate in ("code", "desktop", "core_diff_modes", "learn", "runtime", "rust", "exec",
+                     "vscode", "fixture_readers", "cluster", "corpus"):
+            self.assertEqual(out.get(gate), "false", gate)
+
+    def test_a_pr_that_changes_code_still_runs_code_jobs_when_the_base_lags_main(self):
+        code, out, _, _, err = self.run_pr(["crates/beamtalk-core/src/y.rs"], ["docs/other.md"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.get("code"), "true")
+        self.assertEqual(out.get("rust"), "true")
+        self.assertEqual(out.get("runtime"), "false")
+
+    def test_the_path_gates_follow_the_prs_files_not_mains(self):
+        # main moved runtime/; the PR touches only the VS Code extension.
+        _, out, _, _, _ = self.run_pr(["editors/vscode/src/x.ts"], ["runtime/apps/a/src/a.erl"])
+        self.assertEqual(out.get("vscode"), "true")
+        self.assertEqual(out.get("runtime"), "false")
+
+    def test_erlang_order_names_the_node_a_pr_touches(self):
+        # BT-6051: test-runtime-order runs reverse order in the node the diff reaches.
+        cases = [
+            (["docs/x.md"], "none"),
+            (["crates/beamtalk-core/src/y.rs"], "none"),
+            (["runtime/apps/beamtalk_runtime/src/beamtalk_a.erl"], "runtime"),
+            (["runtime/apps/beamtalk_workspace/test/beamtalk_b_tests.erl"], "runtime"),
+            (["runtime/apps/beamtalk_compiler/src/c.erl"], "runtime"),
+            (["runtime/apps/beamtalk_stdlib/test/beamtalk_d_tests.erl"], "stdlib"),
+            (["runtime/apps/beamtalk_runtime/src/a.erl", "runtime/apps/beamtalk_stdlib/src/d.erl"], "both"),
+            (["runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl"], "both"),
+            (["scripts/ci/eunit-isolation.escript"], "both"),
+            (["runtime/rebar.config"], "both"),
+        ]
+        for files, want in cases:
+            code, out, _, _, err = self.run_pr(files, [])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.get("erlang_order"), want, files)
+
+    def test_the_order_job_is_gated_on_erlang_order_and_ci_ok_needs_it(self):
+        jobs = self.doc["jobs"]
+        self.assertIn("needs.changes.outputs.erlang_order != 'none'", jobs["test-runtime-order"]["if"])
+        self.assertIn("test-runtime-order", jobs["ci-ok"]["needs"])
+        self.assertIn("erlang_order", jobs["changes"]["outputs"])
+
+    def test_the_changes_job_and_core_diff_no_longer_read_the_event_base_sha(self):
+        # The expression, not the prose: comments explain why it is gone.
+        expr = "github.event.pull_request.base"
+        self.assertNotIn(expr, yaml.safe_dump(self.doc["jobs"]["changes"]["steps"]))
+        self.assertNotIn(expr, (WORKFLOWS / "core-diff.yml").read_text())
+
+    def test_an_unresolvable_base_fails_safe_with_every_gate_true(self):
+        # A checkout with no origin and no parent: the deepen fails, so run everything.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "pull_request", "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
+            self.git(tmp, "init", "-q", "-b", "main", ".")
+            self.git(tmp, "commit", "-q", "--allow-empty", "-m", "only")
+            proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
+                                  capture_output=True, text=True, check=False)
+            pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for gate in FULL_GATES + ["desktop"]:
+            self.assertEqual(pairs.get(gate), "true", gate)
 
 
 class ReviewWorkflow(unittest.TestCase):

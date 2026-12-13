@@ -4,15 +4,21 @@
 # Nightly Cross-Platform Test Suite + Distribution Builds
 # =========================================================
 # Runs the full test suite on macOS and Windows to catch platform-specific
-# issues that PR CI (Linux + macOS/Windows-minimal) would miss.
+# issues that PR CI (Linux + macOS/Windows-minimal) would miss. The Rust tests,
+# lint and desktop checks of those platforms are platform-checks.yml, the one
+# definition ci-platforms.yml also calls (BT-6051); the Erlang-side suites and
+# the distribution builds are below.
 #
 # After tests pass, builds distribution archives for all platforms and uploads
 # them to the rolling "nightly" GitHub Release. install.sh --nightly picks
 # these up.
 #
-# Linux is excluded from testing — it already gets full coverage on every PR
-# via ci.yml — but is included for distribution builds.
-# Linting (clippy, fmt, dialyzer) is skipped — platform-independent, Linux covers it.
+# Linux gets the rest of its coverage on every PR via ci.yml, which runs the BEAM
+# suites (test-beam, test-runtime, test-dialyzer) on the newest OTP only. The
+# `otp-window-*` jobs below run those same suites on EVERY OTP in the support
+# window, so the older OTP is tested once a night (BT-6082, ADR 0159 decision 2).
+# A nightly build has passed the full window; publish-nightly waits on it.
+# Linux clippy and fmt are ci.yml's; the platform lint set runs in platform-checks.
 #
 # Skips if no commits landed in the last 24 hours.
 
@@ -121,6 +127,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/check_version_ahead.py --repo "${GITHUB_REPOSITORY}"
 
+  # ─── macOS / Windows / desktop platform checks (BT-6051) ─────────────
+  # The one definition of the platform checks, shared with ci-platforms.yml (the
+  # `ci:all-platforms` PR label): build, lint, the Rust tests of the platform
+  # (`test-rust-platform`), the surface-drift check, and the desktop crate tests
+  # on all three OSes. ci-platforms.yml's daily schedule is gone: this is the
+  # nightly run. `runtime-paths` is off here because the `macos (erlang)` and
+  # `windows` jobs run the whole `test-runtime`, which contains those modules.
+  platform-checks:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    uses: ./.github/workflows/platform-checks.yml
+    with:
+      desktop: true
+      runtime-paths: false
+
   # ─── macOS ARM64 (Apple Silicon) ────────────────────────────────────
   macos:
     needs: check-activity
@@ -180,10 +201,10 @@ jobs:
         if: matrix.part != 'dist'
         run: just build
 
-      - name: Test Rust
-        if: matrix.part == 'rust'
-        run: just test-rust
-
+      # `Test Rust` is not here (BT-6051): platform-checks (above) runs the
+      # platform's Rust tests, `test-rust-platform`, every night. What it skips,
+      # the beamtalk-codegen and beamtalk-repl tests, is platform-independent and
+      # runs on Linux (ci.yml's test-rust and test-corpus).
       - name: Bench smoke (criterion benches in test mode, BT-3886)
         if: matrix.part == 'rust'
         run: just test-benches-smoke
@@ -283,9 +304,6 @@ jobs:
       - name: Build
         run: just build
 
-      - name: Test Rust
-        run: just test-rust
-
       - name: Bench smoke (criterion benches in test mode, BT-3886)
         run: just test-benches-smoke
 
@@ -296,6 +314,11 @@ jobs:
         run: just test-bunit
 
       - name: Test Erlang runtime
+        # Stream EUnit's output as it arrives and name a stuck test (BT-5865). The
+        # Windows `test-runtime` body used to switch this on itself; since BT-6048
+        # the recipe behaves the same everywhere and this job asks for it.
+        env:
+          BEAMTALK_EUNIT_PROGRESS: "1"
         run: just test-runtime
 
       - name: Test workspace integration
@@ -461,6 +484,18 @@ jobs:
   # --print-order` + `forward --order <modules>`, and find which earlier module
   # pollutes a failing one with `just test-isolation culprit <module>`. It does
   # not gate `publish-nightly` (the distribution builds are independent).
+  #
+  # `eunit-isolation` calls the composite action ci.yml's `test-runtime-order`
+  # (reverse order, the part of the suite a PR touches) also calls, so a mode is
+  # defined once (BT-6051); a PR therefore meets `reverse` before merge, and the
+  # night still runs all three on the whole suite.
+  #
+  # `eunit-node-groups` is the node-group runner in shadow (BT-6078, ADR 0159
+  # decision 3): the `rebar3 eunit` run with a surefire XML per module, then the
+  # same suite as N nodes at once, then a check that both ran the same test cases.
+  # `continue-on-error` keeps it from failing the night: its result, the time of
+  # both runs and the case check are in the job summary. It does not yet stand in
+  # for `just test-runtime` (BT-6084 switches that over).
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
@@ -476,26 +511,60 @@ jobs:
         with:
           persist-credentials: false
 
+      # The same action ci.yml's test-runtime-order runs on a PR (BT-6051), on the
+      # whole suite here.
+      - uses: ./.github/actions/beam-suite-order
+        with:
+          mode: ${{ matrix.mode }}
+          rust-cache-save-if: 'true'
+
+  # The node-group shadow run (BT-6078); see above. Its own job so the order
+  # check's action stays one definition; `continue-on-error` keeps it from
+  # failing the night.
+  eunit-node-groups:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
+          rust-cache-shared-key: linux-test
           rust-cache-save-if: 'true'
+          erlang-cache: 'true'
 
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - name: EUnit node groups, shadow (rebar3 eunit, then node groups, then the case check)
+        run: just test-isolation-groups-shadow
+
+      - name: Node-group result and time in the job summary
+        if: always()
+        run: |
+          if [ -f runtime/_build/isolation/groups-summary.md ]; then
+            cat runtime/_build/isolation/groups-summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### EUnit node groups (shadow)" >> "$GITHUB_STEP_SUMMARY"
+            echo "No summary was written: the run failed before the node groups started." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Each node's own working directory holds the files the test sys.config
+      # writes by relative path (beamtalk_test_warnings.log); all of them, and
+      # the per-group reports, are kept when the shadow run fails.
+      - name: Upload node-group files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
+          name: eunit-node-groups
           path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: nightly-${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.lock', 'runtime/apps/beamtalk_runtime/src/**') }}
-          restore-keys: |
-            nightly-${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-
-
-      - name: EUnit isolation (${{ matrix.mode }})
-        env:
-          MODE: ${{ matrix.mode }}
-        run: just test-isolation "$MODE"
+            runtime/_build/isolation/groups-summary.md
+            runtime/_build/isolation/group_*/
+            runtime/_build/isolation/reference.log
+          if-no-files-found: warn
 
   # ─── vs-elixir actor rows: time compared with the previous night (BT-4844) ─
   # Runs rows 7a-7d and 16a-16d of benchmarks/vs-elixir and compares each row's
@@ -662,9 +731,35 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # ─── The BEAM suites on every OTP in the window (BT-6082) ────────────
+  # ADR 0159 decision 2: a push to main runs one OTP; this is where the older
+  # OTP is run (ADR 0125 §3.1, §3.3). otp-window.yml has the matrix (from
+  # otp-support.toml) and the steps (the composite actions ci.yml calls). A
+  # failed leg names its OTP in its job name (`otp-window-beam (28)`), which
+  # ci-triage.yml puts in the issue it files. release.yml calls the same
+  # workflow when a release commit has no green window.
+  otp-window:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    uses: ./.github/workflows/otp-window.yml
+
+  # ─── Full-environment tier (BT-6049) ────────────────────────────────
+  # test-cluster and the slow `beamtalk-cli` end-to-end tier, which no longer
+  # run on every PR. test-install is skipped: the `linux`, `macos` and `windows`
+  # legs above run it per platform. Not a gate of `publish-nightly`, like the
+  # EUnit isolation job.
+  full-env:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    uses: ./.github/workflows/full-env.yml
+    with:
+      skip_install: true
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
-    needs: [check-activity, version-ahead, macos, macos-x86_64, windows, linux]
+    # The window jobs gate the publish: a nightly build has passed the full
+    # OTP window for its commit (BT-6082).
+    needs: [check-activity, version-ahead, platform-checks, macos, macos-x86_64, windows, linux, otp-window]
     # A workflow_dispatch on a branch (e.g. to time a CI change) builds and
     # tests but must not replace the `nightly` release, which says it is from main.
     if: github.ref == 'refs/heads/main'

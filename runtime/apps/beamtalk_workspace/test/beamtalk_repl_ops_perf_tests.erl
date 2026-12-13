@@ -29,13 +29,10 @@ Returns `{started, Pid}` when we started it, `{existing, Pid}` if already runnin
 setup_trace_store() ->
     %% telemetry must be running before start_link because init/1 calls
     %% attach_telemetry_handlers which calls gen_server:call(telemetry_handler_table, ...).
-    {ok, _} = application:ensure_all_started(telemetry),
-    case whereis(beamtalk_trace_store) of
-        undefined ->
-            {ok, Pid} = beamtalk_trace_store:start_link(),
-            {started, Pid};
-        Pid ->
-            {existing, Pid}
+    ok = beamtalk_test_boot:telemetry(),
+    case beamtalk_test_boot:ensure_server(beamtalk_trace_store) of
+        {started, _} = Started -> Started;
+        {running, Pid} -> {existing, Pid}
     end.
 
 cleanup_trace_store({started, Pid}) ->
@@ -155,6 +152,32 @@ actor_stats_test_() ->
                 ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)),
                 %% Verify response includes a value (empty map serialized by term_to_json)
                 ?assert(maps:is_key(<<"value">>, Decoded))
+            end},
+            {"actor-stats warns that stats are off, as the shared fixture says", fun() ->
+                %% BT-5984: the MCP `actor_stats` tool matches this warning by
+                %% its prefix; the Rust side reads the same fixture.
+                Fixture = beamtalk_test_corpus:load_json_fixture([
+                    "runtime",
+                    "apps",
+                    "beamtalk_workspace",
+                    "test",
+                    "fixtures",
+                    "actor_stats_off.json"
+                ]),
+                #{<<"warning">> := Warning, <<"warning_prefix">> := Prefix} = Fixture,
+                Msg = beamtalk_test_repl:make_msg(<<"actor-stats">>, <<"test-1">>, <<"session-1">>),
+                ok = beamtalk_trace_store:disable_stats(),
+                ?assertMatch(
+                    {ok, _, <<>>, [Warning]},
+                    beamtalk_repl_ops_perf:handle_term(<<"actor-stats">>, #{}, Msg, self())
+                ),
+                ?assertEqual(Prefix, binary:part(Warning, 0, byte_size(Prefix))),
+                ok = beamtalk_trace_store:enable_stats(),
+                ?assertMatch(
+                    {ok, _, <<>>, []},
+                    beamtalk_repl_ops_perf:handle_term(<<"actor-stats">>, #{}, Msg, self())
+                ),
+                ok = beamtalk_trace_store:disable_stats()
             end},
             {"actor-stats with actor filter", fun() ->
                 PidStr = list_to_binary(pid_to_list(self())),
@@ -496,3 +519,40 @@ error_handling_test_() ->
             end}
         ]
     end}.
+
+%%====================================================================
+%% profile tests (BT-6061)
+%%====================================================================
+
+profile_op_arguments_test_() ->
+    Msg = beamtalk_test_repl:make_msg(<<"profile">>, <<"test-1">>, <<"session-1">>),
+    [
+        {"an empty expression is an error", fun() ->
+            ?assertMatch(
+                {error, #beamtalk_error{kind = empty_expression}},
+                beamtalk_repl_ops_perf:handle_term(
+                    <<"profile">>, #{<<"code">> => <<>>}, Msg, self()
+                )
+            ),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = empty_expression}},
+                beamtalk_repl_ops_perf:handle_term(<<"profile">>, #{}, Msg, self())
+            )
+        end},
+        {"top must be a positive integer", fun() ->
+            lists:foreach(
+                fun(Top) ->
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = invalid_argument, class = 'Tracing'}},
+                        beamtalk_repl_ops_perf:handle_term(
+                            <<"profile">>,
+                            #{<<"code">> => <<"1 + 1">>, <<"top">> => Top},
+                            Msg,
+                            self()
+                        )
+                    )
+                end,
+                [0, -1, <<"3">>, 1.5]
+            )
+        end}
+    ].

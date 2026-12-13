@@ -577,7 +577,7 @@ fn test_raw_mfa_shows_raw_frames_bt_4821() {
         .stderr(contains(
             "[bt@cli_subprocess_fixture@test@deep_fail_test:testDeep/1]",
         ))
-        .stderr(contains("[beamtalk_test_case:run_test_method/5]"))
+        .stderr(contains("[beamtalk_test_case:run_test_method_body/4]"))
         .stderr(contains("--raw-mfa shows all").not());
 }
 
@@ -733,4 +733,37 @@ fn test_full_traces_alias_is_removed_bt_5196() {
         .success()
         .stdout(contains("--raw-mfa"))
         .stdout(contains("--full-traces").not());
+}
+
+/// BT-6061: `beamtalk test --profile` prints the table of the methods the run
+/// spent its time in, after the results.
+#[test]
+fn test_profile_prints_the_slowest_methods_table() {
+    let project = cli_common::fixture_project();
+    cli_common::add_actor_test(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["test", "--quiet", "--profile"])
+        .assert()
+        .success()
+        .stdout(contains("1 failed").not())
+        .stdout(contains("Profile: "))
+        .stdout(contains(" ms wall"))
+        .stdout(contains("method"))
+        .stdout(contains("total us"))
+        .stdout(contains("Pinger>>ping"));
+}
+
+/// Without `--profile` the run is not profiled: no table.
+#[test]
+fn test_without_profile_prints_no_table() {
+    let project = cli_common::fixture_project();
+    cli_common::add_actor_test(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["test", "--quiet"])
+        .assert()
+        .success()
+        .stdout(contains("Profile: ").not())
+        .stdout(contains("Pinger>>ping").not());
 }

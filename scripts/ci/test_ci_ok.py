@@ -15,12 +15,15 @@ JOBS = {
     "test-beam": {"needs": "otp-matrix"},
     "test-vscode": {"needs": "changes", "if": "needs.changes.outputs.vscode == 'true'"},
     "test-dialyzer": {"needs": ["changes", "otp-matrix"], "if": "needs.changes.outputs.runtime == 'true'"},
+    "test-runtime-order": {"needs": "changes", "if": "needs.changes.outputs.erlang_order != 'none'"},
     "test-corpus": {
         "needs": "changes",
         "if": "github.event_name == 'merge_group' && needs.changes.outputs.corpus == 'true'",
     },
 }
-CODE_JOBS = ["lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer", "test-corpus"]
+CODE_JOBS = [
+    "lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer", "test-runtime-order", "test-corpus",
+]
 
 
 def needs(code="true", **results):
@@ -48,6 +51,18 @@ class Verdict(unittest.TestCase):
         self.assertEqual(c.verdict(all_ok(test_corpus="skipped"), JOBS), [])
         for bad in ("failure", "cancelled"):
             self.assertEqual(c.verdict(all_ok(test_corpus=bad), JOBS), [f"test-corpus: {bad}"])
+
+    def test_order_check_skip_is_fine_but_its_failure_is_not(self):
+        # BT-6051: a PR with no Erlang change skips test-runtime-order (erlang_order
+        # is `none`); a PR that runs it and finds an order dependence fails ci-ok.
+        self.assertEqual(c.verdict(all_ok(test_runtime_order="skipped"), JOBS), [])
+        for bad in ("failure", "cancelled"):
+            self.assertEqual(
+                c.verdict(all_ok(test_runtime_order=bad), JOBS), [f"test-runtime-order: {bad}"]
+            )
+
+    def test_order_check_is_path_gated(self):
+        self.assertTrue(c.path_gated(JOBS["test-runtime-order"]))
 
     def test_failure_and_cancelled_fail(self):
         for bad in ("failure", "cancelled"):
@@ -109,6 +124,27 @@ class Structure(unittest.TestCase):
         jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
         self.assertEqual(c.structure(jobs), [])
 
+    def test_integration_halves_are_both_required_and_gated_alike(self):
+        # BT-6077 (ADR 0159 step A): the integration suites run as two jobs.
+        # Both must be needed by ci-ok and carry the same gate as each other, and
+        # a skipped or failed half must be red on a code PR, so neither half can
+        # be dropped or left ungated without this failing.
+        jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        halves = ["test-integration-a", "test-integration-b"]
+        self.assertNotIn("test-integration", jobs)
+        for h in halves:
+            self.assertIn(h, jobs)
+            self.assertIn(h, c.needs_of(jobs["ci-ok"]))
+        self.assertEqual(jobs[halves[0]].get("if"), jobs[halves[1]].get("if"))
+        names = [j for j in jobs if j not in ("changes", "ci-ok")]
+        code_pr = {j: {"result": "success"} for j in names}
+        code_pr["changes"] = {"result": "success", "outputs": {"code": "true"}}
+        for h in halves:
+            for bad in ("skipped", "failure", "cancelled"):
+                code_pr[h]["result"] = bad
+                self.assertEqual(c.verdict(code_pr, jobs), [f"{h}: {bad}"])
+            code_pr[h]["result"] = "success"
+
     def test_real_workflow_docs_only_is_green_and_code_job_skip_is_red(self):
         jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
         names = [j for j in jobs if j not in ("changes", "ci-ok")]
@@ -132,6 +168,39 @@ class Structure(unittest.TestCase):
         # The docs checks run on a docs-only PR, so skipping them is red (BT-5137).
         docs_only["docs-checks"]["result"] = "skipped"
         self.assertEqual(c.verdict(docs_only, jobs), ["docs-checks: skipped"])
+
+
+ROOT = Path(c.__file__).resolve().parents[2]
+FULL_ENV_JOBS = ("test-install", "test-cluster", "test-cli-slow")
+
+
+class FullEnvironmentJobs(unittest.TestCase):
+    """BT-6049: the full-environment jobs are not per-PR jobs and not required checks."""
+
+    def setUp(self):
+        self.ci = c.load_jobs(ROOT / ".github/workflows/ci.yml")
+        self.full = c.load_jobs(ROOT / ".github/workflows/full-env.yml")
+
+    def test_ci_yml_has_none_of_them_so_ci_ok_cannot_require_them(self):
+        needed = set(c.needs_of(self.ci[c.JOB]))
+        for name in FULL_ENV_JOBS:
+            self.assertNotIn(name, self.ci, f"{name} is a per-PR job in ci.yml again")
+            self.assertNotIn(name, needed, f"ci-ok requires {name}")
+
+    def test_full_env_workflow_has_them_gated_on_the_ci_uat_label_for_a_pr(self):
+        self.assertEqual(sorted(self.full), sorted(FULL_ENV_JOBS))
+        for name, job in self.full.items():
+            cond = str(job.get("if", ""))
+            self.assertIn("github.event_name != 'pull_request'", cond, name)
+            self.assertIn("'ci:uat'", cond, name)
+
+    def test_nightly_runs_the_workflow_without_a_second_install_run(self):
+        nightly = c.load_jobs(ROOT / ".github/workflows/nightly.yml")
+        job = nightly["full-env"]
+        self.assertEqual(job["uses"], "./.github/workflows/full-env.yml")
+        self.assertIs(job["with"]["skip_install"], True)
+        self.assertIn("'ci:uat'", str(self.full["test-install"]["if"]))
+        self.assertIn("skip_install", str(self.full["test-install"]["if"]))
 
 
 if __name__ == "__main__":

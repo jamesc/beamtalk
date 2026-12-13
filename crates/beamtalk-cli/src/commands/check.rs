@@ -22,6 +22,7 @@
 //!
 //! **DDD Context:** Compilation (CLI surface for the semantic checker).
 
+use beamtalk_cli::env::Env;
 use miette::Result;
 use tracing::{debug, error, info, instrument};
 
@@ -35,9 +36,13 @@ use crate::commands::build::{
 /// [`run_check`] with `--format json`: the human rendering still goes to
 /// stderr and the exit code is unchanged, and stdout gets exactly one JSON
 /// document (see `docs/cli-json-output.md`), also when the check fails.
-pub fn run_check_json(path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
+pub fn run_check_json(
+    env: &Env,
+    path: &str,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<()> {
     crate::diagnostic::collect_begin();
-    let result = run_check(path, options);
+    let result = run_check(env, path, options);
     let (diagnostics, facts) = crate::diagnostic::collect_finish();
     let report = check_report_json(
         &diagnostics,
@@ -82,7 +87,7 @@ pub(crate) fn check_report_json(
 /// would, and fails when any file contains error-severity diagnostics.
 #[allow(clippy::too_many_lines)] // orchestration function mirroring `build`'s phases — split adds indirection, not clarity
 #[instrument(skip_all, fields(path = %path))]
-pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
+pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
     info!("Starting check");
 
     crate::commands::build_stamp::require_supported_otp()?;
@@ -95,20 +100,20 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`). Outside
     // a package the native step runs only under the lock, which is taken
     // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
-    let project_lock = lock_check_build(path)?;
+    let project_lock = lock_check_build(env, path)?;
 
-    let env = setup_build_environment(path)?;
+    let build_env = setup_build_environment(path)?;
 
     // Same `CompilerOptions` shaping as `build`, by the same function.
-    let options = prepare_options(&env, path, options);
+    let options = prepare_options(&build_env, path, options);
     let options = &options;
 
-    let dep_ctx = resolve_and_validate_dependencies(&env, options)?;
+    let dep_ctx = resolve_and_validate_dependencies(env, &build_env, options)?;
     // Fresh Pass 1 (`force = true`) and no diagnostics-cache replay: check
     // is specified as an always-cold full gate, so it deliberately bypasses
     // the incremental machinery (`provenance_requires_rebuild`,
     // diagnostics-cache replay) - every file is analysed from scratch.
-    let mut index = build_class_index(&env, &dep_ctx, options, true)?;
+    let mut index = build_class_index(&build_env, &dep_ctx, options, true)?;
 
     // BT-5342: compile the package's own `native/*.erl` first, exactly as
     // `build` does after Pass 1, so its `-spec`s are visible to Pass 2 on a
@@ -119,7 +124,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // rebar3, no network, no `beamtalk.lock` rewrite, and failures are
     // warnings so every `.bt` file is still checked.
     if project_lock.run_native_step() {
-        compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+        compile_own_native_for_check(&build_env, &dep_ctx, &index.class_module_index);
     }
 
     // Same Pass 2 inputs as `build`: project-known Erlang modules for the
@@ -130,13 +135,13 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
         stub_diagnostics,
         native_type_registry,
         ..
-    } = pass2_inputs(&env, &dep_ctx, options);
+    } = pass2_inputs(&build_env, &dep_ctx, options);
     let options = &pass2_options;
 
-    let file_module_pairs = compute_file_module_pairs(&env)?;
+    let file_module_pairs = compute_file_module_pairs(&build_env)?;
 
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
-    let check_ctx = new_compile_context(&env, &index, native_type_registry);
+    let check_ctx = new_compile_context(&build_env, &index, native_type_registry);
 
     // A broken `stubs/` file yields error-severity diagnostics (stub files
     // are parsed too) — fail on those instead of merely counting them in
@@ -183,7 +188,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
 
     check_ctx
         .provision_sink
-        .flush(&check_ctx.hierarchy.pre_loaded_protocol_sources, options);
+        .flush(check_ctx.hierarchy.package.protocol_sources(), options);
 
     let all_check_diags = crate::diagnostic::dedupe_provision_diagnostics(all_check_diags);
     let diagnostic_summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
@@ -239,10 +244,15 @@ mod tests {
 
     #[test]
     fn check_valid_project_succeeds_without_emitting_bytecode() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_temp, project) = test_project_with("main.bt", "main := [42].");
 
-        run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect("check should succeed on valid sources");
+        run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("check should succeed on valid sources");
 
         // No bytecode artifacts (`.core`/`.beam`) anywhere under the project.
         let emitted = files_with_extensions(&project, &["core", "beam"]);
@@ -254,10 +264,15 @@ mod tests {
 
     #[test]
     fn check_syntax_error_fails_like_build() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_temp, project) = test_project_with("main.bt", "test := [1 + ].");
 
-        let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect_err("check should fail on syntax error");
+        let err = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect_err("check should fail on syntax error");
         assert!(
             flat_report(&err).contains("check failed"),
             "unexpected error: {err:?}"
@@ -280,12 +295,17 @@ mod tests {
 
     #[test]
     fn check_type_error_fails_like_build() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Undefined variable: an error-severity checker diagnostic, not a
         // parse error.
         let (_temp, project) = test_project_with("main.bt", "main := [nosuchvar].");
 
-        let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect_err("check should fail on type error");
+        let err = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect_err("check should fail on type error");
         assert!(
             flat_report(&err).contains("check failed"),
             "unexpected error: {err:?}"
@@ -306,6 +326,7 @@ mod tests {
 
     #[test]
     fn check_manifest_package_exercises_pass1_cached_asts() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A manifest-backed two-file package: Pass 1 runs (unlike
         // manifest-less checks) and feeds cached ASTs plus cross-file
         // `ClassInfo` into every file's analysis, so the inherited
@@ -330,8 +351,12 @@ mod tests {
         )
         .unwrap();
 
-        run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect("check should succeed with cross-file knowledge");
+        run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("check should succeed with cross-file knowledge");
 
         let emitted = files_with_extensions(&project, &["core", "beam"]);
         assert!(
@@ -342,16 +367,22 @@ mod tests {
 
     #[test]
     fn check_hint_does_not_fail() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A DNU hint is not error-severity: check reports it but succeeds,
         // exactly like `build` without `--warnings-as-errors`.
         let (_temp, project) = test_project_with("main.bt", "\"hello\" frobnicate");
 
-        run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect("check should succeed on hint-only diagnostics");
+        run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("check should succeed on hint-only diagnostics");
     }
 
     #[test]
     fn check_reports_every_failing_file() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Unlike `build` (which stops at the first failing file), one check
         // run reports the whole error surface: both bad files are counted.
         let temp = TempDir::new().unwrap();
@@ -361,8 +392,12 @@ mod tests {
         std::fs::write(src.join("bad1.bt"), "test := [1 + ].").unwrap();
         std::fs::write(src.join("bad2.bt"), "main := [nosuchvar].").unwrap();
 
-        let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect_err("check should fail");
+        let err = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect_err("check should fail");
         assert!(
             flat_report(&err).contains("2 of 2 file(s) contain errors"),
             "unexpected error: {err:?}"
@@ -371,6 +406,7 @@ mod tests {
         // `build` fails on the same package too (at the first bad file, so
         // no escript is needed).
         let result = crate::commands::build::build(
+            env,
             project.as_str(),
             &beamtalk_core::CompilerOptions::default(),
             true,
@@ -380,6 +416,7 @@ mod tests {
 
     #[test]
     fn check_single_file_path() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // `beamtalk check path/to/file.bt` checks just that file.
         let temp = TempDir::new().unwrap();
         let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
@@ -388,8 +425,12 @@ mod tests {
         let file = src.join("main.bt");
         std::fs::write(&file, "main := [42].").unwrap();
 
-        run_check(file.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect("check should succeed on a valid single file");
+        run_check(
+            env,
+            file.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("check should succeed on a valid single file");
 
         let emitted = files_with_extensions(&project, &["core", "beam"]);
         assert!(
@@ -400,6 +441,7 @@ mod tests {
 
     #[test]
     fn check_broken_stub_file_fails() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A syntax-broken `stubs/` file yields error-severity diagnostics:
         // check must fail rather than exit 0 with errors in its summary.
         let temp = TempDir::new().unwrap();
@@ -419,8 +461,12 @@ mod tests {
         )
         .unwrap();
 
-        let err = run_check(project.as_str(), &beamtalk_core::CompilerOptions::default())
-            .expect_err("check should fail on broken stub");
+        let err = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect_err("check should fail on broken stub");
         assert!(
             flat_report(&err).contains("stub declarations contain errors"),
             "unexpected error: {err:?}"
@@ -457,6 +503,7 @@ mod tests {
 
     #[test]
     fn missing_selector_is_reported_in_a_package_with_dependencies() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // Before WS3 the guard kept every receiver `Open` in a package with
         // dependencies, so this passed.
         let temp = TempDir::new().unwrap();
@@ -466,6 +513,7 @@ mod tests {
             &[("main.bt", "Object subclass: Main\n  run => 42 whisper\n")],
         );
         let err = run_check(
+            env,
             consumer.as_str(),
             &beamtalk_core::CompilerOptions::default(),
         )
@@ -475,6 +523,7 @@ mod tests {
 
     #[test]
     fn removed_class_side_selector_on_dependency_class_is_reported() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The BT-4526 repro: `HPACK validateHeader:value:` after the
         // dependency removed it.
         let temp = TempDir::new().unwrap();
@@ -487,6 +536,7 @@ mod tests {
             )],
         );
         run_check(
+            env,
             consumer.as_str(),
             &beamtalk_core::CompilerOptions::default(),
         )

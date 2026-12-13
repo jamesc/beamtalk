@@ -48,22 +48,31 @@ use std::sync::Arc;
 pub(crate) fn build_hierarchy_with_trait_origins(
     module: &beamtalk_core::ast::Module,
     current_package: Option<&str>,
-    external_protocols: impl FnOnce() -> HashMap<EcoString, beamtalk_core::ast::ProtocolDefinition>,
+    external_protocols: impl FnOnce()
+        -> beamtalk_core::semantic_analysis::trait_expansion::ProtocolDefMap,
 ) -> (ClassHierarchy, Vec<Diagnostic>) {
+    use beamtalk_core::semantic_analysis::flattened_hierarchy::{
+        FlattenSpec, flattened_hierarchy_of,
+    };
     use beamtalk_core::semantic_analysis::trait_expansion;
 
-    if !module.classes.iter().any(|c| !c.uses.is_empty()) {
-        return ClassHierarchy::build(module);
-    }
-    let mut expanded = module.clone();
-    let (_expansion_diags, origins) = trait_expansion::expand_module_in_package(
-        &mut expanded,
-        &external_protocols(),
-        trait_expansion::known_package(current_package),
+    // The cross-file collection is clone-heavy, so it only runs when some class
+    // has a `uses:` line.
+    let external_protocols = if module.classes.iter().any(|c| !c.uses.is_empty()) {
+        external_protocols()
+    } else {
+        HashMap::new()
+    };
+    let (flattened, _flattened_module) = flattened_hierarchy_of(
+        module,
+        FlattenSpec {
+            external_protocols: &external_protocols,
+            package: trait_expansion::known_package(current_package),
+            stdlib_mode: false,
+            peel: false,
+        },
     );
-    let (mut hierarchy, diags) = ClassHierarchy::build(&expanded);
-    trait_expansion::apply_origins(&mut hierarchy, &origins);
-    (hierarchy, diags)
+    (flattened.hierarchy, flattened.hierarchy_diagnostics)
 }
 
 // `CURRENT_PROJECT_PACKAGE_MARKER` — the package stamp used for a same-project
@@ -261,7 +270,7 @@ pub struct ProjectIndex {
     /// (mirrors `file_classes`), so [`Self::rebuild_alias_registry`] can
     /// recompute `merged_aliases` deterministically after an incremental
     /// update or removal.
-    file_aliases: HashMap<Utf8PathBuf, Vec<AliasInfo>>,
+    file_aliases: HashMap<Utf8PathBuf, Vec<Arc<AliasInfo>>>,
     /// Per-file tracking of which [`ProtocolInfo`] declarations came from
     /// which file — the protocol-namespace counterpart to
     /// `file_classes`/`file_aliases`, feeding
@@ -270,7 +279,7 @@ pub struct ProjectIndex {
     /// `beamtalk-cli`'s `collect_project_protocol_and_alias_infos` doc), so
     /// every declared protocol is exported project-wide with no
     /// collision/visibility bookkeeping needed here.
-    file_protocols: HashMap<Utf8PathBuf, Vec<ProtocolInfo>>,
+    file_protocols: HashMap<Utf8PathBuf, Vec<Arc<ProtocolInfo>>>,
     /// Per-file full ASTs of protocols
     /// declared in that
     /// file — the trait-flattening counterpart to `file_protocols` (ADR 0127
@@ -278,7 +287,8 @@ pub struct ProjectIndex {
     /// only, enough for conformance resolution; flattening a
     /// cross-file `uses:` needs the provided methods' actual bodies, which
     /// only live here. Feeds [`Self::cross_file_protocol_defs_for`].
-    file_protocol_defs: HashMap<Utf8PathBuf, Vec<beamtalk_core::ast::ProtocolDefinition>>,
+    file_protocol_defs:
+        HashMap<Utf8PathBuf, Vec<std::sync::Arc<beamtalk_core::ast::ProtocolDefinition>>>,
     /// Per-file set of bare protocol names that file's classes `uses:`
     /// (BT-3591) — the input side of the protocol → users edge below.
     /// Package-qualified `uses: pkg@Name` is tracked by its bare `Name`,
@@ -308,6 +318,9 @@ pub struct ProjectIndex {
     /// reads (`merged_hierarchy`, `file_protocols`, the stdlib/package
     /// classification).
     protocol_registry_cache: ProtocolRegistryCache,
+    /// Bumped by every mutation that can change what a type pass over a file
+    /// reads from this index (BT-6041). See [`Self::generation`].
+    generation: u64,
 }
 
 /// One cached [`ProjectIndex::protocol_registry_for`] result, valid while the
@@ -340,6 +353,27 @@ impl ProtocolRegistryCache {
 }
 
 impl ProjectIndex {
+    /// Drops everything cached from the index's current contents and starts a
+    /// new [`Self::generation`]. Every `&mut self` method that can change what
+    /// a file's hover/completion type pass reads (the merged hierarchy, the
+    /// protocols, the stdlib/package classification, the alias registry) calls
+    /// this, so a cached result is only ever served for an unchanged index.
+    fn invalidate_derived(&mut self) {
+        self.protocol_registry_cache.clear();
+        self.generation += 1;
+    }
+
+    /// Identifies the index's current contents for caches built from them
+    /// (BT-6041): it changes whenever a mutator that clears the protocol
+    /// registry cache runs, and whenever the merged alias registry is rebuilt,
+    /// so an analysis cached under one generation is never served under
+    /// another. A clone carries its source's generation: it starts as the same
+    /// contents.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Create a new empty `ProjectIndex` with only built-in classes.
     #[must_use]
     pub fn new() -> Self {
@@ -357,6 +391,7 @@ impl ProjectIndex {
             protocol_users: HashMap::new(),
             root_packages: Vec::new(),
             protocol_registry_cache: ProtocolRegistryCache::default(),
+            generation: 0,
         }
     }
 
@@ -383,11 +418,12 @@ impl ProjectIndex {
                 (path, module)
             })
             .collect();
-        let stdlib_protocols: HashMap<EcoString, beamtalk_core::ast::ProtocolDefinition> = parsed
-            .iter()
-            .flat_map(|(_, module)| module.protocols.iter())
-            .map(|p| (p.name.name.clone(), p.clone()))
-            .collect();
+        let stdlib_protocols: beamtalk_core::semantic_analysis::trait_expansion::ProtocolDefMap =
+            parsed
+                .iter()
+                .flat_map(|(_, module)| module.protocols.iter())
+                .map(|p| (p.name.name.clone(), std::sync::Arc::new(p.clone())))
+                .collect();
         for (path, module) in parsed {
             let (mut file_hierarchy, hierarchy_diags) =
                 build_hierarchy_with_trait_origins(&module, Some(STDLIB_PACKAGE_MARKER), || {
@@ -428,7 +464,10 @@ impl ProjectIndex {
                 info.package = Some(EcoString::from(STDLIB_PACKAGE_MARKER));
             }
             if !alias_infos.is_empty() {
-                index.file_aliases.insert(path.clone(), alias_infos);
+                index.file_aliases.insert(
+                    path.clone(),
+                    alias_infos.into_iter().map(Arc::new).collect(),
+                );
             }
 
             // Track stdlib `Protocol define: ...` declarations too,
@@ -437,12 +476,20 @@ impl ProjectIndex {
             // mirrors the alias tracking immediately above.
             let protocol_infos = ProtocolRegistry::extract_protocol_infos(&module);
             if !protocol_infos.is_empty() {
-                index.file_protocols.insert(path.clone(), protocol_infos);
+                index.file_protocols.insert(
+                    path.clone(),
+                    protocol_infos.into_iter().map(Arc::new).collect(),
+                );
             }
             // Stdlib protocols' full ASTs (BT-3591) —
             // mirrors the `ProtocolInfo` tracking immediately above; see
             // `file_protocol_defs`'s doc.
-            let protocol_defs: Vec<_> = module.protocols.clone();
+            let protocol_defs: Vec<_> = module
+                .protocols
+                .iter()
+                .cloned()
+                .map(std::sync::Arc::new)
+                .collect();
             if !protocol_defs.is_empty() {
                 index.file_protocol_defs.insert(path.clone(), protocol_defs);
             }
@@ -482,7 +529,7 @@ impl ProjectIndex {
     /// removed and then re-merged from remaining files to handle conflicts
     /// correctly (two files defining the same class name).
     pub fn update_file(&mut self, file: Utf8PathBuf, hierarchy: &ClassHierarchy) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         // Remove old classes from this file (if any)
         if let Some(old_names) = self.file_classes.remove(&file) {
             self.merged_hierarchy.remove_classes(&old_names);
@@ -567,11 +614,11 @@ impl ProjectIndex {
             self.file_aliases.remove(&file);
         } else {
             let package = self.alias_package_for_file(&file);
-            let stamped: Vec<AliasInfo> = aliases
+            let stamped: Vec<Arc<AliasInfo>> = aliases
                 .into_iter()
                 .map(|mut info| {
                     info.package = Some(package.clone());
-                    info
+                    Arc::new(info)
                 })
                 .collect();
             self.file_aliases.insert(file, stamped);
@@ -589,7 +636,7 @@ impl ProjectIndex {
             .filter(|(other, _)| {
                 other.as_path() != file && same_dependency_package(other.as_path(), file)
             })
-            .flat_map(|(_, infos)| infos.iter().cloned())
+            .flat_map(|(_, infos)| infos.iter().map(|info| (**info).clone()))
             .collect()
     }
 
@@ -621,7 +668,7 @@ impl ProjectIndex {
     /// it exists purely so this method's shape mirrors
     /// [`Self::update_file_aliases`]'s for a reader comparing the two.
     pub fn update_file_protocols(&mut self, file: Utf8PathBuf, mut protocols: Vec<ProtocolInfo>) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         // A dependency's protocols are stamped with its package so
         // `ProtocolRegistry::add_pre_loaded` applies the BT-3915 shadow rule
         // to type annotations, as the CLI does (BT-3946); a project file's
@@ -637,7 +684,8 @@ impl ProjectIndex {
             }
             self.file_protocols.remove(&file);
         } else {
-            self.file_protocols.insert(file, protocols);
+            self.file_protocols
+                .insert(file, protocols.into_iter().map(Arc::new).collect());
         }
     }
 
@@ -660,7 +708,10 @@ impl ProjectIndex {
         if protocol_defs.is_empty() {
             self.file_protocol_defs.remove(&file);
         } else {
-            self.file_protocol_defs.insert(file, protocol_defs);
+            self.file_protocol_defs.insert(
+                file,
+                protocol_defs.into_iter().map(std::sync::Arc::new).collect(),
+            );
         }
     }
 
@@ -755,7 +806,7 @@ impl ProjectIndex {
         let empty_protocols = ProtocolRegistry::new();
         for path in sorted_paths {
             let infos = self.file_aliases[path].clone();
-            let _ = registry.add_pre_loaded(
+            let _ = registry.add_pre_loaded_shared(
                 infos,
                 &self.merged_hierarchy,
                 &empty_protocols,
@@ -763,6 +814,8 @@ impl ProjectIndex {
             );
         }
         self.merged_aliases = Arc::new(registry);
+        // The merged alias registry is an input of every file's type pass.
+        self.generation += 1;
     }
 
     /// Remove a file from the index.
@@ -770,7 +823,7 @@ impl ProjectIndex {
     /// Classes defined only in this file are removed from the merged hierarchy.
     /// Classes also defined in other files are preserved (re-merged).
     pub fn remove_file(&mut self, file: &Utf8PathBuf) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         if self.stdlib_files.contains(file) {
             // Stdlib files are never truly removed — preserve their hierarchy
             return;
@@ -1030,7 +1083,11 @@ impl ProjectIndex {
             })
             .collect();
         aliases.sort_by(|a, b| a.0.cmp(b.0));
-        let mut protocols: Vec<&ProtocolInfo> = protocols_indexed.into_iter().flatten().collect();
+        let mut protocols: Vec<&ProtocolInfo> = protocols_indexed
+            .into_iter()
+            .flatten()
+            .map(|p| &**p)
+            .collect();
         protocols.sort_by(|a, b| a.name.cmp(&b.name));
         Some(InterfaceView {
             classes,
@@ -1095,7 +1152,7 @@ impl ProjectIndex {
     /// against the new root map, so call order relative to
     /// [`Self::update_file_aliases`] no longer matters for correctness.
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         self.root_packages = root_packages;
         self.restamp_file_aliases();
     }
@@ -1123,7 +1180,7 @@ impl ProjectIndex {
             if let Some(infos) = self.file_aliases.get_mut(&file) {
                 for info in infos {
                     if info.package.as_ref() != Some(&package) {
-                        info.package = Some(package.clone());
+                        Arc::make_mut(info).package = Some(package.clone());
                         changed = true;
                     }
                 }
@@ -1169,7 +1226,7 @@ impl ProjectIndex {
     /// [`STDLIB_PACKAGE_MARKER`] here instead of keeping the same-project
     /// marker until the next edit.
     pub fn mark_stdlib_file(&mut self, file: Utf8PathBuf) {
-        self.protocol_registry_cache.clear();
+        self.invalidate_derived();
         let had_aliases = self.file_aliases.contains_key(&file);
         let newly_marked = self.stdlib_files.insert(file);
         if newly_marked && had_aliases {
@@ -1186,7 +1243,7 @@ impl ProjectIndex {
     pub fn cross_file_class_infos_for(
         &self,
         file: &Utf8PathBuf,
-    ) -> Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo> {
+    ) -> Vec<std::sync::Arc<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>> {
         let current_file_classes: std::collections::HashSet<&EcoString> = self
             .file_classes
             .get(file)
@@ -1194,11 +1251,11 @@ impl ProjectIndex {
             .unwrap_or_default();
 
         self.merged_hierarchy
-            .iter_classes()
+            .iter_shared_classes()
             .filter(|(name, _)| {
                 !ClassHierarchy::is_builtin_class(name) && !current_file_classes.contains(name)
             })
-            .map(|(_, info)| info.clone())
+            .map(|(_, info)| std::sync::Arc::clone(info))
             .collect()
     }
 
@@ -1222,11 +1279,11 @@ impl ProjectIndex {
     /// [`Self::cross_file_class_infos_for`], relies on the type checker's own
     /// downstream `internal` visibility check rather than filtering here.
     #[must_use]
-    pub fn cross_file_alias_infos_for(&self, file: &Utf8PathBuf) -> Vec<AliasInfo> {
+    pub fn cross_file_alias_infos_for(&self, file: &Utf8PathBuf) -> Vec<Arc<AliasInfo>> {
         self.file_aliases
             .iter()
             .filter(|(path, _)| *path != file)
-            .flat_map(|(_, infos)| infos.iter().cloned())
+            .flat_map(|(_, infos)| infos.iter().map(Arc::clone))
             .collect()
     }
 
@@ -1243,9 +1300,9 @@ impl ProjectIndex {
     /// declared protocol is exported project-wide (see [`Self::file_protocols`]'s
     /// doc).
     #[must_use]
-    pub fn cross_file_protocol_infos_for(&self, file: &Utf8PathBuf) -> Vec<ProtocolInfo> {
+    pub fn cross_file_protocol_infos_for(&self, file: &Utf8PathBuf) -> Vec<Arc<ProtocolInfo>> {
         self.files_in_precedence_order(&self.file_protocols, file, true)
-            .flat_map(|infos| infos.iter().cloned())
+            .flat_map(|infos| infos.iter().map(Arc::clone))
             .collect()
     }
 
@@ -1279,9 +1336,9 @@ impl ProjectIndex {
         }
         let package = self.alias_package_for_file(file);
         let mut registry = ProtocolRegistry::new();
-        let _ = registry.seed_and_register_module(
+        let _ = registry.seed_and_register_module_shared(
             module,
-            self.cross_file_protocol_infos_for(file),
+            &self.cross_file_protocol_infos_for(file),
             &self.merged_hierarchy,
             beamtalk_core::semantic_analysis::trait_expansion::known_package(Some(&package)),
         );
@@ -1341,7 +1398,7 @@ impl ProjectIndex {
     pub fn cross_file_protocol_defs_for(
         &self,
         file: &Utf8PathBuf,
-    ) -> Vec<beamtalk_core::ast::ProtocolDefinition> {
+    ) -> Vec<std::sync::Arc<beamtalk_core::ast::ProtocolDefinition>> {
         // A preloaded stdlib file's protocols are served to a non-stdlib file
         // by the compiler's baked stdlib tier (`stdlib_protocols`, BT-3915),
         // as on every other surface — carrying them here too would put the
@@ -1349,7 +1406,7 @@ impl ProjectIndex {
         // with the project's own. Stdlib files still see each other's live.
         let include_stdlib = self.is_stdlib_file(file);
         self.files_in_precedence_order(&self.file_protocol_defs, file, include_stdlib)
-            .flat_map(|defs| defs.iter().cloned())
+            .flat_map(|defs| defs.iter().map(std::sync::Arc::clone))
             .collect()
     }
 
@@ -1446,6 +1503,31 @@ mod tests {
                 .stdlib_class_names
                 .contains(&EcoString::from("Counter"))
         );
+    }
+
+    /// A file's diagnostics see the other files' classes as the very
+    /// allocations the index holds, not copies (BT-6044).
+    #[test]
+    fn cross_file_classes_are_shared_with_the_index_not_copied() {
+        let mut index = ProjectIndex::new();
+        let (a, b) = (Utf8PathBuf::from("a.bt"), Utf8PathBuf::from("b.bt"));
+        for (file, src) in [
+            (&a, "Object subclass: Alpha\n  go => 1"),
+            (&b, "Object subclass: Beta\n  go => 1"),
+        ] {
+            let (module, _) = parse(lex_with_eof(src));
+            index.update_file(file.clone(), &ClassHierarchy::build(&module).0);
+        }
+
+        let seen_from_a = index.cross_file_class_infos_for(&a);
+        assert_eq!(seen_from_a.len(), 1);
+        assert_eq!(seen_from_a[0].name, "Beta");
+        let (_, held) = index
+            .hierarchy()
+            .iter_shared_classes()
+            .find(|(name, _)| name.as_str() == "Beta")
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&seen_from_a[0], held));
     }
 
     #[test]
@@ -1870,8 +1952,11 @@ mod tests {
 
         let current = index.alias_package_for_file(&other).to_string();
         let mut registry = ProtocolRegistry::new();
-        let diags =
-            registry.add_pre_loaded(from_dep, &ClassHierarchy::with_builtins(), Some(&current));
+        let diags = registry.add_pre_loaded_shared(
+            from_dep,
+            &ClassHierarchy::with_builtins(),
+            Some(&current),
+        );
         assert!(diags.is_empty(), "{diags:?}");
         assert!(
             registry
@@ -1974,6 +2059,90 @@ mod tests {
         let cloned = index.clone();
         let from_clone = cloned.protocol_registry_for(&file, &module);
         assert!(!Arc::ptr_eq(&original, &from_clone));
+    }
+
+    /// BT-6041: a cached per-file analysis is keyed by [`ProjectIndex::generation`],
+    /// so every mutator that can change what a type pass reads must change it —
+    /// the same mutators that clear the protocol registry cache, plus the alias
+    /// registry rebuild.
+    fn generation_after(mutate: impl FnOnce(&mut ProjectIndex)) -> (u64, u64) {
+        let mut index = ProjectIndex::new();
+        let before = index.generation();
+        mutate(&mut index);
+        (before, index.generation())
+    }
+
+    #[test]
+    fn update_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            let hierarchy = ClassHierarchy::build(
+                &parse(lex_with_eof(
+                    "Object subclass: A
+",
+                ))
+                .0,
+            )
+            .0;
+            index.update_file(Utf8PathBuf::from("src/A.bt"), &hierarchy);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn update_file_aliases_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            let infos =
+                AliasRegistry::extract_alias_infos(&parse(lex_with_eof("type Id = Integer\n")).0);
+            index.update_file_aliases(Utf8PathBuf::from("src/A.bt"), infos);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn update_file_protocols_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.update_file_protocols(Utf8PathBuf::from("src/A.bt"), Vec::new());
+        });
+        // The mutator clears the protocol cache unconditionally, so it moves
+        // the generation unconditionally too.
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn remove_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.remove_file(&Utf8PathBuf::from("src/A.bt"));
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn set_root_packages_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.set_root_packages(vec![(Utf8PathBuf::from("."), "app".into())]);
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn mark_stdlib_file_changes_the_generation() {
+        let (before, after) = generation_after(|index| {
+            index.mark_stdlib_file(Utf8PathBuf::from("stdlib/src/A.bt"));
+        });
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn reads_and_clones_keep_the_generation() {
+        let mut index = ProjectIndex::new();
+        index.set_root_packages(vec![(Utf8PathBuf::from("."), "app".into())]);
+        let generation = index.generation();
+        let _ = index.protocol_registry_for(
+            &Utf8PathBuf::from("src/A.bt"),
+            &parse(lex_with_eof("x := 1\n")).0,
+        );
+        assert_eq!(index.generation(), generation);
+        assert_eq!(index.clone().generation(), generation);
     }
 
     /// BT-4456: the alias registry handed to the type pass is the index's own

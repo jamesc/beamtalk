@@ -15,7 +15,7 @@
 
 use super::ir::FoldResultList;
 use beamtalk_cerl_doc::form::{self, Layout};
-use beamtalk_cerl_doc::{Document, docvec, join, leaf};
+use beamtalk_cerl_doc::{Document, docvec, leaf};
 
 /// The accumulator list a fold lambda binds from `element(FOLD_RESULT_LIST_SLOT, Acc)`;
 /// the base every cons into the result-list slot must build on.
@@ -27,13 +27,21 @@ pub(in crate::core_erlang) fn render_tuple(
     head: impl IntoIterator<Item = Document<'static>>,
     tail: &Document<'static>,
 ) -> Document<'static> {
-    docvec![
-        "{",
-        join(head, &Document::Str(", ")),
-        ", ",
-        tail.clone(),
-        "}"
-    ]
+    tuple_with_tail(head, tail)
+}
+
+/// `{head…, tail}`, or `{head…}` when `tail` is [`Document::Nil`]: the threaded
+/// locals of a fold that carries none (BT-6097, a value-type body that writes
+/// only `Self`) are an empty tail, not a trailing `, `.
+pub(in crate::core_erlang) fn tuple_with_tail(
+    head: impl IntoIterator<Item = Document<'static>>,
+    tail: &Document<'static>,
+) -> Document<'static> {
+    let mut items: Vec<Document<'static>> = head.into_iter().collect();
+    if *tail != Document::Nil {
+        items.push(tail.clone());
+    }
+    form::tuple(items)
 }
 
 /// One element of an accumulator tuple's head.

@@ -53,12 +53,12 @@ pub struct ErlSpawnDir {
 
 impl ErlSpawnDir {
     /// The spawn location for a node whose working directory is `project_root`.
-    pub fn for_project(project_root: &std::path::Path) -> Self {
+    pub fn for_project(env: &crate::env::Env, project_root: &std::path::Path) -> Self {
         let absolute =
             std::path::absolute(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         match absolute.to_str() {
             Some(dir) if absolute.is_dir() => Self {
-                cwd: neutral_spawn_dir(),
+                cwd: neutral_spawn_dir(env),
                 enter_fragment: format!(
                     "ok = file:set_cwd(\"{}\"), ",
                     beamtalk_codegen::core_erlang::escape_erlang_string(dir)
@@ -87,9 +87,9 @@ impl ErlSpawnDir {
 /// A directory that is nobody's project and is never removed or unmounted
 /// while the machine runs: the root of the drive Windows is on (not the
 /// project's drive, which may be removable), or `/`.
-fn neutral_spawn_dir() -> std::path::PathBuf {
+fn neutral_spawn_dir(env: &crate::env::Env) -> std::path::PathBuf {
     let system_root = if cfg!(windows) {
-        std::env::var_os("SystemRoot").map(std::path::PathBuf::from)
+        env.var_os("SystemRoot").map(std::path::PathBuf::from)
     } else {
         Some(std::path::PathBuf::from("/"))
     };
@@ -364,6 +364,36 @@ pub fn beam_pa_args(paths: &BeamPaths) -> Vec<OsString> {
     ])
 }
 
+/// The ebin directories every Erlang `cover` pass (`STDLIB_COVER`,
+/// `E2E_COVER`, `BUNIT_COVER`) instruments, in compile order.
+///
+/// The one list the three cover preambles share, so they cannot drift apart
+/// (BT-6074). It includes the `beamtalk_stdlib` ebin; the compiled `bt@*`
+/// modules there carry no abstract code and are skipped by
+/// `cover:compile_beam_directory/1`.
+#[must_use]
+pub fn cover_ebin_dirs(paths: &BeamPaths) -> [&std::path::Path; 4] {
+    [
+        &paths.runtime_ebin,
+        &paths.workspace_ebin,
+        &paths.compiler_ebin,
+        &paths.stdlib_erlang_ebin,
+    ]
+}
+
+/// `cover:compile_beam_directory(...)` calls (each followed by `, `) for
+/// [`cover_ebin_dirs`], ready to splice into an `-eval` preamble.
+#[must_use]
+pub fn cover_compile_calls(paths: &BeamPaths) -> String {
+    use std::fmt::Write as _;
+    cover_ebin_dirs(paths)
+        .iter()
+        .fold(String::new(), |mut out, dir| {
+            let _ = write!(out, "cover:compile_beam_directory(\"{}\"), ", dir.display());
+            out
+        })
+}
+
 /// The one `-pa` argument builder: `["-pa", "<dir>", "-pa", "<dir>", ...]` for
 /// any list of directories, with paths rendered as forward slashes (see
 /// [`beam_pa_args`]). [`beam_pa_args`] and `BeamEnvironment::pa_args` are this
@@ -421,7 +451,7 @@ mod tests {
     #[test]
     fn erl_spawn_dir_enters_an_existing_project_from_outside_it() {
         let project = tempfile::TempDir::new().unwrap();
-        let spawn = ErlSpawnDir::for_project(project.path());
+        let spawn = ErlSpawnDir::for_project(&crate::env::Env::from_process(), project.path());
         assert!(!spawn.cwd().starts_with(project.path()), "{spawn:?}");
         assert!(
             spawn.cwd().has_root() && spawn.cwd().parent().is_none(),
@@ -435,7 +465,7 @@ mod tests {
         );
 
         let missing = project.path().join("gone");
-        let fallback = ErlSpawnDir::for_project(&missing);
+        let fallback = ErlSpawnDir::for_project(&crate::env::Env::from_process(), &missing);
         assert_eq!(fallback.cwd(), missing.as_path());
         assert_eq!(fallback.enter_fragment(), "");
     }
@@ -628,6 +658,19 @@ mod tests {
             cowboy_pos < port_pos,
             "Hex deps should start before port query: {cmd}"
         );
+    }
+
+    #[test]
+    fn cover_dirs_include_stdlib_ebin() {
+        let paths = beam_paths(Path::new("/rt"));
+        let dirs = cover_ebin_dirs(&paths);
+        assert!(dirs.contains(&paths.stdlib_erlang_ebin.as_path()));
+        let calls = cover_compile_calls(&paths);
+        assert_eq!(
+            calls.matches("cover:compile_beam_directory(").count(),
+            dirs.len()
+        );
+        assert!(calls.contains(&paths.stdlib_erlang_ebin.display().to_string()));
     }
 
     #[test]

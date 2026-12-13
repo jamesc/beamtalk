@@ -39,21 +39,14 @@ with_clean_table(Fun) ->
 %% the subclass index together.
 with_clean_tables(Fun) ->
     beamtalk_class_metadata:new(),
-    SavedMeta = ets:tab2list(?TABLE),
-    SavedFuns = ets:tab2list(?FUN_TABLE),
-    SavedIndex = ets:tab2list(?SUBCLASS_INDEX),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
     ets:delete_all_objects(?TABLE),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
     after
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?FUN_TABLE),
-        ets:delete_all_objects(?SUBCLASS_INDEX),
-        ets:insert(?TABLE, SavedMeta),
-        ets:insert(?FUN_TABLE, SavedFuns),
-        ets:insert(?SUBCLASS_INDEX, SavedIndex)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %%====================================================================
@@ -610,21 +603,14 @@ all_builtins_includes_core_classes_test() ->
 %% read it, since it is populated by the same insert/5 calls that seed ?TABLE.
 with_no_main_table(Fun) ->
     beamtalk_class_metadata:new(),
-    SavedMeta = ets:tab2list(?TABLE),
-    SavedFuns = ets:tab2list(?FUN_TABLE),
-    SavedIndex = ets:tab2list(?SUBCLASS_INDEX),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
+    %% White-box: drops the metadata table to reach the table-absent branches.
     ets:delete(?TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
     after
-        beamtalk_class_metadata:new(),
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?FUN_TABLE),
-        ets:delete_all_objects(?SUBCLASS_INDEX),
-        ets:insert(?TABLE, SavedMeta),
-        ets:insert(?FUN_TABLE, SavedFuns),
-        ets:insert(?SUBCLASS_INDEX, SavedIndex)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %% Helper: delete the fun table, run Fun, restore state.
@@ -635,20 +621,13 @@ with_no_main_table(Fun) ->
 %% must handle the two-phase setup-then-delete inline instead.
 with_no_fun_table(Fun) ->
     beamtalk_class_metadata:new(),
-    SavedMeta = ets:tab2list(?TABLE),
-    SavedFuns = ets:tab2list(?FUN_TABLE),
-    SavedIndex = ets:tab2list(?SUBCLASS_INDEX),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
+    %% White-box: drops the class-method-fun table to reach the table-absent branches.
     ets:delete(?FUN_TABLE),
     try
         Fun()
     after
-        beamtalk_class_metadata:new(),
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?FUN_TABLE),
-        ets:delete_all_objects(?SUBCLASS_INDEX),
-        ets:insert(?TABLE, SavedMeta),
-        ets:insert(?FUN_TABLE, SavedFuns),
-        ets:insert(?SUBCLASS_INDEX, SavedIndex)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %% Helper: delete the subclass index table, run Fun, restore state.
@@ -656,20 +635,13 @@ with_no_fun_table(Fun) ->
 %% "table absent" contract is exercised against the table it actually reads.
 with_no_subclass_index_table(Fun) ->
     beamtalk_class_metadata:new(),
-    SavedMeta = ets:tab2list(?TABLE),
-    SavedFuns = ets:tab2list(?FUN_TABLE),
-    SavedIndex = ets:tab2list(?SUBCLASS_INDEX),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
+    %% White-box: drops the subclass index to reach the table-absent branches.
     ets:delete(?SUBCLASS_INDEX),
     try
         Fun()
     after
-        beamtalk_class_metadata:new(),
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?FUN_TABLE),
-        ets:delete_all_objects(?SUBCLASS_INDEX),
-        ets:insert(?TABLE, SavedMeta),
-        ets:insert(?FUN_TABLE, SavedFuns),
-        ets:insert(?SUBCLASS_INDEX, SavedIndex)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %% match_subclasses/1 returns [] when the subclass index table does not exist.
@@ -697,8 +669,7 @@ lookup_methods_when_table_absent_test() ->
 %% Exercises the ets:info(?FUN_TABLE) =:= undefined branch (line ~409).
 lookup_class_method_fun_when_fun_table_absent_test() ->
     beamtalk_class_metadata:new(),
-    SavedMeta = ets:tab2list(?TABLE),
-    SavedFuns = ets:tab2list(?FUN_TABLE),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
     ets:delete_all_objects(?TABLE),
     ets:delete_all_objects(?FUN_TABLE),
     try
@@ -709,15 +680,12 @@ lookup_class_method_fun_when_fun_table_absent_test() ->
         ok = beamtalk_test_class_row:set_runtime_class_methods('GateClass', [f]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('GateClass')),
         %% Delete the fun table to simulate it being absent.
+        %% White-box: drops the fun table after setup, a two-phase case `with_no_fun_table/1` cannot express.
         ets:delete(?FUN_TABLE),
         %% Gate is open but fun table is gone: must return error.
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('GateClass', f))
     after
-        beamtalk_class_metadata:new(),
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?FUN_TABLE),
-        ets:insert(?TABLE, SavedMeta),
-        ets:insert(?FUN_TABLE, SavedFuns)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %% delete_class_method_funs/1 returns ok when the fun table does not exist.
@@ -1062,6 +1030,7 @@ publish_reload_is_atomic_for_concurrent_readers_test_() ->
                             _ -> reload
                         end,
                     ok = beamtalk_class_metadata:publish(Name, Mode, publish_facts(Tag)),
+                    %% White-box on purpose: snapshots the whole stored row to compare with what readers see (torn-read test).
                     [Row] = ets:lookup(?TABLE, Name),
                     Row
                 end,
@@ -1092,6 +1061,7 @@ writer_loop(Name, Tag) ->
 reader_loop(_Name, _Allowed, 0) ->
     ok;
 reader_loop(Name, Allowed, N) ->
+    %% White-box on purpose: reads the raw row to check a concurrent publish is never observed half-written.
     [Row] = ets:lookup(?TABLE, Name),
     case lists:member(Row, Allowed) of
         true -> reader_loop(Name, Allowed, N - 1);

@@ -107,7 +107,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ),
     (
         "beamtalk-codegen/src/core_erlang/control_flow/analysis.rs",
-        6,
+        2,
     ),
     (
         "beamtalk-codegen/src/core_erlang/control_flow/conditional_arms.rs",

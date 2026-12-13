@@ -18,6 +18,14 @@
 #   4. `notify-uat` dispatches `beamtalk-artifact` to beamtalk-uat with every
 #      attached asset's sha256 and the image digest (`ide_image`), ADR 0154 § 3.
 #
+# Before any of that, `window-gate` checks that the commit has passed the BEAM
+# suites on EVERY OTP in the support window (BT-6082, ADR 0159 decision 2): a push
+# to main runs one OTP, the nightly runs the rest. If no green full-window run
+# exists for the commit, `otp-window` runs the window here, and `prepare` (so
+# every job that builds or attaches anything) waits for it and does not run
+# unless it is green. ADR 0125 §3.3 relies on this: Dialyzer on every supported
+# major before a release claims both.
+#
 # Nothing above publishes. The publish halves (Marketplace, the ghcr
 # <version>/latest retag, the desktop and IDE-archive publish) and marking the
 # release latest belong to promote.yml, which runs when uat's `uat-gate`
@@ -81,10 +89,52 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # ─── The full OTP window, green for this commit (BT-6082) ──────────────
+  # scripts/ci/otp_window_green.py reads the jobs of the runs on this commit
+  # (ci.yml, nightly.yml, otp-window.yml; never a pull request's) and reports
+  # `green=true` only when every suite has a successful job on every OTP in
+  # otp-support.toml. If it cannot read them, that is `false`: the window runs.
+  # github.sha is the tagged commit on a tag push, which `prepare` asserts. A
+  # dry run (workflow_dispatch) never publishes, so it has no such assertion.
+  window-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # list the commit's runs and their jobs
+    outputs:
+      green: ${{ steps.gate.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            otp-support.toml
+            scripts/ci/otp_window_green.py
+          sparse-checkout-cone-mode: false
+
+      - name: Is the full OTP window green for this commit?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/otp_window_green.py "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # No green window yet: run it here, before anything is built or attached.
+  otp-window:
+    needs: window-gate
+    if: needs.window-gate.outputs.green != 'true'
+    uses: ./.github/workflows/otp-window.yml
+
   # ─── Pre-release for the tag ──────────────────────────────────────────
   # The one place the tag, version and commit are resolved: every other job
-  # builds `sha` and attaches to `tag`.
+  # builds `sha` and attaches to `tag`. It runs only when the full OTP window is
+  # green: already (window-gate) or from the run above. `!cancelled()` is
+  # needed because a skipped `otp-window` would otherwise skip this job; the
+  # condition then names exactly what lets it run, and a failed gate, a failed
+  # window or a skipped-without-green gate all leave it skipped.
   prepare:
+    needs: [window-gate, otp-window]
+    if: ${{ !cancelled() && needs.window-gate.result == 'success' && (needs.window-gate.outputs.green == 'true' || needs.otp-window.result == 'success') }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 10

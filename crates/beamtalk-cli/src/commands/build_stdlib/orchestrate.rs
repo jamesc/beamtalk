@@ -23,6 +23,7 @@ use crate::beam_compiler::{
     BeamCompiler, ClassHierarchyContext, CompileContext, compile_source_with_bindings,
 };
 use crate::commands::build::build_alias_metadata;
+use beamtalk_cli::env::Env;
 use beamtalk_package::native_type_specs::extract_stdlib_type_specs;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -56,7 +57,7 @@ pub(super) const STDLIB_APP_FILE: &str = "beamtalk_stdlib.app";
 /// and writes `.beam` files to `runtime/apps/beamtalk_stdlib/ebin/`.
 /// Skips the build if all outputs are newer than all inputs (incremental).
 #[instrument(skip_all)]
-pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Result<()> {
+pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFlags) -> Result<()> {
     info!("Starting stdlib build");
 
     let lib_dir = Utf8PathBuf::from(STDLIB_SOURCE_DIR);
@@ -81,7 +82,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // see `util::core_output_dir`'s doc) always wants a full recompile —
     // its whole job is comparing freshly generated `.core` output, and an
     // incremental skip would leave its snapshot stale or empty.
-    let want_core_snapshot = std::env::var_os("BEAMTALK_CORE_SNAPSHOT_DIR").is_some();
+    let want_core_snapshot = env.is_set("BEAMTALK_CORE_SNAPSHOT_DIR");
     if !want_core_snapshot
         && is_stdlib_up_to_date(
             &ebin_dir,
@@ -103,7 +104,7 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     // unless the corpus `.core` diff harness asks to keep them — see
     // `util::core_output_dir`'s doc. Resolved before `ebin/` is touched so
     // its snapshot-only mode (BT-3887, below) leaves `ebin/` alone entirely.
-    let (temp_path, core_output_dir_guard) = crate::commands::util::core_output_dir()?;
+    let (temp_path, core_output_dir_guard) = crate::commands::util::core_output_dir(env)?;
 
     if !core_output_dir_guard.snapshot_only() {
         // Create ebin directory
@@ -152,15 +153,12 @@ pub fn build_stdlib(quiet: bool, warnings: crate::commands::WarningFlags) -> Res
     let alias_sources = collect_stdlib_alias_sources(&source_files)?;
     // Live same-run protocol pre-pass, mirroring the alias pre-pass
     // immediately above — see `collect_stdlib_protocol_infos`'s doc for why.
-    let (protocol_infos, protocol_defs, protocol_sources, protocol_file_names) =
+    let (protocol_infos, protocol_defs, proto_sources, protocol_file_names) =
         collect_stdlib_protocol_infos(&source_files);
     let compile_ctx = CompileContext {
         native_type_registry: native_type_registry.map(std::sync::Arc::new),
         hierarchy: ClassHierarchyContext {
-            pre_loaded_protocols: protocol_infos,
-            pre_loaded_protocol_defs: protocol_defs,
-            pre_loaded_protocol_sources: protocol_sources,
-            pre_loaded_aliases: stdlib_pre_loaded_aliases(&alias_sources),
+            package: stdlib_package(protocol_infos, protocol_defs, proto_sources, &alias_sources),
             ..ClassHierarchyContext::default()
         },
         ..CompileContext::default()
@@ -292,15 +290,14 @@ pub(super) fn compile_all_stdlib_files(
     // Mirrors `semantic_analysis::mod.rs`'s own `external_protocols` build
     // from `pre_loaded_protocol_defs` — see `extract_class_metadata`'s doc
     // for why this generator needs it too (ADR 0127 §10a; BT-3594).
-    let external_protocols: std::collections::HashMap<
-        ecow::EcoString,
-        beamtalk_core::ast::ProtocolDefinition,
-    > = compile_ctx
-        .hierarchy
-        .pre_loaded_protocol_defs
-        .iter()
-        .map(|p| (p.name.name.clone(), p.clone()))
-        .collect();
+    let external_protocols: beamtalk_core::semantic_analysis::trait_expansion::ProtocolDefMap =
+        compile_ctx
+            .hierarchy
+            .package
+            .protocol_defs()
+            .iter()
+            .map(|p| (p.name.name.clone(), std::sync::Arc::clone(p)))
+            .collect();
     for source_file in source_files {
         let module_name = module_name_from_path(source_file)?;
         let core_file = temp_path.join(format!("{module_name}.core"));
@@ -735,6 +732,23 @@ pub(super) fn stdlib_compiler_options(warnings_as_errors: bool) -> beamtalk_core
         known_erlang_modules: beamtalk_core::ffi_type_specs::collect_installed_erlang_modules(),
         ..Default::default()
     }
+}
+
+/// The package knowledge every stdlib file is compiled against: the live
+/// same-run protocols and aliases, and no cross-file classes (the stdlib build
+/// sets none).
+fn stdlib_package(
+    protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
+    protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
+    protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
+    alias_sources: &[AliasSource],
+) -> std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext> {
+    beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_protocols(protocol_infos)
+        .with_protocol_defs(protocol_defs)
+        .with_protocol_sources(protocol_sources)
+        .with_aliases(stdlib_pre_loaded_aliases(alias_sources))
+        .into_shared()
 }
 
 /// Extracts the `pre_loaded_aliases` value for

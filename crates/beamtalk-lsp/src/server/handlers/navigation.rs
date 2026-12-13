@@ -10,7 +10,7 @@ use super::super::convert::{
 use super::super::nav::{
     ast_declarations_for_cursor, merge_locations, runtime_site_to_lsp_location,
 };
-use crate::server::lock::LockRecover;
+use crate::server::lock::{LockRecover, RwLockRecover, read_service};
 use std::collections::HashSet;
 
 use beamtalk_core::source_analysis::Span;
@@ -39,15 +39,16 @@ impl Backend {
             return Ok(None);
         };
 
-        // Hold svc lock only for the definition lookup; release before checking stdlib_paths.
-        let (resolved, native_delegate, ffi_call) = {
-            let svc = self.service.lock_recover();
-            let Some(source) = svc.file_source(&path) else {
-                return Ok(None);
-            };
-            let pos = to_bt_position(params.text_document_position_params.position, &source);
+        // BT-6042: the lookup runs on the blocking pool under a read lock
+        // that is released before anything awaits or checks stdlib_paths.
+        let position = params.text_document_position_params.position;
+        let lookup_path = path.clone();
+        let Some((resolved, native_delegate, ffi_call)) = read_service(&self.service, move |svc| {
+            let path = lookup_path;
+            let source = svc.file_source(&path)?;
+            let pos = to_bt_position(position, &source);
             let location = svc.goto_definition(&path, pos);
-            if let Some(loc) = location {
+            Some(if let Some(loc) = location {
                 let delegate_info = svc.check_native_delegate(&loc);
                 let target_source = svc.file_source(&loc.file);
                 let resolved = target_source.map(|src| {
@@ -59,7 +60,11 @@ impl Backend {
                 // No Beamtalk definition found — check if cursor is on an FFI call.
                 let ffi = svc.check_ffi_call(&path, pos);
                 (None, None, ffi)
-            }
+            })
+        })
+        .await
+        else {
+            return Ok(None);
         };
 
         // If this is a native delegate method, try to navigate to the backing .erl file.
@@ -178,42 +183,49 @@ impl Backend {
         };
         let include_declaration = params.context.include_declaration;
 
-        // Compute everything that depends on `svc` up front so the lock is
-        // released before any async runtime call (delegate_nav_query awaits
-        // a runtime round-trip when the flag is on).
-        let (pos, runtime_query, incomplete_coverage_warning) = {
-            let svc = self.service.lock_recover();
-            let Some(source) = svc.file_source(&path) else {
-                return Ok(None);
-            };
-            let pos = to_bt_position(params.text_document_position.position, &source);
-            let runtime_query = if self.delegate_to_runtime() {
-                svc.references_query_at(&path, pos)
-            } else {
-                None
-            };
-            // ADR 0108 Phase 8: find-references coverage for a
-            // type alias is explicitly scoped to files compiled into the
-            // current build graph — an uncompiled or never-opened file
-            // contributes no reference edges until it's compiled. When
-            // workspace preload hasn't finished (`!is_project_complete()`),
-            // a short or empty result must not silently read as exhaustive:
-            // a caller trusting it could delete an alias a not-yet-compiled
-            // file still uses. Surface that via `window/showMessage` below
-            // rather than staying silent.
-            //
-            // a plain `alias_name_at` check alone misses the case
-            // where the *alias's own declaring file* hasn't been indexed yet
-            // — `Foo` in `policy :: Foo` doesn't look like a known alias if
-            // `type Foo = ...` hasn't been compiled, even though the cursor
-            // position proves it can only be a class/protocol/alias
-            // reference. `has_incomplete_reference_coverage_at` closes that
-            // gap (and the equivalent one for not-yet-indexed class names)
-            // without needing the name to resolve first, in a single AST
-            // walk of the cursor position.
-            let incomplete_coverage_warning =
-                !svc.is_project_complete() && svc.has_incomplete_reference_coverage_at(&path, pos);
-            (pos, runtime_query, incomplete_coverage_warning)
+        // Compute everything that depends on `svc` up front, on the blocking
+        // pool under a read lock (BT-6042), so the lock is released before any
+        // async runtime call (delegate_nav_query awaits a runtime round-trip
+        // when the flag is on).
+        let delegate = self.delegate_to_runtime();
+        let position = params.text_document_position.position;
+        let query_path = path.clone();
+        let Some((pos, runtime_query, incomplete_coverage_warning)) =
+            read_service(&self.service, move |svc| {
+                let path = query_path;
+                let source = svc.file_source(&path)?;
+                let pos = to_bt_position(position, &source);
+                let runtime_query = if delegate {
+                    svc.references_query_at(&path, pos)
+                } else {
+                    None
+                };
+                // ADR 0108 Phase 8: find-references coverage for a
+                // type alias is explicitly scoped to files compiled into the
+                // current build graph — an uncompiled or never-opened file
+                // contributes no reference edges until it's compiled. When
+                // workspace preload hasn't finished (`!is_project_complete()`),
+                // a short or empty result must not silently read as exhaustive:
+                // a caller trusting it could delete an alias a not-yet-compiled
+                // file still uses. Surface that via `window/showMessage` below
+                // rather than staying silent.
+                //
+                // a plain `alias_name_at` check alone misses the case
+                // where the *alias's own declaring file* hasn't been indexed yet
+                // — `Foo` in `policy :: Foo` doesn't look like a known alias if
+                // `type Foo = ...` hasn't been compiled, even though the cursor
+                // position proves it can only be a class/protocol/alias
+                // reference. `has_incomplete_reference_coverage_at` closes that
+                // gap (and the equivalent one for not-yet-indexed class names)
+                // without needing the name to resolve first, in a single AST
+                // walk of the cursor position.
+                let incomplete_coverage_warning = !svc.is_project_complete()
+                    && svc.has_incomplete_reference_coverage_at(&path, pos);
+                Some((pos, runtime_query, incomplete_coverage_warning))
+            })
+            .await
+        else {
+            return Ok(None);
         };
 
         if incomplete_coverage_warning {
@@ -234,7 +246,7 @@ impl Backend {
         // declarations out when `include_declaration` is false so the
         // cold-file path mirrors the runtime-path behaviour.
         let ast_fallback = || -> Vec<tower_lsp::lsp_types::Location> {
-            let svc = backend_self.service.lock_recover();
+            let svc = backend_self.service.read_recover();
             let refs = svc.find_references(&path_for_ast, pos);
             // When the caller wants senders/uses only, subtract the AST
             // declaration set for this cursor from the merged AST results.
@@ -321,7 +333,7 @@ impl Backend {
         // a runtime round-trip when the flag is on). Mirrors the `references`
         // handler structure.
         let (pos, runtime_query) = {
-            let svc = self.service.lock_recover();
+            let svc = self.service.read_recover();
             let Some(source) = svc.file_source(&path) else {
                 return Ok(None);
             };
@@ -337,7 +349,7 @@ impl Backend {
         let backend_self = self;
         let path_for_ast = path.clone();
         let ast_fallback = || -> Vec<tower_lsp::lsp_types::Location> {
-            let svc = backend_self.service.lock_recover();
+            let svc = backend_self.service.read_recover();
             // Resolve the selector locally so the AST fallback works when
             // the runtime flag is off (in which case `runtime_query` above
             // is `None` and the same `implementors_query_at` classification

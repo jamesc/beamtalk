@@ -2549,9 +2549,10 @@ fn indirect_value_subclass_incomplete_ancestor_fails_closed_for_new1() {
             info.surface_incomplete = mid_incomplete;
         }
         let module = crate::test_helpers::test_support::parse_bt("Mid subclass: Sub\n");
+        let package = crate::semantic_analysis::PackageContext::new().with_classes(mid_infos);
         let result = crate::semantic_analysis::analyse_full(
             &module,
-            crate::semantic_analysis::AnalysisContext::default().with_pre_loaded_classes(mid_infos),
+            crate::semantic_analysis::AnalysisContext::default().with_package(&package),
         );
         assert!(
             result
@@ -2610,10 +2611,12 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
         "Base subclass: Collide\n  state: y :: Integer = 0\n\n  class y: v => nil\n",
     ));
     let module = crate::test_helpers::test_support::parse_bt("Object subclass: User\n");
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(pre_loaded);
     let h = crate::semantic_analysis::analyse_full(
         &module,
-        crate::semantic_analysis::AnalysisContext::default().with_pre_loaded_classes(pre_loaded),
+        crate::semantic_analysis::AnalysisContext::default().with_package(&package),
     )
+    .result
     .class_hierarchy;
     let anchor = |name: &str| h.get_class(name).expect(name).auto_ctors.clone();
     assert_eq!(
@@ -3128,4 +3131,56 @@ fn subclassing_sealed_class_reports_one_error_not_one_per_overridden_method() {
     let (_, diags) = ClassHierarchy::build(&module);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert!(diags[0].message.contains("Cannot subclass sealed class"));
+}
+// --- BT-6041: inferred-return overlay shares the base hierarchy ---
+#[test]
+fn with_inferred_return_types_overlays_without_copying_other_classes() {
+    use crate::semantic_analysis::type_checker::InferredType;
+    let mut base = ClassHierarchy::with_builtins();
+    let untyped = MethodInfo {
+        return_type: None,
+        ..builtin_method("value", 0, "Counter")
+    };
+    base.add_from_beam_meta(vec![ClassInfo {
+        methods: vec![untyped],
+        ..ClassInfo::test("Counter", Some("Object"))
+    }]);
+    let inferred = HashMap::from([(
+        (EcoString::from("Counter"), EcoString::from("value"), false),
+        InferredType::known("Integer"),
+    )]);
+
+    let overlay = base.with_inferred_return_types(&inferred);
+
+    // The overlay answers the inferred type; the base is untouched.
+    assert_eq!(
+        overlay.find_method("Counter", "value").unwrap().return_type,
+        Some(DeclaredType::simple("Integer"))
+    );
+    assert!(
+        base.find_method("Counter", "value")
+            .unwrap()
+            .return_type
+            .is_none()
+    );
+    // A class the overlay did not touch is the same allocation, not a copy.
+    assert!(std::ptr::eq(
+        base.get_class("Object").unwrap(),
+        overlay.get_class("Object").unwrap()
+    ));
+    assert!(!std::ptr::eq(
+        base.get_class("Counter").unwrap(),
+        overlay.get_class("Counter").unwrap()
+    ));
+}
+#[test]
+fn stamp_package_does_not_copy_shared_builtin_classes() {
+    let base = ClassHierarchy::with_builtins();
+    let mut derived = base.clone();
+    derived.stamp_package("app");
+    // Builtins are skipped before they are copied, so they stay shared.
+    assert!(std::ptr::eq(
+        base.get_class("Object").unwrap(),
+        derived.get_class("Object").unwrap()
+    ));
 }

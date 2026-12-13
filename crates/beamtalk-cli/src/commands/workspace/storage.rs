@@ -5,6 +5,8 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -121,31 +123,37 @@ pub fn workspace_id_for(project_path: &Path, workspace_name: Option<&str>) -> Re
 }
 
 /// Get the base directory for all workspaces (`~/.beamtalk/workspaces/`).
-pub(crate) fn workspaces_base_dir() -> Result<PathBuf> {
-    beamtalk_workspace::workspaces_base_dir()
+pub(crate) fn workspaces_base_dir(paths: &BeamtalkPaths) -> Result<PathBuf> {
+    paths.workspaces_base_dir()
 }
 
 /// Get the workspace directory for a given ID.
-pub fn workspace_dir(workspace_id: &str) -> Result<PathBuf> {
-    beamtalk_workspace::workspace_dir(workspace_id)
+pub fn workspace_dir(paths: &BeamtalkPaths, workspace_id: &str) -> Result<PathBuf> {
+    paths.workspace_dir(workspace_id)
 }
 
 /// Path of a workspace's advisory lockfile:
 /// `~/.beamtalk/workspaces/{workspace_id}.lock`, beside (not inside) the
 /// workspace directory, so pruning the directory never unlinks a held lock.
-pub(crate) fn workspace_lockfile_path(workspace_id: &str) -> Result<PathBuf> {
-    Ok(workspaces_base_dir()?.join(format!("{workspace_id}.lock")))
+pub(crate) fn workspace_lockfile_path(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+) -> Result<PathBuf> {
+    Ok(workspaces_base_dir(paths)?.join(format!("{workspace_id}.lock")))
 }
 
 /// Check if a workspace exists.
-pub fn workspace_exists(workspace_id: &str) -> Result<bool> {
-    let dir = workspace_dir(workspace_id)?;
+pub fn workspace_exists(paths: &BeamtalkPaths, workspace_id: &str) -> Result<bool> {
+    let dir = workspace_dir(paths, workspace_id)?;
     Ok(dir.exists() && dir.join("metadata.json").exists())
 }
 
 /// Get workspace metadata.
-pub fn get_workspace_metadata(workspace_id: &str) -> Result<WorkspaceMetadata> {
-    let dir = workspace_dir(workspace_id)?;
+pub fn get_workspace_metadata(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+) -> Result<WorkspaceMetadata> {
+    let dir = workspace_dir(paths, workspace_id)?;
     let metadata_path = dir.join("metadata.json");
     let content = fs::read_to_string(&metadata_path).map_err(|err| {
         miette!(
@@ -199,8 +207,8 @@ fn corrupt_metadata(report: miette::Report, dir: &Path) -> miette::Report {
 /// BT-5055 (single writer): this must only be called when no workspace node
 /// can be alive; use `lifecycle::write_metadata_if_no_workspace`. While a node
 /// is alive it is the only writer of the file.
-pub fn save_workspace_metadata(metadata: &WorkspaceMetadata) -> Result<()> {
-    let dir = workspace_dir(&metadata.workspace_id)?;
+pub fn save_workspace_metadata(paths: &BeamtalkPaths, metadata: &WorkspaceMetadata) -> Result<()> {
+    let dir = workspace_dir(paths, &metadata.workspace_id)?;
     create_private_dir_all(&dir)?;
 
     let metadata_path = dir.join("metadata.json");
@@ -290,25 +298,29 @@ pub fn generate_cookie() -> String {
 /// Save workspace cookie with secure permissions (owner read/write only).
 ///
 /// Delegates to [`write_private_atomic`] (mode 0600, atomic replace).
-pub fn save_workspace_cookie(workspace_id: &str, cookie: &str) -> Result<()> {
-    let cookie_path = workspace_dir(workspace_id)?.join("cookie");
+pub fn save_workspace_cookie(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    cookie: &str,
+) -> Result<()> {
+    let cookie_path = workspace_dir(paths, workspace_id)?.join("cookie");
     write_private_atomic(&cookie_path, cookie.as_bytes())
 }
 
 /// Read the workspace cookie (trimmed) — delegates to
-/// `beamtalk_workspace::read_cookie_file`, the one cookie reader.
+/// `beamtalk_workspace::read_cookie_file_under`, the one cookie reader.
 ///
 /// Errors if the cookie file is missing or empty.
-pub fn read_workspace_cookie(workspace_id: &str) -> Result<String> {
-    beamtalk_workspace::read_cookie_file(workspace_id)?
+pub fn read_workspace_cookie(paths: &BeamtalkPaths, workspace_id: &str) -> Result<String> {
+    beamtalk_workspace::read_cookie_file_under(&workspaces_base_dir(paths)?, workspace_id)?
         .ok_or_else(|| miette!(
             "Workspace cookie is missing or empty for {workspace_id}; restart workspace with `beamtalk repl`"
         ))
 }
 
 /// Get node info for a workspace.
-pub fn get_node_info(workspace_id: &str) -> Result<Option<NodeInfo>> {
-    let node_info_path = workspace_dir(workspace_id)?.join("node.info");
+pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
+    let node_info_path = workspace_dir(paths, workspace_id)?.join("node.info");
     let content = match fs::read_to_string(&node_info_path) {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -324,8 +336,8 @@ pub fn get_node_info(workspace_id: &str) -> Result<Option<NodeInfo>> {
 }
 
 /// Save node info for a workspace.
-pub fn save_node_info(workspace_id: &str, info: &NodeInfo) -> Result<()> {
-    let node_info_path = workspace_dir(workspace_id)?.join("node.info");
+pub fn save_node_info(paths: &BeamtalkPaths, workspace_id: &str, info: &NodeInfo) -> Result<()> {
+    let node_info_path = workspace_dir(paths, workspace_id)?.join("node.info");
     let content = serde_json::to_string_pretty(info).into_diagnostic()?;
     write_private_atomic(&node_info_path, content.as_bytes())?;
     Ok(())
@@ -334,8 +346,11 @@ pub fn save_node_info(workspace_id: &str, info: &NodeInfo) -> Result<()> {
 /// Read the actual port and optional nonce from the port file written by `beamtalk_repl_server`.
 /// Port file format: `PORT\nNONCE` (two lines).
 /// Returns `None` if the file doesn't exist or can't be parsed.
-pub(super) fn read_port_file(workspace_id: &str) -> Result<Option<(u16, Option<String>)>> {
-    beamtalk_workspace::read_port_file(workspace_id)
+pub(super) fn read_port_file(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+) -> Result<Option<(u16, Option<String>)>> {
+    beamtalk_workspace::read_port_file_under(&workspaces_base_dir(paths)?, workspace_id)
 }
 
 /// Read process start time — delegates to `beamtalk_workspace::pid_liveness::proc_start_time`.
@@ -393,8 +408,8 @@ fn remove_staged_port_files(ws_dir: &std::path::Path) -> Result<()> {
 /// Called by:
 /// - `cleanup_stale_node_info` — after detecting an orphaned workspace
 /// - `start_detached_node` (via `process.rs`) — before spawning a new BEAM node
-pub fn remove_stale_runtime_files(workspace_id: &str) -> Result<()> {
-    let ws_dir = workspace_dir(workspace_id)?;
+pub fn remove_stale_runtime_files(paths: &BeamtalkPaths, workspace_id: &str) -> Result<()> {
+    let ws_dir = workspace_dir(paths, workspace_id)?;
     remove_file_if_exists(&ws_dir.join("node.info"))?;
     remove_file_if_exists(&ws_dir.join("port"))?;
     // Atomic port file write (beamtalk_repl_server) stages to a unique
@@ -418,8 +433,8 @@ pub fn remove_stale_runtime_files(workspace_id: &str) -> Result<()> {
 /// Removes `node.info`, `port`, `pid`, and `starting` files. Use when an orphaned
 /// workspace is detected (stale `node.info` but node not running) or after graceful
 /// shutdown. Delegates to [`remove_stale_runtime_files`].
-pub fn cleanup_stale_node_info(workspace_id: &str) -> Result<()> {
-    remove_stale_runtime_files(workspace_id)
+pub fn cleanup_stale_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<()> {
+    remove_stale_runtime_files(paths, workspace_id)
 }
 
 /// Acquire an exclusive advisory lock for workspace creation.
@@ -427,14 +442,16 @@ pub fn cleanup_stale_node_info(workspace_id: &str) -> Result<()> {
 /// Returns the lock guard. The lock is released when it is dropped.
 /// The lockfile is created at [`workspace_lockfile_path`].
 pub(super) fn acquire_workspace_lock(
+    env: &Env,
+    paths: &BeamtalkPaths,
     workspace_id: &str,
 ) -> Result<crate::commands::dir_lock::DirLock> {
-    let lockfile_path = workspace_lockfile_path(workspace_id)?;
-    fs::create_dir_all(workspaces_base_dir()?).into_diagnostic()?;
+    let lockfile_path = workspace_lockfile_path(paths, workspace_id)?;
+    fs::create_dir_all(workspaces_base_dir(paths)?).into_diagnostic()?;
 
     // Shared with the directory locks: logs a "waiting" message when another
     // process holds the lock (workspace startup can hold it for minutes).
-    crate::commands::dir_lock::lock_file(&lockfile_path, "workspace")
+    crate::commands::dir_lock::lock_file(env, &lockfile_path, "workspace")
 }
 
 #[cfg(test)]
@@ -529,9 +546,10 @@ mod tests {
     #[test]
     fn workspace_files_are_replaced_atomically_and_private() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_atomic_ws_files_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
 
         let metadata = WorkspaceMetadata {
@@ -551,9 +569,13 @@ mod tests {
         for (name, save) in [
             (
                 "metadata.json",
-                Box::new(|| save_workspace_metadata(&metadata)) as Box<dyn Fn() -> Result<()>>,
+                Box::new(|| save_workspace_metadata(paths, &metadata))
+                    as Box<dyn Fn() -> Result<()>>,
             ),
-            ("node.info", Box::new(|| save_node_info(&ws_id, &info))),
+            (
+                "node.info",
+                Box::new(|| save_node_info(paths, &ws_id, &info)),
+            ),
         ] {
             let path = ws_dir.join(name);
             save().unwrap();
@@ -570,7 +592,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(names.len(), 2, "staging file left behind: {names:?}");
-        assert_eq!(get_workspace_metadata(&ws_id).unwrap().created_at, 1);
+        assert_eq!(get_workspace_metadata(paths, &ws_id).unwrap().created_at, 1);
 
         let _ = fs::remove_dir_all(&ws_dir);
     }
@@ -592,13 +614,14 @@ mod tests {
     /// Verify that `get_workspace_metadata` returns a clear error for an empty file.
     #[test]
     fn test_get_workspace_metadata_empty_file_returns_error() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_empty_metadata_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
         fs::write(ws_dir.join("metadata.json"), b"").unwrap();
 
-        let result = get_workspace_metadata(&ws_id);
+        let result = get_workspace_metadata(paths, &ws_id);
         assert!(
             result.is_err(),
             "expected error for empty metadata.json, got Ok"
@@ -616,13 +639,14 @@ mod tests {
     /// hint naming the workspace directory to delete.
     #[test]
     fn test_get_workspace_metadata_truncated_file_has_a_hint() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_cut_metadata_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
         fs::write(ws_dir.join("metadata.json"), b"{\n  \"project_path\": \"/x").unwrap();
 
-        let err = get_workspace_metadata(&ws_id).unwrap_err();
+        let err = get_workspace_metadata(paths, &ws_id).unwrap_err();
         assert!(err.to_string().contains("metadata.json"), "{err}");
         let help = err.help().map(|h| h.to_string()).unwrap_or_default();
         assert!(
@@ -636,13 +660,14 @@ mod tests {
     /// Verify that `get_workspace_metadata` returns a clear error for a whitespace-only file.
     #[test]
     fn test_get_workspace_metadata_whitespace_file_returns_error() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_ws_metadata_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
         fs::write(ws_dir.join("metadata.json"), b"   \n  ").unwrap();
 
-        let result = get_workspace_metadata(&ws_id);
+        let result = get_workspace_metadata(paths, &ws_id);
         assert!(
             result.is_err(),
             "expected error for whitespace metadata.json"
@@ -661,9 +686,10 @@ mod tests {
     /// `startup.log` so retry/panic diagnostics that reference it remain valid.
     #[test]
     fn test_remove_stale_runtime_files_removes_starting_tombstone() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_stale_tombstone_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
 
         // Write all runtime files including the tombstone and startup log.
@@ -679,7 +705,8 @@ mod tests {
             fs::write(ws_dir.join(name), b"dummy").unwrap();
         }
 
-        remove_stale_runtime_files(&ws_id).expect("remove_stale_runtime_files should not fail");
+        remove_stale_runtime_files(paths, &ws_id)
+            .expect("remove_stale_runtime_files should not fail");
 
         for name in &[
             "node.info",
@@ -714,9 +741,10 @@ mod tests {
     /// message to reference valid diagnostics.
     #[test]
     fn test_remove_stale_runtime_files_preserves_startup_log_across_retries() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_stale_preserve_log_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
 
         let log_path = ws_dir.join("startup.log");
@@ -725,7 +753,8 @@ mod tests {
 
         // Simulate three failed-retry cleanup cycles.
         for _ in 0..3 {
-            remove_stale_runtime_files(&ws_id).expect("remove_stale_runtime_files should not fail");
+            remove_stale_runtime_files(paths, &ws_id)
+                .expect("remove_stale_runtime_files should not fail");
             assert!(
                 log_path.exists(),
                 "startup.log must still exist after each cleanup (BT-2057)"
@@ -746,13 +775,14 @@ mod tests {
     /// the files are already absent (e.g. after a clean shutdown) must not error.
     #[test]
     fn test_remove_stale_runtime_files_idempotent_on_missing_files() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let ws_id = format!("test_stale_idempotent_{}", std::process::id());
-        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        let ws_dir = workspaces_base_dir(paths).unwrap().join(&ws_id);
         fs::create_dir_all(&ws_dir).unwrap();
 
         // No files written — must succeed without error.
-        remove_stale_runtime_files(&ws_id)
+        remove_stale_runtime_files(paths, &ws_id)
             .expect("remove_stale_runtime_files should be idempotent on missing files");
 
         let _ = fs::remove_dir_all(&ws_dir);

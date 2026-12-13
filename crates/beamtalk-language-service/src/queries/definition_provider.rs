@@ -30,7 +30,7 @@ use crate::{Location, ProjectIndex};
 use beamtalk_core::ast::normalize::canonical_operand;
 use beamtalk_core::ast::{Expression, MessageSelector, Module};
 use beamtalk_core::ast_walker::{CursorBound, children_in_source_order};
-use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+use beamtalk_core::semantic_analysis::type_checker::{NativeTypeRegistry, TypeMap};
 use beamtalk_core::semantic_analysis::{ClassHierarchy, InferredType, infer_types};
 use beamtalk_core::source_analysis::Span;
 use camino::Utf8PathBuf;
@@ -495,6 +495,49 @@ pub fn resolve_receiver_class_context(
     hierarchy: &ClassHierarchy,
     native_types: Option<&NativeTypeRegistry>,
 ) -> Option<ReceiverClassContext> {
+    resolve_receiver_class_context_with(module, offset, selector_lookup, hierarchy, |span| {
+        receiver_class_of(&infer_types(module, hierarchy, native_types), span)
+    })
+}
+
+/// [`resolve_receiver_class_context`] reading the registry-blind type map from
+/// `type_map` (BT-6041), so repeated go-to-definition on a file does not re-run
+/// the type pass. `type_map` runs only for an expression receiver, the one case
+/// that needs inference.
+pub(crate) fn resolve_receiver_class_context_with_type_map<'t>(
+    module: &Module,
+    offset: u32,
+    selector_lookup: &SelectorLookup,
+    hierarchy: &ClassHierarchy,
+    type_map: impl FnOnce() -> &'t TypeMap,
+) -> Option<ReceiverClassContext> {
+    resolve_receiver_class_context_with(module, offset, selector_lookup, hierarchy, |span| {
+        receiver_class_of(type_map(), span)
+    })
+}
+
+/// The class `type_map` gives the expression at `span`, as a receiver context.
+fn receiver_class_of(type_map: &TypeMap, span: Span) -> Option<ReceiverClassContext> {
+    type_map
+        .get(span)
+        // A map shape (ADR 0147) resolves as its `Dictionary`.
+        .and_then(InferredType::instance_class)
+        .map(|(class_name, _)| ReceiverClassContext {
+            class_name: class_name.clone(),
+            class_side: false,
+        })
+}
+
+/// The shared body of the two entry points above. `expression_class` runs
+/// only for an expression receiver, the one case that needs inference
+/// (BT-5080).
+fn resolve_receiver_class_context_with(
+    module: &Module,
+    offset: u32,
+    selector_lookup: &SelectorLookup,
+    hierarchy: &ClassHierarchy,
+    expression_class: impl FnOnce(Span) -> Option<ReceiverClassContext>,
+) -> Option<ReceiverClassContext> {
     let class_context = find_class_context(module, offset, false);
     match &selector_lookup.receiver_hint {
         ReceiverHint::ClassReference(name) => Some(ReceiverClassContext {
@@ -519,14 +562,7 @@ pub fn resolve_receiver_class_context(
         }
         // Inference is the expensive step; only the expression-receiver case
         // needs it (BT-5080), so `self`/`super`/`ClassName` lookups skip it.
-        ReceiverHint::Expression(span) => infer_types(module, hierarchy, native_types)
-            .get(*span)
-            // A map shape (ADR 0147) resolves as its `Dictionary`.
-            .and_then(InferredType::instance_class)
-            .map(|(class_name, _)| ReceiverClassContext {
-                class_name: class_name.clone(),
-                class_side: false,
-            }),
+        ReceiverHint::Expression(span) => expression_class(*span),
     }
 }
 

@@ -1,0 +1,489 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for just_recipes (BT-6048): the path-sensitive EUnit module convention."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import just_recipes as j
+
+
+class PathModules(unittest.TestCase):
+    def write(self, root, name, text):
+        d = Path(root) / "runtime" / "apps" / "app" / "test"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{name}.erl").write_text(text, encoding="utf-8")
+
+    def scan(self, files):
+        with tempfile.TemporaryDirectory() as root:
+            for name, text in files.items():
+                self.write(root, name, text)
+            with mock.patch.object(j, "RUNTIME", Path(root) / "runtime"), \
+                    mock.patch.object(j, "ROOT", Path(root)):
+                return j.path_modules()
+
+    def test_marked_true_is_selected(self):
+        sel, unmarked = self.scan({"a_paths_tests": "-module(a).\n-beamtalk_path_sensitive(true).\n"})
+        self.assertEqual((sel, unmarked), (["a_paths_tests"], []))
+
+    def test_name_match_without_mark_is_reported(self):
+        sel, unmarked = self.scan({"beamtalk_git_tests": "-module(x).\n"})
+        self.assertEqual(sel, [])
+        self.assertEqual(len(unmarked), 1)
+
+    def test_false_opts_out(self):
+        sel, unmarked = self.scan({"beamtalk_git_tests": "-beamtalk_path_sensitive(false).\n"})
+        self.assertEqual((sel, unmarked), ([], []))
+
+    def test_unrelated_name_needs_no_mark(self):
+        self.assertEqual(self.scan({"beamtalk_list_tests": "-module(x).\n"}), ([], []))
+
+    def test_name_heuristic(self):
+        for name in ("beamtalk_source_path_tests", "beamtalk_repl_paths_tests", "beamtalk_git_tests",
+                     "beamtalk_workspace_staging_tests", "beamtalk_workspace_file_tests"):
+            self.assertTrue(j.NAME_RE.search(name), name)
+        for name in ("beamtalk_digit_tests", "beamtalk_pathological_tests", "beamtalk_file_tests"):
+            self.assertFalse(j.NAME_RE.search(name), name)
+
+
+class RepoState(unittest.TestCase):
+    def test_every_path_named_module_in_the_repo_is_marked(self):
+        sel, unmarked = j.path_modules()
+        self.assertEqual(unmarked, [])
+        self.assertIn("beamtalk_repl_paths_tests", sel)
+
+
+class RustDoctests(unittest.TestCase):
+    """`_test-rust` runs the doctests only in shard 1 (nextest cannot partition them)."""
+
+    def doc_runs(self, partition):
+        calls = []
+        args = j.argparse.Namespace(crate="", filterset="all()", skip_cargo_args="",
+                                    partition=partition, lib_kinds="^lib$")
+        with mock.patch.object(j, "have", return_value=True), \
+                mock.patch.object(j, "run", return_value=0), \
+                mock.patch.object(j, "cargo_summary", side_effect=lambda c: calls.append(c) or 0), \
+                mock.patch.object(j, "out"):
+            self.assertEqual(j.cmd_rust(args), 0)
+        return sum("--doc" in c for c in calls)
+
+    def test_only_shard_one_runs_the_doctests(self):
+        self.assertEqual(self.doc_runs("slice:1/4"), 1)
+        for n in (2, 3, 4):
+            self.assertEqual(self.doc_runs(f"slice:{n}/4"), 0)
+
+    def test_an_unpartitioned_run_runs_them(self):
+        self.assertEqual(self.doc_runs(""), 1)
+
+
+class EunitRun(unittest.TestCase):
+    """`test-runtime` behaves the same on every platform (BT-6048)."""
+
+    def run_runtime(self, rc, env_extra=None, text="a\nb\nc\n"):
+        seen = []
+
+        def fake_capture(cmd, env=None, cwd=None):
+            seen.append((cmd, env))
+            return rc, text
+
+        args = j.argparse.Namespace(epmd_port="4373")
+        patched = {k: v for k, v in (env_extra or {}).items()}
+        with mock.patch.dict(j.os.environ, patched, clear=False), \
+                mock.patch.object(j, "capture", side_effect=fake_capture), \
+                mock.patch.object(j, "eunit_summary") as summary, \
+                mock.patch.object(j, "out") as out:
+            code = j.cmd_runtime(args)
+        return code, seen, summary, [c.args[0] for c in out.call_args_list]
+
+    def test_epmd_port_is_set_for_both_halves(self):
+        with mock.patch.dict(j.os.environ, {}, clear=False):
+            j.os.environ.pop("ERL_EPMD_PORT", None)
+            code, seen, _, _ = self.run_runtime(0)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["ERL_EPMD_PORT"] for _, e in seen], ["4373", "4373"])
+
+    def test_an_epmd_port_already_set_wins(self):
+        _, seen, _, _ = self.run_runtime(0, {"ERL_EPMD_PORT": "9999"})
+        self.assertEqual([e["ERL_EPMD_PORT"] for _, e in seen], ["9999", "9999"])
+
+    def test_success_prints_the_last_two_lines_of_each_half(self):
+        _, _, _, lines = self.run_runtime(0)
+        self.assertEqual(lines.count("b\nc"), 2)
+
+    def test_failure_returns_rebar3s_exit_code_and_summarises(self):
+        code, seen, summary, _ = self.run_runtime(5)
+        self.assertEqual(code, 5)
+        self.assertEqual(len(seen), 1)  # the stdlib half does not run
+        summary.assert_called_once()
+
+    def test_progress_env_streams_instead_of_buffering(self):
+        proc = mock.MagicMock()
+        proc.stdout = iter(["one\n", "two\n"])
+        proc.wait.return_value = 0
+        args = j.argparse.Namespace(epmd_port="4373")
+        with mock.patch.dict(j.os.environ, {"BEAMTALK_EUNIT_PROGRESS": "1"}), \
+                mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(j, "capture") as cap, \
+                mock.patch.object(j, "out") as out:
+            proc.stdout = iter(["one\n", "two\n"])
+            self.assertEqual(j.eunit("x", [], dict(j.os.environ)), 0)
+        popen.assert_called_once()
+        cap.assert_not_called()
+        self.assertEqual([c.args[0] for c in out.call_args_list], ["one", "two"])
+
+
+class ProgressSwitch(unittest.TestCase):
+    """BEAMTALK_EUNIT_PROGRESS is off when unset, empty or 0, like rebar.config.script."""
+
+    def streams(self, value):
+        env = {} if value is None else {"BEAMTALK_EUNIT_PROGRESS": value}
+        proc = mock.MagicMock()
+        proc.stdout = iter([])
+        proc.wait.return_value = 0
+        with mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(j, "capture", return_value=(0, "x")), \
+                mock.patch.object(j, "out"):
+            j.eunit("x", [], env)
+        return popen.called
+
+    def test_off_values_buffer(self):
+        for v in (None, "", "0"):
+            self.assertFalse(self.streams(v), v)
+
+    def test_other_values_stream(self):
+        self.assertTrue(self.streams("1"))
+
+
+class UnixOnly(unittest.TestCase):
+    def run_cmd(self, windows, command):
+        args = j.argparse.Namespace(name="lint-x", message="", command=command)
+        calls = []
+        with mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "run", side_effect=lambda c: calls.append(c) or (3 if c == ["bad"] else 0)), \
+                mock.patch.object(j, "out") as out:
+            rc = j.cmd_unix_only(args)
+        return rc, calls, [c.args[0] for c in out.call_args_list]
+
+    def test_windows_prints_the_skip_message_and_runs_nothing(self):
+        self.assertEqual(self.run_cmd(True, ["bash", "x.sh"]),
+                         (0, [], ["lint-x: skipped on Windows (covered by Linux CI)"]))
+
+    def test_unix_runs_each_command_in_order(self):
+        rc, calls, _ = self.run_cmd(False, ["bash", "x.sh", "--self-test", "--and", "bash", "x.sh"])
+        self.assertEqual((rc, calls), (0, [["bash", "x.sh", "--self-test"], ["bash", "x.sh"]]))
+
+    def test_unix_stops_at_the_first_failure(self):
+        rc, calls, _ = self.run_cmd(False, ["bad", "--and", "bash", "never"])
+        self.assertEqual((rc, calls), (3, [["bad"]]))
+
+
+class StampAndGitBash(unittest.TestCase):
+    def test_stamp_writes_on_unix_only(self):
+        args = j.argparse.Namespace(lang="rust")
+        with mock.patch.object(j, "IS_WINDOWS", False), mock.patch.object(j, "run", return_value=0) as run:
+            self.assertEqual(j.cmd_stamp(args), 0)
+        self.assertEqual(run.call_args.args[0][1:], ["write", "rust"])
+        with mock.patch.object(j, "IS_WINDOWS", True), mock.patch.object(j, "run") as run:
+            self.assertEqual(j.cmd_stamp(args), 0)
+        run.assert_not_called()
+
+    def git_bash(self, windows, found):
+        args = j.argparse.Namespace(name="t", script="s.sh", script_args=["a"])
+        with mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "windows_git_bash", return_value=found), \
+                mock.patch.object(j, "run", return_value=0) as run, \
+                mock.patch.object(j, "out") as out:
+            rc = j.cmd_git_bash(args)
+        return rc, run.call_args.args[0] if run.called else None, [c.args[0] for c in out.call_args_list]
+
+    def test_unix_uses_bash(self):
+        self.assertEqual(self.git_bash(False, None), (0, ["bash", "s.sh", "a"], []))
+
+    def test_windows_uses_the_git_bash_found(self):
+        self.assertEqual(self.git_bash(True, "C:/Git/bin/bash.exe")[1], ["C:/Git/bin/bash.exe", "s.sh", "a"])
+
+    def test_windows_without_git_bash_fails_with_a_message(self):
+        rc, cmd, lines = self.git_bash(True, None)
+        self.assertEqual((rc, cmd), (1, None))
+        self.assertIn("Git Bash not found", lines[0])
+
+    def test_unix_only_message_can_be_overridden(self):
+        args = j.argparse.Namespace(name="n", message="custom", command=["x"])
+        with mock.patch.object(j, "IS_WINDOWS", True), mock.patch.object(j, "out") as out:
+            j.cmd_unix_only(args)
+        out.assert_called_once_with("custom")
+
+
+class BuildAndClean(unittest.TestCase):
+    def test_rm_rf_removes_trees_files_and_missing_paths(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "a/b").mkdir(parents=True)
+            (root / "a/b/f").write_text("x")
+            (root / "a/b/ro").write_text("x")
+            (root / "a/b/ro").chmod(0o444)
+            (root / "file").write_text("x")
+            for name in ("a", "file", "missing"):
+                j.rm_rf(root / name, strict=True)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_rm_rf_strict_reports_and_lax_ignores(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "f"
+            f.write_text("x")
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("no")), \
+                    mock.patch.object(j, "out"):
+                j.rm_rf(f, strict=False)
+                with self.assertRaises(SystemExit):
+                    j.rm_rf(f, strict=True)
+
+    def test_cargo_cache_purge_asks_first_and_deletes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / ".cargo/registry/cache"
+            cache.mkdir(parents=True)
+            with mock.patch.object(Path, "home", return_value=Path(d)), mock.patch.object(j, "out"), \
+                    mock.patch("builtins.input", return_value=""):
+                self.assertEqual(j.cmd_purge_cargo_cache(None), 0)
+            self.assertFalse(cache.exists())
+            cache.mkdir(parents=True)
+            with mock.patch.object(Path, "home", return_value=Path(d)), mock.patch.object(j, "out"), \
+                    mock.patch("builtins.input", side_effect=EOFError):
+                self.assertEqual(j.cmd_purge_cargo_cache(None), 1)
+            self.assertTrue(cache.exists())
+
+    def test_erlang_compile_takes_the_lock_on_linux_only(self):
+        for platform, expected in (("linux", ["flock", ".rebar3-compile.lock", "rebar3", "compile"]),
+                                   ("darwin", ["rebar3", "compile"]), ("win32", ["rebar3", "compile"])):
+            with mock.patch.object(j.sys, "platform", platform), \
+                    mock.patch.object(j, "run", return_value=0) as run:
+                j.cmd_erlang_compile(None)
+            self.assertEqual(run.call_args.args[0], expected, platform)
+
+    def test_hex_bridge_is_a_noop_outside_a_cloud_container(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        popen.assert_not_called()
+
+    def test_hex_bridge_leaves_a_live_proxy_alone(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
+                mock.patch.object(j, "IS_WINDOWS", False), \
+                mock.patch.object(j, "port_open", return_value=True), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        popen.assert_not_called()
+
+    def test_hex_bridge_starts_a_dead_proxy_detached_and_still_exits_zero(self):
+        with mock.patch.dict(j.os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
+                mock.patch.object(j, "IS_WINDOWS", False), \
+                mock.patch.object(j, "port_open", return_value=False), \
+                mock.patch.object(j.time, "sleep"), mock.patch.object(j, "out"), \
+                mock.patch.object(j.subprocess, "Popen") as popen:
+            self.assertEqual(j.cmd_hex_bridge(None), 0)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
+    def test_human_size(self):
+        self.assertEqual([j.human_size(n) for n in (500, 2048, 5 * 1024 * 1024)], ["500B", "2.0K", "5.0M"])
+
+    def test_build_vscode_needs_npm_and_the_lsp_binary(self):
+        with mock.patch.object(j, "have", return_value=False), mock.patch.object(j, "out"):
+            self.assertEqual(j.cmd_build_vscode(None), 1)
+        with mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out") as out, \
+                mock.patch.object(j, "ROOT", Path("/nonexistent")):
+            self.assertEqual(j.cmd_build_vscode(None), 1)
+        self.assertIn("   Build first: just build-lsp", [c.args[0] for c in out.call_args_list])
+
+    def test_build_vscode_installs_from_the_lockfile_on_unix_and_with_install_on_windows(self):
+        import tempfile
+        for windows, verb in ((False, "ci"), (True, "install")):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                name = "beamtalk-lsp.exe" if windows else "beamtalk-lsp"
+                (root / "target/debug").mkdir(parents=True)
+                (root / "target/debug" / name).write_bytes(b"x" * 10)
+                (root / "editors/vscode").mkdir(parents=True)
+                with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                        mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out"), \
+                        mock.patch.object(j, "run", return_value=0) as run:
+                    self.assertEqual(j.cmd_build_vscode(None), 0)
+                self.assertEqual(run.call_args_list[0].args[0], ["npm", verb, "--quiet"])
+                self.assertEqual(run.call_args_list[1].args[0], ["npm", "run", "compile"])
+                self.assertTrue((root / "editors/vscode/bin" / name).is_file())
+
+
+class DistRecipes(unittest.TestCase):
+    def tree(self, root, windows=False):
+        exe = ".exe" if windows else ""
+        (root / "target/release").mkdir(parents=True)
+        for name, _ in j.RELEASE_BINARIES:
+            (root / "target/release" / (name + exe)).write_bytes(b"bin")
+        (root / "runtime/apps/beamtalk_runtime/include").mkdir(parents=True)
+        (root / "runtime/apps/beamtalk_runtime/include/beamtalk.hrl").write_text("-define(X, 1).")
+        (root / "runtime/tools").mkdir(parents=True)
+        (root / "runtime/tools/rebar3").write_text("#!escript")
+
+    def install(self, root, windows, prefix, scripts_rc=0):
+        calls = []
+        with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "windows_git_bash", return_value="C:/Git/bin/bash.exe"), \
+                mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or scripts_rc), \
+                mock.patch.object(j, "out") as out:
+            rc = j.install_layout(prefix)
+        return rc, calls, [c.args[0] for c in out.call_args_list]
+
+    def test_install_layout_copies_binaries_headers_and_rebar3(self):
+        for windows in (False, True):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                self.tree(root, windows)
+                prefix = root / "out"
+                rc, calls, _ = self.install(root, windows, prefix)
+                exe = ".exe" if windows else ""
+                self.assertEqual(rc, 0)
+                for name, _ in j.RELEASE_BINARIES:
+                    self.assertTrue((prefix / "bin" / (name + exe)).is_file(), name)
+                self.assertTrue((prefix / "lib/beamtalk/lib/beamtalk_runtime/include/beamtalk.hrl").is_file())
+                self.assertTrue((prefix / "lib/beamtalk/tools/rebar3").is_file())
+                # the two shared bash scripts, Git Bash on Windows
+                scripts = [next(a for a in c if a.endswith(".sh")).split("/")[-1] for c in calls]
+                self.assertEqual(scripts, ["install-otp-apps.sh", "install-share.sh"])
+                self.assertEqual(calls[0][0] == "C:/Git/bin/bash.exe", windows)
+
+    def test_install_layout_names_the_missing_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.tree(root)
+            (root / "target/release/beamtalk-mcp").unlink()
+            rc, calls, lines = self.install(root, False, root / "out")
+        self.assertEqual((rc, calls), (1, []))
+        self.assertEqual(lines, ["❌ MCP server binary not found. Run 'just build-release' first."])
+
+    def test_install_layout_needs_headers_and_rebar3(self):
+        for missing, text in (("runtime/apps/beamtalk_runtime/include/beamtalk.hrl", "No .hrl headers"),
+                              ("runtime/tools/rebar3", "Bundled rebar3 not found")):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                self.tree(root)
+                (root / missing).unlink()
+                rc, _, lines = self.install(root, False, root / "out")
+            self.assertEqual(rc, 1)
+            self.assertIn(text, lines[-1])
+
+    def test_a_failing_script_stops_the_install_with_its_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.tree(root)
+            rc, calls, lines = self.install(root, False, root / "out", scripts_rc=4)
+        self.assertEqual((rc, len(calls)), (4, 1))
+        self.assertIn("Installing OTP apps", lines[-1])
+
+    def test_install_file_replaces_atomically_and_sets_the_mode(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "s", Path(d) / "d"
+            src.write_text("new")
+            dst.write_text("old")
+            j.install_file(src, dst, 0o755)
+            self.assertEqual((dst.read_text(), dst.stat().st_mode & 0o777), ("new", 0o755))
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["d", "s"])
+
+    def run_dist_desktop(self, windows, launcher_exists=True, tauri=True):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "VERSION").write_text("1.2.3\n")
+            if launcher_exists:
+                name = "bt_attach.bat" if windows else "server"
+                (root / "dist-liveview/bin").mkdir(parents=True)
+                (root / "dist-liveview/bin" / name).write_text("x")
+                (root / "dist-liveview/bin" / name).chmod(0o755)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                    mock.patch.object(j, "have", return_value=tauri), mock.patch.object(j, "out") as out, \
+                    mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or 0):
+                rc = j.cmd_dist_desktop_platform(j.argparse.Namespace(bundles="msi,nsis"))
+            lines = [c.args[0] for c in out.call_args_list]
+            cfg = calls[0][-1] if calls else None
+            cfg_text = Path(cfg).read_text() if windows and cfg and Path(cfg).exists() else None
+        return rc, calls, lines, cfg_text
+
+    def test_dist_desktop_platform_passes_the_version_inline_on_unix(self):
+        rc, calls, lines, _ = self.run_dist_desktop(False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[0], ["cargo", "tauri", "build", "--bundles", "msi,nsis",
+                                    "--config", '{"version":"1.2.3"}'])
+        self.assertEqual(lines[0], "📦 Building desktop app v1.2.3 (msi,nsis)...")
+
+    def test_dist_desktop_platform_passes_a_config_file_on_windows(self):
+        rc, calls, _, _ = self.run_dist_desktop(True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[0][:6], ["cargo", "tauri", "build", "--bundles", "msi,nsis", "--config"])
+        self.assertTrue(calls[0][6].endswith(".json"))
+        self.assertFalse(Path(calls[0][6]).exists())  # cleaned up afterwards
+
+    def test_dist_desktop_platform_needs_the_liveview_launcher_and_tauri(self):
+        rc, calls, lines, _ = self.run_dist_desktop(False, launcher_exists=False)
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("dist-liveview/bin/server not found", lines[0])
+        rc, _, lines, _ = self.run_dist_desktop(True, launcher_exists=False)
+        self.assertIn("bt_attach.bat not found", lines[0])
+        rc, calls, lines, _ = self.run_dist_desktop(False, tauri=False)
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("cargo-tauri not found", lines[0])
+
+    def test_dist_liveview_sets_the_utf8_flag_on_unix_only(self):
+        for windows in (False, True):
+            envs = []
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(j, "ROOT", Path(d)), mock.patch.object(j, "IS_WINDOWS", windows), \
+                    mock.patch.dict(j.os.environ, {}, clear=False), mock.patch.object(j, "out"), \
+                    mock.patch.object(j, "run", side_effect=lambda c, cwd=None, env=None: envs.append((c, env)) or 0):
+                j.os.environ.pop("ELIXIR_ERL_OPTIONS", None)
+                self.assertEqual(j.cmd_dist_liveview(None), 0)
+            self.assertEqual([c[0][1] for c in envs],
+                             ["deps.get", "assets.setup", "assets.deploy", "release", "phx.digest.clean"])
+            self.assertTrue(all(e["MIX_ENV"] == "prod" for _, e in envs))
+            self.assertEqual("ELIXIR_ERL_OPTIONS" in envs[0][1], not windows)
+
+    def test_dist_vscode_platform_builds_the_vsix(self):
+        calls = []
+        with mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out") as out, \
+                mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or 0):
+            rc = j.cmd_dist_vscode_platform(j.argparse.Namespace(target="linux-x64"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [["npm", "ci", "--quiet"],
+                                 ["npx", "--no-install", "vsce", "package", "--target", "linux-x64",
+                                  "--out", "../../beamtalk-linux-x64.vsix"]])
+        self.assertEqual(out.call_args.args[0], "✅ VS Code extension: beamtalk-linux-x64.vsix")
+
+    def test_test_desktop_runs_clippy_tests_and_the_node_tests_in_order(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "ROOT", Path(d)), \
+                mock.patch.object(j, "run", side_effect=lambda c, cwd=None, env=None: calls.append((c[:2], cwd)) or 0):
+            self.assertEqual(j.cmd_test_desktop(None), 0)
+            self.assertTrue((Path(d) / "dist-liveview").is_dir())
+        self.assertEqual([c for c, _ in calls], [["cargo", "clippy"], ["cargo", "test"], ["node", "--test"]])
+
+
+class Resolve(unittest.TestCase):
+    def test_program_resolved_through_which(self):
+        with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
+            self.assertEqual(j.resolve(["rebar3", "eunit"]), ["C:/x/rebar3.CMD", "eunit"])
+
+    def test_unfound_program_is_left_as_written(self):
+        with mock.patch.object(j.shutil, "which", return_value=None):
+            self.assertEqual(j.resolve(["nope", "a"]), ["nope", "a"])
+
+
+class Summary(unittest.TestCase):
+    def test_summary_lines_match(self):
+        for line in ("test result: ok. 3 passed", "test x ... FAILED", "error[E0061]: x"):
+            self.assertTrue(j.CARGO_SUMMARY.search(line), line)
+        self.assertFalse(j.CARGO_SUMMARY.search("   Compiling foo"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 
 This document describes the type system design for Beamtalk, including implementation strategy and technical decisions.
 
-**Status**: Implementation Phase (ADR 0068 accepted)
+**Status**: Implemented. The type checker is a full pass in `analyse_full` (phase 2, `semantic_analysis/type_checker/`). The "Implementation Strategy" section below is the original plan, kept for its reasoning; for what runs today read [semantic-analysis.md](semantic-analysis.md).
 **Related Docs**: [semantic-analysis.md](semantic-analysis.md), [beamtalk-language-features.md](../beamtalk-language-features.md), [ADR 0068](../ADR/0068-parametric-types-and-protocols.md), [ADR 0102](../ADR/0102-set-theoretic-type-operators.md)
 
 ---
@@ -58,7 +58,7 @@ transferFrom: source: Account amount: Money -> Boolean =>
   true
 ```
 
-### Features Planned
+### Features
 
 From [beamtalk-language-features.md](../beamtalk-language-features.md) and [ADR 0068](../ADR/0068-parametric-types-and-protocols.md):
 
@@ -83,6 +83,7 @@ enum TypeProvenance {
     Declared(Span),      // user wrote :: Type at this location
     Inferred(Span),      // compiler inferred from expression at this location
     Substituted(Span),   // derived from a generic substitution at this location
+    Extracted,           // taken out of a larger type (no single source span)
 }
 
 enum InferredType {
@@ -95,9 +96,14 @@ enum InferredType {
         members: Vec<InferredType>,    // e.g., [Known("String"), Known("False")]
         provenance: TypeProvenance,
     },
-    Dynamic,
+    Meta { class_name: EcoString, provenance: TypeProvenance },          // a class object
+    ProtocolMeta { protocol_name: EcoString, provenance: TypeProvenance }, // a protocol object
+    Dynamic(DynamicReason),            // unknown, with the reason it is unknown
 }
 ```
+
+The definitions live in `crates/beamtalk-core/src/semantic_analysis/type_checker/types.rs`.
+Variant lists and fields change; read that file for the current shape.
 
 ### Provenance
 

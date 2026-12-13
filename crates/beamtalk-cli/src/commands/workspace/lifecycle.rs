@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -45,13 +46,17 @@ fn project_fingerprint(project_path: &Path) -> Option<String> {
 ///
 /// Does NOT acquire the lock itself — callers are responsible for holding
 /// `acquire_workspace_lock` before calling this function.
-fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<WorkspaceMetadata> {
+fn create_workspace_impl(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    project_path: &Path,
+) -> Result<WorkspaceMetadata> {
     // Re-check under lock — another process may have created the workspace
     // while we were waiting for the lock.
-    if workspace_exists(workspace_id)? {
+    if workspace_exists(paths, workspace_id)? {
         // If metadata is valid, return it. If it is corrupted/empty (e.g. from a
         // crashed write), fall through to recreate the workspace metadata.
-        if let Ok(metadata) = get_workspace_metadata(workspace_id) {
+        if let Ok(metadata) = get_workspace_metadata(paths, workspace_id) {
             // Self-heal a legacy non-absolute `project_path`: a
             // named workspace created before its project directory existed falls
             // back to storing the raw, relative path (`canonicalize()` fails at
@@ -90,7 +95,9 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
             // probe), so a hung or still-booting node also defers the heal.
             // `write_metadata_if_no_workspace` re-checks right before the
             // write; a heal that loses that race is simply skipped.
-            if !metadata.project_path.is_absolute() && !workspace_node_may_be_live(workspace_id) {
+            if !metadata.project_path.is_absolute()
+                && !workspace_node_may_be_live(paths, workspace_id)
+            {
                 let current_fingerprint = project_fingerprint(project_path);
                 // `None` (legacy metadata, or no manifest at the last successful
                 // record) stays fully ungated: a heal that
@@ -130,7 +137,7 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
                     // must not fail workspace creation over a `project_path` that
                     // was already valid and usable — matches this function's
                     // no-error-on-`project_path` contract above.
-                    if matches!(write_metadata_if_no_workspace(&healed), Ok(true)) {
+                    if matches!(write_metadata_if_no_workspace(paths, &healed), Ok(true)) {
                         eprintln!(
                             "Updated workspace '{workspace_id}' project_path: '{}' -> '{}' \
                              (run from the wrong directory? re-run from the workspace's \
@@ -147,7 +154,7 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
     }
 
     // Create workspace directory
-    let dir = workspace_dir(workspace_id)?;
+    let dir = workspace_dir(paths, workspace_id)?;
     super::storage::create_private_dir_all(&dir)?;
 
     // Only generate a new cookie when one doesn't already exist. Preserving the
@@ -156,7 +163,7 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
     // reconnection / authentication.
     if !dir.join("cookie").exists() {
         let cookie = generate_cookie();
-        save_workspace_cookie(workspace_id, &cookie)?;
+        save_workspace_cookie(paths, workspace_id, &cookie)?;
     }
 
     // Create metadata
@@ -198,7 +205,7 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
         project_fingerprint: project_fingerprint(project_path),
     };
 
-    if !write_metadata_if_no_workspace(&metadata)? {
+    if !write_metadata_if_no_workspace(paths, &metadata)? {
         return Err(miette!(
             "workspace '{workspace_id}' is running but its metadata.json is missing or \
              unreadable. The running workspace owns that file and rewrites it itself on \
@@ -224,16 +231,21 @@ fn create_workspace_impl(workspace_id: &str, project_path: &Path) -> Result<Work
 /// node cannot start or stop between this check and the write. The check is
 /// done as late as possible anyway, and a node that appears regardless
 /// merges the CLI's keys (BT-5014) on its next persist.
-fn write_metadata_if_no_workspace(metadata: &WorkspaceMetadata) -> Result<bool> {
-    if workspace_node_may_be_live(&metadata.workspace_id) {
+fn write_metadata_if_no_workspace(
+    paths: &BeamtalkPaths,
+    metadata: &WorkspaceMetadata,
+) -> Result<bool> {
+    if workspace_node_may_be_live(paths, &metadata.workspace_id) {
         return Ok(false);
     }
-    save_workspace_metadata(metadata)?;
+    save_workspace_metadata(paths, metadata)?;
     Ok(true)
 }
 
 /// Create a new workspace.
 pub fn create_workspace(
+    env: &Env,
+    paths: &BeamtalkPaths,
     project_path: &Path,
     workspace_name: Option<&str>,
 ) -> Result<WorkspaceMetadata> {
@@ -241,9 +253,9 @@ pub fn create_workspace(
 
     // Acquire exclusive lock to prevent TOCTOU race on concurrent creation.
     // The lock is released when `_lock` is dropped at end of scope.
-    let _lock = acquire_workspace_lock(&workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
-    create_workspace_impl(&workspace_id, project_path)
+    create_workspace_impl(paths, &workspace_id, project_path)
 }
 
 /// Get or start a workspace node for the current directory.
@@ -253,6 +265,8 @@ pub fn create_workspace(
 /// OTP application is started inside the workspace after class bootstrap completes,
 /// ensuring all project classes are registered before the supervisor's `init/1` runs.
 pub fn get_or_start_workspace(
+    env: &Env,
+    paths: &BeamtalkPaths,
     project_path: &Path,
     workspace_name: Option<&str>,
     beam_paths: &BeamPaths,
@@ -274,14 +288,14 @@ pub fn get_or_start_workspace(
     //   node already running (written by the first caller), and returns it directly.
     //
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
-    let _lock = acquire_workspace_lock(&workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     // Create workspace if it doesn't exist (under lock)
-    create_workspace_impl(&workspace_id, project_path)?;
+    create_workspace_impl(paths, &workspace_id, project_path)?;
 
     // Check if node is already running (under lock)
-    if let Some(node_info) = get_node_info(&workspace_id)? {
-        if is_node_running(&node_info, Some(&workspace_id)) {
+    if let Some(node_info) = get_node_info(paths, &workspace_id)? {
+        if is_node_running(paths, &node_info, Some(&workspace_id)) {
             return Ok((node_info, false, workspace_id)); // Existing node
         }
         // A node of this workspace whose process is still alive but does
@@ -299,7 +313,7 @@ pub fn get_or_start_workspace(
         }
         // Stale node.info file - orphaned workspace detected
         eprintln!("Cleaning up orphaned workspace: {workspace_id}");
-        cleanup_stale_node_info(&workspace_id)?;
+        cleanup_stale_node_info(paths, &workspace_id)?;
     }
 
     // BT-5396 / BT-5398: a node of this name may still hold its epmd
@@ -334,10 +348,19 @@ pub fn get_or_start_workspace(
             std::thread::sleep(Duration::from_millis(EPMD_CONFLICT_RETRY_INTERVAL_MS));
         }
 
-        match start_detached_node(&workspace_id, beam_paths, extra_code_paths, config) {
+        match start_detached_node(
+            env,
+            paths,
+            &workspace_id,
+            beam_paths,
+            extra_code_paths,
+            config,
+        ) {
             Ok(node_info) => return Ok((node_info, true, workspace_id)),
             Err(e) => {
-                if attempt < EPMD_CONFLICT_MAX_RETRIES && is_epmd_name_conflict(&workspace_id) {
+                if attempt < EPMD_CONFLICT_MAX_RETRIES
+                    && is_epmd_name_conflict(paths, &workspace_id)
+                {
                     eprintln!(
                         "epmd name conflict for workspace '{workspace_id}' \
                          (attempt {}/{EPMD_CONFLICT_MAX_RETRIES}), retrying...",
@@ -489,9 +512,12 @@ fn workspace_id_from_path(path: &Path) -> Option<String> {
 /// record that the node died rather than being stopped, so deleting it here
 /// turned a crash into an ordinary `stopped` on the next listing. `prune`
 /// and the next start of the workspace remove it.
-fn probe_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<NodeInfo>) {
-    match get_node_info(workspace_id) {
-        Ok(Some(info)) if is_node_running(&info, Some(workspace_id)) => {
+fn probe_node_status(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+) -> (WorkspaceStatus, Option<NodeInfo>) {
+    match get_node_info(paths, workspace_id) {
+        Ok(Some(info)) if is_node_running(paths, &info, Some(workspace_id)) => {
             (WorkspaceStatus::Running, Some(info))
         }
         Ok(Some(info)) if recorded_process_alive(&info) => {
@@ -507,8 +533,11 @@ fn probe_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<NodeInfo>) 
 /// [`probe_node_status`], there is no `node.info` to go stale, so nothing
 /// here is cleaned up; a dead release simply stops reporting as running the
 /// next time its port stops accepting connections.
-fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16>) {
-    let Ok(Some((port, nonce))) = read_port_file(workspace_id) else {
+fn probe_release_node_status(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+) -> (WorkspaceStatus, Option<u16>) {
+    let Ok(Some((port, nonce))) = read_port_file(paths, workspace_id) else {
         return (WorkspaceStatus::Stopped, None);
     };
     // `node_name`/`pid` are unused by `is_node_running` (it only checks
@@ -535,7 +564,7 @@ fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16
         nonce,
         bind_addr: None,
     };
-    if is_node_running(&info, Some(workspace_id)) {
+    if is_node_running(paths, &info, Some(workspace_id)) {
         (WorkspaceStatus::Running, Some(port))
     } else {
         (WorkspaceStatus::Stopped, None)
@@ -592,8 +621,8 @@ pub struct WorkspaceListing {
 /// function knew about releases at all. A workspace whose `metadata.json`
 /// cannot be read is never skipped silently: it goes in
 /// [`WorkspaceListing::unreadable`] (BT-5787).
-pub fn list_workspaces() -> Result<WorkspaceListing> {
-    let workspaces_dir = workspaces_base_dir()?;
+pub fn list_workspaces(paths: &BeamtalkPaths) -> Result<WorkspaceListing> {
+    let workspaces_dir = workspaces_base_dir(paths)?;
 
     if !workspaces_dir.exists() {
         return Ok(WorkspaceListing::default());
@@ -617,7 +646,7 @@ pub fn list_workspaces() -> Result<WorkspaceListing> {
 
         let metadata_path = path.join("metadata.json");
         if metadata_path.exists() {
-            let metadata = match get_workspace_metadata(&workspace_id) {
+            let metadata = match get_workspace_metadata(paths, &workspace_id) {
                 Ok(metadata) => metadata,
                 Err(err) => {
                     unreadable.push(UnreadableWorkspace {
@@ -630,7 +659,7 @@ pub fn list_workspaces() -> Result<WorkspaceListing> {
                 }
             };
 
-            let (status, node) = probe_node_status(&workspace_id);
+            let (status, node) = probe_node_status(paths, &workspace_id);
             let port = node.as_ref().map(|i| i.port);
             let pid = node.as_ref().map(|i| i.pid);
 
@@ -644,7 +673,7 @@ pub fn list_workspaces() -> Result<WorkspaceListing> {
                 created_at: Some(metadata.created_at),
             });
         } else if path.join("port").is_file() {
-            let (status, port) = probe_release_node_status(&workspace_id);
+            let (status, port) = probe_release_node_status(paths, &workspace_id);
 
             summaries.push(WorkspaceSummary {
                 workspace_id,
@@ -875,6 +904,8 @@ impl UnreadableWorkspace {
 /// `nested` widens a directory `project_filter` from its enclosing project
 /// to every project at or below it (see [`ProjectFilter::parse`]).
 pub fn prune_workspaces(
+    env: &Env,
+    paths: &BeamtalkPaths,
     dry_run: bool,
     project_filter: Option<&str>,
     nested: bool,
@@ -884,7 +915,7 @@ pub fn prune_workspaces(
         .transpose()?;
     let widened = filter.as_ref().and_then(ProjectFilter::widened);
     let mut report = PruneReport::default();
-    let listing = list_workspaces()?;
+    let listing = list_workspaces(paths)?;
 
     for ws in listing.unreadable {
         // Only a corrupt file (the error `corrupt_metadata` built, the one
@@ -900,7 +931,7 @@ pub fn prune_workspaces(
             report.kept_unreadable.push(ws);
             continue;
         }
-        match prune_unreadable_one(&ws.workspace_id, dry_run) {
+        match prune_unreadable_one(env, paths, &ws.workspace_id, dry_run) {
             Ok(UnreadablePrune::Removed) => {
                 report.removed_unreadable.push(ws.workspace_id.clone());
                 report.removed.push(ws.workspace_id);
@@ -938,7 +969,7 @@ pub fn prune_workspaces(
             continue;
         }
 
-        match prune_one(&ws.workspace_id, dry_run) {
+        match prune_one(env, paths, &ws.workspace_id, dry_run) {
             Ok(true) => report.removed.push(ws.workspace_id),
             Ok(false) => report.skipped_running += 1,
             Err(err) => report.failed.push(PruneFailure {
@@ -954,11 +985,11 @@ pub fn prune_workspaces(
 
 /// Prune one listed workspace under its lock: `Ok(true)` when removed (or,
 /// with `dry_run`, removable), `Ok(false)` when it re-probed as running.
-fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
+fn prune_one(env: &Env, paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool) -> Result<bool> {
     // Serialize with a concurrent start: a node that comes up between
     // listing and deletion re-probes as running here and is spared.
-    let _lock = acquire_workspace_lock(workspace_id)?;
-    let (status, _) = probe_node_status(workspace_id);
+    let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
+    let (status, _) = probe_node_status(paths, workspace_id);
     // A hung node's directory is still in use: spared like a running one.
     if matches!(
         status,
@@ -969,7 +1000,7 @@ fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
     if !dry_run {
         // The directory only: the `.lock` file beside it must survive (see
         // `prune_workspaces`).
-        remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
+        remove_workspace_dir_metadata_last(&workspace_dir(paths, workspace_id)?)?;
     }
     Ok(true)
 }
@@ -995,22 +1026,28 @@ enum UnreadablePrune {
 /// directory must never be deleted. So this removes the directory only when
 /// `node.info` is absent or names a dead node, and only while
 /// `metadata.json` is still unreadable under the lock.
-fn prune_unreadable_one(workspace_id: &str, dry_run: bool) -> Result<UnreadablePrune> {
-    let _lock = acquire_workspace_lock(workspace_id)?;
-    if get_workspace_metadata(workspace_id).is_ok() {
+fn prune_unreadable_one(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    dry_run: bool,
+) -> Result<UnreadablePrune> {
+    let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
+    if get_workspace_metadata(paths, workspace_id).is_ok() {
         return Ok(UnreadablePrune::Readable);
     }
-    match get_node_info(workspace_id) {
+    match get_node_info(paths, workspace_id) {
         Err(_) => return Ok(UnreadablePrune::NodeUnknown),
         Ok(Some(info))
-            if is_node_running(&info, Some(workspace_id)) || recorded_process_alive(&info) =>
+            if is_node_running(paths, &info, Some(workspace_id))
+                || recorded_process_alive(&info) =>
         {
             return Ok(UnreadablePrune::Running);
         }
         Ok(_) => {}
     }
     if !dry_run {
-        remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
+        remove_workspace_dir_metadata_last(&workspace_dir(paths, workspace_id)?)?;
     }
     Ok(UnreadablePrune::Removed)
 }
@@ -1062,19 +1099,22 @@ pub struct WorkspaceDetail {
 /// Get detailed status for a workspace.
 ///
 /// If `name_or_id` is `None`, attempts to find the workspace for the current directory.
-pub fn workspace_status(name_or_id: Option<&str>) -> Result<WorkspaceDetail> {
-    let workspace_id = resolve_workspace_id_or_cwd(name_or_id)?;
+pub fn workspace_status(
+    paths: &BeamtalkPaths,
+    name_or_id: Option<&str>,
+) -> Result<WorkspaceDetail> {
+    let workspace_id = resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
-    if !workspace_exists(&workspace_id)? {
+    if !workspace_exists(paths, &workspace_id)? {
         return Err(miette!(
             "Workspace '{}' does not exist. Use 'beamtalk workspace list' to see available workspaces.",
             workspace_id
         ));
     }
 
-    let metadata = get_workspace_metadata(&workspace_id)?;
+    let metadata = get_workspace_metadata(paths, &workspace_id)?;
 
-    let (status, node) = probe_node_status(&workspace_id);
+    let (status, node) = probe_node_status(paths, &workspace_id);
     let node_name = node.as_ref().map(|i| i.node_name.clone());
     let port = node.as_ref().map(|i| i.port);
     let pid = node.as_ref().map(|i| i.pid);
@@ -1094,8 +1134,11 @@ pub fn workspace_status(name_or_id: Option<&str>) -> Result<WorkspaceDetail> {
 ///
 /// Scans all workspaces and compares canonicalized paths. Returns the first
 /// matching workspace ID, or `None` if no match is found.
-pub(super) fn find_workspace_by_project_path(project_path: &Path) -> Result<Option<String>> {
-    let workspaces_dir = workspaces_base_dir()?;
+pub(super) fn find_workspace_by_project_path(
+    paths: &BeamtalkPaths,
+    project_path: &Path,
+) -> Result<Option<String>> {
+    let workspaces_dir = workspaces_base_dir(paths)?;
 
     if !workspaces_dir.exists() {
         return Ok(None);
@@ -1115,7 +1158,7 @@ pub(super) fn find_workspace_by_project_path(project_path: &Path) -> Result<Opti
             continue;
         };
 
-        let Ok(metadata) = get_workspace_metadata(&ws_id) else {
+        let Ok(metadata) = get_workspace_metadata(paths, &ws_id) else {
             continue;
         };
 
@@ -1162,13 +1205,16 @@ pub fn resolve_workspace_id(name_or_id: &str) -> Result<String> {
 /// If `name_or_id` is `Some`, delegates to [`resolve_workspace_id`].
 /// If `None`, discovers the project root from `cwd` and looks up (or generates)
 /// the workspace ID for that path.
-pub(crate) fn resolve_workspace_id_or_cwd(name_or_id: Option<&str>) -> Result<String> {
+pub(crate) fn resolve_workspace_id_or_cwd(
+    paths: &BeamtalkPaths,
+    name_or_id: Option<&str>,
+) -> Result<String> {
     if let Some(name) = name_or_id {
         resolve_workspace_id(name)
     } else {
         let cwd = std::env::current_dir().into_diagnostic()?;
         let project_root = beamtalk_project::discover_project_root(&cwd);
-        Ok(find_workspace_by_project_path(&project_root)?
+        Ok(find_workspace_by_project_path(paths, &project_root)?
             .unwrap_or(beamtalk_workspace::generate_workspace_id(&project_root)?))
     }
 }
@@ -1227,14 +1273,14 @@ mod tests {
     /// constructs one of these as its first step.
     struct CleanupWorkspaceDirs<'a> {
         ids: &'a [String],
-        _guard: crate::commands::test_support::SharedHomeGuard,
+        paths: BeamtalkPaths,
     }
 
     impl<'a> CleanupWorkspaceDirs<'a> {
-        fn new(ids: &'a [String]) -> Self {
+        fn new(paths: &BeamtalkPaths, ids: &'a [String]) -> Self {
             Self {
                 ids,
-                _guard: crate::commands::test_support::real_home_guard(),
+                paths: paths.clone(),
             }
         }
     }
@@ -1242,7 +1288,7 @@ mod tests {
     impl Drop for CleanupWorkspaceDirs<'_> {
         fn drop(&mut self) {
             for ws_id in self.ids {
-                if let Ok(dir) = workspace_dir(ws_id) {
+                if let Ok(dir) = workspace_dir(&self.paths, ws_id) {
                     let _ = fs::remove_dir_all(dir);
                 }
             }
@@ -1254,11 +1300,13 @@ mod tests {
     #[test]
     #[serial_test::serial(cwd)]
     fn test_find_workspace_by_project_path_rejects_relative_stored_path() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let pid = std::process::id();
         let ws_id_a = format!("test_bt3332_relpath_a_{pid}");
         let ws_id_b = format!("test_bt3332_relpath_b_{pid}");
         let ws_ids = [ws_id_a.clone(), ws_id_b.clone()];
-        let _cleanup = CleanupWorkspaceDirs::new(&ws_ids);
+        let _cleanup = CleanupWorkspaceDirs::new(paths, &ws_ids);
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1266,12 +1314,15 @@ mod tests {
             .as_secs();
 
         for (ws_id, relative_path) in [(&ws_id_a, "."), (&ws_id_b, "./.")] {
-            save_workspace_metadata(&WorkspaceMetadata {
-                workspace_id: ws_id.clone(),
-                project_path: PathBuf::from(relative_path),
-                created_at: now,
-                project_fingerprint: None, // legacy metadata (predates this field)
-            })
+            save_workspace_metadata(
+                paths,
+                &WorkspaceMetadata {
+                    workspace_id: ws_id.clone(),
+                    project_path: PathBuf::from(relative_path),
+                    created_at: now,
+                    project_fingerprint: None, // legacy metadata (predates this field)
+                },
+            )
             .unwrap();
         }
 
@@ -1280,7 +1331,7 @@ mod tests {
         // would canonicalize to this same directory and "match" it.
         let cwd = std::env::current_dir().unwrap();
 
-        let result = find_workspace_by_project_path(&cwd).unwrap();
+        let result = find_workspace_by_project_path(paths, &cwd).unwrap();
         assert!(
             result.is_none(),
             "a relative stored project_path must never wildcard-match the \
@@ -1294,16 +1345,18 @@ mod tests {
     /// must not reintroduce the wildcard-match bug guarded against above.
     #[test]
     fn test_create_workspace_impl_falls_back_to_raw_path_when_canonicalize_fails() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let pid = std::process::id();
         let ws_id = format!("test_bt3332_fallback_{pid}");
-        let _cleanup = CleanupWorkspaceDirs::new(std::slice::from_ref(&ws_id));
+        let _cleanup = CleanupWorkspaceDirs::new(paths, std::slice::from_ref(&ws_id));
 
         // Relative and guaranteed not to exist anywhere on disk, so
         // `canonicalize()` fails inside `create_workspace_impl` and it falls
         // back to storing this raw path.
         let nonexistent_relative = PathBuf::from("bt3332-nonexistent-dir-should-never-exist");
 
-        let metadata = create_workspace_impl(&ws_id, &nonexistent_relative).unwrap();
+        let metadata = create_workspace_impl(paths, &ws_id, &nonexistent_relative).unwrap();
         assert_eq!(
             metadata.project_path, nonexistent_relative,
             "canonicalize() failure should fall back to storing the raw path unchanged"
@@ -1318,7 +1371,7 @@ mod tests {
         // must be rejected, because find_workspace_by_project_path skips any
         // non-absolute stored project_path before it ever reaches path
         // comparison (a defense-in-depth check).
-        let result = find_workspace_by_project_path(&nonexistent_relative).unwrap();
+        let result = find_workspace_by_project_path(paths, &nonexistent_relative).unwrap();
         assert_ne!(
             result,
             Some(ws_id.clone()),
@@ -1349,9 +1402,11 @@ mod tests {
     /// when it succeeds.
     #[test]
     fn test_create_workspace_impl_self_heals_relative_project_path_once_directory_exists() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let pid = std::process::id();
         let ws_id = format!("test_bt3354_selfheal_{pid}");
-        let _cleanup = CleanupWorkspaceDirs::new(std::slice::from_ref(&ws_id));
+        let _cleanup = CleanupWorkspaceDirs::new(paths, std::slice::from_ref(&ws_id));
 
         let relative_dir = PathBuf::from(format!("bt3354-selfheal-dir-{pid}"));
         let _dir_cleanup = CleanupDir(relative_dir.clone());
@@ -1360,7 +1415,7 @@ mod tests {
         // `create_workspace_impl`'s own `canonicalize()` fails and it falls back
         // to storing the raw relative path — reproducing a named workspace
         // created ahead of its project directory.
-        let metadata = create_workspace_impl(&ws_id, &relative_dir).unwrap();
+        let metadata = create_workspace_impl(paths, &ws_id, &relative_dir).unwrap();
         assert_eq!(metadata.project_path, relative_dir);
         assert!(!metadata.project_path.is_absolute());
 
@@ -1369,7 +1424,7 @@ mod tests {
 
         // The next successful by-name lookup should self-heal the stored path
         // rather than carrying the stale relative path forever.
-        let healed = create_workspace_impl(&ws_id, &relative_dir).unwrap();
+        let healed = create_workspace_impl(paths, &ws_id, &relative_dir).unwrap();
         assert!(
             healed.project_path.is_absolute(),
             "project_path should be canonicalized once the directory exists, got {:?}",
@@ -1381,7 +1436,7 @@ mod tests {
         );
 
         // And the healed path is persisted on disk, not just returned in memory.
-        let reloaded = get_workspace_metadata(&ws_id).unwrap();
+        let reloaded = get_workspace_metadata(paths, &ws_id).unwrap();
         assert_eq!(reloaded.project_path, healed.project_path);
     }
 
@@ -1392,9 +1447,11 @@ mod tests {
     /// name) must reject the heal rather than silently repointing it.
     #[test]
     fn test_create_workspace_impl_rejects_heal_from_wrong_project_directory() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let pid = std::process::id();
         let ws_id = format!("test_bt3355_wrong_dir_{pid}");
-        let _cleanup = CleanupWorkspaceDirs::new(std::slice::from_ref(&ws_id));
+        let _cleanup = CleanupWorkspaceDirs::new(paths, std::slice::from_ref(&ws_id));
 
         // The workspace's real project, with its own beamtalk.toml.
         let real_dir = PathBuf::from(format!("bt3355-real-project-{pid}"));
@@ -1426,18 +1483,21 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        save_workspace_metadata(&WorkspaceMetadata {
-            workspace_id: ws_id.clone(),
-            project_path: real_dir.clone(),
-            created_at: now,
-            project_fingerprint: Some("bt3355_real_project".to_string()),
-        })
+        save_workspace_metadata(
+            paths,
+            &WorkspaceMetadata {
+                workspace_id: ws_id.clone(),
+                project_path: real_dir.clone(),
+                created_at: now,
+                project_fingerprint: Some("bt3355_real_project".to_string()),
+            },
+        )
         .unwrap();
 
         // A later `--workspace <name>` invocation from the WRONG directory
         // must not repoint project_path to it, even though `wrong_dir`
         // exists and canonicalizes fine — its fingerprint doesn't match.
-        let rejected = create_workspace_impl(&ws_id, &wrong_dir).unwrap();
+        let rejected = create_workspace_impl(paths, &ws_id, &wrong_dir).unwrap();
         assert_eq!(
             rejected.project_path, real_dir,
             "a project_fingerprint mismatch must reject the heal, leaving \
@@ -1446,12 +1506,12 @@ mod tests {
         assert!(!rejected.project_path.is_absolute());
 
         // Not persisted either.
-        let reloaded = get_workspace_metadata(&ws_id).unwrap();
+        let reloaded = get_workspace_metadata(paths, &ws_id).unwrap();
         assert_eq!(reloaded.project_path, real_dir);
 
         // Sanity: a lookup from the SAME (real) directory — matching
         // fingerprint — still heals normally.
-        let healed = create_workspace_impl(&ws_id, &real_dir).unwrap();
+        let healed = create_workspace_impl(paths, &ws_id, &real_dir).unwrap();
         assert!(healed.project_path.is_absolute());
         assert_eq!(
             healed.project_path,
@@ -1477,12 +1537,14 @@ mod tests {
     /// orphaned one.
     #[test]
     fn test_legacy_relative_metadata_does_not_orphan_workspace_id() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // The id a (pre- or post-fix) `generate_workspace_id` call has always
         // produced for this test's own crate directory — standing in for
         // "the project directory", since it's real, absolute, and stable.
         let project_dir = crate::commands::test_support::stable_project_dir();
         let ws_id = beamtalk_workspace::generate_workspace_id(&project_dir).unwrap();
-        let _cleanup = CleanupWorkspaceDirs::new(std::slice::from_ref(&ws_id));
+        let _cleanup = CleanupWorkspaceDirs::new(paths, std::slice::from_ref(&ws_id));
 
         // Seed metadata exactly as a legacy binary would have: correct id,
         // but a bare relative `project_path`.
@@ -1490,23 +1552,29 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        save_workspace_metadata(&WorkspaceMetadata {
-            workspace_id: ws_id.clone(),
-            project_path: PathBuf::from("."),
-            created_at: now,
-            project_fingerprint: None, // legacy metadata (predates this field)
-        })
+        save_workspace_metadata(
+            paths,
+            &WorkspaceMetadata {
+                workspace_id: ws_id.clone(),
+                project_path: PathBuf::from("."),
+                created_at: now,
+                project_fingerprint: None, // legacy metadata (predates this field)
+            },
+        )
         .unwrap();
 
         // find_workspace_by_project_path correctly refuses to match via the
         // legacy relative metadata (a defense-in-depth check)...
-        assert_eq!(find_workspace_by_project_path(&project_dir).unwrap(), None);
+        assert_eq!(
+            find_workspace_by_project_path(paths, &project_dir).unwrap(),
+            None
+        );
 
         // ...but replaying exactly what `resolve_workspace_id_or_cwd`'s
         // fallback does — recompute the id straight from the directory — lands
         // on the very same id as the legacy workspace already on disk, not a
         // new one, so no orphan is created.
-        let resolved = find_workspace_by_project_path(&project_dir)
+        let resolved = find_workspace_by_project_path(paths, &project_dir)
             .unwrap()
             .unwrap_or(beamtalk_workspace::generate_workspace_id(&project_dir).unwrap());
         assert_eq!(
@@ -1529,14 +1597,17 @@ mod tests {
         use fs2::FileExt;
         use std::sync::mpsc;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
         let ws_id = "prune-lock-race".to_string();
-        create_workspace_impl(&ws_id, tmp.path()).expect("seed stopped workspace");
-        let lock_path = super::super::storage::workspace_lockfile_path(&ws_id).unwrap();
+        create_workspace_impl(paths, &ws_id, tmp.path()).expect("seed stopped workspace");
+        let lock_path = super::super::storage::workspace_lockfile_path(paths, &ws_id).unwrap();
 
         // The holder (e.g. a concurrent `start` or `stop`) owns the lock.
-        let holder = acquire_workspace_lock(&ws_id).expect("holder lock");
+        let holder = acquire_workspace_lock(env, paths, &ws_id).expect("holder lock");
         // An early contender's handle, opened before prune runs.
         let early = fs::OpenOptions::new()
             .write(true)
@@ -1544,8 +1615,11 @@ mod tests {
             .expect("early contender opens lockfile");
 
         let (tx, rx) = mpsc::channel();
+        let thread_paths = home_paths.clone();
+        let env = env.clone();
         let pruner = std::thread::spawn(move || {
-            let report = prune_workspaces(false, Some("prune-lock-race"), false);
+            let report =
+                prune_workspaces(&env, &thread_paths, false, Some("prune-lock-race"), false);
             let _ = tx.send(());
             report
         });
@@ -1556,7 +1630,7 @@ mod tests {
             "prune must wait for the workspace lock holder"
         );
         assert!(
-            workspace_exists(&ws_id).unwrap(),
+            workspace_exists(paths, &ws_id).unwrap(),
             "prune must not delete while another process holds the lock"
         );
 
@@ -1567,7 +1641,10 @@ mod tests {
             .expect("prune succeeds");
         assert_eq!(report.removed, vec![ws_id.clone()]);
         assert!(report.failed.is_empty(), "{:?}", report.failed);
-        assert!(!workspace_exists(&ws_id).unwrap(), "workspace pruned");
+        assert!(
+            !workspace_exists(paths, &ws_id).unwrap(),
+            "workspace pruned"
+        );
         assert!(lock_path.exists(), "prune must not unlink the lockfile");
 
         // The early contender now takes the lock; a late contender opening
@@ -1596,28 +1673,32 @@ mod tests {
     fn failed_prune_keeps_metadata_so_prune_can_retry() {
         use std::os::unix::fs::PermissionsExt;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         // SAFETY: `geteuid` has no preconditions and cannot fail.
         if unsafe { libc::geteuid() } == 0 {
             eprintln!("skipping: directory permissions do not bind root");
             return;
         }
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
         let ws_id = "prune-partial-failure".to_string();
-        create_workspace_impl(&ws_id, tmp.path()).expect("seed stopped workspace");
-        let stuck = workspace_dir(&ws_id).unwrap().join("stuck");
+        create_workspace_impl(paths, &ws_id, tmp.path()).expect("seed stopped workspace");
+        let stuck = workspace_dir(paths, &ws_id).unwrap().join("stuck");
         fs::create_dir_all(&stuck).unwrap();
         fs::write(stuck.join("held"), b"x").unwrap();
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(
-            workspace_exists(&ws_id).unwrap(),
+            workspace_exists(paths, &ws_id).unwrap(),
             "metadata.json must survive a failed prune"
         );
         assert!(
-            list_workspaces()
+            list_workspaces(paths)
                 .unwrap()
                 .workspaces
                 .iter()
@@ -1626,9 +1707,13 @@ mod tests {
         );
 
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
-        assert!(!workspace_dir(&ws_id).unwrap().exists(), "retry removes it");
+        assert!(
+            !workspace_dir(paths, &ws_id).unwrap().exists(),
+            "retry removes it"
+        );
     }
 
     /// BT-5731: `prune --project <dir>` prunes the project containing `dir`
@@ -1636,8 +1721,10 @@ mod tests {
     /// prunes none of them (and says `--nested` would) unless `--nested`.
     #[test]
     fn prune_project_dir_prunes_the_enclosing_project_only() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
         let parent = tmp.path().join("code");
         let project = |name: &str| {
             let root = parent.join(name);
@@ -1648,13 +1735,13 @@ mod tests {
             )
             .unwrap();
             let root = beamtalk_core::paths::canonicalize(&root).unwrap();
-            create_workspace_impl(&format!("prune-dir-{name}"), &root).expect("seed");
+            create_workspace_impl(paths, &format!("prune-dir-{name}"), &root).expect("seed");
             root
         };
         let app = project("app");
         project("other");
         let dry_run = |dir: &Path, nested: bool| {
-            prune_workspaces(true, Some(dir.to_str().unwrap()), nested).unwrap()
+            prune_workspaces(env, paths, true, Some(dir.to_str().unwrap()), nested).unwrap()
         };
 
         assert_eq!(dry_run(&app, false).removed, ["prune-dir-app"]);
@@ -1667,7 +1754,7 @@ mod tests {
             ["prune-dir-app", "prune-dir-other"]
         );
         assert!(
-            prune_workspaces(true, Some("./no-such-dir-xyz"), false).is_err(),
+            prune_workspaces(env, paths, true, Some("./no-such-dir-xyz"), false).is_err(),
             "a path that does not exist is an error, never a substring match"
         );
     }
@@ -1676,10 +1763,14 @@ mod tests {
     /// `--project` filter.
     #[test]
     fn prune_counts_skipped_releases_after_project_filter() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
         // A release row: a directory holding only a `port` file.
-        let release_dir = workspaces_base_dir().unwrap().join("prune-release-row");
+        let release_dir = workspaces_base_dir(paths)
+            .unwrap()
+            .join("prune-release-row");
         fs::create_dir_all(&release_dir).unwrap();
         fs::write(
             release_dir.join("port"),
@@ -1687,10 +1778,10 @@ mod tests {
         )
         .unwrap();
 
-        let report = prune_workspaces(true, Some("no-such-project"), false).unwrap();
+        let report = prune_workspaces(env, paths, true, Some("no-such-project"), false).unwrap();
         assert_eq!(report.skipped_releases, 0, "release is outside the filter");
 
-        let report = prune_workspaces(true, Some("prune-release"), false).unwrap();
+        let report = prune_workspaces(env, paths, true, Some("prune-release"), false).unwrap();
         assert_eq!(report.skipped_releases, 1, "release is inside the filter");
         assert!(report.removed.is_empty());
     }
@@ -1701,26 +1792,29 @@ mod tests {
     /// "hung or still booting" node `is_node_running` alone calls stopped.
     struct HungNodeWorkspace {
         id: String,
-        _guard: crate::commands::test_support::SharedHomeGuard,
+        paths: BeamtalkPaths,
     }
 
     impl HungNodeWorkspace {
-        fn new(label: &str, relative_project_path: bool) -> Self {
-            let guard = crate::commands::test_support::real_home_guard();
+        fn new(paths: &BeamtalkPaths, label: &str, relative_project_path: bool) -> Self {
             let id = crate::commands::test_support::unique_ws_id(label);
             let pid = std::process::id();
-            save_workspace_metadata(&WorkspaceMetadata {
-                workspace_id: id.clone(),
-                project_path: if relative_project_path {
-                    PathBuf::from("legacy-relative")
-                } else {
-                    std::env::temp_dir()
+            save_workspace_metadata(
+                paths,
+                &WorkspaceMetadata {
+                    workspace_id: id.clone(),
+                    project_path: if relative_project_path {
+                        PathBuf::from("legacy-relative")
+                    } else {
+                        std::env::temp_dir()
+                    },
+                    created_at: 1,
+                    project_fingerprint: None,
                 },
-                created_at: 1,
-                project_fingerprint: None,
-            })
+            )
             .unwrap();
             super::super::storage::save_node_info(
+                paths,
                 &id,
                 &NodeInfo {
                     node_name: format!("{id}@localhost"),
@@ -1732,17 +1826,22 @@ mod tests {
                 },
             )
             .unwrap();
-            Self { id, _guard: guard }
+            Self {
+                id,
+                paths: paths.clone(),
+            }
         }
 
         fn metadata_path(&self) -> PathBuf {
-            workspace_dir(&self.id).unwrap().join("metadata.json")
+            workspace_dir(&self.paths, &self.id)
+                .unwrap()
+                .join("metadata.json")
         }
     }
 
     impl Drop for HungNodeWorkspace {
         fn drop(&mut self) {
-            if let Ok(dir) = workspace_dir(&self.id) {
+            if let Ok(dir) = workspace_dir(&self.paths, &self.id) {
                 let _ = fs::remove_dir_all(dir);
             }
         }
@@ -1752,10 +1851,12 @@ mod tests {
     /// the port probe. Fails before BT-5055 (the heal rewrote the file).
     #[test]
     fn heal_defers_to_a_live_but_unresponsive_workspace() {
-        let ws = HungNodeWorkspace::new("bt5055-hung-heal", true);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let ws = HungNodeWorkspace::new(paths, "bt5055-hung-heal", true);
         let before = fs::read(ws.metadata_path()).unwrap();
 
-        let metadata = create_workspace_impl(&ws.id, &std::env::temp_dir()).unwrap();
+        let metadata = create_workspace_impl(paths, &ws.id, &std::env::temp_dir()).unwrap();
 
         assert!(!metadata.project_path.is_absolute(), "heal was deferred");
         assert_eq!(fs::read(ws.metadata_path()).unwrap(), before);
@@ -1765,11 +1866,13 @@ mod tests {
     /// and no waiting on the node.
     #[test]
     fn create_refuses_to_write_beside_a_live_workspace() {
-        let ws = HungNodeWorkspace::new("bt5055-hung-create", false);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let ws = HungNodeWorkspace::new(paths, "bt5055-hung-create", false);
         fs::write(ws.metadata_path(), b"{ truncated").unwrap();
 
         let started = std::time::Instant::now();
-        let err = create_workspace_impl(&ws.id, &std::env::temp_dir()).unwrap_err();
+        let err = create_workspace_impl(paths, &ws.id, &std::env::temp_dir()).unwrap_err();
 
         assert!(err.to_string().contains("is running"), "{err}");
         assert_eq!(fs::read(ws.metadata_path()).unwrap(), b"{ truncated");
@@ -1782,22 +1885,24 @@ mod tests {
     /// With no live node the CLI still writes directly (heal and create).
     #[test]
     fn cli_writes_directly_when_no_workspace_is_alive() {
-        let ws = HungNodeWorkspace::new("bt5055-stopped", true);
-        let dir = workspace_dir(&ws.id).unwrap();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let ws = HungNodeWorkspace::new(paths, "bt5055-stopped", true);
+        let dir = workspace_dir(paths, &ws.id).unwrap();
         fs::remove_file(dir.join("node.info")).unwrap();
 
-        let healed = create_workspace_impl(&ws.id, &std::env::temp_dir()).unwrap();
+        let healed = create_workspace_impl(paths, &ws.id, &std::env::temp_dir()).unwrap();
         assert!(healed.project_path.is_absolute());
         assert!(
-            get_workspace_metadata(&ws.id)
+            get_workspace_metadata(paths, &ws.id)
                 .unwrap()
                 .project_path
                 .is_absolute()
         );
 
         fs::write(ws.metadata_path(), b"").unwrap();
-        create_workspace_impl(&ws.id, &std::env::temp_dir()).unwrap();
-        assert!(get_workspace_metadata(&ws.id).is_ok());
+        create_workspace_impl(paths, &ws.id, &std::env::temp_dir()).unwrap();
+        assert!(get_workspace_metadata(paths, &ws.id).is_ok());
     }
 
     /// A `node.info` left by a node that has since died (PID gone, or reused
@@ -1805,11 +1910,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stale_node_info_does_not_block_the_cli() {
-        let ws = HungNodeWorkspace::new("bt5055-stale", true);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let ws = HungNodeWorkspace::new(paths, "bt5055-stale", true);
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let dead_pid = child.id();
         child.wait().unwrap();
         super::super::storage::save_node_info(
+            paths,
             &ws.id,
             &NodeInfo {
                 node_name: format!("{}@localhost", ws.id),
@@ -1821,13 +1929,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(!workspace_node_may_be_live(&ws.id));
+        assert!(!workspace_node_may_be_live(paths, &ws.id));
 
         // PID reuse: our own (alive) PID but a start time that is not ours.
         let own = std::process::id();
         let real = beamtalk_workspace::pid_liveness::proc_start_time(own);
         if let Some(real) = real {
             super::super::storage::save_node_info(
+                paths,
                 &ws.id,
                 &NodeInfo {
                     node_name: format!("{}@localhost", ws.id),
@@ -1839,7 +1948,7 @@ mod tests {
                 },
             )
             .unwrap();
-            assert!(!workspace_node_may_be_live(&ws.id));
+            assert!(!workspace_node_may_be_live(paths, &ws.id));
         }
     }
 
@@ -1851,7 +1960,9 @@ mod tests {
     /// as a lost update. Fails before BT-5055 (checked by reverting the gate).
     #[test]
     fn concurrent_cli_and_workspace_writers_lose_no_update() {
-        let ws = HungNodeWorkspace::new("bt5055-concurrent", true);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let ws = HungNodeWorkspace::new(paths, "bt5055-concurrent", true);
         let path = ws.metadata_path();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let mut lost = 0u32;
@@ -1878,7 +1989,7 @@ mod tests {
                 lost
             });
             while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = create_workspace_impl(&ws.id, &std::env::temp_dir());
+                let _ = create_workspace_impl(paths, &ws.id, &std::env::temp_dir());
             }
             lost = writer.join().unwrap();
         });

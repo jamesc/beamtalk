@@ -4,7 +4,7 @@
 // BT-6013: a loop in a cell scope (actor method, actor closure, class method)
 // whose body sends to `self`, writes a field or mutates in control flow
 // carries only its threaded locals. Every answer is an exact value; the
-// fixture is stdlib/test/fixtures/cell_loop_guard_lift_{actor,class}.bt. Items are #(1, 2, 3)
+// fixtures are stdlib/test/fixtures/cell_loop_guard_lift_{actor,class,value}.bt. Items are #(1, 2, 3)
 // and `weigh: x` answers `x + 1`.
 
 TestCase subclass: CellLoopGuardLiftTest
@@ -94,3 +94,54 @@ TestCase subclass: CellLoopGuardLiftTest
 
   testClassCondInject =>
     self assert: CellLoopGuardLiftClass condInject equals: #[9, 16]
+
+  testActorNestedWhileDo =>
+    self assert: CellLoopGuardLiftActor spawn nestedWhileDo equals: #[3, 9]
+
+  testActorNestedTimesDo =>
+    self assert: CellLoopGuardLiftActor spawn nestedTimesDo equals: 12
+
+  testActorNestedTimesCollect =>
+    self assert: CellLoopGuardLiftActor spawn nestedTimesCollect equals: #[6, #(10, 20)]
+
+  testActorNestedWithField =>
+    self assert: CellLoopGuardLiftActor spawn nestedWithField equals: #[6, 4]
+
+  testActorDestructureCollect =>
+    self assert: CellLoopGuardLiftActor spawn destructureCollect equals: #[4, 2]
+
+  testActorDestructureDo =>
+    self assert: CellLoopGuardLiftActor spawn destructureDo equals: 4
+
+  testActorDestructureInject =>
+    self assert: CellLoopGuardLiftActor spawn destructureInject equals: 4
+
+  testClassNestedWhileDo =>
+    self assert: CellLoopGuardLiftClass nestedWhileDo equals: #[3, 9]
+
+  testClassNestedTimesCollect =>
+    self assert: CellLoopGuardLiftClass nestedTimesCollect equals: #[6, #(10, 20)]
+
+  testClassDestructureCollect =>
+    self assert: CellLoopGuardLiftClass destructureCollect equals: #[4, 2]
+
+  testClassDestructureInject =>
+    self assert: CellLoopGuardLiftClass destructureInject equals: 4
+
+  testActorNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftActor spawn nestedTier2ReadFold equals: 9
+
+  testClassNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftClass nestedTier2ReadFold equals: 9
+
+  testValueNestedTimesDo =>
+    self assert: CellLoopGuardLiftValue new nestedTimesDo equals: 12
+
+  testValueNestedTier2ReadFold =>
+    self assert: CellLoopGuardLiftValue new nestedTier2ReadFold equals: 9
+
+  testValueDestructureCollect =>
+    self assert: CellLoopGuardLiftValue new destructureCollect equals: #[4, 2]
+
+  testValueDestructureDo =>
+    self assert: CellLoopGuardLiftValue new destructureDo equals: 4

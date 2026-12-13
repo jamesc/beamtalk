@@ -10,6 +10,8 @@
 //!
 //! **DDD Context:** CLI
 
+use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -21,6 +23,7 @@ use super::storage::read_proc_start_time;
 use super::storage::{
     NodeInfo, generate_cookie, get_workspace_metadata, read_port_file, remove_file_if_exists,
     remove_stale_runtime_files, save_node_info, save_workspace_cookie, workspace_dir,
+    workspaces_base_dir,
 };
 
 use super::node_state::{
@@ -99,6 +102,7 @@ const LIVENESS_CHECK_INTERVAL: usize = 25;
 /// startup tombstone, and formats all Erlang-specific strings (bind address,
 /// hex deps, OTP app start). Returns the eval command and project path.
 fn prepare_workspace_paths(
+    paths: &BeamtalkPaths,
     workspace_id: &str,
     config: &super::WorkspaceConfig<'_>,
 ) -> Result<(String, PathBuf)> {
@@ -108,7 +112,7 @@ fn prepare_workspace_paths(
         .unwrap_or_else(beamtalk_workspace::idle_timeout_seconds_from_env);
 
     // Build the eval command to start workspace supervisor and keep running
-    let project_path = get_workspace_metadata(workspace_id)?.project_path;
+    let project_path = get_workspace_metadata(paths, workspace_id)?.project_path;
     let project_path_str = project_path
         .to_str()
         .ok_or_else(|| miette!("Project path contains invalid UTF-8: {:?}", project_path))?;
@@ -119,20 +123,20 @@ fn prepare_workspace_paths(
     // including the tombstone itself — before attempting a fresh start.
     // `remove_stale_runtime_files` also handles the case of stale port/pid/
     // node.info from a previous aborted run without a tombstone.
-    remove_stale_runtime_files(workspace_id)?;
+    remove_stale_runtime_files(paths, workspace_id)?;
 
     // Clear any previous crash diagnostic so `read_startup_log_detail()` cannot
     // surface a stale run's error for the current attempt. `startup.log` is
     // deliberately owned here rather than by `remove_stale_runtime_files` so
     // that retry helpers (which call `cleanup_stale_node_info` between failed
     // attempts) preserve the log for their panic message.
-    let ws_dir = workspace_dir(workspace_id)?;
+    let ws_dir = workspace_dir(paths, workspace_id)?;
     remove_file_if_exists(&ws_dir.join("startup.log"))?;
 
     // Write the tombstone before spawning the BEAM node.  If startup is
     // interrupted at any point after this, the next call will detect the file
     // and trigger the cleanup above.
-    let tombstone_path = workspace_dir(workspace_id)?.join("starting");
+    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
     std::fs::write(&tombstone_path, b"").map_err(|e| {
         miette!(
             "Failed to write startup tombstone {}: {e}",
@@ -141,7 +145,7 @@ fn prepare_workspace_paths(
     })?;
 
     // Compute the PID file path so the BEAM node can write its own PID for reliable discovery.
-    let pid_file_path = workspace_dir(workspace_id)?.join("pid");
+    let pid_file_path = workspace_dir(paths, workspace_id)?.join("pid");
     let pid_file_path_str = pid_file_path
         .to_str()
         .ok_or_else(|| miette!("PID file path contains invalid UTF-8: {:?}", pid_file_path))?;
@@ -149,7 +153,7 @@ fn prepare_workspace_paths(
 
     // Compute the startup log path so the eval command's try/catch can write
     // crash diagnostics from within the VM (bypassing -detached's fd redirect).
-    let startup_log_path = workspace_dir(workspace_id)?.join("startup.log");
+    let startup_log_path = workspace_dir(paths, workspace_id)?.join("startup.log");
     let startup_log_path_str = startup_log_path.to_str().ok_or_else(|| {
         miette!(
             "Startup log path contains invalid UTF-8: {:?}",
@@ -210,10 +214,11 @@ fn prepare_workspace_paths(
 ///
 /// Returns the log file path and whether logging was successfully enabled.
 fn configure_startup_logging(
+    paths: &BeamtalkPaths,
     cmd: &mut std::process::Command,
     workspace_id: &str,
 ) -> Result<(PathBuf, bool)> {
-    let startup_log_path = workspace_dir(workspace_id)?.join("startup.log");
+    let startup_log_path = workspace_dir(paths, workspace_id)?.join("startup.log");
 
     // Override the default /dev/null stderr with a workspace log file.
     // Errors opening the log file are non-fatal — we fall back to /dev/null.
@@ -272,6 +277,8 @@ fn configure_startup_logging(
 /// today) and the `#[cfg(windows)]` spawn path (untestable on this repo's
 /// Linux CI). Tracked as a follow-up rather than solved here.
 pub fn start_detached_node(
+    env: &Env,
+    paths: &BeamtalkPaths,
     workspace_id: &str,
     beam_paths: &BeamPaths,
     extra_code_paths: &[PathBuf],
@@ -287,7 +294,7 @@ pub fn start_detached_node(
     // workspace's owner-only cookie file before boot, so clients read the value
     // belonging to the node that is actually running.
     let cookie = generate_cookie();
-    save_workspace_cookie(workspace_id, &cookie)?;
+    save_workspace_cookie(paths, workspace_id, &cookie)?;
 
     // Keep Erlang distribution off untrusted networks (ADR 0091 Decision 5):
     // warn before launch if a pre-existing epmd is already bound to a
@@ -296,7 +303,7 @@ pub fn start_detached_node(
     // constrains an epmd we start ourselves — so loopback epmd is not automatic.
     super::epmd::warn_if_epmd_promiscuous();
 
-    let (eval_cmd, project_path) = prepare_workspace_paths(workspace_id, config)?;
+    let (eval_cmd, project_path) = prepare_workspace_paths(paths, workspace_id, config)?;
 
     // BT-5185: the node boots its cookie from this private directory; it
     // removes the directory itself once up, and this guard removes whatever
@@ -308,6 +315,8 @@ pub fn start_detached_node(
 
     // Start detached BEAM node
     let mut cmd = build_detached_node_command(
+        env,
+        paths,
         &node_name,
         &cookie_home,
         beam_paths,
@@ -318,7 +327,7 @@ pub fn start_detached_node(
     );
 
     let (startup_log_path, startup_log_enabled) =
-        configure_startup_logging(&mut cmd, workspace_id)?;
+        configure_startup_logging(paths, &mut cmd, workspace_id)?;
 
     // BT-5966: on Windows the node must not be a descendant of this CLI, or
     // killing the REPL's process tree (`taskkill /T`) kills the workspace.
@@ -346,11 +355,11 @@ pub fn start_detached_node(
                 // Initial delay before first attempt
                 std::thread::sleep(Duration::from_millis(PID_DISCOVERY_INITIAL_DELAY_MS));
             }
-            if let Some(pid) = read_pid_file(workspace_id)? {
+            if let Some(pid) = read_pid_file(paths, workspace_id)? {
                 break 'retry pid;
             }
         }
-        let detail = read_startup_log_detail(workspace_id);
+        let detail = read_startup_log_detail(paths, workspace_id);
         return Err(miette!(
             "BEAM node did not write PID file within timeout.\n\
              The workspace may have failed to start.{detail}"
@@ -367,7 +376,7 @@ pub fn start_detached_node(
     let (actual_port, nonce) = if config.port == 0 {
         let mut discovered = None;
         for attempt in 0..PORT_DISCOVERY_MAX_RETRIES {
-            if let Some(port_nonce) = read_port_file(workspace_id)? {
+            if let Some(port_nonce) = read_port_file(paths, workspace_id)? {
                 discovered = Some(port_nonce);
                 break;
             }
@@ -376,7 +385,7 @@ pub fn start_detached_node(
             // (after writing the PID file but before cowboy bound its port).
             // Check every 10 attempts (5 s at PORT_DISCOVERY_DELAY_MS = 500 ms).
             if attempt > 0 && attempt % 10 == 0 && !is_process_alive(pid) {
-                let detail = read_startup_log_detail(workspace_id);
+                let detail = read_startup_log_detail(paths, workspace_id);
                 return Err(miette!(
                     "BEAM node (PID {pid}) exited before writing its port file. \
                      The node likely crashed during OTP application startup.{detail}"
@@ -392,7 +401,7 @@ pub fn start_detached_node(
         })?;
         (p, n)
     } else {
-        match read_port_file(workspace_id)? {
+        match read_port_file(paths, workspace_id)? {
             Some((p, n)) => (p, n),
             None => (config.port, None),
         }
@@ -410,6 +419,7 @@ pub fn start_detached_node(
 
     // Wait for WebSocket health endpoint to be fully ready before returning.
     wait_for_tcp_ready(
+        paths,
         workspace_id,
         node_info.connect_host(),
         actual_port,
@@ -419,12 +429,12 @@ pub fn start_detached_node(
     )?;
 
     // Save node info
-    save_node_info(workspace_id, &node_info)?;
+    save_node_info(paths, workspace_id, &node_info)?;
 
     // Remove the tombstone now that startup completed successfully.
     // On any failure path the tombstone is deliberately left in place so the
     // next `start_detached_node` call can detect and clean up the partial state.
-    let tombstone_path = workspace_dir(workspace_id)?.join("starting");
+    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
     remove_file_if_exists(&tombstone_path)?;
 
     Ok(node_info)
@@ -453,6 +463,7 @@ pub fn start_detached_node(
 /// successfully opened; it is included in timeout error messages to guide
 /// diagnosis.
 fn wait_for_tcp_ready(
+    paths: &BeamtalkPaths,
     workspace_id: &str,
     host: &str,
     port: u16,
@@ -519,6 +530,7 @@ fn wait_for_tcp_ready(
     let mut last_ws_err: Option<String> = None;
     for attempt in 0..WS_HEALTH_RETRIES {
         match ProtocolClient::connect(
+            &workspaces_base_dir(paths)?,
             host,
             port,
             cookie,
@@ -537,7 +549,7 @@ fn wait_for_tcp_ready(
                 "BEAM node (PID {pid}) crashed while WebSocket health checks were \
                  in progress on port {port}.{log_suffix}{}{}",
                 ws_err_detail(last_ws_err.as_deref()),
-                read_startup_log_content(workspace_id).unwrap_or_default()
+                read_startup_log_content(paths, workspace_id).unwrap_or_default()
             ));
         }
         std::thread::sleep(Duration::from_millis(ws_health_delay_ms(attempt)));
@@ -550,7 +562,7 @@ fn wait_for_tcp_ready(
         // Use read_startup_log_content (not _detail) so we don't append a
         // misleading "Check Erlang/OTP is installed" hint — the node clearly started.
         let ws_detail = ws_err_detail(last_ws_err.as_deref());
-        let log_detail = read_startup_log_content(workspace_id).unwrap_or_default();
+        let log_detail = read_startup_log_content(paths, workspace_id).unwrap_or_default();
         miette!(
             "BEAM node started (PID {pid}) and port {port} is accepting TCP connections, \
              but the WebSocket health check failed. The workspace may be in a degraded \
@@ -561,7 +573,7 @@ fn wait_for_tcp_ready(
             "BEAM node (PID {pid}) crashed after WebSocket port {port} started accepting. \
              Ensure Erlang/OTP is installed correctly.{log_suffix}{}{}",
             ws_err_detail(last_ws_err.as_deref()),
-            read_startup_log_content(workspace_id).unwrap_or_default()
+            read_startup_log_content(paths, workspace_id).unwrap_or_default()
         )
     })
 }
@@ -597,8 +609,8 @@ const STARTUP_LOG_MAX_BYTES: usize = 4096;
 /// `STARTUP_LOG_MAX_BYTES`) when the file exists and is non-empty, or `None`
 /// when there is nothing to show. Callers that know the node is alive use this
 /// directly so they do not append a misleading "Erlang/OTP" hint.
-fn read_startup_log_content(workspace_id: &str) -> Option<String> {
-    workspace_dir(workspace_id)
+fn read_startup_log_content(paths: &BeamtalkPaths, workspace_id: &str) -> Option<String> {
+    workspace_dir(paths, workspace_id)
         .ok()
         .map(|d| d.join("startup.log"))
         .and_then(|p| std::fs::read(&p).ok())
@@ -629,8 +641,8 @@ fn read_startup_log_content(workspace_id: &str) -> Option<String> {
 /// "Check Erlang/OTP is installed" hint — appropriate only when the node may
 /// have failed to boot. On "node alive but unhealthy" paths use
 /// [`read_startup_log_content`] instead, where that hint would be misleading.
-fn read_startup_log_detail(workspace_id: &str) -> String {
-    read_startup_log_content(workspace_id)
+fn read_startup_log_detail(paths: &BeamtalkPaths, workspace_id: &str) -> String {
+    read_startup_log_content(paths, workspace_id)
         .unwrap_or_else(|| "\nCheck Erlang/OTP is installed.".to_string())
 }
 
@@ -698,8 +710,8 @@ fn build_workspace_eval_cmd(
 /// Returns `Ok(None)` if the file does not yet exist (node still starting up).
 /// Returns `Err` for permission or other unexpected IO failures so the caller
 /// surfaces a precise error rather than a generic timeout message.
-fn read_pid_file(workspace_id: &str) -> Result<Option<u32>> {
-    let pid_path = workspace_dir(workspace_id)?.join("pid");
+fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32>> {
+    let pid_path = workspace_dir(paths, workspace_id)?.join("pid");
     let content = match std::fs::read_to_string(&pid_path) {
         Ok(c) => c,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -836,39 +848,49 @@ mod tests {
 
     #[test]
     fn read_pid_file_returns_none_for_missing_workspace() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // A workspace ID that has never been created has no `pid` file on disk.
-        let result = read_pid_file("bt-3326-nonexistent-workspace-test-fixture");
+        let result = read_pid_file(paths, "bt-3326-nonexistent-workspace-test-fixture");
         assert!(matches!(result, Ok(None)));
     }
 
     #[test]
     fn read_pid_file_returns_pid_for_valid_content() {
-        let fixture = crate::commands::test_support::WorkspaceFixture::new("read-pid-valid", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "read-pid-valid", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(dir.join("pid"), "12345\n").unwrap();
 
-        assert_eq!(read_pid_file(&fixture.id).unwrap(), Some(12345));
+        assert_eq!(read_pid_file(paths, &fixture.id).unwrap(), Some(12345));
     }
 
     #[test]
     fn read_pid_file_treats_zero_as_sentinel_for_no_pid() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // 0 is the "PID unavailable" sentinel used by force-kill flows, not a
         // real PID — must come back as None like a missing file, not Some(0).
-        let fixture = crate::commands::test_support::WorkspaceFixture::new("read-pid-zero", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "read-pid-zero", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(dir.join("pid"), "0").unwrap();
 
-        assert_eq!(read_pid_file(&fixture.id).unwrap(), None);
+        assert_eq!(read_pid_file(paths, &fixture.id).unwrap(), None);
     }
 
     #[test]
     fn read_pid_file_returns_none_for_unparseable_content() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("read-pid-garbage", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+            crate::commands::test_support::WorkspaceFixture::new(paths, "read-pid-garbage", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(dir.join("pid"), "not-a-pid").unwrap();
 
-        assert_eq!(read_pid_file(&fixture.id).unwrap(), None);
+        assert_eq!(read_pid_file(paths, &fixture.id).unwrap(), None);
     }
 
     // --- prepare_workspace_paths ---
@@ -889,12 +911,19 @@ mod tests {
 
     #[test]
     fn prepare_workspace_paths_uses_explicit_idle_timeout_over_default() {
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("prep-paths-explicit-idle", 0, 1);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "prep-paths-explicit-idle",
+            0,
+            1,
+        );
         let mut config = base_workspace_config();
         config.max_idle_seconds = Some(120);
 
-        let (eval_cmd, _project_path) = prepare_workspace_paths(&fixture.id, &config).unwrap();
+        let (eval_cmd, _project_path) =
+            prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
         assert!(
             eval_cmd.contains("max_idle_seconds => 120"),
             "explicit max_idle_seconds must override the default: {eval_cmd}"
@@ -902,13 +931,21 @@ mod tests {
     }
 
     #[test]
+    // serial: BEAMTALK_WORKSPACE_TIMEOUT is read by `beamtalk_workspace::idle_timeout_seconds_from_env`, another crate that reads the process environment
     #[serial_test::serial(env_var)]
     fn prepare_workspace_paths_falls_back_to_default_idle_timeout() {
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("prep-paths-default-idle", 0, 1);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "prep-paths-default-idle",
+            0,
+            1,
+        );
         let config = base_workspace_config();
 
-        let (eval_cmd, _project_path) = prepare_workspace_paths(&fixture.id, &config).unwrap();
+        let (eval_cmd, _project_path) =
+            prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
         assert!(
             eval_cmd.contains(&format!(
                 "max_idle_seconds => {}",
@@ -919,15 +956,22 @@ mod tests {
     }
 
     #[test]
+    // serial: BEAMTALK_WORKSPACE_TIMEOUT is read by `beamtalk_workspace::idle_timeout_seconds_from_env`, another crate that reads the process environment
     #[serial_test::serial(env_var)]
     fn prepare_workspace_paths_falls_back_to_env_var_idle_timeout() {
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("prep-paths-env-idle", 0, 1);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "prep-paths-env-idle",
+            0,
+            1,
+        );
         let config = base_workspace_config();
 
         // SAFETY: serialized via #[serial(env_var)]; removed before returning.
         unsafe { std::env::set_var("BEAMTALK_WORKSPACE_TIMEOUT", "77") };
-        let result = prepare_workspace_paths(&fixture.id, &config);
+        let result = prepare_workspace_paths(paths, &fixture.id, &config);
         // SAFETY: see above.
         unsafe { std::env::remove_var("BEAMTALK_WORKSPACE_TIMEOUT") };
 
@@ -940,13 +984,19 @@ mod tests {
 
     #[test]
     fn prepare_workspace_paths_writes_starting_tombstone() {
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("prep-paths-tombstone", 0, 1);
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "prep-paths-tombstone",
+            0,
+            1,
+        );
         let config = base_workspace_config();
 
-        prepare_workspace_paths(&fixture.id, &config).unwrap();
+        prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
 
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         assert!(
             dir.join("starting").exists(),
             "tombstone must be written before the caller spawns the BEAM node"
@@ -955,13 +1005,19 @@ mod tests {
 
     #[test]
     fn prepare_workspace_paths_clears_stale_startup_log() {
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("prep-paths-clear-log", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "prep-paths-clear-log",
+            0,
+            1,
+        );
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::write(dir.join("startup.log"), "stale crash from a previous run").unwrap();
         let config = base_workspace_config();
 
-        prepare_workspace_paths(&fixture.id, &config).unwrap();
+        prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
 
         assert!(
             !dir.join("startup.log").exists(),
@@ -971,9 +1027,10 @@ mod tests {
 
     #[test]
     fn prepare_workspace_paths_errors_for_unknown_workspace() {
-        let _guard = crate::commands::test_support::real_home_guard();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let config = base_workspace_config();
-        let result = prepare_workspace_paths("__bt3401_nonexistent_ws__", &config);
+        let result = prepare_workspace_paths(paths, "__bt3401_nonexistent_ws__", &config);
         assert!(result.is_err());
     }
 
@@ -981,16 +1038,20 @@ mod tests {
 
     #[test]
     fn configure_startup_logging_enables_log_file_and_sets_kernel_logger_arg() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("startup-logging-ok", 0, 1);
+            crate::commands::test_support::WorkspaceFixture::new(paths, "startup-logging-ok", 0, 1);
         let mut cmd = std::process::Command::new("true");
 
-        let (log_path, enabled) = configure_startup_logging(&mut cmd, &fixture.id).unwrap();
+        let (log_path, enabled) = configure_startup_logging(paths, &mut cmd, &fixture.id).unwrap();
 
         assert!(enabled, "opening a fresh startup.log must succeed");
         assert_eq!(
             log_path,
-            workspace_dir(&fixture.id).unwrap().join("startup.log")
+            workspace_dir(paths, &fixture.id)
+                .unwrap()
+                .join("startup.log")
         );
         let args: Vec<_> = cmd.get_args().collect();
         assert!(args.contains(&std::ffi::OsStr::new("-kernel")));
@@ -999,16 +1060,22 @@ mod tests {
 
     #[test]
     fn configure_startup_logging_falls_back_when_log_path_is_unwritable() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         // Make `startup.log` a directory so `OpenOptions::open` fails with a
         // real IO error, exercising the non-fatal fallback branch — still
         // returns Ok with `enabled = false` rather than propagating the error.
-        let fixture =
-            crate::commands::test_support::WorkspaceFixture::new("startup-logging-fallback", 0, 1);
-        let dir = workspace_dir(&fixture.id).unwrap();
+        let fixture = crate::commands::test_support::WorkspaceFixture::new(
+            paths,
+            "startup-logging-fallback",
+            0,
+            1,
+        );
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
         std::fs::create_dir(dir.join("startup.log")).unwrap();
         let mut cmd = std::process::Command::new("true");
 
-        let (_log_path, enabled) = configure_startup_logging(&mut cmd, &fixture.id).unwrap();
+        let (_log_path, enabled) = configure_startup_logging(paths, &mut cmd, &fixture.id).unwrap();
 
         assert!(
             !enabled,
@@ -1026,6 +1093,8 @@ mod tests {
     /// `is_process_alive` never trips the crash-detection branches.
     #[test]
     fn wait_for_tcp_ready_succeeds_against_a_healthy_fake_server() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let port = crate::commands::test_support::spawn_auth_ok_server(|_req, ws| {
             let _ = ws.send(tungstenite::Message::Text(
                 serde_json::json!({"op": "health-ok"}).to_string().into(),
@@ -1033,6 +1102,7 @@ mod tests {
         });
 
         wait_for_tcp_ready(
+            paths,
             "wait-ready-test",
             "127.0.0.1",
             port,

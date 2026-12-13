@@ -44,9 +44,19 @@ these holds:
 - `enable_dispatch_events/0` was called (undone by
   `disable_dispatch_events/0`, which leaves the other sources alone).
 
-The always-on `{Class, Selector}` aggregates (BT-4103) do not depend on the
-flag: `dispatch_span/5` records them directly in `beamtalk_trace_store`,
-events or not.
+The `{Class, Selector}` aggregates do not depend on this flag but on the
+trace store's stats flag (`beamtalk_trace_store:stats_enabled/0`, BT-5984): off
+by default, switched by `Tracing enableStats` / `disableStats` and implied by
+`Tracing enable`. `dispatch_span/5` records them directly in
+`beamtalk_trace_store`, events or not, while stats are on.
+
+With both opt-ins off (the default) a send still pays two `persistent_term`
+reads, this flag in `dispatch_span/5` and the stats flag in `run_recorded/5`
+(BT-6091). They stay: the two are independent opt-ins, so one combined read
+would need every writer of either to keep a third term in step, to save about
+a call per send. eprof, which charges every traced call a fixed overhead,
+shows them as 1.8% (sicp) to 3.2% (bank) of own time; wall time does not
+resolve them from run-to-run spread.
 
 The flag is a single `persistent_term` read on the send path. Writing a
 `persistent_term` triggers a global GC scan, which is fine here because the
@@ -76,7 +86,7 @@ is true when any of these holds:
 - `enable_lifecycle_events/0` was called (undone by
   `disable_lifecycle_events/0`, which leaves the other sources alone).
 
-Tracing does not need the events. The always-on `{Class, start | stop}`
+Tracing does not need the events. The `{Class, start | stop}` (recorded while stats are on, BT-5984)
 aggregates and the trace events for starts and stops are recorded directly by
 `beamtalk_actor:lifecycle_started/1` / `lifecycle_stopped/2` through
 `beamtalk_trace_store:record_lifecycle/4`, as dispatch is (BT-4113). The
@@ -330,13 +340,14 @@ Wrap one actor send (ADR 0069 Phase 2a): a send to `Pid` (an actor of
 the send and answers `{Result, Outcome}`, `Outcome` being `ok`, `error` or
 `cast`; the span answers `Result`.
 
-Always records the `{Class, Selector}` aggregate directly in
-`beamtalk_trace_store`, exactly once per send: a raise counts as an error
+While stats are on (BT-5984), records the `{Class, Selector}` aggregate
+directly in `beamtalk_trace_store`, exactly once per send: a raise counts as an error
 and is re-raised with its original class, reason and stacktrace; a `^`
 non-local return counts as a normal exit.
 
-With dispatch events off (the default, see the module doc) that is all it
-does: two monotonic clock reads around `Fun` and the aggregate, with no
+With dispatch events and stats both off (the defaults, see the module doc) it
+only reads the two flags and runs `Fun`. With events off and stats on that is
+all it does: two monotonic clock reads around `Fun` and the aggregate, with no
 metadata map built at all. With them on it also emits
 `[beamtalk, actor, dispatch, start | stop | exception]` (metadata `pid`,
 `class`, `selector`, `mode`, plus `outcome` on stop) and, while trace capture
@@ -516,11 +527,27 @@ emit_stop(EventPrefix, StartTime, StopMeta, OnExit) ->
     OnExit({stop, StopMeta, Duration}).
 
 -doc """
-Dispatch events off: time `Fun` and record the aggregate, nothing else.
-The duration is taken in nanoseconds directly, which is what the aggregate
-stores.
+Dispatch events off (BT-5984): with stats off (the default) that is one flag
+read and the send, no clock read and no ETS or atomics work. With stats on,
+time `Fun` and record the `{Class, Selector}` aggregate through
+`beamtalk_trace_store:record_dispatch/6`, which also writes the per-actor row if
+tracing was switched on after the events flag was read, or when the events path
+is skipped for want of the `telemetry` module. The flag is
+read when the send starts, so a send in flight when stats are switched keeps
+the mode it started in. The duration is taken in nanoseconds directly, which is
+what the aggregate stores.
 """.
 run_recorded(Pid, Class, Selector, Mode, Fun) ->
+    case beamtalk_trace_store:stats_enabled() of
+        false ->
+            %% The disabled case: the one flag read above, then the send.
+            {Result, _Outcome} = Fun(),
+            Result;
+        true ->
+            run_timed(Pid, Class, Selector, Mode, Fun)
+    end.
+
+run_timed(Pid, Class, Selector, Mode, Fun) ->
     StartTime = erlang:monotonic_time(nanosecond),
     try Fun() of
         {Result, Outcome} ->

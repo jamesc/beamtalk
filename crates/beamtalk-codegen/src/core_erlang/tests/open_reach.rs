@@ -10,7 +10,9 @@
 //! stale or the function became dead; either way, fix the note or delete the
 //! function (after a probe over the corpora, not on this test alone).
 
-use crate::core_erlang::{CodeGenError, CodegenOptions, generate_module_with_warnings, reach};
+use crate::core_erlang::{
+    CodeGenError, CodegenOptions, generate_analysed_module_with_warnings, reach,
+};
 use beamtalk_core::semantic_analysis::{
     AnalysisContext, analyse_full, lower_analysed_module_for_codegen,
 };
@@ -24,15 +26,12 @@ fn compile(
     Result<(), CodeGenError>,
 ) {
     let (module, _) = parse(lex_with_eof(src));
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    let mut lowered = module.clone();
-    lower_analysed_module_for_codegen(&mut lowered, &analysis);
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
+    lower_analysed_module_for_codegen(&mut analysis);
     reach::take();
-    let result = generate_module_with_warnings(
-        &lowered,
-        CodegenOptions::new("open_reach").with_analysis(analysis),
-    )
-    .map(|_| ());
+    let result =
+        generate_analysed_module_with_warnings(analysis, CodegenOptions::new("open_reach"))
+            .map(|_| ());
     (reach::take(), result)
 }
 

@@ -128,7 +128,13 @@ refuses_when_supervisor_cannot_be_queried() ->
     with_fixture(permanent, static, fun(#{class := C, sup := Sup, child := Child}) ->
         true = erlang:suspend_process(Sup),
         try
-            ?assertMatch(#beamtalk_error{}, remove_error(C))
+            %% BT-6081: a short query timeout instead of the 5 s default.
+            ?assertMatch(
+                #beamtalk_error{},
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_runtime, which_children_timeout_ms, 200, fun() -> remove_error(C) end
+                )
+            )
         after
             erlang:resume_process(Sup)
         end,

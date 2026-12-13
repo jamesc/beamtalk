@@ -971,22 +971,22 @@ fn test_detect_changes_non_bt_beams_ignored() {
 /// does, then records the hashes (and dummy `.beam`s) as a real successful
 /// build would. Returns the (changed, unchanged) file names, sorted.
 fn detect_and_record(project: &Utf8Path) -> (Vec<String>, Vec<String>) {
-    let env = setup_build_environment(project.as_str()).unwrap();
+    let build_env = setup_build_environment(project.as_str()).unwrap();
     let dep_ctx = DependencyContext {
         resolved_deps: Vec::new(),
         has_native_deps: false,
     };
-    let index = build_class_index(&env, &dep_ctx, &default_options(), false).unwrap();
+    let index = build_class_index(&build_env, &dep_ctx, &default_options(), false).unwrap();
     let protocol_hashes = crate::commands::util::protocol_hashes(
         &index.all_protocol_defs,
         index.file_protocol_uses.values().flatten(),
         None,
     );
-    let pairs = compute_file_module_pairs(&env).unwrap();
-    fs::create_dir_all(&env.build_dir).unwrap();
+    let pairs = compute_file_module_pairs(&build_env).unwrap();
+    fs::create_dir_all(&build_env.build_dir).unwrap();
     let changes = detect_changes(
-        &env.source_files,
-        &env.build_dir,
+        &build_env.source_files,
+        &build_env.build_dir,
         &pairs,
         false,
         &index.source_hashes,
@@ -998,9 +998,9 @@ fn detect_and_record(project: &Utf8Path) -> (Vec<String>, Vec<String>) {
         },
     );
     for (_, module, _) in &pairs {
-        write_test_file(&env.build_dir.join(format!("{module}.beam")), "BEAM");
+        write_test_file(&build_env.build_dir.join(format!("{module}.beam")), "BEAM");
     }
-    save_as_build(&env.build_dir, &pairs, &changes.source_hashes);
+    save_as_build(&build_env.build_dir, &pairs, &changes.source_hashes);
     let names = |files: &[Utf8PathBuf]| {
         let mut v: Vec<String> = files
             .iter()

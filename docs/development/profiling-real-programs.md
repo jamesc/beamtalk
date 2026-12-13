@@ -468,6 +468,95 @@ scratch copy.
 The numbers in [`perf-after-port.md`](perf-after-port.md) are from the old backend and are
 historical; they are not comparable.
 
+### BEAM compile breakdown (BT-5993)
+
+Release compiler, main `7412750`, 4 vCPU, exdura with its tests (89 modules, 26.1 MB of `.core`
+for 2.3 MB of `.beam`). `beamtalk build` already runs one warm `beamtalk_build_worker` BEAM node
+that compiles in memory (`core_scan`, `core_parse`, `compile:forms`) on one worker per scheduler,
+so "one warm in-VM compile server" was not an option left to try: the 8.3 s is that server.
+Per-module numbers below are one process, one module at a time, OTP 28.5, after a 3-module warm-up.
+
+**Where the time goes, per phase** (sum over the 89 modules, one process): `core_scan` 4.9 s,
+`core_parse` 0.7 s, `compile:forms` 11.3 s; 16.8 s in all. Inside `compile:forms` for the largest
+module (`workflow_engine`, 2.4 MB `.core`, `erlc +time`): `beam_ssa_opt` 1.75 s of about 3.0 s
+(58%; its sub-passes `ssa_opt_dead` 20%, `ssa_opt_live` 13%, `ssa_opt_alias` 6%, `ssa_opt_cse` 6%),
+`parse_core` 0.66 s (22%), everything else under 0.11 s each.
+
+**What makes a module slow: its size, and most of the size is metadata.** Compile time follows
+`.core` size (R² 0.86 against `.core` bytes, 0.82 against `.beam` bytes; scan time R² 0.99).
+78% of the `.core` text (20.4 of 26.1 MB) is Core Erlang binary literals written one segment per
+byte, `#<104>(8,1,'integer',['unsigned'|['big']])`, about 48 bytes of text per byte of data. They are
+the class metadata that `register_class/0` carries: `methodSource` (1.4 MB in `workflow_engine`
+alone), `methodDocs` (0.4 MB), `methodSignatures` (0.1 MB), `classDoc`, `classMethodSource`. The
+`-| [line, file]` annotations are 2.9% of the text and are not the cause. The six slowest modules
+are 44% of the total time (`workflow_engine` 2.3 s, `workflow_context` 1.7 s, `event_store` 1.3 s,
+`exdura_http_server` 0.95 s, then two test files); 34 source modules take 9.2 s and the 55 test
+modules 7.6 s.
+
+To size the metadata share, the same 89 `.core` files were rewritten with every byte-segment binary
+replaced by one segment (not a candidate change, only a measurement), and compiled on 4 workers
+(wall ms, median of 3, scan + parse + compile):
+
+| `.core` | default flags | `no_ssa_opt` |
+|---|---|---|
+| as generated (26.1 MB) | 5706 | 2815 |
+| metadata binaries removed (5.9 MB) | 4366 | 1376 |
+
+**`erlc` flags**, same harness, as generated, median of 3 (wall ms):
+
+| flags | wall | vs default |
+|---|---|---|
+| default (`debug_info`, `clint`) | 5706 | |
+| `no_ssa_opt` | 2815 | -51% |
+| `no_copt` | 5662 | -1% |
+| `no_bool_opt` | 5500 | -4% |
+| `no_type_opt` | 5285 | -7% |
+| `no_share_opt` | 6143 | +8% |
+| `no_bsm_opt` | 6483 | +14% |
+| `no_ssa_opt` + `no_copt` + `no_bool_opt` + `no_type_opt` + `no_bsm_opt` + `no_share_opt` | 2815 | -51% |
+| `no_ssa_opt` + `no_postopt` | 2936 | -49% |
+
+Only `no_ssa_opt` matters; the other flags are inside the run-to-run spread or make it slower
+(`no_bsm_opt`, `no_share_opt` leave work for later passes), and adding them to `no_ssa_opt`
+saves nothing.
+
+**Benchmarks and profiling need the optimised profile (BT-6099).** The dev profile is not
+representative of run-time speed: on `benchmarks/vs-elixir` row 11f (`[a > i] whileTrue:` in
+`timesRepeat:`) it measured 191 ns, 20 reductions, 27 words against 60 ns, 19 reductions, 7 words
+with the same `.core` and full `erlc` passes, because the loop-exit map, tuple and `maps:get` are no
+longer optimised away. Build with `beamtalk build --optimize` (or `run`/`test --optimize`) before
+measuring. `benchmarks/vs-elixir/run.sh`, `benchee.sh`, `benchmarks/dispatch-overhead/run.sh` and
+the `runtime/perf/real_programs` and `runtime/perf/actor_real_bench` build scripts do this, and
+the first three print the profile in their header. Results from before BT-5993 landed, or taken
+without `--optimize`, are not comparable. `toolchain.py` deliberately keeps the dev profile: it
+measures build time.
+
+**Decision: the default (dev) build passes `no_ssa_opt`; `beamtalk release` and
+`beamtalk build --escript` do not.** Behaviour is the same (the SSA optimiser only rewrites code;
+the stdlib, BUnit, test-corpus, exdura and symphony suites pass), the generated code is slower, and
+the stamp records the profile so the two never share beams. Measured with the CLI, same machine,
+each binary run back to back after a warm-up build, median of 5 (min–max):
+
+| package | `build --force` before | `build --force` after | 1-file `build` before | 1-file `build` after |
+|---|---|---|---|---|
+| bank (6 files) | 953 ms (921–1016) | 782 ms (760–856) | 839 ms | 765 ms |
+| gof-patterns (35) | 1249 ms (1136–1370) | 1060 ms (984–1083) | 678 ms | 625 ms |
+| exdura with tests (89) | 8579 ms (8458–9629) | 6175 ms (6036–6415) | 1163 ms | 1251 ms |
+
+exdura `build --force` is 28% faster. The one-file rebuild is already dominated by the fixed
+startup cost and does not move (exdura reads 8% slower, inside the spread of the two runs). One
+caveat on method: the two binaries have different build identities, so the first build after
+switching rebuilds every dependency (about 25 s on exdura) and was discarded; alternating the
+binaries run by run measures that rebuild, not the compile.
+
+**What is left, and what this did not try.** After `no_ssa_opt` the remaining BEAM time is mostly
+the metadata text itself: scanning and parsing 20 MB of per-byte segments costs about 1.4 s of
+the 2.8 s (table above). Emitting the metadata as `call 'erlang':'list_to_binary'("...")` instead
+compiles to the same literal (checked on a small module: `erlc` folds it to a `{literal, <<...>>}`)
+and is about 4 bytes of text per byte of data instead of 48, and would also shorten release builds.
+It changes the generated `.core` of every class, so it touches hundreds of codegen snapshots, and
+it was left for its own change.
+
 ## What was not measured
 
 - `perf` and flame graphs: there is no `perf` binary in this environment and no installable one
@@ -503,7 +592,7 @@ Filed in Linear as children of BT-3695 (team BT, labels: area, size, `Improvemen
 | BT-5988 | `beamtalk_primitive:send/3` probes `function_exported/3` on every send | M | `beamtalk_primitive` 20.4% gof-patterns, 9.1% sicp; 1.0M `function_exported` calls | resolve the dispatch module per class, not per send |
 | BT-5989 | BUnit runner and exception frames: file-system and code-server traffic | S | `prim_file` 33–58% and `erl_prim_loader` 31% of in-process test time | cache cwd per exception render, memoise `is_class_module/1`, find the per-round module reload |
 | BT-5990 | `beamtalk check`/`build`/`test` boot `erl` twice (~450 ms) | S | 93% of `check` on a small package | read the OTP version from `releases/<N>/OTP_VERSION` and the `erts-` directory |
-| BT-5993 | erlc is most of a package `build --force` | M | exdura: 15.9 s single-process erlc against 8.3 s parallel build and 1.0 s `check` | per-module erlc breakdown, then dev-profile flags or smaller generated metadata |
+| BT-5993 | erlc is most of a package `build --force` | M | exdura: 15.9 s single-process erlc against 8.3 s parallel build and 1.0 s `check` | done: dev profile passes `no_ssa_opt`, exdura `build --force` 8.6 s to 6.2 s (see BEAM compile breakdown) |
 
 Below the threshold but worth knowing: `beamtalk_announcements:subscribed_classes_from/2` is a
 3.3% ETS scan in bank on every actor spawn or stop; `beamtalk_class_dispatch:class_send` costs

@@ -9,7 +9,8 @@ use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_bool, term_
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, analyse_module, class_name_pairs, extract_class_indexes,
+    AmbientContext, analyse_module, class_name_pairs, codegen_package, extract_class_indexes,
+    share_classes,
 };
 use crate::decode::{
     extract_class_hierarchy, extract_known_type_aliases, extract_protocol_registry, merge_method,
@@ -21,6 +22,7 @@ use crate::respond::{
     compile_method_diagnostic_response, compile_method_ok_response, diagnostic_error_response,
     error_response, format_codegen_error, method_signature_terms, with_verifier_warnings,
 };
+use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -169,7 +171,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let stdlib_mode = map_get(request, "stdlib_mode")
         .and_then(term_to_bool)
         .unwrap_or(false);
-    let pre_class_hierarchy = extract_class_hierarchy(request);
+    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
     // See `handle_compile`'s equivalent comment — a `compile_method`
     // patch is a class-defining/-patching compile too, so it needs the
     // ambient protocol cache for the same reason.
@@ -278,8 +280,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // routing. `unparse_module` round-trips a valid module, so the re-parse is
     // clean; a non-empty diag list here means an unparser regression.
     let merged_tokens = beamtalk_core::source_analysis::lex_with_eof(&merged_class_source);
-    let (mut merged_module, merged_parse_diags) =
-        beamtalk_core::source_analysis::parse(merged_tokens);
+    let (merged_module, merged_parse_diags) = beamtalk_core::source_analysis::parse(merged_tokens);
     // `unparse_module` round-trips a valid module, so a non-empty diag list here is
     // an unparser regression, not user error. Fail loudly in debug (CI/tests); in
     // release, surface an internal error rather than leaking parse diagnostics —
@@ -330,25 +331,24 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    line) while rarer class-context errors keep their merged-source line — all
     //    accurate and in-range.
     // `compute_diagnostics_and_analysis` additionally returns the
-    // full `AnalysisResult` for the already-merged `merged_module` — no
-    // further mutation happens before the codegen call below, so it's always
-    // safe to thread through via `CodegenOptions::with_analysis`.
+    // full `AnalysedModule` for the already-merged `merged_module`: its prepared
+    // tree is what codegen compiles below.
+    // Single-method patching does not yet carry a cross-file protocol's full
+    // AST in (ADR 0127 §10a, BT-3593 left this to a follow-up: `P >> sel`
+    // live-patching, not the whole-file reload fan-out this issue covers): a
+    // class whose OWN `uses:` names a protocol defined in another file keeps
+    // resolving that `uses:` against its already-flattened, previously-installed
+    // body only, same as before.
+    let analysis_package = PackageContext::new()
+        .with_shared_classes(pre_class_hierarchy.clone())
+        .with_protocols(pre_loaded_protocols)
+        .with_aliases(pre_loaded_aliases.clone());
     let (all_diagnostics, analysis) = analyse_module(
         &merged_module,
         merged_parse_diags,
         AmbientContext {
             known_vars: &[],
-            class_hierarchy: pre_class_hierarchy.clone(),
-            protocols: pre_loaded_protocols,
-            // Single-method patching does not yet carry a cross-file
-            // protocol's full AST in (ADR 0127 §10a, BT-3593 left this to a
-            // follow-up: `P >> sel` live-patching, not the whole-file reload
-            // fan-out this issue covers) — a class whose OWN `uses:` names a
-            // protocol defined in another file keeps resolving that `uses:`
-            // against its already-flattened, previously-installed body only,
-            // same as before this parameter existed.
-            protocol_defs: Vec::new(),
-            aliases: pre_loaded_aliases.clone(),
+            package: &analysis_package,
             scope: &scope,
             stdlib_mode,
             stdlib_shadowing: false,
@@ -378,26 +378,22 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let classes = class_name_pairs(&merged_module);
     let warning_msgs = warnings_from_diag_infos(&warnings);
 
-    // Prepare the AST at the driver boundary using the same
-    // still-trustworthy analysis (computed on `merged_module` with no
-    // mutation since) handed off to codegen just below — codegen no longer
-    // schedules this writeback itself in that case.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(
-        &mut merged_module,
-        &analysis,
-    );
+    // Lower the analysed (prepared) tree at the driver boundary; codegen
+    // compiles it as is.
+    let mut analysis = analysis;
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
     let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&merged_class_source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
-        .with_class_hierarchy(pre_class_hierarchy)
-        .with_pre_loaded_aliases(pre_loaded_aliases)
-        .with_source_path_opt(embedded_path.as_deref())
-        // `analysis` was computed on `merged_module` with no
-        // mutation since — always safe to hand off.
-        .with_analysis(analysis);
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-        &merged_module,
+        .with_package(codegen_package(
+            &pre_class_hierarchy,
+            pre_loaded_aliases,
+            ProtocolSourceMap::new(),
+        ))
+        .with_source_path_opt(embedded_path.as_deref());
+    match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+        analysis,
         codegen_options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_method_ok_response(

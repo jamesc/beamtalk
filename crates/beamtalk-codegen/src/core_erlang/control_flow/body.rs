@@ -21,7 +21,7 @@
 
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
-    VersionPrefix, VersionedVar,
+    VersionPrefix, VersionedVar, tuple_with_tail,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;
@@ -220,9 +220,14 @@ impl CoreErlangGenerator {
                 kind.result_item(),
                 span,
             ));
+            // BT-6096: `SelfVt` rides the `{Acc, Self}` wrapper
+            // (`FoldFamilySlots`); any other family has no slot.
             locals_errors.extend(threaded_ir::verify_tuple_acc_no_family(
                 &mode,
-                plan.threaded_families().as_slice().is_empty(),
+                plan.threaded_families()
+                    .as_slice()
+                    .iter()
+                    .all(|family| *family == VersionPrefix::SelfVt),
                 span,
             ));
             Self::carry_fold_families(&mut stmts, family_params, frame)?;
@@ -446,6 +451,31 @@ impl CoreErlangGenerator {
                 return;
             }
         }
+    }
+
+    /// The `produces` entries a Letrec loop's captured storage families
+    /// contribute (BT-3515, BT-6096): one `Gensym`-seeded loop parameter per
+    /// family, after rebasing the body's own first `Bind` of that family onto
+    /// it ([`Self::rebase_loop_seed`]). The one place both letrec shapes
+    /// (`StateAcc` and `DirectParams`) turn `family_params` into the
+    /// `produces` the verifier's carried-family checks read.
+    pub(super) fn carried_family_produces(
+        body_stmts: &mut [ThreadedStmt],
+        family_params: &[super::plan::LoopFamilyParam],
+        frame: FrameId,
+    ) -> Vec<VersionedVar> {
+        family_params
+            .iter()
+            .map(|param| {
+                // ADR 0111 Addendum 15: see `Self::rebase_loop_seed` for why
+                // this entry is `Gensym`-seeded, never the method's live
+                // (possibly nonzero) version.
+                let real_seed = param.real_seed(frame);
+                let gensym_seed = param.gensym_seed(frame);
+                Self::rebase_loop_seed(body_stmts, &real_seed, &gensym_seed);
+                gensym_seed
+            })
+            .collect()
     }
 
     /// The per-statement lowering pass behind [`Self::generate_letrec_body_ir`]
@@ -973,8 +1003,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     // predicate-based selectors — bind predicate result
                     if let Some(pv) = pred_var {
                         let result_var = self.fresh_temp_var("CondVal");
@@ -1091,6 +1120,7 @@ impl CoreErlangGenerator {
                 pred_var,
                 flags.has_mutations,
                 &rhs_var,
+                plan,
                 span,
             );
         }
@@ -1196,6 +1226,7 @@ impl CoreErlangGenerator {
             is_last,
             span,
             frame,
+            plan,
             kind,
             pred_var,
             ..
@@ -1210,7 +1241,7 @@ impl CoreErlangGenerator {
         // `thread_ahead` step).
         let field_val_var = self.lower_field_assignment_bind(expr, frame, span, stmts)?;
         if is_last {
-            self.lower_field_assign_last_expr(stmts, kind, pred_var, &field_val_var, span);
+            self.lower_field_assign_last_expr(stmts, kind, pred_var, plan, &field_val_var, span);
         }
         Ok(())
     }
@@ -1250,9 +1281,19 @@ impl CoreErlangGenerator {
         stmts: &mut Vec<ThreadedStmt>,
         kind: &BodyKind,
         pred_var: Option<&String>,
+        plan: &ThreadingPlan,
         last_val: &str,
         span: Span,
     ) {
+        if plan.use_tuple_acc {
+            // BT-6096: a tuple-acc fold whose last statement writes a field
+            // (its `Self` rides the `{Acc, Self}` wrapper, not the
+            // accumulator): the accumulator is the locals' repack, exactly as
+            // after a trailing `name := value`. The written value is the
+            // statement's value (`last_val`).
+            self.lower_local_assign_last_expr(stmts, kind, pred_var, plan, Some(last_val), span);
+            return;
+        }
         match kind {
             BodyKind::FoldlDo => {
                 stmts.push(Self::fold_accumulator(
@@ -1278,8 +1319,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1343,8 +1383,7 @@ impl CoreErlangGenerator {
                 | BodyKind::FoldlTakeWhile { .. }
                 | BodyKind::FoldlDropWhile { .. }
                 | BodyKind::FoldlPartition { .. }
-                | BodyKind::FoldlGroupBy { .. }
-                | BodyKind::FoldlSort { .. } => {
+                | BodyKind::FoldlGroupBy { .. } => {
                     if let Some(pv) = pred_var {
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
@@ -1360,7 +1399,7 @@ impl CoreErlangGenerator {
                         plan.fold_carry(),
                         FoldAccValue::opaque(docvec![
                             " ",
-                            form::tuple([leaf::var(val.to_string()), vars_doc]),
+                            tuple_with_tail([leaf::var(val.to_string())], &vars_doc),
                         ]),
                         span,
                     ));
@@ -1397,8 +1436,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![
@@ -1428,6 +1466,11 @@ impl CoreErlangGenerator {
     /// The `is_last` tail of a destructuring assignment `{a, b} := expr`,
     /// whose value is its right-hand side `rhs_var` (BT-3889): the element
     /// `collect:` gathers, the `inject:into:` accumulator, or the predicate.
+    ///
+    /// BT-6033: a tuple-accumulator fold carries the destructured locals in
+    /// its tuple accumulator exactly as a trailing `name := value` does, so
+    /// the tail is the same repack with the right-hand side as the value.
+    #[allow(clippy::too_many_arguments)]
     fn lower_destructure_last_expr(
         &self,
         stmts: &mut Vec<ThreadedStmt>,
@@ -1435,8 +1478,13 @@ impl CoreErlangGenerator {
         pred_var: Option<&String>,
         has_mutations: bool,
         rhs_var: &str,
+        plan: &ThreadingPlan,
         span: Span,
     ) {
+        if plan.use_tuple_acc {
+            self.lower_local_assign_last_expr(stmts, kind, pred_var, plan, Some(rhs_var), span);
+            return;
+        }
         match kind {
             BodyKind::FoldlDo => {
                 stmts.push(Self::fold_accumulator(
@@ -1464,8 +1512,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if let Some(pv) = pred_var {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
@@ -1667,8 +1714,7 @@ impl CoreErlangGenerator {
             | BodyKind::FoldlTakeWhile { .. }
             | BodyKind::FoldlDropWhile { .. }
             | BodyKind::FoldlPartition { .. }
-            | BodyKind::FoldlGroupBy { .. }
-            | BodyKind::FoldlSort { .. } => {
+            | BodyKind::FoldlGroupBy { .. } => {
                 if is_last {
                     if let Some(pv) = pred_var {
                         // This is the exact shape a `select:` predicate
@@ -1696,7 +1742,7 @@ impl CoreErlangGenerator {
                         let vars_doc = plan.current_vars_doc(self);
                         stmts.push(Self::fold_accumulator(
                             plan.fold_carry(),
-                            FoldAccValue::opaque(form::tuple([leaf::var(acc_var), vars_doc])),
+                            FoldAccValue::opaque(tuple_with_tail([leaf::var(acc_var)], &vars_doc)),
                             span,
                         ));
                     } else {

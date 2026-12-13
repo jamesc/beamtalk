@@ -34,42 +34,18 @@ pub struct ClassHierarchyContext {
     /// Maps class names to their direct superclass names.
     /// E.g., `"MyChild"` → `"MyParent"`.
     pub class_superclass_index: std::collections::HashMap<String, String>,
-    /// Full `ClassInfo` entries from all source files in the compilation unit.
-    /// Injected into the type checker's hierarchy during Pass 2 so cross-file
-    /// method resolution works without reading BEAM files.
-    pub pre_loaded_classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    /// Full `ProtocolInfo` entries from other source files in the compilation
-    /// unit (e.g. `BUnit` fixtures). Seeded into the protocol registry during
-    /// semantic analysis so the unresolved-class validator and type checker
-    /// recognise protocol names defined outside the current module.
-    pub pre_loaded_protocols:
-        Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of carried protocols from other source files in
-    /// the compilation unit, or from a resolved dependency (ADR 0127 §10a;
-    /// BT-3591) — the trait-flattening counterpart to `pre_loaded_protocols`
-    /// above. `pre_loaded_protocols` carries name/signature metadata only,
-    /// enough for conformance resolution; flattening a
-    /// cross-file or cross-package `uses:` needs the provided methods'
-    /// actual bodies, which only live here.
-    pub pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
-    /// Source file (path + text) each protocol in `pre_loaded_protocol_defs`
-    /// was parsed from (ADR 0127 §3, "Source locations"; BT-3625). Codegen
-    /// maps a flattened provision's spans through this so BEAM line
-    /// annotations and stack traces point at the protocol file rather than
-    /// at the using class's own file.
-    pub pre_loaded_protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
-    /// Type alias declarations (`type Name = ...`) from other source files in
-    /// the same package (ADR 0108). Seeded into the `AliasRegistry`
-    /// during semantic analysis so a cross-file alias reference resolves
-    /// through `resolve_type_annotation` instead of staying an opaque,
-    /// unresolved name. Structurally a `ctx.hierarchy.*` field like
-    /// `pre_loaded_protocols` above, but populated differently in practice:
-    /// the CLI build path (`execute_build_passes`) leaves `pre_loaded_protocols`
-    /// empty while fully populating `pre_loaded_aliases` from every source
-    /// file in the compilation unit, including the file being compiled —
-    /// `analyse_full`'s merge order lets the module's own declaration take
-    /// precedence over its duplicate pre-loaded entry.
-    pub pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
+    /// The package-level knowledge every file of the build is analysed and
+    /// generated against, shared by all of them: the `ClassInfo`s of all source
+    /// files in the compilation unit and of the dependencies (injected into
+    /// each file's hierarchy so cross-file method resolution works without
+    /// reading BEAM files), cross-file protocols (metadata, and the ASTs
+    /// `uses:` flattening needs, with the file each was parsed from) and type
+    /// aliases. See [`PackageContext`](beamtalk_core::semantic_analysis::PackageContext)
+    /// for what each list means. Built once per build; the CLI build path
+    /// leaves the protocol metadata empty and fills the aliases from every
+    /// source file in the unit, including the file being compiled, since
+    /// analysis lets the module's own declaration win.
+    pub package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
 }
 
 /// Compilation context bundling hierarchy data with dependency resolution settings.
@@ -179,6 +155,22 @@ impl ProvisionSink {
     }
 }
 
+/// What [`write_core_erlang_with_bindings`] compiles: exactly one tree, so a
+/// module and an analysis from different sources cannot be paired by mistake.
+///
+/// `analysed` is the output of
+/// [`analyse_full`](beamtalk_core::semantic_analysis::analyse_full), lowered
+/// for codegen; codegen compiles its prepared tree and consumes its class
+/// hierarchy, semantic facts and inferred return types. `Written` is the
+/// self-sufficient path: codegen derives all of that itself.
+#[derive(Debug)]
+pub enum CoreErlangInput<'a> {
+    /// A module with no analysis: codegen analyses it itself.
+    Written(&'a beamtalk_core::ast::Module),
+    /// A lowered analysed module (the build pipeline).
+    Analysed(Box<beamtalk_core::semantic_analysis::AnalysedModule>),
+}
+
 /// Writes Core Erlang code with primitive bindings.
 ///
 /// ADR 0007 Phase 3: Same as [`write_core_erlang`] but accepts
@@ -193,7 +185,7 @@ impl ProvisionSink {
 /// or the output file cannot be written.
 #[allow(clippy::too_many_arguments)]
 pub fn write_core_erlang_with_bindings(
-    module: &beamtalk_core::ast::Module,
+    input: CoreErlangInput<'_>,
     module_name: &str,
     output_path: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
@@ -201,7 +193,6 @@ pub fn write_core_erlang_with_bindings(
     hierarchy: &ClassHierarchyContext,
     source: Option<(&str, Option<&str>)>,
     native_type_registry: Option<std::sync::Arc<NativeTypeRegistry>>,
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
     validate_module_name(module_name)?;
 
@@ -209,37 +200,32 @@ pub fn write_core_erlang_with_bindings(
         Some((text, path)) => (Some(text), path),
         None => (None, None),
     };
-    let mut codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
         .with_bindings(bindings.clone())
         .with_source_opt(source_text)
         .with_stdlib_mode(options.stdlib_mode)
         .with_class_module_index(hierarchy.class_module_index.clone())
         .with_class_superclass_index(hierarchy.class_superclass_index.clone())
         .with_source_path_opt(source_path)
-        .with_class_hierarchy(hierarchy.pre_loaded_classes.clone())
-        // Thread cross-module type aliases through to codegen so
-        // an alias-typed annotation referencing a `type Name = ...` from
-        // another module in the same compilation unit resolves to a
-        // `user_type` reference in generated `-spec`/`-type` attributes
-        // instead of falling through to `any()` — mirrors
-        // `pre_loaded_classes` immediately above.
-        .with_pre_loaded_aliases(hierarchy.pre_loaded_aliases.clone())
-        .with_protocol_sources(hierarchy.pre_loaded_protocol_sources.clone())
+        // The package's classes and cross-module type aliases (so an
+        // alias-typed annotation referencing a `type Name = ...` from another
+        // module in the same compilation unit resolves to a `user_type`
+        // reference in generated `-spec`/`-type` attributes instead of falling
+        // through to `any()`): one shared context, not a copy per file. The
+        // generator still copies the protocol sources out of it per file.
+        .with_package(std::sync::Arc::clone(&hierarchy.package))
         .with_native_type_registry(native_type_registry)
         // ADR 0098 Phase 3: bake the producing-toolchain identity into __beamtalk_meta.
         .with_provenance(
             env!("BEAMTALK_VERSION"),
             crate::commands::build_stamp::current_otp_version(),
         );
-    // Thread the driver's already-computed semantic analysis (class
-    // hierarchy, semantic facts, inferred method return types) into codegen
-    // when the caller ran `analyse_full` itself (via
-    // `compute_project_diagnostics_with_analysis`) — avoids codegen re-deriving
-    // all three from scratch, including a second full type-checking pass.
-    if let Some(analysis) = analysis {
-        codegen_options = codegen_options.with_analysis(analysis);
-    }
-    write_core_erlang_with_options(module, codegen_options, output_path)
+    // When the caller ran `analyse_full` itself (via
+    // `compute_project_diagnostics_with_analysis`), codegen compiles the
+    // analysed module's prepared tree and consumes its class hierarchy,
+    // semantic facts and inferred method return types instead of re-deriving
+    // all of them, including a second full type-checking pass.
+    write_core_erlang_with_options(input, codegen_options, output_path)
 }
 
 /// Generates Core Erlang with fully prepared `codegen_options` and writes it,
@@ -249,14 +235,27 @@ pub fn write_core_erlang_with_bindings(
 /// Split out of [`write_core_erlang_with_bindings`] so a test can inject a
 /// verifier violation through the options.
 fn write_core_erlang_with_options(
-    module: &beamtalk_core::ast::Module,
+    input: CoreErlangInput<'_>,
     codegen_options: beamtalk_codegen::core_erlang::CodegenOptions,
     output_path: &Utf8Path,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    let (core_erlang, verifier_diagnostics) =
-        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
-            .into_diagnostic()
-            .wrap_err("Failed to generate Core Erlang")?;
+    let generated = match input {
+        CoreErlangInput::Analysed(analysed) => {
+            beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+                *analysed,
+                codegen_options,
+            )
+        }
+        CoreErlangInput::Written(module) => {
+            beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
+                module,
+                codegen_options,
+            )
+        }
+    };
+    let (core_erlang, verifier_diagnostics) = generated
+        .into_diagnostic()
+        .wrap_err("Failed to generate Core Erlang")?;
 
     write_core_erlang_bytes(&core_erlang, output_path)?;
     Ok(verifier_diagnostics)
@@ -348,7 +347,7 @@ pub(crate) fn diagnostics_are_errors(
 /// This is the analysis front-half of [`compile_source_with_bindings`],
 /// extracted so `beamtalk check` runs byte-identical checker diagnostics
 /// without emitting bytecode: `build` feeds the returned `Module` +
-/// `AnalysisResult` into Core Erlang codegen, while `check` stops here.
+/// `AnalysedModule` into Core Erlang codegen, while `check` stops here.
 /// `cached_ast` reuses Pass 1's pre-parsed source + `Module` when available,
 /// exactly as the build path does.
 pub(crate) fn analyse_source_with_bindings(
@@ -360,7 +359,7 @@ pub(crate) fn analyse_source_with_bindings(
     String,
     beamtalk_core::ast::Module,
     Vec<beamtalk_core::source_analysis::Diagnostic>,
-    beamtalk_core::semantic_analysis::AnalysisResult,
+    beamtalk_core::semantic_analysis::AnalysedModule,
 )> {
     // Reuse pre-parsed source + AST from Pass 1 when available,
     // otherwise read and parse from disk (single-file mode, REPL, etc.).
@@ -398,23 +397,14 @@ pub(crate) fn analyse_source_with_bindings(
     // Unified post-analysis diagnostic pipeline.
     // Semantic analysis + all post-analysis passes + @expect suppression are now
     // handled by a single function shared between CLI and LSP.
-    let cross_file_classes =
-        beamtalk_core::semantic_analysis::ClassHierarchy::cross_file_class_infos(
-            &ctx.hierarchy.pre_loaded_classes,
-            &module,
-        );
     let diag_ctx = beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext {
         options: options.clone(),
-        cross_file_classes,
-        pre_loaded_protocols: ctx.hierarchy.pre_loaded_protocols.clone(),
-        pre_loaded_protocol_defs: ctx.hierarchy.pre_loaded_protocol_defs.clone(),
-        pre_loaded_protocol_sources: ctx.hierarchy.pre_loaded_protocol_sources.clone(),
-        // Cross-file/package type aliases from Pass 1 — see
-        // `ClassHierarchyContext::pre_loaded_aliases`'s doc. `analyse_full`
-        // filters out any name the current module redeclares itself, so no
-        // "current file's own aliases" pre-filter is needed here (mirrors
-        // `pre_loaded_protocols` immediately above).
-        pre_loaded_aliases: ctx.hierarchy.pre_loaded_aliases.clone(),
+        // The package's classes, protocols and cross-file/package type aliases
+        // from Pass 1, shared by every file. Analysis leaves out the classes
+        // this file declares itself (`exclude_own_classes`) and the module's
+        // own aliases, so no per-file filtered copy is made.
+        package: Some(&ctx.hierarchy.package),
+        exclude_own_classes: true,
         native_type_registry: ctx.native_type_registry.clone(),
         dep_registry: ctx.dep_registry,
         strict_deps: ctx.strict_deps,
@@ -452,7 +442,7 @@ pub(crate) fn analyse_source_with_bindings(
     // suppresses that provision's diagnostic here, on the using file's copy,
     // before it is cached, counted or published in the protocol's file.
     beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
-        &ctx.hierarchy.pre_loaded_protocol_defs,
+        ctx.hierarchy.package.protocol_defs(),
         &mut diagnostics,
     );
 
@@ -469,7 +459,7 @@ pub(crate) fn analyse_source_with_bindings(
         );
         ctx.provision_sink.report(
             &diagnostics,
-            &ctx.hierarchy.pre_loaded_protocol_sources,
+            ctx.hierarchy.package.protocol_sources(),
             options,
         );
     }
@@ -504,7 +494,7 @@ pub(crate) fn compile_source_with_bindings(
     // Analysis (lex/parse, `@primitive` validation, semantic analysis +
     // post-analysis passes, `@expect` suppression, diagnostic printing) is
     // shared with `beamtalk check` — see [`analyse_source_with_bindings`].
-    let (source, mut module, diagnostics, analysis_result) =
+    let (source, _module, diagnostics, mut analysis_result) =
         analyse_source_with_bindings(source_path, options, ctx, cached_ast)?;
 
     // Fail on the same diagnostics `beamtalk check` fails on — see
@@ -528,57 +518,33 @@ pub(crate) fn compile_source_with_bindings(
     let embed_source_path =
         beamtalk_project::package::embedded_source_path(source_path.as_std_path());
     let embed_source_path = Some(embed_source_path.as_str());
-    // Build a codegen-specific hierarchy with every pre-loaded class,
-    // *unfiltered*: unlike analysis's `cross_file_classes`, codegen also needs
-    // the entries sharing a name with this file's own classes, because a
-    // dependency exporting the same name is a runtime collision that keeps
-    // sealed-Value sends to it dynamic (BT-4151). Folding them into the
-    // hierarchy is still a no-op — codegen's `add_from_beam_meta` only fills
-    // vacant names, and this file's classes already occupy theirs.
-    // `pre_loaded_aliases` is likewise unfiltered — it already includes the current file's own aliases (see
-    // `ClassHierarchyContext::pre_loaded_aliases`'s doc), and codegen's merge
+    // Codegen takes the whole shared package context, *unfiltered*: unlike
+    // analysis (`exclude_own_classes`), codegen also needs the entries sharing
+    // a name with this file's own classes, because a dependency exporting the
+    // same name is a runtime collision that keeps sealed-Value sends to it
+    // dynamic (BT-4151). Folding them into the hierarchy is still a no-op:
+    // codegen only fills vacant names, and this file's classes already occupy
+    // theirs. The aliases are likewise unfiltered: they include the current
+    // file's own, and codegen's merge
     // (`AliasRegistry::from_module_declarations_with_pre_loaded`) lets the
-    // module's own declaration take precedence over its duplicate pre-loaded
-    // entry, mirroring how semantic analysis's `AnalysisContext::pre_loaded_aliases`
-    // already handles the same list.
-    let codegen_hierarchy = ClassHierarchyContext {
-        class_module_index: ctx.hierarchy.class_module_index.clone(),
-        class_superclass_index: ctx.hierarchy.class_superclass_index.clone(),
-        pre_loaded_classes: ctx.hierarchy.pre_loaded_classes.clone(),
-        pre_loaded_aliases: ctx.hierarchy.pre_loaded_aliases.clone(),
-        pre_loaded_protocol_sources: ctx.hierarchy.pre_loaded_protocol_sources.clone(),
-        ..ClassHierarchyContext::default()
-    };
-    // Prepare the AST (inferred return types, supervisor_kind,
-    // class_kind) at the driver boundary, using the same `AnalysisResult`
-    // handed off to codegen below via `Some(analysis_result)` — nothing
-    // mutates `module` between `compute_project_diagnostics_with_analysis`
-    // above and here, so `analysis_result` is always trustworthy (mirrors
-    // the "guaranteed no-op" reasoning in the `with_analysis` comment below).
-    // Codegen no longer schedules this writeback itself for a handed-off,
-    // still-trustworthy analysis — see `generate_module_with_warnings`.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(
-        &mut module,
-        &analysis_result,
-    );
+    // module's own declaration win, as semantic analysis does. Codegen
+    // therefore takes `ctx.hierarchy` as it is.
+    // Lower the analysed (prepared) tree at the driver boundary: inferred
+    // return types, supervisor_kind, class_kind. Nothing mutates it between
+    // `compute_project_diagnostics_with_analysis` above and here.
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis_result);
     let verifier_diagnostics = write_core_erlang_with_bindings(
-        &module,
+        // Hand off the `AnalysedModule` this function's own
+        // `compute_project_diagnostics_with_analysis` call above already
+        // computed (see below).
+        CoreErlangInput::Analysed(Box::new(analysis_result)),
         module_name,
         core_output,
         options,
         bindings,
-        &codegen_hierarchy,
+        &ctx.hierarchy,
         Some((&source, embed_source_path)),
         ctx.native_type_registry.clone(),
-        // Hand off the `AnalysisResult` this function's own
-        // `compute_project_diagnostics_with_analysis` call above already
-        // computed — `codegen_hierarchy`'s `pre_loaded_classes` above is
-        // `cross_file_classes` (this analysis's
-        // `AnalysisContext::pre_loaded_classes`) plus only entries named like
-        // this file's own classes, so codegen's `add_from_beam_meta` call is
-        // a guaranteed no-op and this handoff always skips the second
-        // type-checking pass for this driver.
-        Some(analysis_result),
     )
     .wrap_err_with(|| format!("Failed to generate Core Erlang for '{source_path}'"))?;
 
@@ -621,14 +587,19 @@ mod tests {
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
 
         let options = beamtalk_codegen::core_erlang::CodegenOptions::new("probe");
-        let clean = write_core_erlang_with_options(&module, options.clone(), &output_path).unwrap();
+        let clean = write_core_erlang_with_options(
+            CoreErlangInput::Written(&module),
+            options.clone(),
+            &output_path,
+        )
+        .unwrap();
         assert!(
             clean.is_empty(),
             "valid program emits no new diagnostics: {clean:?}"
         );
 
         let diags = write_core_erlang_with_options(
-            &module,
+            CoreErlangInput::Written(&module),
             options.with_injected_verifier_violation(),
             &output_path,
         )
@@ -859,7 +830,9 @@ mod tests {
 
         CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_classes: vec![sibling],
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(vec![sibling])
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             diagnostics_overrides: table,

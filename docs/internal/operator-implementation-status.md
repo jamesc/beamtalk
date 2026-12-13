@@ -1,6 +1,6 @@
 # Binary Operator Implementation Status
 
-**Status:** Current - Tracks implementation vs. specification
+**Status:** Current - Tracks implementation vs. specification. Paths were refreshed for BT-6063; line numbers are left out because they drift.
 
 Cross-reference of binary operators documented in Beamtalk specifications versus actual implementation across the codebase.
 
@@ -57,31 +57,32 @@ Binary operators have precedence levels:
 
 ## Implementation Details
 
-### Lexer (crates/beamtalk-core/src/source_analysis/lexer.rs)
+### Lexer (`crates/beamtalk-core/src/source_analysis/lexer.rs`)
 
 **Implemented:**
-- Lines 804-811: Single-char operators: `+`, `-`, `*`, `/`, `<`, `>`, `=`
-- Lines 821-824: Multi-char operators: `<=`, `>=`, `==`, `/=`, `=:=`, `=/=`, `++`
+- Single-char operators: `+`, `-`, `*`, `/`, `<`, `>`, `=`
+- Multi-char operators: `<=`, `>=`, `==`, `/=`, `=:=`, `=/=`, `++`, `**`
 
 **Not Needed:**
 - `!=` - Removed, use `/=` instead
 - `&&`, `||` - Not operators, use `and:` and `or:` keyword messages
 - `and`, `or` - Keyword messages, not binary operators
 
-### Parser (crates/beamtalk-core/src/source_analysis/parser/mod.rs)
+### Parser (`crates/beamtalk-core/src/source_analysis/parser/mod.rs`)
 
-**Implemented** (lines 126-143, `binary_binding_power` function):
-- Precedence 10: `=:=`, `==`, `/=`, `=/=` (equality)
+**Implemented** (`binary_binding_power`):
+- Precedence 10: `=:=`, `==`, `/=`, `=/=` (equality, via `is_equality_operator`)
 - Precedence 20: `<`, `>`, `<=`, `>=` (comparison)
 - Precedence 30: `+`, `-`, `++` (additive and concatenation)
 - Precedence 40: `*`, `/`, `%` (multiplicative)
 - Precedence 50: `**` (exponentiation, right-associative)
+- Two more entries sit below these and are not arithmetic: `->` (association, ADR 0047, precedence 3) and `>>` (method lookup, precedence 5).
 
 **Note:** Lower numbers = lower precedence (inverted from typical convention), but relative order is correct.
 
-### Codegen (crates/beamtalk-core/src/codegen/core_erlang/mod.rs)
+### Codegen (`crates/beamtalk-codegen/src/core_erlang/operators.rs`)
 
-**Implemented** (lines 2457-2521, `generate_binary_op` function):
+**Implemented** (`generate_binary_op`):
 - `+`, `-`, `*`, `/`, `%` → Erlang arithmetic
 - `==` → Erlang loose equality (`==`)
 - `=:=` → Erlang strict equality (`=:=`)
@@ -89,7 +90,7 @@ Binary operators have precedence levels:
 - `=/=` → Erlang strict inequality (`=/=`)
 - `<`, `>`, `<=`, `>=` → Erlang comparison (`<`, `>`, `=<`, `>=`)
 - `++` → String concatenation via `iolist_to_binary`
-- `**` → Exponentiation via `math:pow` + `erlang:round`
+- `**` → Exponentiation via `math:pow` + `erlang:round` (`generate_power_op`)
 
 **Removed:**
 - `!=` → Removed (use `/=` instead)
@@ -97,22 +98,24 @@ Binary operators have precedence levels:
 **Not Operators:**
 - `&&`, `||`, `and:`, `or:` - These are keyword messages with blocks, not binary operators
 
-### Runtime (runtime/src/)
+### Runtime
 
 Binary operators compile to Erlang BIFs or stdlib functions. No runtime implementation needed beyond what Erlang provides.
 
-### REPL (runtime/src/beamtalk_repl_eval.erl)
+### REPL
 
-REPL uses the same codegen path, so operator support matches codegen.
+The REPL uses the same codegen path (through the compiler port), so operator support matches codegen.
 
-### Tests (test-package-compiler/cases/)
+### Tests
+
+Compiler snapshot cases live in `test-package-compiler/cases/`. Language-level operator tests live in `stdlib/test/*.bt` and `stdlib/bootstrap-test/*.btscript`.
 
 **Tested:**
-- `+`, `-`, `*`, `/`, `%` - ✓ Multiple test cases
-- `<`, `>`, `<=`, `>=` - ✓ binary_operators test
-- `=:=`, `==`, `/=`, `=/=` - ✓ binary_operators test
-- `++` - ✓ stdlib_string, binary_operators
-- `and:`, `or:` - ✓ Via stdlib_boolean test
+- `+`, `-`, `*`, `/`, `%` - multiple cases
+- `<`, `>`, `<=`, `>=` - `binary_operators` case
+- `=:=`, `==`, `/=`, `=/=` - `binary_operators` case
+- `++` - `ws_stdlib_string`, `binary_operators`
+- `and:`, `or:` - `ws_stdlib_boolean`
 
 ## Summary
 

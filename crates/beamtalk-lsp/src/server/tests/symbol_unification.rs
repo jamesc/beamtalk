@@ -423,7 +423,7 @@ async fn document_symbol_uses_ast_for_untitled_uri() {
     let path = Utf8PathBuf::from("__untitled__/scratch.bt");
     let source = "Object subclass: Counter\n  increment => 1\n  value => 2";
     {
-        let mut svc = backend.service.lock_recover();
+        let mut svc = backend.service.write_recover();
         svc.update_file(path.clone(), source.to_string());
     }
     {

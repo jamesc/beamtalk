@@ -55,6 +55,7 @@ fn declared_by(package: &str, src: &str) -> Vec<class_hierarchy::ClassInfo> {
 mod abstract_and_native_instantiation;
 mod adr0103_handle_scope_and_sendability;
 mod adr0123_shape_version_and_migrations;
+mod alias_seeding_replay;
 mod analyser_core_and_block_context;
 mod bt4573_setup_cascade_single_diagnostic;
 mod bt5025_cascade_later_messages;
@@ -69,6 +70,7 @@ mod match_arm_analysis;
 mod match_arm_block;
 mod native_actor_subclass;
 mod paren_operand_spans;
+mod recheck_diagnostic_subjects;
 mod same_file_extension_checks;
 mod self_misuse_and_unused_variables;
 mod standalone_e0402;

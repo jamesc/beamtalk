@@ -34,6 +34,7 @@ use crate::semantic_analysis::type_checker::TypeChecker;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Information about a required method in a protocol.
 ///
@@ -333,7 +334,7 @@ impl ProtocolInfo {
 /// semantic analysis alongside the `ClassHierarchy`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProtocolRegistry {
-    protocols: HashMap<EcoString, ProtocolInfo>,
+    protocols: HashMap<EcoString, Arc<ProtocolInfo>>,
     /// Baked stdlib protocols seeded only so annotations and bounds naming
     /// them are checked (BT-5333). Registry-wide scans over *the package's
     /// own* protocols (`respondsTo:` narrowing, the visibility validator)
@@ -399,6 +400,23 @@ impl ProtocolRegistry {
         hierarchy: &ClassHierarchy,
         current_package: Option<&str>,
     ) -> Vec<Diagnostic> {
+        self.add_pre_loaded_shared(
+            protocols.into_iter().map(Arc::new),
+            hierarchy,
+            current_package,
+        )
+    }
+
+    /// [`Self::add_pre_loaded`] for protocols that are already shared (a
+    /// [`PackageContext`](crate::semantic_analysis::PackageContext)'s): the
+    /// registry holds another pointer to the same `ProtocolInfo`, never a copy.
+    /// A first definition of a name wins.
+    pub fn add_pre_loaded_shared(
+        &mut self,
+        protocols: impl IntoIterator<Item = Arc<ProtocolInfo>>,
+        hierarchy: &ClassHierarchy,
+        current_package: Option<&str>,
+    ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         for info in protocols {
             let info = if trait_expansion::is_dependency_shadow(
@@ -407,7 +425,7 @@ impl ProtocolRegistry {
                 current_package,
             ) {
                 match trait_expansion::resolve_stdlib_protocol(&info.name, current_package) {
-                    Some(stdlib) => ProtocolInfo::from_definition(stdlib),
+                    Some(stdlib) => Arc::new(ProtocolInfo::from_definition(stdlib)),
                     None => continue,
                 }
             } else {
@@ -455,15 +473,28 @@ impl ProtocolRegistry {
         hierarchy: &ClassHierarchy,
         current_package: Option<&str>,
     ) -> Vec<Diagnostic> {
+        let shared: Vec<Arc<ProtocolInfo>> = pre_loaded.into_iter().map(Arc::new).collect();
+        self.seed_and_register_module_shared(module, &shared, hierarchy, current_package)
+    }
+
+    /// [`Self::seed_and_register_module`] for protocols that are already
+    /// shared: nothing is copied.
+    pub fn seed_and_register_module_shared(
+        &mut self,
+        module: &Module,
+        pre_loaded: &[Arc<ProtocolInfo>],
+        hierarchy: &ClassHierarchy,
+        current_package: Option<&str>,
+    ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         if !pre_loaded.is_empty() {
             let current_names: std::collections::HashSet<&EcoString> =
                 module.protocols.iter().map(|p| &p.name.name).collect();
-            let cross_file: Vec<_> = pre_loaded
-                .into_iter()
+            let cross_file = pre_loaded
+                .iter()
                 .filter(|p| !current_names.contains(&p.name))
-                .collect();
-            diagnostics.extend(self.add_pre_loaded(cross_file, hierarchy, current_package));
+                .map(Arc::clone);
+            diagnostics.extend(self.add_pre_loaded_shared(cross_file, hierarchy, current_package));
         }
         // Unconditional: every file seeds the baked stdlib protocols, so all
         // files agree on what conformance to them requires.
@@ -512,7 +543,7 @@ impl ProtocolRegistry {
             };
             let info = ProtocolInfo::from_definition(def);
             self.seeded_only.insert(info.name.clone());
-            self.protocols.insert(info.name.clone(), info);
+            self.protocols.insert(info.name.clone(), Arc::new(info));
         }
     }
 
@@ -574,7 +605,7 @@ impl ProtocolRegistry {
 
             let info = ProtocolInfo::from_definition(protocol_def);
 
-            self.protocols.insert(name.clone(), info);
+            self.protocols.insert(name.clone(), Arc::new(info));
         }
 
         diagnostics
@@ -584,7 +615,17 @@ impl ProtocolRegistry {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&ProtocolInfo> {
         crate::semantic_analysis::consulted::record_name(name);
-        self.protocols.get(name)
+        self.protocols.get(name).map(|p| &**p)
+    }
+
+    /// Whether this registry's entry for `name` is the very `ProtocolInfo`
+    /// allocation `shared` points to — it was seeded by
+    /// [`Self::add_pre_loaded_shared`] and not copied since. Records nothing.
+    #[must_use]
+    pub fn shares_protocol_with(&self, name: &str, shared: &Arc<ProtocolInfo>) -> bool {
+        self.protocols
+            .get(name)
+            .is_some_and(|own| Arc::ptr_eq(own, shared))
     }
 
     /// Checks if a protocol exists in the registry.
@@ -616,7 +657,7 @@ impl ProtocolRegistry {
         crate::semantic_analysis::consulted::record_scan(
             crate::semantic_analysis::consulted::ScanKind::Protocols,
         );
-        self.protocols.iter()
+        self.protocols.iter().map(|(name, info)| (name, &**info))
     }
 
     /// Finds protocols that require a given selector (instance methods only).
@@ -1016,7 +1057,8 @@ impl ProtocolRegistry {
     /// a protocol without constructing a full `Module` AST.
     #[cfg(test)]
     pub fn register_test_protocol(&mut self, protocol: ProtocolInfo) {
-        self.protocols.insert(protocol.name.clone(), protocol);
+        self.protocols
+            .insert(protocol.name.clone(), Arc::new(protocol));
     }
 }
 

@@ -961,8 +961,8 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `test` | — | `class`, `file`, `run` | `always` | `execute` | `beamtalk_repl_ops_dev` |
-| `test-all` | — | `run` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test` | — | `class`, `file`, `run`, `profile` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test-all` | — | `run`, `profile` | `always` | `execute` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `load-tests` | — | `run` | `compiler` | `execute` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `execute` | `beamtalk_repl_ops_dev` |
@@ -1011,6 +1011,9 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `nav-symbols` | — | `scope` | `always` | `read` | `beamtalk_repl_ops_nav_symbols` |
 | `enable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
 | `disable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `enable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `profile` | `code` | `top` | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `disable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
 | `get-traces` | — | `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `read` | `beamtalk_repl_ops_perf` |
 | `actor-stats` | — | `actor` | `always` | `read` | `beamtalk_repl_ops_perf` |
 | `export-traces` | — | `path`, `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `execute` | `beamtalk_repl_ops_perf` |
@@ -1187,6 +1190,7 @@ every value has the listed type.
 | `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
 | `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
 | `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
+| `TestEntry` | `duration` | `float()` | when the runner timed the test method (BT-6080): seconds, `setUp` and `tearDown` included; not on the wire |
 | `TestEntry` | `reason` | `binary()` | when `status` is `skip`: the skip reason, as plain text (a `skip: "later"` gives `<<"later">>`, with no quotes) |
 <!-- term-shapes:end -->
 

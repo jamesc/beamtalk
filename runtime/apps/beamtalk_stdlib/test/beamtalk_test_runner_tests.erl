@@ -333,6 +333,19 @@ result_to_json_with_failure_test() ->
     ?assertEqual(<<"fail">>, maps:get(<<"status">>, Test)),
     ?assertEqual(<<"expected 1 got 2">>, maps:get(<<"error">>, Test)).
 
+result_to_json_carries_each_tests_duration_when_known_test() ->
+    %% BT-6080: the slowest-test summary reads `duration` (seconds) per test,
+    %% on passing and failing tests alike; a test without one has no key.
+    Result = make_result(3, 1, 1, 1, 1.0, [
+        #{name => testA, class => 'T', status => pass, duration => 0.25},
+        #{name => testB, class => 'T', status => fail, error => <<"x">>, duration => 1},
+        #{name => testC, class => 'T', status => skip, reason => <<"r">>}
+    ]),
+    [A, B, C] = maps:get(<<"tests">>, json:decode(beamtalk_test_runner:result_to_json(Result))),
+    ?assertEqual(0.25, maps:get(<<"duration">>, A)),
+    ?assertEqual(1, maps:get(<<"duration">>, B)),
+    ?assertNot(maps:is_key(<<"duration">>, C)).
+
 result_to_json_includes_structured_frames_test() ->
     Frame = #{
         class => <<"A">>,

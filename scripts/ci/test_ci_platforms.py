@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""ci-platforms.yml's macOS platform-check shards run every test once (BT-5771).
+"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS platform-check shards run every test once (BT-5771).
 
 The macOS leg runs `just test-rust-platform` as nextest `count:i/N` partitions
 across N jobs. These tests pin that:
@@ -11,11 +11,16 @@ across N jobs. These tests pin that:
   partition, and the last shard lints;
 * shard 1 runs the partition check with the same N, and only one shard saves
   the Rust cache the shards share;
+* ci.yml's Linux `test-rust` job (BT-6076) is a matrix of shards 1..N, N being
+  the Justfile's one `linux_rust_shards`, each running `just test-rust-shard`,
+  with the doctests' shard, the partition proof and the hermetic-home check
+  each in exactly one shard;
 * scripts/ci/check_nextest_partition.py rejects a gap, an overlap or a stray
   test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report.
 """
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +31,9 @@ import check_nextest_partition as cnp
 import nextest_slowest as slowest
 
 ROOT = Path(__file__).resolve().parents[2]
-PLATFORMS_YML = ROOT / ".github/workflows/ci-platforms.yml"
+PLATFORMS_YML = ROOT / ".github/workflows/platform-checks.yml"
+CI_YML = ROOT / ".github/workflows/ci.yml"
+JUSTFILE = ROOT / "Justfile"
 
 
 def job():
@@ -111,6 +118,93 @@ class Partition(unittest.TestCase):
             path = Path(d) / "list.json"
             path.write_text(json.dumps(listing))
             self.assertEqual(cnp.selected(path), {("a", "run")})
+
+
+def linux_job():
+    return yaml.safe_load(CI_YML.read_text())["jobs"]["test-rust"]
+
+
+def linux_step(name):
+    steps = [s for s in linux_job()["steps"] if s.get("name", "").startswith(name)]
+    assert len(steps) == 1, f"one step named {name!r}, found {len(steps)}"
+    return steps[0]
+
+
+def linux_rust_shards():
+    m = re.search(r'^linux_rust_shards := "(\d+)"$', JUSTFILE.read_text(), re.M)
+    assert m, "Justfile sets linux_rust_shards once"
+    return int(m.group(1))
+
+
+class LinuxRustShards(unittest.TestCase):
+    """ci.yml's `test-rust` job (BT-6076, ADR 0159 step A)."""
+
+    def test_the_matrix_is_shards_one_to_the_justfiles_count(self):
+        n = linux_rust_shards()
+        self.assertGreaterEqual(n, 2)
+        self.assertEqual(linux_job()["strategy"]["matrix"]["shard"], list(range(1, n + 1)))
+
+    def test_the_count_is_set_once(self):
+        self.assertEqual(len(re.findall(r"^linux_rust_shards :=", JUSTFILE.read_text(), re.M)), 1)
+        self.assertNotIn("shards", linux_job()["strategy"]["matrix"])
+
+    def test_every_shard_builds_and_runs_its_slice(self):
+        s = linux_step("Build and Rust tests")
+        self.assertNotIn("if", s)
+        # Scoped to this step: the fixture readers' nextest run must not overwrite its JUnit report.
+        self.assertEqual(s["env"], {"NEXTEST_PROFILE": "platform"})
+        self.assertNotIn("env", linux_job())
+        self.assertEqual(s["run"].strip(), 'just build && just test-rust-shard "${{ matrix.shard }}"')
+
+    def test_the_recipe_deals_slices_over_the_fast_tier(self):
+        self.assertRegex(
+            JUSTFILE.read_text(),
+            r'(?m)^test-rust-shard SHARD: \(_test-rust "" fast_filterset "" "slice:" \+ SHARD \+ "/" \+ linux_rust_shards\)$',
+        )
+
+    def test_one_shard_proves_the_partition(self):
+        s = linux_step("Shards cover every test once")
+        self.assertEqual(s["if"], "matrix.shard == 2")
+        self.assertEqual(s["run"].strip(), "just check-rust-linux-partition")
+        self.assertRegex(
+            JUSTFILE.read_text(),
+            r'(?m)^check-rust-linux-partition: \(check-rust-partition fast_filterset "slice" linux_rust_shards\)$',
+        )
+
+    def test_the_hermetic_home_check_runs_in_one_shard(self):
+        self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
+
+    def test_the_doctests_run_in_shard_one(self):
+        # `_test-rust` (one body, scripts/ci/just_recipes.py since BT-6048) runs them only
+        # when the partition spec starts `x:1/`; the shard recipe (pinned above) passes
+        # `slice:SHARD/N`, so shard 1 alone gets them. test_just_recipes runs the body
+        # for each shard and checks which one invokes `cargo test --doc`.
+        script = (JUSTFILE.parent / "scripts/ci/just_recipes.py").read_text()
+        self.assertIn('doc = bool(re.match(r"^[a-z]+:1/", part))', script)
+
+    def test_the_cli_reference_check_runs_in_one_shard(self):
+        self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 3")
+
+    def test_one_shard_saves_the_shared_rust_cache(self):
+        s = linux_step("Setup Beamtalk toolchain")
+        self.assertIn("matrix.shard == 1", s["with"]["rust-cache-save-if"])
+
+    def test_the_job_name_tells_shards_apart_and_keeps_the_job_id(self):
+        # `ci-ok` needs the job id `test-rust`: a matrix job's result is the worst of its legs.
+        self.assertIn("matrix.shard", linux_job()["name"])
+        self.assertIn("test-rust", yaml.safe_load(CI_YML.read_text())["jobs"]["ci-ok"]["needs"])
+
+    def test_a_failed_shard_fails_ci_ok(self):
+        jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
+        import ci_ok
+
+        needs = {
+            "changes": {"result": "success", "outputs": {"code": "true"}},
+            "test-rust": {"result": "failure"},
+        }
+        self.assertEqual(ci_ok.verdict(needs, jobs), ["test-rust: failure"])
+        needs["test-rust"]["result"] = "skipped"  # a skipped shard on a code PR reads as red
+        self.assertEqual(ci_ok.verdict(needs, jobs), ["test-rust: skipped"])
 
 
 class Slowest(unittest.TestCase):

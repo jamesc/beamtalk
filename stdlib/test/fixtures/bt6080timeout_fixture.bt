@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6080 (ADR 0159 decision 4): fixture for stdlib/test/test_timeout_test.bt.
+// Abstract, so `beamtalk test` does not run it as a test class of its own: its
+// `testHang` would fail on purpose. The test class runs it through `run:`.
+
+abstract TestCase subclass: Bt6080TimeoutFixture
+
+  class testTimeouts -> Dictionary => #{#testHang => 200, #testRaised => 60000}
+
+  testHang => Timer sleep: 600000
+
+  testFast => self assert: true
+
+  // Slower than `testHang`'s 200 ms limit, with a limit of its own.
+  testRaised => Timer sleep: 400

@@ -16,7 +16,8 @@ via atomics:add/3, CAS loops, and ets:insert_new/2 on a key miss.
 
 Storage layout (BT-4103):
 - beamtalk_agg_class_stats (ETS set): {Class, Selector} → {Key, CounterRef,
-  SlotBase}. The always-on aggregates, bounded by classes × selectors. Rows
+  SlotBase}. The opt-in aggregates (written only while stats are on,
+  `enable_stats/0`; BT-5984), bounded by classes × selectors. Rows
   are never deleted once created; `clear/0` zeroes their slots in place and
   readers skip zero-call rows.
 - beamtalk_agg_pid (ETS set): {Pid, Selector} → {Key, CounterRef, SlotBase,
@@ -42,7 +43,7 @@ rows pin their birth array, so retained arrays total at most ~2× peak.
 No monitors, no retirement (BT-4103): per-pid rows used to be folded into a
 per-class rollup on each actor's `DOWN` (BT-4066), which monitored every actor
 and put ~2 messages per short-lived actor through this gen_server. Now the
-class table carries the always-on totals directly — it needs no per-actor
+class table carries the opt-in totals directly — it needs no per-actor
 machinery at all — and the enabled-only pid table is swept for dead pids by
 the periodic sweep timer (off the dispatch path), with no monitors armed. An
 actor's `monitored_by` is never touched by the trace store. Sweeping claims
@@ -66,8 +67,8 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
 
 -include_lib("kernel/include/logger.hrl").
 
-%% The always-on aggregate runs in the sender of every actor send: inline its
-%% helpers so a sample costs the ETS read and the atomics ops, not a chain of
+%% While stats are on (BT-5984) the aggregate runs in the sender of every actor
+%% send: inline its helpers so a sample costs the ETS read and the atomics ops, not a chain of
 %% local calls (BT-4265).
 -compile(
     {inline, [
@@ -82,7 +83,13 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     enable/0,
     disable/0,
     is_enabled/0,
+    enable_stats/0,
+    disable_stats/0,
+    stats_enabled/0,
     clear/0,
+    %% Profiling one run (BT-6061)
+    profile_begin/0,
+    profile_end/2,
     %% Event-flag serialization (beamtalk_telemetry only, BT-4113; it serializes
     %% the lifecycle flag too, BT-4997, under the unchanged name)
     serialize_dispatch_flag/1,
@@ -171,6 +178,12 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
 %% {Ref, Size, BumpAllocator}; rows keep their birth array forever, so a grow
 %% only swaps this triple — nothing is copied or re-pointed.
 -define(PT_ENABLED, beamtalk_tracing_enabled).
+%% BT-5984: whether the `{Class, Selector}` aggregates are recorded and read.
+-define(PT_STATS, beamtalk_tracing_stats).
+%% BT-6061: present (as `false`) while a profile that found stats off is in
+%% flight. The profiles' holds live in the gen_server state; this outlives a
+%% crashed store, so `init/1` can put the flag back when the holds are lost.
+-define(PT_PROFILE_RESTORE, beamtalk_tracing_profile_restore).
 -define(PT_COUNTERS, beamtalk_trace_counters).
 -define(PT_MAX_EVENTS, beamtalk_trace_max_events).
 -define(PT_SPAN_ID_COUNTER, beamtalk_span_id_counter).
@@ -201,7 +214,19 @@ See also: docs/ADR/0069-actor-observability-and-tracing.md
     %% A chunked dead-pid sweep in progress (BT-4124): the `ets:select/3`
     %% continuation plus the token of the `{sweep_continue, Token}` message
     %% that resumes it. `undefined` when no sweep is running.
-    sweep_cont :: {reference(), term()} | undefined
+    sweep_cont :: {reference(), term()} | undefined,
+    %% Profiles in flight (BT-6061): token -> monitor of the profiling process,
+    %% so a profile whose process dies still releases its hold.
+    profiles = #{} :: #{reference() => reference()},
+    %% The stats flag to put back when the last profile in flight ends: the
+    %% flag's value before the first one began, or `true` (leave on) once a
+    %% caller has switched stats on by hand while a profile ran.
+    profile_restore :: boolean() | undefined,
+    %% Replaced by a new unique value whenever the class counters are zeroed
+    %% (`clear/0`, a fresh stats window), so a profile can tell its baseline no
+    %% longer applies. Unique across restarts of the store, so a baseline from
+    %% an earlier incarnation never matches.
+    generation = erlang:unique_integer([monotonic]) :: integer()
 }).
 
 %%====================================================================
@@ -214,20 +239,50 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc """
-Enable trace event capture and per-actor aggregate stats.
-Class/selector aggregates are always on.
+Enable trace event capture and per-actor aggregate stats. Implies
+`enable_stats/0`: the class/selector aggregates are recorded too (BT-5984).
 """.
 -spec enable() -> ok.
 enable() ->
     gen_server:call(?MODULE, enable).
 
 -doc """
-Disable trace event capture. Drops the per-actor aggregate stats;
-class/selector aggregates keep accumulating.
+Disable trace event capture. Drops the per-actor aggregate stats. The
+class/selector aggregates keep accumulating if stats are on (`enable_stats/0`);
+this does not turn them off.
 """.
 -spec disable() -> ok.
 disable() ->
     gen_server:call(?MODULE, disable).
+
+-doc """
+Record the `{Class, Selector}` aggregates from now on (BT-5984): exact counts
+and durations, no per-actor rows and no trace events. Idempotent. `enable/0`
+implies this. Also turned on at boot by the app env
+`{beamtalk_runtime, tracing_stats, true}`.
+""".
+-spec enable_stats() -> ok.
+enable_stats() ->
+    gen_server:call(?MODULE, enable_stats).
+
+-doc """
+Stop recording the aggregates. Sends then do no ETS or atomics work for
+tracing, and the numbers are not served while stats are off
+(`stats_enabled/0`). Switching stats on again starts a fresh window: the
+counters are zeroed. Does not stop trace capture (`disable/0` does that): with
+tracing on and stats off the per-actor rows are not written either.
+""".
+-spec disable_stats() -> ok.
+disable_stats() ->
+    gen_server:call(?MODULE, disable_stats).
+
+-doc """
+Whether the aggregates are recorded and served (BT-5984): one
+`persistent_term` read, the flag every actor send reads. Off by default.
+""".
+-spec stats_enabled() -> boolean().
+stats_enabled() ->
+    persistent_term:get(?PT_STATS, false).
 
 -doc "Check whether trace event capture is active.".
 -spec is_enabled() -> boolean().
@@ -272,6 +327,39 @@ serialize_dispatch_flag(Fun) ->
         {raise, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
     end.
 
+-doc """
+Begin a profile window (BT-6061). Turns the `{Class, Selector}` aggregates on
+(a fresh window when they were off, as `enable_stats/0`), and answers
+`{Token, Baseline}`: the token to hand to `profile_end/2` and an opaque
+snapshot of the counters now. Nothing is zeroed when stats were already on, so a profile
+never disturbs the numbers someone else is reading: `profile_end/2` reports the
+difference from the baseline instead.
+
+Profiles may overlap, in this process or across processes. Each one reports
+everything that ran on the node during its own window. Stats go back to their
+state before the first profile began once the last one ends, or when the
+profiling process dies, or when the store restarts (`init/1`). A profile that
+spans a restart reports everything counted since the counters were last zeroed.
+""".
+-spec profile_begin() -> {reference(), term()}.
+profile_begin() ->
+    %% No timeout: a call that gave up would leave a hold nobody has the token
+    %% for (the store would still serve it, arming a monitor on this process).
+    gen_server:call(?MODULE, {profile_begin, self()}, infinity).
+
+-doc """
+End a profile window begun with `profile_begin/0`: releases the hold (restoring
+the stats flag if this was the last profile) and answers one row per
+`{Class, Selector}` that ran since the baseline, as
+`#{class, selector, calls, errors, total_ns}` (`errors` counts errors and
+timeouts), unordered.
+""".
+-spec profile_end(reference(), term()) -> [map()].
+profile_end(Token, Baseline) ->
+    %% No timeout: the run already happened, and a report lost to a busy store
+    %% would lose the run's own result with it.
+    gen_server:call(?MODULE, {profile_end, Token, Baseline}, infinity).
+
 -doc "Clear all trace events and aggregate stats.".
 -spec clear() -> ok.
 clear() ->
@@ -308,7 +396,7 @@ record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class) ->
     end.
 
 do_record_dispatch(Pid, Selector, Duration, Outcome, _Mode, Class) ->
-    %% Always-on aggregates, keyed by {Class, Selector} only: no per-pid ETS
+    %% Opt-in aggregates (stats on, BT-5984), keyed by {Class, Selector} only: no per-pid ETS
     %% write, no message to the gen_server, no monitor (BT-4103).
     maybe_add_sample(ensure_class_slot(Class, Selector), Duration, Outcome),
     %% Per-actor detail only while tracing is enabled, and only for local
@@ -363,6 +451,17 @@ add_sample(AtomicsRef, SlotBase, Duration, Outcome) ->
         false -> ok
     end,
     ok.
+
+-doc """
+`record_dispatch/6` while stats are on (BT-5984); with stats off nothing is
+recorded. The runtime's own writers (dispatch span, lifecycle) go through
+this, so the aggregates follow the one flag.
+""".
+record_aggregate(Pid, Selector, Duration, Outcome, Mode, Class) ->
+    case stats_enabled() of
+        true -> record_dispatch(Pid, Selector, Duration, Outcome, Mode, Class);
+        false -> ok
+    end.
 
 -doc """
 Record a trace event (called in the recording process, NOT via gen_server).
@@ -431,8 +530,8 @@ export_traces(_) ->
     {error, badarg}.
 
 -doc """
-Get aggregate stats: per-{Class, Selector} entries always, plus per-actor
-entries while tracing is enabled.
+Get aggregate stats: per-{Class, Selector} entries while stats are on
+(`enable_stats/0`), plus per-actor entries while tracing is enabled.
 """.
 -spec get_stats() -> map().
 get_stats() ->
@@ -525,7 +624,8 @@ telemetry_attached() ->
 %%====================================================================
 
 -doc """
-Record one completed actor send: the always-on aggregate and, while
+Record one completed actor send: the class aggregate (while stats are on,
+BT-5984) and, while
 tracing is enabled, a trace event. Called directly by
 `beamtalk_telemetry:dispatch_span/5` (BT-4113; it used to be the
 `[beamtalk, actor, dispatch, stop]` telemetry handler, which forced those
@@ -542,7 +642,7 @@ record_dispatch_stop(#{pid := Pid, selector := Selector, mode := Mode} = Metadat
     Outcome = maps:get(outcome, Metadata, ok),
     Class = maps:get(class, Metadata, unknown),
     DurationNs = erlang:convert_time_unit(Duration, native, nanosecond),
-    record_dispatch(Pid, Selector, DurationNs, Outcome, Mode, Class),
+    record_aggregate(Pid, Selector, DurationNs, Outcome, Mode, Class),
     %% Only fetch trace context when tracing is enabled to avoid
     %% per-dispatch overhead when trace capture is disabled.
     case is_enabled() of
@@ -573,7 +673,7 @@ record_dispatch_exception(
     Kind = maps:get(kind, Metadata, error),
     Reason = maps:get(reason, Metadata, unknown),
     DurationNs = erlang:convert_time_unit(Duration, native, nanosecond),
-    record_dispatch(Pid, Selector, DurationNs, error, Mode, Class),
+    record_aggregate(Pid, Selector, DurationNs, error, Mode, Class),
     %% Only fetch trace context and build enriched metadata when
     %% tracing is enabled to avoid per-dispatch overhead.
     case is_enabled() of
@@ -592,8 +692,8 @@ record_dispatch_exception(_Metadata, _Duration) ->
     ok.
 
 -doc """
-Record one actor `start` or `stop` (BT-4997): the always-on `{Class, Action}`
-aggregate and, while tracing is enabled, a trace event with `mode => lifecycle`
+Record one actor `start` or `stop` (BT-4997): the `{Class, Action}`
+aggregate (while stats are on, BT-5984) and, while tracing is enabled, a trace event with `mode => lifecycle`
 and duration 0 (lifecycle events are instantaneous). Called directly by
 `beamtalk_actor:lifecycle_started/1` / `lifecycle_stopped/2`, in the actor's
 own process, so the start/stop telemetry events can stay off when nobody
@@ -605,6 +705,16 @@ event is built only while tracing is enabled.
 """.
 -spec record_lifecycle(start | stop, pid(), atom(), term()) -> ok.
 record_lifecycle(Action, Pid, Class, Reason) ->
+    %% BT-6091: with stats and tracing both off (the default) there is nothing
+    %% to record, so skip the metadata map and the outcome/aggregate calls that
+    %% would each only find that out again. Tracing can be on with stats off
+    %% (`disableStats` while tracing), so both flags are checked.
+    case stats_enabled() orelse is_enabled() of
+        true -> record_lifecycle_on(Action, Pid, Class, Reason);
+        false -> ok
+    end.
+
+record_lifecycle_on(Action, Pid, Class, Reason) ->
     %% The metadata the telemetry event carried (minus pid and class).
     EventMeta =
         case Action of
@@ -612,7 +722,7 @@ record_lifecycle(Action, Pid, Class, Reason) ->
             start -> #{}
         end,
     Outcome = lifecycle_outcome(Action, EventMeta),
-    record_dispatch(Pid, Action, 0, Outcome, lifecycle, Class),
+    record_aggregate(Pid, Action, 0, Outcome, lifecycle, Class),
     case is_enabled() of
         true ->
             record_trace_event(Pid, Class, Action, lifecycle, 0, Outcome, EventMeta, stop);
@@ -632,7 +742,7 @@ handle_lifecycle_event(EventName, _Measurements, Metadata, _Config) ->
     #{pid := Pid, class := Class} = Metadata,
     Action = lists:last(EventName),
     Outcome = lifecycle_outcome(Action, Metadata),
-    record_dispatch(Pid, Action, 0, Outcome, lifecycle, Class),
+    record_aggregate(Pid, Action, 0, Outcome, lifecycle, Class),
     %% Only while tracing is enabled does the event need its metadata built.
     case is_enabled() of
         true ->
@@ -718,18 +828,60 @@ init([]) ->
     ?LOG_INFO("Trace store started", #{}),
     {ok, #state{sweep_timer = TimerRef}}.
 
-handle_call(enable, _From, State) ->
+handle_call(enable_stats, _From, State0) ->
+    State = start_stats_window(State0),
+    persistent_term:put(?PT_STATS, true),
+    ?LOG_INFO("Trace stats enabled", #{}),
+    {reply, ok, pin_stats(State)};
+handle_call(disable_stats, _From, State) ->
+    persistent_term:put(?PT_STATS, false),
+    ?LOG_INFO("Trace stats disabled", #{}),
+    {reply, ok, State};
+handle_call(enable, _From, State0) ->
+    %% Tracing implies stats (BT-5984).
+    State = start_stats_window(State0),
+    persistent_term:put(?PT_STATS, true),
     persistent_term:put(?PT_ENABLED, true),
     %% Trace capture needs the dispatch events' causal IDs (BT-4113).
     ok = beamtalk_telemetry:refresh_dispatch_events(),
     ?LOG_INFO("Trace capture enabled", #{}),
-    {reply, ok, State};
+    {reply, ok, pin_stats(State)};
 handle_call(disable, _From, State) ->
     persistent_term:put(?PT_ENABLED, false),
     ok = beamtalk_telemetry:refresh_dispatch_events(),
     drop_pid_data(),
     ?LOG_INFO("Trace capture disabled", #{}),
     {reply, ok, drop_sweep(State)};
+handle_call({profile_begin, Pid}, _From, State0) ->
+    #state{profiles = Profiles, profile_restore = Restore0} = State0,
+    %% The flag to put back is the one before the FIRST profile in flight.
+    Restore =
+        case maps:size(Profiles) of
+            0 -> stats_enabled();
+            _ -> Restore0
+        end,
+    State = start_stats_window(State0),
+    persistent_term:put(?PT_STATS, true),
+    case {maps:size(Profiles), Restore} of
+        {0, false} -> persistent_term:put(?PT_PROFILE_RESTORE, false);
+        _ -> ok
+    end,
+    Token = make_ref(),
+    Mon = erlang:monitor(process, Pid),
+    Baseline = {State#state.generation, class_snapshot()},
+    {reply, {Token, Baseline}, State#state{
+        profiles = Profiles#{Token => Mon}, profile_restore = Restore
+    }};
+handle_call({profile_end, Token, {Generation, Snapshot}}, _From, State) ->
+    %% The counters were zeroed inside the window (a `clear/0`, or stats switched
+    %% off and on again): they are all new since then, so nothing is subtracted.
+    Baseline =
+        case Generation =:= State#state.generation of
+            true -> Snapshot;
+            false -> #{}
+        end,
+    Rows = class_diff(class_snapshot(), Baseline),
+    {reply, Rows, release_profile(Token, State)};
 handle_call({dispatch_flag, Fun}, _From, State) ->
     %% A raise in `Fun` goes back to the caller, not into this process.
     Reply =
@@ -742,7 +894,7 @@ handle_call({dispatch_flag, Fun}, _From, State) ->
 handle_call(clear, _From, State) ->
     do_clear(),
     ?LOG_INFO("Trace store cleared", #{}),
-    {reply, ok, drop_sweep(State)};
+    {reply, ok, drop_sweep(next_generation(State))};
 handle_call({grow_counters, CallerRef}, _From, State) ->
     %% Serialized counters grow to prevent concurrent persistent_term overwrites.
     %% Check if another caller already grew while we were queued.
@@ -788,6 +940,11 @@ handle_cast({vm_measurements, Measurements}, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+handle_info({'DOWN', Mon, process, _Pid, _Reason}, #state{profiles = Profiles} = State) ->
+    case [T || {T, M} <- maps:to_list(Profiles), M =:= Mon] of
+        [Token] -> {noreply, release_profile(Token, State)};
+        [] -> {noreply, State}
+    end;
 handle_info(sweep_eviction, State) ->
     State1 = do_sweep_eviction(State),
     TimerRef = start_sweep_timer(),
@@ -823,6 +980,9 @@ code_change(OldVsn, State, Extra) ->
     lists:foreach(fun beamtalk_telemetry:detach_handler/1, retired_telemetry_handler_ids()),
     ok = beamtalk_telemetry:refresh_dispatch_events(),
     ok = beamtalk_telemetry:refresh_lifecycle_events(),
+    %% BT-6091: a release with always-on aggregates never wrote the stats flag.
+    %% Derive it, so the upgraded store is in a defined state.
+    init_stats_flag(),
     beamtalk_hot_reload:code_change(OldVsn, upgrade_state(State), Extra).
 
 -doc """
@@ -839,6 +999,11 @@ upgrade_state({state, SweepTimer, VmStats, Monitors}) when is_map(Monitors) ->
         maps:to_list(Monitors)
     ),
     #state{sweep_timer = SweepTimer, vm_stats = VmStats};
+%% The state of BT-4124 to BT-5984 releases: `{state, Sweep, Vm, SweepCont}`,
+%% `SweepCont` being `undefined` or `{Token, Continuation}`, never a map. It
+%% gains the profile fields (BT-6061), which start empty.
+upgrade_state({state, SweepTimer, VmStats, SweepCont}) ->
+    #state{sweep_timer = SweepTimer, vm_stats = VmStats, sweep_cont = SweepCont};
 upgrade_state(State) ->
     State.
 
@@ -953,8 +1118,45 @@ fresh_counters() ->
     atomics:put(Allocator, 1, 1),
     persistent_term:put(?PT_COUNTERS, {Ref, ?INITIAL_COUNTER_SIZE, Allocator}).
 
+-doc """
+Define the stats flag when nothing has set it (BT-5984, BT-6091). A flag
+already set (persistent_term outlives a crashed store) keeps the choice made
+at run time, so a restart never undoes a `disableStats` or an `enableStats`.
+Otherwise it follows the app env `{beamtalk_runtime, tracing_stats, true}`
+(off by default), except that tracing on implies stats on: a release that
+predates the flag had the aggregates always on, so an upgrade with tracing
+enabled keeps them.
+""".
+init_stats_flag() ->
+    case persistent_term:get(?PT_STATS, undefined) of
+        undefined ->
+            persistent_term:put(
+                ?PT_STATS,
+                is_enabled() orelse
+                    application:get_env(beamtalk_runtime, tracing_stats, false) =:= true
+            );
+        _Set ->
+            ok
+    end.
+
+-doc """
+BT-6061: a store that died with a profile in flight lost its holds (the
+profiling processes' monitors), so put the stats flag back as that profile
+found it.
+""".
+restore_lost_profile_flag() ->
+    case persistent_term:get(?PT_PROFILE_RESTORE, undefined) of
+        undefined ->
+            ok;
+        false ->
+            persistent_term:put(?PT_STATS, false),
+            persistent_term:erase(?PT_PROFILE_RESTORE)
+    end.
+
 -doc "Initialise persistent_term defaults.".
 init_persistent_terms() ->
+    restore_lost_profile_flag(),
+    init_stats_flag(),
     try persistent_term:get(?PT_ENABLED) of
         _ -> ok
     catch
@@ -973,10 +1175,10 @@ init_persistent_terms() ->
 %%====================================================================
 
 -doc """
-Get or allocate atomics slots for a {Class, Selector} pair (the always-on
-aggregates). Called from the write path (calling process), not the gen_server.
+Get or allocate atomics slots for a {Class, Selector} pair (the opt-in
+aggregates, BT-5984). Called from the write path (calling process), not the gen_server.
 Class rows are sticky — never deleted, never released — so their slots come
-from the bump allocator only and the free list stays off the always-on path.
+from the bump allocator only and the free list stays off the aggregate path.
 """.
 -spec ensure_class_slot(atom(), atom()) ->
     {atomics:atomics_ref(), non_neg_integer()} | dummy.
@@ -1741,13 +1943,20 @@ sanitize_value(V) ->
 Get aggregate stats, optionally filtered by Pid.
 
 Unfiltered, the map holds one `<<"class:Class">>` entry per {Class, Selector}
-seen (the always-on aggregates), plus — only while tracing is enabled — one
+seen (the opt-in aggregates, written while stats are on), plus — only while tracing is enabled — one
 entry per pid with per-actor detail. Filtered by pid, it holds that actor's
 entry while tracing is enabled and `#{}` otherwise. Rows whose slots were
 zeroed by `clear/0` but kept (class rows are never deleted) read as zero
 calls and are skipped, so a cleared store reports `#{}`.
 """.
-do_get_stats(undefined) ->
+do_get_stats(Filter) ->
+    %% Stats off: nothing served (BT-5984, the empty-values convention).
+    case stats_enabled() of
+        true -> do_get_stats_on(Filter);
+        false -> #{}
+    end.
+
+do_get_stats_on(undefined) ->
     ClassEntries = ets:foldl(
         fun({{Class, Selector}, CounterRef, SlotBase}, Acc) ->
             ClassBin = atom_to_binary(Class, utf8),
@@ -1780,7 +1989,7 @@ do_get_stats(undefined) ->
         false ->
             ClassEntries
     end;
-do_get_stats(FilterPid) ->
+do_get_stats_on(FilterPid) ->
     case is_enabled() of
         false ->
             %% Per-actor detail exists only while tracing is enabled.
@@ -1858,11 +2067,17 @@ read_counter_stats(AtomicsRef, SlotBase) ->
 
 -doc """
 Collect all method stats as a flat list for sorting: one entry per
-{Class, Selector} (the always-on aggregates), with no pid — a class entry
+{Class, Selector} (the opt-in aggregates), with no pid — a class entry
 covers every actor of that class. Zero-call rows (cleared but kept) are
 skipped.
 """.
 collect_method_stats() ->
+    case stats_enabled() of
+        true -> collect_method_stats_on();
+        false -> []
+    end.
+
+collect_method_stats_on() ->
     ets:foldl(
         fun({{Class, Selector}, CounterRef, SlotBase}, Acc) ->
             case read_counter_stats(CounterRef, SlotBase) of
@@ -2060,6 +2275,95 @@ to_bt_value(V) when is_binary(V) -> beamtalk_primitive:string_from_binary(V);
 to_bt_value(V) -> V.
 
 %%====================================================================
+%% Internal: Profiling (BT-6061)
+%%====================================================================
+
+-doc """
+Snapshot every class row's counters as `{Class, Selector} => {Calls, Errors,
+Total}`. Reads the table directly, whatever the stats flag says.
+""".
+-spec class_snapshot() -> #{{atom(), atom()} => {integer(), integer(), integer()}}.
+class_snapshot() ->
+    ets:foldl(
+        fun({Key, CounterRef, SlotBase}, Acc) ->
+            #{calls := Calls, errors := Errors, timeouts := Timeouts, total_duration_ns := Total} =
+                read_counter_stats(CounterRef, SlotBase),
+            Acc#{Key => {Calls, Errors + Timeouts, Total}}
+        end,
+        #{},
+        ?AGG_CLASS_STATS
+    ).
+
+-doc """
+Rows for what ran since `Baseline`: one per `{Class, Selector}` whose call
+count grew. A count below its baseline (zeroed in between) counts as all new.
+""".
+-spec class_diff(map(), map()) -> [map()].
+class_diff(Now, Baseline) ->
+    maps:fold(
+        fun({Class, Selector}, {Calls, Errors, Total}, Acc) ->
+            {C0, E0, T0} = maps:get({Class, Selector}, Baseline, {0, 0, 0}),
+            {DC, DE, DT} =
+                case Calls >= C0 of
+                    true -> {Calls - C0, Errors - E0, Total - T0};
+                    false -> {Calls, Errors, Total}
+                end,
+            case DC > 0 of
+                true ->
+                    [
+                        #{
+                            class => atom_to_binary(Class, utf8),
+                            selector => Selector,
+                            calls => DC,
+                            errors => max(DE, 0),
+                            total_ns => max(DT, 0)
+                        }
+                        | Acc
+                    ];
+                false ->
+                    Acc
+            end
+        end,
+        [],
+        Now
+    ).
+
+-doc """
+Keep stats on when a caller switches them on by hand while a profile is in
+flight: the profile must not switch them off again behind that caller.
+""".
+-spec pin_stats(#state{}) -> #state{}.
+pin_stats(#state{profiles = Profiles} = State) when map_size(Profiles) > 0 ->
+    persistent_term:erase(?PT_PROFILE_RESTORE),
+    State#state{profile_restore = true};
+pin_stats(State) ->
+    State.
+
+-doc """
+Drop one profile's hold. The last one out puts the stats flag back as it was
+before the first began. An unknown token (already released) changes nothing.
+""".
+-spec release_profile(reference(), #state{}) -> #state{}.
+release_profile(Token, #state{profiles = Profiles} = State) ->
+    case maps:take(Token, Profiles) of
+        error ->
+            State;
+        {Mon, Rest} ->
+            erlang:demonitor(Mon, [flush]),
+            case maps:size(Rest) of
+                0 ->
+                    persistent_term:erase(?PT_PROFILE_RESTORE),
+                    case State#state.profile_restore of
+                        false -> persistent_term:put(?PT_STATS, false);
+                        _ -> ok
+                    end,
+                    State#state{profiles = Rest, profile_restore = undefined};
+                _ ->
+                    State#state{profiles = Rest}
+            end
+    end.
+
+%%====================================================================
 %% Internal: Clear
 %%====================================================================
 
@@ -2077,6 +2381,32 @@ do_clear() ->
     zero_class_slots(),
     drop_pid_data(),
     ok.
+
+-doc """
+Begin a fresh stats window when stats go from off to on (BT-5984), answering
+the state with the generation bumped when it did: numbers
+recorded before an unrecorded gap would otherwise be merged with the new
+ones. Zeroes the class slots in place and drops the per-actor rows, as
+`clear/0` does (a send racing it
+lands in a zeroed slot, the tolerance `clear/0` already has). Nothing to do
+when stats are already on.
+""".
+start_stats_window(State) ->
+    case stats_enabled() of
+        true ->
+            State;
+        false ->
+            zero_class_slots(),
+            %% Per-actor rows were not written during the gap either, so the
+            %% ones from before it would be merged with the new ones.
+            drop_pid_data(),
+            next_generation(State)
+    end.
+
+-doc "Note that the class counters were zeroed (see the `generation` field).".
+-spec next_generation(#state{}) -> #state{}.
+next_generation(State) ->
+    State#state{generation = erlang:unique_integer([monotonic])}.
 
 -doc "Zero every class-stats slot in place, keeping the rows.".
 zero_class_slots() ->

@@ -36,10 +36,7 @@ setup() ->
     %% pg backs class-registry membership used by beamtalk_object_class.
     beamtalk_test_boot:registry(),
     %% The announcements bus: reuse a supervised instance or stand one up.
-    case whereis(beamtalk_announcements) of
-        undefined -> {ok, _} = beamtalk_announcements:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_announcements),
     clear_subscriptions(),
     beamtalk_test_boot:registry(),
     beamtalk_class_metadata:new(),

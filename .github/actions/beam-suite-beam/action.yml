@@ -1,0 +1,71 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6082 (ADR 0159 decision 2): test-beam: the stdlib, BUnit, metamorphic and example suites on one OTP.
+# One definition, called by ci.yml (one OTP on a push to main and on a pull
+# request; the whole window when a PR touches the window files) and by
+# nightly.yml (every OTP in the window, every night). The caller checks the
+# repository out first. scripts/ci/ci-recipes.toml lists the recipes it runs.
+name: BEAM suite (beam)
+description: "test-beam: the stdlib, BUnit, metamorphic and example suites on one OTP."
+inputs:
+  otp:
+    description: OTP major to run the suite on
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Setup Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        otp-version: ${{ inputs.otp }}
+        rust-cache-shared-key: linux-test
+        erlang-cache: 'true'
+        erlang-cache-infix: -otp${{ inputs.otp }}
+
+    - name: Build
+      shell: bash
+      run: just build
+
+    - name: Test stdlib (compiled language features)
+      shell: bash
+      run: just test-stdlib
+
+    # BT-6080 (ADR 0159 decision 4): `--junit` writes the run's per-test times for
+    # the summary below. A test over the 0.5 s budget never fails the run; only
+    # the BUnit timeout (30 s) does.
+    - name: Test BUnit (TestCase tests)
+      shell: bash
+      run: just test-bunit --junit "$RUNNER_TEMP/bunit-junit.xml"
+
+    - name: Slowest BUnit tests
+      if: always()
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ -f "$RUNNER_TEMP/bunit-junit.xml" ]; then
+          python3 -I scripts/ci/nextest_slowest.py "$RUNNER_TEMP/bunit-junit.xml" \
+            "BUnit (test-bunit, OTP ${{ inputs.otp }})" --unit class \
+            --binaries 5 --tests 15 --test-budget 0.5 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "no BUnit JUnit report to summarise"
+        fi
+
+    # ADR 0111 / BT-3136: no separate "verify-threaded-ir" step. Its only
+    # prerequisites are test-stdlib and test-bunit above, which run via
+    # `cargo run` in the dev profile (debug_assertions on), so any
+    # threaded_ir::verify() violation already hard-panics one of them. A third
+    # invocation would only recompile the same corpus for no extra detection.
+
+    - name: Test metamorphic (BT-3117, semantics-preserving transforms)
+      shell: bash
+      run: just test-metamorphic
+
+    - name: Test examples
+      shell: bash
+      run: just test-examples
+
+    - name: Build examples (BT-4747)
+      shell: bash
+      run: just build-examples

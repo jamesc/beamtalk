@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use crate::queries::cursor_context::{ClassContext, resolve_receiver_class};
 use crate::queries::signature_text;
-use crate::queries::{protocols_for_module, type_of_parsed};
+use crate::queries::{FileAnalysis, protocols_for_module, type_of_parsed};
 use crate::{ParameterInfo, Position, SignatureHelp, SignatureInfo};
 use beamtalk_core::ast::{Expression, MessageSelector, Module};
 use beamtalk_core::ast_walker::{CursorBound, cascade_shared_receiver, children_in_source_order};
@@ -34,10 +34,8 @@ use beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo;
 use beamtalk_core::semantic_analysis::protocol_registry::{
     ProtocolMethodRequirement, ProtocolRegistry,
 };
+use beamtalk_core::semantic_analysis::type_checker::TypeMap;
 use beamtalk_core::semantic_analysis::type_checker::native_type_registry::NativeTypeRegistry;
-use beamtalk_core::semantic_analysis::type_checker::{
-    TypeMap, infer_types_and_returns_with_registries,
-};
 use beamtalk_core::semantic_analysis::{ClassHierarchy, InferredType};
 use ecow::EcoString;
 
@@ -71,20 +69,42 @@ pub fn compute_signature_help(
     protocol_registry: Option<Arc<ProtocolRegistry>>,
     alias_registry: Option<&Arc<AliasRegistry>>,
 ) -> Option<SignatureHelp> {
-    let offset = position.to_byte_offset(source)?.get();
     let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
-    let (type_map, _) = infer_types_and_returns_with_registries(
+    let analysis = FileAnalysis::compute(
         module,
         hierarchy,
-        native_types.map(Arc::clone),
-        Some(Arc::clone(&protocol_registry)),
-        alias_registry.map(Arc::clone),
+        native_types,
+        &protocol_registry,
+        alias_registry,
     );
+    compute_signature_help_with_analysis(
+        module,
+        source,
+        position,
+        hierarchy,
+        native_types,
+        &protocol_registry,
+        &analysis,
+    )
+}
+
+/// [`compute_signature_help`] against an already-computed [`FileAnalysis`] of
+/// `module` (BT-6041), with the `protocol_registry` it was computed with.
+pub(crate) fn compute_signature_help_with_analysis(
+    module: &Module,
+    source: &str,
+    position: Position,
+    hierarchy: &ClassHierarchy,
+    native_types: Option<&Arc<NativeTypeRegistry>>,
+    protocol_registry: &Arc<ProtocolRegistry>,
+    analysis: &FileAnalysis,
+) -> Option<SignatureHelp> {
+    let offset = position.to_byte_offset(source)?.get();
     let lookup = Lookup {
         hierarchy,
-        type_map: &type_map,
+        type_map: analysis.type_map(),
         native_types: native_types.map(AsRef::as_ref),
-        protocol_registry: &protocol_registry,
+        protocol_registry,
     };
 
     // Search top-level expressions

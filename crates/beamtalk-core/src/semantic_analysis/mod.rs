@@ -14,15 +14,18 @@
 //!
 //! The analysis produces diagnostics and metadata used by the code generator.
 
-use crate::ast::{Module, ProtocolDefinition, normalize};
+use crate::ast::{Module, normalize};
 use crate::source_analysis::{Diagnostic, Span};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use trait_expansion::ProtocolDefMap;
 
 pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
 pub mod alias_registry;
+mod analysed_module;
 mod block_analyzer;
 pub(crate) mod block_context;
 pub mod block_facts;
@@ -33,6 +36,7 @@ pub mod collision_checker;
 pub mod consulted;
 pub mod definite_assignment;
 pub mod facts;
+pub mod flattened_hierarchy;
 pub mod initialize_assigns;
 pub mod lowering;
 pub(crate) mod method_validators;
@@ -40,6 +44,7 @@ pub mod module_validator;
 pub mod name_resolver;
 mod namespace_collision;
 pub mod number_coercion;
+pub mod package_context;
 pub(crate) mod pattern_bindings;
 pub mod primitive_validator;
 pub mod protocol_registry;
@@ -80,6 +85,7 @@ pub mod test_helpers;
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
 pub use alias_registry::{AliasInfo, AliasRegistry};
+pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;
 pub use class_hierarchy::ClassHierarchy;
@@ -103,10 +109,9 @@ pub use definite_assignment::{
 };
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
-pub use lowering::{
-    apply_codegen_writebacks, lower_analysed_module_for_codegen, lower_module_for_codegen,
-};
+pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
 pub use name_resolver::NameResolver;
+pub use package_context::PackageContext;
 pub use pattern_bindings::{extract_match_arm_bindings, extract_pattern_bindings};
 pub use protocol_registry::{ProtocolInfo, ProtocolRegistry};
 pub use protocol_source::{ProtocolSource, ProtocolSourceMap};
@@ -149,8 +154,8 @@ pub fn check_stdlib_protocol_reservation(
 /// (`method_return_types`) alongside the class hierarchy, protocol registry,
 /// and alias registry already here — the full set of analysis outputs codegen
 /// needs. This lets a driver that already ran [`analyse_full`] for
-/// diagnostics hand the *same* `AnalysisResult` to codegen (via
-/// `CodegenOptions::with_analysis`) instead of codegen re-deriving its own
+/// diagnostics hand the *same* analysis, as an [`AnalysedModule`], to codegen
+/// instead of codegen re-deriving its own
 /// view (a fresh `ClassHierarchy::build`, a fresh `compute_semantic_facts`,
 /// and a full re-run of `infer_method_return_types`).
 #[derive(Debug, Clone)]
@@ -178,7 +183,7 @@ pub struct AnalysisResult {
     /// Pre-codegen semantic facts computed in the same pass as the rest of
     /// analysis — block mutation/capture profiles, dispatch classification,
     /// and non-local-return spans. Consumed by codegen via
-    /// `CodegenOptions::with_analysis` instead of a second
+    /// `generate_analysed_module` instead of a second
     /// `compute_semantic_facts` call.
     pub semantic_facts: facts::SemanticFacts,
 
@@ -226,48 +231,12 @@ pub struct AnalysisResult {
     /// consuming accessor mid-pass, since `analyser.result` is still
     /// consumed afterward for `block_info`/`diagnostics`).
     ///
-    /// Consumed by codegen (via `CodegenOptions::with_analysis` /
+    /// Consumed by codegen (via `generate_analysed_module` /
     /// `CoreErlangGenerator::type_map`) to project a message send's receiver
     /// type onto the xref `recv_type` field (ADR 0115 Phase 2) — see
     /// `docs/internal/adr-0115-phase1-spike-findings.md` §1a/§1d for why
     /// this field is plumbed through here rather than recomputed downstream.
     pub type_map: TypeMap,
-
-    /// Every carried protocol carried in from outside this module
-    /// (ADR 0127 §10a, BT-3591) — same-package other files plus dependency
-    /// packages — that this analysis's Phase -1 flattening resolved a
-    /// cross-file/cross-package `uses:` line against. A driver handing this
-    /// `AnalysisResult` to [`lowering::lower_module_for_codegen`] must pass
-    /// this same map back to it (as [`lowering::lower_analysed_module_for_codegen`]
-    /// does, with [`Self::trait_package`]), so that function's own re-flattening of the
-    /// driver's real module reproduces byte-for-byte the same flattened
-    /// methods this analysis already produced (see that function's module
-    /// doc, "Closing the flattening/codegen boundary") — a driver that
-    /// passes an empty map here instead would silently fail to flatten any
-    /// cross-file/cross-package `uses:` line the original analysis resolved.
-    pub external_protocols: HashMap<EcoString, ProtocolDefinition>,
-
-    /// `(class, protocol)` for every `uses:` line of the module that resolved
-    /// to the stdlib's own protocol (BT-3915) —
-    /// [`trait_expansion::expand_module_with_stdlib_uses`]. Codegen maps those
-    /// classes' provisions through the stdlib file; analysis stamps their
-    /// provision diagnostics' [`ProvisionOrigin::package`](crate::source_analysis::ProvisionOrigin::package).
-    pub stdlib_protocol_uses: trait_expansion::StdlibUses,
-
-    /// `(class, protocol)` → package for every `uses:` line that resolved to a
-    /// protocol declared in another package, the stdlib's or a dependency's
-    /// (BT-3944) — a superset of [`Self::stdlib_protocol_uses`]. Analysis
-    /// stamps it on provision diagnostics' [`ProvisionOrigin::package`](crate::source_analysis::ProvisionOrigin::package).
-    pub protocol_use_packages: trait_expansion::ResolvedUses,
-
-    /// The package this analysis's Phase -1 flattening resolved `uses:` lines
-    /// as ([`trait_expansion::known_package`] of the analysed
-    /// `current_package`). [`lowering::lower_analysed_module_for_codegen`]
-    /// re-flattens with it, so codegen resolves every `uses:` exactly as
-    /// analysis did — a dependency's own `Comparable` stays its own, and the
-    /// stdlib's own build never falls back to the compiler-baked snapshot
-    /// (BT-3915).
-    pub trait_package: Option<EcoString>,
 }
 
 impl AnalysisResult {
@@ -294,10 +263,6 @@ impl AnalysisResult {
             method_return_types: HashMap::new(),
             referenced_aliases: Vec::new(),
             type_map: TypeMap::new(),
-            external_protocols: HashMap::new(),
-            stdlib_protocol_uses: HashSet::new(),
-            protocol_use_packages: HashMap::new(),
-            trait_package: None,
         }
     }
 }
@@ -401,46 +366,26 @@ pub struct AnalysisContext<'a> {
     /// Suppresses the effect-free module-level expression lint
     /// (bootstrap-test compilation).
     pub skip_module_expression_lint: bool,
-    /// Cross-file class metadata injected into the class hierarchy before
-    /// type checking (ADR 0050 Phase 4).
-    pub pre_loaded_classes: Vec<class_hierarchy::ClassInfo>,
-    /// Protocol definitions extracted from other source files, e.g. `BUnit`
-    /// fixtures.
-    pub pre_loaded_protocols: Vec<protocol_registry::ProtocolInfo>,
-    /// Full ASTs of carried protocols from outside this module —
-    /// another file in the same package, or a dependency package (ADR 0127
-    /// §10a; BT-3591). Unlike `pre_loaded_protocols` (name/signature metadata
-    /// only, for conformance resolution), this carries the
-    /// protocol's actual provided-method bodies, which `trait_expansion`'s
-    /// [`trait_expansion::expand_module`] needs to flatten a cross-file or
-    /// cross-package `uses:` — see that function's own doc. Empty for a
-    /// caller with no cross-file/cross-package carrying to offer, in which
-    /// case a `uses:` outside the current module reports "unknown protocol"
-    /// (same-module resolution only), exactly as before this field existed.
-    pub pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    /// Source identity (file and declaring package) of the protocols in
-    /// `pre_loaded_protocol_defs` (ADR 0127 §3). Analysis reads the
-    /// *package*: a provision's free class names resolve, and `internal`
-    /// (ADR 0071) is checked, in the protocol's package rather than the
-    /// user's. A protocol without an entry (or without a package) keeps
-    /// resolving in the user's package.
-    pub protocol_sources: ProtocolSourceMap,
-    /// Type alias definitions extracted from other source files or packages
-    /// (ADR 0108 Phase 5), *or* type aliases declared in earlier turns of
-    /// the same REPL session (ADR 0108 Phase 8) — both uses funnel through
-    /// the same field and the same
-    /// `AliasRegistry::add_pre_loaded` seeding call in `analyse_full`.
-    /// `internal` entries are excluded at the seeding boundary before this
-    /// ever reaches `AliasRegistry::add_pre_loaded` when compiling with a
-    /// package context; a REPL/script session (no `current_package`) has no
-    /// package boundary to enforce, so carried-over `internal` aliases stay
-    /// visible. Aliases erase to nothing at runtime, so (unlike
-    /// `pre_loaded_classes`) there is no live BEAM artifact to recover a
-    /// REPL session's prior declarations from — the REPL layer re-parses
-    /// each previously successfully-declared `type Name = ...` line
-    /// standalone every turn and passes the result here so
-    /// `resolve_type_annotation` sees names declared in prior turns.
-    pub pre_loaded_aliases: Vec<alias_registry::AliasInfo>,
+    /// The package-level knowledge this file is analysed against: the classes,
+    /// protocols and aliases of the package's other files and of its
+    /// dependencies, built once per package (see [`PackageContext`]). `None`
+    /// is the conservative default — no cross-file knowledge.
+    ///
+    /// Type aliases from here also carry the aliases declared in earlier turns
+    /// of a REPL session (ADR 0108 Phase 8): aliases erase to nothing at
+    /// runtime, so there is no live BEAM artifact to recover them from, and the
+    /// REPL layer re-parses each previously declared `type Name = ...` every
+    /// turn. A REPL/script session has no `current_package`, so there is no
+    /// package boundary to enforce and carried-over `internal` aliases stay
+    /// visible.
+    pub package: Option<&'a PackageContext>,
+    /// Whether the package's classes named like a class this module declares are
+    /// left out of the cross-file view. The build and lint callers set this
+    /// ([`Self::excluding_own_classes`]): a file's own classes come from its own
+    /// AST, and a same-named entry of another package must not count as
+    /// cross-file knowledge about it. Callers whose class list already omits the
+    /// module (the language service, the compiler port) leave it off.
+    pub exclude_own_classes: bool,
     /// Known package names for package-qualifier validation (ADR 0070
     /// Phase 2). `None` skips the check entirely.
     pub known_packages: Option<std::collections::HashSet<String>>,
@@ -492,56 +437,19 @@ impl<'a> AnalysisContext<'a> {
         self
     }
 
-    /// Cross-file class metadata injected into the class hierarchy before
-    /// type checking (ADR 0050 Phase 4).
+    /// The package-level knowledge to analyse against — see the `package`
+    /// field's doc.
     #[must_use]
-    pub fn with_pre_loaded_classes(
-        mut self,
-        pre_loaded_classes: Vec<class_hierarchy::ClassInfo>,
-    ) -> Self {
-        self.pre_loaded_classes = pre_loaded_classes;
+    pub fn with_package(mut self, package: &'a PackageContext) -> Self {
+        self.package = Some(package);
         self
     }
 
-    /// Protocol definitions extracted from other source files, e.g. `BUnit`
-    /// fixtures.
+    /// Leaves the package's classes named like a class this module declares out
+    /// of the cross-file view — see the `exclude_own_classes` field's doc.
     #[must_use]
-    pub fn with_pre_loaded_protocols(
-        mut self,
-        pre_loaded_protocols: Vec<protocol_registry::ProtocolInfo>,
-    ) -> Self {
-        self.pre_loaded_protocols = pre_loaded_protocols;
-        self
-    }
-
-    /// Full ASTs of carried protocols from outside this module —
-    /// see the `pre_loaded_protocol_defs` field's own doc.
-    #[must_use]
-    pub fn with_pre_loaded_protocol_defs(
-        mut self,
-        pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    ) -> Self {
-        self.pre_loaded_protocol_defs = pre_loaded_protocol_defs;
-        self
-    }
-
-    /// Source identity of the carried protocols carried in
-    /// `pre_loaded_protocol_defs` — see the `protocol_sources` field's doc.
-    #[must_use]
-    pub fn with_protocol_sources(mut self, protocol_sources: ProtocolSourceMap) -> Self {
-        self.protocol_sources = protocol_sources;
-        self
-    }
-
-    /// Type alias definitions extracted from other source files/packages, or
-    /// carried over from earlier turns of the same REPL session — see the
-    /// `pre_loaded_aliases` field's own doc for the full semantics.
-    #[must_use]
-    pub fn with_pre_loaded_aliases(
-        mut self,
-        pre_loaded_aliases: Vec<alias_registry::AliasInfo>,
-    ) -> Self {
-        self.pre_loaded_aliases = pre_loaded_aliases;
+    pub fn excluding_own_classes(mut self) -> Self {
+        self.exclude_own_classes = true;
         self
     }
 
@@ -684,7 +592,7 @@ pub struct ProjectAnalysisContext {
 /// let result = analyse(&module);
 /// assert_eq!(result.diagnostics.len(), 0);
 /// ```
-pub fn analyse(module: &Module) -> AnalysisResult {
+pub fn analyse(module: &Module) -> AnalysedModule {
     analyse_full(module, AnalysisContext::default())
 }
 
@@ -743,16 +651,14 @@ pub fn local_threading_diagnostics(module: &Module, hierarchy: &ClassHierarchy) 
 /// let result = analyse_full(&module, ctx);
 /// assert_eq!(result.diagnostics.len(), 0);
 /// ```
-pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult {
+#[allow(clippy::too_many_lines)] // the phases in order, each a call; the length is the phase list
+pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule {
     let AnalysisContext {
         known_vars,
         stdlib_mode,
         skip_module_expression_lint,
-        pre_loaded_classes,
-        pre_loaded_protocols,
-        pre_loaded_protocol_defs,
-        protocol_sources,
-        pre_loaded_aliases,
+        package,
+        exclude_own_classes,
         known_packages,
         current_package,
         native_type_registry,
@@ -763,14 +669,22 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
 
     let mut result = AnalysisResult::new();
 
+    // No package is the conservative default: no cross-file knowledge.
+    let empty_package = PackageContext::default();
+    let package = package.unwrap_or(&empty_package);
+    let cross_file_classes = cross_file_class_view(package, module, exclude_own_classes);
+
     // The module as written, before flattening replaces `module` (see
     // `flatten_module`). Checks about what the author *wrote* (the package
     // qualifiers, Phase 7) read this.
     let written_module = module;
     let FlattenedModule {
         module: prepared_module,
-        trait_origins,
+        peeled_parens,
+        hierarchy,
+        hierarchy_diagnostics,
         trait_package,
+        resolved_uses,
         provisions:
             ProvisionScope {
                 external_protocols,
@@ -780,11 +694,14 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
     } = flatten_module(
         module,
         &mut result,
-        pre_loaded_protocol_defs,
-        &protocol_sources,
-        &pre_loaded_classes,
+        collect_provision_scope(
+            package,
+            &cross_file_classes,
+            current_package,
+            known_packages,
+        ),
         current_package,
-        known_packages,
+        stdlib_mode,
     );
     let module: &Module = &prepared_module;
 
@@ -792,34 +709,39 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
     // (a pure walk with no hierarchy/type dependency) instead of by codegen.
     result.semantic_facts = facts::compute_semantic_facts(module);
 
-    build_class_hierarchy(
-        module,
+    install_class_hierarchy(
         &mut result,
-        stdlib_mode,
-        &trait_origins,
+        hierarchy,
+        hierarchy_diagnostics,
         knowledge_scope,
         current_package,
     );
 
     // Remember whether cross-file class metadata was provided so the
     // structural validator can decide whether unresolved-class warnings are useful.
-    let has_cross_file_classes = !pre_loaded_classes.is_empty();
+    let has_cross_file_classes = !cross_file_classes.is_empty();
 
-    inject_pre_loaded_classes(
+    inject_cross_file_classes(
         module,
         &mut result,
-        pre_loaded_classes,
-        &pre_loaded_protocols,
+        cross_file_classes,
+        package.protocols(),
         current_package,
     );
     register_protocols_and_check_traits(
         module,
         &mut result,
-        pre_loaded_protocols,
+        package.protocols(),
         trait_package,
-        external_protocols,
+        &external_protocols,
     );
-    register_type_aliases(module, &mut result, pre_loaded_aliases, current_package);
+    register_type_aliases(
+        module,
+        &mut result,
+        package,
+        exclude_own_classes,
+        current_package,
+    );
 
     resolve_types_and_blocks(
         module,
@@ -847,12 +769,38 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
         has_cross_file_classes,
     );
 
-    stdlib_protocols::stamp_provision_packages(
-        &mut result.diagnostics,
-        &result.protocol_use_packages,
-    );
+    stdlib_protocols::stamp_provision_packages(&mut result.diagnostics, &resolved_uses);
 
-    result
+    AnalysedModule {
+        module: prepared_module,
+        peeled_parens,
+        stdlib_protocol_uses: trait_expansion::stdlib_uses_of(&resolved_uses),
+        result,
+    }
+}
+
+/// The package's classes as `module` sees them: shared entries, never copies.
+/// A file's own classes come from its own AST, so with `exclude_own_classes`
+/// the package's entries named like one of them are left out.
+fn cross_file_class_view<'p>(
+    package: &'p PackageContext,
+    module: &Module,
+    exclude_own_classes: bool,
+) -> Vec<&'p Arc<class_hierarchy::ClassInfo>> {
+    if exclude_own_classes {
+        let own: HashSet<&str> = module
+            .classes
+            .iter()
+            .map(|c| c.name.name.as_str())
+            .collect();
+        package
+            .classes()
+            .iter()
+            .filter(|ci| !own.contains(ci.name.as_str()))
+            .collect()
+    } else {
+        package.classes().iter().collect()
+    }
 }
 
 /// Phases 1-3: name resolution, type checking, then block context analysis.
@@ -877,8 +825,10 @@ fn resolve_types_and_blocks(
     // - All variable bindings from name resolution
     let scope = name_resolver.into_scope();
 
+    // `module` is `analyse_full`'s prepared tree, already operand-normalised:
+    // the type checker adopts it without scanning it again.
     let (type_map, known_remote_spans) = type_check_module(
-        module,
+        &normalize::NormalisedModule::prepared(module),
         result,
         native_type_registry,
         skip_module_expression_lint,
@@ -889,61 +839,55 @@ fn resolve_types_and_blocks(
 
 /// The module after Phase -1, with what later phases need from it.
 struct FlattenedModule<'m> {
-    /// The flattened clone, or the caller's module when there was nothing to do.
-    module: std::borrow::Cow<'m, Module>,
-    trait_origins: trait_expansion::OriginMap,
+    /// The prepared tree: extensions folded, `uses:` flattened, operands
+    /// peeled. Owned, and handed back to the caller in [`AnalysedModule`].
+    module: Module,
+    /// What peeling removed from `module`.
+    peeled_parens: normalize::PeeledParens,
+    /// The hierarchy of `module`, built by [`flattened_hierarchy`] right after
+    /// flattening and stamped with trait provenance.
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
     trait_package: Option<&'m str>,
+    /// Which package each `uses:` line resolved its protocol in.
+    resolved_uses: trait_expansion::ResolvedUses,
     provisions: ProvisionScope,
 }
 
 /// Phase -1: Trait flattening (ADR 0127 §3, BT-3588) — expand every
 /// `uses:` line into its class's own body *before* anything else sees
 /// the module, exactly where the ADR places it ("Expansion … runs
-/// before `ClassHierarchy` is built"). A module with no `uses:` lines
-/// anywhere is untouched by `expand_module` and costs nothing beyond the
-/// one `any()` scan, so this runs unconditionally rather than gating on
-/// a knob the caller would have to remember to set.
+/// before `ClassHierarchy` is built").
 ///
-/// This flattens a *clone*, local to this function — `module` stays a
-/// `&Module` the caller owns and reuses for codegen afterward
-/// (`lower_module_for_codegen`/`generate_module`), which this function
-/// has no way to mutate through a shared reference. So the flattened
-/// methods reach every consumer of `AnalysisResult` below (diagnostics,
-/// `class_hierarchy`, `protocol_registry`, `type_map`, …) but not yet the
-/// caller's own AST — see `trait_expansion`'s module doc ("Codegen does
-/// not see this module yet") for the full boundary and BT-3590, which
-/// owns wiring the flattened module through to codegen.
+/// This builds the prepared tree on a clone of `module`, which stays the
+/// caller's as-written tree. The clone is returned to the caller (BT-6043,
+/// [`AnalysedModule::module`]) rather than dropped, so lowering and codegen
+/// apply analysis's span-keyed tables to the very tree they describe instead
+/// of rebuilding it.
 fn flatten_module<'m>(
-    module: &'m Module,
+    module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    protocol_sources: &ProtocolSourceMap,
-    pre_loaded_classes: &[class_hierarchy::ClassInfo],
+    provisions: ProvisionScope,
     current_package: Option<&'m str>,
-    known_packages: Option<HashSet<String>>,
+    stdlib_mode: bool,
 ) -> FlattenedModule<'m> {
-    let provisions = collect_provision_scope(
-        pre_loaded_protocol_defs,
-        protocol_sources,
-        pre_loaded_classes,
-        current_package,
-        known_packages,
-    );
-
     // The package a qualified `uses: pkg@Name` is compared with (BT-3684); the
     // language service's placeholder package is not one.
     let trait_package = trait_expansion::known_package(current_package);
-    result.trait_package = trait_package.map(EcoString::from);
-    let (module, trait_origins) = prepare_module(
+    let prepared = prepare_module(
         module,
         result,
         &provisions.external_protocols,
         trait_package,
+        stdlib_mode,
     );
     FlattenedModule {
-        module,
-        trait_origins,
+        module: prepared.module,
+        peeled_parens: prepared.peeled_parens,
+        hierarchy: prepared.hierarchy,
+        hierarchy_diagnostics: prepared.hierarchy_diagnostics,
         trait_package,
+        resolved_uses: prepared.resolved_uses,
         provisions,
     }
 }
@@ -952,7 +896,7 @@ fn flatten_module<'m>(
 struct ProvisionScope {
     /// Every protocol carried in from outside this module, first definition
     /// winning (see [`collect_provision_scope`]).
-    external_protocols: HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: ProtocolDefMap,
     /// Protocol name -> declaring package, where known.
     provision_packages: HashMap<EcoString, EcoString>,
     /// `known_packages` extended with every provision's declaring package.
@@ -962,9 +906,8 @@ struct ProvisionScope {
 /// Phase -1 (first half): merge the carried protocol definitions and resolve
 /// their free class names, ahead of `uses:` expansion.
 fn collect_provision_scope(
-    pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    protocol_sources: &ProtocolSourceMap,
-    pre_loaded_classes: &[class_hierarchy::ClassInfo],
+    package: &PackageContext,
+    cross_file_classes: &[&Arc<class_hierarchy::ClassInfo>],
     current_package: Option<&str>,
     known_packages: Option<HashSet<String>>,
 ) -> ProvisionScope {
@@ -976,10 +919,13 @@ fn collect_provision_scope(
     // `excluding:`/`overriding:` names.
     //
     // First definition wins on a name clash (project before dependencies),
-    // matching `ProtocolRegistry::add_pre_loaded`'s first-wins skip — a
+    // matching `ProtocolRegistry::add_pre_loaded`'s first-wins skip (pinned by
+    // `package_context`'s `the_registry_and_the_flattener_pick_the_same_first_definition`) — a
     // last-wins `collect()` here would let the registry and the flattener
     // disagree about which same-named protocol a `uses:` line resolves to.
-    let mut external_protocols = trait_expansion::first_wins_protocol_map(pre_loaded_protocol_defs);
+    let protocol_sources = package.protocol_sources();
+    let mut external_protocols =
+        trait_expansion::first_wins_protocol_map(package.protocol_defs().iter().map(Arc::clone));
     // ADR 0127 §3 "Name resolution": a provision's free class names resolve
     // in the protocol's package, so a same-named class in this module's
     // package cannot capture them. Done on the carried definitions, before
@@ -988,7 +934,7 @@ fn collect_provision_scope(
     trait_expansion::resolve_provision_names(
         &mut external_protocols,
         protocol_sources,
-        pre_loaded_classes,
+        cross_file_classes.iter().map(|ci| &***ci),
         current_package,
     );
 
@@ -1013,78 +959,74 @@ fn collect_provision_scope(
     }
 }
 
-/// Phase -1 (second half): flatten `uses:` lines and normalise operands on an
-/// owned clone — borrowed untouched when there is nothing to do.
-fn prepare_module<'m>(
-    module: &'m Module,
+/// What [`prepare_module`] built.
+struct PreparedModule {
+    module: Module,
+    peeled_parens: normalize::PeeledParens,
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
+    resolved_uses: trait_expansion::ResolvedUses,
+}
+
+/// Phase -1 and Phase 0 (first half): fold same-file extensions on an owned
+/// clone, then flatten `uses:` lines, peel operands and build the class
+/// hierarchy as [`flattened_hierarchy::flatten_and_build_hierarchy`] does for
+/// every caller of that sequence.
+fn prepare_module(
+    module: &Module,
     result: &mut AnalysisResult,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     trait_package: Option<&str>,
-) -> (std::borrow::Cow<'m, Module>, trait_expansion::OriginMap) {
-    // BT-4059: on the same owned clone, strip redundant parentheses from every
-    // send operand (`ast::normalize`), after expansion so spliced-in
-    // provisions are normalised too, and before anything below reads the
-    // module — `(e) foo` must analyse exactly like `e foo`. Cloned only when
-    // there is something to expand or peel.
-    let has_uses = module.classes.iter().any(|c| !c.uses.is_empty());
+    stdlib_mode: bool,
+) -> PreparedModule {
+    let mut owned = module.clone();
     // BT-4721: a file is one compilation unit for its class. The compile
     // pipelines fold same-file extensions before analysis, so this is a no-op
     // there; the language service and lint hand over the module as parsed, and
-    // get the same fold (and the same duplicate diagnostics) on this clone.
-    let has_same_file_ext = module
+    // get the same fold (and the same duplicate diagnostics) here.
+    if owned
         .method_definitions
         .iter()
-        .any(|md| crate::compilation::is_same_file_extension(module, md.class_name.name.as_str()));
-    if has_uses || has_same_file_ext || normalize::needs_normalising(module) {
-        let mut owned = module.clone();
-        if has_same_file_ext {
-            result
-                .diagnostics
-                .extend(crate::compilation::fold_same_file_extensions(&mut owned));
-        }
-        let trait_origins;
-        if has_uses {
-            let (expansion_diags, origins, resolved_uses) =
-                trait_expansion::expand_module_with_resolved_uses(
-                    &mut owned,
-                    external_protocols,
-                    trait_package,
-                );
-            result.stdlib_protocol_uses = trait_expansion::stdlib_uses_of(&resolved_uses);
-            result.protocol_use_packages = resolved_uses;
-            result.diagnostics.extend(expansion_diags);
-            trait_origins = origins;
-        } else {
-            trait_origins = trait_expansion::OriginMap::new();
-        }
-        normalize::peel_operand_parens(&mut owned);
-        (std::borrow::Cow::Owned(owned), trait_origins)
-    } else {
-        (
-            std::borrow::Cow::Borrowed(module),
-            trait_expansion::OriginMap::new(),
-        )
+        .any(|md| crate::compilation::is_same_file_extension(&owned, md.class_name.name.as_str()))
+    {
+        result
+            .diagnostics
+            .extend(crate::compilation::fold_same_file_extensions(&mut owned));
+    }
+    // BT-4059: operands are peeled after expansion so spliced-in provisions are
+    // normalised too, and before anything below reads the module — `(e) foo`
+    // must analyse exactly like `e foo`.
+    let flattened = flattened_hierarchy::flatten_and_build_hierarchy(
+        &mut owned,
+        flattened_hierarchy::FlattenSpec {
+            external_protocols,
+            package: trait_package,
+            stdlib_mode,
+            peel: true,
+        },
+    );
+    result.diagnostics.extend(flattened.expansion_diagnostics);
+    PreparedModule {
+        module: owned,
+        peeled_parens: flattened.peeled_parens,
+        hierarchy: flattened.hierarchy,
+        hierarchy_diagnostics: flattened.hierarchy_diagnostics,
+        resolved_uses: flattened.resolved_uses,
     }
 }
 
-/// Phase 0: build the class hierarchy and record how complete the injected
-/// cross-file knowledge is.
-fn build_class_hierarchy(
-    module: &Module,
+/// Phase 0 (second half): install the class hierarchy and record how complete
+/// the injected cross-file knowledge is.
+fn install_class_hierarchy(
     result: &mut AnalysisResult,
-    stdlib_mode: bool,
-    trait_origins: &trait_expansion::OriginMap,
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
     knowledge_scope: KnowledgeScope,
     current_package: Option<&str>,
 ) {
     // Phase 0: Build Class Hierarchy (ADR 0006 Phase 1a)
-    let (hierarchy, hierarchy_diags) = ClassHierarchy::build_with_options(module, stdlib_mode);
     result.class_hierarchy = hierarchy;
-    result.diagnostics.extend(hierarchy_diags);
-    // `MethodInfo::origin` can only be stamped once `ClassHierarchy` exists
-    // (ADR 0127 §3 — see `trait_expansion`'s module doc for why the pass
-    // above can't do this itself).
-    trait_expansion::apply_origins(&mut result.class_hierarchy, trait_origins);
+    result.diagnostics.extend(hierarchy_diagnostics);
 
     // Record how complete the injected cross-file knowledge is so the
     // receiver-knowledge classifier can consult it (ADR 0100 Rule 2).
@@ -1098,11 +1040,11 @@ fn build_class_hierarchy(
 
 /// Inject cross-file class metadata (REPL session classes, other files of the
 /// package, dependencies) into the hierarchy.
-fn inject_pre_loaded_classes(
+fn inject_cross_file_classes(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_classes: Vec<class_hierarchy::ClassInfo>,
-    pre_loaded_protocols: &[ProtocolInfo],
+    cross_file_classes: Vec<&Arc<class_hierarchy::ClassInfo>>,
+    pre_loaded_protocols: &[Arc<ProtocolInfo>],
     current_package: Option<&str>,
 ) {
     // Filter out pre-loaded class entries whose names match a protocol
@@ -1122,7 +1064,7 @@ fn inject_pre_loaded_classes(
     // build` never has such entries — protocols live only in the registry —
     // and the registry seeding below is what makes the name resolve, so
     // dropping them keeps LSP diagnostics identical to the CLI.
-    let pre_loaded_classes = if !pre_loaded_classes.is_empty()
+    let pre_loaded_classes = if !cross_file_classes.is_empty()
         && (!module.protocols.is_empty() || !pre_loaded_protocols.is_empty())
     {
         let protocol_names: std::collections::HashSet<&ecow::EcoString> = module
@@ -1131,12 +1073,12 @@ fn inject_pre_loaded_classes(
             .map(|p| &p.name.name)
             .chain(pre_loaded_protocols.iter().map(|p| &p.name))
             .collect();
-        pre_loaded_classes
+        cross_file_classes
             .into_iter()
             .filter(|ci| !protocol_names.contains(&ci.name))
             .collect()
     } else {
-        pre_loaded_classes
+        cross_file_classes
     };
 
     // BT-4283: before the pre-loaded entries are folded into the hierarchy
@@ -1145,7 +1087,7 @@ fn inject_pre_loaded_classes(
     // scope the codegen driver uses, so the block-escape validators ask
     // `class_reference_send_runs_in_caller` with the shadowing codegen sees.
     let shadowed = shadowed_class_names_in_scope(
-        &pre_loaded_classes,
+        pre_loaded_classes.iter().map(|ci| &***ci),
         module,
         current_package,
         &result.class_hierarchy,
@@ -1156,7 +1098,7 @@ fn inject_pre_loaded_classes(
     if !pre_loaded_classes.is_empty() {
         result
             .class_hierarchy
-            .add_from_beam_meta(pre_loaded_classes);
+            .add_shared_classes(pre_loaded_classes);
         // Re-propagate class kind after cross-file classes are injected.
         // Both module-local classes (whose superclass is in another file) and
         // cross-file classes (whose is_value wasn't set at extraction time) may
@@ -1171,9 +1113,9 @@ fn inject_pre_loaded_classes(
 fn register_protocols_and_check_traits(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_protocols: Vec<ProtocolInfo>,
+    pre_loaded_protocols: &[Arc<ProtocolInfo>],
     trait_package: Option<&str>,
-    external_protocols: HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
 ) {
     // Phase 0.5: Protocol Registration (ADR 0068 Phase 2b)
     // Register protocol definitions from the module into the protocol registry.
@@ -1188,7 +1130,7 @@ fn register_protocols_and_check_traits(
     // and prevents spurious "Duplicate protocol definition" errors when a
     // fixture file is itself being compiled (its own protocols are already
     // present in the pre_loaded slice).
-    let proto_diags = result.protocol_registry.seed_and_register_module(
+    let proto_diags = result.protocol_registry.seed_and_register_module_shared(
         module,
         pre_loaded_protocols,
         &result.class_hierarchy,
@@ -1209,20 +1151,17 @@ fn register_protocols_and_check_traits(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
-            &external_protocols,
+            external_protocols,
             trait_package,
         ));
-    // Carried for `lowering::lower_module_for_codegen` — see this field's
-    // own doc. No further use of the local `external_protocols` binding
-    // above this point, so moving (not cloning) it in is free.
-    result.external_protocols = external_protocols;
 }
 
 /// Phase 0.6: register type aliases (baked stdlib, pre-loaded, then this module's).
 fn register_type_aliases(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_aliases: Vec<AliasInfo>,
+    package: &PackageContext,
+    exclude_own_classes: bool,
     current_package: Option<&str>,
 ) {
     // Phase 0.6: Type Alias Registration (ADR 0108 Phase 2/5/8)
@@ -1276,40 +1215,32 @@ fn register_type_aliases(
     // `Timeout` class).
     let current_alias_names: std::collections::HashSet<&EcoString> =
         module.type_aliases.iter().map(|a| &a.name.name).collect();
-    if !stdlib_protocols::is_stdlib_package(current_package) {
-        let pre_loaded_names: std::collections::HashSet<&EcoString> =
-            pre_loaded_aliases.iter().map(|a| &a.name).collect();
-        let baked_stdlib_aliases: Vec<_> = ClassHierarchy::generated_stdlib_aliases()
-            .into_iter()
-            .filter(|info| {
-                !current_alias_names.contains(&info.name)
-                    && !pre_loaded_names.contains(&info.name)
-                    && !result.class_hierarchy.has_class(info.name.as_str())
-                    && !result.protocol_registry.has_protocol(info.name.as_str())
-            })
-            .collect();
-        if !baked_stdlib_aliases.is_empty() {
-            let baked_diags = result.alias_registry.add_pre_loaded(
-                baked_stdlib_aliases,
-                &result.class_hierarchy,
-                &result.protocol_registry,
-                current_package,
-            );
-            result.diagnostics.extend(baked_diags);
+    if let Some(seeding) =
+        replayable_alias_seeding(module, package, exclude_own_classes, current_package)
+    {
+        // The package's aliases were seeded once, for every file this file's own
+        // declarations cannot affect: take that outcome, and leave in the
+        // consulted surface what seeding here would have.
+        result.alias_registry = seeding.registry.clone();
+        result
+            .diagnostics
+            .extend(seeding.diagnostics.iter().cloned());
+        for name in &seeding.consulted_names {
+            consulted::record_name(name);
         }
-    }
-    if !pre_loaded_aliases.is_empty() {
-        let cross_file_aliases: Vec<_> = pre_loaded_aliases
-            .into_iter()
-            .filter(|a| !current_alias_names.contains(&a.name))
-            .collect();
-        let collision_diags = result.alias_registry.add_pre_loaded(
-            cross_file_aliases,
+        if seeding.scanned {
+            consulted::record_scan(consulted::ScanKind::AliasSeeding);
+        }
+    } else {
+        let (diagnostics, _) = seed_package_aliases(
+            &mut result.alias_registry,
             &result.class_hierarchy,
             &result.protocol_registry,
+            &current_alias_names,
+            package.aliases(),
             current_package,
         );
-        result.diagnostics.extend(collision_diags);
+        result.diagnostics.extend(diagnostics);
     }
     if !module.type_aliases.is_empty() {
         let alias_diags = result.alias_registry.register_module(
@@ -1321,10 +1252,186 @@ fn register_type_aliases(
     }
 }
 
+/// Seeds `registry` with the aliases outside the module under analysis: the
+/// compiler-baked stdlib snapshot, then `pre_loaded_aliases` (other files of the
+/// package, dependencies, earlier REPL turns), all but those named like an alias
+/// the module declares itself (`own_alias_names`: the module wins). Returns the
+/// diagnostics seeding reports, and whether it ran a seeding call at all (each
+/// one reads the alias-seeding surface the incremental build keys on).
+///
+/// The one implementation of this step: [`register_type_aliases`] runs it for a
+/// file, and [`build_alias_seeding`] runs it once for a package.
+fn seed_package_aliases(
+    registry: &mut AliasRegistry,
+    hierarchy: &ClassHierarchy,
+    protocols: &ProtocolRegistry,
+    own_alias_names: &HashSet<&EcoString>,
+    pre_loaded_aliases: &[Arc<AliasInfo>],
+    current_package: Option<&str>,
+) -> (Vec<Diagnostic>, bool) {
+    let mut diagnostics = Vec::new();
+    let mut scanned = false;
+    if !stdlib_protocols::is_stdlib_package(current_package) {
+        let pre_loaded_names: HashSet<&EcoString> =
+            pre_loaded_aliases.iter().map(|a| &a.name).collect();
+        let baked_stdlib_aliases: Vec<Arc<AliasInfo>> =
+            ClassHierarchy::generated_stdlib_aliases_shared()
+                .iter()
+                .filter(|info| {
+                    !own_alias_names.contains(&info.name)
+                        && !pre_loaded_names.contains(&info.name)
+                        && !hierarchy.has_class(info.name.as_str())
+                        && !protocols.has_protocol(info.name.as_str())
+                })
+                .map(Arc::clone)
+                .collect();
+        if !baked_stdlib_aliases.is_empty() {
+            scanned = true;
+            diagnostics.extend(registry.add_pre_loaded_shared(
+                baked_stdlib_aliases,
+                hierarchy,
+                protocols,
+                current_package,
+            ));
+        }
+    }
+    if !pre_loaded_aliases.is_empty() {
+        scanned = true;
+        let cross_file_aliases: Vec<_> = pre_loaded_aliases
+            .iter()
+            .filter(|a| !own_alias_names.contains(&a.name))
+            .cloned()
+            .collect();
+        diagnostics.extend(registry.add_pre_loaded_shared(
+            cross_file_aliases,
+            hierarchy,
+            protocols,
+            current_package,
+        ));
+    }
+    (diagnostics, scanned)
+}
+
+/// The package's alias seeding, when a file's alias registration can take it as
+/// is instead of seeding for itself — `None` when it cannot.
+///
+/// What seeding reports and leaves behind depends on the module only through
+/// the class names, protocol names and alias names the module itself declares.
+/// The package's seeding is computed against the whole package, so it is
+/// the file's own seeding exactly when
+///
+/// - the package lists every class of every file (`exclude_own_classes`, set by
+///   the callers that hand over the whole package) and this file's classes are
+///   among them, so no class name is new to this file's hierarchy;
+/// - the module declares no protocol and no alias, so neither the protocol
+///   registry nor the alias names it seeds against differ from the package's.
+///
+/// Any other file seeds for itself, as it always did.
+fn replayable_alias_seeding(
+    module: &Module,
+    package: &PackageContext,
+    exclude_own_classes: bool,
+    current_package: Option<&str>,
+) -> Option<Arc<package_context::AliasSeeding>> {
+    #[cfg(test)]
+    if REPLAY_DISABLED.with(std::cell::Cell::get) {
+        return None;
+    }
+    if !exclude_own_classes
+        || !module.type_aliases.is_empty()
+        || !module.protocols.is_empty()
+        || !module
+            .classes
+            .iter()
+            .all(|class| package.has_class_named(class.name.name.as_str()))
+    {
+        return None;
+    }
+    Some(package.alias_seeding(current_package, || {
+        build_alias_seeding(package, current_package)
+    }))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: seed every file for itself, as before the package's seeding
+    /// was shared, so a test can compare the two.
+    static REPLAY_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with every file seeding its own aliases (see `REPLAY_DISABLED`).
+/// The switch is restored even if `f` panics, so a failing comparison cannot
+/// leave replay off for later tests on the same thread.
+#[cfg(test)]
+fn without_alias_seeding_replay<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REPLAY_DISABLED.with(|d| d.set(false));
+        }
+    }
+    REPLAY_DISABLED.with(|d| d.set(true));
+    let _restore = Restore;
+    f()
+}
+
+/// Seeds an alias registry with `package`'s aliases the way a file with no
+/// declarations of its own sees them: that file's hierarchy (the builtins and
+/// the package's classes, less any named like a package protocol) and its
+/// protocol registry (the package's protocols and the stdlib's).
+fn build_alias_seeding(
+    package: &PackageContext,
+    current_package: Option<&str>,
+) -> package_context::AliasSeeding {
+    // Nothing built here is a read of the file being analysed.
+    let _unrecorded = consulted::ConsultedScope::begin();
+    let protocol_names: HashSet<&EcoString> = package.protocols().iter().map(|p| &p.name).collect();
+    let mut hierarchy = ClassHierarchy::with_builtins();
+    hierarchy.add_shared_classes(
+        package
+            .classes()
+            .iter()
+            .filter(|class| !protocol_names.contains(&class.name)),
+    );
+    let mut protocols = ProtocolRegistry::new();
+    let _ = protocols.seed_and_register_module_shared(
+        &Module::new(Vec::new(), Span::default()),
+        package.protocols(),
+        &hierarchy,
+        trait_expansion::known_package(current_package),
+    );
+    let mut registry = AliasRegistry::new();
+    let (diagnostics, scanned) = seed_package_aliases(
+        &mut registry,
+        &hierarchy,
+        &protocols,
+        &HashSet::new(),
+        package.aliases(),
+        current_package,
+    );
+    let consulted_names = if stdlib_protocols::is_stdlib_package(current_package) {
+        Vec::new()
+    } else {
+        let pre_loaded_names: HashSet<&EcoString> =
+            package.aliases().iter().map(|a| &a.name).collect();
+        ClassHierarchy::generated_stdlib_aliases_shared()
+            .iter()
+            .filter(|info| !pre_loaded_names.contains(&info.name))
+            .map(|info| info.name.clone())
+            .collect()
+    };
+    package_context::AliasSeeding {
+        registry,
+        diagnostics,
+        scanned,
+        consulted_names,
+    }
+}
+
 /// Phase 2: type checking (ADR 0025 Phase 1 — zero-syntax inference). Returns
 /// the `TypeMap` and the known-remote provenance the block-capture check reads.
 fn type_check_module(
-    module: &Module,
+    normalised: &normalize::NormalisedModule<'_>,
     result: &mut AnalysisResult,
     native_type_registry: Option<std::sync::Arc<type_checker::NativeTypeRegistry>>,
     skip_module_expression_lint: bool,
@@ -1346,12 +1453,13 @@ fn type_check_module(
         type_checker.set_native_type_registry(registry);
     }
     type_checker.set_skip_module_expression_lint(skip_module_expression_lint);
-    type_checker.check_module_with_protocols_and_aliases(
-        module,
+    type_checker.check_normalised_with_protocols_and_aliases(
+        normalised,
         &result.class_hierarchy,
         &result.protocol_registry,
         &result.alias_registry,
     );
+    let module: &Module = normalised;
     result.diagnostics.extend(type_checker.take_diagnostics());
     // ADR 0108 hot-reload re-check trigger: sorted, deduplicated snapshot of
     // every alias name this compile's annotations transitively depended on —

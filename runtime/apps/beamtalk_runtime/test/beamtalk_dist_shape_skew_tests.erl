@@ -62,6 +62,7 @@ peer, so the local connect-time check sees a mismatch or a failed read.
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -export([
+    skew_map/0,
     load_fixture/2,
     load_fixture_settled/2,
     install_shape_version_stub/3,
@@ -377,7 +378,7 @@ await_connect_checks_done(Peer) ->
         end,
         10000
     ),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     _ = peer:call(Peer, sys, get_state, [beamtalk_node_monitor]),
     ok.
 
@@ -515,7 +516,7 @@ earlier_connection_notification_dropped(Peer, PeerNode) ->
         after
             sys:resume(beamtalk_node_monitor)
         end,
-        _ = sys:get_state(beamtalk_node_monitor),
+        ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
         NewGen = local_gen(PeerNode),
         ?assert(is_reference(NewGen)),
         ?assertNotEqual(OldGen, NewGen),
@@ -559,7 +560,7 @@ peer_reads_before_its_nodeup(Peer, PeerNode) ->
     ok = peer_call(Peer, suspend_monitor, []),
     try
         reconnect(PeerNode),
-        _ = sys:get_state(beamtalk_node_monitor),
+        ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
         ?assertNot(peer_call(Peer, has_monitor_entry, [Me])),
         ?assertEqual(undefined, peer_call(Peer, reload_seq_of, [Me, 'Bt5357Class'])),
         ?assertEqual(undefined, peer_call(Peer, local_gen, [Me])),
@@ -592,10 +593,10 @@ peer_reload_before_its_nodeup_counted(Peer, PeerNode) ->
     Base =
         try
             reconnect(PeerNode),
-            _ = sys:get_state(beamtalk_node_monitor),
+            ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
             await_local_checks_done(),
             beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
-            _ = sys:get_state(beamtalk_node_monitor),
+            ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
             await_local_checks_done(),
             Count = beamtalk_node_monitor:skew_count(PeerNode),
             ok = peer_call(Peer, install_shape_version_stub, [
@@ -676,7 +677,7 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
         reconnect(PeerNode),
         Event = expect_skew_event(PeerNode, Class),
         ?assertEqual(2, maps:get(remoteVersion, Event)),
-        _ = sys:get_state(beamtalk_node_monitor),
+        ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
         await_local_checks_done(),
         expect_no_skew_event(Class, 1000),
         ?assertEqual({skewed, 1, 2}, class_result(PeerNode, Class)),
@@ -699,7 +700,9 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
 monitor_entry(Node) ->
     maps:get(Node, skew_map(), undefined).
 
-%% This node's monitor's per-peer tally entries.
+%% This node's monitor's per-peer tally entries. White-box: the tally is record
+%% element 4 of the monitor's state; `skew_count/1` only counts skewed classes,
+%% so entry presence and per-class results have no public reader.
 skew_map() ->
     element(4, sys:get_state(beamtalk_node_monitor)).
 
@@ -786,7 +789,7 @@ await_local_checks_done() ->
     beamtalk_test_wait:until(
         fun() -> not reloads_pending() andalso not connect_checks_running() end, 10000
     ),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok.
 
 %% Whether this node's monitor holds class changes it has not yet checked,
@@ -843,7 +846,7 @@ start_monitor() ->
 restart_monitor() ->
     ok = stop_monitor(),
     ok = start_monitor(),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok.
 
 %%====================================================================
@@ -1021,7 +1024,7 @@ reload_finds_class_gone_on_peer(Peer, PeerNode) ->
     try
         ?assertEqual(nil, peer_call(Peer, remove_class, [Class])),
         beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
-        _ = sys:get_state(beamtalk_node_monitor),
+        ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
         await_local_checks_done(),
         ?assertEqual(clear, class_result(PeerNode, Class))
     after
@@ -1128,7 +1131,7 @@ removal_seen_mid_teardown_cleared(Peer, PeerNode) ->
     beamtalk_node_monitor ! {'$beamtalk_class_removed', Class},
     ok = beamtalk_class_metadata:delete(Class),
     ok = sys:resume(beamtalk_node_monitor),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     beamtalk_test_wait:until(fun() -> round_idle(PeerNode) end, 10000),
     %% The process goes last, with no further event, as at the end of a
     %% real teardown. Killed, not stopped: a stop would announce again.
@@ -1172,10 +1175,14 @@ timed_out_round_retried(Peer, PeerNode) ->
     {Next, _} = bump_local_shape_version(Peer, PeerNode, Class, 'ShapeSkewMatchCart'),
     ok = peer_call(Peer, fake_class_shape_entry_slow_once, []),
     try
-        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
-        beamtalk_test_wait:until(
-            fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
-        )
+        %% BT-6081: a short remote-call timeout on this node (the peer's first
+        %% answer takes longer than it), set only for the round under test.
+        beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 1000, fun() ->
+            beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+            beamtalk_test_wait:until(
+                fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
+            )
+        end)
     after
         ok = peer_call(Peer, unfake_class_shape_entry, [])
     end.
@@ -1222,7 +1229,7 @@ hello_check_clears_class_gone_on_peer(Peer, PeerNode) ->
 -doc """
 Make the next `beamtalk_release_shapes:class_shape_entry/1` call on the
 calling node (the peer, via `peer_call/3`) answer only after the
-remote-call timeout, and every later one at once.
+(shortened) remote-call timeout, and every later one at once.
 """.
 -spec fake_class_shape_entry_slow_once() -> ok.
 fake_class_shape_entry_slow_once() ->
@@ -1231,8 +1238,8 @@ fake_class_shape_entry_slow_once() ->
     ok = meck:expect(beamtalk_release_shapes, class_shape_entry, fun(C) ->
         case atomics:compare_exchange(Slow, 1, 0, 1) of
             ok ->
-                %% sleep: outlast the caller's 5 s remote-call timeout once.
-                timer:sleep(6000);
+                %% sleep: outlast the caller's shortened (1 s) remote-call timeout once.
+                timer:sleep(2500);
             _Already ->
                 ok
         end,
@@ -1371,8 +1378,8 @@ load_fixture_settled(Basename, ClassName) ->
     %% The monitor has now been handed (or is about to drain) its own copy of
     %% the event; a synchronous call flushes it, and the spawned re-check it
     %% starts sees `nodes() =:= []` and exits at once.
-    _ = sys:get_state(beamtalk_node_monitor),
-    _ = sys:get_state(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
+    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok.
 
 -doc """

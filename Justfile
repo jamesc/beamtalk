@@ -31,6 +31,21 @@ export ERL_EPMD_ADDRESS := env_var_or_default("ERL_EPMD_ADDRESS", "127.0.0.1")
 # ERL_EPMD_PORT already set wins; BEAMTALK_TEST_EPMD_PORT picks another default.
 test_epmd_port := env_var_or_default("BEAMTALK_TEST_EPMD_PORT", "4373")
 
+# The Python that runs scripts/ci/just_recipes.py and friends (BT-6048). The
+# Windows runner's `python3` can be the Microsoft Store alias stub; `python` is
+# the real interpreter there (see ci-platforms.yml).
+py := if os_family() == "windows" { "python" } else { "python3" }
+
+# BT-6048: every EUnit module whose name says it is path- or git-sensitive carries
+# `-beamtalk_path_sensitive(true).` (run by `test-runtime-paths` on every platform)
+# or `(false).` with a reason.
+lint-path-test-modules:
+    @{{py}} -I scripts/ci/just_recipes.py check-path-modules
+
+# Unit tests for scripts/ci/just_recipes.py (BT-6048).
+test-just-recipes:
+    @cd scripts/ci && {{py}} -m unittest -q test_just_recipes
+
 # Default recipe (list all tasks)
 default:
     @just --list
@@ -70,22 +85,197 @@ corpus_tests := "package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_c
 # of `corpus_tests`).
 fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_corpus|_conformance/)"
 
-# Run local CI checks (combination of GitHub Actions check + test jobs)
-# Matches: just build clippy fmt-check test (check job)
-#        + just test-integration test-mcp test-repl-protocol (test job extras)
-#        + dialyzer if Erlang changed (skipped on Windows - known PATH issue)
+# The slow `beamtalk-cli` end-to-end tier (BT-6049): the `cli_release` tests that build a
+# whole release and boot a node (or several), 15 to 45 s each. beamtalk-uat's J4, its
+# release contract and its adversarial tests assert part of each of them against the
+# published bundle, but not all of it, so the tests stay and every assertion is
+# unchanged; they just leave the per-PR fast tier. They run on a push to `main`, in
+# the nightly, and on a PR that carries `ci:uat` (`.github/workflows/full-env.yml`),
+# and in `just ci`. `test-cli-slow` fails if a name here matches no test, so a rename
+# cannot drop one from this tier unnoticed. Exact names, so a new `cli_release` test
+# is in the fast tier until someone decides otherwise. See
+# `docs/development/testing-strategy.md` (What belongs in-repo and what belongs in uat).
+slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_output_in_place_after_stop_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test"
+slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_test_names, '(\S+)', 'test(=${1})'), ") test(", ") | test(") + ")"
+
+# Run local CI checks: everything ci.yml runs, except the recipes listed CI-only
+# (with a reason) in scripts/ci/ci-recipes.toml, which also maps each CI job to its
+# recipes; `just check-ci-recipes` (part of `lint`) fails when ci.yml calls a recipe
+# that is neither reachable from `ci` nor on that list (BT-6047).
+#
+# After one shared `build`, the independent groups below run concurrently, each
+# logging to target/ci-logs/<group>.log, and the failed groups' logs are printed
+# at the end. Within a group the recipes run one after another, so the groups are
+# drawn around what must not overlap: ci-group-erlang owns runtime/_build (rebar3),
+# ci-group-workspace boots workspaces, ci-group-cluster starts its own nodes. The
+# groups that start BEAM nodes get their own epmd (ERL_EPMD_PORT) so one group's
+# `epmd -kill` or node-name check never sees another's. `just ci-serial` runs the
+# same groups one after another, for bisecting a failure that only shows in parallel.
 [unix]
-ci: build lint check-cli-reference test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-generated-builtins check-codegen-boundary check-surface-drift test-grammar test-github-extension test-vscode test-hermetic-home
+ci: build
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mkdir -p target/ci-logs
+    rm -f target/ci-logs/*.log target/ci-logs/*.status
+    pids=()
+    names=()
+    ci_group() {
+        local group="$1" epmd_port="$2"
+        names+=("$group")
+        (
+            start=$SECONDS
+            # The two CPU-bound Rust groups yield to the groups that start BEAM nodes,
+            # whose tests have timeouts (a compiler-port call, a node boot) that a
+            # starved process misses.
+            case "$group" in ci-group-rust|ci-group-release|ci-group-relocation) prio="nice -n 10" ;; *) prio="" ;; esac
+            if ERL_EPMD_PORT="$epmd_port" $prio just "$group" > "target/ci-logs/$group.log" 2>&1; then rc=0; else rc=$?; fi
+            echo "$rc $((SECONDS - start))" > "target/ci-logs/$group.status"
+            exit "$rc"
+        ) &
+        pids+=("$!")
+        echo "▶ started $group (epmd port $epmd_port, log target/ci-logs/$group.log)"
+    }
+    ci_group ci-group-rust 4380
+    ci_group ci-group-release 4385
+    ci_group ci-group-static 4381
+    ci_group ci-group-lang 4382
+    ci_group ci-group-erlang {{ test_epmd_port }}
+    ci_group ci-group-workspace 4383
+    ci_group ci-group-cluster 4384
+    failed=0
+    for i in "${!pids[@]}"; do
+        wait "${pids[$i]}" || true
+    done
+    # core-diff-relocation builds a relocated worktree into this checkout's target/
+    # dir, overwriting the debug binaries and test executables every other group is
+    # using, so it runs alone, once they are done.
+    ci_group ci-group-relocation 4386
+    wait "${pids[-1]}" || true
+    echo
+    for group in "${names[@]}"; do
+        read -r rc secs < "target/ci-logs/$group.status" || { rc=1; secs=0; }
+        if [ "$rc" -eq 0 ]; then
+            echo "✅ $group (${secs}s)"
+        else
+            echo "❌ $group (${secs}s)"
+            failed=1
+        fi
+    done
+    if [ "$failed" -ne 0 ]; then
+        for group in "${names[@]}"; do
+            read -r rc secs < "target/ci-logs/$group.status" || rc=1
+            if [ "$rc" -ne 0 ]; then
+                echo; echo "════ $group (last 200 lines of target/ci-logs/$group.log) ════"
+                tail -n 200 "target/ci-logs/$group.log"
+            fi
+        done
+        exit 1
+    fi
+    echo "✅ just ci: every group passed"
 
+# The same groups as `ci`, one after another (BT-6047): `just ci-serial` is what
+# `just ci` used to be, for telling a real failure from one that needs the overlap.
+[unix]
+ci-serial: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ci_group() { ERL_EPMD_PORT="$2" just "$1"; }
+    ci_group ci-group-rust 4380
+    ci_group ci-group-release 4385
+    ci_group ci-group-static 4381
+    ci_group ci-group-lang 4382
+    ci_group ci-group-erlang {{ test_epmd_port }}
+    ci_group ci-group-workspace 4383
+    ci_group ci-group-cluster 4384
+    ci_group ci-group-relocation 4386
+
+# ci group (BT-6047): the Rust test tiers. No BEAM node at test time. Every group runs
+# one `just` per recipe: several recipes take *ARGS, which would swallow the names
+# after them.
+[unix]
+ci-group-rust:
+    just test-rust
+    just --no-deps test-corpus
+    just --no-deps test-cli-slow
+    just --no-deps test-hermetic-home
+
+# ci group (BT-6047): the release-build and Core Erlang snapshot checks, each of which
+# builds in its own target dir or worktree.
+[unix]
+ci-group-release:
+    just --no-deps check-release-build
+    just --no-deps core-diff-modes
+
+# ci group (BT-6047): `core-diff-relocation` alone. It points CARGO_TARGET_DIR at this
+# checkout's target/ while building a worktree at another path, which rewrites the
+# binaries and test executables in it, so `ci` runs it after every other group.
+[unix]
+ci-group-relocation:
+    just --no-deps core-diff-relocation
+
+# ci group (BT-6047): the checks that read generated files or sources, and the
+# editor-extension tests. `build` already ran, hence verify-generated-builtins
+# (the diff) rather than check-generated-builtins (build, then the diff).
+[unix]
+ci-group-static:
+    just check-cli-reference
+    just --no-deps verify-generated-builtins
+    just --no-deps check-codegen-boundary
+    just --no-deps check-surface-drift
+    just --no-deps test-grammar
+    just --no-deps test-github-extension
+    just --no-deps test-vscode
+
+# ci group (BT-6047): the Beamtalk-language suites (`beamtalk test` and friends),
+# the examples and the learning guide.
+[unix]
+ci-group-lang:
+    just --no-deps test-stdlib
+    just --no-deps test-bunit
+    just --no-deps test-metamorphic
+    just --no-deps test-examples
+    just --no-deps build-examples
+    just --no-deps test-learn
+    just --no-deps verify-threaded-ir
+
+# ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
+# is here because it runs Dialyzer (lint-erlang), as do EUnit and the install smoke
+# test; two rebar3 runs in one _build collide. test-install runs without its
+# dependencies, which would rewrite the stdlib beams and runtime build the other
+# groups are using: only the release binaries it needs are built (into target/release).
+[unix]
+ci-group-erlang:
+    just lint
+    just --no-deps test-runtime
+    just build-rust-release
+    just --no-deps test-install
+
+# ci group (BT-6047): the suites that boot a workspace.
+[unix]
+ci-group-workspace:
+    just --no-deps test-integration
+    just --no-deps test-mcp
+    just --no-deps test-parity
+    just --no-deps test-repl-protocol
+
+# ci group (BT-6047): the same-host cluster e2e, which starts and stops its own epmd.
+[unix]
+ci-group-cluster:
+    just --no-deps test-cluster
+
+# Stays a twin (BT-6048): a dependency list cannot depend on the platform. The Unix `ci` is a
+# parallel runner (bash job control) over the ci-group-* recipes. Every recipe the Unix `ci`
+# reaches that this list does not is named, with a reason, under [[windows_ci_skips]] in
+# scripts/ci/ci-recipes.toml; `just check-ci-recipes` fails when the two lists drift.
 [windows]
-ci: build clippy fmt-check-rust test test-corpus verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
+ci: build clippy fmt-check-rust test test-corpus test-cli-slow verify-threaded-ir test-integration test-mcp test-parity test-repl-protocol check-surface-drift
 
-# Run local CI checks, skipping the slow workspace/MCP/REPL-protocol/parity
-# suites when the diff (vs origin/main, plus uncommitted changes) doesn't touch
-# paths that could affect them. GitHub Actions runs test-integration and
-# test-parity as their own jobs in parallel with everything else regardless —
-# skipping them here trades a same-machine safety net for faster local
-# iteration, not a coverage gap. Force `just ci` instead when in doubt.
+# Run local CI checks, skipping the slow suites when the diff (vs origin/main,
+# plus uncommitted changes) doesn't touch paths that could affect them. Names every
+# recipe `ci` reaches (`just check-ci-recipes` fails otherwise), runs the cheap ones
+# always and the rest by path. GitHub Actions runs the same recipes as their own
+# jobs regardless — skipping them here trades a same-machine safety net for faster
+# local iteration, not a coverage gap. Force `just ci` instead when in doubt.
 [unix]
 ci-changed:
     #!/usr/bin/env bash
@@ -103,9 +293,13 @@ ci-changed:
     # doubly here, since (unlike that job) `test` isn't even scoped by the
     # changed-files check below.
     just test
+    just check-cli-reference
     just check-generated-builtins
     just check-codegen-boundary
     just check-surface-drift
+    just test-examples
+    just build-examples
+    just test-learn
 
     merge_base="$(git merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -n "$merge_base" ]]; then
@@ -141,20 +335,61 @@ ci-changed:
       'crates/beamtalk-mcp/*' 'runtime/apps/beamtalk_workspace/*'
       'crates/beamtalk-cli/src/commands/workspace/*'
     )
+    CLUSTER_PATTERNS=(
+      'examples/cluster/*' 'runtime/*' 'crates/beamtalk-cli/src/commands/workspace/*'
+    )
+    ERLANG_PATTERNS=( 'runtime/*' 'stdlib/*' 'scripts/validate_specs.escript' )
+    RUST_PATTERNS=( 'crates/*' 'Cargo.toml' 'Cargo.lock' 'Justfile' '.github/workflows/*' 'scripts/ci/*' )
+    INSTALL_PATTERNS=( 'scripts/install*' 'scripts/ci/package-release.sh' 'crates/beamtalk-cli/*' 'runtime/*' 'Justfile' )
 
     if matches_any "${WORKSPACE_PATTERNS[@]}"; then
       just test-integration
       just test-mcp
       just test-repl-protocol
     else
-      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration job still runs them)"
+      echo "⏭️  workspace/MCP/REPL-protocol paths untouched — skipping test-integration/test-mcp/test-repl-protocol (CI's test-integration-a/-b jobs still run them)"
     fi
 
     if matches_any "${PARITY_PATTERNS[@]}"; then
       just test-parity
     else
-      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration job still runs it)"
+      echo "⏭️  REPL/MCP/CLI/LSP paths untouched — skipping test-parity (CI's test-integration-b job still runs it)"
     fi
+
+    if matches_any "${CLUSTER_PATTERNS[@]}"; then
+      just test-cluster
+    else
+      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main, nightly and ci:uat)"
+    fi
+
+    if matches_any "${ERLANG_PATTERNS[@]}"; then
+      just dialyzer
+      just dialyzer-specs
+    else
+      echo "⏭️  runtime/stdlib paths untouched — skipping dialyzer/dialyzer-specs (CI's test-dialyzer job still runs them)"
+    fi
+
+    if matches_any "${RUST_PATTERNS[@]}"; then
+      # BT-6049: the slow beamtalk-cli end-to-end tier, which CI runs on main, nightly
+      # and `ci:uat` only (full-env.yml). test-cli-slow runs check-slow-cli-tier first.
+      just test-cli-slow
+      just test-hermetic-home
+      just check-release-build
+      just core-diff-modes
+      just core-diff-relocation
+    else
+      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate; test-cli-slow on main, nightly and ci:uat)"
+    fi
+
+    if matches_any "${INSTALL_PATTERNS[@]}"; then
+      just test-install
+    else
+      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main, nightly and ci:uat)"
+    fi
+
+    just test-grammar
+    just test-github-extension
+    just test-vscode
 
     # The Rust corpus tier (`test-corpus`, ~10 min on 4 cores) runs only when
     # scripts/ci/corpus-gate.sh says the changed paths can affect it; ci.yml's
@@ -165,24 +400,14 @@ ci-changed:
       echo "⏭️  compiler crates, stdlib/, examples/ and runtime fixtures untouched — skipping the Rust corpus tier (just test-corpus; CI's test-corpus job runs the same gate)"
     fi
 
-# Windows: path-based skip logic below is unix-only for now — run the full suite.
+# Stays a twin (BT-6048): the path-based skip logic above is bash, so Windows runs the full
+# `ci` list instead (a dependency, which a Unix-only body cannot express).
 [windows]
 ci-changed: ci
 
 # Clean all build artifacts (Rust, Erlang, VS Code, caches, examples)
-[unix]
 clean: clean-rust clean-erlang clean-vscode
-    @rm -rf runtime/_build 2>/dev/null || true
-    @rm -rf target/llvm-cov 2>/dev/null || true
-    @rm -rf examples/build 2>/dev/null || true
-    @echo "✅ All build artifacts cleaned"
-
-# Clean all build artifacts (Rust, Erlang, VS Code, caches, examples)
-[windows]
-clean: clean-rust clean-erlang clean-vscode
-    if (Test-Path runtime\_build) { Remove-Item -Recurse -Force runtime\_build }
-    if (Test-Path target\llvm-cov) { Remove-Item -Recurse -Force target\llvm-cov }
-    if (Test-Path examples\build) { Remove-Item -Recurse -Force examples\build }
+    @{{py}} -I scripts/ci/just_recipes.py rm-rf runtime/_build target/llvm-cov examples/build
     @echo "✅ All build artifacts cleaned"
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -289,42 +514,8 @@ build-lsp:
 
 # Unix-only: uses chmod, du for atomic binary staging
 # Build VS Code extension for local development (debug LSP, no .vsix packaging)
-[unix]
 build-vscode: build-lsp
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔨 Building VS Code extension for local development..."
-    if ! command -v npm >/dev/null 2>&1; then
-        echo "❌ npm not found (needed for VS Code extension)"
-        exit 1
-    fi
-    if [ ! -f target/debug/beamtalk-lsp ]; then
-        echo "❌ Debug LSP binary not found at target/debug/beamtalk-lsp"
-        echo "   Build first: just build-lsp"
-        exit 1
-    fi
-    mkdir -p editors/vscode/bin
-    TMP_BIN="editors/vscode/bin/.beamtalk-lsp.tmp.$$"
-    cp target/debug/beamtalk-lsp "${TMP_BIN}"
-    chmod +x "${TMP_BIN}"
-    mv -f "${TMP_BIN}" editors/vscode/bin/beamtalk-lsp
-    echo "   Bundled debug beamtalk-lsp ($(du -h editors/vscode/bin/beamtalk-lsp | cut -f1))"
-    cd editors/vscode
-    npm ci --quiet
-    npm run compile
-    echo "✅ VS Code extension built for local install from editors/vscode"
-
-# Build VS Code extension for local development (debug LSP, no .vsix packaging)
-[windows]
-build-vscode: build-lsp
-    @echo "🔨 Building VS Code extension for local development..."
-    if (!(Get-Command npm -ErrorAction SilentlyContinue)) { Write-Error "npm not found"; exit 1 }
-    if (!(Test-Path target\debug\beamtalk-lsp.exe)) { Write-Error "Debug LSP binary not found — run: just build-lsp"; exit 1 }
-    New-Item -ItemType Directory -Force -Path editors\vscode\bin | Out-Null
-    Copy-Item target\debug\beamtalk-lsp.exe editors\vscode\bin\beamtalk-lsp.exe
-    @echo "   Bundled debug beamtalk-lsp.exe"
-    Push-Location editors\vscode; try { npm install --quiet; if ($LASTEXITCODE -ne 0) { throw "npm install failed" }; npm run compile; if ($LASTEXITCODE -ne 0) { throw "npm run compile failed" } } finally { Pop-Location }
-    @echo "✅ VS Code extension built for local install from editors/vscode"
+    @{{py}} -I scripts/ci/just_recipes.py build-vscode
 
 # Build and deploy VS Code extension to the locally-installed extension directory.
 # Finds the first matching beamtalk.beamtalk-* dir under ~/.vscode-server*/extensions/.
@@ -447,62 +638,8 @@ web-remote name:
 # separate from the core `just dist` bundle (BT-2512), which is why it does
 # not share the dist/ directory (`just dist` wipes it).
 #   just dist-liveview
-[unix]
-[working-directory: 'editors/liveview']
 dist-liveview:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
-    export MIX_ENV=prod
-    echo "📦 Building LiveView IDE release (bt_attach)..."
-    mix deps.get --only prod
-    mix assets.setup
-    mix assets.deploy
-    rm -rf ../../dist-liveview
-    mix release --overwrite --path ../../dist-liveview
-    # phx.digest (part of assets.deploy) writes digested copies and
-    # cache_manifest.json into priv/static/ alongside the tracked originals.
-    # The release embeds its own copies, so restore the source tree.
-    mix phx.digest.clean --all
-    echo "✅ LiveView IDE release ready in dist-liveview/"
-    echo "   Run: dist-liveview/bin/server <workspace-id>   (resolves node+cookie like 'just web')"
-    echo "   Or:  PHX_SERVER=true SECRET_KEY_BASE=... dist-liveview/bin/bt_attach start"
-
-# Windows counterpart of dist-liveview above (BT-2988) — same build, via
-# PowerShell (a shebang recipe, like the bash version above, so each step
-# shares one process/cwd — `just`'s non-shebang Windows recipes start a fresh
-# shell per line, which would silently drop MIX_ENV between steps here).
-#
-# No `ELIXIR_ERL_OPTIONS=+fnu`: that flag tells Erlang to interpret filenames
-# as UTF-8 on filesystems that don't tag an encoding (Linux); Windows
-# filenames are always native UTF-16, so the flag is a Unix-only concern —
-# not verified against a real Windows `mix release` boot (no Windows sandbox
-# was available to develop this against), flagged per BT-2988's "document
-# Windows-specific gaps" acceptance criterion rather than guessed at silently.
-[windows]
-[working-directory: 'editors/liveview']
-dist-liveview:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    $env:MIX_ENV = "prod"
-    Write-Output "📦 Building LiveView IDE release (bt_attach)..."
-    mix deps.get --only prod
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    mix assets.setup
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    mix assets.deploy
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if (Test-Path ../../dist-liveview) { Remove-Item -Recurse -Force ../../dist-liveview }
-    mix release --overwrite --path ../../dist-liveview
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    # phx.digest (part of assets.deploy) writes digested copies and
-    # cache_manifest.json into priv/static/ alongside the tracked originals.
-    # The release embeds its own copies, so restore the source tree.
-    mix phx.digest.clean --all
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
-    Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
+    @{{py}} -I scripts/ci/just_recipes.py dist-liveview
 
 # Usage: just dist-desktop-platform appimage,deb
 # Build the desktop app (Tauri shell, ADR 0097) bundle(s) for specific Tauri
@@ -517,86 +654,14 @@ dist-liveview:
 # (a merge patch, not an in-place edit of tauri.conf.json — its own committed
 # "0.1.0" is just a fallback for `cargo tauri dev`) so shipped .deb/.dmg/.app
 # metadata never drifts from the version every other release artifact uses.
-[unix]
 dist-desktop-platform bundles:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ ! -x dist-liveview/bin/server ]; then
-        echo "❌ dist-liveview/bin/server not found. Run 'just dist-liveview' first."
-        exit 1
-    fi
-    if ! command -v cargo-tauri >/dev/null 2>&1; then
-        echo "❌ cargo-tauri not found. Install: cargo install tauri-cli --version \"^2.0.0\""
-        exit 1
-    fi
-    VERSION="$(tr -d '[:space:]' < VERSION)"
-    echo "📦 Building desktop app v${VERSION} ({{bundles}})..."
-    cd desktop
-    cargo tauri build --bundles "{{bundles}}" --config "{\"version\":\"${VERSION}\"}"
-    echo "✅ Desktop app bundle(s) in desktop/src-tauri/target/release/bundle/"
-
-# Usage: just dist-desktop-platform msi,nsis
-# Windows counterpart of dist-desktop-platform above (BT-2988) — same recipe,
-# via PowerShell. Tauri's Windows bundle targets are `msi` (WiX) and `nsis`
-# (NSIS installer .exe); see desktop-release.yml's Windows leg for which of
-# these actually ship. Checks for `dist-liveview\bin\bt_attach.bat` (the
-# Windows entry point — no `bin\server`, BT-2988) rather than `bin/server`.
-#
-# Passes `--config` a temp *file path*, not an inline JSON string
-# (adversarial-review follow-up): Windows PowerShell 5.1 (what
-# `powershell.exe` is — not PowerShell 7's `pwsh`) does not re-escape
-# embedded double quotes when building a native command's argv
-# (`PSNativeCommandArgumentPassing` didn't exist before 7.2), so the
-# bash sibling recipe's inline-JSON trick
-# (`--config "{\"version\":\"$VERSION\"}"`) reaches `cargo-tauri.exe` here
-# as literal `{version:0.4.0}` — invalid JSON, breaking the whole Windows
-# build with a confusing serde error. Writing the JSON to a file with a
-# PowerShell cmdlet (`Set-Content`, not a native exe) sidesteps that argv
-# escaping entirely; `--config <path>` is Tauri CLI's documented alternate
-# form for exactly this.
-[windows]
-dist-desktop-platform bundles:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    if (!(Test-Path dist-liveview/bin/bt_attach.bat)) {
-        Write-Output "❌ dist-liveview/bin/bt_attach.bat not found. Run 'just dist-liveview' first."
-        exit 1
-    }
-    if (!(Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
-        Write-Output '❌ cargo-tauri not found. Install: cargo install tauri-cli --version "^2.0.0"'
-        exit 1
-    }
-    $version = (Get-Content VERSION -Raw).Trim()
-    Write-Output "📦 Building desktop app v$version ({{bundles}})..."
-    Set-Location desktop
-    $configPath = Join-Path $env:TEMP "beamtalk-tauri-config-$PID.json"
-    Set-Content -Path $configPath -Value "{`"version`":`"$version`"}" -NoNewline
-    try {
-        cargo tauri build --bundles "{{bundles}}" --config $configPath
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        Remove-Item -Path $configPath -ErrorAction SilentlyContinue
-    }
-    Write-Output "✅ Desktop app bundle(s) in desktop/src-tauri/target/release/bundle/"
+    @{{py}} -I scripts/ci/just_recipes.py dist-desktop-platform '{{ bundles }}'
 
 # Build the desktop app bundle for the host platform (BT-2987), auto-picking
 # the bundle targets Tauri supports there (.AppImage/.deb on Linux, .app/.dmg
 # on macOS — Windows is BT-2988).
-[unix]
 dist-desktop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "$(uname -s)" in
-        Linux)  just dist-desktop-platform appimage,deb ;;
-        Darwin) just dist-desktop-platform app,dmg ;;
-        *)      echo "❌ Unsupported platform: $(uname -s)"; exit 1 ;;
-    esac
-
-# Build the desktop app bundle for Windows (BT-2988), auto-picking Tauri's
-# Windows bundle targets (msi + nsis — see dist-desktop-platform above).
-[windows]
-dist-desktop:
-    just dist-desktop-platform msi,nsis
+    @just dist-desktop-platform {{ if os() == "windows" { "msi,nsis" } else if os() == "macos" { "app,dmg" } else if os() == "linux" { "appimage,deb" } else { error("Unsupported platform: " + os()) } }}
 
 # Run beamtalk-desktop's (desktop/src-tauri, the Tauri app crate) own
 # `#[cfg(test)]` unit tests (BT-3061). NOT part of `just test`/`just ci` —
@@ -617,60 +682,15 @@ dist-desktop:
 # which would make this recipe as slow as `just dist-desktop-platform` for
 # no test-coverage benefit. Verified locally: an empty dist-liveview/ is
 # sufficient for `cargo test` to build and run this crate's unit tests.
-[unix]
 test-desktop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mkdir -p dist-liveview
-    cd desktop/src-tauri
-    # desktop/src-tauri is outside the workspace, so `just clippy` skips it (BT-5087).
-    cargo clippy --locked --all-targets -- -D warnings
-    cargo test --locked
-    # The picker frontend's IPC bridge (BT-5194); node expands the glob itself.
-    node --test '../ui/test/*.test.mjs'
-
-[windows]
-test-desktop:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    New-Item -ItemType Directory -Force -Path dist-liveview | Out-Null
-    Set-Location desktop/src-tauri
-    cargo clippy --locked --all-targets -- -D warnings
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    cargo test --locked
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    node --test '../ui/test/*.test.mjs'
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    @{{py}} -I scripts/ci/just_recipes.py test-desktop
 
 # Ensure the loopback hex-bridge proxy is up before any rebar3/mix dep fetch.
 # Cloud containers only (gated on CLAUDE_CODE_REMOTE): a session can outlive the
 # SessionStart launch, and a dead bridge makes `rebar3 compile` fail to fetch
 # Hex packages. No-op on local/dev machines. See scripts/hex-bridge-proxy.py.
-[unix]
 _ensure-hex-bridge:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]] || exit 0
-    port="${HEX_BRIDGE_PORT:-18081}"
-    script="scripts/hex-bridge-proxy.py"
-    [[ -f "${script}" ]] || exit 0
-    (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && exit 0
-    command -v python3 >/dev/null 2>&1 || { echo "⚠ python3 not found — hex-bridge proxy cannot start" >&2; exit 0; }
-    echo "↻ hex-bridge proxy down — starting on :${port}"
-    setsid python3 "${script}" >/dev/null 2>&1 </dev/null &
-    disown 2>/dev/null || true
-    for _ in {1..20}; do
-      (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && exit 0
-      sleep 0.1
-    done
-    # Deliberately fall through to exit 0: let `rebar3 compile` fail with its own
-    # connection error (more actionable) rather than aborting the build here.
-    echo "⚠ hex-bridge proxy did not come up on :${port}" >&2
-
-# Windows has no cloud-sandbox hex bridge; the dependency must still resolve so
-# `build-erlang` parses. No-op.
-[windows]
-_ensure-hex-bridge:
+    @{{py}} -I scripts/ci/just_recipes.py hex-bridge
 
 # Build Erlang runtime. Lock-guarded on Linux (BT-2471): a fresh remote
 # session's SessionStart hook may be running `rebar3 compile` against this
@@ -683,25 +703,10 @@ _ensure-hex-bridge:
 # have no concurrent writer to guard against — and no preinstalled `flock`
 # binary either (it's Linux-only; the macOS CI runner doesn't have it), so
 # both skip the lock.
-[linux]
 [working-directory: 'runtime']
 build-erlang: _ensure-hex-bridge
     @echo "🔨 Building Erlang runtime..."
-    @flock .rebar3-compile.lock rebar3 compile
-    @echo "✅ Erlang build complete"
-
-[macos]
-[working-directory: 'runtime']
-build-erlang: _ensure-hex-bridge
-    @echo "🔨 Building Erlang runtime..."
-    @rebar3 compile
-    @echo "✅ Erlang build complete"
-
-[windows]
-[working-directory: 'runtime']
-build-erlang: _ensure-hex-bridge
-    @echo "🔨 Building Erlang runtime..."
-    @rebar3 compile
+    @{{py}} -I ../scripts/ci/just_recipes.py erlang-compile
     @echo "✅ Erlang build complete"
 
 # Build standard library (stdlib/src/*.bt → BEAM, incremental — skips if up to date)
@@ -816,7 +821,7 @@ build-corpus: build-rust
 check-generated-builtins: build verify-generated-builtins
 
 # The diff half of check-generated-builtins, without the `build` dependency, for
-# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration).
+# a CI job that has already run `just build` (BT-5032: ci.yml's test-integration-a/-b).
 [unix]
 verify-generated-builtins:
     #!/usr/bin/env bash
@@ -980,12 +985,8 @@ bench-vs-elixir-benchee:
 
 # Lint Elixir: format check. On success the stamp scripts/lint-stamp.sh keeps
 # for the pre-push hook is written, so `git push` does not run it again.
-[unix]
 lint-elixir: fmt-check-elixir
-    @scripts/lint-stamp.sh write elixir
-
-[windows]
-lint-elixir: fmt-check-elixir
+    @{{py}} -I scripts/ci/just_recipes.py stamp elixir
 
 # Run all linting and formatting checks
 lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-env-docs
@@ -997,6 +998,7 @@ lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-doc
 # long line (BT-5086); keep it that way.
 lint-repo: \
     check-lint-parity \
+    check-ci-recipes \
     check-pins \
     check-dependabot \
     lint-banned-patterns \
@@ -1006,16 +1008,22 @@ lint-repo: \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
+    lint-eunit-timeouts \
+    lint-test-hygiene \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
+    lint-path-test-modules \
     lint-removed-facade-names \
     lint-workaround-comments \
     test-cache-keys \
+    test-check-ci-recipes \
     test-check-stdlib-class-beams \
     test-ci-ok \
     test-core-diff-normalise \
     test-determine-version \
     test-install-script \
+    test-just-recipes \
+    test-lint-eunit-timeouts \
     test-lint-stamp \
     test-liveview-workspace-files \
     test-promote-verify \
@@ -1050,18 +1058,27 @@ gen-cli-reference: build-rust
 check-cli-reference: build-rust
     @python3 scripts/gen_cli_reference.py --check
 
-# Test (BT-5032): every repo path literal in a workflow's `paths:` filter or the
+# Lint (BT-6047): every recipe ci.yml's jobs call is reachable from `just ci` or on the
+# [ci_only] list (with a reason) in scripts/ci/ci-recipes.toml, and that table's job
+# rows match ci.yml.
+check-ci-recipes:
+    @python3 scripts/ci/check_ci_recipes.py
+
+test-check-ci-recipes:
+    @cd scripts/ci && python3 -m unittest -q test_check_ci_recipes
+
+# Test (BT-5032, `bt-ci workflow-paths`): every repo path literal in a workflow's `paths:` filter or the
 # ci.yml `changes` job's `matches` gate names something that exists, so a renamed
 # file or directory cannot silently turn a gate off.
 test-workflow-paths:
-    @python3 scripts/ci/check_workflow_paths.py
-    @cd scripts/ci && python3 -m unittest -q test_check_workflow_paths
+    @python3 scripts/ci/bt-ci workflow-paths
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_workflow_paths
 
-# Test (BT-5086): every cache `restore-keys` entry in .github/ is a prefix of its
+# Test (BT-5086, `bt-ci cache-keys`): every cache `restore-keys` entry in .github/ is a prefix of its
 # step's `key`; one that is not can never match, so a key miss always starts cold.
 test-cache-keys:
-    @python3 scripts/ci/check_cache_keys.py
-    @cd scripts/ci && python3 -m unittest -q test_check_cache_keys
+    @python3 scripts/ci/bt-ci cache-keys
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_cache_keys
 
 # Test (BT-5086): ci.yml's `ci-ok` aggregate job runs always() and needs every
 # other job, every job is gated on a `changes` output (so a docs-only PR runs only
@@ -1076,81 +1093,46 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
 # the GIT_DIR/GIT_WORK_TREE/GIT_PREFIX a git hook exports, so the pre-push
 # hook's skip check and the recipes' stamps agree. Restores the existing stamp.
 # Unix-only like the stamps themselves; Linux CI covers it.
-[unix]
 test-lint-stamp:
-    @bash scripts/ci/test-lint-stamp.sh
-
-[windows]
-test-lint-stamp:
-    @echo "test-lint-stamp: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-lint-stamp bash scripts/ci/test-lint-stamp.sh
 
 # Test (BT-5838): liveview-e2e.yml's non-browser `:workspace` step runs every
 # LiveView test file with a `:workspace` tag (scripts/ci/liveview-workspace-
 # test-files.sh), not a hand-kept list. Needs only bash and grep.
-[unix]
 test-liveview-workspace-files:
-    @bash scripts/ci/test-liveview-workspace-test-files.sh
-
-[windows]
-test-liveview-workspace-files:
-    @echo "test-liveview-workspace-files: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-liveview-workspace-files bash scripts/ci/test-liveview-workspace-test-files.sh
 
 # Test (BT-4813): scripts/refresh-edge.sh reinstalls only when the published
 # edge checksum differs from the install marker, and never fails the session.
-[unix]
 test-refresh-edge:
-    @bash scripts/ci/test-refresh-edge.sh
-
-[windows]
-test-refresh-edge:
-    @echo "test-refresh-edge: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-refresh-edge bash scripts/ci/test-refresh-edge.sh
 
 # Test (BT-5094): determine-version.sh ignores rolling tags and rejects
 # non-version tags.
-[unix]
 test-determine-version:
-    @bash scripts/ci/test-determine-version.sh
-
-[windows]
-test-determine-version:
-    @echo "test-determine-version: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-determine-version bash scripts/ci/test-determine-version.sh
 
 # Test (BT-5094): publish-rolling-release.sh updates the release in place and
 # never deletes it first.
-[unix]
 test-publish-rolling-release:
-    @bash scripts/ci/test-publish-rolling-release.sh
-
-[windows]
-test-publish-rolling-release:
-    @echo "test-publish-rolling-release: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-publish-rolling-release bash scripts/ci/test-publish-rolling-release.sh
 
 # Test (BT-5313): publish-guard.sh lets only the allowed caller publish a channel,
 # and verify-release-assets.sh checks attached assets against their sidecars.
-[unix]
 test-publish-guard:
-    @bash scripts/ci/test-publish-guard.sh
-
-[windows]
-test-publish-guard:
-    @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-publish-guard bash scripts/ci/test-publish-guard.sh
 
 # Test (BT-5740): vscode-marketplace.sh parses the VSCODE_MARKETPLACE owner switch
 # exactly, and the workflows honour `off` on the legacy and promote paths.
-[unix]
 test-vscode-marketplace:
-    @bash scripts/ci/test-vscode-marketplace.sh
-
-[windows]
-test-vscode-marketplace:
-    @echo "test-vscode-marketplace: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-vscode-marketplace bash scripts/ci/test-vscode-marketplace.sh
 
 # Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
@@ -1166,58 +1148,33 @@ test-version-ahead:
     @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
-[unix]
 test-uat-dispatch-payload:
-    @bash scripts/ci/test-uat-dispatch-payload.sh
-
-[windows]
-test-uat-dispatch-payload:
-    @echo "test-uat-dispatch-payload: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-uat-dispatch-payload bash scripts/ci/test-uat-dispatch-payload.sh
 
 # Test (BT-5087): scripts/install.sh needs a verified checksum unless
 # --insecure-skip-checksum, replaces rather than overlays, and --uninstall works.
 # On Windows (Git Bash, named explicitly so a WSL `bash.exe` on PATH is never
 # picked, BT-5549) only the unwritable-prefix cases run: the fixture-release
 # cases need a tar.gz target.
-[unix]
 test-install-script:
-    @bash scripts/ci/test-install.sh
-
-[windows]
-test-install-script:
-    $git = Get-Command git -ErrorAction SilentlyContinue; $bash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' } else { '' }; if (-not $bash -or -not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe' }; if (-not (Test-Path $bash)) { Write-Error "test-install-script: Git Bash not found (looked beside git.exe and in $env:ProgramFiles\Git)"; exit 1 }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
+    @{{py}} -I scripts/ci/just_recipes.py git-bash test-install-script scripts/ci/test-install.sh
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
-[unix]
 test-sign-macos-nested-binaries:
-    @bash scripts/ci/test-sign-macos-nested-binaries.sh
-
-[windows]
-test-sign-macos-nested-binaries:
-    @echo "test-sign-macos-nested-binaries: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-sign-macos-nested-binaries bash scripts/ci/test-sign-macos-nested-binaries.sh
 
 # Test (BT-4925): the `test-install` class-beam guard passes on a populated
 # ebin dir every time (no `find | grep -q` SIGPIPE under pipefail) and fails
 # with a diagnostic on an empty one.
-[unix]
 test-check-stdlib-class-beams:
-    @bash scripts/ci/test-check-stdlib-class-beams.sh
-
-[windows]
-test-check-stdlib-class-beams:
-    @echo "test-check-stdlib-class-beams: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-stdlib-class-beams bash scripts/ci/test-check-stdlib-class-beams.sh
 
 # Test (BT-5341): scripts/setup-cloud.sh installs/verifies only the tools the
 # resolved .tool-versions pins (a satellite checkout pinning only erlang+rebar
 # must not require elixir). Hermetic: stub PATH, SKIP_ERLANG=1, no installs.
-[unix]
 test-setup-cloud:
-    @bash scripts/test-setup-cloud.sh
-
-[windows]
-test-setup-cloud:
-    @echo "test-setup-cloud: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-setup-cloud bash scripts/test-setup-cloud.sh
 
 # Test (BT-4939): the checkout-path normaliser behind `core-diff` snapshots,
 # including that a different relative path still shows as a difference.
@@ -1242,13 +1199,8 @@ test-vs-elixir-nightly:
 # joined two clauses), or append `/utf8` when the character is genuinely needed.
 # Unix-only (the escript shells out to `git ls-files`); Linux CI covers it, so
 # the Windows variant is a no-op, consistent with the other lint splits.
-[unix]
 lint-binary-literal-encoding:
-    @escript scripts/ci/lint-binary-literal-encoding.escript
-
-[windows]
-lint-binary-literal-encoding:
-    @echo "lint-binary-literal-encoding: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-binary-literal-encoding escript scripts/ci/lint-binary-literal-encoding.escript
 
 # Guard (BT-3646, ADR 0129 Phase 5): the pre-ADR-0129 injected-singleton names
 # (the retired names listed in scripts/ci/lint-removed-facade-names.sh) must not
@@ -1256,13 +1208,8 @@ lint-binary-literal-encoding:
 # To clear a failure: use the class-side facades (`Beamtalk`, `Workspace bindings`,
 # `SystemNavigation`) instead. Unix-only (shells out to bash); Linux CI covers it,
 # so the Windows variant is a no-op.
-[unix]
 lint-removed-facade-names:
-    @bash scripts/ci/lint-removed-facade-names.sh
-
-[windows]
-lint-removed-facade-names:
-    @echo "lint-removed-facade-names: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-removed-facade-names bash scripts/ci/lint-removed-facade-names.sh
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently
@@ -1270,14 +1217,8 @@ lint-removed-facade-names:
 # never complains). To clear a failure: update the name in `coverage_rust_skip`.
 # The self-test first proves a stale name is reported. Unix-only (bash); Linux
 # CI covers it.
-[unix]
 lint-coverage-skips:
-    @bash scripts/ci/lint-coverage-skips.sh --self-test
-    @bash scripts/ci/lint-coverage-skips.sh
-
-[windows]
-lint-coverage-skips:
-    @echo "lint-coverage-skips: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-coverage-skips bash scripts/ci/lint-coverage-skips.sh --self-test --and bash scripts/ci/lint-coverage-skips.sh
 
 # Guard (BT-3758): runtime/stdlib Erlang sources must recognise `^` non-local
 # returns with the `?IS_NLR(T)` guard from beamtalk.hrl, never a hand-rolled
@@ -1286,13 +1227,8 @@ lint-coverage-skips:
 # construct/destructure the tuple goes on the script's ALLOWLIST with a reason.
 # Unix-only (shells out to bash); Linux CI covers it, so the Windows variant is
 # a no-op.
-[unix]
 lint-nlr-tuple-matches:
-    @bash scripts/ci/lint-nlr-tuple-matches.sh
-
-[windows]
-lint-nlr-tuple-matches:
-    @echo "lint-nlr-tuple-matches: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-nlr-tuple-matches bash scripts/ci/lint-nlr-tuple-matches.sh
 
 # Guard (BT-4822, ADR 0139 decision 8): user-facing output (non-codegen snapshots,
 # `// =>` expectations in tests, prose message strings in the runtime and the
@@ -1303,14 +1239,8 @@ lint-nlr-tuple-matches:
 # exempt via scripts/ci/compiler-made-names-allowlist.txt, one reason each.
 # To clear a failure: reword to the display name (`Class>>sel`, `Class class>>sel`).
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-compiler-made-names:
-    @bash scripts/ci/lint-compiler-made-names.sh --self-test
-    @bash scripts/ci/lint-compiler-made-names.sh
-
-[windows]
-lint-compiler-made-names:
-    @echo "lint-compiler-made-names: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-compiler-made-names bash scripts/ci/lint-compiler-made-names.sh --self-test --and bash scripts/ci/lint-compiler-made-names.sh
 
 # Guard (BT-5009): ten known-bad patterns that each have a shared replacement
 # (runtime_send_call, RequestBuilder, ?assertBtError, beamtalk_test_unique,
@@ -1320,49 +1250,46 @@ lint-compiler-made-names:
 # file:line and the replacement. Exceptions: scripts/ci/banned-patterns-allowlist.txt
 # (an entry that matches nothing fails). --self-test proves each pattern fires.
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-banned-patterns:
-    @bash scripts/ci/lint-banned-patterns.sh --self-test
-    @bash scripts/ci/lint-banned-patterns.sh
-
-[windows]
-lint-banned-patterns:
-    @echo "lint-banned-patterns: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-banned-patterns bash scripts/ci/lint-banned-patterns.sh --self-test --and bash scripts/ci/lint-banned-patterns.sh
 
 # Guard (BT-5729): ci.yml's `cluster` path filter (which gates the three-node
 # test-cluster job) matches every runtime module the distribution tests call
 # (runtime/apps/*/test/beamtalk_dist_*_tests.erl, examples/cluster) and every
 # module in scripts/ci/cluster-gate-modules.txt (those reached only indirectly).
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-cluster-gate:
-    @bash scripts/ci/check-cluster-gate.sh
-
-[windows]
-lint-cluster-gate:
-    @echo "lint-cluster-gate: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-cluster-gate bash scripts/ci/check-cluster-gate.sh
 
 # Guard (BT-4671): every Erlang module name under runtime/apps/*/{src,test} is
 # unique — the BEAM loads one module per name, so a second copy's tests silently
 # never run. Unix-only (shells out to bash); Linux CI covers it, so the Windows
 # variant is a no-op.
-[unix]
 lint-duplicate-erlang-modules:
-    @bash scripts/ci/lint-duplicate-erlang-modules.sh
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-duplicate-erlang-modules bash scripts/ci/lint-duplicate-erlang-modules.sh
 
-[windows]
-lint-duplicate-erlang-modules:
-    @echo "lint-duplicate-erlang-modules: skipped on Windows (covered by Linux CI)"
+# Guard (BT-6052): Erlang tests (a) never hand-write a "start the named server if it
+# is not running" block (use beamtalk_test_boot:ensure_server/1,2,3), and (b) do not
+# add `sys:replace_state` or `ets:insert/delete` on a runtime-owned table (existing
+# sites are counted in scripts/ci/test-hygiene-allowlist.txt, which only shrinks).
+# Unix-only; Linux CI covers it.
+lint-test-hygiene:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-test-hygiene escript scripts/ci/lint-test-hygiene.escript
+
+# Guard (BT-6079, ADR 0159 decision 4): every raised EUnit `{timeout, N, Fun}` in
+# runtime/apps/*/test/*.erl is on scripts/ci/eunit-timeout-allowlist.txt with a reason, and
+# an entry whose raise is gone fails. Unix-only; Linux CI covers it.
+lint-eunit-timeouts:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-eunit-timeouts escript scripts/ci/lint-eunit-timeouts.escript
+
+# Test (BT-6079): lint-eunit-timeouts fails on an unlisted raise and on a stale entry.
+test-lint-eunit-timeouts:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-lint-eunit-timeouts bash scripts/ci/test-lint-eunit-timeouts.sh
 
 # Guard (BT-4616): no old-style `catch Expr` in runtime/perf/benchmark Erlang
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.
-[unix]
 lint-old-style-catch:
-    @escript scripts/ci/lint-old-style-catch.escript
-
-[windows]
-lint-old-style-catch:
-    @echo "lint-old-style-catch: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-old-style-catch escript scripts/ci/lint-old-style-catch.escript
 
 # Ratchet lint: flag workaround/limitation comments lacking a BT-NNNN tracking
 # reference (BT-2347). Ships with an allowlist snapshot of pre-existing offenders
@@ -1375,21 +1302,12 @@ lint-old-style-catch:
 #   scripts/ci/lint-workaround-comments.sh --update
 # Unix-only (shells out to bash); Linux CI covers it, so the Windows variant
 # is a no-op, consistent with the `[windows] ci`/`fmt-check` splits.
-[unix]
 lint-workaround-comments:
-    @bash scripts/ci/lint-workaround-comments.sh
-
-[windows]
-lint-workaround-comments:
-    @echo "lint-workaround-comments: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-workaround-comments bash scripts/ci/lint-workaround-comments.sh
 
 # Lint Beamtalk: formatting check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-beamtalk: fmt-check-beamtalk
-    @scripts/lint-stamp.sh write beamtalk
-
-[windows]
-lint-beamtalk: fmt-check-beamtalk
+    @{{py}} -I scripts/ci/just_recipes.py stamp beamtalk
 
 # `beamtalk lint` on the stdlib sources and tests (BT-4955). Both must stay clean:
 # stdlib/test is read as example Beamtalk code. Its deliberately non-idiomatic
@@ -1402,37 +1320,21 @@ lint-beamtalk-stdlib:
     @echo "✅ Beamtalk stdlib lint passed"
 
 # Lint Rust: clippy + formatting check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-rust: clippy fmt-check-rust
-    @scripts/lint-stamp.sh write rust
-
-[windows]
-lint-rust: clippy fmt-check-rust
+    @{{py}} -I scripts/ci/just_recipes.py stamp rust
 
 # Lint Erlang: Dialyzer type checking + format check + generated spec validation
 # (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-erlang: dialyzer dialyzer-specs fmt-check-erlang
-    @scripts/lint-stamp.sh write erlang
-
-[windows]
-lint-erlang: dialyzer dialyzer-specs fmt-check-erlang
+    @{{py}} -I scripts/ci/just_recipes.py stamp erlang
 
 # Lint JS/TS: Biome lint + format check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 [working-directory: 'editors/vscode']
 lint-js: fmt-check-js
     @echo "🔍 Running Biome lint..."
     npm run lint
     @echo "✅ Biome lint passed"
-    @../../scripts/lint-stamp.sh write js
-
-[windows]
-[working-directory: 'editors/vscode']
-lint-js: fmt-check-js
-    @echo "🔍 Running Biome lint..."
-    npm run lint
-    @echo "✅ Biome lint passed"
+    @{{py}} -I ../../scripts/ci/just_recipes.py stamp js
 
 # BT-3261: TextMate section-divider grammar vs. parse_divider_name conformance.
 # Runs the comment.line.double-slash.section-divider.beamtalk regex (parsed
@@ -1443,17 +1345,9 @@ lint-js: fmt-check-js
 # checks against parse_divider_name directly, so the two recognizers can't
 # silently drift apart again. Also runs the pipeline-operator `|>` scope test
 # (BT-4517, pipelineGrammar.test.ts) over the same grammar file.
-[unix]
 [working-directory: 'editors/vscode']
 test-grammar:
-    @echo "🔍 Running TextMate grammar tests (section divider, pipeline operator)..."
-    npm ci --quiet
-    npm run test:grammar
-    @echo "✅ TextMate grammar tests passed"
-
-[windows]
-test-grammar:
-    @echo "test-grammar: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-grammar echo "🔍 Running TextMate grammar tests (section divider, pipeline operator)..." --and npm ci --quiet --and npm run test:grammar --and echo "✅ TextMate grammar tests passed"
 
 # BT-5033: the whole VS Code extension check CI runs: type-check (`tsc`), Biome
 # lint and the vitest suite. `npm test` is every file under src/__tests__,
@@ -1461,19 +1355,9 @@ test-grammar:
 # runtime's ?PROTOCOL_VERSION) and opPayloads.test.ts (the TypeScript reader of
 # the per-op wire payload fixture, below). `test-grammar` stays a separate,
 # cheaper recipe for the lint job: it is a subset of this one.
-[unix]
 [working-directory: 'editors/vscode']
 test-vscode:
-    @echo "🔍 Type-checking, linting and testing the VS Code extension..."
-    npm ci --quiet
-    npm run compile
-    npm run lint
-    npm test
-    @echo "✅ VS Code extension checks passed"
-
-[windows]
-test-vscode:
-    @echo "test-vscode: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-vscode echo "🔍 Type-checking, linting and testing the VS Code extension..." --and npm ci --quiet --and npm run compile --and npm run lint --and npm test --and echo "✅ VS Code extension checks passed"
 
 # BT-5049: the per-op wire payload fixture, checked from all three sides.
 # `runtime/apps/beamtalk_workspace/test/fixtures/repl_op_payloads.json` holds one
@@ -1490,23 +1374,8 @@ test-vscode:
 # would rebuild the stdlib to rerun them. This recipe runs just the three entry
 # points, for a quick local check.
 # Run the per-op wire payload fixture checks (Rust, Erlang and TypeScript)
-[unix]
-test-wire-payloads: build-stdlib
-    #!/usr/bin/env bash
-    set -eo pipefail
-    echo "🔍 Rust: op payloads decode into the client types..."
-    cargo test -p beamtalk-repl-protocol --test op_payloads
-    echo "🔍 Erlang: encoders and handlers match the payload fixture..."
-    (cd runtime && BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 \
-        rebar3 eunit --cover=false \
-        --module=beamtalk_repl_op_table_tests,beamtalk_repl_ops_dev_tests,beamtalk_repl_ops_browse_tests)
-    echo "🔍 TypeScript: WorkspaceClient reads the payloads..."
-    (cd editors/vscode && npm ci --quiet && npx vitest run src/__tests__/opPayloads.test.ts)
-    echo "✅ Wire payload fixture checks passed"
-
-[windows]
 test-wire-payloads:
-    @echo "test-wire-payloads: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-wire-payloads just build-stdlib --and bash scripts/ci/test-wire-payloads.sh
 
 # Build the "Beamtalk for GitHub" Chrome extension (load editors/github-chrome/dist unpacked)
 [working-directory: 'editors/github-chrome']
@@ -1515,17 +1384,9 @@ build-github-extension:
     npm run build
 
 # Tokenizer tests for the Chrome extension, run against the VS Code grammar
-[unix]
 [working-directory: 'editors/github-chrome']
 test-github-extension:
-    @echo "🔍 Running GitHub Chrome extension tokenizer tests..."
-    npm ci --quiet
-    npm test
-    @echo "✅ GitHub Chrome extension tokenizer tests passed"
-
-[windows]
-test-github-extension:
-    @echo "test-github-extension: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-github-extension echo "🔍 Running GitHub Chrome extension tokenizer tests..." --and npm ci --quiet --and npm test --and echo "✅ GitHub Chrome extension tokenizer tests passed"
 
 # Run clippy (Rust linter) - warnings are errors
 clippy:
@@ -1572,7 +1433,8 @@ fmt-check-elixir:
 [unix]
 fmt-check: fmt-check-rust fmt-check-erlang fmt-check-js fmt-check-beamtalk
 
-# Windows: skip Erlang, JS, and Elixir format checks (platform-agnostic, covered by Linux CI)
+# Stays a twin (BT-6048): a dependency list cannot depend on the platform, and Windows skips the
+# Erlang, JS and Elixir format checks (platform-agnostic, covered by Linux CI).
 [windows]
 fmt-check: fmt-check-rust fmt-check-beamtalk
 
@@ -1652,23 +1514,11 @@ dialyzer:
 # BEAM stubs with those specs embedded, and runs Dialyzer to verify well-formedness.
 [unix]
 dialyzer-specs: coverage-build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔬 Validating generated -spec attributes..."
-    # Compile stdlib to Core Erlang (preserves .core files)
-    CORE_DIR=$(mktemp -d)
-    trap 'rm -rf "$CORE_DIR"' EXIT
-    # Copy .bt sources and build in temp dir to get .core files.
-    # Flattened on purpose: stdlib module names come from the file stem, so any
-    # stdlib/src/ subdirectories are irrelevant here (and unique stems are
-    # enforced by build-stdlib's duplicate-stem check).
-    find stdlib/src -type f -name '*.bt' -exec cp {} "$CORE_DIR/" \;
-    cargo run --bin beamtalk --quiet -- build --stdlib-mode "$CORE_DIR/"
-    # Run spec validation on the generated .core files
-    escript scripts/validate_specs.escript "$CORE_DIR/build/"
-    echo "✅ All generated specs are valid"
+    @bash scripts/ci/dialyzer-specs.sh
 
 # Dialyzer spec validation (no-op on Windows — escript / bash not available)
+# Stays a twin (BT-6048): the Unix recipe depends on coverage-build, and a recipe dependency
+# cannot depend on the platform; Windows must not build it just to skip. A one-line skip.
 [windows]
 dialyzer-specs:
     @echo "⏭️  Skipping spec validation on Windows"
@@ -1723,42 +1573,25 @@ test-rust-crate CRATE: (_test-rust CRATE)
 # PARTITION is an optional nextest `--partition` spec (e.g. `count:1/2`) so CI can
 # shard the tier across jobs; empty runs the whole tier.
 # The slow tier (see `test-rust`). Linux-only in CI; no platform subset.
-[unix]
 test-corpus PARTITION="":
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)..."
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }} || exit $?
-    else
-        echo "⏭️  cargo-nextest not found: the corpus tier already ran inside test-rust's cargo test fallback (no tiering without nextest)"
-    fi
-    echo "✅ Rust corpus tier complete"
+    @{{py}} -I scripts/ci/just_recipes.py corpus '--filterset={{ corpus_tests }}' '--partition={{ PARTITION }}'
 
-[windows]
-test-corpus PARTITION="":
-    @echo "🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)..."
-    @if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found: the corpus tier already ran inside test-rust's cargo test fallback (no tiering without nextest)" }
-    @echo "✅ Rust corpus tier complete"
+# The slow `beamtalk-cli` end-to-end tier (see `slow_cli_tests`). Needs `just build`
+# (the stdlib beams) and nextest. Runs `check-slow-cli-tier` first.
+test-cli-slow: check-slow-cli-tier
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+
+# Fails if a name in `slow_cli_test_names` matches no test (no test runs). The fast
+# tier excludes the slow one by name, so a rename would quietly put the test back
+# in the fast tier. Lists (and so builds) the test binaries, like `check-rust-partition`.
+check-slow-cli-tier:
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli --check-only '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
 
 # The corpus-tier tests that read the runtime's shared fixtures (see
 # `fixture_reader_tests`). Run after `test-rust` in CI when a fixture or one of
 # its Rust readers changed; needs nextest, like `test-corpus`.
-[unix]
 test-fixture-readers:
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧬 Running the corpus-tier tests that read the shared runtime fixtures..."
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ fixture_reader_tests }}' || exit $?
-    else
-        echo "⏭️  cargo-nextest not found: these tests already ran inside test-rust's cargo test fallback"
-    fi
-    echo "✅ Shared-fixture reader tests complete"
-
-[windows]
-test-fixture-readers:
-    @echo "test-fixture-readers: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py fixture-readers '--filterset={{ fixture_reader_tests }}'
 
 # The platform-sensitive subset of the Rust tests: every crate except the pure
 # compiler crates whose tests are platform-independent and dominate the run
@@ -1780,8 +1613,11 @@ platform_skip_filterset := replace(replace_regex(platform_independent_crates, '(
 platform_skip_cargo_args := "--workspace " + replace_regex(platform_independent_crates, '(\S+)', '--exclude ${1}')
 # The nextest filtersets `test-rust` and `test-rust-platform` run, shared with
 # `check-rust-platform-partition` so the shard check lists the same tests.
-fast_filterset := "not (" + corpus_tests + ")"
-platform_filterset := fast_filterset + " & not (" + platform_skip_filterset + ")"
+fast_filterset := "not (" + corpus_tests + ") & not (" + slow_cli_tests + ")"
+# macOS and Windows run the slow `beamtalk-cli` tier too: those legs are the nightly and
+# the `ci:all-platforms` label, never a per-PR check, and the tier's Windows launcher
+# cases (BT-5381, BT-5560) are only exercised there.
+platform_filterset := "not (" + corpus_tests + ") & not (" + platform_skip_filterset + ")"
 
 test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
 
@@ -1816,26 +1652,34 @@ platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-enc
 # chained after other recipes): its parameter would swallow the next recipe name.
 test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_skip_cargo_args PARTITION)
 
-# Fail unless the N `count:i/N` shards of `test-rust-platform` together list
-# exactly the tests the unsharded run lists, each in one shard only (BT-5771).
-# Needs nextest; lists (and so builds) the test binaries but runs no test.
-[unix]
-check-rust-platform-partition N:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    filter='{{ platform_filterset }}'
-    # stdout is the JSON listing; build errors and warnings stay on stderr.
-    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
-    list > "$tmp/full.json"
-    shards=()
-    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
-    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
+# The number of Linux `test-rust` shards (ADR 0159 decision 5): the one place it
+# is set. ci.yml's `test-rust` matrix lists shards 1..N and
+# scripts/ci/test_ci_platforms.py fails if it does not. The shard table of ADR
+# 0159 decision 8 (BT-6086) takes this number over.
+linux_rust_shards := "4"
 
-[windows]
-check-rust-platform-partition N:
-    @echo "check-rust-platform-partition: Unix-only (the macOS leg runs it)"
+# Shard SHARD (1..`linux_rust_shards`) of `test-rust`: nextest's `slice:i/N` deals
+# the tests round-robin over the whole filtered list, so slow tests spread across
+# shards (`count:` buckets per binary). The doctests, which nextest cannot
+# partition, run in shard 1 only (see `_test-rust`), so every test runs exactly
+# once; `check-rust-linux-partition` proves it. Run it on its own: its parameter
+# would swallow the next recipe name.
+test-rust-shard SHARD: (_test-rust "" fast_filterset "" "slice:" + SHARD + "/" + linux_rust_shards)
+
+# Fail unless the N shards of one nextest filterset together list exactly the
+# tests the unsharded run lists, each in one shard only (BT-5771, generalised to
+# any filterset and partition mode by BT-6076). MODE is the nextest partition
+# mode (`count` or `slice`); the shards are `MODE:i/N`. Needs nextest; lists (and
+# so builds) the test binaries but runs no test.
+check-rust-partition FILTERSET MODE N:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "check-rust-partition: Unix-only (the Linux and macOS legs run it)" check-rust-partition bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
+
+# The macOS legs' proof: the N `count:i/N` shards of `test-rust-platform` cover it.
+check-rust-platform-partition N: (check-rust-partition platform_filterset "count" N)
+
+# The Linux proof: the `slice:i/N` shards of `test-rust` (N = `linux_rust_shards`)
+# cover the fast tier exactly once. ci.yml's `test-rust` job runs it in shard 2.
+check-rust-linux-partition: (check-rust-partition fast_filterset "slice" linux_rust_shards)
 
 # The cargo target kinds `--lib` and `--doc` select (a `[lib]` with a
 # `crate-type` list reports those types instead of `lib`).
@@ -1849,46 +1693,8 @@ lib_target_kinds := "^(lib|rlib|dylib|cdylib|staticlib|proc-macro)$"
 # nextest `--partition` spec (see `test-rust-platform-shard`).
 # `cargo test --doc` runs the doctests nextest does not. The criterion bench
 # smoke is not here: see `test-benches-smoke` (nightly only, BT-3886).
-[unix]
 _test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
-    pkg=() lib=(--lib) doc=(--doc) part=() lib_kinds='{{ lib_target_kinds }}'
-    if [ -n "{{ PARTITION }}" ]; then
-        command -v cargo-nextest >/dev/null 2>&1 || { echo "❌ a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1; }
-        part=(--partition "{{ PARTITION }}")
-        # nextest cannot partition the doctests: shard 1 runs them all.
-        [[ "{{ PARTITION }}" =~ ^[a-z]+:1/ ]] || doc=()
-    fi
-    if [ -n "{{ CRATE }}" ]; then
-        pkg=(-p "{{ CRATE }}")
-        command -v jq >/dev/null 2>&1 || { echo "❌ jq is required to inspect {{ CRATE }}'s targets"; exit 1; }
-        kinds=$(cargo metadata --no-deps --format-version 1 | jq -r --arg n "{{ CRATE }}" '.packages[] | select(.name == $n) | .targets[].kind[]') || exit $?
-        [ -n "$kinds" ] || { echo "❌ no workspace package named {{ CRATE }}"; exit 1; }
-        grep -qxE "$lib_kinds" <<<"$kinds" || { lib=(); doc=(); }
-    fi
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' "${part[@]}" "${pkg[@]}" || exit $?
-        rest=()
-    else
-        echo "⚠️  cargo-nextest not found; falling back to cargo test (serial per binary, slower; runs the corpus tier and the bench smoke too)"
-        rest=("--all-targets {{ SKIP_CARGO_ARGS }}")
-    fi
-    for targets in "${rest[@]}" "${doc[@]}"; do
-        output=$(cargo test $targets --quiet "${pkg[@]}" 2>&1) && rc=0 || rc=$?
-        echo "$output" | grep -E '^test result:|FAILED|^error' || true
-        if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    done
-    echo "✅ Rust tests complete"
-
-[windows]
-_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
-    @echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
-    @$pkg = @(); $lib = @('--lib'); $doc = $true; $part = @(); if ('{{ PARTITION }}' -ne '') { if (-not (Get-Command cargo-nextest -ErrorAction SilentlyContinue)) { Write-Output "a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1 }; $part = @('--partition', '{{ PARTITION }}'); if ('{{ PARTITION }}' -notmatch '^[a-z]+:1/') { $doc = $false } }; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' @part @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
-    if ($doc) { $output = cargo test --doc --quiet @pkg 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }
-    @echo "✅ Rust tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py rust '--crate={{ CRATE }}' '--filterset={{ FILTERSET }}' '--skip-cargo-args={{ SKIP_CARGO_ARGS }}' '--partition={{ PARTITION }}' '--lib-kinds={{ lib_target_kinds }}'
 
 # Bench smoke (BT-3886): every criterion bench binary once, in test mode
 # (`cargo test --bench '*'` runs each benchmark function a single time, as the
@@ -1915,27 +1721,8 @@ test-benches-smoke:
 # `_Val@4` temp rename in BT-4140 broke it for three weeks unnoticed). The
 # argument-free scripts run for 10-90 s each at fixed sizes and are not covered.
 # Nightly only (nightly.yml, macOS job), like `test-benches-smoke`.
-[unix]
-test-perf-smoke: build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    root="{{justfile_directory()}}"
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
-    echo "🧪 Perf-script smoke (tiny iteration counts)..."
-    cp -R "$root/runtime/perf/self_send_bench" "$tmp/bench"
-    (cd "$tmp/bench" && "$root/target/debug/beamtalk" build >/dev/null)
-    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin -pa $root/runtime/apps/beamtalk_stdlib/ebin"
-    TMPDIR="$tmp" escript "$root/runtime/perf/bench_adr0137_gates.escript" "$tmp/bench" 3 200 >/dev/null
-    escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
-    escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
-    erlc -I "$root/runtime/apps" -o "$tmp" "$root/runtime/perf/bench_block_threading.erl"
-    escript "$root/runtime/perf/bench_loop_modes.escript" "$tmp" 1 >/dev/null
-    echo "✅ Perf-script smoke complete"
-
-[windows]
 test-perf-smoke:
-    @echo "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)" test-perf-smoke just build-stdlib --and bash scripts/ci/test-perf-smoke.sh
 
 # Run REPL protocol tests (slow - full pipeline, ~50s)
 test-repl-protocol: build-stdlib
@@ -1951,59 +1738,32 @@ test-e2e:
 # Run cross-surface parity tests (BT-2077, BT-2078, BT-2081)
 # Drives the same input through REPL / MCP / CLI / LSP and asserts agreement.
 # Single-threaded (--test-threads=1) because cases share one workspace.
-# `parity` is the value/load/lint/test corpus; `diagnostic_parity` is the
-# diagnostic-shape corpus added in BT-2078; `lsp_parity` is the LSP
+# `parity` is the value/load/lint/test corpus; its `diagnostic_parity` module is
+# the diagnostic-shape corpus added in BT-2078 and its `lsp_parity` module the LSP
 # capability suite (hover/completion/definition/workspace symbol) added in
-# BT-2081.
+# BT-2081. BT-6047: all three are one test binary, so this links once and boots
+# the pooled workspace (`pool::shared_repl`, one per process) once.
 test-parity: build
     @echo "🧪 Running parity tests (REPL / MCP / CLI / LSP)..."
     cargo test -p beamtalk-parity-tests --test parity -- --ignored --test-threads=1
-    cargo test -p beamtalk-parity-tests --test diagnostic_parity -- --ignored --test-threads=1
-    cargo test -p beamtalk-parity-tests --test lsp_parity -- --ignored --test-threads=1
     @echo "✅ Parity tests complete"
 
 # Run workspace integration tests (requires Erlang/OTP runtime, ~10s)
 # Output: summary only on success, full output on failure
-[unix]
 test-integration: build-stdlib
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running workspace integration tests..."
-    output=$(cargo test --bin beamtalk -- --ignored --test-threads=1 2>&1) && rc=0 || rc=$?
-    echo "$output" | grep -E '^test result:|FAILED|^error' || true
-    if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    echo "✅ Integration tests complete"
-
-[windows]
-test-integration: build-stdlib
-    @echo "🧪 Running workspace integration tests..."
-    @$output = cargo test --bin beamtalk -- --ignored --test-threads=1 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode }
-    @echo "✅ Integration tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "workspace integration tests" "Integration tests complete" --bin beamtalk -- --ignored --test-threads=1
 
 # Run MCP server integration tests (auto-starts REPL via test fixture, ~15s)
 # Output: summary only on success, full output on failure
-[unix]
 test-mcp: build
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running MCP server integration tests..."
-    output=$(cargo test -p beamtalk-mcp -- --ignored --test-threads=1 2>&1) && rc=0 || rc=$?
-    echo "$output" | grep -E '^test result:|FAILED|^error' || true
-    if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    echo "✅ MCP integration tests complete"
-
-[windows]
-test-mcp: build
-    @echo "🧪 Running MCP server integration tests..."
-    @$output = cargo test -p beamtalk-mcp -- --ignored --test-threads=1 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode }
-    @echo "✅ MCP integration tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "MCP server integration tests" "MCP integration tests complete" -p beamtalk-mcp -- --ignored --test-threads=1
 
 # Run ALL tests (unit + integration + REPL protocol + Erlang runtime)
 test-all: test-rust test-stdlib test-bunit test-integration test-mcp test-repl-protocol test-runtime
 
 # Smoke test installed layout (install to temp dir, verify binary + compiler work)
 [unix]
-test-install: build-release build-stdlib
+test-install: build-release build-stdlib build-corpus
     #!/usr/bin/env bash
     set -euo pipefail
     echo "🧪 Smoke-testing installed layout..."
@@ -2011,7 +1771,11 @@ test-install: build-release build-stdlib
     cleanup() { rm -rf "$TMPDIR"; }
     trap cleanup EXIT
 
-    just install "$TMPDIR"
+    # BT-6047: `install`'s own dependencies (build-release build-stdlib build-corpus)
+    # are this recipe's, so they have already run; `just ci` runs this recipe with
+    # --no-deps after its own `build`, and a second pass would rebuild the Erlang
+    # runtime and stdlib beams the other ci groups are using.
+    just --no-deps install "$TMPDIR"
 
     # 1. Verify binary runs
     "$TMPDIR/bin/beamtalk" --version
@@ -2129,8 +1893,8 @@ test-bunit *ARGS: build-stdlib
 
 # Hermeticity check (BT-5035): run the beamtalk-cli unit tests with HOME pointing
 # at an empty directory and fail if anything was written under it. A CLI test that
-# touches the real `~/.beamtalk` instead of a `BeamtalkHomeOverride` /
-# `real_home_guard()` temp home leaves a `.beamtalk` behind and fails here.
+# touches the real `~/.beamtalk` instead of a `BeamtalkPaths` rooted in a temp
+# directory (`test_support::TestHome`) leaves a `.beamtalk` behind and fails here.
 test-hermetic-home:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -2554,59 +2318,18 @@ gen-op-table-fixture: build-erlang
 # Run Erlang runtime unit tests
 # Output: summary only on success, full output on failure followed by a
 # stderr summary naming every failed/cancelled test (scripts/ci/eunit-failure-summary.sh)
-[unix]
 [working-directory: 'runtime']
 test-runtime: build-stdlib
-    #!/usr/bin/env bash
-    set -eo pipefail
-    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
-    echo "🧪 Running Erlang runtime unit tests..."
-    if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false 2>&1); then
-        echo "$OUTPUT" | tail -2
-    else
-        echo "$OUTPUT"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"
-        exit 1
-    fi
-    if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test 2>&1); then
-        echo "$OUTPUT" | tail -2
-    else
-        echo "$OUTPUT"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"
-        exit 1
-    fi
-    echo "✅ Runtime tests complete"
-
-# `"$_"` turns each stderr line (a PowerShell ErrorRecord under `2>&1`) back
-# into its plain text, so rebar3's compiler warnings print as themselves rather
-# than as NativeCommandError blocks (BT-4775). Each line is printed as it
-# arrives (`Write-Host`) and kept for the failure summary: capturing the whole
-# run first left a job cancelled at its timeout with no output at all, and
-# `BEAMTALK_EUNIT_PROGRESS` (beamtalk_eunit_progress) prints each module and,
-# past a minute, the stuck test, so a hang names itself (BT-5865).
-[windows]
-[working-directory: 'runtime']
-test-runtime: build-stdlib
-    @echo "🧪 Running Erlang runtime unit tests..."
-    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode }
-    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode }
-    @echo "✅ Runtime tests complete"
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime '--epmd-port={{ test_epmd_port }}'
 
 # The EUnit modules for path confinement and git ops on the project root
 # (BT-5727): canonical paths, case folding, symlinks and line endings are
 # platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
 # and Windows, where the full `test-runtime` runs only nightly (BT-5746).
 # Run the path-confinement and git EUnit modules
-[unix]
 [working-directory: 'runtime']
 test-runtime-paths: build-stdlib
-    BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false \
-        --module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests
-
-[windows]
-[working-directory: 'runtime']
-test-runtime-paths: build-stdlib
-    @$env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; rebar3 eunit '--cover=false' '--module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests'; exit $LASTEXITCODE
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime-paths
 
 # EUnit test-isolation check (BT-4934): catches test modules that rely on state
 # another module left behind. MODE is one of:
@@ -2615,15 +2338,46 @@ test-runtime-paths: build-stdlib
 #   random   the whole suite in a shuffled order; the seed is printed and
 #            `--seed S` (in ARGS) reproduces it
 #   forward  the whole suite in sorted order (control for the other modes)
+#   groups   the whole suite as N fresh nodes at once (N = cores; ARGS:
+#            --groups N, --group I to rerun one group, --check-cases DIR);
+#            shadow only, `test-runtime` still runs `rebar3 eunit` (BT-6078)
 # Prints a table (module, tests, failures, time); exits non-zero if any module
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
-# Details: scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml).
+# --part runtime|stdlib. Details: scripts/ci/eunit-isolation.escript. Run nightly
+# (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib
     ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
+
+# Shadow run of the EUnit node-group runner (BT-6078): the `rebar3 eunit` run
+# `test-runtime` does, with a surefire XML per module, then the same suite as node
+# groups (`test-isolation groups`), then a check that both ran the same test cases
+# (same count, same names). Times of both land in
+# `_build/isolation/groups-summary.md` for the CI job summary. Exits non-zero if
+# either run fails or the case check does. Nightly (nightly.yml); not a PR check.
+[unix]
+[working-directory: 'runtime']
+test-isolation-groups-shadow *ARGS: build-stdlib
+    #!/usr/bin/env bash
+    set -uo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
+    export BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1
+    ref="$PWD/_build/isolation/reference"
+    rm -rf "$ref" && mkdir -p "$ref"
+    echo "== rebar3 eunit, one node (the reference run) =="
+    start=$SECONDS
+    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false; rc_main=$?
+    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test; rc_stdlib=$?
+    serial=$((SECONDS - start))
+    echo "rebar3 eunit (runtime+workspace+compiler+test_support, then stdlib): ${serial}s, exit $rc_main/$rc_stdlib"
+    echo "== node groups =="
+    escript ../scripts/ci/eunit-isolation.escript groups --check-cases "$ref" {{ARGS}}; rc_groups=$?
+    printf '\nOne-node `rebar3 eunit` on the same runner: **%ss** (exit %s/%s). Reference XML: `runtime/_build/isolation/reference`.\n' \
+        "$serial" "$rc_main" "$rc_stdlib" >> _build/isolation/groups-summary.md
+    [ "$rc_main" -eq 0 ] && [ "$rc_stdlib" -eq 0 ] && [ "$rc_groups" -eq 0 ]
 
 # Every isolation mode in turn (alone, reverse, random); exits non-zero if any fails.
 [unix]
@@ -2693,6 +2447,15 @@ fuzz-corpus-lint CORPUS_DIRS="stdlib/test tests/repl-protocol/cases":
 [unix]
 coverage-repl: build-stdlib
     scripts/coverage-repl.sh
+
+# Research tool (BT-6068), not part of `just ci` or any workflow: per-test
+# footprints and mutation results for a slice of the runtime, to find tests that
+# cover the same behaviour at more than one layer. Steps: prepare, footprints,
+# layers, mutate, report, all. See scripts/test-overlap/README.md.
+# Cross-layer test overlap report for a slice of the runtime
+[unix]
+test-overlap +STEPS="all": build-stdlib
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" scripts/test-overlap/run.sh {{ STEPS }}
 
 # Unix-only: depends on coverage-runtime (Unix-only)
 # Generate coverage reports for both Rust and Erlang runtime
@@ -3066,18 +2829,9 @@ coverage-liveview:
 # ═══════════════════════════════════════════════════════════════════════════
 
 # Clean Rust build artifacts
-[unix]
 clean-rust:
     @echo "🧹 Cleaning Rust artifacts..."
-    # Devcontainers mount target as a volume cache; avoid deleting the mount point.
-    @if command -v mountpoint >/dev/null 2>&1 && mountpoint -q target; then rm -rf target/* 2>/dev/null || true; else cargo clean --quiet; fi
-    @echo "  ✅ Cleaned target/"
-
-# Clean Rust build artifacts
-[windows]
-clean-rust:
-    @echo "🧹 Cleaning Rust artifacts..."
-    @cargo clean --quiet
+    @{{py}} -I scripts/ci/just_recipes.py clean-rust
     @echo "  ✅ Cleaned target/"
 
 # Clean Erlang build artifacts
@@ -3088,36 +2842,14 @@ clean-erlang:
     @echo "  ✅ Cleaned runtime/_build/"
 
 # Clean VS Code extension build artifacts
-[unix]
 clean-vscode:
     @echo "🧹 Cleaning VS Code extension artifacts..."
-    @rm -rf editors/vscode/out 2>/dev/null || true
-    @rm -rf editors/vscode/node_modules 2>/dev/null || true
-    @echo "  ✅ Cleaned editors/vscode/{out,node_modules}/"
-
-# Clean VS Code extension build artifacts
-[windows]
-clean-vscode:
-    @echo "🧹 Cleaning VS Code extension artifacts..."
-    if (Test-Path editors/vscode/out) { Remove-Item -Recurse -Force editors/vscode/out }
-    if (Test-Path editors/vscode/node_modules) { Remove-Item -Recurse -Force editors/vscode/node_modules }
+    @{{py}} -I scripts/ci/just_recipes.py rm-rf editors/vscode/out editors/vscode/node_modules
     @echo "  ✅ Cleaned editors/vscode/{out,node_modules}/"
 
 # Purge global Cargo cache (affects all Rust projects!)
-[unix]
 purge-cargo-cache:
-    @echo "⚠️  This will delete ~/.cargo/registry/cache (affects all Rust projects)"
-    @echo "Press Enter to continue or Ctrl+C to cancel..."
-    @read _
-    @rm -rf ~/.cargo/registry/cache 2>/dev/null || true
-    @echo "  ✅ Cargo cache purged"
-
-# Purge global Cargo cache (affects all Rust projects!)
-[windows]
-purge-cargo-cache:
-    @echo "⚠️  This will delete $env:USERPROFILE\.cargo\registry\cache (affects all Rust projects)"
-    $null = Read-Host "Press Enter to continue or Ctrl+C to cancel"
-    $cachePath = "$env:USERPROFILE\.cargo\registry\cache"; if (Test-Path $cachePath) { Remove-Item -Recurse -Force $cachePath }
+    @{{py}} -I scripts/ci/just_recipes.py purge-cargo-cache
     @echo "  ✅ Cargo cache purged"
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -3175,79 +2907,11 @@ check-tools:
 # Release & Installation
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Unix-only: uses Unix install command with -d/-m flags
+# Unix-only (no Windows `install`; `dist` is the cross-platform equivalent)
 # Install beamtalk to PREFIX (default: /usr/local)
 [unix]
 install PREFIX="/usr/local": build-release build-stdlib build-corpus
-    #!/usr/bin/env bash
-    set -euo pipefail
-    PREFIX="{{PREFIX}}"
-    echo "📦 Installing beamtalk to ${PREFIX}..."
-
-    # Validate build artifacts exist
-    if [ ! -f target/release/beamtalk ]; then
-        echo "❌ Release binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-compiler-port ]; then
-        echo "❌ Compiler port binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-lsp ]; then
-        echo "❌ LSP server binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-mcp ]; then
-        echo "❌ MCP server binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-exec ]; then
-        echo "❌ beamtalk-exec binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-
-    # Binaries
-    install -d "${PREFIX}/bin"
-    install -m 755 target/release/beamtalk "${PREFIX}/bin/beamtalk"
-    install -m 755 target/release/beamtalk-compiler-port "${PREFIX}/bin/beamtalk-compiler-port"
-    install -m 755 target/release/beamtalk-lsp "${PREFIX}/bin/beamtalk-lsp"
-    install -m 755 target/release/beamtalk-mcp "${PREFIX}/bin/beamtalk-mcp"
-    install -m 755 target/release/beamtalk-exec "${PREFIX}/bin/beamtalk-exec"
-
-    # OTP application directories (rebar3 build output, plus the stdlib class
-    # beams from `build-stdlib`'s own output dir — see the script's header)
-    scripts/install-otp-apps.sh "${PREFIX}/lib/beamtalk/lib"
-
-    # OTP application include directories (for native Erlang compilation)
-    for app in beamtalk_runtime; do
-        INC_SRC="runtime/apps/${app}/include"
-        if [ ! -d "${INC_SRC}" ] || ! ls "${INC_SRC}"/*.hrl 1>/dev/null 2>&1; then
-            echo "❌ No .hrl headers found in ${INC_SRC}. Run 'just build-erlang' first."
-            exit 1
-        fi
-        install -d "${PREFIX}/lib/beamtalk/lib/${app}/include"
-        install -m 644 "${INC_SRC}"/*.hrl "${PREFIX}/lib/beamtalk/lib/${app}/include/"
-    done
-
-    # Bundled rebar3 escript (ADR 0072 — needed for `beamtalk build` hex deps)
-    if [ ! -f "runtime/tools/rebar3" ]; then
-        echo "❌ Bundled rebar3 not found at runtime/tools/rebar3."
-        exit 1
-    fi
-    install -d "${PREFIX}/lib/beamtalk/tools"
-    install -m 755 "runtime/tools/rebar3" "${PREFIX}/lib/beamtalk/tools/rebar3"
-
-    # share/ data: stdlib sources (LSP navigation), curated FFI stubs
-    # (ADR 0075 layer 3) and the generated MCP example corpus (BT-4614) —
-    # scripts/install-share.sh, the one shared copy of that rule (BT-5077).
-    scripts/install-share.sh "${PREFIX}/share"
-
-    echo "✅ Installed beamtalk to ${PREFIX}"
-    echo "   Binary:  ${PREFIX}/bin/beamtalk"
-    echo "   LSP:     ${PREFIX}/bin/beamtalk-lsp"
-    echo "   MCP:     ${PREFIX}/bin/beamtalk-mcp"
-    echo "   Runtime: ${PREFIX}/lib/beamtalk/lib/"
-    echo "   Sources: ${PREFIX}/share/beamtalk/stdlib/src/"
+    @{{py}} -I scripts/ci/just_recipes.py install '{{ PREFIX }}'
 
 # Unix-only: uses rm -f/-rf
 # Uninstall beamtalk from PREFIX (default: /usr/local)
@@ -3264,87 +2928,21 @@ uninstall PREFIX="/usr/local":
 
 # Unix-only: uses uname for platform detection
 # Build VS Code extension (.vsix)
-[unix]
 dist-vscode:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Auto-detect host platform for vsce --target
-    ARCH="$(uname -m)"
-    OS="$(uname -s)"
-    case "${OS}-${ARCH}" in
-        Linux-x86_64)   TARGET="linux-x64" ;;
-        Linux-aarch64)  TARGET="linux-arm64" ;;
-        Darwin-x86_64)  TARGET="darwin-x64" ;;
-        Darwin-arm64)   TARGET="darwin-arm64" ;;
-        *)              echo "❌ Unsupported platform: ${OS}-${ARCH}"; exit 1 ;;
-    esac
-    just dist-vscode-platform "${TARGET}"
-
-# Build VS Code extension (.vsix)
-[windows]
-dist-vscode:
-    just dist-vscode-platform win32-x64
+    @just dist-vscode-platform {{ if os() == "windows" { "win32-x64" } else if os() == "linux" { if arch() == "x86_64" { "linux-x64" } else if arch() == "aarch64" { "linux-arm64" } else { error("Unsupported platform: linux-" + arch()) } } else if os() == "macos" { if arch() == "x86_64" { "darwin-x64" } else if arch() == "aarch64" { "darwin-arm64" } else { error("Unsupported platform: macos-" + arch()) } } else { error("Unsupported platform: " + os()) } }}
 
 # Usage: just dist-vscode-platform linux-x64
 # Build VS Code extension for a specific platform target
-[unix]
 dist-vscode-platform target:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "📦 Building VS Code extension for {{target}}..."
-    if ! command -v npm >/dev/null 2>&1; then
-        echo "❌ npm not found (needed for VS Code extension)"
-        exit 1
-    fi
-    cd editors/vscode
-    npm ci --quiet
-    npx --no-install vsce package --target "{{target}}" --out "../../beamtalk-{{target}}.vsix"
-    echo "✅ VS Code extension: beamtalk-{{target}}.vsix"
-
-# Usage: just dist-vscode-platform win32-x64
-# Build VS Code extension for a specific platform target
-[windows]
-dist-vscode-platform target:
-    @echo "📦 Building VS Code extension for {{target}}..."
-    if (!(Get-Command npm -ErrorAction SilentlyContinue)) { Write-Error "npm not found"; exit 1 }
-    Push-Location editors\vscode; try { npm ci --quiet; if ($LASTEXITCODE -ne 0) { throw "npm ci failed" } } finally { Pop-Location }
-    Push-Location editors\vscode; try { npx --no-install vsce package --target "{{target}}" --out "..\..\beamtalk-{{target}}.vsix"; if ($LASTEXITCODE -ne 0) { throw "vsce package failed" } } finally { Pop-Location }
-    @echo "✅ VS Code extension: beamtalk-{{target}}.vsix"
+    @{{py}} -I scripts/ci/just_recipes.py dist-vscode-platform '{{ target }}'
 
 # Unix-only: depends on the Unix-only install recipe
 # Create a distributable install in dist/. It does not build the VS Code
 # extension: nothing consumed the platform .vsix it produced, and the published
 # one is the universal package from release-vscode.yml (BT-5094). Run
 # `just dist-vscode` for a local .vsix.
-[unix]
-dist: build-release build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "📦 Creating distribution in dist/..."
-    rm -rf dist
-    just install dist
-    echo "✅ Distribution ready in dist/"
-    echo "   Run: dist/bin/beamtalk repl"
-
-# Create a distributable install in dist/ (Windows)
-# Needs Git for Windows' `bash` on PATH (as the Windows release job has) for
-# scripts/install-otp-apps.sh and scripts/install-share.sh, the one shared copy
-# of each install rule.
-[windows]
 dist: build-release build-stdlib build-corpus
-    @echo "📦 Creating distribution in dist/..."
-    if (Test-Path dist) { Remove-Item -Recurse -Force dist }
-    New-Item -ItemType Directory -Force -Path dist/bin | Out-Null
-    Copy-Item target/release/beamtalk.exe dist/bin/
-    Copy-Item target/release/beamtalk-compiler-port.exe dist/bin/
-    Copy-Item target/release/beamtalk-lsp.exe dist/bin/
-    Copy-Item target/release/beamtalk-mcp.exe dist/bin/
-    Copy-Item target/release/beamtalk-exec.exe dist/bin/
-    bash scripts/install-otp-apps.sh dist/lib/beamtalk/lib; if ($LASTEXITCODE -ne 0) { Write-Error "Installing OTP apps into dist/ failed."; exit 1 }
-    if (!(Test-Path "runtime/tools/rebar3")) { Write-Error "Bundled rebar3 not found at runtime/tools/rebar3."; exit 1 }; New-Item -ItemType Directory -Force -Path "dist/lib/beamtalk/tools" | Out-Null; Copy-Item "runtime/tools/rebar3" "dist/lib/beamtalk/tools/rebar3"
-    bash scripts/install-share.sh dist/share; if ($LASTEXITCODE -ne 0) { Write-Error "Installing share/ into dist/ failed."; exit 1 }
-    @echo "✅ Distribution ready in dist/"
-    @echo "   Run: dist\bin\beamtalk.exe repl"
+    @{{py}} -I scripts/ci/just_recipes.py dist
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Documentation

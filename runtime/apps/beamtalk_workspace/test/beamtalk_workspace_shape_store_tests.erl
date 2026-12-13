@@ -119,7 +119,7 @@ capture_without_prime_is_always_no_op(_Pid) ->
             ?_assertEqual({no_op, []}, DiffResult)
         ]
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %% previous/1 is read-only: calling it repeatedly must not change what the
@@ -145,7 +145,7 @@ previous_does_not_mutate_store(_Pid) ->
             ?_assertEqual(Expected, P2)
         ]
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %% BT-3538: capture/1's returned generations carry the class's own
@@ -185,7 +185,7 @@ capture_carries_shape_version_and_migrations(_Pid) ->
             ?_assertEqual(#{1 => 'migrateFromV1:'}, maps:get(migrations, NewGen))
         ]
     after
-        ets:delete(?TABLE, 'ShapeFixtureSubclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSubclass')
     end.
 
 %% clear/0 drops every recorded generation — the next prime/1 re-seeds as if
@@ -201,7 +201,7 @@ clear_resets_the_session(_Pid) ->
         Prev = beamtalk_workspace_shape_store:previous(<<"ShapeFixtureClass">>),
         [?_assertEqual(undefined, Prev)]
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %% Two different classes keep independent entries.
@@ -215,7 +215,7 @@ different_classes_are_independent(_Pid) ->
         PrevOther = beamtalk_workspace_shape_store:previous(<<"OtherClass">>),
         [?_assertEqual(undefined, PrevOther)]
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %%====================================================================
@@ -232,7 +232,7 @@ read_shape_degrades_to_undefined_when_no_meta_exported_test() ->
             undefined, beamtalk_workspace_shape_store:read_shape_from_meta(<<"NoMetaClass">>)
         )
     after
-        ets:delete(?TABLE, 'NoMetaClass')
+        beamtalk_class_metadata:delete('NoMetaClass')
     end.
 
 %% An unregistered class degrades to undefined (binary_to_existing_atom/2
@@ -257,7 +257,7 @@ read_shape_reads_field_types_from_meta_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureClass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %%====================================================================
@@ -294,8 +294,8 @@ read_shape_flattens_superclass_fields_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureSubclass'),
-        ets:delete(?TABLE, 'ShapeFixtureSuperclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
+        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
     end.
 
 %% An ancestor that fails to resolve (unregistered) contributes nothing at
@@ -316,7 +316,7 @@ read_shape_degrades_gracefully_for_unresolvable_ancestor_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureSubclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSubclass')
     end.
 
 %%====================================================================
@@ -342,7 +342,7 @@ read_generation_defaults_undeclared_version_test() ->
             beamtalk_workspace_shape_store:read_generation_from_meta(<<"ShapeFixtureClass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureClass')
+        beamtalk_class_metadata:delete('ShapeFixtureClass')
     end.
 
 %% A class declaring shapeVersion: 2 with a migrateFromV1: entry reads both
@@ -382,8 +382,8 @@ read_generation_reads_declared_version_and_migrations_test() ->
             beamtalk_workspace_shape_store:read_generation_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureSubclass'),
-        ets:delete(?TABLE, 'ShapeFixtureSuperclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
+        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
     end.
 
 %% Unregistered class: read_generation_from_meta/1 degrades to undefined,
@@ -414,7 +414,7 @@ ancestor_field_types_is_empty_for_a_root_class_test() ->
             beamtalk_workspace_shape_store:ancestor_field_types('ShapeFixtureSuperclass')
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureSuperclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
     end.
 
 %% A subclass's ancestor_field_types/1 is *only* the superclass's own fields
@@ -445,8 +445,8 @@ ancestor_field_types_is_only_the_ancestor_contribution_test() ->
             beamtalk_workspace_shape_store:ancestor_field_types('ShapeFixtureSubclass')
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureSubclass'),
-        ets:delete(?TABLE, 'ShapeFixtureSuperclass')
+        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
+        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
     end.
 
 %%====================================================================
@@ -472,7 +472,7 @@ read_shape_encodes_kind_from_field_kinds_meta_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureLateClass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureLateClass')
+        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
     end.
 
 %% read_generation_from_meta/1's own_shape carries the same kind-encoded
@@ -494,7 +494,7 @@ read_generation_encodes_kind_in_own_shape_test() ->
         ?assertEqual(Expected, Shape),
         ?assertEqual(Expected, OwnShape)
     after
-        ets:delete(?TABLE, 'ShapeFixtureLateClass')
+        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
     end.
 
 %% A subclass with no field_kinds of its own still inherits its ancestor's
@@ -522,6 +522,6 @@ read_shape_flattens_ancestor_field_kinds_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureLateSubclass">>)
         )
     after
-        ets:delete(?TABLE, 'ShapeFixtureLateSubclass'),
-        ets:delete(?TABLE, 'ShapeFixtureLateClass')
+        beamtalk_class_metadata:delete('ShapeFixtureLateSubclass'),
+        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
     end.

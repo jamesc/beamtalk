@@ -76,15 +76,16 @@ EunitExcluded = [
     %% {Module, "why it cannot run in the default EUnit pass"}
 ],
 RuntimeRoot = filename:dirname(filename:absname(SCRIPT)),
-ErlFilesIn = fun(SubDir) ->
+ErlFilesIn = fun(Apps, SubDir) ->
     [F
-     || App <- EunitApps,
+     || App <- Apps,
         F <- filelib:wildcard(
             filename:join([RuntimeRoot, "apps", atom_to_list(App), SubDir, "**", "*.erl"])
         )]
 end,
 ModOf = fun(F) -> filename:basename(F, ".erl") end,
-SrcMods = lists:usort([ModOf(F) || F <- ErlFilesIn("src")]),
+SrcFiles = [{ModOf(F), F} || F <- ErlFilesIn(EunitApps, "src")],
+SrcMods = lists:usort([M || {M, _} <- SrcFiles]),
 %% A test-dir module is a suite when it defines a zero-arity `*_test` or
 %% `*_test_` function — EUnit's own discovery rule — whatever the module is
 %% called. Fixtures and helpers define none and are left out.
@@ -93,7 +94,7 @@ DefinesTests = fun(F) ->
     match =:=
         re:run(Src, "^[a-z][A-Za-z0-9_@]*_test_?\\(\\)\\s*->", [multiline, {capture, none}])
 end,
-TestDirSuites = lists:usort([ModOf(F) || F <- ErlFilesIn("test"), DefinesTests(F)]),
+TestDirSuites = lists:usort([ModOf(F) || F <- ErlFilesIn(EunitApps, "test"), DefinesTests(F)]),
 %% `{application, A}` / `{module, M}` both also run `M_tests` when it exists.
 IsCompanionOf = fun(T, Mods) -> lists:any(fun(M) -> T =:= M ++ "_tests" end, Mods) end,
 NotViaApps = [T || T <- TestDirSuites, not IsCompanionOf(T, SrcMods)],
@@ -119,10 +120,47 @@ end,
 EunitTests =
     [{application, App} || App <- EunitApps] ++
         [{module, list_to_atom(M)} || M <- Standalone, not lists:member(M, ExcludedNames)],
-Config3 = SetKey(eunit_tests, EunitTests, Config2),
+Config3a = SetKey(eunit_tests, EunitTests, Config2),
 
-%% BT-5865: with BEAMTALK_EUNIT_PROGRESS set (the Windows `test-runtime`
-%% recipe sets it), the test profile's EUnit run also reports through
+%% BT-6078: the same set as a flat list of modules, for the node-group runner
+%% (scripts/ci/eunit-isolation.escript `groups`), which splits it by module name
+%% and so cannot take `{application, App}`. It is derived from the values above,
+%% not discovered again: each `{application, App}` becomes the source modules of
+%% those apps that have tests (their own, or an `M_tests` companion), which
+%% `{module, M}` runs exactly as the application spec does, plus the standalone
+%% suites. `rebar3 eunit --dir=apps/beamtalk_stdlib/test` (the second half of
+%% `just test-runtime`) is `{module, M}` for each stdlib test-dir suite.
+%% `eunit-isolation.escript groups --check-cases` proves the two sets run the
+%% same cases. Read with `file:script/2` (CONFIG and SCRIPT bound), not
+%% rebar3, so the runner does not start rebar3 to learn the list.
+StdlibApps = [beamtalk_stdlib],
+SrcWithTests = [M || {M, F} <- SrcFiles, DefinesTests(F)],
+AppModules =
+    [M || M <- SrcMods,
+          lists:member(M, SrcWithTests) orelse lists:member(M ++ "_tests", TestDirSuites)],
+StdlibModules = lists:usort([ModOf(F) || F <- ErlFilesIn(StdlibApps, "test"), DefinesTests(F)]),
+RuntimeModules =
+    lists:usort(AppModules ++ [M || M <- Standalone, not lists:member(M, ExcludedNames)]),
+case [M || M <- RuntimeModules, lists:member(M, StdlibModules)] of
+    [] ->
+        ok;
+    Both ->
+        erlang:error(
+            {"runtime/rebar.config.script: modules in both the runtime and stdlib EUnit sets",
+                Both}
+        )
+end,
+Config3 = SetKey(
+    beamtalk_eunit_modules,
+    #{
+        runtime => [list_to_atom(M) || M <- RuntimeModules],
+        stdlib => [list_to_atom(M) || M <- StdlibModules]
+    },
+    Config3a
+),
+
+%% BT-5865: with BEAMTALK_EUNIT_PROGRESS set (nightly.yml's Windows job
+%% sets it for `test-runtime`), the test profile's EUnit run also reports through
 %% beamtalk_eunit_progress, which prints each module and names a test or
 %% fixture that runs past a stall threshold. Any `report` in `eunit_opts`
 %% makes rebar3 skip its own reporter (rebar_prv_eunit adds
@@ -137,20 +175,45 @@ ProgressOn =
         "0" -> false;
         _ -> true
     end,
-Config4 =
-    case ProgressOn of
-        false ->
-            Config3;
+%% BT-6078: with BEAMTALK_EUNIT_SUREFIRE_DIR set, the run also writes one
+%% surefire XML per module there, so the case names of a `rebar3 eunit` run can
+%% be compared with the node-group run's (`eunit-isolation.escript groups
+%% --check-cases`). Like the progress reporter, it replaces rebar3's own, so the
+%% standard reporter is listed again.
+SurefireDir =
+    case os:getenv("BEAMTALK_EUNIT_SUREFIRE_DIR") of
+        false -> false;
+        "" -> false;
+        Dir -> Dir
+    end,
+Reporters =
+    (case ProgressOn of
         true ->
+            [
+                {report, {eunit_progress, [colored, profile]}},
+                {report, {beamtalk_eunit_progress, []}}
+            ];
+        false ->
+            []
+    end) ++
+        (case SurefireDir of
+            false -> [];
+            _ -> [{report, {eunit_surefire, [{dir, SurefireDir}]}}]
+        end),
+Config4 =
+    case Reporters of
+        [] ->
+            Config3;
+        _ ->
             Profiles = proplists:get_value(profiles, Config3, []),
             TestProfile = proplists:get_value(test, Profiles, []),
             EunitOpts = proplists:get_value(eunit_opts, TestProfile, []),
-            Reporters = [
-                no_tty,
-                {report, {eunit_progress, [colored, profile]}},
-                {report, {beamtalk_eunit_progress, []}}
-            ],
-            NewTest = SetKey(eunit_opts, EunitOpts ++ Reporters, TestProfile),
+            Standard =
+                case ProgressOn of
+                    true -> [];
+                    false -> [{report, {eunit_progress, [colored, profile]}}]
+                end,
+            NewTest = SetKey(eunit_opts, EunitOpts ++ [no_tty] ++ Standard ++ Reporters, TestProfile),
             SetKey(profiles, SetKey(test, NewTest, Profiles), Config3)
     end,
 

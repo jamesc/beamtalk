@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 fn adr0131_diagnostics_with(src: &str, known_vars: &[&str]) -> Vec<Diagnostic> {
     let ctx = AnalysisContext::default().with_known_vars(known_vars);
     analyse_full(&parse_bt(src), ctx)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| {
@@ -180,13 +181,14 @@ fn a_writing_block_passed_to_then_is_an_escaping_block() {
 #[test]
 fn block_passed_to_a_shadowed_class_escapes_to_a_class_method() {
     let src = in_value("CvA onEvent: [:e | t := t + 1]\nt");
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(declared_by(
+        "dep",
+        "Object subclass: CvA\n  class onEvent: b => b value\n",
+    ));
     let ctx = AnalysisContext::default()
         .with_current_package("app")
-        .with_pre_loaded_classes(declared_by(
-            "dep",
-            "Object subclass: CvA\n  class onEvent: b => b value\n",
-        ));
-    let diags = analyse_full(&parse_bt(&src), ctx).diagnostics;
+        .with_package(&package);
+    let diags = analyse_full(&parse_bt(&src), ctx).result.diagnostics;
     let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
     assert_eq!(s6.len(), 1, "{diags:?}");
     assert_eq!(
@@ -273,7 +275,9 @@ fn value_position_write_in_an_escaping_block_is_reported_once() {
         in_class("b := [CvA ap: (t := 1)]\nt"),
         in_value("b := [CvA ap: (t := 1)]\nt"),
     ] {
-        let all = analyse_full(&parse_bt(&src), AnalysisContext::default()).diagnostics;
+        let all = analyse_full(&parse_bt(&src), AnalysisContext::default())
+            .result
+            .diagnostics;
         let errors: Vec<_> = all
             .iter()
             // (`in_value` has two classes in one module, an uncategorised error.)
@@ -641,6 +645,62 @@ fn adr0133_rejected_fixtures_report_the_escaping_assignment() {
     }
 }
 
+/// BT-6034 (owner-approved contract change): the `bt6034sort_comparator_*.bt.rejected`
+/// fixtures hold every `sort:` comparator that used to write an outer local
+/// (the `mutation_matrix_*` sort cases in actor, class and value-type methods,
+/// the `actor_threading_corpus` and `adr0131do_producer_*` ones, and the Array
+/// `sortWriting:`). `adr0133_rejected_fixtures_report_the_escaping_assignment`
+/// already asserts one escaping-block error per method at an assignment; this
+/// pins which error it is: the comparator one, with its fix.
+#[test]
+fn bt6034_sort_comparator_fixtures_name_the_comparator() {
+    let root = beamtalk_workspace::cargo_workspace_root!().join("stdlib/test/fixtures");
+    let mut names: Vec<String> = std::fs::read_dir(&root)
+        .expect("fixtures directory")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            (name.starts_with("bt6034sort_comparator_") && name.ends_with(".bt.rejected"))
+                .then_some(name)
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 6, "{names:?}");
+    let mut total = 0;
+    for name in names {
+        let src =
+            std::fs::read_to_string(root.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let diags = adr0131_diagnostics(&src);
+        assert!(!diags.is_empty(), "{name}");
+        for d in &diags {
+            assert_eq!(
+                d.category,
+                Some(DiagnosticCategory::Tier2BlockNoReturnChannel)
+            );
+            assert!(
+                d.message.contains("used as the comparator of `sort:`"),
+                "{name}: {}",
+                d.message
+            );
+            assert!(
+                d.hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("outside the sort")),
+                "{name}: {:?}",
+                d.hint
+            );
+        }
+        total += diags.len();
+    }
+    // value-type 28 + class-side 28 + actor 8 (each column's `sortInIfElse` is
+    // split into a true-arm and a false-arm method) + actor corpus 2 +
+    // do-producer 2 + Array 2.
+    assert_eq!(
+        total,
+        28 + 28 + 8 + 2 + 2 + 2,
+        "one error per writing comparator"
+    );
+}
+
 #[test]
 fn section6_actor_non_self_send_is_still_an_error() {
     let diags = adr0131_diagnostics(&in_actor("CvA ap: [t := t + 1]\nt"));
@@ -969,7 +1029,7 @@ fn a_returned_do_inside_a_block_is_accepted_in_class_and_value_methods() {
         assert!(adr0131_diagnostics_with(&src, &["c"]).is_empty(), "{src}");
     }
     //
-    // BT-3813: in any other closure (a `detect:ifNone:` handler, a sort block)
+    // BT-3813: in any other closure (a `detect:ifNone:` handler; a `sort:` comparator is rejected, BT-6034)
     // codegen lowers the `^` value through the producer with the `Discard`
     // tail (`nlr_return_construct_value`), so the position check accepts a
     // `do:`-family loop there in class and value-type methods (the BUnit pins
@@ -979,7 +1039,6 @@ fn a_returned_do_inside_a_block_is_accepted_in_class_and_value_methods() {
         "#(1) detect: [:y | y > c] ifNone: [^#(1, 2) do: [:x | t := t + x]]\nt",
         "#(1) detect: [:y | y > c] ifNone: [^(#{#a => 1} do: [:x | t := t + x])]\nt",
         "#(1) detect: [:y | y > c] ifNone: [^#{#a => 1} keysAndValuesDo: [:k :v | t := t + v]]\nt",
-        "#(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]\nt",
     ] {
         for src in [in_class(body), in_value(body)] {
             let diags = adr0131_diagnostics_with(&src, &["c"]);
@@ -1901,7 +1960,9 @@ fn field_write_in_a_value_type_is_still_a_hard_error() {
     // A value type cannot write `self.n :=` (ADR 0042), so codegen never sees
     // a field-write value site in one.
     let src = "Value subclass: Vt\n  field: n = 0\n\n  probe =>\n    t := 0\n    self.n := (#(1, 2) collect: [:x | t := t + x]) size\n    t\n";
-    let diags = analyse_full(&parse_bt(src), AnalysisContext::default()).diagnostics;
+    let diags = analyse_full(&parse_bt(src), AnalysisContext::default())
+        .result
+        .diagnostics;
     assert!(
         diags
             .iter()
@@ -2826,7 +2887,9 @@ fn section6_field_stored_literal_is_an_error_in_every_context() {
     let body = "self.n := [t := t + 1]\nnil";
     assert_eq!(section6_errors(&in_class(body)), 1);
     for src in [in_value(body), in_actor(body)] {
-        let all = analyse_full(&parse_bt(&src), AnalysisContext::default()).diagnostics;
+        let all = analyse_full(&parse_bt(&src), AnalysisContext::default())
+            .result
+            .diagnostics;
         let reported = all.iter().filter(|d| {
             d.severity == Severity::Error
                 && d.message.contains("cannot mutate captured variable 't'")
@@ -3985,6 +4048,7 @@ fn a_tier2_call_with_a_producer_argument_in_an_arm_is_rejected_in_methods() {
 fn analysis_errors(src: &str, known_vars: &[&str]) -> Vec<Diagnostic> {
     let ctx = AnalysisContext::default().with_known_vars(known_vars);
     analyse_full(&parse_bt(src), ctx)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.severity == Severity::Error && d.category.is_some())
@@ -4019,7 +4083,9 @@ fn a_value_position_local_assignment_is_accepted_in_every_context() {
 fn a_match_arm_write_to_an_outer_local_is_reported_once() {
     // (A subject-position `match:` is not a producer site: one error per write.)
     let src = in_class("x := (3 match: [3 -> t := 7; _ -> 0]) match: [_ -> 1]\nt");
-    let diags = analyse_full(&parse_bt(&src), AnalysisContext::default()).diagnostics;
+    let diags = analyse_full(&parse_bt(&src), AnalysisContext::default())
+        .result
+        .diagnostics;
     let at_arm: Vec<_> = diags
         .iter()
         .filter(|d| {
@@ -5293,7 +5359,6 @@ fn a_list_op_statement_in_a_conditional_arm_raises_no_position_diagnostic() {
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
     ];
     for op in ops {
         for arm in [
@@ -5330,7 +5395,6 @@ fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver()
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
     ];
     for op in ops {
         for stmt in [
@@ -5369,7 +5433,6 @@ fn a_list_op_in_an_on_do_is_rejected_at_every_non_statement_method_root_site() {
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
     ];
     for op in ops {
         for stmt in [
@@ -5401,7 +5464,6 @@ fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
         "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
         "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-        "#(2, 1) sort: [:a :b | t := t + 1. a < b]",
     ];
     for op in ops {
         for shape in [
@@ -5424,4 +5486,74 @@ fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
             }
         }
     }
+}
+
+/// BT-6034 (owner-approved contract change): a `sort:` comparator may not assign
+/// a captured local, in any context, at any position, however deeply the write
+/// is nested. `lists:sort/2` chooses the order and number of comparisons, so the
+/// write would depend on an unspecified call order; the error is reported once,
+/// at the assignment (`Tier2BlockNoReturnChannel`), with a hint to compute the
+/// value outside the sort. These are the shapes that used to be accepted as a
+/// producer (the `sort:` entries removed from the position-check tests above).
+#[test]
+fn a_sort_comparator_assigning_an_outer_local_is_rejected_in_every_context_and_position() {
+    let sort = "#(2, 1) sort: [:a :b | t := t + 1. a < b]";
+    let nested = "#(2, 1) sort: [:a :b | #(1, 2) do: [:x | t := t + x]. a < b]";
+    let returned = "#(2, 1) sort: [:a :b | ^#(1, 2) do: [:x | t := t + x]]";
+    for op in [sort, nested, returned] {
+        for shape in [
+            op.to_string(),
+            format!("x := {op}"),
+            format!("^{op}"),
+            format!("self foo: ({op})"),
+            format!("({op}) size"),
+            format!("f ifTrue: [{op}]"),
+            format!("f ifTrue: [{op}] ifFalse: [{op}]"),
+            format!("f ifNil: [{op}]"),
+            format!("[{op}] on: Error do: [:e | nil]"),
+        ] {
+            let body = format!("f := true\nt := 0\n{shape}\nt");
+            for (kind, source) in [
+                ("class", in_class(&body)),
+                ("value", in_value(&body)),
+                ("actor", in_actor(&body)),
+            ] {
+                let diags = adr0131_diagnostics(&source);
+                let errors = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+                assert!(
+                    !errors.is_empty()
+                        && errors
+                            .iter()
+                            .all(|d| d.message.contains("`sort:`")
+                                && d.message.contains("comparator")),
+                    "{kind}: `{shape}` must be rejected as a sort comparator write: {diags:?}"
+                );
+            }
+        }
+    }
+    // The REPL root.
+    let diags = adr0131_diagnostics_with(&format!("t := 0\n{sort}"), &["t"]);
+    let errors = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+    assert_eq!(errors.len(), 1, "repl: {diags:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or_default();
+    assert!(hint.contains("outside the sort"), "{hint}");
+}
+
+/// BT-6034: a comparator that only reads captured locals, or assigns its own
+/// locals, is still accepted; and `sort:` is no longer listed among the
+/// constructs that thread assignments.
+#[test]
+fn a_sort_comparator_that_assigns_no_outer_local_is_accepted() {
+    for body in [
+        "t := 3\n#(2, 1) sort: [:a :b | a < t]",
+        "#(2, 1) sort: [:a :b | d := a - b. d < 0]",
+        "#(2, 1) sort: [:a :b | a < b]",
+    ] {
+        for src in [in_class(body), in_value(body), in_actor(body)] {
+            let diags = adr0131_diagnostics(&src);
+            assert!(diags.is_empty(), "{src}: {diags:?}");
+        }
+    }
+    let constructs = crate::state_threading_selectors::assignment_threading_constructs();
+    assert!(!constructs.collection.contains(&"sort:"), "{constructs:?}");
 }

@@ -37,7 +37,10 @@
 //! The runtime answers are `BUnit` cells:
 //! `stdlib/test/bt3947inline_block_loop_test.bt`.
 
-use super::{assert_all_compile_through_erlc, codegen, erlc_available, verifier_report};
+use super::{
+    assert_all_compile_through_erlc, assert_chunks_cover, chunk, codegen, erlc_available,
+    verifier_report,
+};
 use std::sync::OnceLock;
 
 /// Evaluated blocks; `{a}` is the argument the loop supplies. All but the last
@@ -171,6 +174,7 @@ fn rejection(src: &str) -> Option<String> {
     let (module, _) =
         beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(src));
     beamtalk_core::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .find(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
@@ -235,20 +239,35 @@ fn inline_block_local_in_loop_corpus_has_no_bt3948_rejection() {
     );
 }
 
+/// The accepted cells as `(context, host, method)`, in grid order: each (context, host) module's
+/// cells are consecutive.
+fn accepted_cells() -> Vec<(Context, usize, String)> {
+    grid()
+        .accepted
+        .iter()
+        .map(|c| (c.context, c.host, c.method.clone()))
+        .collect()
+}
+
 /// Every accepted cell compiles through the `ThreadedIr` verifier, and each
 /// (context, host) module through `erlc`.
-#[test]
-fn every_accepted_inline_block_local_in_loop_corpus_cell_compiles() {
-    let grid = grid();
+///
+/// BT-6111: the accepted cells are split into [`CELL_CHUNKS`] contiguous chunks, one test each
+/// (the whole grid took 95 s on a CI runner, then timed out at the 120 s Linux limit). A chunk
+/// builds, for each (context, host), one module of its cells in that group, checks it with the
+/// verifier and compiles every such module through `erlc` in one batch, as the whole grid did.
+/// [`inline_block_local_cells_chunks_cover_the_corpus`] checks the chunks are the grid.
+fn run_cell_chunk(index: usize) {
+    let all_cells = accepted_cells();
+    let cells = chunk(&all_cells, index, CELL_CHUNKS);
     let erlc = erlc_available();
     let mut rows = Vec::new();
     for &context in CONTEXTS {
         for (host, template) in HOSTS.iter().enumerate() {
-            let methods: String = grid
-                .accepted
+            let methods: String = cells
                 .iter()
-                .filter(|c| c.context == context && c.host == host)
-                .map(|c| c.method.as_str())
+                .filter(|(c, h, _)| *c == context && *h == host)
+                .map(|(_, _, method)| method.as_str())
                 .collect();
             if methods.is_empty() {
                 continue;
@@ -261,4 +280,20 @@ fn every_accepted_inline_block_local_in_loop_corpus_cell_compiles() {
         }
     }
     assert_all_compile_through_erlc(&rows);
+}
+
+chunk_tests!(CELL_CHUNKS, run_cell_chunk;
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk0 = 0,
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk1 = 1,
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk2 = 2,
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk3 = 3,
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk4 = 4,
+    every_accepted_inline_block_local_in_loop_corpus_cell_compiles_chunk5 = 5,
+);
+
+/// BT-6111: the chunks of the accepted cells are exactly the grid's accepted cells (same cells,
+/// same order, same count).
+#[test]
+fn inline_block_local_cells_chunks_cover_the_corpus() {
+    assert_chunks_cover("inline-block-local cells", accepted_cells, CELL_CHUNKS);
 }

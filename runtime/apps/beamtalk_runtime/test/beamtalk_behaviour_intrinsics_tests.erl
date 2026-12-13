@@ -880,7 +880,8 @@ class_remove_from_system_has_subclasses_test_() ->
 %%% --- classRemoveFromSystemByName/1 — busy class is waited for (BT-4290) ---
 %%% The BT-4290 probe only runs when the class process is waiting on the
 %%% caller. A class that is merely busy for longer than the probe timeout
-%%% (here: suspended for 6s) is waited for and removed, as before.
+%%% (here: suspended for 700 ms against a 200 ms probe timeout, BT-6081) is
+%%% waited for and removed, as before.
 
 class_remove_from_system_waits_for_busy_class_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -894,8 +895,8 @@ class_remove_from_system_waits_for_busy_class_test_() ->
                     spawn(fun() ->
                         true = erlang:suspend_process(Pid),
                         Self ! suspended,
-                        %% sleep: holds the class process busy (class 2)
-                        timer:sleep(6000),
+                        %% sleep: holds the class process busy past the probe timeout (class 2)
+                        timer:sleep(700),
                         erlang:resume_process(Pid)
                     end),
                     receive
@@ -903,8 +904,15 @@ class_remove_from_system_waits_for_busy_class_test_() ->
                     end,
                     ?assertEqual(
                         nil,
-                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
-                            'BT4290RemoveBusy'
+                        beamtalk_test_boot:with_app_env(
+                            beamtalk_runtime,
+                            class_responsive_timeout_ms,
+                            200,
+                            fun() ->
+                                beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
+                                    'BT4290RemoveBusy'
+                                )
+                            end
                         )
                     ),
                     ?assertEqual(
@@ -1931,13 +1939,8 @@ class_remove_selector_absent_raises_selector_not_found_test_() ->
 %% runs outside the supervised application (mirrors beamtalk_xref_tests.erl's
 %% own setup/0).
 ensure_xref_started() ->
-    case whereis(beamtalk_xref) of
-        undefined ->
-            {ok, _} = beamtalk_xref:start_link(),
-            ok;
-        _ ->
-            ok
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_xref),
+    ok.
 
 class_remove_selector_protocol_provided_refused_test_() ->
     {foreach, fun setup/0, fun teardown/1, [

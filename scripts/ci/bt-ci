@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Launcher for the CI tool (BT-6054): `python3 scripts/ci/bt-ci <subcommand> ...`.
+
+All logic lives in the `ci_tool` package next to this file; run `bt-ci --help` for the subcommands.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ci_tool.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

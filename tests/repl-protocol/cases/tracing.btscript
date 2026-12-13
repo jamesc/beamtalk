@@ -17,12 +17,29 @@
 // @load tests/repl-protocol/fixtures/counter.bt
 
 // ===========================================================================
-// AGGREGATE STATS (always on, no enable needed)
+// AGGREGATE STATS (opt-in: `Tracing enableStats`, BT-5984)
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
-// Stats are populated after actor calls without explicit enable
+// Stats are off by default, and answer empty rather than an error
 // ---------------------------------------------------------------------------
+
+Tracing disableStats
+// => nil
+
+Tracing isStatsEnabled
+// => false
+
+(Tracing stats) isEmpty
+// => true
+
+// ---------------------------------------------------------------------------
+// Stats are populated after actor calls once enabled (owner-approved contract
+// change: they used to be always on)
+// ---------------------------------------------------------------------------
+
+Tracing enableStats
+// => nil
 
 c := Counter spawn
 // => Actor(Counter, _)
@@ -162,6 +179,48 @@ sysHealth isEmpty
 // => false
 
 // ===========================================================================
+// PROFILE (BT-6061): Tracing profile: [ ... ]
+// ===========================================================================
+
+// Stats are on here, so the profile leaves them on and counts only the block.
+profile := Tracing profile: [c increment]
+// => _
+
+profile value > 0
+// => true
+
+((profile methods first) at: #selector) == #increment
+// => true
+
+(profile methods first) at: #class
+// => "Counter"
+
+(profile methods first) at: #calls
+// => 1
+
+(profile methods first) at: #errors
+// => 0
+
+profile printString includesSubstring: "Counter>>increment"
+// => true
+
+Tracing isStatsEnabled
+// => true
+
+// With stats off, a profile turns them on for the block only.
+Tracing disableStats
+// => nil
+
+(Tracing profile: [c increment. c increment] top: 1) methods size
+// => 1
+
+Tracing isStatsEnabled
+// => false
+
+Tracing enableStats
+// => nil
+
+// ===========================================================================
 // CLEANUP
 // ===========================================================================
 
@@ -176,3 +235,6 @@ Tracing clear
 
 c stop
 // => ok
+
+Tracing disableStats
+// => nil

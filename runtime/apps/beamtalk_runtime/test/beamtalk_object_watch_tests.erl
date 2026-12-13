@@ -27,10 +27,7 @@ Covers the acceptance criteria:
 %%====================================================================
 
 setup() ->
-    case whereis(beamtalk_object_watch) of
-        undefined -> {ok, _} = beamtalk_object_watch:start_link();
-        _ -> ok
-    end,
+    beamtalk_test_boot:ensure_server(beamtalk_object_watch),
     %% Drain any prior subscriptions so tests start clean.
     [beamtalk_object_watch:unsubscribe(P, self()) || P <- beamtalk_object_watch:watched_pids()],
     ok.

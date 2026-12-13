@@ -5,8 +5,9 @@
 //!
 //! **DDD Context:** Workspace Management
 //!
-//! Provides `beamtalk workspace {list,stop,status,attach,transcript,logs,create}` subcommands.
+//! Provides `beamtalk workspace {list,stop,status,attach,transcript,logs,create,start}` subcommands.
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use clap::Subcommand;
 use miette::Result;
 
@@ -120,6 +121,24 @@ pub enum WorkspaceCommand {
         path: bool,
     },
 
+    /// Start (or reuse) this project's workspace and report where it listens
+    ///
+    /// Starts the detached workspace node for the current project, or reuses
+    /// the one already running, then prints its port and workspace id. With
+    /// `--format json` stdout is exactly one `{"port": N, "workspace_id": "..."}`
+    /// object (see docs/cli-json-output.md); it is what `beamtalk-mcp --start`
+    /// reads. Unlike `beamtalk repl`, it opens no REPL.
+    Start {
+        /// Output format (`text` or `json` for machine-readable consumption)
+        #[arg(long, default_value = "text")]
+        format: crate::commands::OutputFormat,
+
+        /// Max idle seconds before a newly started workspace auto-stops
+        /// (default: 4 hours). Ignored when the workspace is already running
+        #[arg(long)]
+        idle_timeout: Option<u64>,
+    },
+
     /// Create a new named workspace
     Create {
         /// Name for the workspace
@@ -178,7 +197,7 @@ pub enum WorkspaceCommand {
 }
 
 /// Run a workspace subcommand.
-pub fn run(command: WorkspaceCommand) -> Result<()> {
+pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Result<()> {
     match command {
         WorkspaceCommand::List {
             format,
@@ -186,18 +205,21 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             project,
             nested,
         } => run_list(
+            paths,
             format == crate::commands::OutputFormat::Json,
             status,
             project.as_deref(),
             nested,
         ),
-        WorkspaceCommand::Stop { name, force } => stop_workspace(name.as_deref(), force),
+        WorkspaceCommand::Stop { name, force } => {
+            stop_workspace(env, paths, name.as_deref(), force)
+        }
         WorkspaceCommand::Prune {
             dry_run,
             project,
             nested,
-        } => run_prune(dry_run, project.as_deref(), nested),
-        WorkspaceCommand::Status { name } => run_status(name.as_deref()),
+        } => run_prune(env, paths, dry_run, project.as_deref(), nested),
+        WorkspaceCommand::Status { name } => run_status(paths, name.as_deref()),
         WorkspaceCommand::Attach {
             name,
             port,
@@ -205,20 +227,28 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             session,
             no_color,
         } => attach::run(
+            paths,
+            env,
             name.as_deref(),
             port,
             cookie.as_deref(),
             session.as_deref(),
             no_color,
         ),
-        WorkspaceCommand::Transcript { name, recent } => transcript::run(name.as_deref(), recent),
+        WorkspaceCommand::Transcript { name, recent } => {
+            transcript::run(paths, name.as_deref(), recent)
+        }
         WorkspaceCommand::Logs {
             name,
             follow,
             level,
             log_format,
             path,
-        } => logs::run(name.as_deref(), follow, level, log_format, path),
+        } => logs::run(paths, name.as_deref(), follow, level, log_format, path),
+        WorkspaceCommand::Start {
+            format,
+            idle_timeout,
+        } => run_start(env, paths, format, idle_timeout),
         WorkspaceCommand::Create {
             name,
             background,
@@ -230,6 +260,8 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
         } => {
             if background {
                 run_create_background(
+                    env,
+                    paths,
                     &name,
                     port,
                     bind.as_deref(),
@@ -238,10 +270,77 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
                     confirm_network,
                 )
             } else {
-                run_create(&name)
+                run_create(env, paths, &name)
             }
         }
     }
+}
+
+/// `beamtalk workspace start`: start or reuse the current project's workspace
+/// and report its port and id (BT-6040).
+///
+/// Starts the node exactly as `beamtalk repl` does (same project root, package
+/// auto-compile, hex deps and config) but opens no REPL and prints no banner.
+/// All human text goes through [`human_line`], so under `--format json` stdout
+/// carries only the JSON object.
+fn run_start(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    format: crate::commands::OutputFormat,
+    idle_timeout: Option<u64>,
+) -> Result<()> {
+    use crate::commands::repl::{
+        auto_compile_package, bind::resolve_bind_addr, collect_hex_dep_names_for_project,
+        otp_app_name_for, root_package_for, startup_project_root,
+    };
+    use crate::commands::{OutputFormat, human_line};
+
+    let project_root = startup_project_root()?;
+    let beamtalk_cli::repl_startup::DiscoveredRuntime {
+        paths: beam_paths, ..
+    } = beamtalk_cli::repl_startup::discover_beam_paths()?;
+    let extra_code_paths = auto_compile_package(env, &project_root, format);
+    let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
+    let otp_app_name = otp_app_name_for(&project_root);
+    let root_package = root_package_for(&project_root);
+
+    let config = super::WorkspaceConfig {
+        port: 0,
+        bind_addr: Some(resolve_bind_addr(None)?),
+        auto_cleanup: true,
+        max_idle_seconds: idle_timeout,
+        log_level: "info",
+        otp_app_name: otp_app_name.as_deref(),
+        root_package: root_package.as_deref(),
+        hex_dep_names: &hex_dep_names,
+        caller_env: false,
+    };
+    let (node_info, is_new, workspace_id) = get_or_start_workspace(
+        env,
+        paths,
+        &project_root,
+        None,
+        &beam_paths,
+        &extra_code_paths,
+        &config,
+    )?;
+
+    human_line(
+        format,
+        &format!(
+            "Workspace {workspace_id} {} on port {}",
+            if is_new { "started" } else { "already running" },
+            node_info.port
+        ),
+    );
+    if format == OutputFormat::Json {
+        let start = beamtalk_workspace::WorkspaceStart {
+            port: node_info.port,
+            workspace_id,
+        };
+        println!("{}", start.to_json());
+    }
+    Ok(())
 }
 
 /// Replace a leading home directory with `~` for compact display.
@@ -249,9 +348,9 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
 /// Uses [`Path::strip_prefix`](std::path::Path::strip_prefix), not string
 /// prefix matching, so a sibling like `/Users/james2/…` never abbreviates
 /// to `~2/…` when `$HOME` is `/Users/james`.
-fn abbreviate_home(path: &std::path::Path) -> String {
-    match beamtalk_env::home_dir() {
-        Some(home) => match path.strip_prefix(&home) {
+fn abbreviate_home(paths: &BeamtalkPaths, path: &std::path::Path) -> String {
+    match paths.home() {
+        Some(home) => match path.strip_prefix(home) {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => path.to_string_lossy().into_owned(),
         },
@@ -267,8 +366,8 @@ fn abbreviate_home(path: &std::path::Path) -> String {
 /// (`~/source/beamtalk`, `~/source/beamtalk-b`, …) and differ only in the
 /// suffix, so keeping the first N chars (as this table used to do) renders
 /// every row identical.
-fn display_project_path(path: &std::path::Path, max_width: usize) -> String {
-    let s = abbreviate_home(path);
+fn display_project_path(paths: &BeamtalkPaths, path: &std::path::Path, max_width: usize) -> String {
+    let s = abbreviate_home(paths, path);
     let len = s.chars().count();
     if len > max_width && max_width > 1 {
         let tail: String = s.chars().skip(len - max_width + 1).collect();
@@ -335,6 +434,7 @@ struct ListRow {
 /// Build table rows sorted by project path, so sibling checkouts land next
 /// to each other (the listing itself is sorted by opaque hash ID).
 fn build_list_rows(
+    paths: &BeamtalkPaths,
     workspaces: &[super::lifecycle::WorkspaceSummary],
     current_project_root: Option<&std::path::Path>,
 ) -> Vec<ListRow> {
@@ -358,7 +458,7 @@ fn build_list_rows(
             let full_project = ws
                 .project_path
                 .as_ref()
-                .map_or_else(|| "-".to_string(), |p| abbreviate_home(p));
+                .map_or_else(|| "-".to_string(), |p| abbreviate_home(paths, p));
 
             ListRow {
                 marker: if is_current { "▸" } else { "" },
@@ -376,7 +476,7 @@ fn build_list_rows(
 }
 
 /// Print the `workspace list` table and summary line.
-fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
+fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize) {
     use super::lifecycle::WorkspaceStatus;
     use std::fmt::Write as _;
 
@@ -406,7 +506,7 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
         .unwrap_or(7)
         .min(max_project_width);
     for r in &mut rows {
-        r.project = display_project_path(std::path::Path::new(&r.project), project_width);
+        r.project = display_project_path(paths, std::path::Path::new(&r.project), project_width);
     }
 
     if show_kind {
@@ -499,12 +599,13 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
 /// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse). Both
 /// filters also apply to `--format json` output so scripts can use them too.
 fn run_list(
+    paths: &BeamtalkPaths,
     json: bool,
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
     nested: bool,
 ) -> Result<()> {
-    let listing = list_workspaces()?;
+    let listing = list_workspaces(paths)?;
     let total = listing.workspaces.len();
     let (workspaces, only_with_nested) =
         apply_list_filters(listing.workspaces, status_filter, project_filter, nested)?;
@@ -555,7 +656,8 @@ fn run_list(
         .map(|cwd| beamtalk_project::discover_project_root(&cwd));
 
     print_list_table(
-        build_list_rows(&workspaces, current_project_root.as_deref()),
+        paths,
+        build_list_rows(paths, &workspaces, current_project_root.as_deref()),
         total,
     );
 
@@ -563,8 +665,14 @@ fn run_list(
 }
 
 /// Delete on-disk state for stopped workspaces.
-fn run_prune(dry_run: bool, project_filter: Option<&str>, nested: bool) -> Result<()> {
-    let report = super::prune_workspaces(dry_run, project_filter, nested)?;
+fn run_prune(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    dry_run: bool,
+    project_filter: Option<&str>,
+    nested: bool,
+) -> Result<()> {
+    let report = super::prune_workspaces(env, paths, dry_run, project_filter, nested)?;
 
     if report.removed.is_empty() && report.failed.is_empty() {
         println!("Nothing to prune.");
@@ -625,8 +733,8 @@ fn run_prune(dry_run: bool, project_filter: Option<&str>, nested: bool) -> Resul
 }
 
 /// Show detailed workspace status.
-fn run_status(name: Option<&str>) -> Result<()> {
-    let detail = workspace_status(name)?;
+fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
+    let detail = workspace_status(paths, name)?;
 
     println!("Workspace: {}", detail.workspace_id);
     println!("Project:   {}", detail.project_path.display());
@@ -667,7 +775,7 @@ fn run_status(name: Option<&str>) -> Result<()> {
     if detail.status == super::lifecycle::WorkspaceStatus::Running
         && let Some(port) = detail.port
     {
-        match list_sessions(&detail.workspace_id, port) {
+        match list_sessions(paths, &detail.workspace_id, port) {
             Ok(sessions) => print_sessions(&sessions),
             Err(e) => println!("Sessions:  (unavailable: {e})"),
         }
@@ -681,15 +789,21 @@ fn run_status(name: Option<&str>) -> Result<()> {
 /// Connects like any shell, which gives the probe a session of its own; that
 /// session is closed before returning and left out of the answer.
 fn list_sessions(
+    paths: &BeamtalkPaths,
     workspace_id: &str,
     port: u16,
 ) -> Result<Vec<beamtalk_repl_protocol::SessionInfo>> {
     use crate::commands::repl::client::ReplClient;
 
-    let node_info = super::get_node_info(workspace_id)?
+    let node_info = super::get_node_info(paths, workspace_id)?
         .ok_or_else(|| miette::miette!("no node info for workspace '{workspace_id}'"))?;
-    let cookie = super::read_workspace_cookie(workspace_id)?;
-    let mut client = ReplClient::connect(node_info.connect_host(), port, &cookie)?;
+    let cookie = super::read_workspace_cookie(paths, workspace_id)?;
+    let mut client = ReplClient::connect(
+        &paths.workspaces_base_dir()?,
+        node_info.connect_host(),
+        port,
+        &cookie,
+    )?;
     let own = client.session_id().map(String::from);
     let response = client.send_request(&beamtalk_repl_protocol::RequestBuilder::sessions());
     client.close_session();
@@ -726,12 +840,12 @@ fn print_sessions(sessions: &[beamtalk_repl_protocol::SessionInfo]) {
 }
 
 /// Create a new workspace.
-fn run_create(name: &str) -> Result<()> {
+fn run_create(env: &Env, paths: &BeamtalkPaths, name: &str) -> Result<()> {
     let cwd = std::env::current_dir()
         .map_err(|e| miette::miette!("Could not determine current directory: {e}"))?;
     let project_root = beamtalk_project::discover_project_root(&cwd);
 
-    let metadata = create_workspace(&project_root, Some(name))?;
+    let metadata = create_workspace(env, paths, &project_root, Some(name))?;
 
     println!("Workspace '{}' created", metadata.workspace_id);
     println!("Project:   {}", metadata.project_path.display());
@@ -747,7 +861,13 @@ fn run_create(name: &str) -> Result<()> {
 ///
 /// Loads runtime beam paths, starts a detached BEAM node, and outputs
 /// workspace ID, port, and node name for scripting/CI use.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
+)]
 fn run_create_background(
+    env: &Env,
+    paths: &BeamtalkPaths,
     name: &str,
     port: u16,
     bind: Option<&str>,
@@ -765,9 +885,9 @@ fn run_create_background(
     // startup-only flags. This avoids spurious errors when the user just
     // wants to check that a workspace is running.
     let workspace_id = super::workspace_id_for_project(&project_root, Some(name))?;
-    if let Ok(true) = super::storage::workspace_exists(&workspace_id)
-        && let Ok(Some(info)) = super::storage::get_node_info(&workspace_id)
-        && super::is_node_running(&info, Some(&workspace_id))
+    if let Ok(true) = super::storage::workspace_exists(paths, &workspace_id)
+        && let Ok(Some(info)) = super::storage::get_node_info(paths, &workspace_id)
+        && super::is_node_running(paths, &info, Some(&workspace_id))
     {
         println!("Workspace '{workspace_id}' already running");
         let has_startup_flags = bind.is_some() || port != 0 || persistent || idle_timeout.is_some();
@@ -789,8 +909,9 @@ fn run_create_background(
     validate_network_binding(bind_addr, confirm_network)?;
 
     // Load runtime beam paths
-    let beamtalk_cli::repl_startup::DiscoveredRuntime { paths, .. } =
-        beamtalk_cli::repl_startup::discover_beam_paths()?;
+    let beamtalk_cli::repl_startup::DiscoveredRuntime {
+        paths: beam_paths, ..
+    } = beamtalk_cli::repl_startup::discover_beam_paths()?;
 
     // BT-3651: record the project's root package from the Rust-parsed manifest.
     let root_package: Option<String> = camino::Utf8Path::from_path(&project_root)
@@ -813,8 +934,15 @@ fn run_create_background(
         caller_env: false,
     };
 
-    let (node_info, _is_new, workspace_id) =
-        get_or_start_workspace(&project_root, Some(name), &paths, &[], &config)?;
+    let (node_info, _is_new, workspace_id) = get_or_start_workspace(
+        env,
+        paths,
+        &project_root,
+        Some(name),
+        &beam_paths,
+        &[],
+        &config,
+    )?;
 
     println!("Workspace '{workspace_id}' started");
     println!("Node:      {}", node_info.node_name);
@@ -825,10 +953,8 @@ fn run_create_background(
 }
 
 /// `run_create`'s and `run_list`/`run_status`'s success paths now run
-/// against a `BeamtalkHomeOverride`-pointed hermetic tempdir, now
-/// that `test_support` serializes every `~/.beamtalk`-touching test (real or
-/// overridden) against a shared `RwLock` so an override can never race a
-/// real-directory test in the same test binary.
+/// against a `BeamtalkPaths` rooted in a hermetic tempdir: each test owns its
+/// home, so none can race another through a shared `~/.beamtalk`.
 ///
 /// `run_create_background`'s "already running" short-circuit is reachable
 /// today because `workspace_id_for_project(_, Some(name))` (see
@@ -899,7 +1025,7 @@ mod tests {
         };
         assert_eq!(session, None);
     }
-    use crate::commands::test_support::{BeamtalkHomeOverride, WorkspaceFixture};
+    use crate::commands::test_support::WorkspaceFixture;
     use crate::commands::workspace::workspace_exists;
 
     /// `run_create`'s foreground success path: creates a real
@@ -911,14 +1037,16 @@ mod tests {
     /// level against the real directory).
     #[test]
     fn run_create_creates_workspace_under_overridden_home() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         let name = format!("run-create-test-{}", std::process::id());
-        run_create(&name).expect("run_create should succeed");
+        run_create(env, paths, &name).expect("run_create should succeed");
 
         assert!(
-            workspace_exists(&name).unwrap(),
+            workspace_exists(paths, &name).unwrap(),
             "run_create should have created the workspace on disk"
         );
     }
@@ -931,21 +1059,23 @@ mod tests {
     /// (`workspace::mod`'s tests), not this wrapper's own body.
     #[test]
     fn run_list_succeeds_with_a_workspace_present() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         let name = format!("run-list-test-{}", std::process::id());
-        run_create(&name).expect("seed workspace should be created");
+        run_create(env, paths, &name).expect("seed workspace should be created");
 
-        run_list(false, None, None, false).expect("table output should succeed");
-        run_list(true, None, None, false).expect("json output should succeed");
+        run_list(paths, false, None, None, false).expect("table output should succeed");
+        run_list(paths, true, None, None, false).expect("json output should succeed");
         // Filters that match / don't match the seeded workspace.
-        run_list(false, Some(ListStatus::Stopped), None, false)
+        run_list(paths, false, Some(ListStatus::Stopped), None, false)
             .expect("status filter should succeed");
-        run_list(false, None, Some(&name), false).expect("project filter should succeed");
-        run_list(false, None, Some("no-such-project-xyz"), false)
+        run_list(paths, false, None, Some(&name), false).expect("project filter should succeed");
+        run_list(paths, false, None, Some("no-such-project-xyz"), false)
             .expect("non-matching filter should succeed with empty table");
-        run_list(true, Some(ListStatus::Running), None, false)
+        run_list(paths, true, Some(ListStatus::Running), None, false)
             .expect("json with filter should succeed");
     }
 
@@ -956,6 +1086,8 @@ mod tests {
     #[test]
     fn print_list_table_with_mixed_kinds() {
         use super::super::lifecycle::{WorkspaceKind, WorkspaceStatus, WorkspaceSummary};
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
 
         let summaries = vec![
             WorkspaceSummary {
@@ -977,36 +1109,37 @@ mod tests {
                 created_at: None,
             },
         ];
-        let rows = build_list_rows(&summaries, None);
+        let rows = build_list_rows(paths, &summaries, None);
         assert_eq!(rows.len(), 2);
         // Release row (sort key "-") sorts before the absolute path.
         assert_eq!(rows[0].id, "my-release");
-        print_list_table(rows, 2);
+        print_list_table(paths, rows, 2);
     }
 
     /// `prune` deletes stopped workspaces but never a running one: seed
     /// one of each, dry-run first (deletes nothing), then prune for real.
     #[test]
     fn run_prune_removes_stopped_and_spares_running() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         // Stopped workspace: created, never started, so no live node.
         let stopped = format!("prune-stopped-{}", std::process::id());
-        run_create(&stopped).expect("seed stopped workspace should be created");
+        run_create(env, paths, &stopped).expect("seed stopped workspace should be created");
 
         // Running workspace: created the same way, then given a `node.info`
         // pointing at a live listener, so it probes as running (`nonce` stays
         // `None`, so `is_node_running` trusts the TCP probe alone). This must
-        // NOT use `WorkspaceFixture`: that helper takes the shared real-home
-        // guard, which deadlocks against this test's exclusive
-        // `BeamtalkHomeOverride` guard (same-thread `RwLock` re-entry blocks
-        // forever, hanging the test until the runner kills it).
+        // NOT use `WorkspaceFixture`: it would seed a second workspace under
+        // the same home; this test writes the running workspace's files itself.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let running = format!("prune-running-{}", std::process::id());
-        run_create(&running).expect("seed running workspace should be created");
+        run_create(env, paths, &running).expect("seed running workspace should be created");
         super::super::storage::save_node_info(
+            paths,
             &running,
             &super::super::storage::NodeInfo {
                 node_name: format!("{running}@localhost"),
@@ -1021,27 +1154,28 @@ mod tests {
         // `listener` is held to end of scope: keeps the port accepting.
 
         // Dry run reports but deletes nothing.
-        run_prune(true, None, false).expect("dry run should succeed");
+        run_prune(env, paths, true, None, false).expect("dry run should succeed");
         assert!(
-            workspace_exists(&stopped).unwrap(),
+            workspace_exists(paths, &stopped).unwrap(),
             "dry run must not delete the stopped workspace"
         );
 
         // Scoped to the stopped one by --project: running is out of scope.
-        run_prune(false, Some("prune-stopped"), false).expect("scoped prune should succeed");
+        run_prune(env, paths, false, Some("prune-stopped"), false)
+            .expect("scoped prune should succeed");
         assert!(
-            !workspace_exists(&stopped).unwrap(),
+            !workspace_exists(paths, &stopped).unwrap(),
             "stopped workspace should be pruned"
         );
         assert!(
-            workspace_exists(&running).unwrap(),
+            workspace_exists(paths, &running).unwrap(),
             "running workspace must survive prune"
         );
 
         // Nothing left to prune now except the running workspace.
-        run_prune(false, None, false).expect("second prune should succeed");
+        run_prune(env, paths, false, None, false).expect("second prune should succeed");
         assert!(
-            workspace_exists(&running).unwrap(),
+            workspace_exists(paths, &running).unwrap(),
             "running workspace must survive an unscoped prune too"
         );
     }
@@ -1055,13 +1189,16 @@ mod tests {
         use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
         use super::super::storage::{NodeInfo, save_node_info};
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         let stopped = format!("stale-stopped-{}", std::process::id());
-        run_create(&stopped).expect("seed stopped workspace");
+        run_create(env, paths, &stopped).expect("seed stopped workspace");
         let stale = format!("stale-killed-{}", std::process::id());
-        run_create(&stale).expect("seed stale workspace");
+        run_create(env, paths, &stale).expect("seed stale workspace");
 
         // A process that has exited, identified by its start time so a
         // reused PID cannot pass for it.
@@ -1081,6 +1218,7 @@ mod tests {
         // A port nothing listens on (BT-4058).
         let port = crate::commands::test_support::closed_port();
         save_node_info(
+            paths,
             &stale,
             &NodeInfo {
                 node_name: format!("{stale}@localhost"),
@@ -1094,7 +1232,7 @@ mod tests {
         .expect("seed node.info of the killed node");
 
         let status_of = |id: &str| {
-            list_workspaces()
+            list_workspaces(paths)
                 .unwrap()
                 .workspaces
                 .into_iter()
@@ -1109,11 +1247,12 @@ mod tests {
             "listing must not turn a crash into `stopped`"
         );
         assert_eq!(
-            workspace_status(Some(&stale)).unwrap().status,
+            workspace_status(paths, Some(&stale)).unwrap().status,
             WorkspaceStatus::Stale
         );
         assert_eq!(WorkspaceStatus::Stale.to_string(), "stale");
-        run_list(false, Some(WorkspaceStatus::Stale), None, false).expect("--status stale filters");
+        run_list(paths, false, Some(WorkspaceStatus::Stale), None, false)
+            .expect("--status stale filters");
         // `--status` is a clap value enum: the new values parse, any case.
         assert_eq!(
             <WorkspaceStatus as clap::ValueEnum>::from_str("STALE", true),
@@ -1123,15 +1262,15 @@ mod tests {
             <WorkspaceStatus as clap::ValueEnum>::from_str("unresponsive", true),
             Ok(WorkspaceStatus::Unresponsive)
         );
-        run_list(false, None, None, false).expect("table with a stale row prints");
+        run_list(paths, false, None, None, false).expect("table with a stale row prints");
 
-        run_prune(false, Some("stale-killed"), false).expect("prune");
+        run_prune(env, paths, false, Some("stale-killed"), false).expect("prune");
         assert!(
-            !workspace_exists(&stale).unwrap(),
+            !workspace_exists(paths, &stale).unwrap(),
             "prune removes a stale workspace"
         );
         assert!(
-            workspace_exists(&stopped).unwrap(),
+            workspace_exists(paths, &stopped).unwrap(),
             "scoped prune leaves the other"
         );
     }
@@ -1146,10 +1285,13 @@ mod tests {
         use super::super::shutdown::stop_workspace;
         use super::super::storage::{NodeInfo, get_node_info, save_node_info};
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
         let hung = format!("hung-{}", std::process::id());
-        run_create(&hung).expect("seed workspace");
+        run_create(env, paths, &hung).expect("seed workspace");
 
         let mut child = std::process::Command::new("sleep")
             .arg("30")
@@ -1157,6 +1299,7 @@ mod tests {
             .expect("spawn stand-in node");
         let pid = child.id();
         save_node_info(
+            paths,
             &hung,
             &NodeInfo {
                 node_name: format!("{hung}@localhost"),
@@ -1170,24 +1313,26 @@ mod tests {
         .expect("seed node.info");
 
         assert_eq!(
-            workspace_status(Some(&hung)).unwrap().status,
+            workspace_status(paths, Some(&hung)).unwrap().status,
             WorkspaceStatus::Unresponsive
         );
-        run_prune(false, Some("hung-"), false).expect("prune");
+        run_prune(env, paths, false, Some("hung-"), false).expect("prune");
         assert!(
-            workspace_exists(&hung).unwrap(),
+            workspace_exists(paths, &hung).unwrap(),
             "prune spares a hung node's workspace"
         );
 
-        let err = stop_workspace(Some(&hung), false).unwrap_err().to_string();
+        let err = stop_workspace(env, paths, Some(&hung), false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not responding"), "got: {err}");
-        stop_workspace(Some(&hung), true).expect("stop --force kills a hung node");
+        stop_workspace(env, paths, Some(&hung), true).expect("stop --force kills a hung node");
         assert!(
             child.try_wait().unwrap().is_some(),
             "the hung process was killed"
         );
         assert!(
-            get_node_info(&hung).unwrap().is_none(),
+            get_node_info(paths, &hung).unwrap().is_none(),
             "node.info cleaned up"
         );
         let _ = child.wait();
@@ -1316,44 +1461,47 @@ mod tests {
     fn display_project_path_keeps_distinguishing_tail() {
         use std::path::PathBuf;
 
+        // The home directory is a value in the paths now, so the assertions
+        // below always run, wherever the test does.
+        let home = PathBuf::from("/Users/james");
+        let paths = BeamtalkPaths::resolve(&beamtalk_cli::env::Env::from_pairs([(
+            "HOME",
+            home.as_os_str(),
+        )]));
+
         // `~`-abbreviation applies when under $HOME.
-        if let Some(home) = beamtalk_env::home_dir() {
-            let p: PathBuf = home.join("source/beamtalk-b");
-            assert_eq!(
-                display_project_path(&p, 60),
-                "~/source/beamtalk-b",
-                "short paths keep the full abbreviated form"
-            );
-            // Narrow width cuts the head, keeps the tail.
-            let shown = display_project_path(&p, 10);
-            assert!(
-                shown.starts_with('…') && shown.ends_with("eamtalk-b"),
-                "narrow width must keep the tail, got: {shown}"
-            );
-        }
+        let p: PathBuf = home.join("source/beamtalk-b");
+        assert_eq!(
+            display_project_path(&paths, &p, 60),
+            "~/source/beamtalk-b",
+            "short paths keep the full abbreviated form"
+        );
+        // Narrow width cuts the head, keeps the tail.
+        let shown = display_project_path(&paths, &p, 10);
+        assert!(
+            shown.starts_with('…') && shown.ends_with("eamtalk-b"),
+            "narrow width must keep the tail, got: {shown}"
+        );
 
         // A sibling directory that merely shares a string prefix with
         // $HOME (`/Users/james2/…` vs `/Users/james`) must NOT abbreviate.
-        if let Some(home) = beamtalk_env::home_dir()
-            && let Some(home_str) = home.to_str()
-        {
-            let sibling = PathBuf::from(format!("{home_str}2/some-project"));
-            assert!(
-                !display_project_path(&sibling, 60).starts_with('~'),
-                "sibling prefix must not abbreviate, got: {}",
-                display_project_path(&sibling, 60)
-            );
-        }
+        let home_str = home.to_str().unwrap();
+        let sibling = PathBuf::from(format!("{home_str}2/some-project"));
+        assert!(
+            !display_project_path(&paths, &sibling, 60).starts_with('~'),
+            "sibling prefix must not abbreviate, got: {}",
+            display_project_path(&paths, &sibling, 60)
+        );
 
         // Non-home paths are never `~`-prefixed, but still tail-truncated.
         let p = PathBuf::from("/private/tmp/beamtalk-parity-cwd-12345");
-        let shown = display_project_path(&p, 20);
+        let shown = display_project_path(&paths, &p, 20);
         assert!(
             shown.starts_with('…'),
             "long non-home path must truncate from the left, got: {shown}"
         );
         assert!(
-            !display_project_path(&p, 60).starts_with('~'),
+            !display_project_path(&paths, &p, 60).starts_with('~'),
             "non-home path must not gain a ~ prefix"
         );
     }
@@ -1364,36 +1512,45 @@ mod tests {
     /// `workspace_status()` (already covered in `workspace::mod`'s tests).
     #[test]
     fn run_status_succeeds_for_an_existing_workspace() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
 
         let name = format!("run-status-test-{}", std::process::id());
-        run_create(&name).expect("seed workspace should be created");
+        run_create(env, paths, &name).expect("seed workspace should be created");
 
-        run_status(Some(&name)).expect("status should succeed for an existing workspace");
+        run_status(paths, Some(&name)).expect("status should succeed for an existing workspace");
     }
 
     #[test]
     fn run_create_background_already_running_short_circuits() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
-        let fixture = WorkspaceFixture::new("cli-already-running", port, std::process::id());
+        let fixture = WorkspaceFixture::new(paths, "cli-already-running", port, std::process::id());
 
         // `port: 0` / no startup flags: the "already running" branch returns
         // before any of them would matter.
-        run_create_background(&fixture.id, 0, None, false, None, false)
+        run_create_background(env, paths, &fixture.id, 0, None, false, None, false)
             .expect("already-running workspace should short-circuit to Ok");
     }
 
     #[test]
     fn run_create_background_already_running_warns_on_ignored_startup_flags() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
-        let fixture = WorkspaceFixture::new("cli-already-running-flags", port, std::process::id());
+        let fixture =
+            WorkspaceFixture::new(paths, "cli-already-running-flags", port, std::process::id());
 
         // Passing --persistent against an already-running workspace hits the
         // "startup flags have no effect" warning branch, but still succeeds.
-        run_create_background(&fixture.id, 0, None, true, None, false)
+        run_create_background(env, paths, &fixture.id, 0, None, true, None, false)
             .expect("already-running workspace should short-circuit to Ok even with flags set");
     }
 }

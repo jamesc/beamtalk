@@ -66,67 +66,58 @@ fn start_workspace() -> Result<SharedRepl, String> {
         .map_err(|e| format!("create workspace cwd {}: {e}", workspace_cwd.display()))?;
 
     let mut child = Command::new(&bin)
-        .args(["repl", "--port", "0", "--idle-timeout", "300"])
+        .args([
+            "workspace",
+            "start",
+            "--format",
+            "json",
+            "--idle-timeout",
+            "300",
+        ])
         .current_dir(&workspace_cwd)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
         .spawn()
-        .map_err(|e| format!("spawn `beamtalk repl`: {e}"))?;
+        .map_err(|e| format!("spawn `beamtalk workspace start`: {e}"))?;
 
+    // The command exits once the workspace node is up; its stdout is the JSON
+    // document. A non-zero exit before the document is a genuine failure.
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     let mut combined = String::new();
-    let mut have_port = false;
-    let mut have_ws_id = false;
+    let mut started = None;
+    let mut exit_status = None;
     while std::time::Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            // Read the rest of stdout before bailing.
-            combined = std::fs::read_to_string(&stdout_path).unwrap_or_default();
-            let stderr_text = std::fs::read_to_string(&stderr_path).unwrap_or_default();
-            let _ = std::fs::remove_file(&stdout_path);
-            let _ = std::fs::remove_file(&stderr_path);
-            if status.success() && combined.contains("port") {
-                // Successful detached start with stdin=null is fine; fall through to parse.
-                break;
-            }
-            return Err(format!(
-                "`beamtalk repl` exited {status} before workspace was ready.\n\
-                 stdout:\n{combined}\nstderr:\n{stderr_text}"
-            ));
+        combined = std::fs::read_to_string(&stdout_path).unwrap_or_default();
+        if let Ok(s) = beamtalk_workspace::WorkspaceStart::parse(&combined) {
+            started = Some(s);
+            break;
         }
-        if let Ok(content) = std::fs::read_to_string(&stdout_path) {
-            have_port = content.contains("port");
-            have_ws_id = content.contains("Workspace:");
-            combined = content;
-            if have_port && have_ws_id {
-                break;
-            }
+        if let Ok(Some(status)) = child.try_wait() {
+            exit_status = Some(status);
+            break;
         }
         std::thread::sleep(Duration::from_millis(150));
     }
 
-    // Best-effort cleanup: detach and stop reading the temp files.
     let stderr_text = std::fs::read_to_string(&stderr_path).unwrap_or_default();
     let _ = std::fs::remove_file(&stdout_path);
     let _ = std::fs::remove_file(&stderr_path);
     drop(child);
 
-    let port = beamtalk_workspace::parse_repl_port(&combined).ok_or_else(|| {
-        format!(
-            "`beamtalk repl` did not report a port within 45s.\nstdout:\n{combined}\nstderr:\n{stderr_text}"
-        )
+    let started = started.ok_or_else(|| {
+        let how = exit_status.map_or_else(
+            || "did not report within 45s".to_string(),
+            |status| format!("exited {status} before reporting"),
+        );
+        format!("`beamtalk workspace start` {how}.\nstdout:\n{combined}\nstderr:\n{stderr_text}")
     })?;
-    let workspace_id = beamtalk_workspace::parse_repl_workspace_id(&combined).ok_or_else(|| {
-        format!(
-            "`beamtalk repl` did not report a workspace id.\nstdout:\n{combined}\nstderr:\n{stderr_text}"
-        )
-    })?;
+    let (port, workspace_id) = (started.port, started.workspace_id);
     let cookie = beamtalk_workspace::read_cookie_file(&workspace_id)
         .map_err(|e| format!("read cookie for workspace {workspace_id}: {e}"))?
         .ok_or_else(|| format!("no cookie file for workspace {workspace_id}"))?;
 
     wait_for_tcp_ready(port, Duration::from_secs(20))?;
-    let _ = (have_port, have_ws_id); // silence dead-store warnings if both branches set them
 
     Ok(SharedRepl {
         port,
