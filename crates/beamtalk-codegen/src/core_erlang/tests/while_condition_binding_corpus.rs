@@ -46,7 +46,7 @@
 //! verifier catches the dropped write on every row, the plain lowering's
 //! included.
 
-use super::{assert_chunks_cover, assert_compiles_through_erlc, chunk, codegen};
+use super::{assert_chunks_cover, chunk, codegen, erlc_rejected_rows};
 use crate::core_erlang::fault::{self, Fault};
 use crate::core_erlang::{CodeGenContext, CodeGenError, CoreErlangGenerator};
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
@@ -501,17 +501,32 @@ fn pure_condition_rows() -> Vec<(String, String)> {
 fn run_pure_condition_chunk(index: usize) {
     let all_rows = pure_condition_rows();
     assert!(all_rows.len() >= 1200, "the corpus has thinned out");
-    let failures: Vec<String> = chunk(&all_rows, index, PURE_CHUNKS)
+    // BT-6111: every row still lowers with a silent verifier and compiles through `erlc`, but
+    // the chunk's `erlc` runs are one batch (`erlc_rejected_rows`, BT-4886) instead of one
+    // process per row, which made the proof process-spawn bound. A rejected row is named
+    // exactly as before: the batch recompiles one row at a time to find which fail.
+    let mut failures: Vec<String> = Vec::new();
+    let mut compiled: Vec<(&str, &str, String)> = Vec::new();
+    for (label, src) in chunk(&all_rows, index, PURE_CHUNKS) {
+        if let Some(r) = super::verifier_report(src, None) {
+            failures.push(format!("{label}: {r}\n{src}"));
+            continue;
+        }
+        match catch_unwind(AssertUnwindSafe(|| codegen(src))) {
+            Ok(code) => compiled.push((label, src, code)),
+            Err(_) => failures.push(format!("{label}: erlc\n{src}")),
+        }
+    }
+    let batch: Vec<(&str, &str)> = compiled
         .iter()
-        .filter_map(|(label, src)| match super::verifier_report(src, None) {
-            Some(r) => Some(format!("{label}: {r}\n{src}")),
-            None => catch_unwind(AssertUnwindSafe(|| {
-                assert_compiles_through_erlc("test", &codegen(src));
-            }))
-            .is_err()
-            .then(|| format!("{label}: erlc\n{src}")),
-        })
+        .map(|(label, _, code)| (*label, code.as_str()))
         .collect();
+    if let Err((rejected, _)) = erlc_rejected_rows(&batch) {
+        failures.extend(rejected.into_iter().map(|i| {
+            let (label, src, _) = &compiled[i];
+            format!("{label}: erlc\n{src}")
+        }));
+    }
     assert!(
         failures.is_empty(),
         "{} compiled pure while-condition row(s) fail:\n\n{}",
