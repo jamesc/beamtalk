@@ -251,6 +251,10 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// Builds the project, discovers the runtime layout, constructs the BEAM
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved environment plus the per-run launch parameters; a struct would only rename them"
+)]
 fn prepare_eval_environment(
     env: &Env,
     project_root: &Utf8PathBuf,
