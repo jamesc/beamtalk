@@ -27,6 +27,7 @@ pull requests).
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -268,13 +270,14 @@ def cmd_slow_cli(args):
             if not (require_build("run-check-slow-cli-tier", beam=False)
                     and require_archive("run-check-slow-cli-tier", args.archive)):
                 return 1
-            target = nextest_archive_args(args.archive)
+            scope = extracted(args.archive)
         else:
-            target = NEXTEST[:4]
-        proc = subprocess.run(
-            resolve(["cargo", "nextest", "list", *target, "--message-format", "json",
-                     "-E", args.filterset]),
-            stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+            scope = contextlib.nullcontext(NEXTEST[:4])
+        with scope as target:
+            proc = subprocess.run(
+                resolve(["cargo", "nextest", "list", *target, "--message-format", "json",
+                         "-E", args.filterset]),
+                stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             return proc.returncode
         listed = set()
@@ -413,11 +416,10 @@ BEAM_PATHS = ["runtime/_build", "runtime/apps/beamtalk_stdlib/ebin", "runtime/.r
 WORKSPACE_MARK = "target/debug/.beamtalk-build-workspace"
 
 
-# The shipped binaries, kept apart from target/debug (BT-4749). Extracting the nextest archive
-# (every run-only Rust and integration recipe does) replaces target/debug/beamtalk with the
-# archive's, which carries the test features, and `just ci` runs those beside BUnit; a
-# `beamtalk` suite must keep testing the binary that ships. So the plain binaries are copied
-# here when `bins` is unpacked or built, and the suites that run `beamtalk` use this copy.
+# The shipped binaries, kept apart from target/debug (BT-4749). A `cargo build --all-targets`
+# puts the dev-dependency test features back into target/debug/beamtalk, and a `beamtalk`
+# suite must keep testing the binary that ships. So the plain binaries are copied here when
+# `bins` is built or unpacked, and the suites that run `beamtalk` use this copy.
 # It sits at the same depth as target/debug, and BEAMTALK_RUNTIME_DIR names the runtime it
 # cannot find from its own path.
 def plain_dir():
@@ -557,14 +559,19 @@ def cmd_unpack_build(args):
 # ── run-only forms ─────────────────────────────────────────────────────────────
 
 
-def nextest_archive_args(archive):
-    """The flags that make a nextest `list` or `run` read ARCHIVE, extracted into the checkout.
+@contextlib.contextmanager
+def extracted(archive):
+    """The flags that make a nextest `list` or `run` read ARCHIVE, extracted into a private directory.
 
-    Into the checkout, at the same path, not a temporary directory: `env!` paths baked into
-    the test binaries name target/debug there.
+    Not into the checkout: extracting over target/debug would replace the shipped binaries
+    (`bins`) with the archive's, which carry the test features (BT-4749), and `just ci` runs
+    groups side by side that exec them (a write to a running binary fails with ETXTBSY). The
+    workspace stays at the same path, so the `env!("CARGO_BIN_EXE_...")` and
+    `CARGO_MANIFEST_DIR` paths baked into the test binaries name the tree's own `bins`.
     """
-    return ["--archive-file", str(archive), "--extract-to", str(ROOT), "--extract-overwrite",
-            "--workspace-remap", str(ROOT)]
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="nextest-", dir=ROOT / "target") as into:
+        yield ["--archive-file", str(archive), "--extract-to", into, "--workspace-remap", str(ROOT)]
 
 
 NEXTEST_RUN = ["--no-fail-fast", "--status-level", "fail", "--final-status-level", "fail"]
@@ -578,19 +585,20 @@ def cmd_run_rust(args):
         out(f"❌ {args.recipe}: needs cargo-nextest")
         return 1
     out(f"{args.title}...")
-    cmd = ["cargo", "nextest", "run", *nextest_archive_args(args.archive), *NEXTEST_RUN, "-E", args.filterset]
-    if args.partition:
-        cmd += ["--partition", args.partition]
-    rc = run(cmd)
+    with extracted(args.archive) as archive_args:
+        cmd = ["cargo", "nextest", "run", *archive_args, *NEXTEST_RUN, "-E", args.filterset]
+        if args.partition:
+            cmd += ["--partition", args.partition]
+        rc = run(cmd)
     if rc == 0:
         out(f"✅ {args.done}")
     return rc
 
 
-def archived_suites(archive):
-    """{binary id: {path, cwd, package}} of the test binaries in the nextest archive."""
+def archived_suites(archive_args):
+    """{binary id: {path, cwd, package}} of the test binaries in the nextest archive (from `extracted`)."""
     proc = subprocess.run(
-        resolve(["cargo", "nextest", "list", *nextest_archive_args(archive), "--message-format", "json"]),
+        resolve(["cargo", "nextest", "list", *archive_args, "--message-format", "json"]),
         stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         sys.exit(proc.returncode)
@@ -645,16 +653,17 @@ def cmd_run_archived(args):
     recipe = f"run-test-{args.suite}"
     if not (require_build(recipe) and require_archive(recipe, args.archive)):
         return 1
-    suites = archived_suites(args.archive)
-    ids = pick(suites)
-    if not ids:
-        out(f"❌ {recipe}: the archive has no test binary for it")
-        return 1
-    out(f"🧪 Running {what}...")
-    for bid in sorted(ids):
-        rc = run_archived_binary(suites[bid], flags, summary)
-        if rc != 0:
-            return rc
+    with extracted(args.archive) as archive_args:
+        suites = archived_suites(archive_args)
+        ids = pick(suites)
+        if not ids:
+            out(f"❌ {recipe}: the archive has no test binary for it")
+            return 1
+        out(f"🧪 Running {what}...")
+        for bid in sorted(ids):
+            rc = run_archived_binary(suites[bid], flags, summary)
+            if rc != 0:
+                return rc
     out(f"✅ {done}")
     return 0
 
@@ -667,10 +676,14 @@ def cmd_run_hermetic_home(args):
     them, so nothing but the tests runs with the fake HOME (nextest and cargo read the real one
     beforehand).
     """
-    import tempfile
     if not (require_build("run-test-hermetic-home") and require_archive("run-test-hermetic-home", args.archive)):
         return 1
-    suites = archived_suites(args.archive)
+    with extracted(args.archive) as archive_args:
+        suites = archived_suites(archive_args)
+        return hermetic_home(suites)
+
+
+def hermetic_home(suites):
     ids = [i for i, v in suites.items()
            if v["package"] == "beamtalk-cli" and (i == "beamtalk-cli" or i.startswith("beamtalk-cli::bin/"))]
     if not ids:

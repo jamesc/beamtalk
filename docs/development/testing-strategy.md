@@ -1316,13 +1316,16 @@ from the nextest archive because the archive's binaries carry the dev-dependency
 (the BT-4749 leak): BUnit, stdlib and the other `beamtalk` suites run the plain binary from `bins`.
 `build-bins` and `unpack-build` also copy the five binaries to `target/plain/debug`, and the recipes
 that run `beamtalk` (`run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-examples`, `run-build-examples`)
-use that copy with `BEAMTALK_RUNTIME_DIR` set: extracting the nextest archive (every Rust and
-integration recipe does) replaces `target/debug/beamtalk` with a build that has the test features on,
-and `just ci` runs those beside BUnit.
+use that copy with `BEAMTALK_RUNTIME_DIR` set, so a `beamtalk` suite always runs the binary that ships.
+The nextest archive is never extracted over the checkout: each run-only Rust or integration recipe
+extracts it into a private directory under `target/` (removed afterwards) with the workspace path
+unchanged, so the `env!` paths baked into the test binaries name the `bins` in `target/debug`.
+Extracting over `target/debug` would swap those for builds with the test features on, and
+`just ci` runs groups side by side that exec them (a write to a running binary fails).
 `unpack-build` fails when the checkout is not at the path the build was made at, because the
 test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in. Every consumer unpacks `bins` and
 `beam`; the Rust and integration recipes also take the archive (`BEAMTALK_RUST_ARCHIVE`, default
-`target/ci-build/rust-tests.tar.zst`), which nextest extracts into the checkout itself.
+`target/ci-build/rust-tests.tar.zst`), which each run-only recipe extracts into a private directory itself.
 
 **The run-only recipes** (the shard table's `run_only` column in `scripts/ci/ci-table.toml` lists
 them per job; ci.yml still calls the plain forms until BT-6090):

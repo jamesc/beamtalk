@@ -417,8 +417,9 @@ rust_archive := env_var_or_default("BEAMTALK_RUST_ARCHIVE", build_artifacts + "/
 # The shipped binaries without the dev-dependency `test` features (BT-4749). `cargo build
 # --all-targets` (`build-rust`) turns them on in `target/debug/beamtalk`; `beamtalk test`
 # must run the binary that ships. It also copies them to target/plain/debug, which
-# `run-test-bunit` and the other run-only recipes that run `beamtalk` use: extracting the nextest
-# archive replaces target/debug/beamtalk with a build that has the test features on.
+# `run-test-bunit` and the other run-only recipes that run `beamtalk` use, so they run the
+# shipped binary whatever else touches target/debug (a build with `--all-targets` puts the
+# test features back into it).
 build-bins:
     @{{py}} -I scripts/ci/just_recipes.py build-bins
 
@@ -1668,7 +1669,7 @@ linux_rust_shards := shell(py + " scripts/ci/bt-ci ci-table count test-rust")
 test-rust-shard SHARD: pack-rust-tests (run-test-rust-shard SHARD) (test-doctests SHARD)
 
 # Run-only form of `test-rust-shard` (BT-6089): shard SHARD of the fast tier from the nextest
-# archive, which the consumer extracts into the checkout (same path: `env!` paths are baked in).
+# archive, which it extracts into a private directory (the workspace path stays: `env!` paths are baked in).
 # It does not run the doctests (nextest cannot, and `cargo test --doc` needs the full target
 # directory): `test-doctests` is the build job's.
 run-test-rust-shard SHARD:
