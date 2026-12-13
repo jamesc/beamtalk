@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """BT-6047: `just ci` runs what CI runs.
 
-scripts/ci/ci-recipes.toml is the one table that maps each ci.yml job to the
-`just` recipes it runs, plus the explicit "CI-only" list: recipes ci.yml calls
+scripts/ci/ci-table.toml (BT-6086) maps each ci.yml job to the `just` recipes it runs
+(and holds its shards, `needs` and path gates, which `bt-ci ci-table check` checks);
+scripts/ci/ci-recipes.toml has the explicit "CI-only" list: recipes ci.yml calls
 that `just ci` deliberately does not reach, each with a reason.
 
 This check fails when:
@@ -40,6 +41,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "scripts/ci/ci-recipes.toml"
+# BT-6086: the job rows (recipes per ci.yml job, with shards, needs and gates) are the shard
+# table's; this file keeps the CI-only list and the skips.
+JOB_TABLE = ROOT / "scripts/ci/ci-table.toml"
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 
 _JUST_CALL = re.compile(r"(?<![\w./-])(?:just|ci_group)\s+(?:--[\w-]+\s+)*((?:[A-Za-z][\w-]*[ \t]*)+)")
@@ -253,6 +257,12 @@ def main() -> int:
     recipes = load_recipes()
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
+    # A job with no recipe (check-exec-windows) has a row in the shard table but nothing to check here.
+    table["jobs"] = {
+        job: row["recipes"]
+        for job, row in tomllib.loads(JOB_TABLE.read_text(encoding="utf-8"))["job"].items()
+        if row["recipes"]
+    }
     justfile = (ROOT / "Justfile").read_text(encoding="utf-8")
     errors = check(recipes, workflow, table, windows_roots=windows_ci_roots(justfile))
     for e in errors:

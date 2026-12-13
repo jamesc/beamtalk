@@ -33,11 +33,11 @@ Beamtalk is a Smalltalk/Newspeak-inspired language compiling to BEAM via Rust. T
 ## CI Commands
 
 ```bash
-just ci          # Everything ci.yml runs (minus the CI-only list in scripts/ci/ci-recipes.toml), independent groups in parallel
+just ci          # Everything ci.yml runs (minus the CI-only list in scripts/ci/ci-recipes.toml), independent groups in parallel. To change what CI runs (a job's recipes, a shard count, a path gate) edit scripts/ci/ci-table.toml, the one table CI and `just ci`/`just ci-changed` read; `just test-ci-ok` checks it against the workflows
 just ci-serial   # The same groups one after another
 just build       # Build Rust + Erlang runtime
 just test        # Rust fast tier + stdlib + BUnit + runtime tests
-just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `test-rust (i)` matrix job runs it (N = `linux_rust_shards` in the Justfile; `just check-rust-linux-partition` proves the shards cover every test once)
+just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `test-rust (i)` matrix job runs it (N = the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`; `just check-rust-linux-partition` proves the shards cover every test once)
 just test-isolation groups # EUnit as N fresh nodes at once (N = cores; shadow only, `test-runtime` still runs `rebar3 eunit`); `just test-isolation-groups-shadow` also checks it ran the same cases as `rebar3 eunit` (BT-6078)
 just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 min); run when touching compiler crates (CI: a push to `main`, or a PR with `ci:corpus`; the merge queue is not on yet)
 just test-stdlib # Compiled language feature tests (~14s)

@@ -9,7 +9,7 @@ description: >-
 
 inputs:
   shard:
-    description: nextest partition index (1-based) of two
+    description: nextest partition index (1-based); the count is `test-corpus`'s `shards` in scripts/ci/ci-table.toml
     required: true
 
 runs:
@@ -41,4 +41,4 @@ runs:
         # BT-5034: same for the shared erlc/erl skip-or-fail helper.
         BEAMTALK_REQUIRE_ERLANG: "1"
         SHARD: ${{ inputs.shard }}
-      run: just test-corpus "count:${SHARD}/2"
+      run: just test-corpus "count:${SHARD}/$(python3 scripts/ci/bt-ci ci-table count test-corpus)"

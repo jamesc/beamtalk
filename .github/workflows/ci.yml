@@ -146,10 +146,22 @@ jobs:
       # `stdlib`, `both` or `none`. Set by a PR that changes Erlang tests or
       # sources; `none` on a push to main (nightly.yml runs every order there).
       erlang_order: ${{ steps.filter.outputs.erlang_order }}
+      # The matrix of each sharded job, `{job: [1..N]}`, from scripts/ci/ci-table.toml
+      # (BT-6086): `test-rust` and `test-corpus` take `fromJSON(...)['<job>']`, so a
+      # shard count is written once, in the table.
+      shards: ${{ steps.shards.outputs.shards }}
+      # Path gates and shard counts are scripts/ci/ci-table.toml's `[gate.*]` and `shards`,
+      # read by `bt-ci ci-table`; the outputs above that are gates (core_diff_modes,
+      # learn, runtime, rust, exec, vscode, fixture_readers, desktop, otp_window) are
+      # that file's `scope = "ci"` gates.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Shard matrices (scripts/ci/ci-table.toml)
+        id: shards
+        run: echo "shards=$(python3 scripts/ci/bt-ci ci-table shards)" >> "$GITHUB_OUTPUT"
 
       - name: Compute path gates
         id: filter
@@ -184,12 +196,10 @@ jobs:
                 fi
               fi
               {
-                echo "desktop=false"
                 echo "code=true"
                 echo "corpus=$corpus"
-                echo "otp_window=$otp_window"
-                echo "erlang_order=$erlang_order"
-                for k in core_diff_modes learn runtime rust exec vscode fixture_readers; do echo "$k=true"; done
+                # Every other path gate is true; the three that differ by event are set here.
+                python3 scripts/ci/bt-ci ci-table gates --all --set desktop=false --set "otp_window=$otp_window" --set "erlang_order=$erlang_order"
               } >> "$GITHUB_OUTPUT"
               exit 0
               ;;
@@ -214,10 +224,9 @@ jobs:
           fail_safe() {
             echo "::warning::changes: $1; every path gate is true"
             {
-              for k in code desktop core_diff_modes learn runtime rust exec vscode fixture_readers; do echo "$k=true"; done
+              echo "code=true"
               echo "corpus=false"
-              echo "otp_window=true"
-              echo "erlang_order=both"
+              python3 scripts/ci/bt-ci ci-table gates --all
             } >> "$GITHUB_OUTPUT"
             cat "$GITHUB_OUTPUT"
             exit 0
@@ -233,130 +242,16 @@ jobs:
           # Docs-only PRs (every changed path excluded by the `push` list) skip the code jobs.
           code=$(printf '%s\n' "$changed" | python3 scripts/ci/bt-ci code-filter .github/workflows/ci.yml)
 
-          # matches PATTERN...: true when any changed path matches a shell glob
-          # (`*` crosses `/`, so `dir/*` is a prefix match).
-          matches() {
-            local path pat
-            while IFS= read -r path; do
-              [ -z "$path" ] && continue
-              for pat in "$@"; do
-                # shellcheck disable=SC2254
-                case "$path" in $pat) return 0 ;; esac
-              done
-            done <<< "$changed"
-            return 1
-          }
-          flag() { if "$@"; then echo true; else echo false; fi; }
-
-          core_diff_modes=$(flag matches \
-            'crates/beamtalk-cli/src/commands/build_stdlib/*' \
-            crates/beamtalk-cli/src/commands/test.rs \
-            crates/beamtalk-cli/src/commands/test_stdlib.rs \
-            crates/beamtalk-cli/src/commands/util.rs \
-            scripts/ci/core_diff_normalise.py \
-            Justfile)
-
-          # The chapters' doctests run against the compiler, the runtime and
-          # the stdlib (BT-4931: #5392 changed FFI error classes in runtime/
-          # only, skipped this step on its PR, and turned main red), so any
-          # change to those runs them, not just changes to the guide itself.
-          learn=$(flag matches \
-            'docs/learning/*' .github/workflows/ci.yml '.github/actions/*' Justfile \
-            'crates/*' Cargo.toml Cargo.lock 'runtime/*' 'stdlib/*')
-
-          runtime=$(flag matches 'runtime/*')
-
-          # BT-6051: the order-dependence check. A nightly-only check found three
-          # leaks a day late (BT-5962, BT-5963, BT-6005); a PR that changes Erlang
-          # sources or tests runs the suites in reverse module order, in the node
-          # its diff touches (the stdlib suites run in their own node, so a change
-          # that only reaches them need not pay for the other one). The harness
-          # (escript, recipe, action, test_support, rebar config) runs both.
-          erlang_order=none
-          o_harness=$(flag matches scripts/ci/eunit-isolation.escript \
-              .github/actions/beam-suite-order/action.yml \
-              'runtime/rebar.config*' 'runtime/apps/beamtalk_test_support/*' Justfile)
-          if [ "$o_harness" = true ]; then
-            erlang_order=both
-          else
-            o_runtime=$(flag matches 'runtime/apps/beamtalk_runtime/*' \
-                'runtime/apps/beamtalk_workspace/*' 'runtime/apps/beamtalk_compiler/*')
-            o_stdlib=$(flag matches 'runtime/apps/beamtalk_stdlib/*')
-            if [ "$o_runtime" = true ] && [ "$o_stdlib" = true ]; then erlang_order=both
-            elif [ "$o_runtime" = true ]; then erlang_order=runtime
-            elif [ "$o_stdlib" = true ]; then erlang_order=stdlib
-            fi
-          fi
-
-          # BT-6082 (ADR 0159 decision 2): the files that define the OTP
-          # support window and what builds against it. A PR that changes one
-          # runs the BEAM suites on every OTP in the window, since a push to
-          # main no longer does. otp-support.toml is read by the matrix itself;
-          # .tool-versions pins the toolchain OTP; rebar.config* pins the
-          # runtime's dependencies and OTP-facing build options.
-          otp_window=$(flag matches otp-support.toml .tool-versions \
-              'runtime/rebar.config*')
-
-          # Anything that changes the release Rust build or what
-          # `just check-release-build` scans: the crates, the manifests,
-          # toolchain and lint config, the recipes, the release-build commands
-          # in the workflows and scripts/ci.
-          rust=$(flag matches 'crates/*' Cargo.toml Cargo.lock rust-toolchain.toml \
-              clippy.toml Justfile '.github/workflows/*' '.github/actions/*' 'scripts/ci/*')
-
-          # BT-5057: beamtalk-exec has `#[cfg(unix)]` / `#[cfg(windows)]` halves,
-          # and the Windows one otherwise compiles only in ci-platforms.yml
-          # (opt-in) and nightly.
-          exec=$(flag matches 'crates/beamtalk-exec/*' 'crates/beamtalk-etf/*' \
-              'crates/beamtalk-process/*' 'crates/beamtalk-build/*' Cargo.toml Cargo.lock \
-              rust-toolchain.toml '.github/workflows/ci.yml' '.github/actions/*')
-
-          # BT-5033: `npm test` and `tsc` for the extension. Besides the
-          # extension itself, its tests read the runtime's `?PROTOCOL_VERSION`
-          # (beamtalk.hrl, workspaceClient.test.ts), the shared cross-language
-          # fixtures under runtime/apps/*/test/fixtures (beamtalkRoot.test.ts,
-          # opPayloads.test.ts: the TypeScript reader of repl_op_payloads.json,
-          # whose Erlang and Rust readers run in test-runtime and test-rust on
-          # every PR, so this gate is what makes a fixture change reach all
-          # three) and the section-divider grammar fixture.
-          vscode=$(flag matches 'editors/vscode/*' \
-              runtime/apps/beamtalk_runtime/include/beamtalk.hrl \
-              'runtime/apps/*/test/fixtures/*' \
-              crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json \
-              Justfile .github/workflows/ci.yml '.github/actions/*')
-
-          # BT-5033: the runtime's shared fixtures are read by corpus-tier Rust
-          # tests (`*_matches_shared_corpus`), which a PR otherwise runs only
-          # with the `ci:corpus` label. `just test-fixture-readers` is the
-          # cheap subset: a fixture change, or a change to the three crates
-          # that read them, runs it on the test-rust job's existing build.
-          fixture_readers=$(flag matches 'runtime/apps/*/test/fixtures/*' \
-              'crates/beamtalk-core/*' 'crates/beamtalk-codegen/*' 'crates/beamtalk-repl/*' \
-              Cargo.toml Cargo.lock Justfile .github/workflows/ci.yml '.github/actions/*')
-
-          # The desktop app's own paths (the crate, the workspace crates it
-          # links, the root manifest and lockfile those crates take their
-          # `.workspace = true` deps from, the recipe and this workflow).
-          # Defined once, here.
-          desktop=$(flag matches 'desktop/*' 'crates/beamtalk-desktop-broker/*' \
-              'crates/beamtalk-desktop-shell/*' 'crates/beamtalk-env/*' 'crates/beamtalk-workspace/*' \
-              'crates/beamtalk-process/*' \
-              'crates/beamtalk-repl-protocol/*' 'crates/beamtalk-build/*' 'crates/beamtalk-cerl-doc/*' \
-              Cargo.toml Cargo.lock Justfile .github/workflows/ci.yml '.github/actions/*')
-
+          # Every path gate is scripts/ci/ci-table.toml's `[gate.*]` (shell globs, `*` crosses
+          # `/`, so `dir/*` is a prefix match), read by `bt-ci ci-table gates`; `just ci-changed`
+          # reads the same tables. It prints `name=true|false` for the `ci` gates and
+          # `erlang_order` (BT-6051: which part of the EUnit suite a PR that changes Erlang
+          # sources or tests runs in reverse module order, `none` if neither).
+          gates="$(printf '%s\n' "$changed" | python3 scripts/ci/bt-ci ci-table gates)" || fail_safe "cannot read the path gates"
           {
             echo "code=$code"
-            echo "desktop=$desktop"
-            echo "core_diff_modes=$core_diff_modes"
-            echo "learn=$learn"
-            echo "runtime=$runtime"
-            echo "rust=$rust"
-            echo "exec=$exec"
-            echo "vscode=$vscode"
-            echo "fixture_readers=$fixture_readers"
             echo "corpus=false"
-            echo "otp_window=$otp_window"
-            echo "erlang_order=$erlang_order"
+            echo "$gates"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -375,7 +270,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # The shard numbers come from the table (scripts/ci/ci-table.toml, `test-corpus`).
+        shard: ${{ fromJSON(needs.changes.outputs.shards)['test-corpus'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -516,8 +412,8 @@ jobs:
   # showed no gain beyond run-to-run noise), each building
   # from the shared Rust cache. One job id, so `ci-ok` needs it as before: a
   # matrix job's result is the worst of its legs. The shard count is
-  # `linux_rust_shards` in the Justfile; the matrix below lists 1..N and
-  # scripts/ci/test_ci_platforms.py fails if it does not. What runs where:
+  # the `test-rust` row of scripts/ci/ci-table.toml (BT-6086), which the Justfile's
+  # `linux_rust_shards` reads too; the matrix below is built from it. What runs where:
   #   shard 1: the doctests (in `just test-rust-shard`) and the hermetic-home
   #            check, whose feature-distinct dependency build only the cache
   #            this shard saves can hold;
@@ -537,7 +433,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # The shard numbers come from the table (scripts/ci/ci-table.toml, `test-rust`).
+        shard: ${{ fromJSON(needs.changes.outputs.shards)['test-rust'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

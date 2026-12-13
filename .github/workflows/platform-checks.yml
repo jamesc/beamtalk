@@ -50,7 +50,8 @@ jobs:
         # the last also lints; shard 1 runs the doctests and the EUnit/drift steps,
         # and checks that the shards together list every test exactly once
         # (`just check-rust-platform-partition`). scripts/ci/test_ci_platforms.py
-        # pins the shard set.
+        # pins the shard set, and `bt-ci ci-table check` fails if `shards` differs from
+        # the `platform-checks-macos` entry of scripts/ci/ci-table.toml.
         include:
           - os: macos-latest
             shard: 1

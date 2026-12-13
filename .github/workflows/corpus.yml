@@ -55,6 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The two shards are `test-corpus`'s `shards` in scripts/ci/ci-table.toml;
+        # `bt-ci ci-table check` (just test-ci-ok) fails if this list differs. This workflow
+        # has no `changes` job to build the matrix from, so it lists them.
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
