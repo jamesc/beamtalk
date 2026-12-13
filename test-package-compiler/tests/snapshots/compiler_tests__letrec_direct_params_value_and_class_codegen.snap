@@ -2,7 +2,7 @@
 source: test-package-compiler/tests/compiler_tests.rs
 expression: core_erlang
 ---
-module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2, 'sumTo:'/2, 'dispatch'/3, 'dispatch'/4, 'has_method'/1, 'has_method_local'/1, 'superclass'/0, 'register_class'/0, '__beamtalk_meta'/0, 'module_info'/0, 'module_info'/1]
+module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, '__new_unchecked'/1, 'countUpTo:'/2, 'sumTo:'/2, 'dispatch'/3, 'dispatch'/4, 'has_method'/1, 'has_method_local'/1, 'superclass'/0, 'register_class'/0, '__beamtalk_meta'/0, 'module_info'/0, 'module_info'/1]
   attributes ['on_load' = [{'register_class', 0}],
      'beamtalk_class' = [{'DirectParamsValue', 'Object'}, {'DirectParamsClassCtr', 'Actor'}],
      'spec' =
@@ -18,6 +18,10 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
     let DefaultState = call 'letrec_direct_params_value_and_class':'new'() in
     let CheckedArgs = call 'beamtalk_class_instantiation':'check_init_args'('DirectParamsValue', 'new:', DefaultState, InitArgs, []) in
     call 'maps':'merge'(DefaultState, CheckedArgs)
+
+'__new_unchecked'/1 = fun (InitArgs) ->
+    let DefaultState = call 'letrec_direct_params_value_and_class':'new'() in
+    call 'maps':'merge'(DefaultState, InitArgs)
 
 
 'countUpTo:'/2 = fun (Self, _limit@1) ->

@@ -169,7 +169,7 @@ impl CoreErlangGenerator {
     }
 
     /// BT-6058: the keys of a lone map-literal argument when every key is a
-    /// symbol literal (`#{#a => x, #b => y}`), in source order and
+    /// symbol literal (`#{#a => x, #b => y}`),
     /// de-duplicated and sorted (the order is irrelevant to the runtime's
     /// subset check, and a canonical order lets call sites with the same keys
     /// share one cache entry); `None` for anything else (a variable, a computed key, a

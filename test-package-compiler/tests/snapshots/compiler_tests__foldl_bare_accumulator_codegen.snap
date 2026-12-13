@@ -2,7 +2,7 @@
 source: test-package-compiler/tests/compiler_tests.rs
 expression: core_erlang
 ---
-module 'foldl_bare_accumulator' ['new'/0, 'new'/1, 'oneLocal:'/2, 'twoLocals:'/2, 'keyed:'/2, 'collecting:'/2, 'dispatch'/3, 'dispatch'/4, 'has_method'/1, 'has_method_local'/1, 'superclass'/0, 'register_class'/0, '__beamtalk_meta'/0, 'module_info'/0, 'module_info'/1]
+module 'foldl_bare_accumulator' ['new'/0, 'new'/1, '__new_unchecked'/1, 'oneLocal:'/2, 'twoLocals:'/2, 'keyed:'/2, 'collecting:'/2, 'dispatch'/3, 'dispatch'/4, 'has_method'/1, 'has_method_local'/1, 'superclass'/0, 'register_class'/0, '__beamtalk_meta'/0, 'module_info'/0, 'module_info'/1]
   attributes ['on_load' = [{'register_class', 0}],
      'beamtalk_class' = [{'BareObj', 'Object'}],
      'spec' =
@@ -20,6 +20,10 @@ module 'foldl_bare_accumulator' ['new'/0, 'new'/1, 'oneLocal:'/2, 'twoLocals:'/2
     let DefaultState = call 'foldl_bare_accumulator':'new'() in
     let CheckedArgs = call 'beamtalk_class_instantiation':'check_init_args'('BareObj', 'new:', DefaultState, InitArgs, []) in
     call 'maps':'merge'(DefaultState, CheckedArgs)
+
+'__new_unchecked'/1 = fun (InitArgs) ->
+    let DefaultState = call 'foldl_bare_accumulator':'new'() in
+    call 'maps':'merge'(DefaultState, InitArgs)
 
 
 'oneLocal:'/2 = fun (Self, _coll@1) ->
