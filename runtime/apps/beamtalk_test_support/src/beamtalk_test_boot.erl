@@ -40,6 +40,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     start_app/1,
     compiler/0,
     app_owned_table/1,
+    drop_init_gate_rows/1,
     no_compiler/0,
     telemetry/0,
     ensure_server/1,
@@ -91,6 +92,17 @@ boot_real_stdlib(CanaryClass) ->
             beamtalk_stdlib:init(),
             wait_for_class(CanaryClass, 50)
     end,
+    ok.
+
+-doc """
+Drop every row the supervisor init-gate table holds for `Sup`, so a test that
+armed or planted a gate leaves none behind. The runtime releases a gate only
+through `beamtalk_supervisor_init_gate` internals, which are not exported.
+""".
+-spec drop_init_gate_rows(pid()) -> ok.
+drop_init_gate_rows(Sup) ->
+    ok = beamtalk_supervisor_init_gate:ensure_init_gate_table(),
+    true = ets:delete(beamtalk_supervisor_init_gates, Sup),
     ok.
 
 -doc """
