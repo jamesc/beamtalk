@@ -144,6 +144,11 @@ class CiWorkflow(unittest.TestCase):
                 self.assertEqual(out.get(gate), "true", f"{event}: {gate}")
             self.assertEqual(out.get("desktop"), "false", event)
 
+    def test_erlang_order_is_none_on_a_push_and_both_on_a_queue_entry_or_dispatch(self):
+        for event, want in (("push", "none"), ("merge_group", "both"), ("workflow_dispatch", "both")):
+            _, out = self.run_gates(event)
+            self.assertEqual(out.get("erlang_order"), want, event)
+
     def test_an_unknown_event_fails_instead_of_guessing_the_gates(self):
         code, out = self.run_gates("schedule")
         self.assertNotEqual(code, 0)
@@ -339,6 +344,31 @@ class PullRequestBase(unittest.TestCase):
         _, out, _, _, _ = self.run_pr(["editors/vscode/src/x.ts"], ["runtime/apps/a/src/a.erl"])
         self.assertEqual(out.get("vscode"), "true")
         self.assertEqual(out.get("runtime"), "false")
+
+    def test_erlang_order_names_the_node_a_pr_touches(self):
+        # BT-6051: test-runtime-order runs reverse order in the node the diff reaches.
+        cases = [
+            (["docs/x.md"], "none"),
+            (["crates/beamtalk-core/src/y.rs"], "none"),
+            (["runtime/apps/beamtalk_runtime/src/beamtalk_a.erl"], "runtime"),
+            (["runtime/apps/beamtalk_workspace/test/beamtalk_b_tests.erl"], "runtime"),
+            (["runtime/apps/beamtalk_compiler/src/c.erl"], "runtime"),
+            (["runtime/apps/beamtalk_stdlib/test/beamtalk_d_tests.erl"], "stdlib"),
+            (["runtime/apps/beamtalk_runtime/src/a.erl", "runtime/apps/beamtalk_stdlib/src/d.erl"], "both"),
+            (["runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl"], "both"),
+            (["scripts/ci/eunit-isolation.escript"], "both"),
+            (["runtime/rebar.config"], "both"),
+        ]
+        for files, want in cases:
+            code, out, _, _, err = self.run_pr(files, [])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.get("erlang_order"), want, files)
+
+    def test_the_order_job_is_gated_on_erlang_order_and_ci_ok_needs_it(self):
+        jobs = self.doc["jobs"]
+        self.assertIn("needs.changes.outputs.erlang_order != 'none'", jobs["test-runtime-order"]["if"])
+        self.assertIn("test-runtime-order", jobs["ci-ok"]["needs"])
+        self.assertIn("erlang_order", jobs["changes"]["outputs"])
 
     def test_the_changes_job_and_core_diff_no_longer_read_the_event_base_sha(self):
         # The expression, not the prose: comments explain why it is gone.

@@ -182,6 +182,14 @@ dispatch the workflow on the branch: `gh workflow run coverage.yml --ref
 <branch>`. Each leg writes its report to the GitHub Actions job summary and
 uploads it as an artifact.
 
+**Coverage does not reuse the PR/nightly test output (BT-6051).** The legs
+run the suites again because the output of an uninstrumented run cannot stand in
+for them: `coverage-rust` needs a build instrumented by `cargo llvm-cov` (a
+different compile of every crate, so a different `target/`), and `coverage-erlang`
+needs the modules `cover`-compiled in the node that runs the tests, which writes the
+`.coverdata` the report reads. Neither can be recovered from a plain run's
+artifacts, so the run stays as it is and costs what it did, once a day.
+
 On a run of `main`, `publish-coverage` then updates the Rust and Erlang
 badges on the `badges` branch from whatever report each leg produced — even
 when a leg failed its threshold, in which case its badge goes red. A leg
@@ -604,11 +612,35 @@ failures, time) and exits non-zero on any failure:
 | `groups` | the whole suite as N fresh nodes at once (BT-6078, below) |
 | `culprit M` | runs `[X, M]` in a fresh node for every other module X and lists the X after which `M` fails: who leaves state behind |
 
-`--only M1,M2` narrows a mode to named modules and `--skip-prepare` reuses the
-existing `_build/test` (debugging only). The check runs nightly (`nightly.yml`,
-job `eunit-isolation`, one job per mode), not on PRs: reverse and random take
-about six minutes each. The job runs four modes: `alone`, `reverse`, `random` and
-`groups`. `forward` and `culprit` are for local debugging and do not run nightly.
+`--only M1,M2` narrows a mode to named modules, `--part runtime|stdlib` to one of
+the two nodes (the runtime, workspace, compiler and test_support suites, or the
+stdlib suites), and `--skip-prepare` reuses the existing `_build/test` (debugging
+only). The check runs in two places, both through the composite action
+`.github/actions/beam-suite-order`, so a mode is defined once:
+
+- **On a PR: `reverse`, scoped by the diff (BT-6051).** ci.yml's `test-runtime-order`
+  job runs `just test-isolation reverse --part P`, where `P` comes from the `changes`
+  job's `erlang_order` output: `runtime` when the diff touches
+  `beamtalk_runtime`, `beamtalk_workspace` or `beamtalk_compiler`; `stdlib` when it
+  touches `beamtalk_stdlib`; `both` for both, and for what feeds every suite
+  (`beamtalk_test_support`, `runtime/rebar.config*`, `eunit-isolation.escript`, the
+  action, the Justfile); `none` (job skipped) otherwise, and on a push to `main`.
+  Reverse is the PR mode because it is deterministic: the same commit gives the same
+  verdict, so a red run is the change's and a rerun does not flip it. Seeded `random`
+  and `alone` stay nightly. The job feeds `ci-ok` (a skip is fine only for
+  `erlang_order == 'none'`; `scripts/ci/test_ci_ok.py` and `test_merge_queue.py`
+  pin both). **Cost:** about six minutes of one runner per node it runs (the
+  runtime node is the longer), in parallel with the other jobs, so a PR's wall clock
+  is unchanged unless this job becomes its longest, and a PR that only touches
+  stdlib pays for one node.
+- **Nightly: `alone`, `reverse`, `random` on the whole suite** (`nightly.yml`, job
+  `eunit-isolation`, one leg per mode), plus the `groups` shadow run below (job
+  `eunit-node-groups`). `forward` and `culprit` are for local debugging.
+
+When a PR run fails, the log ends with `===== reproduce locally =====`: the command
+that reruns the same order (`just test-isolation reverse --part P`, or `random
+--seed S`) and, for each failed module, `just test-isolation alone --only M` and
+`just test-isolation culprit M`, which names the module that leaves state behind.
 `alone`, `reverse` and `random` are all blocking: a failure fails the Nightly run
 and is triaged like any other main-red. `random` uses a new seed every night. It
 became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
@@ -644,7 +676,7 @@ does not move any other. `--group I` runs only group I of N.
   `--check-cases DIR`, which compares the multiset of `<testcase name>` of both. A
   different count or name fails the run and lists the first 20 on each side.
 - **Shadow only.** `just test-runtime` still runs `rebar3 eunit` in one node (BT-6084
-  switches it over). The nightly `eunit-isolation` job has a `groups` leg that runs the
+  switches it over). The nightly `eunit-node-groups` job runs the
   shadow recipe with `continue-on-error`, so it is the one leg that cannot fail the
   night; its result,
   wall time, per-group table and case check are in the job summary
@@ -1318,7 +1350,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -1375,6 +1407,24 @@ in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
 
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
+
+### macOS and Windows checks, defined once (BT-6051)
+
+`platform-checks.yml` (a reusable workflow) holds the macOS and Windows build, platform
+lint, `test-rust-platform`, surface-drift check, the path-confinement EUnit subset and
+the desktop crate tests. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
+a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
+`ci-platforms.yml` no longer has its own schedule, which ran the same job a second
+time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
+`windows` jobs run the whole `test-runtime`, which contains those modules.
+
+`nightly.yml` keeps what no PR-time workflow runs on those platforms: the stdlib,
+BUnit, runtime, integration, MCP and REPL-protocol suites, the bench and perf smoke
+runs, and the distribution builds and smoke tests. It dropped `just test-rust` on
+macOS and Windows: `platform-checks` runs `test-rust-platform`, which is the same set
+minus the `beamtalk-codegen` and `beamtalk-repl` tests (platform-independent, run on
+Linux by `test-rust` and `test-corpus`) and plus the slow `beamtalk-cli` tier.
+`platform-checks` gates `publish-nightly`, as the Rust tests it replaces did.
 
 ### Merge queue
 
@@ -2219,7 +2269,7 @@ Performance regression tests are planned but not yet implemented.
 
 ## Post-Merge CI Triage (BT-4211)
 
-Some checks (macOS, Windows, desktop, non-required jobs such as `test-learn`) are not gating on PRs, so a red `main` can go unnoticed. When the `CI` workflow fails on `main`, or a `Nightly` or scheduled/dispatched `CI (all platforms)` run fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last green run to the red one), names the likely PR, and files or updates a Linear issue:
+Some checks (macOS, Windows, desktop, non-required jobs such as `test-learn`) are not gating on PRs, so a red `main` can go unnoticed. When the `CI` workflow fails on `main`, or a `Nightly` or dispatched `CI (all platforms)` run fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last green run to the red one), names the likely PR, and files or updates a Linear issue:
 
 - an existing open issue (or one closed or cancelled in the last 7 days) for the same failure gets a comment, and is reopened if the failure is back;
 - known-flaky failures (`Flaky:` issues) get a comment instead of a new regression issue;

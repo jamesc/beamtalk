@@ -14,12 +14,18 @@
 %% Usage (from runtime/, after `just build-stdlib`; use `just test-isolation`):
 %%
 %%   eunit-isolation.escript alone   [--jobs N] [--only M1,M2]
-%%   eunit-isolation.escript reverse [--only M1,M2]
-%%   eunit-isolation.escript random  [--seed S] [--only M1,M2]
+%%   eunit-isolation.escript reverse [--part P] [--only M1,M2]
+%%   eunit-isolation.escript random  [--seed S] [--part P] [--only M1,M2]
 %%   eunit-isolation.escript forward [--only M1,M2]       (control: sorted order)
 %%   eunit-isolation.escript culprit VICTIM [--jobs N]    (who pollutes VICTIM?)
 %%   eunit-isolation.escript groups  [--groups N] [--group I] [--check-cases DIR]
 %%                                                         (node groups, BT-6078)
+%%
+%% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
+%% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
+%% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
+%% A failure in reverse, random, forward or alone ends with the commands that
+%% reproduce it: the seed (random), the module alone, and `culprit`.
 %%
 %% Any mode takes `--skip-prepare` to reuse the existing `_build/test` instead of
 %% running rebar3 first (debugging only: it must be up to date).
@@ -90,10 +96,15 @@ main_orders(Mode, Opts) ->
         case maps:get(order, Opts, undefined) of
             undefined ->
                 {RuntimeMods, StdlibMods} = module_set(),
+                Part = maps:get(part, Opts, all),
                 [
-                    {runtime, only(RuntimeMods, Only)},
-                    {stdlib, only(StdlibMods, Only)}
-                ];
+                    {runtime, only(RuntimeMods, Only)}
+                 || Part =:= all orelse Part =:= runtime
+                ] ++
+                    [
+                        {stdlib, only(StdlibMods, Only)}
+                     || Part =:= all orelse Part =:= stdlib
+                    ];
             %% An explicit order (from `--print-order`, minimised by hand or by a
             %% delta-debugging driver) runs exactly these modules, in this order,
             %% in one node: reproduces an order dependency with fewer modules.
@@ -103,6 +114,7 @@ main_orders(Mode, Opts) ->
                 [{list_to_atom("custom_" ++ integer_to_list(erlang:phash2(Order))), Order}]
         end,
     Total = lists:sum([length(M) || {_, M} <- Groups]),
+    erlang:put(isolation_part, maps:get(part, Opts, all)),
     Total > 0 orelse fail("no EUnit modules found (--only filter too narrow?)"),
     maps:get(print_order, Opts, false) andalso print_order(Mode, Groups, Seed),
     maps:get(skip_prepare, Opts, false) orelse prepare(),
@@ -141,7 +153,7 @@ parse_args([ModeStr | Rest]) when
 ->
     {list_to_atom(ModeStr), parse_opts(Rest, #{})};
 parse_args(_) ->
-    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--only M1,M2]").
+    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--only M1,M2]").
 
 parse_opts([], Acc) ->
     Acc;
@@ -161,6 +173,8 @@ parse_opts(["--group", I | Rest], Acc) ->
     parse_opts(Rest, Acc#{group => list_to_integer(I)});
 parse_opts(["--check-cases", Dir | Rest], Acc) ->
     parse_opts(Rest, Acc#{check_cases => filename:absname(Dir)});
+parse_opts(["--part", P | Rest], Acc) when P =:= "runtime"; P =:= "stdlib"; P =:= "all" ->
+    parse_opts(Rest, Acc#{part => list_to_atom(P)});
 parse_opts(["--only", L | Rest], Acc) ->
     parse_opts(Rest, Acc#{only => string:tokens(L, ",")});
 parse_opts([Other | _], _) ->
@@ -348,6 +362,32 @@ repro_lines(#{module := M, group := I, groups := N}) ->
     );
 repro_lines(#{module := M}) ->
     io_lib:format("  ~s\n", [M]).
+
+%% The commands that reproduce a failure of an ordered mode (BT-6051): the same
+%% order again (the seed, for random), each failed module alone, and `culprit`,
+%% which names the module that leaves the state behind.
+order_repro(Mode, Seed, Failed) ->
+    Part =
+        case erlang:get(isolation_part) of
+            P when P =:= runtime; P =:= stdlib -> io_lib:format(" --part ~s", [P]);
+            _ -> ""
+        end,
+    Again =
+        case Seed of
+            undefined -> io_lib:format("just test-isolation ~s~s", [Mode, Part]);
+            _ -> io_lib:format("just test-isolation ~s --seed ~b~s", [Mode, Seed, Part])
+        end,
+    [
+        io_lib:format("  same order again:  ~s~n", [Again]),
+        [
+            io_lib:format(
+                "  ~s~n    alone:   just test-isolation alone --only ~s~n"
+                "    culprit: just test-isolation culprit ~s~n",
+                [M, M, M]
+            )
+         || #{module := M} <- Failed
+        ]
+    ].
 
 %% The cases a `rebar3 eunit` run ran (surefire XML in RefDir, written because
 %% BEAMTALK_EUNIT_SUREFIRE_DIR was set) against the cases the node groups ran
@@ -800,6 +840,8 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
             [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Failed],
             Mode =:= groups andalso
                 io:format("~n===== where the failures ran =====~n~s", [[repro_lines(R) || R <- Failed]]),
+            Mode =/= groups andalso Mode =/= culprit andalso
+                io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Failed)]),
             io:format(
                 "~nFAILED (~s~s): ~s~n",
                 [

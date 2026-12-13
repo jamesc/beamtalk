@@ -1,0 +1,251 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# The macOS / Windows / desktop platform checks, defined once (BT-6051).
+#
+# Called by ci-platforms.yml (a PR with `ci:all-platforms`, a dispatch, a push to
+# main that changes the dependency set) and by nightly.yml (every night, in
+# place of ci-platforms.yml's own schedule). Before BT-6051 the two workflows
+# each ran this job on a schedule, and nightly.yml's macOS and Windows jobs ran
+# the whole Rust suite again on top. The caller decides *when*; the steps live
+# here and nowhere else. scripts/ci/test_ci_platforms.py pins the shard set.
+
+name: Platform checks
+
+on:
+  workflow_call:
+    inputs:
+      desktop:
+        description: Also run the Tauri desktop crate tests on all three OSes (not on a cache-warming push)
+        type: boolean
+        default: true
+      runtime-paths:
+        description: Run the path-confinement and git EUnit subset (off where the full test-runtime already runs)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # ─── macOS / Windows fast checks ───────────────────────────────────────
+  platform-check:
+    # One job per OS, except macOS, whose Rust tests are sharded (below).
+    name: platform-check (${{ matrix.os }}${{ matrix.shard && format(', shard {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS and Windows only: Linux build, lint and tests are ci.yml's
+        # lint / test-rust / test-corpus jobs.
+        # Pin Windows to 2022: erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet
+        #
+        # macOS runs `test-rust-platform` in `shards` nextest partitions (BT-5771):
+        # unsharded, the test run alone took 9-21 min on macos-latest and the
+        # 45-minute step limit was hit with every test passing. Each shard builds;
+        # the last also lints; shard 1 runs the doctests and the EUnit/drift steps,
+        # and checks that the shards together list every test exactly once
+        # (`just check-rust-platform-partition`). scripts/ci/test_ci_platforms.py
+        # pins the shard set.
+        include:
+          - os: macos-latest
+            shard: 1
+            shards: 2
+          - os: macos-latest
+            shard: 2
+            shards: 2
+          - os: windows-2022
+    runs-on: ${{ matrix.os }}
+    # 60 (BT-5273). A cold Rust cache costs 12-15 min of dependency build on top of
+    # a ~20 min warm run, and the 40 min limit was being hit on Windows and macOS. A
+    # job the timeout cancels never reaches the post step that saves the cache, so
+    # main's cache stayed cold on every run and every PR started cold too (the
+    # daily schedule on main failed or was cancelled at 40 min for days). The build
+    # step has its own, shorter timeout below: a step timeout still lets the post
+    # steps run, so main saves what it built (`cache-on-failure`) and the next run
+    # restores it.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-nextest
+
+      # Node.js only needed on Linux for fmt-check-js (Windows fmt-check skips JS/Erlang checks)
+      - name: Setup Node.js
+        if: runner.os != 'Windows'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: .tool-versions
+          cache: 'npm'
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: profile-${{ hashFiles('Cargo.toml') }}
+          # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
+          # it never helps another PR and only crowds main's entries out (BT-4609).
+          # PR runs restore main's entry.
+          # The macOS shards share one key (the matrix is not part of it), so only
+          # the last shard saves: it lints too, so its target dir has everything
+          # (each shard builds every test binary), and two shards racing to save
+          # would keep whichever ended first.
+          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.shard || matrix.shard == matrix.shards) }}
+          cache-on-failure: true
+
+      - name: Cache Erlang/rebar3 artifacts (Unix)
+        if: runner.os != 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: |
+            ~/.cache/rebar3
+            runtime/_build
+            ~/.rebar3
+          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
+          restore-keys: |
+            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+
+      - name: Cache Erlang/rebar3 artifacts (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: |
+            ~/AppData/Local/rebar3
+            runtime/_build
+          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
+          restore-keys: |
+            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+
+      - name: Use toolchain cargo directly (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          TOOLCHAIN_CARGO="$(rustup which cargo)"
+          TOOLCHAIN_BIN="$(dirname "$TOOLCHAIN_CARGO")"
+          echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
+          "$TOOLCHAIN_CARGO" --version
+
+      # build first so the lints and tests reuse its artifacts.
+      # Full test-stdlib/test-bunit/test-runtime run only in the Linux-only 'test' job.
+      # The full Rust suite (`test-rust`) runs on Linux only; macOS and Windows run
+      # `test-rust-platform`, which skips the two pure compiler crates whose
+      # platform-independent corpus tests were ~15 of the step's ~21 minutes per OS
+      # (a nextest filterset, so the test build reuses `just build`'s artifacts).
+      # `just platform-lint` is the lint set this job runs (see its Justfile comment).
+      # Both steps' limits are well inside the job limit, which also covers setup and
+      # the cache save, so the post step still runs (BT-5273).
+      - name: Build, lint, and fast tests
+        if: ${{ !matrix.shard }}
+        timeout-minutes: 45
+        env:
+          # .config/nextest.toml's `platform` profile: the default one plus a
+          # JUnit report, summarised by the "Slowest tests" step.
+          NEXTEST_PROFILE: platform
+        run: just build platform-lint test-rust-platform
+
+      # One nextest partition of `test-rust-platform` per shard (BT-5771). The last
+      # shard also lints; shard 1 runs the doctests (in the shard recipe) and the
+      # partition, EUnit and drift checks below, so the two shards' loads are close.
+      - name: Build, lint, and fast tests (shard)
+        if: ${{ matrix.shard }}
+        timeout-minutes: 45
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          NEXTEST_PROFILE: platform
+        run: |
+          just build
+          if [ "$SHARD" = "$SHARDS" ]; then
+            just platform-lint
+          fi
+          just test-rust-platform-shard "count:$SHARD/$SHARDS"
+
+      - name: Shards cover every test once (BT-5771)
+        if: matrix.shard == 1
+        timeout-minutes: 10
+        run: just check-rust-platform-partition ${{ matrix.shards }}
+
+      - name: Slowest tests (nextest JUnit)
+        # Where the test run's time goes, so the next trim or shard is chosen
+        # from a measurement (BT-5771). Never fails the leg.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          junit=target/nextest/platform/junit.xml
+          if [ ! -f "$junit" ]; then
+            echo "No nextest JUnit report found"
+            exit 0
+          fi
+          # The Windows image's Python is `python`; `python3` there can be the Store alias stub.
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust-platform)" --binaries 10 --tests 20 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Path-confinement and git EUnit tests (BT-5746)
+        if: ${{ inputs.runtime-paths && (!matrix.shard || matrix.shard == 1) }}
+        # The full test-runtime runs on macOS/Windows only nightly, and the
+        # nightly caller leaves this step off (`runtime-paths: false`): the
+        # full run already contains these modules (BT-6051). These modules
+        # pin the project-root confinement (BT-5727), whose canonical-path, case,
+        # symlink and line-ending behaviour differs per OS, so a PR changing it
+        # meets Windows before it merges when it carries `ci:all-platforms`.
+        timeout-minutes: 15
+        run: just test-runtime-paths
+
+      - name: Surface parity drift check (BT-2082)
+        if: ${{ !matrix.shard || matrix.shard == 1 }}
+        # Verifies REPL ops × CLI × MCP × LSP coverage matches
+        # docs/development/surface-parity.md. Fails fast on inventory drift.
+        run: just check-surface-drift
+
+  # ─── Desktop app (Tauri) crate tests (BT-3061), all three OSes ─────────
+  # desktop/src-tauri is excluded from the root Cargo workspace (root
+  # Cargo.toml's `exclude`, see desktop/README.md) because it needs the
+  # Tauri toolchain — webkit2gtk-4.1/glib/gtk3 dev packages on Linux;
+  # WebView2 (preinstalled) on Windows and WKWebView (part of the OS) on
+  # macOS need no extra packages — that the rest of the workspace doesn't
+  # require, so `just build`/`just test`'s `cargo build --workspace` never
+  # touches it. That left this crate's `#[cfg(test)]` unit tests (e.g.
+  # `commands::tests::locked_recovers_from_a_poisoned_mutex`) running only
+  # via a manual local `cargo test -p beamtalk-desktop` (easy to forget) or
+  # indirectly via desktop/e2e/'s whole-stack Playwright scripts — this job
+  # closes that gap on every platform desktop-release.yml ships for
+  # (BT-3061). Runs `just test-desktop`, which mirrors this same
+  # webkit2gtk-4.1 install list from desktop-release.yml's build job (minus
+  # `patchelf`, needed only for that lane's AppImage bundling, not for
+  # compiling/testing this crate).
+  #
+  # ci.yml's `test-desktop` is the ubuntu-only leg for PRs touching the desktop
+  # paths; both run the composite action .github/actions/test-desktop.
+  platform-desktop:
+    # Not on a push to main: that trigger only warms platform-check's Rust cache.
+    if: inputs.desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        # Same OS set as the old ci.yml job (including the win25 pin), not
+        # desktop-release.yml's full release matrix: that workflow also builds
+        # macos-15-intel as a second *shipping* architecture, but this crate's
+        # Rust source has no architecture-specific logic, so one macOS
+        # unit-test run is sufficient coverage.
+        os: [ubuntu-latest, macos-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/test-desktop
