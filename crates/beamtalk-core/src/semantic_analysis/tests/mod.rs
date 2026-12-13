@@ -69,6 +69,7 @@ mod match_arm_analysis;
 mod match_arm_block;
 mod native_actor_subclass;
 mod paren_operand_spans;
+mod recheck_diagnostic_subjects;
 mod same_file_extension_checks;
 mod self_misuse_and_unused_variables;
 mod standalone_e0402;

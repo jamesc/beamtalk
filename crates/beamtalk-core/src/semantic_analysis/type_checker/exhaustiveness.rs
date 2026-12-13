@@ -18,7 +18,7 @@ use crate::ast::{Literal, MatchArm, Pattern};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::validators::is_concrete_leaf_class;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
 use super::well_known::WellKnownClass;
@@ -352,7 +352,8 @@ impl TypeChecker {
                  to handle them."
                     .to_string(),
             )
-            .with_category(DiagnosticCategory::Type),
+            .with_category(DiagnosticCategory::Type)
+            .with_subject(Self::match_scrutinee_subject(scrutinee_ty)),
         );
     }
 
@@ -421,7 +422,8 @@ impl TypeChecker {
                      exhaustiveness cannot be guaranteed statically."
                         .to_string(),
                 )
-                .with_category(DiagnosticCategory::Type),
+                .with_category(DiagnosticCategory::Type)
+                .with_subject(Self::match_scrutinee_subject(scrutinee_ty)),
             );
             return;
         };
@@ -445,7 +447,8 @@ impl TypeChecker {
                  to handle them."
                     .to_string(),
             )
-            .with_category(DiagnosticCategory::Type),
+            .with_category(DiagnosticCategory::Type)
+            .with_subject(Self::match_scrutinee_subject(scrutinee_ty)),
         );
     }
 
@@ -801,7 +804,8 @@ impl TypeChecker {
                  (e.g. `r :: Result(Integer, Error)`)."
                     .to_string(),
             )
-            .with_category(DiagnosticCategory::Type),
+            .with_category(DiagnosticCategory::Type)
+            .with_subject(Self::match_scrutinee_subject(scrutinee_ty)),
         );
     }
 
@@ -953,6 +957,40 @@ impl TypeChecker {
             _ => vec![],
         };
         (residual_display, missing)
+    }
+
+    /// The [`DiagnosticSubject::MatchScrutinee`] of an exhaustiveness
+    /// diagnostic: every class the scrutinee type names, union members and
+    /// type arguments included, spelled as the diagnostic spells it.
+    fn match_scrutinee_subject(scrutinee_ty: &InferredType) -> DiagnosticSubject {
+        fn collect(ty: &InferredType, out: &mut Vec<EcoString>) {
+            match ty {
+                InferredType::Known {
+                    class_name,
+                    type_args,
+                    ..
+                } => {
+                    out.push(InferredType::class_name_for_diagnostic(class_name.as_str()));
+                    for arg in type_args {
+                        collect(arg, out);
+                    }
+                }
+                InferredType::Union { members, .. } => {
+                    for member in members {
+                        collect(member, out);
+                    }
+                }
+                InferredType::Meta { class_name, .. } => {
+                    out.push(InferredType::class_name_for_diagnostic(class_name.as_str()));
+                }
+                _ => {}
+            }
+        }
+        let mut classes = Vec::new();
+        collect(scrutinee_ty, &mut classes);
+        classes.sort();
+        classes.dedup();
+        DiagnosticSubject::MatchScrutinee { classes }
     }
 
     /// Formats a list of missing singleton member names as a

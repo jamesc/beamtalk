@@ -2382,7 +2382,10 @@ impl TypeChecker {
                 }
             }
             .with_hint("Use `respondsTo:` to check before sending, or `@expect type` to suppress")
-            .with_category(crate::source_analysis::DiagnosticCategory::Dnu);
+            .with_category(crate::source_analysis::DiagnosticCategory::Dnu)
+            .with_subject(crate::source_analysis::DiagnosticSubject::UnknownSelector {
+                selector: selector.into(),
+            });
             self.diagnostics.push(diag);
         }
     }
