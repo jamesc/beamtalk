@@ -1,5 +1,7 @@
 # Parser Architecture
 
+> **Historical.** A record of the BT-109 parser research spike. No ADR supersedes it; its recommendation (recursive descent plus Pratt) was adopted, and the parser now lives in `crates/beamtalk-core/src/source_analysis/parser/`.
+
 This document captures the findings from the BT-109 research spike evaluating parser alternatives for Beamtalk.
 
 ## Executive Summary

@@ -1,5 +1,7 @@
 # Design: Self-as-Object and Reflection API
 
+> **Historical.** A record of the BT-151 design of 2026-02-01. Superseded by [ADR 0005](../ADR/0005-beam-object-model-pragmatic-hybrid.md) (object model) and [ADR 0006](../ADR/0006-unified-method-dispatch.md) (dispatch); its `runtime/src/` and codegen paths no longer exist.
+
 **Issue:** BT-151  
 **Status:** Draft  
 **Author:** Design Review  

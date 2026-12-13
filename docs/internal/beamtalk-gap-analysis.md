@@ -1,5 +1,7 @@
 # Beamtalk Gap Analysis
 
+> **Historical.** A record of the codebase when semantic analysis was a stub and the REPL used a compiler daemon; most gaps listed are closed. Superseded by [ADR 0117](../ADR/0117-beamtalk-core-crate-split.md) (the bounded contexts as crates) and, for the pipeline, [semantic-analysis.md](semantic-analysis.md).
+
 **Status:** Draft - Analysis of current implementation vs. DDD model and architecture
 
 This document identifies where the current codebase diverges from the DDD model and architectural design documented in `beamtalk-ddd-model.md` and `beamtalk-architecture.md`.
