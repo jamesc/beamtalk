@@ -1313,74 +1313,39 @@ test-ci-ok:
 # the GIT_DIR/GIT_WORK_TREE/GIT_PREFIX a git hook exports, so the pre-push
 # hook's skip check and the recipes' stamps agree. Restores the existing stamp.
 # Unix-only like the stamps themselves; Linux CI covers it.
-[unix]
 test-lint-stamp:
-    @bash scripts/ci/test-lint-stamp.sh
-
-[windows]
-test-lint-stamp:
-    @echo "test-lint-stamp: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-lint-stamp bash scripts/ci/test-lint-stamp.sh
 
 # Test (BT-5838): liveview-e2e.yml's non-browser `:workspace` step runs every
 # LiveView test file with a `:workspace` tag (scripts/ci/liveview-workspace-
 # test-files.sh), not a hand-kept list. Needs only bash and grep.
-[unix]
 test-liveview-workspace-files:
-    @bash scripts/ci/test-liveview-workspace-test-files.sh
-
-[windows]
-test-liveview-workspace-files:
-    @echo "test-liveview-workspace-files: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-liveview-workspace-files bash scripts/ci/test-liveview-workspace-test-files.sh
 
 # Test (BT-4813): scripts/refresh-edge.sh reinstalls only when the published
 # edge checksum differs from the install marker, and never fails the session.
-[unix]
 test-refresh-edge:
-    @bash scripts/ci/test-refresh-edge.sh
-
-[windows]
-test-refresh-edge:
-    @echo "test-refresh-edge: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-refresh-edge bash scripts/ci/test-refresh-edge.sh
 
 # Test (BT-5094): determine-version.sh ignores rolling tags and rejects
 # non-version tags.
-[unix]
 test-determine-version:
-    @bash scripts/ci/test-determine-version.sh
-
-[windows]
-test-determine-version:
-    @echo "test-determine-version: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-determine-version bash scripts/ci/test-determine-version.sh
 
 # Test (BT-5094): publish-rolling-release.sh updates the release in place and
 # never deletes it first.
-[unix]
 test-publish-rolling-release:
-    @bash scripts/ci/test-publish-rolling-release.sh
-
-[windows]
-test-publish-rolling-release:
-    @echo "test-publish-rolling-release: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-publish-rolling-release bash scripts/ci/test-publish-rolling-release.sh
 
 # Test (BT-5313): publish-guard.sh lets only the allowed caller publish a channel,
 # and verify-release-assets.sh checks attached assets against their sidecars.
-[unix]
 test-publish-guard:
-    @bash scripts/ci/test-publish-guard.sh
-
-[windows]
-test-publish-guard:
-    @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-publish-guard bash scripts/ci/test-publish-guard.sh
 
 # Test (BT-5740): vscode-marketplace.sh parses the VSCODE_MARKETPLACE owner switch
 # exactly, and the workflows honour `off` on the legacy and promote paths.
-[unix]
 test-vscode-marketplace:
-    @bash scripts/ci/test-vscode-marketplace.sh
-
-[windows]
-test-vscode-marketplace:
-    @echo "test-vscode-marketplace: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-vscode-marketplace bash scripts/ci/test-vscode-marketplace.sh
 
 # Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
@@ -1396,13 +1361,8 @@ test-version-ahead:
     @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
-[unix]
 test-uat-dispatch-payload:
-    @bash scripts/ci/test-uat-dispatch-payload.sh
-
-[windows]
-test-uat-dispatch-payload:
-    @echo "test-uat-dispatch-payload: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-uat-dispatch-payload bash scripts/ci/test-uat-dispatch-payload.sh
 
 # Test (BT-5087): scripts/install.sh needs a verified checksum unless
 # --insecure-skip-checksum, replaces rather than overlays, and --uninstall works.
@@ -1419,35 +1379,20 @@ test-install-script:
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
-[unix]
 test-sign-macos-nested-binaries:
-    @bash scripts/ci/test-sign-macos-nested-binaries.sh
-
-[windows]
-test-sign-macos-nested-binaries:
-    @echo "test-sign-macos-nested-binaries: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-sign-macos-nested-binaries bash scripts/ci/test-sign-macos-nested-binaries.sh
 
 # Test (BT-4925): the `test-install` class-beam guard passes on a populated
 # ebin dir every time (no `find | grep -q` SIGPIPE under pipefail) and fails
 # with a diagnostic on an empty one.
-[unix]
 test-check-stdlib-class-beams:
-    @bash scripts/ci/test-check-stdlib-class-beams.sh
-
-[windows]
-test-check-stdlib-class-beams:
-    @echo "test-check-stdlib-class-beams: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-stdlib-class-beams bash scripts/ci/test-check-stdlib-class-beams.sh
 
 # Test (BT-5341): scripts/setup-cloud.sh installs/verifies only the tools the
 # resolved .tool-versions pins (a satellite checkout pinning only erlang+rebar
 # must not require elixir). Hermetic: stub PATH, SKIP_ERLANG=1, no installs.
-[unix]
 test-setup-cloud:
-    @bash scripts/test-setup-cloud.sh
-
-[windows]
-test-setup-cloud:
-    @echo "test-setup-cloud: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-setup-cloud bash scripts/test-setup-cloud.sh
 
 # Test (BT-4939): the checkout-path normaliser behind `core-diff` snapshots,
 # including that a different relative path still shows as a difference.
@@ -1472,13 +1417,8 @@ test-vs-elixir-nightly:
 # joined two clauses), or append `/utf8` when the character is genuinely needed.
 # Unix-only (the escript shells out to `git ls-files`); Linux CI covers it, so
 # the Windows variant is a no-op, consistent with the other lint splits.
-[unix]
 lint-binary-literal-encoding:
-    @escript scripts/ci/lint-binary-literal-encoding.escript
-
-[windows]
-lint-binary-literal-encoding:
-    @echo "lint-binary-literal-encoding: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-binary-literal-encoding escript scripts/ci/lint-binary-literal-encoding.escript
 
 # Guard (BT-3646, ADR 0129 Phase 5): the pre-ADR-0129 injected-singleton names
 # (the retired names listed in scripts/ci/lint-removed-facade-names.sh) must not
@@ -1486,13 +1426,8 @@ lint-binary-literal-encoding:
 # To clear a failure: use the class-side facades (`Beamtalk`, `Workspace bindings`,
 # `SystemNavigation`) instead. Unix-only (shells out to bash); Linux CI covers it,
 # so the Windows variant is a no-op.
-[unix]
 lint-removed-facade-names:
-    @bash scripts/ci/lint-removed-facade-names.sh
-
-[windows]
-lint-removed-facade-names:
-    @echo "lint-removed-facade-names: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-removed-facade-names bash scripts/ci/lint-removed-facade-names.sh
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently
@@ -1500,14 +1435,8 @@ lint-removed-facade-names:
 # never complains). To clear a failure: update the name in `coverage_rust_skip`.
 # The self-test first proves a stale name is reported. Unix-only (bash); Linux
 # CI covers it.
-[unix]
 lint-coverage-skips:
-    @bash scripts/ci/lint-coverage-skips.sh --self-test
-    @bash scripts/ci/lint-coverage-skips.sh
-
-[windows]
-lint-coverage-skips:
-    @echo "lint-coverage-skips: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-coverage-skips bash scripts/ci/lint-coverage-skips.sh --self-test --and bash scripts/ci/lint-coverage-skips.sh
 
 # Guard (BT-3758): runtime/stdlib Erlang sources must recognise `^` non-local
 # returns with the `?IS_NLR(T)` guard from beamtalk.hrl, never a hand-rolled
@@ -1516,13 +1445,8 @@ lint-coverage-skips:
 # construct/destructure the tuple goes on the script's ALLOWLIST with a reason.
 # Unix-only (shells out to bash); Linux CI covers it, so the Windows variant is
 # a no-op.
-[unix]
 lint-nlr-tuple-matches:
-    @bash scripts/ci/lint-nlr-tuple-matches.sh
-
-[windows]
-lint-nlr-tuple-matches:
-    @echo "lint-nlr-tuple-matches: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-nlr-tuple-matches bash scripts/ci/lint-nlr-tuple-matches.sh
 
 # Guard (BT-4822, ADR 0139 decision 8): user-facing output (non-codegen snapshots,
 # `// =>` expectations in tests, prose message strings in the runtime and the
@@ -1533,14 +1457,8 @@ lint-nlr-tuple-matches:
 # exempt via scripts/ci/compiler-made-names-allowlist.txt, one reason each.
 # To clear a failure: reword to the display name (`Class>>sel`, `Class class>>sel`).
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-compiler-made-names:
-    @bash scripts/ci/lint-compiler-made-names.sh --self-test
-    @bash scripts/ci/lint-compiler-made-names.sh
-
-[windows]
-lint-compiler-made-names:
-    @echo "lint-compiler-made-names: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-compiler-made-names bash scripts/ci/lint-compiler-made-names.sh --self-test --and bash scripts/ci/lint-compiler-made-names.sh
 
 # Guard (BT-5009): ten known-bad patterns that each have a shared replacement
 # (runtime_send_call, RequestBuilder, ?assertBtError, beamtalk_test_unique,
@@ -1550,82 +1468,46 @@ lint-compiler-made-names:
 # file:line and the replacement. Exceptions: scripts/ci/banned-patterns-allowlist.txt
 # (an entry that matches nothing fails). --self-test proves each pattern fires.
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-banned-patterns:
-    @bash scripts/ci/lint-banned-patterns.sh --self-test
-    @bash scripts/ci/lint-banned-patterns.sh
-
-[windows]
-lint-banned-patterns:
-    @echo "lint-banned-patterns: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-banned-patterns bash scripts/ci/lint-banned-patterns.sh --self-test --and bash scripts/ci/lint-banned-patterns.sh
 
 # Guard (BT-5729): ci.yml's `cluster` path filter (which gates the three-node
 # test-cluster job) matches every runtime module the distribution tests call
 # (runtime/apps/*/test/beamtalk_dist_*_tests.erl, examples/cluster) and every
 # module in scripts/ci/cluster-gate-modules.txt (those reached only indirectly).
 # Unix-only (bash); Linux CI covers it.
-[unix]
 lint-cluster-gate:
-    @bash scripts/ci/check-cluster-gate.sh
-
-[windows]
-lint-cluster-gate:
-    @echo "lint-cluster-gate: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-cluster-gate bash scripts/ci/check-cluster-gate.sh
 
 # Guard (BT-4671): every Erlang module name under runtime/apps/*/{src,test} is
 # unique — the BEAM loads one module per name, so a second copy's tests silently
 # never run. Unix-only (shells out to bash); Linux CI covers it, so the Windows
 # variant is a no-op.
-[unix]
 lint-duplicate-erlang-modules:
-    @bash scripts/ci/lint-duplicate-erlang-modules.sh
-
-[windows]
-lint-duplicate-erlang-modules:
-    @echo "lint-duplicate-erlang-modules: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-duplicate-erlang-modules bash scripts/ci/lint-duplicate-erlang-modules.sh
 
 # Guard (BT-6052): Erlang tests (a) never hand-write a "start the named server if it
 # is not running" block (use beamtalk_test_boot:ensure_server/1,2,3), and (b) do not
 # add `sys:replace_state` or `ets:insert/delete` on a runtime-owned table (existing
 # sites are counted in scripts/ci/test-hygiene-allowlist.txt, which only shrinks).
 # Unix-only; Linux CI covers it.
-[unix]
 lint-test-hygiene:
-    @escript scripts/ci/lint-test-hygiene.escript
-
-[windows]
-lint-test-hygiene:
-    @echo "lint-test-hygiene: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-test-hygiene escript scripts/ci/lint-test-hygiene.escript
 
 # Guard (BT-6079, ADR 0159 decision 4): every raised EUnit `{timeout, N, Fun}` in
 # runtime/apps/*/test/*.erl is on scripts/ci/eunit-timeout-allowlist.txt with a reason, and
 # an entry whose raise is gone fails. Unix-only; Linux CI covers it.
-[unix]
 lint-eunit-timeouts:
-    @escript scripts/ci/lint-eunit-timeouts.escript
-
-[windows]
-lint-eunit-timeouts:
-    @echo "lint-eunit-timeouts: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-eunit-timeouts escript scripts/ci/lint-eunit-timeouts.escript
 
 # Test (BT-6079): lint-eunit-timeouts fails on an unlisted raise and on a stale entry.
-[unix]
 test-lint-eunit-timeouts:
-    @bash scripts/ci/test-lint-eunit-timeouts.sh
-
-[windows]
-test-lint-eunit-timeouts:
-    @echo "test-lint-eunit-timeouts: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-lint-eunit-timeouts bash scripts/ci/test-lint-eunit-timeouts.sh
 
 # Guard (BT-4616): no old-style `catch Expr` in runtime/perf/benchmark Erlang
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.
-[unix]
 lint-old-style-catch:
-    @escript scripts/ci/lint-old-style-catch.escript
-
-[windows]
-lint-old-style-catch:
-    @echo "lint-old-style-catch: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-old-style-catch escript scripts/ci/lint-old-style-catch.escript
 
 # Ratchet lint: flag workaround/limitation comments lacking a BT-NNNN tracking
 # reference (BT-2347). Ships with an allowlist snapshot of pre-existing offenders
@@ -1638,13 +1520,8 @@ lint-old-style-catch:
 #   scripts/ci/lint-workaround-comments.sh --update
 # Unix-only (shells out to bash); Linux CI covers it, so the Windows variant
 # is a no-op, consistent with the `[windows] ci`/`fmt-check` splits.
-[unix]
 lint-workaround-comments:
-    @bash scripts/ci/lint-workaround-comments.sh
-
-[windows]
-lint-workaround-comments:
-    @echo "lint-workaround-comments: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-workaround-comments bash scripts/ci/lint-workaround-comments.sh
 
 # Lint Beamtalk: formatting check (stamped for the pre-push hook, see lint-elixir)
 [unix]

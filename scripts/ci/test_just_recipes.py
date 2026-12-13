@@ -78,6 +78,29 @@ class RustDoctests(unittest.TestCase):
         self.assertEqual(self.doc_runs(""), 1)
 
 
+class UnixOnly(unittest.TestCase):
+    def run_cmd(self, windows, command):
+        args = j.argparse.Namespace(name="lint-x", command=command)
+        calls = []
+        with mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "run", side_effect=lambda c: calls.append(c) or (3 if c == ["bad"] else 0)), \
+                mock.patch.object(j, "out") as out:
+            rc = j.cmd_unix_only(args)
+        return rc, calls, [c.args[0] for c in out.call_args_list]
+
+    def test_windows_prints_the_skip_message_and_runs_nothing(self):
+        self.assertEqual(self.run_cmd(True, ["bash", "x.sh"]),
+                         (0, [], ["lint-x: skipped on Windows (covered by Linux CI)"]))
+
+    def test_unix_runs_each_command_in_order(self):
+        rc, calls, _ = self.run_cmd(False, ["bash", "x.sh", "--self-test", "--and", "bash", "x.sh"])
+        self.assertEqual((rc, calls), (0, [["bash", "x.sh", "--self-test"], ["bash", "x.sh"]]))
+
+    def test_unix_stops_at_the_first_failure(self):
+        rc, calls, _ = self.run_cmd(False, ["bad", "--and", "bash", "never"])
+        self.assertEqual((rc, calls), (3, [["bad"]]))
+
+
 class Resolve(unittest.TestCase):
     def test_program_resolved_through_which(self):
         with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):

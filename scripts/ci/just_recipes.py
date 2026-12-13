@@ -9,7 +9,7 @@ unnoticed. The Justfile keeps a one-line dispatch:
     python scripts/ci/just_recipes.py <command> [args...]
 
 Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules.
+check-path-modules, list-path-modules, unix-only.
 
 Behaviour is the pre-BT-6048 behaviour of each platform's body. Where the Unix and
 Windows bodies had drifted, the difference is kept and marked `DRIFT(BT-6048)`
@@ -337,6 +337,36 @@ def cmd_rust(args):
     return 0
 
 
+# ── unix-only recipes ──────────────────────────────────────────────────────────
+
+AND = "--and"
+
+
+def cmd_unix_only(args):
+    """Run the commands (separated by `--and`) on Unix; on Windows say the recipe is skipped.
+
+    These recipes shell out to bash or escript, so Windows has never run them and
+    Linux CI covers them. The skip message is the one the hand-written
+    `[windows]` twins printed.
+    """
+    if IS_WINDOWS:
+        out(f"{args.name}: skipped on Windows (covered by Linux CI)")
+        return 0
+    commands, current = [], []
+    for token in args.command:
+        if token == AND:
+            commands.append(current)
+            current = []
+        else:
+            current.append(token)
+    commands.append(current)
+    for cmd in commands:
+        rc = run(cmd)
+        if rc != 0:
+            return rc
+    return 0
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -361,6 +391,10 @@ def main(argv=None):
     s.add_argument("done")
     s.add_argument("cargo_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_cargo_summary)
+    s = sub.add_parser("unix-only")
+    s.add_argument("name")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_unix_only)
     s = sub.add_parser("rust")
     s.add_argument("--crate", default="")
     s.add_argument("--filterset", required=True)
