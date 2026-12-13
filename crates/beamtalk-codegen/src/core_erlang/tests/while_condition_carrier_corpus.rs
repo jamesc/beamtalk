@@ -14,7 +14,7 @@
 //! `loop_body_has_carried_mutations`). The verifier catches the unbound seed as
 //! `ClassMethodDefect::StateAccLoopWithoutLocals` in the `ValueType` scope.
 //!
-//! [`while_condition_corpus_compiles`] proves it over condition x body x
+//! [`run_while_condition_chunk`] (one test per chunk, BT-6111) proves it over condition x body x
 //! position x loop x method context; [`generated_while_programs_compile`] over
 //! programs drawn from `arb_program`, which generates these loops. Each program
 //! must pass the debug `ThreadedIr` verifier and compile through `erlc`.

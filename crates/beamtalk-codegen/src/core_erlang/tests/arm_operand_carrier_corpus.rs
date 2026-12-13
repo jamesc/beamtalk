@@ -370,7 +370,7 @@ enum Under {
     /// A frame whose registration the BT-4287 review asked to prove rather than assume (an
     /// exception body or handler, a `match:` arm, a lookup handler, an applied block, a
     /// `whileTrue:` condition): whatever the analysis accepts there must lower as a producer
-    /// (`every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier`); the
+    /// (`every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunkN`); the
     /// fault is not asserted.
     Other,
 }
