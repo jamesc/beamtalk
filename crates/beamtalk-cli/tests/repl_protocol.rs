@@ -43,6 +43,7 @@ use beamtalk_core::unparse::escape_string_literal;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, Warning, handshake};
 use serial_test::serial;
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
@@ -330,18 +331,17 @@ fn beam_eval_cmd(cover: bool, cover_dirs: &[&Path], signal: &str, export: &str) 
         // the acceptor process, otherwise spawned closures use uninstrumented code.
         // Port 0 = OS-assigned ephemeral port; actual port is reported on stdout.
         let prelude = repl_startup::startup_prelude(0, None, "info");
-        let compile_dirs: String = cover_dirs
-            .iter()
-            .map(|dir| {
-                let dir = dir.display();
-                format!(
-                    "case cover:compile_beam_directory(\"{dir}\") of \
-                         {{error, R}} -> io:format(standard_error, \"Cover compile of {dir} failed: ~p~n\", [R]), halt(1); \
-                         _ -> ok \
-                     end, "
-                )
-            })
-            .collect();
+        let compile_dirs = cover_dirs.iter().fold(String::new(), |mut out, dir| {
+            let dir = dir.display();
+            let _ = write!(
+                out,
+                "case cover:compile_beam_directory(\"{dir}\") of \
+                     {{error, R}} -> io:format(standard_error, \"Cover compile of {dir} failed: ~p~n\", [R]), halt(1); \
+                     _ -> ok \
+                 end, "
+            );
+            out
+        });
         format!(
             "cover:start(), \
              {compile_dirs}\

@@ -385,10 +385,13 @@ pub fn cover_ebin_dirs(paths: &BeamPaths) -> [&std::path::Path; 4] {
 /// [`cover_ebin_dirs`], ready to splice into an `-eval` preamble.
 #[must_use]
 pub fn cover_compile_calls(paths: &BeamPaths) -> String {
+    use std::fmt::Write as _;
     cover_ebin_dirs(paths)
         .iter()
-        .map(|dir| format!("cover:compile_beam_directory(\"{}\"), ", dir.display()))
-        .collect()
+        .fold(String::new(), |mut out, dir| {
+            let _ = write!(out, "cover:compile_beam_directory(\"{}\"), ", dir.display());
+            out
+        })
 }
 
 /// The one `-pa` argument builder: `["-pa", "<dir>", "-pa", "<dir>", ...]` for
