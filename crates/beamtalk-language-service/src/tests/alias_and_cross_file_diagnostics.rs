@@ -981,3 +981,158 @@ fn a_project_without_class_name_clashes_has_no_class_name_errors_in_the_editor()
     service.update_file(file.clone(), main.to_string());
     assert!(class_name_errors(&service, &file).is_empty());
 }
+
+// -----------------------------------------------------------------------
+// BT-6135: a package-level alias collision is reported once, in the file
+// that declares the colliding alias
+// -----------------------------------------------------------------------
+
+/// Every diagnostic in `files` that reports an alias collision, as
+/// `(file, 1-based line of its span)`.
+fn alias_collisions_reported(
+    service: &SimpleLanguageService,
+    files: &[Utf8PathBuf],
+) -> Vec<(Utf8PathBuf, usize)> {
+    let mut found = Vec::new();
+    for file in files {
+        let source = service.get_file(file).unwrap().source.clone();
+        for diagnostic in service.diagnostics(file) {
+            if diagnostic.message.contains("collides with") && diagnostic.message.contains("Shared")
+            {
+                let line = source[..diagnostic.span.start() as usize]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                found.push((file.clone(), line));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn an_alias_collision_is_reported_once_in_the_declaring_file() {
+    let mut service = SimpleLanguageService::new();
+    let a = Utf8PathBuf::from("a_alias.bt");
+    let b = Utf8PathBuf::from("b_alias.bt");
+    let mut files = vec![a.clone(), b.clone()];
+    service.update_file(a.clone(), "type Shared = Integer\n".to_string());
+    // The colliding declaration is on line 3 of its file: line 1 of `a_alias.bt`
+    // would be the wrong place for it.
+    service.update_file(
+        b.clone(),
+        "// the second Shared\n\ntype Shared = String\n".to_string(),
+    );
+    for i in 0..4 {
+        let plain = Utf8PathBuf::from(format!("plain{i}.bt"));
+        service.update_file(
+            plain.clone(),
+            format!("Object subclass: Plain{i}\n  foo => {i}\n"),
+        );
+        files.push(plain);
+    }
+
+    let reported = alias_collisions_reported(&service, &files);
+    assert_eq!(
+        reported.len(),
+        1,
+        "reported once, not once per file: {reported:?}"
+    );
+    let (file, line) = &reported[0];
+    assert!(
+        (file == &a && *line == 1) || (file == &b && *line == 3),
+        "reported in the file whose alias the span points at: {file}:{line}"
+    );
+}
+
+#[test]
+fn an_alias_collision_goes_away_when_its_declaring_file_is_fixed() {
+    let mut service = SimpleLanguageService::new();
+    let a = Utf8PathBuf::from("a_alias.bt");
+    let b = Utf8PathBuf::from("b_alias.bt");
+    let files = [a.clone(), b.clone()];
+    service.update_file(a.clone(), "type Shared = Integer\n".to_string());
+    service.update_file(b.clone(), "type Shared = String\n".to_string());
+    assert_eq!(alias_collisions_reported(&service, &files).len(), 1);
+
+    // Renaming the alias in `b` removes the collision from every file.
+    service.update_file(b.clone(), "type Other = String\n".to_string());
+    assert_eq!(
+        alias_collisions_reported(&service, &files),
+        Vec::new(),
+        "the package-wide view is rebuilt after an edit"
+    );
+}
+
+/// The `Shared` collision diagnostics in `file`, as `(message, line)`.
+fn shared_collisions_in(service: &SimpleLanguageService, file: &Utf8PathBuf) -> Vec<String> {
+    service
+        .diagnostics(file)
+        .into_iter()
+        .filter(|d| d.message.contains("Shared") && d.message.contains("collides"))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn a_clash_with_a_dependency_alias_is_reported_on_the_project_file_only() {
+    let mut service = SimpleLanguageService::new();
+    let project = Utf8PathBuf::from("src/app.bt");
+    let dependency = Utf8PathBuf::from("_build/deps/dep/src/types.bt");
+    let plain = Utf8PathBuf::from("src/plain.bt");
+    service.update_file(project.clone(), "type Shared = Integer\n".to_string());
+    service.update_file(dependency.clone(), "type Shared = String\n".to_string());
+    service.update_file(
+        plain.clone(),
+        "Object subclass: Plain\n  foo => 1\n".to_string(),
+    );
+
+    let on_project = shared_collisions_in(&service, &project);
+    assert_eq!(on_project.len(), 1, "{on_project:?}");
+    assert!(
+        on_project[0].contains("_build/deps/dep/src/types.bt"),
+        "names the dependency file: {on_project:?}"
+    );
+    assert!(shared_collisions_in(&service, &dependency).is_empty());
+    assert!(shared_collisions_in(&service, &plain).is_empty());
+}
+
+#[test]
+fn a_clash_with_a_stdlib_alias_is_reported_on_the_project_file_only() {
+    let mut service = SimpleLanguageService::new();
+    let stdlib = Utf8PathBuf::from("stdlib/src/types.bt");
+    let project = Utf8PathBuf::from("src/app.bt");
+    service.project_index.mark_stdlib_file(stdlib.clone());
+    service.update_file(stdlib.clone(), "type Shared = String\n".to_string());
+    service.update_file(project.clone(), "type Shared = Integer\n".to_string());
+
+    let on_project = shared_collisions_in(&service, &project);
+    assert_eq!(on_project.len(), 1, "{on_project:?}");
+    assert!(
+        on_project[0].contains("stdlib/src/types.bt"),
+        "names the stdlib file: {on_project:?}"
+    );
+    assert!(shared_collisions_in(&service, &stdlib).is_empty());
+}
+
+#[test]
+fn an_alias_named_like_a_class_is_reported_once_in_the_declaring_file() {
+    let mut service = SimpleLanguageService::new();
+    let class_file = Utf8PathBuf::from("widget.bt");
+    let alias_file = Utf8PathBuf::from("w_alias.bt");
+    service.update_file(
+        class_file.clone(),
+        "Object subclass: Widget\n  go => 1\n".to_string(),
+    );
+    service.update_file(alias_file.clone(), "type Widget = Integer\n".to_string());
+
+    let clashes = |file: &Utf8PathBuf| {
+        service
+            .diagnostics(file)
+            .into_iter()
+            .filter(|d| d.message.contains("Widget"))
+            .count()
+    };
+    assert_eq!(clashes(&alias_file), 1, "one error on the alias, not two");
+    assert_eq!(clashes(&class_file), 0, "none on the class's file");
+}

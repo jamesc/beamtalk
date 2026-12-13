@@ -46,10 +46,14 @@ pub(crate) struct SurfaceKeys {
     protocols_digest: String,
     /// Digest of every type alias (an alias-registry scan).
     aliases_digest: String,
-    /// Digest of the alias problems every file's alias seeding reports:
-    /// aliases whose name is also a class or protocol, aliases declared more
-    /// than once, and alias cycles. Constant while the package has none, so an
-    /// alias edit that creates no problem moves only the files that name it.
+    /// Digest of the alias problems a file's alias seeding reports: alias
+    /// cycles. Constant while the package has none, so an alias edit that
+    /// creates none moves only the files that name it. A name collision (an
+    /// alias named like a class or protocol, or declared twice) is not here:
+    /// the build reports it once for the package, in the declaring file
+    /// (BT-6135), so no file's diagnostics carry it. A file that reads the
+    /// colliding name still keys on that name's own hash, which covers every
+    /// entry for it.
     alias_problems_digest: String,
     /// Package-wide inputs no name addresses (the project-known Erlang
     /// modules); folded into every file's key.
@@ -237,34 +241,21 @@ impl SurfaceKeys {
     }
 }
 
-/// Digest of the alias problems that alias seeding reports in every file.
+/// Digest of the alias problems that alias seeding reports in a file: the
+/// cycles over the package's aliases and the baked stdlib ones. Over-approximating
+/// only costs a rebuild; the problems themselves are unchanged by an edit that
+/// creates none.
 ///
-/// A superset of what `AliasRegistry::add_pre_loaded` can diagnose: a name that
-/// is both an alias and a class (builtin, package, or index stub), protocol, or
-/// a second alias, plus every cycle over the package's aliases and the baked
-/// stdlib ones. Over-approximating only costs a rebuild; the problems
-/// themselves are unchanged by an edit that creates none.
+/// Name collisions are deliberately absent (BT-6135): they are a package-level
+/// report, computed afresh by every build from the package's alias list, not a
+/// diagnostic any file's cached result carries.
 fn alias_problems_digest(
     parts: &Parts,
     alias_infos: &[beamtalk_core::semantic_analysis::AliasInfo],
 ) -> String {
     use beamtalk_core::semantic_analysis::alias_registry::alias_cycle_keys;
     use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
-    let builtins = ClassHierarchy::with_builtins();
     let mut buf = String::new();
-    for (name, list) in &parts.alias {
-        let collides = builtins.has_class(name)
-            || parts.class.contains_key(name)
-            || parts.protocol.contains_key(name)
-            || list.len() > 1;
-        if collides {
-            buf.push_str("collision:");
-            buf.push_str(name);
-            buf.push('=');
-            buf.push_str(&list.join("\n"));
-            buf.push('\u{1}');
-        }
-    }
     // The compiler-baked stdlib aliases are seeded under the package's own.
     let mut all: Vec<_> = alias_infos.to_vec();
     all.extend(

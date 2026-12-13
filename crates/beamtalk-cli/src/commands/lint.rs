@@ -29,9 +29,9 @@ use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext;
 #[cfg(test)]
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
-use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate};
 #[cfg(test)]
-use beamtalk_package::lint_pipeline::{analyse_file, dedup_pre_loaded_alias_collision};
+use beamtalk_package::lint_pipeline::analyse_file;
+use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::warn;
@@ -1369,70 +1369,38 @@ mod tests {
             "the fixture declares Shared twice, with different RHS: {all_alias_infos:?}"
         );
 
-        // The real Pass 2, so its cross-file collision dedup is what runs.
+        // The real Pass 2: the collision is found once for the package and
+        // reported in the file that declares it. That file is a dependency's,
+        // so it comes back routed rather than in a target's diagnostics.
         let mut collision_count = 0usize;
-        lint_pipeline::analyse_package(sources, dependencies, None, |file| {
+        let routed = lint_pipeline::analyse_package(sources, dependencies, None, |file| {
             collision_count += file
                 .diagnostics
                 .iter()
                 .filter(|d| d.message.contains("collides with another type alias"))
                 .count();
         });
+        let routed_collisions: Vec<_> = routed
+            .iter()
+            .filter(|r| {
+                r.diagnostic
+                    .message
+                    .contains("collides with another type alias")
+            })
+            .collect();
+        collision_count += routed_collisions.len();
+        assert!(
+            routed_collisions[0].path.ends_with("types.bt")
+                && routed_collisions[0].path.contains("producer_"),
+            "the collision is reported against the dependency file that declares the \
+             colliding alias: {routed_collisions:?}"
+        );
 
         assert_eq!(
             collision_count, 1,
             "a genuine cross-package collision must be reported exactly once for the whole \
              lint run, not once per file"
         );
-    }
-
-    /// Acceptance criterion: when two pre-loaded aliases *do*
-    /// genuinely collide, the lint pipeline's per-file loop must report that
-    /// collision once for the whole run, not once per file — `add_pre_loaded`
-    /// rediscovers the same collision on every file (a fresh `AliasRegistry`
-    /// seeded from the same list each time), so without the pipeline's own
-    /// cross-file dedup the user would see the same diagnostic N times for
-    /// an N-file project.
-    #[test]
-    fn dedup_pre_loaded_alias_collision_keeps_only_the_first_sighting_across_simulated_files() {
-        use beamtalk_core::source_analysis::{
-            Diagnostic, DiagnosticCategory, DiagnosticSubject, Span,
-        };
-
-        let collision = |span: Span| {
-            Diagnostic::error(
-                "Pre-loaded type alias `Id` collides with another type alias of the same name",
-                span,
-            )
-            .with_category(DiagnosticCategory::Type)
-            .with_subject(DiagnosticSubject::PreLoadedAliasCollision)
-        };
-
-        let mut seen = std::collections::HashSet::new();
-        // Same collision, rediscovered on 5 simulated files (byte-identical
-        // message + span, exactly as `add_pre_loaded` would re-emit it).
-        let kept: Vec<bool> = (0..5)
-            .map(|_| dedup_pre_loaded_alias_collision(&collision(Span::new(10, 12)), &mut seen))
-            .collect();
-
-        assert_eq!(
-            kept,
-            vec![true, false, false, false, false],
-            "only the first sighting of a given collision should survive"
-        );
-    }
-
-    #[test]
-    fn dedup_pre_loaded_alias_collision_never_drops_unrelated_diagnostics() {
-        use beamtalk_core::source_analysis::{Diagnostic, Span};
-
-        let mut seen = std::collections::HashSet::new();
-        // Two ordinary (non-"Pre-loaded type alias") diagnostics that happen
-        // to share message text and span across two simulated files — these
-        // are file-specific by construction and must never be deduped away.
-        let unrelated = Diagnostic::error("Unresolved class `Foo`", Span::new(5, 8));
-        assert!(dedup_pre_loaded_alias_collision(&unrelated, &mut seen));
-        assert!(dedup_pre_loaded_alias_collision(&unrelated, &mut seen));
     }
 
     /// Pass 1's extraction set must dedup across the absolute

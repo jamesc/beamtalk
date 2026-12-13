@@ -304,6 +304,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry
     }

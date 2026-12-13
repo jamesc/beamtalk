@@ -389,6 +389,7 @@ impl From<DependencyScan> for crate::lint_pipeline::DependencyMetadata {
 pub fn dependency_protocol_alias_infos(
     module: &beamtalk_core::ast::Module,
     dep_name: &str,
+    file: Option<&str>,
 ) -> (
     Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
     Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
@@ -404,6 +405,7 @@ pub fn dependency_protocol_alias_infos(
         beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::extract_package_alias_infos(
             module,
             Some(dep_name),
+            file,
         );
     (protocol_infos, alias_infos)
 }
@@ -575,7 +577,8 @@ fn scan_dep(dep_root: &Utf8Path, dep_name: &str) -> Option<std::sync::Arc<Scanne
         class_infos
             .extend(beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&module));
         trait_users.add_source_file(&module, file.as_str(), &source, Some(dep_name));
-        let (module_protocols, module_aliases) = dependency_protocol_alias_infos(&module, dep_name);
+        let (module_protocols, module_aliases) =
+            dependency_protocol_alias_infos(&module, dep_name, Some(file.as_str()));
         protocol_infos.extend(module_protocols);
         alias_infos.extend(module_aliases);
     }
