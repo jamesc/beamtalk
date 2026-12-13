@@ -17,6 +17,7 @@
 //! fails if one is left behind.
 
 use super::{generate_from_source, snapshot_function};
+use std::fmt::Write as _;
 
 /// A generated Core Erlang module, viewed as top-level functions and (for
 /// actors) `dispatch/4` clauses.
@@ -198,44 +199,204 @@ fn erlc_only(case: &str) -> bool {
     true
 }
 
+/// Cases whose whole generated module is boilerplate: no top-level binding
+/// became a field or a method (every one is a send, an operator expression or
+/// a parse error, all dropped), so the shape is empty. Their real pin is the
+/// kept `_parser` / `_semantic` snapshot or the parser round trip.
+const EMPTY_MODULE_CASES: &[&str] = &[
+    "boundary_mixed_errors",
+    "boundary_unicode_identifiers",
+    "error_recovery_invalid_syntax",
+    "error_recovery_malformed_message",
+    "error_recovery_unterminated_string",
+    "future_pattern_matching",
+    "hello_world",
+    "cascade_complex",
+    "multi_keyword_complex_args",
+    "nested_keyword_messages",
+    "ws_stdlib_array",
+    "ws_stdlib_boolean",
+    "ws_stdlib_dictionary",
+    "ws_stdlib_nil",
+    "ws_stdlib_set",
+];
+
 /// Runs the targeted assertions for `case`, returning `false` when the case
 /// is still covered by a whole-file snapshot.
 pub fn check(case: &str, core_text: &str) -> bool {
     let core = Core::new(core_text);
+    if EMPTY_MODULE_CASES.contains(&case) {
+        module_shape(&core, &[], "~{}~");
+        return true;
+    }
+    check_clauses(case, &core) || check_shapes(case, &core) || erlc_only(case)
+}
+
+/// Cases that assert a function or clause, not just the module shape.
+fn check_clauses(case: &str, core: &Core) -> bool {
     match case {
-        "method_lookup" => method_lookup(case, &core),
-        "self_send_open_actor" => self_send_open_actor(&core),
-        "self_send_sealed_class" => self_send_sealed_class(case, &core),
-        "value_type_param_collision" => value_type_param_collision(case, &core),
-        "value_type_multi_expr_method" => value_type_multi_expr_method(&core),
-        "intrinsic_keyword" => intrinsic_keyword(case, &core),
-        "if_false_if_true_inline" => if_false_if_true_inline(case, &core),
-        "error_message" => error_message(&core),
-        "nlr_matching_token_value_type" => nlr_value_type(&core),
-        "nlr_matching_token_class_method" => nlr_class_method(&core),
-        "nlr_matching_token_actor" => nlr_actor(&core),
-        "workspace_binding_send" => workspace_binding_send(&core),
-        "workspace_binding_cascade" => workspace_binding_cascade(&core),
-        "initializing_counter" => initializing_counter(&core),
-        "logging_counter" => logging_counter(&core),
-        "logging_init_counter" => logging_init_counter(&core),
-        "self_version_branch_context_regression" => self_version_branch_context(&core),
-        "trait_flattened_value_user" => trait_flattened_value_user(&core),
-        "trait_flattened_actor_user" => trait_flattened_actor_user(&core),
-        "native_actor_facade" => native_actor_facade(&core),
+        "method_lookup" => method_lookup(case, core),
+        "self_send_open_actor" => self_send_open_actor(core),
+        "self_send_sealed_class" => self_send_sealed_class(case, core),
+        "value_type_param_collision" => value_type_param_collision(case, core),
+        "value_type_multi_expr_method" => value_type_multi_expr_method(core),
+        "intrinsic_keyword" => intrinsic_keyword(case, core),
+        "if_false_if_true_inline" => if_false_if_true_inline(case, core),
+        "error_message" => error_message(core),
+        "nlr_matching_token_value_type" => nlr_value_type(core),
+        "nlr_matching_token_class_method" => nlr_class_method(core),
+        "nlr_matching_token_actor" => nlr_actor(core),
+        "workspace_binding_send" => workspace_binding_send(core),
+        "workspace_binding_cascade" => workspace_binding_cascade(core),
+        "initializing_counter" => initializing_counter(core),
+        "logging_counter" => logging_counter(core),
+        "logging_init_counter" => logging_init_counter(core),
+        "self_version_branch_context_regression" => self_version_branch_context(core),
+        "trait_flattened_value_user" => trait_flattened_value_user(core),
+        "trait_flattened_actor_user" => trait_flattened_actor_user(core),
+        "native_actor_facade" => native_actor_facade(core),
         // Batch 2 (BT-6050).
-        "nlr_foreign_relay_actor" => nlr_foreign_relay_actor(&core),
-        "state_and_self_sequential_mutations" => state_and_self_sequential_mutations(&core),
-        "class_methods" => class_methods(&core),
-        "typed_methods" => typed_methods(&core),
-        "typed_value_type" => typed_value_type(&core),
-        "value_enumeration_ops" => value_enumeration_ops(&core),
-        "actor_enumeration_ops" => actor_enumeration_ops(&core),
-        "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, &core),
-        "foldl_class_method" => foldl_class_method(case, &core),
-        "character_literals" => character_literals(&core),
-        "unicode_string_literals" => unicode_string_literals(&core),
-        _ => return erlc_only(case),
+        "nlr_foreign_relay_actor" => nlr_foreign_relay_actor(core),
+        "state_and_self_sequential_mutations" => state_and_self_sequential_mutations(core),
+        "class_methods" => class_methods(core),
+        "typed_methods" => typed_methods(core),
+        "typed_value_type" => typed_value_type(core),
+        "value_enumeration_ops" => value_enumeration_ops(core),
+        "actor_enumeration_ops" => actor_enumeration_ops(core),
+        "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, core),
+        "foldl_class_method" => foldl_class_method(case, core),
+        "character_literals" => character_literals(core),
+        "unicode_string_literals" => unicode_string_literals(core),
+        // Batch 3 (BT-6050).
+        "async_keyword_message" => send_in_actor_method(
+            core,
+            ("update", "object", "'foo:bar:', [1, {'beamtalk_string'"),
+        ),
+        "async_unary_message" => {
+            send_in_actor_method(core, ("run", "counter", "'increment', [])"));
+        }
+        "async_with_await" => send_in_actor_method(core, ("waitFor", "future", "'await', [])")),
+        "cascades" => cascades(core),
+        "actor_spawn" | "actor_spawn_with_args" => actor_spawn(core),
+        "actor_state_mutation" => actor_state_mutation(core),
+        "class_definition" => class_definition(core),
+        "empty_blocks" => empty_blocks(core),
+        // Batch 4 (BT-6050).
+        "ws_list_ops_mutations" | "ws_list_ops_simple" | "ws_stdlib_list" => {
+            numbers_method(core, &[]);
+        }
+        "ws_list_ops_search" => numbers_method(
+            core,
+            &[
+                "'anySeen'=0",
+                "'allSeen'=0",
+                "'detectSeen'=0",
+                "'detectNoneSeen'=0",
+            ],
+        ),
+        "nested_blocks" => nested_blocks(core),
+        "blocks_no_args" => blocks_no_args(core),
+        "binary_operators" => binary_operators(core),
+        "unary_operators" => unary_operators(core),
+        "ws_stdlib_block" => ws_stdlib_block(core),
+        // Batch 5 (BT-6050).
+        "legacy_block_self_send" => legacy_self_send(core),
+        "legacy_block_self_cascade" => legacy_self_cascade(core),
+        "legacy_block_self_error" => legacy_self_error(core),
+        "legacy_block_super_send" => legacy_super_send(core),
+        "legacy_block_cf_field_write" => legacy_cf_field_write(core),
+        "legacy_block_tier2_call" => legacy_tier2_call(core),
+        "legacy_block_tier2_literal" => legacy_tier2_literal(core),
+        "annotated_local_vars" => annotated_local_vars(core),
+        "stdlib_class_dictionary" => stdlib_dictionary(core),
+        "stdlib_class_list" => stdlib_list(case, core),
+        "stdlib_class_set" => stdlib_set(core),
+        "stdlib_class_tuple" => stdlib_tuple(case, core),
+        _ if threading_parts(case).is_some() => {
+            threading(case, core, threading_parts(case).unwrap_or(&[]));
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Cases whose pin is the module shape alone: which top-level bindings became
+/// fields (with their literal values) and which became methods.
+fn check_shapes(case: &str, core: &Core) -> bool {
+    match case {
+        "boundary_deeply_nested" => module_shape(core, &[], "~{'result4' => 0, 'result5' => 0}~"),
+        "boundary_long_identifiers" => module_shape(
+            core,
+            &[
+                "'thisIsAVeryLongIdentifierNameThatTestsTheParserAbilityToHandleExtremelyLongVariableNamesWithoutIssues'=42",
+                "'longString'=str(213)",
+            ],
+            "~{}~",
+        ),
+        "comment_handling" => module_shape(
+            core,
+            &["'x'=5", "'y'=10", "'a'=1", "'b'=2"],
+            "~{'block' => 0}~",
+        ),
+        "expect_directive" => module_shape(core, &["'tempVar'=99"], "~{}~"),
+        "whitespace_handling" => {
+            module_shape(core, &["'z'=100", "'leadingSpace'=42"], "~{}~");
+        }
+        "control_flow_mutations" => module_shape(
+            core,
+            &[
+                "'count'=0",
+                "'count2'=10",
+                "'sum'=0",
+                "'product'=1",
+                "'i'=1",
+                "'counter'=0",
+                "'total'=0",
+                "'arraySum'=0",
+                "'evenCount'=0",
+            ],
+            "~{}~",
+        ),
+        "future_string_interpolation" => module_shape(
+            core,
+            &[
+                "'name'=str(5)",
+                "'age'=25",
+                "'firstName'=str(3)",
+                "'lastName'=str(5)",
+                "'emojiVar'=str(4)",
+                "'count'=10",
+                "'plain'=str(13)",
+            ],
+            "~{}~",
+        ),
+        "string_operations" => module_shape(
+            core,
+            &[
+                "'greeting'=str(5)",
+                "'name'=str(5)",
+                "'padded'=str(9)",
+                "'empty'=str(0)",
+                "'csv'=str(7)",
+            ],
+            "~{}~",
+        ),
+        "ws_stdlib_integer" => module_shape(core, &["'intDiv'=17", "'isEqual'=7"], "~{}~"),
+        "ws_stdlib_nil_object" => module_shape(
+            core,
+            &[
+                "'value'=42",
+                "'value2'=10",
+                "'userName'=str(5)",
+                "'userInput'=42",
+                "'maybeNumber'=7",
+            ],
+            "~{}~",
+        ),
+        "ws_stdlib_string" => {
+            module_shape(core, &["'greeting'=str(5)", "'name'=str(5)"], "~{}~");
+        }
+        _ => return false,
     }
     true
 }
@@ -1108,4 +1269,1009 @@ fn unicode_string_literals(core: &Core) {
             "a non-ASCII literal is its exact UTF-8 byte sequence",
         );
     }
+}
+
+// ---- Batch 3 ----------------------------------------------------------------
+
+/// The module's *shape*: which top-level bindings became actor fields (with
+/// their literal default values) and which became methods. A top-level
+/// `name := <literal>` is a field, `name := [ ... ]` is a method, and anything
+/// else (a send, an operator expression) is dropped. These cases exist to pin
+/// exactly that classification, not the boilerplate around it.
+///
+/// Fields are rendered `'name'=value`, with a string literal as `str(N)` for
+/// its N bytes; `methods` is the `method_table/0` body.
+#[track_caller]
+fn module_shape(core: &Core, fields: &[&str], methods: &str) {
+    let init = core.function("'init'/1");
+    let state = init
+        .split_once("let DefaultState = ~{")
+        .and_then(|(_, rest)| rest.split_once("}~"))
+        .map_or_else(|| panic!("no DefaultState in init/1:\n{init}"), |(s, _)| s);
+    let actual: Vec<String> = state
+        .lines()
+        .map(|l| l.trim().trim_start_matches(", "))
+        .filter(|l| !l.is_empty() && !l.starts_with("'__"))
+        .map(|l| {
+            let (key, value) = l.split_once(" => ").expect("`key => value` state line");
+            if value.starts_with("{'beamtalk_string'") {
+                format!("{key}=str({})", value.matches("#<").count())
+            } else {
+                format!("{key}={value}")
+            }
+        })
+        .collect();
+    assert_eq!(actual, fields, "top-level bindings that became fields");
+    let table = core
+        .function("'method_table'/0")
+        .lines()
+        .nth(1)
+        .unwrap_or("")
+        .trim();
+    assert_eq!(
+        table, methods,
+        "top-level block bindings that became methods"
+    );
+}
+
+/// A send in an actor method is the ordinary `beamtalk_message_dispatch:send`
+/// on the receiver read from the actor state cell: no future wrapper, no
+/// special lowering for `await`.
+fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)) {
+    let clause = core.dispatch_clause(selector);
+    assert_in_order(
+        clause,
+        &[
+            &format!(
+                "call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('{field}', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))"
+            ),
+            send,
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "a send reads its receiver from the state cell and replies with the result",
+    );
+    assert_lacks(
+        clause,
+        "'beamtalk_future'",
+        "no future wrapper around the send",
+    );
+}
+
+/// A cascade evaluates its receiver once and sends every message to it; the
+/// cascade's value is the last message's result.
+fn cascades(core: &Core) {
+    let clause = core.dispatch_clause("runCascade");
+    assert_eq!(
+        clause.matches("call 'maps':'get'('counter'").count(),
+        1,
+        "the cascade receiver is read once:\n{clause}"
+    );
+    assert_in_order(
+        clause,
+        &[
+            "let _Receiver@",
+            "let _ = call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'increment', [])",
+            "let _ = call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'increment', [])",
+            " in call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'getValue', [])",
+        ],
+        "increment, increment, then getValue as the cascade's value",
+    );
+}
+
+/// `value := 0` is a field with its default and `increment := [...]` a method;
+/// `counter := Counter spawn` is a send, so it is dropped.
+fn actor_spawn(core: &Core) {
+    module_shape(core, &["'value'=0"], "~{'increment' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &[
+            "call 'maps':'put'('value', _ASVal@",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "the field write goes through the actor cell",
+    );
+}
+
+/// An assigning method writes the cell once and replies with the value read
+/// after the write; a reading method never writes it.
+fn actor_state_mutation(core: &Core) {
+    module_shape(
+        core,
+        &["'value'=0"],
+        "~{'increment' => 0, 'getValue' => 0}~",
+    );
+    let increment = core.dispatch_clause("increment");
+    assert_eq!(
+        increment
+            .matches("call 'erlang':'put'('$bt_actor_state'")
+            .count(),
+        1,
+        "one field write is one cell put:\n{increment}"
+    );
+    assert_in_order(
+        increment,
+        &[
+            "call 'erlang':'put'('$bt_actor_state'",
+            "let _CellReply = call 'maps':'get'('value'",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "`^self.value` after the write reads the updated field and replies",
+    );
+    assert_lacks(
+        core.dispatch_clause("getValue"),
+        "call 'erlang':'put'('$bt_actor_state'",
+        "a pure read never writes the cell",
+    );
+}
+
+/// An actor class with state and two methods: fields, methods, and the
+/// assignment's value as the reply.
+fn class_definition(core: &Core) {
+    module_shape(
+        core,
+        &["'value'=0"],
+        "~{'increment' => 0, 'getValue' => 0}~",
+    );
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &[
+            "let _CellReply = let _ASVal@",
+            "call 'erlang':'put'('$bt_actor_state'",
+            "in _ASVal@",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "an assignment as the last expression replies with the assigned value",
+    );
+    assert_has(
+        core.dispatch_clause("getValue"),
+        "let _CellReply = call 'maps':'get'('value'",
+        "`^self.value` replies with the field",
+    );
+}
+
+/// A block-valued binding with an empty body (`[]`, with or without
+/// whitespace/newlines) is a method that replies with `Self`.
+fn empty_blocks(core: &Core) {
+    module_shape(
+        core,
+        &[],
+        "~{'empty' => 0, 'emptyWithSpace' => 0, 'emptyWithNewlines' => 0}~",
+    );
+    for selector in ["empty", "emptyWithSpace", "emptyWithNewlines"] {
+        assert_has(
+            core.dispatch_clause(selector),
+            "let _CellReply = Self in",
+            "an empty block body replies with `Self`",
+        );
+    }
+}
+
+// ---- Batch 4 ----------------------------------------------------------------
+
+/// `numbers := [1, 2, 3, 4, 5]` is a block binding, so it is the method
+/// `numbers`; its body is the comma-separated expression sequence, replying
+/// with `1`. The list operations that follow in these sources are dropped
+/// (their receivers and results are not literals or blocks), so the module is
+/// just this method and any literal fields.
+fn numbers_method(core: &Core, fields: &[&str]) {
+    module_shape(core, fields, "~{'numbers' => 0}~");
+    assert_has(
+        core.dispatch_clause("numbers"),
+        "let _CellReply = 1 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        "`numbers` replies with its first element and does not touch the state",
+    );
+}
+
+/// Blocks bound at the top level lose their outer brackets: a block with
+/// parameters is a method of that arity, a block without is a unary method,
+/// and a nested block is a closure in the reply.
+fn nested_blocks(core: &Core) {
+    module_shape(
+        core,
+        &[],
+        "~{'outerBlock' => 0, 'deeplyNested' => 0, 'blockWithNested' => 1}~",
+    );
+    let outer = core.dispatch_clause("outerBlock");
+    assert_has(
+        outer,
+        "let _CellReply = fun (_x@",
+        "`[[:x | x + 1]]` replies with the inner one-argument closure",
+    );
+    assert_has(
+        core.dispatch_clause("deeplyNested"),
+        "let _CellReply = fun () -> fun () -> 42 in",
+        "`[[[42]]]` replies with two nested zero-argument closures",
+    );
+    let with_nested = core.dispatch_clause("blockWithNested");
+    assert_in_order(
+        with_nested,
+        &[
+            "<[_x@",
+            "let Inner@ = fun (_y@",
+            "call 'erlang':'is_function'(_ValRecv@",
+            "apply _ValRecv@",
+            "<_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}",
+        ],
+        "an inner block is bound to a local and applied; a wrong arity replies bad_arity",
+    );
+}
+
+/// Zero-argument blocks: a constant, a read of a captured field, a condition,
+/// all as unary methods replying with the block body.
+fn blocks_no_args(core: &Core) {
+    module_shape(
+        core,
+        &["'outer'=10"],
+        "~{'noArgs' => 0, 'captureBlock' => 0, 'condition' => 0, 'block1' => 0, 'block2' => 0, 'block3' => 0}~",
+    );
+    assert_has(
+        core.dispatch_clause("noArgs"),
+        "let _CellReply = 42 in",
+        "`[42]` replies with 42",
+    );
+    assert_in_order(
+        core.dispatch_clause("captureBlock"),
+        &[
+            "call 'maps':'get'('outer', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+            "call 'erlang':'+'(_BinLeft@",
+        ],
+        "`[outer + 5]` reads the captured field from the actor cell, then adds",
+    );
+    assert_in_order(
+        core.dispatch_clause("condition"),
+        &[
+            "call 'maps':'get'('counter', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+            "call 'erlang':'>'(_BinLeft@",
+        ],
+        "`[counter > 0]` compares the field read",
+    );
+    assert_has(
+        core.dispatch_clause("block1"),
+        "let _CellReply = 1 in",
+        "`[1]` replies with 1",
+    );
+}
+
+/// `x + y * 2` parses with `*` binding tighter than `+`: the product is the
+/// right operand of the sum. The sum is wrapped in a coercion `try`; the
+/// product (its operand check is `is_number`) is the inner computation.
+fn binary_operators(core: &Core) {
+    module_shape(core, &["'x'=10", "'y'=3"], "~{'blockWithOp' => 2}~");
+    assert_in_order(
+        core.dispatch_clause("blockWithOp"),
+        &[
+            "<[_x@",
+            "let _BinLeft@",
+            "= _y@",
+            "= 2 in case call 'erlang':'is_number'(_BinLeft@",
+            "call 'erlang':'*'(_BinLeft@",
+            "try call 'erlang':'+'(_BinLeft@",
+            "'plusFromNumber:'",
+        ],
+        "`x + y * 2` multiplies y by 2 first, then adds it to x with number coercion",
+    );
+}
+
+/// A unary message on a block parameter is an ordinary send (no inline
+/// arithmetic for `negated`), in a one-argument method.
+fn unary_operators(core: &Core) {
+    module_shape(core, &["'counter'=0"], "~{'blockUnary' => 1}~");
+    assert_in_order(
+        core.dispatch_clause("blockUnary"),
+        &[
+            "<[_x@",
+            "call 'beamtalk_message_dispatch':'send'(_x@",
+            "'negated', [])",
+        ],
+        "`[:x | x negated]` sends `negated` to its parameter",
+    );
+}
+
+/// Block bindings with 0, 1 and 2 parameters become methods of that arity
+/// whose body is the block body; a captured field is read from the cell.
+fn ws_stdlib_block(core: &Core) {
+    module_shape(
+        core,
+        &["'counter'=0", "'outer'=10"],
+        "~{'block' => 0, 'increment' => 1, 'add' => 2, 'captureBlock' => 0}~",
+    );
+    assert_has(
+        core.dispatch_clause("block"),
+        "let _CellReply = 42 in",
+        "`[42]` replies with 42",
+    );
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &["<[_x@", "call 'erlang':'+'(_BinLeft@"],
+        "`[:x | x + 1]` is a one-argument method adding 1",
+    );
+    assert_in_order(
+        core.dispatch_clause("add"),
+        &["<[_x@", ", _y@", "]> when 'true' ->", "'plusFromNumber:'"],
+        "`[:x :y | x + y]` is a two-argument method with number coercion",
+    );
+    assert_in_order(
+        core.dispatch_clause("captureBlock"),
+        &["call 'maps':'get'('outer', ", "call 'erlang':'+'(_BinLeft@"],
+        "`[outer + 5]` reads the captured field, then adds",
+    );
+}
+
+// ---- Batch 5 ----------------------------------------------------------------
+
+/// Which top-level construct a [`Part`] names.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// A `<'selector'> when 'true' ->` clause of the actor `dispatch/4`.
+    Clause,
+    /// A top-level function, by its `'name'/N` head.
+    Function,
+}
+
+/// A user-written method of a case: how to find it, its selector or head, and
+/// the threading features its lowering must have.
+type Part = (Kind, &'static str, &'static [&'static str]);
+
+/// The threading features a lowered method can show, in the order they are
+/// listed. Together they identify the threading mode a method took
+/// (ADR 0111 A3): a fold or loop, a bare `_AccSt` accumulator, the map-shaped
+/// `StateAcc` (`'__local__` keys), an actor cell write, or an NLR throw.
+const FEATURES: &[(&str, &str)] = &[
+    ("cellput", "call 'erlang':'put'('$bt_actor_state'"),
+    ("foldl", "call 'lists':'foldl'"),
+    ("letrec", "letrec "),
+    ("localmap", "'__local__"),
+    ("accst", "_AccSt"),
+    ("nlr", "'$bt_nlr'"),
+    ("view", "'beamtalk_actor_state':'view'"),
+    ("apstate", "'beamtalk_actor_state':'put'(Self"),
+];
+
+/// Names of the [`FEATURES`] present in `text`.
+fn present_features(text: &str) -> Vec<&'static str> {
+    FEATURES
+        .iter()
+        .filter(|(_, needle)| text.contains(needle))
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+/// For a threading-matrix case, asserts each user method's feature set by
+/// name, then snapshots just those methods (option (b) of BT-6050) as
+/// `{case}_codegen_methods`, so the exact lowering is still reviewable without
+/// the 35-80 KB of module boilerplate around it.
+fn threading(case: &str, core: &Core, parts: &[Part]) {
+    let mut methods = String::new();
+    for (kind, name, expected) in parts {
+        let text = match kind {
+            Kind::Clause => core.dispatch_clause(name),
+            Kind::Function => core.function(name),
+        };
+        assert_eq!(
+            present_features(text),
+            *expected,
+            "{case}: threading features of `{name}`:\n{text}"
+        );
+        writeln!(methods, "== {name}\n{text}\n").expect("write to String");
+    }
+    snapshot_function(case, "methods", &methods);
+}
+
+const ACTOR_CONDITIONAL_FIELD_MUTATIONS_PARTS: &[Part] = &[
+    (Kind::Clause, "incrementIf:", &["cellput", "apstate"]),
+    (Kind::Clause, "decrementIfNot:", &["cellput", "apstate"]),
+    (Kind::Clause, "setByFlag:", &["cellput", "apstate"]),
+    (Kind::Clause, "setTagIfPresent:", &["apstate"]),
+    (Kind::Clause, "localConditional:", &["localmap"]),
+];
+
+/// The threading case table: per case, each user method and its features.
+fn threading_parts(case: &str) -> Option<&'static [Part]> {
+    Some(match case {
+        "actor_conditional_field_mutations" => ACTOR_CONDITIONAL_FIELD_MUTATIONS_PARTS,
+        "actor_list_ops_no_mutation" => ACTOR_LIST_OPS_NO_MUTATION_PARTS,
+        "foldl_bare_accumulator" => FOLDL_BARE_ACCUMULATOR_PARTS,
+        "foldl_bare_accumulator_actor" => FOLDL_BARE_ACCUMULATOR_ACTOR_PARTS,
+        "foldl_bare_accumulator_value" => FOLDL_BARE_ACCUMULATOR_VALUE_PARTS,
+        "foldl_stateacc_fallbacks" => FOLDL_STATEACC_FALLBACKS_PARTS,
+        "foldl_tuple_acc_actor" => FOLDL_TUPLE_ACC_ACTOR_PARTS,
+        "letrec_direct_params_value_and_class" => LETREC_DIRECT_PARAMS_VALUE_AND_CLASS_PARTS,
+        "letrec_field_write_actor" => LETREC_FIELD_WRITE_ACTOR_PARTS,
+        "letrec_stateacc_fallbacks" => LETREC_STATEACC_FALLBACKS_PARTS,
+        "while_true_simple" => WHILE_TRUE_SIMPLE_PARTS,
+        _ => return None,
+    })
+}
+
+const ACTOR_LIST_OPS_NO_MUTATION_PARTS: &[Part] = &[
+    (Kind::Clause, "checkAny", &[]),
+    (Kind::Clause, "checkAll", &[]),
+    (Kind::Clause, "findFirst", &[]),
+    (Kind::Clause, "findOrFall", &[]),
+    (Kind::Clause, "countEvens", &[]),
+    (Kind::Clause, "doubled", &[]),
+    (Kind::Clause, "smallOnes", &[]),
+    (Kind::Clause, "bigOnes", &[]),
+    (Kind::Clause, "split", &[]),
+    (Kind::Clause, "grouped", &[]),
+    (Kind::Clause, "sumAll", &["foldl"]),
+    (Kind::Clause, "selected", &[]),
+    (Kind::Clause, "rejected", &[]),
+    (Kind::Clause, "iterated", &[]),
+    (Kind::Clause, "collected", &[]),
+];
+const FOLDL_BARE_ACCUMULATOR_PARTS: &[Part] = &[
+    (Kind::Function, "'oneLocal:'/2", &["foldl", "accst"]),
+    (Kind::Function, "'twoLocals:'/2", &["foldl", "accst"]),
+    (
+        Kind::Function,
+        "'keyed:'/2",
+        &["foldl", "localmap", "accst"],
+    ),
+    (
+        Kind::Function,
+        "'collecting:'/2",
+        &["foldl", "localmap", "accst"],
+    ),
+];
+const FOLDL_BARE_ACCUMULATOR_ACTOR_PARTS: &[Part] = &[
+    (Kind::Clause, "oneLocal:", &["foldl", "localmap", "accst"]),
+    (Kind::Clause, "closure:", &["foldl", "localmap", "accst"]),
+    (Kind::Function, "'class_oneLocal:'/2", &["foldl", "accst"]),
+    (Kind::Function, "'class_twoLocals:'/2", &["foldl", "accst"]),
+];
+const FOLDL_BARE_ACCUMULATOR_VALUE_PARTS: &[Part] = &[
+    (Kind::Function, "'oneLocal:'/2", &["foldl", "accst"]),
+    (Kind::Function, "'readsField:'/2", &["foldl", "accst"]),
+    (Kind::Function, "'twoLocals:'/2", &["foldl", "accst"]),
+    (Kind::Function, "'base'/1", &[]),
+    (Kind::Function, "'withBase:'/2", &[]),
+];
+const FOLDL_STATEACC_FALLBACKS_PARTS: &[Part] = &[
+    (
+        Kind::Clause,
+        "controlFlowMutationFallback:",
+        &["cellput", "foldl", "localmap", "accst", "apstate"],
+    ),
+    (
+        Kind::Clause,
+        "destructureLastExprFallback:",
+        &["foldl", "localmap", "accst"],
+    ),
+    (
+        Kind::Clause,
+        "nestedListOpInConditional:with:",
+        &["foldl", "localmap", "accst"],
+    ),
+];
+const FOLDL_TUPLE_ACC_ACTOR_PARTS: &[Part] = &[
+    (Kind::Clause, "sumDo:", &["foldl", "localmap", "accst"]),
+    (
+        Kind::Clause,
+        "countedCollect:",
+        &["foldl", "localmap", "accst"],
+    ),
+    (
+        Kind::Clause,
+        "countedSelect:",
+        &["foldl", "localmap", "accst"],
+    ),
+    (
+        Kind::Clause,
+        "countedReject:",
+        &["foldl", "localmap", "accst"],
+    ),
+    (Kind::Clause, "totalInject:", &["foldl"]),
+    (
+        Kind::Clause,
+        "firstOver:in:",
+        &["foldl", "localmap", "accst"],
+    ),
+    (Kind::Clause, "anyOver:in:", &["foldl", "localmap", "accst"]),
+    (
+        Kind::Clause,
+        "takeUnder:in:",
+        &["foldl", "localmap", "accst"],
+    ),
+];
+const LETREC_DIRECT_PARAMS_VALUE_AND_CLASS_PARTS: &[Part] = &[
+    (Kind::Function, "'countUpTo:'/2", &["letrec", "localmap"]),
+    (Kind::Function, "'sumTo:'/2", &["letrec", "localmap"]),
+];
+const LETREC_FIELD_WRITE_ACTOR_PARTS: &[Part] = &[
+    (Kind::Clause, "sumTo:", &["cellput", "letrec", "localmap"]),
+    (
+        Kind::Clause,
+        "countWhile:",
+        &["cellput", "letrec", "localmap"],
+    ),
+    (
+        Kind::Clause,
+        "accumulateBy:",
+        &["cellput", "letrec", "localmap"],
+    ),
+    (
+        Kind::Clause,
+        "sumToAdding:",
+        &["cellput", "letrec", "localmap"],
+    ),
+    (
+        Kind::Clause,
+        "countWhileAdding:",
+        &["cellput", "letrec", "localmap"],
+    ),
+    (
+        Kind::Clause,
+        "accumulateByAdding:",
+        &["cellput", "letrec", "localmap"],
+    ),
+];
+const LETREC_STATEACC_FALLBACKS_PARTS: &[Part] = &[
+    (Kind::Clause, "bump", &["cellput"]),
+    (Kind::Clause, "shouldContinue", &[]),
+    (Kind::Clause, "selfSendFallback", &["letrec", "localmap"]),
+    (
+        Kind::Clause,
+        "conditionStateEffectsFallback",
+        &["cellput", "letrec", "localmap"],
+    ),
+    (
+        Kind::Clause,
+        "controlFlowMutationsFallback:",
+        &["cellput", "letrec", "localmap", "apstate"],
+    ),
+    (
+        Kind::Clause,
+        "nestedListOpCrossScopeFallback:",
+        &["cellput", "foldl", "letrec", "localmap", "accst"],
+    ),
+];
+const WHILE_TRUE_SIMPLE_PARTS: &[Part] = &[
+    (Kind::Clause, "test", &["letrec", "localmap"]),
+    (Kind::Clause, "testLocal", &["letrec", "localmap"]),
+    (Kind::Clause, "testBlockParam", &["letrec", "localmap"]),
+    (
+        Kind::Clause,
+        "testBlockParamWhileFalse",
+        &["letrec", "localmap"],
+    ),
+    (Kind::Clause, "testTimesRepeat", &["letrec", "localmap"]),
+    (
+        Kind::Clause,
+        "testTimesRepeatBlockParam",
+        &["letrec", "localmap"],
+    ),
+    (Kind::Clause, "testToDo", &["letrec", "localmap"]),
+    (Kind::Clause, "testToDoBlockParam", &["letrec", "localmap"]),
+];
+
+/// BT-6011/6023: a legacy top-level block lowers in cell mode, as a method of
+/// the module's actor. `self ping`-style sends and the rest below are the
+/// shapes it must keep lowering to.
+fn legacy_self_send(core: &Core) {
+    module_shape(core, &[], "~{'ping' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("ping"),
+        &[
+            "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'pong', [])",
+            "call 'beamtalk_exception_handler':'reraise'(",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "a `self` send in a legacy block goes through the actor's own dispatch and re-raises failures",
+    );
+}
+
+/// A `self` cascade sends both messages to `Self`, in order.
+fn legacy_self_cascade(core: &Core) {
+    module_shape(core, &[], "~{'both' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("both"),
+        &[
+            "let _Receiver@",
+            "= Self in",
+            "'record:', [1])",
+            "'record:', [2])",
+        ],
+        "a legacy-block `self` cascade sends record: 1 then record: 2 to Self",
+    );
+}
+
+/// `self error:` raises a `user_error` on `Self`'s class.
+fn legacy_self_error(core: &Core) {
+    module_shape(core, &[], "~{'fail' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("fail"),
+        &[
+            "let _Obj@",
+            "= Self in",
+            "call 'beamtalk_primitive':'class_of'(_Obj@",
+            "call 'beamtalk_error':'new'('user_error', _Class@",
+            "call 'beamtalk_error':'with_message'(",
+            "call 'beamtalk_error':'raise'(",
+        ],
+        "a legacy-block `self error:` raises a user_error carrying the message",
+    );
+}
+
+/// A `super` send resolves against the module's own class via the actor-state
+/// helper.
+fn legacy_super_send(core: &Core) {
+    module_shape(core, &[], "~{'parent' => 0}~");
+    assert_has(
+        core.dispatch_clause("parent"),
+        "call 'beamtalk_actor_state':'super_send'(Self, State, 'LegacyBlockSuperSend', 'foo', [])",
+        "a legacy-block `super foo` is a super_send naming the module's class",
+    );
+}
+
+/// A field write whose value is control flow that itself writes a field: the
+/// inner write (`b`) happens in the taken arm, then the outer (`a`) with the
+/// branch's value; the non-inline fallback writes through `put(Self, ..)`.
+fn legacy_cf_field_write(core: &Core) {
+    module_shape(core, &[], "~{'bump' => 0}~");
+    let bump = core.dispatch_clause("bump");
+    assert_in_order(
+        bump,
+        &[
+            "let _Cond@",
+            "call 'maps':'put'('b', _ASVal@",
+            "<'false'> when 'true' -> 3",
+            "call 'maps':'put'('a', _ASVal@",
+        ],
+        "the nested field write (b) lands in the true arm before the outer write (a)",
+    );
+    assert_has(
+        bump,
+        "call 'beamtalk_actor_state':'put'(Self, 'b', _ASVal@",
+        "the closure fallback writes b through `put(Self, ..)`",
+    );
+}
+
+/// A stored block that writes a field is a method writing the cell; calling it
+/// with `value` applies it when its arity is 0 and rejects arity 1.
+fn legacy_tier2_call(core: &Core) {
+    module_shape(core, &[], "~{'inc' => 0, 'run' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("inc"),
+        &[
+            "call 'maps':'get'('n', ",
+            "call 'erlang':'put'('$bt_actor_state'",
+            "call 'maps':'put'('n', _ASVal@",
+        ],
+        "`inc` reads n, then writes n back through the actor cell",
+    );
+    assert_in_order(
+        core.dispatch_clause("run"),
+        &[
+            "call 'maps':'get'('inc', ",
+            "call 'erlang':'is_function'(_ValRecv@",
+            "apply _ValRecv@",
+            "call 'beamtalk_error':'new'('stateful_block_dispatch', 'Block')",
+        ],
+        "`inc value` applies a 0-arity block and rejects a 1-arity block with stateful_block_dispatch",
+    );
+}
+
+/// An evaluated literal block that writes a field captures the state, reads and
+/// writes through `get/put(Self, ..)`, and is applied immediately.
+fn legacy_tier2_literal(core: &Core) {
+    module_shape(core, &[], "~{'run' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("run"),
+        &[
+            "let _ASCapture@",
+            "call 'beamtalk_actor_state':'take'()",
+            "call 'beamtalk_actor_state':'get'(Self, 'n', _ASCapture@",
+            "call 'beamtalk_actor_state':'put'(Self, 'n', _ASVal@",
+            "apply _Fun@",
+        ],
+        "a literal block capturing state reads and writes n via get/put and is applied at once",
+    );
+}
+
+/// Only the first class in `main.bt` (`Snapshot`) is generated as functions,
+/// though both classes are declared in the module attributes: the
+/// `AnnotatedLocalVarDemo` methods with local type annotations never reach
+/// codegen, so what this pins is the typed value class.
+fn annotated_local_vars(core: &Core) {
+    let attrs = attributes(core);
+    assert_has(
+        attrs,
+        "'beamtalk_class' = [{'Snapshot', 'Value'}, {'AnnotatedLocalVarDemo', 'Value'}]",
+        "both classes are declared",
+    );
+    assert_has(
+        attrs,
+        "[{{'eventId', 1}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'map', 'any'}]}, {'type', 0, 'integer', []}]}]}]",
+        "the typed `eventId -> Integer` accessor has an integer-returning spec",
+    );
+    assert_has(
+        core.function("'new'/0"),
+        "~{'$beamtalk_class' => 'Snapshot', 'eventId' => 0}~",
+        "`field: eventId :: Integer = 0` is the default state",
+    );
+    assert_lacks(
+        core.text,
+        "'simpleAnnotation'/",
+        "the annotated-local methods are not generated (see PR notes)",
+    );
+}
+
+/// The module's exported non-boilerplate functions, in order.
+fn user_exports(core: &Core) -> Vec<String> {
+    let header = core
+        .text
+        .lines()
+        .next()
+        .and_then(|l| l.split_once(" ["))
+        .map_or("", |(_, list)| list);
+    header
+        .trim_end_matches(']')
+        .split(", ")
+        .filter(|e| {
+            ![
+                "'dispatch'",
+                "'has_method'",
+                "'has_method_local'",
+                "'superclass'",
+            ]
+            .iter()
+            .any(|b| e.starts_with(b))
+                && ![
+                    "'register_class'",
+                    "'__beamtalk_meta'",
+                    "'module_info'",
+                    "'__is_slot'",
+                ]
+                .iter()
+                .any(|b| e.starts_with(b))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The exports of a stdlib value-type fixture are exactly its declared
+/// methods, in declaration order, and the module is a value type, not a
+/// `gen_server`.
+#[track_caller]
+fn assert_value_type_exports(core: &Core, expected: &[&str]) {
+    assert_eq!(
+        user_exports(core),
+        expected,
+        "exported methods of the value-type module"
+    );
+    assert_lacks(
+        core.text,
+        "'behaviour' = ['gen_server']",
+        "a stdlib class compiles as a value type, not a gen_server",
+    );
+    assert_lacks(core.text, "'init'/1 =", "no gen_server init/1");
+}
+
+/// Dictionary is a sealed `Object` value type backed by Erlang maps: `new/0`
+/// is the empty map, `new/1` returns its argument, and every `@primitive`
+/// method is a direct call to the module function from `dispatch/3`.
+fn stdlib_dictionary(core: &Core) {
+    assert_value_type_exports(
+        core,
+        &[
+            "'new'/0",
+            "'new'/1",
+            "'size'/1",
+            "'keys'/1",
+            "'values'/1",
+            "'at:'/2",
+            "'at:ifAbsent:'/3",
+            "'at:put:'/3",
+            "'includesKey:'/2",
+            "'removeKey:'/2",
+            "'merge:'/2",
+            "'keysAndValuesDo:'/2",
+        ],
+    );
+    assert_has(
+        core.function("'new'/0"),
+        "~{}~",
+        "`Dictionary new` is the empty map",
+    );
+    assert_has(
+        core.function("'new'/1"),
+        "InitArgs",
+        "`Dictionary new:` returns its argument",
+    );
+    let dispatch = core.function("'dispatch'/3");
+    assert_in_order(
+        dispatch,
+        &[
+            "<'size'> when 'true' ->",
+            "call 'stdlib_class_dictionary':'size'(Self)",
+            "<'at:'> when 'true' ->",
+            "call 'stdlib_class_dictionary':'at:'(Self, DispArg0)",
+        ],
+        "dispatch/3 maps each primitive selector to a direct module call",
+    );
+}
+
+/// List is a sealed `Object` value type backed by Erlang lists: `new/0` is
+/// `[]`. `indexOf:` is plain Beamtalk with a non-local return from inside a
+/// fold, and it and `eachWithIndex:` carry a `nil` return spec.
+fn stdlib_list(case: &str, core: &Core) {
+    assert_has(
+        core.function("'new'/0"),
+        "[]",
+        "`List new` is the empty list",
+    );
+    let exports = user_exports(core);
+    assert_eq!(
+        exports.len(),
+        38,
+        "List fixture exports 38 methods: {exports:?}"
+    );
+    for method in [
+        "'size'/1",
+        "'do:'/2",
+        "'collect:'/2",
+        "'inject:into:'/3",
+        "'indexOf:'/2",
+    ] {
+        assert!(exports.iter().any(|e| e == method), "{method} exported");
+    }
+    assert_value_type_exports(
+        core,
+        &exports.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let index_of = core.function("'indexOf:'/2");
+    assert_nlr_frame(
+        index_of,
+        "indexOf: returns from inside the fold with a non-local return",
+    );
+    assert_has(
+        index_of,
+        "call 'lists':'foldl'",
+        "indexOf: folds over the list",
+    );
+    let attrs = attributes(core);
+    for selector in ["indexOf:", "eachWithIndex:"] {
+        assert_has(
+            attrs,
+            &format!(
+                "[{{{{'{selector}', 2}}, [{{'type', 0, 'fun', [{{'type', 0, 'product', [{{'type', 0, 'map', 'any'}}, {{'type', 0, 'any', []}}]}}, {{'atom', 0, 'nil'}}]}}]}}]"
+            ),
+            "a method returning nil by fallthrough has a nil spec",
+        );
+    }
+    snapshot_function(
+        case,
+        "methods",
+        &format!("{}\n{}", index_of, core.function("'eachWithIndex:'/2")),
+    );
+}
+
+/// Set is a sealed `Value` value type: `new/0` is the map with its default
+/// `elements` list, and the module exports its declared methods.
+fn stdlib_set(core: &Core) {
+    assert_value_type_exports(
+        core,
+        &[
+            "'new'/0",
+            "'new'/1",
+            "'size'/1",
+            "'isEmpty'/1",
+            "'includes:'/2",
+            "'add:'/2",
+            "'remove:'/2",
+            "'union:'/2",
+            "'intersection:'/2",
+            "'difference:'/2",
+            "'isSubsetOf:'/2",
+            "'asList'/1",
+            "'fromList:'/2",
+            "'do:'/2",
+            "'elements'/1",
+            "'withElements:'/2",
+            "'class_elements:'/2",
+        ],
+    );
+    assert_has(
+        core.function("'new'/0"),
+        "~{'$beamtalk_class' => 'Set', 'elements' => []}~",
+        "`Set new` is the map with an empty `elements` list",
+    );
+    assert_has(
+        attributes(core),
+        "'beamtalk_class' = [{'Set', 'Value'}]",
+        "Set is declared a Value class",
+    );
+}
+
+/// Replaces every run of `#<N>(8,1,'integer',['unsigned'|['big']])` byte
+/// segments with `<BYTES>`, so a method that builds error strings can be read
+/// and snapshotted without pages of byte lists.
+fn collapse_byte_lists(text: &str) -> String {
+    let segment = "(8,1,'integer',['unsigned'|['big']])";
+    let mut out = String::with_capacity(text.len() / 4);
+    let mut rest = text;
+    while let Some(i) = rest.find("#<") {
+        let tail = &rest[i..];
+        let digits = tail[2..].chars().take_while(char::is_ascii_digit).count();
+        let after_digits = &tail[2 + digits..];
+        if digits > 0 && after_digits.starts_with(&format!(">{segment}")) {
+            out.push_str(&rest[..i]);
+            out.push_str("<BYTES>");
+            let mut run = tail;
+            while let Some(r) = run.strip_prefix("#<").and_then(|r| {
+                let d = r.chars().take_while(char::is_ascii_digit).count();
+                r[d..]
+                    .strip_prefix(&format!(">{segment}"))
+                    .map(|r| r.strip_prefix(',').unwrap_or(r))
+            }) {
+                run = r;
+            }
+            rest = run;
+        } else {
+            out.push_str(&rest[..i + 2]);
+            rest = &rest[i + 2..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Tuple is a sealed `Object` value type backed by Erlang tuples: `new/0` is
+/// `{}`, `new/1` refuses with an `instantiation_error`, and `unwrap`,
+/// `unwrapOr:`, `unwrapOrElse:` are plain Beamtalk branching on `isOk`.
+fn stdlib_tuple(case: &str, core: &Core) {
+    assert_value_type_exports(
+        core,
+        &[
+            "'new'/0",
+            "'new'/1",
+            "'size'/1",
+            "'at:'/2",
+            "'isOk'/1",
+            "'isError'/1",
+            "'unwrap'/1",
+            "'unwrapOr:'/2",
+            "'unwrapOrElse:'/2",
+            "'asString'/1",
+        ],
+    );
+    assert_has(
+        core.function("'new'/0"),
+        "{}",
+        "`Tuple new` is the empty tuple",
+    );
+    assert_in_order(
+        core.function("'new'/1"),
+        &[
+            "call 'beamtalk_error':'new'('instantiation_error', 'Tuple')",
+            "call 'beamtalk_error':'with_selector'(Error0, 'new:')",
+            "call 'beamtalk_error':'raise'(",
+        ],
+        "`Tuple new:` raises an instantiation_error for selector new:",
+    );
+    let mut methods = String::new();
+    for head in ["'unwrap'/1", "'unwrapOr:'/2", "'unwrapOrElse:'/2"] {
+        let function = core.function(head);
+        assert_in_order(
+            function,
+            &[
+                "call 'bt@stdlib@tuple':'dispatch'('isOk', [], _TTaggedRecv@",
+                "case _Cond@",
+                "<'true'> when 'true' ->",
+            ],
+            "branches on `isOk` through a tagged-receiver dispatch",
+        );
+        writeln!(methods, "== {head}\n{}\n", collapse_byte_lists(function))
+            .expect("write to String");
+    }
+    assert_has(
+        core.function("'unwrapOrElse:'/2"),
+        "'value'",
+        "the fallback block is evaluated with value",
+    );
+    snapshot_function(case, "methods", &methods);
 }

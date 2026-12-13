@@ -745,6 +745,10 @@ struct TestPipeline {
     /// protocols, so a fixture/test `uses:` flattens a trait declared in a
     /// different fixture file (ADR 0127 §10a; BT-3625).
     fixture_protocol_defs: FixtureProtocolDefs,
+    /// The package every fixture and test file compiles against, built once by
+    /// `compile_fixtures` once the fixtures' own classes, protocols and aliases
+    /// are folded in. Empty until then.
+    package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     /// Fixture class-name to module-name index.
     fixture_class_index: HashMap<String, String>,
     /// Module names of pre-compiled fixtures (from `fixtures/` directory).
@@ -1321,6 +1325,7 @@ fn initialize_pipeline(
         all_alias_infos,
         protocol_infos: package_protocol_infos,
         fixture_protocol_defs: FixtureProtocolDefs::default(),
+        package: std::sync::Arc::default(),
         fixture_class_index: HashMap::new(),
         precompiled_modules: HashSet::new(),
         all_fixture_modules: Vec::new(),
@@ -1423,17 +1428,20 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
     // when referenced as a declared field type from another fixture/test
     // file — mirrors `protocol_infos` immediately above.
     pipeline.all_alias_infos.extend(fixture_alias_infos);
+    // Everything every test file and fixture compiles against is now known:
+    // build the package once and share it, rather than copying it per file.
+    pipeline.package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(pipeline.all_class_infos.clone())
+        .with_protocols(pipeline.protocol_infos.clone())
+        .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
+        .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
+        .with_aliases(pipeline.all_alias_infos.clone())
+        .into_shared();
 
     let fixture_hierarchy = ClassHierarchyContext {
         class_module_index: pipeline.class_module_index.clone(),
         class_superclass_index: pipeline.class_superclass_index.clone(),
-        package: beamtalk_core::semantic_analysis::PackageContext::new()
-            .with_classes(pipeline.all_class_infos.clone())
-            .with_protocols(pipeline.protocol_infos.clone())
-            .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
-            .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
-            .with_aliases(pipeline.all_alias_infos.clone())
-            .into_shared(),
+        package: std::sync::Arc::clone(&pipeline.package),
     };
     let fixtures_package = pipeline.current_package_for(&fixtures_dir);
     let precompiled = compile_fixtures_directory(
@@ -1620,13 +1628,7 @@ fn compile_single_test_file(
     let file_hierarchy = ClassHierarchyContext {
         class_module_index: file_class_index.clone(),
         class_superclass_index: file_super_index.clone(),
-        package: beamtalk_core::semantic_analysis::PackageContext::new()
-            .with_classes(pipeline.all_class_infos.clone())
-            .with_protocols(pipeline.protocol_infos.clone())
-            .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
-            .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
-            .with_aliases(pipeline.all_alias_infos.clone())
-            .into_shared(),
+        package: std::sync::Arc::clone(&pipeline.package),
     };
 
     // Handle deprecated @load directives as fallback.

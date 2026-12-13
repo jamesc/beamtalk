@@ -1,0 +1,77 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+== checkAny
+        <'checkAny'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@4 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@5 = fun (_n@7) -> let _BinLeft@8 = _n@7 in let _BinRight@9 = 3 in case call 'erlang':'is_number'(_BinLeft@8) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@8, _BinRight@9) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@8, '>', [_BinRight@9]) end in case call 'erlang':'is_list'(_temp@4) of <'true'> when 'true' -> call 'lists':'any'(_temp@5, _temp@4) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@4, 'anySatisfy:', [_temp@5]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== checkAll
+        <'checkAll'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@10 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@11 = fun (_n@13) -> let _BinLeft@14 = _n@13 in let _BinRight@15 = 0 in case call 'erlang':'is_number'(_BinLeft@14) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@14, _BinRight@15) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@14, '>', [_BinRight@15]) end in case call 'erlang':'is_list'(_temp@10) of <'true'> when 'true' -> call 'lists':'all'(_temp@11, _temp@10) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@10, 'allSatisfy:', [_temp@11]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== findFirst
+        <'findFirst'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@16 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@17 = fun (_n@19) -> let _BinLeft@20 = _n@19 in let _BinRight@21 = 3 in case call 'erlang':'is_number'(_BinLeft@20) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@20, _BinRight@21) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@20, '>', [_BinRight@21]) end in case call 'erlang':'is_list'(_temp@16) of <'true'> when 'true' -> call 'beamtalk_list':'detect'(_temp@16, _temp@17) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@16, 'detect:', [_temp@17]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== findOrFall
+        <'findOrFall'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@22 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@23 = fun (_n@25) -> let _BinLeft@26 = _n@25 in let _BinRight@27 = 10 in case call 'erlang':'is_number'(_BinLeft@26) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@26, _BinRight@27) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@26, '>', [_BinRight@27]) end in let _temp@28 = fun () -> 0 in call 'beamtalk_message_dispatch':'send'(_temp@22, 'detect:ifNone:', [_temp@23, _temp@28]) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== countEvens
+        <'countEvens'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@30 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@31 = fun (_n@33) -> let _BinLeft@34 = _n@33 in let _BinRight@35 = 2 in case call 'erlang':'is_number'(_BinLeft@34) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@34, _BinRight@35) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@34, '>', [_BinRight@35]) end in case call 'erlang':'is_list'(_temp@30) of <'true'> when 'true' -> let _temp@36 = call 'lists':'filter'(_temp@31, _temp@30) in call 'erlang':'length'(_temp@36) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@30, 'count:', [_temp@31]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== doubled
+        <'doubled'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@37 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@38 = fun (_n@40) -> [_n@40, _n@40] in case call 'erlang':'is_list'(_temp@37) of <'true'> when 'true' -> call 'lists':'flatmap'(_temp@38, _temp@37) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@37, 'flatMap:', [_temp@38]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== smallOnes
+        <'smallOnes'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@41 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@42 = fun (_n@44) -> let _BinLeft@45 = _n@44 in let _BinRight@46 = 4 in case call 'erlang':'is_number'(_BinLeft@45) of <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@45, _BinRight@46) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@45, '<', [_BinRight@46]) end in case call 'erlang':'is_list'(_temp@41) of <'true'> when 'true' -> call 'lists':'takewhile'(_temp@42, _temp@41) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@41, 'takeWhile:', [_temp@42]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== bigOnes
+        <'bigOnes'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@47 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@48 = fun (_n@50) -> let _BinLeft@51 = _n@50 in let _BinRight@52 = 3 in case call 'erlang':'is_number'(_BinLeft@51) of <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@51, _BinRight@52) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@51, '<', [_BinRight@52]) end in case call 'erlang':'is_list'(_temp@47) of <'true'> when 'true' -> call 'lists':'dropwhile'(_temp@48, _temp@47) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@47, 'dropWhile:', [_temp@48]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== split
+        <'split'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@53 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@54 = fun (_n@56) -> let _BinLeft@57 = _n@56 in let _BinRight@58 = 3 in case call 'erlang':'is_number'(_BinLeft@57) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@57, _BinRight@58) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@57, '>', [_BinRight@58]) end in case call 'erlang':'is_list'(_temp@53) of <'true'> when 'true' -> call 'beamtalk_list':'partition'(_temp@53, _temp@54) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@53, 'partition:', [_temp@54]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== grouped
+        <'grouped'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@59 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@60 = fun (_n@62) -> let _BinLeft@63 = _n@62 in let _BinRight@64 = 2 in case call 'erlang':'is_number'(_BinLeft@63) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@63, _BinRight@64) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@63, '>', [_BinRight@64]) end in case call 'erlang':'is_list'(_temp@59) of <'true'> when 'true' -> call 'beamtalk_list':'group_by'(_temp@59, _temp@60) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@59, 'groupBy:', [_temp@60]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== sumAll
+        <'sumAll'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@65 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@66 = case call 'erlang':'is_list'(_temp@65) of <'true'> when 'true' -> _temp@65 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@65) end in let _temp@67 = 0 in let _temp@68 = fun (N@, Acc@) -> let _BinLeft@70 = Acc@ in let _BinRight@71 = N@ in case call 'erlang':'is_number'(_BinLeft@70) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@70, _BinRight@71) of <_BinCoerceTry@72> -> _BinCoerceTry@72 catch <_BinCoerceType@73, _BinCoerceError@74, _BinCoerceStack@75> -> case {_BinCoerceType@73, _BinCoerceError@74} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@71) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@73, _BinCoerceError@74, _BinCoerceStack@75) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@71, 'plusFromNumber:', [_BinLeft@70], '+') end <_BinCoerceOther@76> when 'true' -> primop 'raw_raise'(_BinCoerceType@73, _BinCoerceError@74, _BinCoerceStack@75) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@70, '+', [_BinRight@71]) end in call 'lists':'foldl'(_temp@68, _temp@67, _temp@66) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== selected
+        <'selected'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@77 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@78 = fun (_n@80) -> let _BinLeft@81 = _n@80 in let _BinRight@82 = 3 in case call 'erlang':'is_number'(_BinLeft@81) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@81, _BinRight@82) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@81, '>', [_BinRight@82]) end in case call 'erlang':'is_list'(_temp@77) of <'true'> when 'true' -> call 'lists':'filter'(_temp@78, _temp@77) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@77, 'select:', [_temp@78]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== rejected
+        <'rejected'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@83 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@84 = fun (_n@86) -> let _BinLeft@87 = _n@86 in let _BinRight@88 = 3 in case call 'erlang':'is_number'(_BinLeft@87) of <'true'> when 'true' -> call 'erlang':'>'(_BinLeft@87, _BinRight@88) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@87, '>', [_BinRight@88]) end in case call 'erlang':'is_list'(_temp@83) of <'true'> when 'true' -> let _temp@89 = fun (X) -> call 'erlang':'not'(apply _temp@84 (X)) in call 'lists':'filter'(_temp@89, _temp@83) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@83, 'reject:', [_temp@84]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== iterated
+        <'iterated'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@90 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@91 = fun (_n@93) -> let _BinLeft@94 = _n@93 in let _BinRight@95 = 1 in case call 'erlang':'is_number'(_BinLeft@94) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@94, _BinRight@95) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@94, '+', [_BinRight@95]) end in case call 'erlang':'is_list'(_temp@90) of <'true'> when 'true' -> do call 'lists':'foreach'(_temp@91, _temp@90) 'nil' <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@90, 'do:', [_temp@91]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+
+
+== collected
+        <'collected'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _CellReply = let _temp@96 = call 'maps':'get'('numbers', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in let _temp@97 = fun (_n@99) -> let _BinLeft@100 = _n@99 in let _BinRight@101 = _n@99 in case call 'erlang':'is_number'(_BinLeft@100) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@100, _BinRight@101) of <_BinCoerceTry@102> -> _BinCoerceTry@102 catch <_BinCoerceType@103, _BinCoerceError@104, _BinCoerceStack@105> -> case {_BinCoerceType@103, _BinCoerceError@104} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@101) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@103, _BinCoerceError@104, _BinCoerceStack@105) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@101, 'plusFromNumber:', [_BinLeft@100], '+') end <_BinCoerceOther@106> when 'true' -> primop 'raw_raise'(_BinCoerceType@103, _BinCoerceError@104, _BinCoerceStack@105) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@100, '+', [_BinRight@101]) end in case call 'erlang':'is_list'(_temp@96) of <'true'> when 'true' -> call 'lists':'map'(_temp@97, _temp@96) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_temp@96, 'collect:', [_temp@97]) end in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}

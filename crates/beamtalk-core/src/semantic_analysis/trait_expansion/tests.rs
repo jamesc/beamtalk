@@ -6,6 +6,7 @@
 use super::*;
 use crate::source_analysis::Severity;
 use crate::test_helpers::test_support::parse_clean;
+use std::sync::Arc;
 
 fn find_class<'a>(module: &'a Module, name: &str) -> &'a ClassDefinition {
     module
@@ -441,7 +442,7 @@ fn the_stdlib_itself_never_falls_back_to_the_baked_protocols() {
 
 /// A dependency `dep` declaring its own provision-bearing `Comparable`, as
 /// `beamtalk build` carries it: stamped with the dependency's package.
-fn dependency_comparable() -> HashMap<EcoString, ProtocolDefinition> {
+fn dependency_comparable() -> ProtocolDefMap {
     let dep_file = parse_clean(
         "Protocol define: Comparable
   < other -> Boolean
@@ -620,7 +621,7 @@ fn uses_resolves_against_an_externally_carried_protocol() {
   max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]",
     );
     let mut external = HashMap::new();
-    external.insert(comparable.name.name.clone(), comparable);
+    external.insert(comparable.name.name.clone(), Arc::new(comparable));
 
     let mut module = parse_clean(
         "Value subclass: Version
@@ -656,7 +657,7 @@ fn package_qualified_uses_resolves_against_an_externally_carried_protocol() {
   describe -> String => \"parses \" ++ self raw",
     );
     let mut external = HashMap::new();
-    external.insert(parseable.name.name.clone(), parseable);
+    external.insert(parseable.name.name.clone(), Arc::new(parseable));
 
     let mut module = parse_clean(
         "Value subclass: LenientParser
@@ -712,7 +713,10 @@ fn same_module_protocol_wins_over_an_externally_carried_one_of_the_same_name() {
   greeting -> String => \"external hello\"",
     );
     let mut external = HashMap::new();
-    external.insert(external_version.name.name.clone(), external_version);
+    external.insert(
+        external_version.name.name.clone(),
+        Arc::new(external_version),
+    );
 
     let mut module = parse_clean(
         "Protocol define: Greetable
@@ -2011,7 +2015,7 @@ Object subclass: Lenient
 
 fn expand_in_package(
     qualifier: &str,
-    external: &HashMap<EcoString, ProtocolDefinition>,
+    external: &ProtocolDefMap,
     current_package: Option<&str>,
 ) -> (Module, Vec<Diagnostic>) {
     let mut module = parse_clean(&OWN_PARSER.replace("{qualifier}", qualifier));

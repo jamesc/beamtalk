@@ -1139,6 +1139,7 @@ term_to_json_list_of_wedged_actors_shares_one_budget_test() ->
     [?assertMatch(<<"Actor(WedgedCounter, ", _/binary>>, R) || R <- Result],
     ?assert(Elapsed < 1500),
     %% The budget never leaks into the next result.
+    %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline')),
     [P ! stop || P <- Pids].
 
@@ -1233,6 +1234,7 @@ looping_value_object_print_string_is_bounded_test_() ->
                     true = unregister(spinner_collector),
                     ?assert(length(Workers) >= 6),
                     [?assertEqual(false, is_process_alive(W)) || W <- Workers],
+                    %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
                     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline'))
                 end},
                 {timeout, 10, fun() ->
@@ -1327,14 +1329,19 @@ large_collection_of_fast_value_objects_prints_in_full_test_() ->
 %% slow-but-finishing printString is not, so many of them stay bounded.
 credit_is_capped_test() ->
     beamtalk_actor_print:with_budget(fun() ->
+        %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
         D0 = erlang:get('$beamtalk_actor_print_deadline'),
         ok = beamtalk_actor_print:credit(1000),
+        %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
         ?assertEqual(D0, erlang:get('$beamtalk_actor_print_deadline')),
         ok = beamtalk_actor_print:credit(10),
+        %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
         ?assertEqual(D0 + 10, erlang:get('$beamtalk_actor_print_deadline')),
         [ok = beamtalk_actor_print:credit(25) || _ <- lists:seq(1, 400)],
+        %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
         ?assertEqual(D0 + 5000, erlang:get('$beamtalk_actor_print_deadline'))
     end),
+    %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_credit')),
     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
 
@@ -1342,11 +1349,13 @@ credit_is_capped_test() ->
 %% rest answer their label at once, so N looping values do not cost N floors.
 bound_ms_floor_is_granted_once_test() ->
     beamtalk_actor_print:with_budget(fun() ->
+        %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
         erlang:put('$beamtalk_actor_print_deadline', erlang:monotonic_time(millisecond) - 1),
         ?assertEqual(50, beamtalk_actor_print:bound_ms(50)),
         ?assertEqual(0, beamtalk_actor_print:bound_ms(50)),
         ?assertEqual(0, beamtalk_actor_print:bound_ms(50))
     end),
+    %% White-box on purpose: pins the `'$beamtalk_actor_print_*'` process-dictionary keys that carry the per-call print budget; nothing public reads them.
     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
 
 %% BT-5906: the test-oracle formatter (beamtalk_stdlib_test:format_result/1)

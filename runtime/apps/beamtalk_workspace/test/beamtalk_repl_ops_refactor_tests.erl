@@ -197,11 +197,13 @@ remove_method_records_author() ->
     ?assertEqual(<<"Bt5728Gadget">>, beamtalk_workspace_changelog:entry_class(Entry)),
     ?assertEqual(agent, beamtalk_workspace_changelog:entry_author_kind(Entry)),
     %% The stamp does not leak onto the calling process.
+    %% White-box on purpose: pins that the author stamp is not left in the caller's process dictionary.
     ?assertEqual(undefined, erlang:get('$beamtalk_author_kind')).
 
 %% ADR 0157: the request's author is passed to the primitive. A stamp already on
 %% the calling process (a stale one, here) neither wins nor is disturbed.
 remove_method_explicit_author_beats_stamp() ->
+    %% White-box on purpose: plants a stale `'$beamtalk_author'` / `'$beamtalk_author_kind'` process-dictionary stamp to pin that the request's explicit author wins (ADR 0157).
     erlang:put('$beamtalk_author', <<"stale">>),
     erlang:put('$beamtalk_author_kind', human),
     try
@@ -223,6 +225,7 @@ remove_method_explicit_author_beats_stamp() ->
         ]),
         ?assertEqual(<<"explicit">>, beamtalk_workspace_changelog:entry_author(Entry)),
         ?assertEqual(agent, beamtalk_workspace_changelog:entry_author_kind(Entry)),
+        %% White-box on purpose: pins that the stale stamp is left undisturbed in the caller's process dictionary.
         ?assertEqual(<<"stale">>, erlang:get('$beamtalk_author')),
         ?assertEqual(human, erlang:get('$beamtalk_author_kind'))
     after
@@ -234,6 +237,7 @@ remove_method_explicit_author_beats_stamp() ->
 %% (no `with_author/2` stamping around it), a different stamp on the calling
 %% process must not be what gets recorded.
 primitive_takes_author_argument() ->
+    %% White-box on purpose: plants a stale `'$beamtalk_author'` / `'$beamtalk_author_kind'` process-dictionary stamp to pin that the request's explicit author wins (ADR 0157).
     erlang:put('$beamtalk_author', <<"stale">>),
     erlang:put('$beamtalk_author_kind', human),
     try

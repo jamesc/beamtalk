@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""ci-platforms.yml's macOS platform-check shards run every test once (BT-5771).
+"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS platform-check shards run every test once (BT-5771).
 
 The macOS leg runs `just test-rust-platform` as nextest `count:i/N` partitions
 across N jobs. These tests pin that:
@@ -31,7 +31,7 @@ import check_nextest_partition as cnp
 import nextest_slowest as slowest
 
 ROOT = Path(__file__).resolve().parents[2]
-PLATFORMS_YML = ROOT / ".github/workflows/ci-platforms.yml"
+PLATFORMS_YML = ROOT / ".github/workflows/platform-checks.yml"
 CI_YML = ROOT / ".github/workflows/ci.yml"
 JUSTFILE = ROOT / "Justfile"
 
@@ -196,7 +196,7 @@ class LinuxRustShards(unittest.TestCase):
 
     def test_a_failed_shard_fails_ci_ok(self):
         jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
-        import ci_ok
+        from ci_tool import ci_ok
 
         needs = {
             "changes": {"result": "success", "outputs": {"code": "true"}},

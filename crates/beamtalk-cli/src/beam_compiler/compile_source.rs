@@ -527,8 +527,8 @@ pub(crate) fn compile_source_with_bindings(
     // theirs. The aliases are likewise unfiltered: they include the current
     // file's own, and codegen's merge
     // (`AliasRegistry::from_module_declarations_with_pre_loaded`) lets the
-    // module's own declaration win, as semantic analysis does.
-    let codegen_hierarchy = ctx.hierarchy.clone();
+    // module's own declaration win, as semantic analysis does. Codegen
+    // therefore takes `ctx.hierarchy` as it is.
     // Lower the analysed (prepared) tree at the driver boundary: inferred
     // return types, supervisor_kind, class_kind. Nothing mutates it between
     // `compute_project_diagnostics_with_analysis` above and here.
@@ -542,7 +542,7 @@ pub(crate) fn compile_source_with_bindings(
         core_output,
         options,
         bindings,
-        &codegen_hierarchy,
+        &ctx.hierarchy,
         Some((&source, embed_source_path)),
         ctx.native_type_registry.clone(),
     )

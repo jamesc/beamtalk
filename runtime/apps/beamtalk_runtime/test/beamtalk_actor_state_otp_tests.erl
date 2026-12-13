@@ -123,6 +123,7 @@ raised_error(Fun) ->
     beamtalk_test_assert:raised_error(Fun).
 
 dictionary_has_cell(Pid) ->
+    %% White-box on purpose: the actor state cell lives in the process dictionary under `?CELL` (ADR 0156); this reads it.
     {dictionary, Dict} = process_info(Pid, dictionary),
     lists:keymember(?CELL, 1, Dict).
 
@@ -142,6 +143,7 @@ sys_get_state_during_callback_test() ->
     %% `sys:get_state` waits for the callback and gets the committed value,
     %% never a half-written one. No sleeps, no timing assertions.
     ?awaitMessage(slow_set_started),
+    %% White-box on purpose: the test is that `sys:get_state` sees only the committed gen_server state, never a half-written one.
     spawn_link(fun() -> Caller ! {sys_state, sys:get_state(Pid)} end),
     ok = wait_until_sys_queued(Pid),
     Pid ! slow_set_release,
@@ -173,6 +175,7 @@ wait_until_sys_queued(Pid, Deadline) ->
 sys_replace_state_sees_the_returned_state_test() ->
     Pid = start(#{x => 0}),
     ok = gen_server:call(Pid, hibernate_after_write),
+    %% White-box on purpose: the test is that the actor honours `sys:replace_state` (the next callback starts from the replaced state).
     New = sys:replace_state(Pid, fun(S) -> S#{x => replaced} end),
     ?assertEqual(#{x => replaced}, New),
     %% The next callback starts from the replaced state.
@@ -184,6 +187,7 @@ code_change_runs_between_callbacks_with_the_gen_server_state_test() ->
     ok = sys:change_code(Pid, ?MODULE, old, extra),
     ok = sys:resume(Pid),
     %% code_change/3 ran with the gen_server state and no cell.
+    %% White-box on purpose: `code_change/3` runs on the raw gen_server state, which only `sys:get_state` shows.
     ?assertMatch(#{x := 1, code_change_installed := false}, sys:get_state(Pid)).
 
 crash_restart_takes_the_cell_and_restarts_with_init_state_test() ->
@@ -198,6 +202,7 @@ crash_restart_takes_the_cell_and_restarts_with_init_state_test() ->
         Pid2 = wait_for_restart(Sup, Pid),
         %% A restarted process is a new pid with init's state and no cell.
         ?assertNotEqual(Pid, Pid2),
+        %% White-box on purpose: asserts the committed gen_server state, which the process-dictionary cell must never leave stale (ADR 0156).
         ?assertEqual(#{x => init}, sys:get_state(Pid2)),
         ?assertEqual(false, dictionary_has_cell(Pid2)),
         %% A block from the old process is not at home in the new one: its
@@ -236,6 +241,7 @@ hibernate_wakes_with_state_and_no_cell_test() ->
         end
     end),
     ?assertEqual(false, dictionary_has_cell(Pid)),
+    %% White-box on purpose: asserts the committed gen_server state, which the process-dictionary cell must never leave stale (ADR 0156).
     ?assertEqual(#{x => 3}, sys:get_state(Pid)),
     %% And the process wakes and keeps working.
     ?assertEqual({3, 7, 8}, gen_server:call(Pid, closure_updates)).
@@ -245,12 +251,14 @@ closures_read_and_write_the_live_cell_test() ->
     %% Before the write the reader sees 0; after Writer(7) the same reader
     %% (created before the write) sees 7; then 8.
     ?assertEqual({0, 7, 8}, gen_server:call(Pid, closure_updates)),
+    %% White-box on purpose: asserts the committed gen_server state, which the process-dictionary cell must never leave stale (ADR 0156).
     ?assertEqual(#{x => 8}, sys:get_state(Pid)).
 
 rollback_on_an_escaping_error_test() ->
     Pid = start(#{x => 1}),
     ?assertMatch({caught, error, boom}, gen_server:call(Pid, error_after_write)),
     %% The write made before the error is discarded.
+    %% White-box on purpose: asserts the committed gen_server state, which the process-dictionary cell must never leave stale (ADR 0156).
     ?assertEqual(#{x => 1}, sys:get_state(Pid)),
     ?assertEqual(false, dictionary_has_cell(Pid)).
 
@@ -264,6 +272,7 @@ away_write_raises_actor_state_unreachable_test() ->
     {Write, Read} = gen_server:call(Pid, away_block),
     %% This test process is not the actor's process: the block is away.
     ?assertMatch(#beamtalk_error{kind = actor_state_unreachable}, raised_error(Write)),
+    %% White-box on purpose: asserts the committed gen_server state, which the process-dictionary cell must never leave stale (ADR 0156).
     ?assertEqual(#{x => 0}, sys:get_state(Pid)),
     %% An away read answers from the state the block was made with.
     ?assertEqual(0, Read()).

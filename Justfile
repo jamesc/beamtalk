@@ -1004,7 +1004,6 @@ lint-repo: \
     lint-banned-patterns \
     lint-beamtalk-stdlib \
     lint-binary-literal-encoding \
-    lint-cluster-gate \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
@@ -1092,8 +1091,8 @@ test-cache-keys:
 # test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
-    @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
+    @python3 scripts/ci/bt-ci ci-ok check
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1252,14 +1251,6 @@ lint-compiler-made-names:
 # Unix-only (bash); Linux CI covers it.
 lint-banned-patterns:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-banned-patterns bash scripts/ci/lint-banned-patterns.sh --self-test --and bash scripts/ci/lint-banned-patterns.sh
-
-# Guard (BT-5729): ci.yml's `cluster` path filter (which gates the three-node
-# test-cluster job) matches every runtime module the distribution tests call
-# (runtime/apps/*/test/beamtalk_dist_*_tests.erl, examples/cluster) and every
-# module in scripts/ci/cluster-gate-modules.txt (those reached only indirectly).
-# Unix-only (bash); Linux CI covers it.
-lint-cluster-gate:
-    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-cluster-gate bash scripts/ci/check-cluster-gate.sh
 
 # Guard (BT-4671): every Erlang module name under runtime/apps/*/{src,test} is
 # unique — the BEAM loads one module per name, so a second copy's tests silently
@@ -2345,7 +2336,8 @@ test-runtime-paths: build-stdlib
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
-# Details: scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml).
+# --part runtime|stdlib. Details: scripts/ci/eunit-isolation.escript. Run nightly
+# (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib

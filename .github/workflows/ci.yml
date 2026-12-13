@@ -132,12 +132,6 @@ jobs:
       # A shared runtime fixture, or a Rust crate that reads one, changed:
       # test-rust runs the corpus-tier fixture readers (BT-5033).
       fixture_readers: ${{ steps.filter.outputs.fixture_readers }}
-      # examples/cluster, the distribution runtime modules or the actor send
-      # path changed (BT-5143). No job reads it since BT-6049 moved test-cluster
-      # to full-env.yml, which runs it on the `ci:uat` label whatever the diff
-      # is; `just lint-cluster-gate` still checks the filter's patterns. Always
-      # true on a push to main.
-      cluster: ${{ steps.filter.outputs.cluster }}
       # scripts/ci/corpus-gate.sh matches the combined change of a merge-queue
       # entry (BT-5915): test-corpus runs. Computed only for merge_group; fails
       # closed (true) if the diff cannot be read. Unused on a PR or a push.
@@ -147,6 +141,11 @@ jobs:
       # .tool-versions or runtime/rebar.config*, a manual dispatch or a
       # merge-queue run. False on a push to main: one OTP, as on a PR.
       otp_window: ${{ steps.filter.outputs.otp_window }}
+      # Which part of the EUnit suite test-runtime-order runs in reverse module
+      # order (BT-6051): `runtime` (runtime, workspace, compiler, test_support),
+      # `stdlib`, `both` or `none`. Set by a PR that changes Erlang tests or
+      # sources; `none` on a push to main (nightly.yml runs every order there).
+      erlang_order: ${{ steps.filter.outputs.erlang_order }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +172,10 @@ jobs:
               # (ADR 0159 open question 9: the queue is off and decides later).
               otp_window=true
               if [ "$EVENT_NAME" = push ]; then otp_window=false; fi
+              # BT-6051: a push to main does not repeat the PR-time order check
+              # (nightly.yml runs alone, reverse and random on main).
+              erlang_order=both
+              if [ "$EVENT_NAME" = push ]; then erlang_order=none; fi
               if [ "$EVENT_NAME" = merge_group ]; then
                 # Fail closed: any problem reading the diff runs the tier.
                 if git fetch --depth=1 origin "$QUEUE_BASE_SHA" &&
@@ -185,7 +188,8 @@ jobs:
                 echo "code=true"
                 echo "corpus=$corpus"
                 echo "otp_window=$otp_window"
-                for k in core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
+                echo "erlang_order=$erlang_order"
+                for k in core_diff_modes learn runtime rust exec vscode fixture_readers; do echo "$k=true"; done
               } >> "$GITHUB_OUTPUT"
               exit 0
               ;;
@@ -210,9 +214,10 @@ jobs:
           fail_safe() {
             echo "::warning::changes: $1; every path gate is true"
             {
-              for k in code desktop core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
+              for k in code desktop core_diff_modes learn runtime rust exec vscode fixture_readers; do echo "$k=true"; done
               echo "corpus=false"
               echo "otp_window=true"
+              echo "erlang_order=both"
             } >> "$GITHUB_OUTPUT"
             cat "$GITHUB_OUTPUT"
             exit 0
@@ -261,6 +266,28 @@ jobs:
 
           runtime=$(flag matches 'runtime/*')
 
+          # BT-6051: the order-dependence check. A nightly-only check found three
+          # leaks a day late (BT-5962, BT-5963, BT-6005); a PR that changes Erlang
+          # sources or tests runs the suites in reverse module order, in the node
+          # its diff touches (the stdlib suites run in their own node, so a change
+          # that only reaches them need not pay for the other one). The harness
+          # (escript, recipe, action, test_support, rebar config) runs both.
+          erlang_order=none
+          o_harness=$(flag matches scripts/ci/eunit-isolation.escript \
+              .github/actions/beam-suite-order/action.yml \
+              'runtime/rebar.config*' 'runtime/apps/beamtalk_test_support/*' Justfile)
+          if [ "$o_harness" = true ]; then
+            erlang_order=both
+          else
+            o_runtime=$(flag matches 'runtime/apps/beamtalk_runtime/*' \
+                'runtime/apps/beamtalk_workspace/*' 'runtime/apps/beamtalk_compiler/*')
+            o_stdlib=$(flag matches 'runtime/apps/beamtalk_stdlib/*')
+            if [ "$o_runtime" = true ] && [ "$o_stdlib" = true ]; then erlang_order=both
+            elif [ "$o_runtime" = true ]; then erlang_order=runtime
+            elif [ "$o_stdlib" = true ]; then erlang_order=stdlib
+            fi
+          fi
+
           # BT-6082 (ADR 0159 decision 2): the files that define the OTP
           # support window and what builds against it. A PR that changes one
           # runs the BEAM suites on every OTP in the window, since a push to
@@ -307,54 +334,6 @@ jobs:
               'crates/beamtalk-core/*' 'crates/beamtalk-codegen/*' 'crates/beamtalk-repl/*' \
               Cargo.toml Cargo.lock Justfile .github/workflows/ci.yml '.github/actions/*')
 
-          # BT-5143: the three-node example run. Its own sources, the runtime
-          # modules ADR 0126 distribution lives in (remote spawn, the actor
-          # send path, the wire codec, shape migration, node events, the
-          # future protocol), the stdlib classes it calls, and the generated
-          # actor callbacks the wire decodes into, and the release launcher the run
-          # starts its nodes with. BT-5729: `just lint-cluster-gate`
-          # (scripts/ci/check-cluster-gate.sh) fails if a runtime module the
-          # distribution tests call, or one listed in
-          # scripts/ci/cluster-gate-modules.txt, is not matched here.
-          cluster=$(flag matches 'examples/cluster/*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_actor*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_node*' \
-              runtime/apps/beamtalk_runtime/src/beamtalk_wire.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_shape_migration.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_future.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_pid.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_announcements.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_call_failure.erl \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_class_*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_dist_*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_release*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_supervisor*' \
-              'runtime/apps/beamtalk_runtime/src/beamtalk_object_class*' \
-              runtime/apps/beamtalk_runtime/src/beamtalk_behaviour_intrinsics.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_bootstrap.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_bounded.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_erlang_proxy.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_exception_handler.erl \
-              'runtime/apps/beamtalk_runtime/include/*' \
-              runtime/apps/beamtalk_runtime/src/beamtalk_local_pg.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_message_dispatch.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_module_activation.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_process_navigation.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_stop.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_telemetry.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_version.erl \
-              runtime/apps/beamtalk_stdlib/src/beamtalk_array.erl \
-              runtime/apps/beamtalk_stdlib/src/beamtalk_ets.erl \
-              runtime/apps/beamtalk_stdlib/src/beamtalk_interface.erl \
-              runtime/apps/beamtalk_stdlib/src/beamtalk_result.erl \
-              scripts/ci/check-cluster-gate.sh scripts/ci/cluster-gate-modules.txt \
-              runtime/apps/beamtalk_workspace/src/beamtalk_release_launcher.erl \
-              stdlib/src/pid.bt stdlib/src/actor.bt stdlib/src/node.bt stdlib/src/node_up.bt \
-              stdlib/src/node_down.bt stdlib/src/system_announcer.bt \
-              'crates/beamtalk-codegen/src/core_erlang/gen_server/*' \
-              'crates/beamtalk-cli/src/commands/release/*' \
-              Justfile .github/workflows/ci.yml '.github/actions/*')
-
           # The desktop app's own paths (the crate, the workspace crates it
           # links, the root manifest and lockfile those crates take their
           # `.workspace = true` deps from, the recipe and this workflow).
@@ -375,9 +354,9 @@ jobs:
             echo "exec=$exec"
             echo "vscode=$vscode"
             echo "fixture_readers=$fixture_readers"
-            echo "cluster=$cluster"
             echo "corpus=false"
             echo "otp_window=$otp_window"
+            echo "erlang_order=$erlang_order"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -893,6 +872,33 @@ jobs:
         with:
           otp: ${{ matrix.otp }}
 
+  # ─── EUnit order-dependence check (BT-6051) ───────────────────────────
+  # A test that leaks state (a leftover actor, an ETS row, a persistent_term)
+  # passes in `test-runtime`'s one fixed order and breaks another test in a
+  # different one; the nightly `eunit-isolation` job found three of these a day
+  # late (BT-5962, BT-5963, BT-6005). A PR that changes Erlang sources or tests
+  # runs the suites in reverse module order here, in the node its diff touches
+  # (`changes.erlang_order`), before it merges. Reverse is deterministic: the
+  # same commit gives the same verdict, and a failure prints the commands that
+  # reproduce it (the module alone, `culprit`). The seeded `random` and `alone`
+  # modes stay nightly (nightly.yml, same composite action). On `.tool-versions`'s
+  # single OTP, as test-integration-a/-b are: order dependence is in the tests,
+  # not in the OTP version.
+  test-runtime-order:
+    needs: changes
+    if: needs.changes.outputs.erlang_order != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/beam-suite-order
+        with:
+          mode: reverse
+          part: ${{ needs.changes.outputs.erlang_order == 'both' && 'all' || needs.changes.outputs.erlang_order }}
+
   test-dialyzer:
     needs: [changes, otp-matrix]
     # The whole job only runs when runtime/ changed, or when the OTP window
@@ -1056,7 +1062,7 @@ jobs:
   # Branch protection should require this one job. `if: always()` makes it run
   # (and report) even when a needed job failed or was cancelled; a bare `needs:`
   # job would be skipped instead, and a skipped required check reads as passing.
-  # scripts/ci/ci_ok.py decides: every job must have succeeded, except a job
+  # `bt-ci ci-ok` (scripts/ci/ci_tool/ci_ok.py) decides: every job must have succeeded, except a job
   # with a path gate (`needs.changes.outputs.<gate>`) may be skipped, and a
   # code job may be skipped when `changes` says `code=false` (docs-only PR), in
   # both cases only while `changes` succeeded. A code job skipped while `code` is
@@ -1065,7 +1071,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1074,9 +1080,10 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/ci.yml
-            scripts/ci/ci_ok.py
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool
 
       - name: Every needed job passed or was skipped by a path gate
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/ci_ok.py verdict .github/workflows/ci.yml
+        run: python3 scripts/ci/bt-ci ci-ok verdict .github/workflows/ci.yml

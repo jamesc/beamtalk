@@ -50,6 +50,12 @@ def load_workflow(path: Path) -> dict[Any, Any]:
     return doc
 
 
+def load_jobs(path: Path | str) -> dict[str, Any]:
+    """The `jobs:` mapping of a workflow."""
+    jobs: dict[str, Any] = load_workflow(Path(path))["jobs"]
+    return jobs
+
+
 def on_block(doc: Mapping[Any, Any]) -> dict[str, Any]:
     """The `on:` mapping; YAML 1.1 reads the bare key `on` as the boolean True."""
     block: dict[str, Any] = doc.get("on") or doc.get(True) or {}
