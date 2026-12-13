@@ -1046,7 +1046,9 @@ pid_table_survives_owner_death_test_() ->
                             %% Create table from a transient process
                             TestPid = self(),
                             Spawned = spawn(fun() ->
-                                ok = beamtalk_class_registry:record_class_pid(self(), 'TestHeirClass'),
+                                ok = beamtalk_class_registry:record_class_pid(
+                                    self(), 'TestHeirClass'
+                                ),
                                 TestPid ! {table_created, ets:info(beamtalk_class_pids, heir)},
                                 receive
                                     stop -> ok
