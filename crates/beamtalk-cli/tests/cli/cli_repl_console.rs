@@ -557,6 +557,66 @@ struct RelayRepl {
     output: Arc<Mutex<String>>,
 }
 
+/// The `beamtalk` the relay test runs: the extracted release bundle's when
+/// `BEAMTALK_BUNDLE_BIN` is set (the `windows-bundle-experiment` job), else the dev build.
+fn relay_beamtalk() -> (std::path::PathBuf, bool) {
+    match std::env::var_os("BEAMTALK_BUNDLE_BIN") {
+        Some(bin) => (bin.into(), true),
+        None => (cli_common::beamtalk_binary(), false),
+    }
+}
+
+/// `lib/env.ts` `childEnv`: an isolated home and a private epmd. A bundle gets no
+/// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does.
+fn apply_uat_env(
+    cmd: &mut std::process::Command,
+    home: &std::path::Path,
+    epmd: &cli_common::PrivateEpmd,
+    bundle: bool,
+) {
+    if !bundle {
+        cmd.envs(cli_common::test_env());
+    }
+    cmd.env_remove("RUST_LOG")
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home.join("AppData").join("Roaming"))
+        .env("LOCALAPPDATA", home.join("AppData").join("Local"))
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_DATA_HOME", home.join(".local").join("share"))
+        .env("TMPDIR", home)
+        .env("TEMP", home)
+        .env("TMP", home)
+        .env("NO_COLOR", "1")
+        .env("ERL_EPMD_PORT", epmd.0.to_string());
+}
+
+/// Stops the project's workspace in the same home and epmd the REPL used.
+struct RelayWorkspaceStop {
+    bin: std::path::PathBuf,
+    project: std::path::PathBuf,
+    home: std::path::PathBuf,
+    epmd: u16,
+    bundle: bool,
+}
+
+impl Drop for RelayWorkspaceStop {
+    fn drop(&mut self) {
+        let mut cmd = std::process::Command::new(&self.bin);
+        apply_uat_env(
+            &mut cmd,
+            &self.home,
+            &cli_common::PrivateEpmd(self.epmd),
+            self.bundle,
+        );
+        let _ = cmd
+            .args(["workspace", "stop"])
+            .current_dir(&self.project)
+            .output();
+    }
+}
+
 impl RelayRepl {
     fn start(
         project: &std::path::Path,
@@ -565,8 +625,9 @@ impl RelayRepl {
     ) -> Self {
         let relay = home.join("repl-relay.py");
         std::fs::write(&relay, UAT_RELAY).expect("write the relay");
+        let (bin, bundle) = relay_beamtalk();
         let spec = serde_json::json!({
-            "cmd": cli_common::beamtalk_binary(),
+            "cmd": bin,
             "args": ["repl"],
             "cwd": project,
         });
@@ -576,24 +637,10 @@ impl RelayRepl {
             .arg(&relay)
             .arg(spec.to_string())
             .current_dir(project)
-            .envs(cli_common::test_env())
-            .env_remove("RUST_LOG")
-            // lib/env.ts `childEnv`: an isolated home, and a private epmd.
-            .env("HOME", home)
-            .env("USERPROFILE", home)
-            .env("APPDATA", home.join("AppData").join("Roaming"))
-            .env("LOCALAPPDATA", home.join("AppData").join("Local"))
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .env("XDG_CACHE_HOME", home.join(".cache"))
-            .env("XDG_DATA_HOME", home.join(".local").join("share"))
-            .env("TMPDIR", home)
-            .env("TEMP", home)
-            .env("TMP", home)
-            .env("NO_COLOR", "1")
-            .env("ERL_EPMD_PORT", epmd.0.to_string())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
+        apply_uat_env(&mut cmd, home, epmd, bundle);
         #[cfg(windows)]
         {
             // Node's `windowsHide: true`: the relay has no console of its own.
@@ -689,9 +736,13 @@ fn ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971() {
     .expect("write counter.bt");
     let home = tempfile::tempdir().expect("an isolated home");
     let epmd = cli_common::PrivateEpmd::new();
-    let _stop = cli_common::WorkspaceStopGuard {
-        project_dir: project.path().to_path_buf(),
-        name: None,
+    let (bin, bundle) = relay_beamtalk();
+    let _stop = RelayWorkspaceStop {
+        bin,
+        project: project.path().to_path_buf(),
+        home: home.path().to_path_buf(),
+        epmd: epmd.0,
+        bundle,
     };
     let mut repl = RelayRepl::start(project.path(), home.path(), &epmd);
 
