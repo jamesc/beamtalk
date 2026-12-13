@@ -17,6 +17,10 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% Per-test timeout, ms (BT-6080). Far above the slowest BUnit test; see
+%% docs/development/testing-strategy.md § Test timeouts.
+-define(DEFAULT_TEST_TIMEOUT_MS, 30000).
+
 -export([
     should_raise/2,
     fail/1,
@@ -37,7 +41,9 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     structure_results/3,
     resolve_module/1,
     %% Exported for testing
-    is_valid_setUp_result/2
+    is_valid_setUp_result/2,
+    resolve_timeout/2,
+    timeout_message/3
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
@@ -1098,7 +1104,98 @@ instance map after setUp, so test methods can access `self.suiteFixture`.
     | {fail, atom(), binary()}
     | {fail, atom(), binary(), [map()]}
     | {skip, atom(), binary()}.
-run_test_method(_ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+    LimitMs = test_timeout_ms(ClassName, MethodName),
+    Parent = self(),
+    ResultRef = make_ref(),
+    {Pid, MonRef} = spawn_monitor(fun() ->
+        Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
+    end),
+    stop_with_caller(Parent, Pid),
+    receive
+        {ResultRef, Result} ->
+            erlang:demonitor(MonRef, [flush]),
+            Result;
+        {'DOWN', MonRef, process, Pid, Reason} ->
+            {fail, MethodName, <<"test process exited: ", (error_head(exit, Reason))/binary>>}
+    after LimitMs ->
+        %% Kill, then wait for the DOWN so the process (and what it is linked
+        %% to) is gone before the next test starts.
+        exit(Pid, kill),
+        receive
+            {'DOWN', MonRef, process, Pid, _} -> ok
+        end,
+        {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
+    end.
+
+-doc """
+Kill the test process when its caller dies (BT-5189 semantics): a runner or a
+class worker killed mid-test must not leave the test running. The guard ends
+as soon as the test process does.
+""".
+-spec stop_with_caller(pid(), pid()) -> pid().
+stop_with_caller(Caller, TestPid) ->
+    spawn(fun() ->
+        CallerRef = erlang:monitor(process, Caller),
+        TestRef = erlang:monitor(process, TestPid),
+        receive
+            {'DOWN', CallerRef, process, Caller, _} -> exit(TestPid, kill);
+            {'DOWN', TestRef, process, TestPid, _} -> ok
+        end
+    end).
+
+-doc """
+The per-test timeout, in milliseconds (BT-6080, ADR 0159 decision 4).
+
+`?DEFAULT_TEST_TIMEOUT_MS` unless the class's `testTimeouts` class method
+maps this selector to a positive integer.
+""".
+-spec test_timeout_ms(atom(), atom()) -> pos_integer().
+test_timeout_ms(ClassName, MethodName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        undefined ->
+            ?DEFAULT_TEST_TIMEOUT_MS;
+        ClassPid ->
+            try beamtalk_object_class:class_send(ClassPid, testTimeouts, []) of
+                Raised -> resolve_timeout(Raised, MethodName)
+            catch
+                _:_ -> ?DEFAULT_TEST_TIMEOUT_MS
+            end
+    end.
+
+-doc """
+Resolve one selector against a class's `testTimeouts` value: the raised limit
+when it is a positive integer, the default for anything else.
+""".
+-spec resolve_timeout(term(), atom()) -> pos_integer().
+resolve_timeout(#{} = Raised, MethodName) ->
+    case maps:get(MethodName, Raised, undefined) of
+        N when is_integer(N), N > 0 -> N;
+        _ -> ?DEFAULT_TEST_TIMEOUT_MS
+    end;
+resolve_timeout(_, _MethodName) ->
+    ?DEFAULT_TEST_TIMEOUT_MS.
+
+-doc "The failure message for a test past its timeout: class, selector, limit.".
+-spec timeout_message(atom(), atom(), pos_integer()) -> binary().
+timeout_message(ClassName, MethodName, LimitMs) ->
+    Err0 = beamtalk_error:new(test_timeout, ClassName, MethodName),
+    Msg = beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "~ts>>~ts exceeded the ~b ms test timeout and was stopped "
+            "(override `class testTimeouts` to raise it for one test)",
+            [ClassName, MethodName, LimitMs]
+        )
+    ),
+    #beamtalk_error{message = Message} = beamtalk_error:with_message(Err0, Msg),
+    beamtalk_text:to_binary(Message).
+
+-spec run_test_method_body(atom(), atom(), map(), term()) ->
+    {pass, atom()}
+    | {fail, atom(), binary()}
+    | {fail, atom(), binary(), [map()]}
+    | {skip, atom(), binary()}.
+run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
     try
         Instance = Module:new(),
         {HasSetUp, HasTearDown} = check_lifecycle_methods(Module, FlatMethods),

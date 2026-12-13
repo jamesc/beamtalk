@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6080 (ADR 0159 decision 4): the BUnit per-test timeout. The fixture is
+// stdlib/test/fixtures/bt6080timeout_fixture.bt.
+
+TestCase subclass: TestTimeoutTest
+
+  testHangingTestFailsNamingClassSelectorAndLimit =>
+    summary := Bt6080TimeoutFixture run: #testHang
+    self assert: (summary includesSubstring: "Bt6080TimeoutFixture")
+    self assert: (summary includesSubstring: "testHang")
+    self assert: (summary includesSubstring: "200 ms")
+    self assert: (summary includesSubstring: "1 failed")
+
+  testNextTestStillRunsAfterATimeout =>
+    summary := Bt6080TimeoutFixture runAll
+    self assert: (summary includesSubstring: "3 tests")
+    self assert: (summary includesSubstring: "2 passed")
+    self assert: (summary includesSubstring: "1 failed")
+
+  testRaisedLimitLetsASlowerTestPass =>
+    summary := Bt6080TimeoutFixture run: #testRaised
+    self assert: (summary includesSubstring: "1 passed")
+    self deny: (summary includesSubstring: "failed")

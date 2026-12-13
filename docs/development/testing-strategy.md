@@ -1233,6 +1233,24 @@ factor of two between runs of one commit); read them as a ceiling, not a budget.
 |---|---|---|
 | Rust (nextest, Linux) | 120 s: a warning at 60 s, terminate after two periods. A hit is a named `TIMEOUT` failure. One value for every Rust test. | `.config/nextest.toml` (macOS and Windows keep their own 10-minute limit; `bt_5648` keeps its own) |
 | Erlang (EUnit) | 5 s per test by default. A raise, `{timeout, N, Fun}`, must be on the allowlist. | `scripts/ci/eunit-timeout-allowlist.txt`, checked by `just lint-eunit-timeouts` |
+| BUnit (`TestCase`) | 30 s per test by default (BT-6080). A test past it is stopped and fails with a `test_timeout` message naming the class, the selector and the limit; the rest of the class still runs. A raise is declared in the test class: `class testTimeouts -> Dictionary => #{#testSlow => 60000}` (milliseconds, keyed by selector). | `beamtalk_test_case:run_test_method/5`; `TestCase class testTimeouts` in `stdlib/src/test_case.bt` |
+
+The slowest BUnit tests were 6.0 s, 5.2 s and 5.0 s when the BUnit timeout landed (measured on a full
+local `just test-bunit` run); every other test of the 10,882 took 1.0 s or less. 30 s is five
+times the slowest, so a noisy runner (a factor of two between runs) cannot reach it. The BUnit timeout
+changes what fails a pull request: a test past it is a failure, not a warning.
+
+**Raising a BUnit timeout.** Prefer making the test faster. If it genuinely needs longer, override the
+class method on the test class and name the selector:
+
+```beamtalk
+TestCase subclass: ReindexTest
+  class testTimeouts -> Dictionary => #{#testFullReindex => 60000}
+```
+
+A value that is not a positive integer is ignored. A timed-out test is killed, so its `tearDown` does
+not run; the processes it linked to die with it. The REPL `test` op and `beamtalk test` share the
+runner, so both honour it.
 
 The slowest Rust test on a CI runner was 61 s when this landed. A Rust test that gets near 120 s
 is split, not given a longer limit.
