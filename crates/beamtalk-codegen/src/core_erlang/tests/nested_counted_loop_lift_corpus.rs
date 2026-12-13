@@ -6,7 +6,7 @@
 //! the outer loop to `StateAcc` in any scope: a cell scope (an actor method, an
 //! actor closure, a class method; BT-6032) or a value type (BT-6095).
 //!
-//! **The invariant** (`ThreadingPlan::select_direct_params` in
+//! **The invariant** (`ModeChoice` in
 //! `control_flow/plan.rs`): an inner counted loop hands its threaded locals
 //! back as a tuple (`DirectParams` or `TupleAcc`, never `StateAcc`: proof 1b),
 //! and the outer loop rebinds them from it. Nothing in the outer loop's carrier
@@ -16,10 +16,10 @@
 //! (`Fault::KeepNestedCountedLoopGuard`), so the pre-fix behaviour can no
 //! longer be switched on for a real compile, and the
 //! `NestedCountedLoopMutation` fallback label went with it (nothing produced it
-//! any more). A guard that came back would be labelled `Other` or
-//! `ControlFlowMutations`, which the verifier does not reject, so proofs 2 and
-//! 4 (a loop is `StateAcc` or it is not) are what catch a regression; proof 3
-//! only pins that the retired census name is never printed again.
+//! any more). A guard that came back would be labelled `Other`, which the
+//! verifier rejects outside the REPL (`StateAccLoopForUnexpectedReason`), and
+//! proofs 2 and 4 (a loop is `StateAcc` or it is not) catch it on generated
+//! code; proof 3 only pins that the retired census name is never printed again.
 //!
 //! **Proofs**, over a generated grid (outer form x inner form x body shape x
 //! scope kind):
@@ -28,8 +28,7 @@
 //!    module through `erlc`;
 //! 2. in every scope, a cell scope and a value type alike, no loop is
 //!    `StateAcc` at all, so none for `NestedCountedLoopMutation` (the label
-//!    this guard had, instead of the `ControlFlowMutations` /
-//!    `Other("ValueType context")` masks it used to fall into);
+//!    this guard had, instead of the masks it used to fall into);
 //! 3. no cell carries the retired census label
 //!    (`StateAcc:NestedCountedLoopMutation`) and every cell passes the
 //!    verifier: cells whose inner loop writes an outer local and cells whose

@@ -46,29 +46,15 @@ use beamtalk_core::source_analysis::Span;
 pub(in crate::core_erlang) enum StateAccFallbackReason {
     /// No fallback — an optimized convention was selected.
     None,
-    /// No threaded locals (nothing to optimize). Read by the verifier.
+    /// The REPL: it threads no local, its bindings map is the state
+    /// (`KeyStyle::ReplPlain`, ADR 0131). The one scope whose loops are `StateAcc`
+    /// for any reason but a condition with state effects.
     NoThreadedLocals,
-    /// Body contains self-sends (async dispatch requires `gen_server` state).
-    /// Read by the verifier: a cell or value-type loop never carries it.
-    SelfSendInBody,
-    /// Inline conditional writes to a threaded local. Read by the verifier:
-    /// a value-type loop never carries it.
-    InlineConditionalThreadedWrite,
-    /// Condition block has state effects.
+    /// Condition block has state effects (BT-6035). The one reason a loop is
+    /// `StateAcc` outside the REPL.
     ConditionStateEffects,
-    /// Control-flow sub-expression with mutations (e.g. `ifTrue:` with field
-    /// writes). The cell-scope corpus asserts no cell loop carries it.
-    ControlFlowMutations,
-    /// BT-6033: a nested list op whose block mutates an outer local. Retired:
-    /// only `Fault::KeepListOpFallbackMirror` produces it, and the verifier
-    /// rejects it (`StateAccLoopForLiftedGuard`).
-    NestedListOpCrossScope,
-    /// BT-6033: a destructure assignment as the last expression of a fold
-    /// body. Retired like [`Self::NestedListOpCrossScope`].
-    DestructureAsLastExpr,
-    /// Any other guard (`^` in a field-writing body, not a letrec loop, value-type
-    /// context). Nothing branches on which, so the census lumps them under
-    /// `Other`; the detail only keeps the `--warn-stateacc` text actionable.
+    /// `Fault::ForceStateAccFold`, the agreement corpus's oracle build. The detail
+    /// keeps the `--warn-stateacc` text actionable.
     Other(&'static str),
 }
 
@@ -77,20 +63,7 @@ impl std::fmt::Display for StateAccFallbackReason {
         match self {
             Self::None => write!(f, "none"),
             Self::NoThreadedLocals => write!(f, "no threaded locals"),
-            Self::SelfSendInBody => write!(f, "self-send in loop body"),
-            Self::InlineConditionalThreadedWrite => {
-                write!(f, "inline conditional writing to threaded local")
-            }
             Self::ConditionStateEffects => write!(f, "condition has state effects"),
-            Self::ControlFlowMutations => {
-                write!(f, "control-flow sub-expression with mutations")
-            }
-            Self::NestedListOpCrossScope => {
-                write!(f, "nested list op with cross-scope mutation")
-            }
-            Self::DestructureAsLastExpr => {
-                write!(f, "destructure assignment as last expression")
-            }
             Self::Other(detail) => write!(f, "{detail}"),
         }
     }
@@ -407,7 +380,7 @@ impl VersionCounter {
 // ─── Threading mode ─────────────────────────────────────────────────────────
 
 /// A loop or mutation-carrying conditional's already-resolved threading
-/// convention — the existing `ThreadingPlan`/`select_direct_params` etc.
+/// convention — the existing `ThreadingPlan`/`ModeChoice::select`
 /// decision, recorded as durable IR data instead of re-derived at emission.
 /// Every variant is built in production by the loop and conditional
 /// planners (`control_flow/plan.rs`, `while_loops.rs`, `conditional_arms.rs`).
@@ -1290,8 +1263,7 @@ impl RebindFrameKind {
     /// Whether the frame carries a `State` chain that a construct nested in it
     /// extends (its tuple's element 2 is the next `State` version in an actor
     /// instance method): every frame but a direct-params or tuple-acc loop or
-    /// fold, whose body has no state effect (`select_direct_params`,
-    /// `select_tuple_acc`), so the nested construct's `State` is the one
+    /// fold, whose body has no state effect (`ModeChoice::select`), so the nested construct's `State` is the one
     /// already in scope.
     pub(in crate::core_erlang) fn extends_state_chain(&self) -> bool {
         match self {

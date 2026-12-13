@@ -576,9 +576,17 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
             _ ->
                 Base0
         end,
+    %% BT-6080: seconds the test took, for the slowest-test summary.
+    Base2 =
+        case Test of
+            #{duration := Seconds} when is_number(Seconds) ->
+                Base#{<<"duration">> => Seconds};
+            _ ->
+                Base
+        end,
     case Test of
         #{error := Error} ->
-            Base1 = Base#{<<"error">> => error_text(Error)},
+            Base1 = Base2#{<<"error">> => error_text(Error)},
             case Test of
                 #{frames := Frames} when is_list(Frames) ->
                     Base1#{<<"frames">> => [serialize_frame(F) || F <- Frames]};
@@ -586,7 +594,7 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
                     Base1
             end;
         _ ->
-            Base
+            Base2
     end.
 
 -doc """
@@ -671,14 +679,14 @@ run_class_by_name(ClassName) ->
             make_test_result(0, 0, 0, 0, 0.0, []);
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = beamtalk_test_case:run_suite_lifecycle(
+            Timed = beamtalk_test_case:run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        beamtalk_test_case:run_test_method(
+                        beamtalk_test_case:run_test_method_timed(
                             ClassName, Module, Method, FlatMethods, SuiteFixture
                         )
                      || Method <- TestMethods
@@ -687,7 +695,7 @@ run_class_by_name(ClassName) ->
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            Structured = beamtalk_test_case:structure_results(ClassName, Results, Duration),
+            Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
             structured_to_test_result(Structured)
     end.
 
@@ -696,14 +704,14 @@ run_class_by_name(ClassName) ->
 run_method_by_name(ClassName, TestName) ->
     {_TestMethods, FlatMethods, Module} = discover_methods_via_registry(ClassName),
     StartTime = erlang:monotonic_time(millisecond),
-    Results = beamtalk_test_case:run_suite_lifecycle(
+    Timed = beamtalk_test_case:run_suite_lifecycle(
         ClassName,
         Module,
         FlatMethods,
         [TestName],
         fun(SuiteFixture) ->
             [
-                beamtalk_test_case:run_test_method(
+                beamtalk_test_case:run_test_method_timed(
                     ClassName, Module, TestName, FlatMethods, SuiteFixture
                 )
             ]
@@ -711,7 +719,7 @@ run_method_by_name(ClassName, TestName) ->
     ),
     EndTime = erlang:monotonic_time(millisecond),
     Duration = (EndTime - StartTime) / 1000.0,
-    Structured = beamtalk_test_case:structure_results(ClassName, Results, Duration),
+    Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
     structured_to_test_result(Structured).
 
 -doc """

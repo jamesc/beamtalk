@@ -21,6 +21,14 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% docs/development/testing-strategy.md § Test timeouts.
 -define(DEFAULT_TEST_TIMEOUT_MS, 30000).
 
+-type test_outcome() ::
+    {pass, atom()}
+    | {fail, atom(), binary()}
+    | {fail, atom(), binary(), [map()]}
+    | {skip, atom(), binary()}.
+%% A test outcome with the milliseconds it took.
+-type timed_result() :: {test_outcome(), non_neg_integer()}.
+
 -export([
     should_raise/2,
     fail/1,
@@ -38,6 +46,8 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     run_test_method/4,
     run_test_method/5,
     kill_with_runner/2,
+    run_test_method_timed/5,
+    structure_timed_results/3,
     run_suite_lifecycle/5,
     structure_results/3,
     resolve_module/1,
@@ -204,21 +214,21 @@ execute_tests(runAll, _Args, ClassName, Module, FlatMethods) ->
             );
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        run_test_method(ClassName, Module, Method, FlatMethods, SuiteFixture)
+                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
                      || Method <- TestMethods
                     ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            format_results(Results, Duration)
+            format_results(untimed(Timed), Duration)
     end;
 execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
     case maps:is_key(TestMethodName, FlatMethods) of
@@ -230,18 +240,22 @@ execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
             );
         true ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 [TestMethodName],
                 fun(SuiteFixture) ->
-                    [run_test_method(ClassName, Module, TestMethodName, FlatMethods, SuiteFixture)]
+                    [
+                        run_test_method_timed(
+                            ClassName, Module, TestMethodName, FlatMethods, SuiteFixture
+                        )
+                    ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            format_results(Results, Duration)
+            format_results(untimed(Timed), Duration)
     end.
 
 -doc """
@@ -261,8 +275,8 @@ run_all(ClassName) ->
                     "No test methods found in ~ts", [ClassName]
                 )
             );
-        {Results, Duration} ->
-            format_results(Results, Duration)
+        {Timed, Duration} ->
+            format_results(untimed(Timed), Duration)
     end.
 
 -doc """
@@ -272,8 +286,8 @@ WARNING: May deadlock if called from within a class gen_server handle_call.
 """.
 -spec run_single(atom(), atom()) -> binary().
 run_single(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Results, Duration} = run_class_tests(ClassName, TestMethodName),
-    format_results(Results, Duration).
+    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
+    format_results(untimed(Timed), Duration).
 
 -doc """
 Run all tests for a class and return structured results.
@@ -305,8 +319,8 @@ run_all_structured(ClassName) ->
     case run_class_tests(ClassName, all) of
         no_tests ->
             structure_results(ClassName, [], 0.0);
-        {Results, Duration} ->
-            structure_results(ClassName, Results, Duration)
+        {Timed, Duration} ->
+            structure_timed_results(ClassName, Timed, Duration)
     end.
 
 -doc "Run a single test method and return structured results.".
@@ -330,25 +344,15 @@ run_all_structured(ClassName) ->
         ]
     }.
 run_single_structured(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Results, Duration} = run_class_tests(ClassName, TestMethodName),
-    structure_results(ClassName, Results, Duration).
+    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
+    structure_timed_results(ClassName, Timed, Duration).
 
 -doc """
 Shared body of the BIF-fallback entry points: run every test of the class
 (`all`) or one named method, with the suite and per-test lifecycle, and time
 it. Returns `no_tests` when `all` finds no test methods.
 """.
--spec run_class_tests(atom(), all | atom()) ->
-    no_tests
-    | {
-        [
-            {pass, atom()}
-            | {fail, atom(), binary()}
-            | {fail, atom(), binary(), [map()]}
-            | {skip, atom(), binary()}
-        ],
-        float()
-    }.
+-spec run_class_tests(atom(), all | atom()) -> no_tests | {[timed_result()], float()}.
 run_class_tests(ClassName, Which) ->
     {AllTests, FlatMethods, Module} = class_test_plan(ClassName),
     TestMethods =
@@ -361,20 +365,20 @@ run_class_tests(ClassName, Which) ->
             no_tests;
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        run_test_method(ClassName, Module, Method, FlatMethods, SuiteFixture)
+                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
                      || Method <- TestMethods
                     ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
-            {Results, (EndTime - StartTime) / 1000.0}
+            {Timed, (EndTime - StartTime) / 1000.0}
     end.
 
 -doc """
@@ -1096,6 +1100,22 @@ run_test_method(ClassName, Module, MethodName, FlatMethods) ->
     run_test_method(ClassName, Module, MethodName, FlatMethods, nil).
 
 -doc """
+Like run_test_method/5, with the time the test took in milliseconds (BT-6080).
+
+The time is what the slowest-test summary reports. It includes setUp and
+tearDown, and for a test past its timeout it is the time to the kill.
+""".
+-spec run_test_method_timed(atom(), atom(), atom(), map(), term()) -> timed_result().
+run_test_method_timed(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+    T0 = erlang:monotonic_time(millisecond),
+    Result = run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture),
+    {Result, erlang:monotonic_time(millisecond) - T0}.
+
+-doc "Drop the times from a run's results.".
+-spec untimed([timed_result()]) -> [test_outcome()].
+untimed(Timed) -> [R || {R, _Ms} <- Timed].
+
+-doc """
 Run a single test method with setUp/tearDown lifecycle and suite fixture.
 
 Like run_test_method/4 but injects `suiteFixture => SuiteFixture` into the
@@ -1375,21 +1395,8 @@ If setUpOnce fails, all test methods are failed with "setUpOnce failed: ..." mes
     atom(),
     map(),
     [atom()],
-    fun(
-        (term()) -> [
-            {pass, atom()}
-            | {fail, atom(), binary()}
-            | {fail, atom(), binary(), [map()]}
-            | {skip, atom(), binary()}
-        ]
-    )
-) ->
-    [
-        {pass, atom()}
-        | {fail, atom(), binary()}
-        | {fail, atom(), binary(), [map()]}
-        | {skip, atom(), binary()}
-    ].
+    fun((term()) -> [timed_result()])
+) -> [timed_result()].
 run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
     {HasSetUpOnce, HasTearDownOnce} = check_suite_lifecycle_methods(Module, FlatMethods),
     case HasSetUpOnce orelse HasTearDownOnce of
@@ -1416,7 +1423,7 @@ run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
                     %% setUpOnce failed — fail ALL tests in this class
                     ErrorMsg =
                         <<"setUpOnce failed: ", (format_test_error(Class, Reason, ST))/binary>>,
-                    [{fail, M, ErrorMsg} || M <- TestMethods]
+                    [{{fail, M, ErrorMsg}, 0} || M <- TestMethods]
             end
     end.
 
@@ -1499,6 +1506,21 @@ failures(Results) ->
         end,
         Results
     ).
+
+-doc """
+Like structure_results/3 for timed results: each test entry also carries
+`duration`, in seconds (BT-6080), which the slowest-test summary reads.
+""".
+-spec structure_timed_results(atom(), [timed_result()], float()) -> map().
+structure_timed_results(ClassName, Timed, Duration) ->
+    #{tests := Tests} = Structured = structure_results(ClassName, untimed(Timed), Duration),
+    Durations = [Ms / 1000.0 || {_Result, Ms} <- Timed],
+    Structured#{
+        tests := [
+            Test#{duration => Seconds}
+         || {Test, Seconds} <- lists:zip(Tests, Durations)
+        ]
+    }.
 
 -doc "Convert raw test results to structured map.".
 -spec structure_results(

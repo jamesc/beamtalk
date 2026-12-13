@@ -381,7 +381,7 @@ bunit_one(Fd, Class, Module, Method, Flat, SuiteFixture, Source, CoverMods, Coun
         result => Res,
         ms => Ms
     }),
-    {skip, Method, <<"overlap driver">>}.
+    {{skip, Method, <<"overlap driver">>}, 0}.
 
 bunit_name(Class, Method) ->
     iolist_to_binary(io_lib:format("~s>>~s", [Class, Method])).
@@ -569,7 +569,7 @@ run_named(bunit, Name) ->
                 [Method],
                 fun(SuiteFixture) ->
                     Self ! {mutant_result, bunit_run(Class, Module, Method, Flat, SuiteFixture)},
-                    [{skip, Method, <<"overlap driver">>}]
+                    [{{skip, Method, <<"overlap driver">>}, 0}]
                 end
             ),
             receive

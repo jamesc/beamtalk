@@ -840,3 +840,31 @@ timeout_message_names_class_selector_and_limit_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"FooTest">>)),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"testBar">>)),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"1234 ms">>)).
+
+%%% ============================================================================
+%%% BT-6080: per-test times for the slowest-test summary
+%%% ============================================================================
+
+run_test_method_timed_returns_result_and_milliseconds_test() ->
+    {Result, Ms} = beamtalk_test_case:run_test_method_timed(
+        'FakeTest', tc_run_helper, testPass, #{}, nil
+    ),
+    ?assertEqual({pass, testPass}, Result),
+    ?assert(is_integer(Ms) andalso Ms >= 0).
+
+structure_timed_results_adds_a_duration_in_seconds_to_each_test_test() ->
+    Structured = beamtalk_test_case:structure_timed_results(
+        'FakeTest', [{{pass, testA}, 1500}, {{fail, testB, <<"boom">>}, 20}], 2.0
+    ),
+    ?assertMatch(
+        #{
+            total := 2,
+            passed := 1,
+            failed := 1,
+            tests := [
+                #{name := testA, status := pass, duration := 1.5},
+                #{name := testB, status := fail, error := <<"boom">>, duration := 0.02}
+            ]
+        },
+        Structured
+    ).

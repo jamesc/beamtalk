@@ -1190,6 +1190,7 @@ every value has the listed type.
 | `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
 | `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
 | `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
+| `TestEntry` | `duration` | `float()` | when the runner timed the test method (BT-6080): seconds, `setUp` and `tearDown` included; not on the wire |
 | `TestEntry` | `reason` | `binary()` | when `status` is `skip`: the skip reason, as plain text (a `skip: "later"` gives `<<"later">>`, with no quotes) |
 <!-- term-shapes:end -->
 
