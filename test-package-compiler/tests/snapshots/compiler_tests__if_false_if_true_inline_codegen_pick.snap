@@ -1,0 +1,6 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'pick:'/2 = fun (Self, _flag@1) ->
+let _Cond@2 = _flag@1 in case _Cond@2 of <'true'> when 'true' -> 1 <'false'> when 'true' -> 2 <_CondNoMatch@3> when 'true' -> call 'beamtalk_message_dispatch':'send'(_Cond@2, 'ifFalse:ifTrue:', [fun () -> 2, fun () -> 1]) end

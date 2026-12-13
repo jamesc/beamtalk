@@ -1,0 +1,6 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'lookupVariable:'/2 = fun (Self, _cls@1) ->
+call 'beamtalk_method_resolver':'resolve'(_cls@1, 'getValue')
