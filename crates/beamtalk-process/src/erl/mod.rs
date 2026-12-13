@@ -596,7 +596,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join(beamtalk_env::binary_file_name("beamtalk"));
         assert_eq!(exec_helper_for(&Env::default(), Some(&exe)), None, "absent");
-        let helper = dir.path().join(beamtalk_env::binary_file_name("beamtalk-exec"));
+        let helper = dir
+            .path()
+            .join(beamtalk_env::binary_file_name("beamtalk-exec"));
         std::fs::write(&helper, b"").unwrap();
         assert_eq!(exec_helper_for(&Env::default(), Some(&exe)), Some(helper));
     }
