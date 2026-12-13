@@ -163,7 +163,11 @@ impl CoreErlangGenerator {
     /// (ADR 0156), with no creation-time capture and no per-iteration
     /// `get/3` / `put/3` through the runtime API. Anywhere else (a closure in
     /// a method, a class method, a non-literal block) it lowers as
-    /// [`Self::expression_doc`] does.
+    /// [`Self::expression_doc`] does. The in-place path calls `generate_block_fun`
+    /// directly, so it skips `lower_expression`'s `current_send_span` swap
+    /// (BT-4366) and precompiled-subexpression lookup: a block literal is never
+    /// precompiled and each statement sets its own span, so only the
+    /// annotations at the block-fun level carry the loop send's line.
     ///
     /// `construct` and `block` name the loop and the slot (`"condition"` or
     /// `"body"`) for the verifier: a block that is lowered here in a cell-mode
