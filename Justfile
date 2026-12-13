@@ -416,10 +416,11 @@ rust_archive := env_var_or_default("BEAMTALK_RUST_ARCHIVE", build_artifacts + "/
 
 # The shipped binaries without the dev-dependency `test` features (BT-4749). `cargo build
 # --all-targets` (`build-rust`) turns them on in `target/debug/beamtalk`; `beamtalk test`
-# must run the binary that ships. `run-test-bunit` and the other run-only recipes that run
-# `beamtalk` take it as given, so the plain recipes build it first.
+# must run the binary that ships. It also copies them to target/plain/debug, which
+# `run-test-bunit` and the other run-only recipes that run `beamtalk` use: extracting the nextest
+# archive replaces target/debug/beamtalk with a build that has the test features on.
 build-bins:
-    @cargo build --bins --quiet
+    @{{py}} -I scripts/ci/just_recipes.py build-bins
 
 # The nextest archive of every test binary: builds them (a relink after `just build`).
 pack-rust-tests:

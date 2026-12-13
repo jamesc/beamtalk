@@ -1314,6 +1314,11 @@ run step (`scripts/ci/just_recipes.py`).
 The tars keep symlinks and file modes (`runtime/_build` holds relative symlinks). `bins` is separate
 from the nextest archive because the archive's binaries carry the dev-dependency `test` features
 (the BT-4749 leak): BUnit, stdlib and the other `beamtalk` suites run the plain binary from `bins`.
+`build-bins` and `unpack-build` also copy the five binaries to `target/plain/debug`, and the recipes
+that run `beamtalk` (`run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-examples`, `run-build-examples`)
+use that copy with `BEAMTALK_RUNTIME_DIR` set: extracting the nextest archive (every Rust and
+integration recipe does) replaces `target/debug/beamtalk` with a build that has the test features on,
+and `just ci` runs those beside BUnit.
 `unpack-build` fails when the checkout is not at the path the build was made at, because the
 test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in. Every consumer unpacks `bins` and
 `beam`; the Rust and integration recipes also take the archive (`BEAMTALK_RUST_ARCHIVE`, default

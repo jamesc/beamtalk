@@ -413,8 +413,41 @@ BEAM_PATHS = ["runtime/_build", "runtime/apps/beamtalk_stdlib/ebin", "runtime/.r
 WORKSPACE_MARK = "target/debug/.beamtalk-build-workspace"
 
 
+# The shipped binaries, kept apart from target/debug (BT-4749). Extracting the nextest archive
+# (every run-only Rust and integration recipe does) replaces target/debug/beamtalk with the
+# archive's, which carries the test features, and `just ci` runs those beside BUnit; a
+# `beamtalk` suite must keep testing the binary that ships. So the plain binaries are copied
+# here when `bins` is unpacked or built, and the suites that run `beamtalk` use this copy.
+# It sits at the same depth as target/debug, and BEAMTALK_RUNTIME_DIR names the runtime it
+# cannot find from its own path.
+def plain_dir():
+    return ROOT / "target" / "plain" / "debug"
+
+
+def install_plain_bins():
+    plain_dir().mkdir(parents=True, exist_ok=True)
+    for b in BUNDLE_BINS:
+        shutil.copy2(ROOT / "target" / "debug" / f"{b}{EXE}", plain_dir() / f"{b}{EXE}")
+
+
 def beamtalk_exe():
-    return ROOT / "target" / "debug" / f"beamtalk{EXE}"
+    return plain_dir() / f"beamtalk{EXE}"
+
+
+def beamtalk_env():
+    return {**os.environ, "BEAMTALK_RUNTIME_DIR": str(RUNTIME)}
+
+
+def cmd_build_bins(_args):
+    """`build-bins`: the shipped binaries, plain (no dev-dependency test features), and their copy."""
+    rc = run(["cargo", "build", "--bins", "--quiet"])
+    if rc == 0:
+        install_plain_bins()
+    return rc
+
+
+# The run-only recipes that run `beamtalk` itself: they need the plain copy.
+PLAIN_RECIPES = {f"run-test-{n}" for n in ("stdlib", "bunit", "metamorphic", "learn", "examples")} | {"run-build-examples"}
 
 
 def require_build(recipe, bins=True, beam=True):
@@ -428,6 +461,8 @@ def require_build(recipe, bins=True, beam=True):
             missing.append("runtime/apps/beamtalk_stdlib/ebin/*.beam")
         if not (ROOT / "runtime/_build/default").is_dir():
             missing.append("runtime/_build/default")
+    if bins and recipe in PLAIN_RECIPES and not beamtalk_exe().is_file():
+        missing.append(f"target/plain/debug/beamtalk{EXE} (the plain binary: `just build-bins` or `just unpack-build`)")
     if not missing:
         return True
     out(f"❌ {recipe}: no build to test (missing: {', '.join(missing)}).")
@@ -472,7 +507,7 @@ def cmd_pack_build(args):
     # After the archive: its build leaves the binaries with the test features on, and
     # `bins` must hold the ones that ship.
     out("📦 Packing bins (a plain `cargo build --bins`) and beam...")
-    rc = run(["cargo", "build", "--bins", "--quiet"])
+    rc = cmd_build_bins(None)
     if rc != 0:
         return rc
     mark = ROOT / WORKSPACE_MARK
@@ -514,6 +549,7 @@ def cmd_unpack_build(args):
     shutil.rmtree(ROOT / "runtime/_build", ignore_errors=True)
     tar_unpack(d / BEAM_TAR)
     tar_unpack(d / BINS_TAR)
+    install_plain_bins()
     out(f"✅ Unpacked bins and beam from {d}")
     return 0
 
@@ -688,7 +724,7 @@ def cmd_run_lang(args):
         return 1
     out(start)
     rc = run([str(beamtalk_exe()), sub, "--warnings-as-errors", "--quiet", *split_extra(args.extra), *tail],
-             cwd=ROOT / cwd)
+             cwd=ROOT / cwd, env=beamtalk_env())
     if rc == 0:
         out(done)
     return rc
@@ -710,7 +746,7 @@ def cmd_run_examples(args):
         # lookups resolve (a manifest-less `build examples/` has no class index; BT-4747).
         for d in example_dirs("beamtalk.toml"):
             out(f"  Building {d.name}...")
-            rc = run([exe, "build", str(d)])
+            rc = run([exe, "build", str(d)], env=beamtalk_env())
             if rc != 0:
                 return rc
         out("✅ Examples build complete")
@@ -721,7 +757,7 @@ def cmd_run_examples(args):
         if not (d / "test").is_dir():
             continue
         out(f"  Testing {d.name}...")
-        if run([exe, "test", "--warnings-as-errors"], cwd=d) == 0:
+        if run([exe, "test", "--warnings-as-errors"], cwd=d, env=beamtalk_env()) == 0:
             passed += 1
         else:
             out(f"❌ {d.name} tests failed")
@@ -1245,6 +1281,7 @@ def main(argv=None):
     s.add_argument("--partition", default="")
     s.add_argument("--lib-kinds", required=True)
     s.set_defaults(fn=cmd_rust)
+    sub.add_parser("build-bins").set_defaults(fn=cmd_build_bins)
     s = sub.add_parser("pack-rust-tests")
     s.add_argument("archive")
     s.set_defaults(fn=cmd_pack_rust_tests)

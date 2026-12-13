@@ -588,3 +588,7 @@ class RunOnly(unittest.TestCase):
             self.assertEqual(os.readlink(link), "x.beam")
             if os.name != "nt":
                 self.assertTrue(os.access(src / "target/debug/beamtalk", os.X_OK))
+            # `bins` is also copied where extracting the nextest archive cannot replace it.
+            with mock.patch.object(j, "ROOT", src):
+                self.assertTrue(j.beamtalk_exe().is_file())
+                self.assertEqual(j.beamtalk_exe().parent, src / "target/plain/debug")
