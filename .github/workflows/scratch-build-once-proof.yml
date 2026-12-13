@@ -10,6 +10,10 @@
 name: Scratch build-once proof (BT-6085)
 
 on:
+  # Owner-approved: runs only on the scratch branch, when the trigger file changes.
+  push:
+    branches: [claude/bt-6085-build-once-proof]
+    paths: [.github/scratch-trigger.txt]
   workflow_dispatch:
     inputs:
       only_probe:
@@ -30,7 +34,7 @@ env:
 jobs:
   # ─── The build job ──────────────────────────────────────────────────────
   build:
-    if: ${{ !inputs.only_probe }}
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' && !inputs.only_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -150,6 +154,7 @@ jobs:
   # ─── Rust: one nextest partition from the archive ───────────────────────
   rust:
     needs: build
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' }}
     name: rust (${{ matrix.layout }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -209,6 +214,7 @@ jobs:
   # ─── Corpus tier: one partition from the archive (open question 6) ──────
   corpus:
     needs: build
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -241,6 +247,7 @@ jobs:
   # ─── BUnit from the downloaded `bins` and `beam` ────────────────────────
   bunit:
     needs: build
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' }}
     name: bunit (${{ matrix.layout }}, OTP ${{ matrix.otp }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -336,6 +343,7 @@ jobs:
   # ─── EUnit from the downloaded runtime/_build ───────────────────────────
   eunit:
     needs: build
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -394,6 +402,7 @@ jobs:
   # ─── Integration suites: the archived test binary run directly ──────────
   integration:
     needs: build
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' }}
     name: integration (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -473,7 +482,7 @@ jobs:
 
   # ─── Open question 5: does a re-run of all jobs need overwrite: true? ───
   overwrite-probe:
-    if: ${{ inputs.only_probe }}
+    if: ${{ github.ref == 'refs/heads/claude/bt-6085-build-once-proof' && inputs.only_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
