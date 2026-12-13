@@ -1,0 +1,6 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'class_bar'/1 = fun (ClassSelf) ->
+    let _Effect@1 = case call 'beamtalk_class_dispatch':'class_self_direct_ok'(call 'erlang':'element'(2, ClassSelf), 'SealedSelfSendClass class', 'SealedSelfSendClass', 'foo') of <'true'> when 'true' -> call 'self_send_sealed_class':'class_foo'(ClassSelf) <_> when 'true' -> call 'beamtalk_class_dispatch':'class_self_send'(ClassSelf, 'foo', []) end in _Effect@1

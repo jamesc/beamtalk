@@ -12,7 +12,9 @@
 //!   parse errors; `{case}_parser` (full AST dump) only for the cases in
 //!   `PARSER_DUMP_CASES`, which exercise error recovery
 //! - `{case}_semantic` - Semantic error diagnostics
-//! - `{case}_codegen` - Generated Core Erlang code
+//! - `{case}_codegen` - Generated Core Erlang code, for the cases not yet
+//!   converted; a converted case (BT-6050) runs the targeted assertions in
+//!   `targeted.rs` instead and has no whole-file snapshot
 //!
 //! There is deliberately no lexer snapshot: the lexer is covered by unit and
 //! property tests in `beamtalk-core`.
@@ -26,6 +28,9 @@ use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use camino::Utf8PathBuf;
 use std::fmt::Write as _;
 use std::fs;
+
+#[path = "compiler_tests/targeted.rs"]
+mod targeted;
 
 /// Helper function to read test case source files
 fn read_test_case(case_name: &str) -> String {
@@ -201,7 +206,37 @@ fn test_codegen_snapshot(case_name: &str) {
         return;
     }
     let (_module_name, core_erlang) = generate_core_erlang(case_name);
+    if targeted::check(case_name, &core_erlang) {
+        // Converted case (BT-6050): the whole-file snapshot must be gone, or
+        // it would silently go stale (nothing reads it any more).
+        let stale = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("snapshots")
+            .join(format!("compiler_tests__{case_name}_codegen.snap"));
+        assert!(
+            !stale.exists(),
+            "'{case_name}' has targeted codegen assertions; delete the stale whole-file snapshot {stale}"
+        );
+        return;
+    }
     insta::assert_snapshot!(format!("{}_codegen", case_name), core_erlang);
+}
+
+/// Snapshot of exactly one function (option (b) of BT-6050), named
+/// `{case}_codegen_{label}`. Lives here, not in `targeted`, so insta keeps the
+/// `compiler_tests__` prefix and the shared `snapshots/` directory.
+fn snapshot_function(case: &str, label: &str, function: &str) {
+    insta::assert_snapshot!(format!("{case}_codegen_{label}"), function);
+}
+
+/// Core Erlang for `source` as a single-file module named after `case_name`
+/// (the same options the case itself uses). For targeted checks that compare
+/// two spellings of the same program.
+fn generate_from_source(case_name: &str, source: &str) -> String {
+    let (module, _diagnostics) = parse(lex_with_eof(source));
+    let module_name = case_name.replace('-', "_");
+    generate_module(&module, CodegenOptions::new(&module_name))
+        .unwrap_or_else(|e| panic!("Codegen failed for '{case_name}': {e}"))
 }
 
 /// Helper function to generate Core Erlang from a test case.

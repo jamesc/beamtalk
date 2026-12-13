@@ -9,7 +9,7 @@ Beamtalk uses a multi-layered testing strategy covering the Rust compiler, Erlan
 | Layer | Technology | Location | Purpose |
 |-------|------------|----------|---------|
 | Unit Tests | Rust `#[test]` | `crates/*/src/*.rs` | Test individual functions and modules |
-| Snapshot Tests | insta | `test-package-compiler/` | Validate lexer, parser, and codegen output |
+| Snapshot Tests | insta | `test-package-compiler/` | Validate parser and semantic output, and one function or clause of the generated Core Erlang |
 | Compilation Tests | erlc | `test-package-compiler/` | Verify generated Core Erlang compiles |
 | **Stdlib Tests** | **EUnit (compiled)** | **`stdlib/bootstrap-test/*.btscript`** | **Bootstrap primitive validation (no REPL needed)** |
 | **BUnit Tests** | **EUnit (TestCase)** | **`stdlib/test/*.bt`** | **Language feature tests via TestCase (`beamtalk test`)** |
@@ -293,7 +293,7 @@ fn test_generate_literal_integer() {
 
 ### 2. Compiler Snapshot Tests
 
-Snapshot tests validate the compiler's output at each stage. Changes are reviewed in PRs.
+Snapshot tests validate the compiler's output at the parse and analysis stages, and pin the *one* function or clause of Core Erlang that a case exists to exercise. Changes are reviewed in PRs.
 
 **Location:** `test-package-compiler/`
 
@@ -304,10 +304,22 @@ Snapshot tests validate the compiler's output at each stage. Changes are reviewe
 **Generated tests per case:**
 | Test | Snapshot File | Purpose |
 |------|---------------|---------|
-| `test_{case}_lexer` | `*_lexer.snap` | Token stream from lexer |
-| `test_{case}_parser` | `*_parser.snap` | AST structure from parser |
-| `test_{case}_codegen` | `*_codegen.snap` | Generated Core Erlang |
+| `test_{case}_parser` | none (round trip), `*_parser_diagnostics.snap`, or `*_parser.snap` | Parse → unparse → re-parse round trip; a compact diagnostics snapshot for cases with parse errors; the full AST dump only for the `PARSER_DUMP_CASES` that exercise error recovery |
+| `test_{case}_semantic` | `*_semantic.snap` (only if the case has errors) | Semantic error diagnostics |
+| `test_{case}_codegen` | see below | Generated Core Erlang |
 | `test_{case}_compiles` | (none) | Verifies `erlc +from_core` succeeds |
+
+There is deliberately **no lexer snapshot**: the lexer is covered by unit and property tests in `beamtalk-core`.
+
+**Codegen tests are targeted, not whole-file (BT-6050).** A whole-module Core Erlang snapshot is 20-170 KB, almost all of it runtime boilerplate every module shares. Almost any codegen change rewrote dozens of them, nobody could read the diff, and they were accepted unread. A case therefore does one of:
+
+- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function or `dispatch/4` clause the case exists to pin (`Core::function`, `Core::dispatch_clause`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
+- **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
+- **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
+
+A case that has targeted assertions must not keep a `_codegen.snap`; `test_{case}_codegen` fails if one is left behind. A case not yet converted still has its whole-file snapshot (the conversion is landing in batches).
+
+**Whole-output regression is `just core-diff`'s job**, not a snapshot's: it compares the generated `.core` for the whole corpus between a base and a branch (see [§7b Corpus `.core` diff harness](#7b-corpus-core-diff-harness-bt-3509)). Reach for a targeted assertion when a behaviour needs a *named* guard, and for `core-diff` when you want to know what a refactor changed.
 
 **Adding a new test case:**
 ```bash
@@ -359,7 +371,7 @@ These tests verify that generated Core Erlang actually compiles with `erlc`.
 `erlc`/`erl` calls one of those; it never prints "skipping" on its own. CI sets
 `BEAMTALK_REQUIRE_ERLANG: "1"` in `ci.yml` and `corpus.yml`.
 
-**Why this matters:** Snapshots can drift from actual erlc requirements. These tests catch syntax errors that snapshots miss.
+**Why this matters:** Assertions on one function cannot see an `erlc` rejection elsewhere in the module. These tests catch syntax errors that targeted assertions miss.
 
 ---
 
