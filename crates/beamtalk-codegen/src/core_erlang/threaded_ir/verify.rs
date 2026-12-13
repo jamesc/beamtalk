@@ -1922,17 +1922,39 @@ impl VerifyWalk<'_> {
     /// fresh `maps:new()`, `ThreadingPlan::generate_pack_prefix`); otherwise
     /// its seed is an unbound `State` (BT-3999: `[self done] whileTrue: [nil]`
     /// in a value-type or `TestCase` method). See [`carries_family`].
+    ///
+    /// BT-6097: the `NoThreadedLocals` label itself is never legitimate in a
+    /// value type, even carrying `Self` (a body that threads no local is a
+    /// zero-local `DirectParams` loop or a `{Acc, Self}` fold); the one
+    /// locals-less `StateAcc` loop a value type keeps carries `Self` under
+    /// `ConditionStateEffects`. In a value type "locals-less" is read from the
+    /// label, not from the node's empty `threads`: a `while` condition's closure
+    /// frame (`while_loops.rs`) is a `StateAcc(ConditionStateEffects)` node with
+    /// no threaded local whose map the loop seeds and whose `Self` rides the
+    /// loop's own parameters, so a structural rule would reject it. In a class
+    /// method (no ambient carrier) the empty `threads` decides, whatever the label.
     fn check_class_method_mode(
         &mut self,
         mode: &ThreadingMode,
+        threads: &[String],
         produces: &[VersionedVar],
         body: &[ThreadedStmt],
         at: Span,
     ) {
+        // BT-6097: in a class method the node's empty `threads` decides, whatever
+        // the label: a class method has no ambient carrier, so its condition-effects
+        // loops always thread a local (`while_condition_has_carried_effects`), and a
+        // `StateAcc` node that threads nothing has no seed. A `None` reason
+        // is a hand-built frame, not a loop's fallback.
         let locals_less = matches!(
             mode,
             ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
-        );
+        ) || (self.scope == ScopeKind::ClassMethod
+            && threads.is_empty()
+            && matches!(
+                mode,
+                ThreadingMode::StateAcc(reason) if *reason != StateAccFallbackReason::None
+            ));
         let no_carrier = match self.scope {
             ScopeKind::ClassMethod => true,
             ScopeKind::ValueType => !carries_family(produces, body),
@@ -1962,7 +1984,16 @@ impl VerifyWalk<'_> {
                         StateAccFallbackReason::SelfSendInBody
                             | StateAccFallbackReason::InlineConditionalThreadedWrite
                     )
-                )
+                ) || (self.scope == ScopeKind::ValueType
+                    // BT-6097: a value-type body that threads no local carries
+                    // `Self` alone (a zero-local `DirectParams` loop, a
+                    // `{Acc, Self}` fold); a locals-less `StateAcc` node has
+                    // nothing left to carry through a map.
+                    && !no_carrier
+                    && matches!(
+                        mode,
+                        ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
+                    ))
             }
             ScopeKind::Instance | ScopeKind::Repl => false,
         };
@@ -2068,10 +2099,11 @@ impl VerifyWalk<'_> {
                 frame,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
+                self.check_class_method_mode(mode, threads, produces, body, *span);
                 self.check_nested_state_acc_under_direct_params(mode, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
@@ -2091,10 +2123,11 @@ impl VerifyWalk<'_> {
                 condition_value,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
+                self.check_class_method_mode(mode, threads, produces, body, *span);
                 self.errors.extend(direct_params_family_not_carried(
                     mode, condition, body, produces, *frame, *span,
                 ));

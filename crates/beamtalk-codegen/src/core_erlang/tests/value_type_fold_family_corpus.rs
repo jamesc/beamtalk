@@ -429,8 +429,8 @@ fn field_writing_folds_with_an_outer_local_are_tuple_acc_and_agree_with_the_orac
         "only {} generated programs: the corpus has thinned out",
         programs.len()
     );
-    // The census, one program at a time: a fold with a local is `TupleAcc`, the rest keep the
-    // `NoThreadedLocals` shape (a later step).
+    // The census, one program at a time: every fold is `TupleAcc`; BT-6097: a fold with no
+    // local carries `Self` alone in the `{Acc, Self}` wrapper.
     let mut tuple_acc = 0;
     for p in &programs {
         let found = super::value_type_loop_guard_lift_corpus::modes(
@@ -439,12 +439,8 @@ fn field_writing_folds_with_an_outer_local_are_tuple_acc_and_agree_with_the_orac
         );
         assert!(!found.is_empty(), "no fold seen in\n{}", p.method);
         for (meth, mode) in &found {
-            if p.has_local {
-                assert_eq!(mode, "TupleAcc", "{meth}\n{}", p.method);
-                tuple_acc += 1;
-            } else {
-                assert_eq!(mode, "StateAcc:NoThreadedLocals", "{meth}\n{}", p.method);
-            }
+            assert_eq!(mode, "TupleAcc", "{meth}\n{}", p.method);
+            tuple_acc += 1;
         }
     }
     assert!(

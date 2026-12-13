@@ -759,8 +759,8 @@ impl CoreErlangGenerator {
         // The condition's frame is a `StateAcc` frame because the condition
         // hands its map back (`ConditionStateEffects`), whatever reason the
         // loop's own plan records: a loop that threads no local but carries
-        // `SelfVt` (`NoThreadedLocals`) carries it through the loop's own
-        // parameters, not through this closure.
+        // `SelfVt` carries it through the loop's own parameters, not through
+        // this closure.
         let mut errors = threaded_ir::verify_condition_writes_in_map(&stmts, &write_sites);
         let wrapper = vec![ThreadedStmt::Threaded {
             mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),

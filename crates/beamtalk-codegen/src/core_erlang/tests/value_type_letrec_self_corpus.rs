@@ -377,17 +377,13 @@ fn generated_field_writing_letrec_loops_are_direct_params_and_agree_with_the_ora
         "only {} generated programs: the corpus has thinned out",
         programs.len()
     );
-    // Census: no local-writing loop is `StateAcc`; the rest stay the
-    // `NoThreadedLocals` shape.
+    // Census: no loop is `StateAcc`. BT-6097: a loop that threads no local
+    // carries `Self` alone, a zero-local `DirectParams` loop.
     for p in &programs {
         let found = modes(&module(std::slice::from_ref(p)), None);
         assert!(!found.is_empty(), "no loop seen in\n{}", p.method);
         for (meth, mode) in &found {
-            if p.direct {
-                assert_eq!(mode, "DirectParams", "{meth}\n{}", p.method);
-            } else {
-                assert_eq!(mode, "StateAcc:NoThreadedLocals", "{meth}\n{}", p.method);
-            }
+            assert_eq!(mode, "DirectParams", "{meth}\n{}", p.method);
         }
     }
 

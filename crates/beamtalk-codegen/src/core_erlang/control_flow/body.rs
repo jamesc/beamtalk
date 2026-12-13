@@ -21,7 +21,7 @@
 
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
-    VersionPrefix, VersionedVar,
+    VersionPrefix, VersionedVar, tuple_with_tail,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;
@@ -1399,7 +1399,7 @@ impl CoreErlangGenerator {
                         plan.fold_carry(),
                         FoldAccValue::opaque(docvec![
                             " ",
-                            form::tuple([leaf::var(val.to_string()), vars_doc]),
+                            tuple_with_tail([leaf::var(val.to_string())], &vars_doc),
                         ]),
                         span,
                     ));
@@ -1742,7 +1742,7 @@ impl CoreErlangGenerator {
                         let vars_doc = plan.current_vars_doc(self);
                         stmts.push(Self::fold_accumulator(
                             plan.fold_carry(),
-                            FoldAccValue::opaque(form::tuple([leaf::var(acc_var), vars_doc])),
+                            FoldAccValue::opaque(tuple_with_tail([leaf::var(acc_var)], &vars_doc)),
                             span,
                         ));
                     } else {
