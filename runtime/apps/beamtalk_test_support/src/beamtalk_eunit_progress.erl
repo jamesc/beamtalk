@@ -20,8 +20,8 @@ hung. This listener prints:
   after, the open stack from the module down to the stuck test or fixture.
 
 `rebar.config.script` adds it to the test profile's `eunit_opts`, beside
-rebar3's own reporter, only when `BEAMTALK_EUNIT_PROGRESS` is set (the
-Windows `test-runtime` recipe sets it), so other runs print as before. The
+rebar3's own reporter, only when `BEAMTALK_EUNIT_PROGRESS` is set (nightly.yml's
+Windows job sets it for `test-runtime`), so other runs print as before. The
 stall threshold in seconds is `BEAMTALK_EUNIT_PROGRESS_STALL_S` (default
 60). Like `eunit_tty`, it writes test-run console output, not log events,
 so it uses `io:format/3` to `user`, which a test that redirects its group

@@ -299,6 +299,11 @@ jobs:
         run: just test-bunit
 
       - name: Test Erlang runtime
+        # Stream EUnit's output as it arrives and name a stuck test (BT-5865). The
+        # Windows `test-runtime` body used to switch this on itself; since BT-6048
+        # the recipe behaves the same everywhere and this job asks for it.
+        env:
+          BEAMTALK_EUNIT_PROGRESS: "1"
         run: just test-runtime
 
       - name: Test workspace integration

@@ -159,8 +159,8 @@ Config3 = SetKey(
     Config3a
 ),
 
-%% BT-5865: with BEAMTALK_EUNIT_PROGRESS set (the Windows `test-runtime`
-%% recipe sets it), the test profile's EUnit run also reports through
+%% BT-5865: with BEAMTALK_EUNIT_PROGRESS set (nightly.yml's Windows job
+%% sets it for `test-runtime`), the test profile's EUnit run also reports through
 %% beamtalk_eunit_progress, which prints each module and names a test or
 %% fixture that runs past a stall threshold. Any `report` in `eunit_opts`
 %% makes rebar3 skip its own reporter (rebar_prv_eunit adds
