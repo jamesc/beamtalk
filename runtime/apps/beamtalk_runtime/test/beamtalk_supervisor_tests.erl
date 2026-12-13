@@ -4415,6 +4415,51 @@ supervisor_restart_survival_via_named_proxy_from_outside_tree_test() ->
             end
     end.
 
+%% BT-6132: `class_arg/3` publishes a row for `Counter` and takes it away when
+%% the test exits. When a live `Counter` already has a row (an earlier module
+%% left the class running), taking it away must put that row back instead:
+%% with no row, `restart_class/1` finds no module for the class, so a later
+%% module that kills `Counter` never sees it restart
+%% (`beamtalk_dispatch_tests:test_kill_budget_exhausted_flushes_cache` under
+%% `just test-isolation random --seed 2033118079`).
+class_arg_restores_existing_class_row_test() ->
+    beamtalk_class_metadata:new(),
+    Parent = self(),
+    %% A row owned by another process stands in for a live class's row.
+    Class = bt6132_live_class,
+    Owner = spawn(fun() ->
+        beamtalk_class_metadata:insert(Class, bt6132_real_mod, [go], 'Actor', false),
+        Parent ! {row_written, self()},
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {row_written, Owner} -> ok
+    end,
+    try
+        {ok, Row0} = beamtalk_class_metadata:snapshot(Class),
+        {Tester, Ref} = spawn_monitor(fun() ->
+            _ = class_arg(Class, bt6132_fake_mod, self()),
+            Parent ! {swapped, self(), beamtalk_class_metadata:lookup_module(Class)}
+        end),
+        receive
+            {swapped, Tester, Swapped} ->
+                ?assertEqual({ok, bt6132_fake_mod}, Swapped)
+        end,
+        receive
+            {'DOWN', Ref, process, Tester, _} -> ok
+        end,
+        %% The watcher restores the row once the test process is gone.
+        ok = beamtalk_test_wait:until(fun() ->
+            beamtalk_class_metadata:lookup_module(Class) =/= {ok, bt6132_fake_mod}
+        end),
+        ?assertEqual({ok, Row0}, beamtalk_class_metadata:snapshot(Class))
+    after
+        Owner ! stop,
+        beamtalk_class_metadata:delete(Class)
+    end.
+
 %%% Helpers for the named-child-spec tests above.
 
 %% Build a minimal class-object tuple pointing at test_counter. The fake
@@ -4426,18 +4471,9 @@ bt1990_make_counter_class_obj() ->
     %% the test (a stdlib `Counter` another suite loaded names `bt@counter`) and
     %% put the previous row back in `bt1990_cleanup_class_obj/1`.
     beamtalk_class_metadata:new(),
-    Saved =
-        case beamtalk_class_metadata:lookup_module('Counter') of
-            {ok, SavedModule} ->
-                {ok, SavedSuper} = beamtalk_class_metadata:lookup_superclass('Counter'),
-                {ok, _, SavedSelectors} = beamtalk_class_metadata:lookup_methods('Counter'),
-                {ok, SavedAbstract} = beamtalk_class_metadata:lookup_is_abstract('Counter'),
-                {SavedModule, SavedSelectors, SavedSuper, SavedAbstract};
-            not_found ->
-                none
-        end,
+    Saved = save_class_row('Counter'),
     put(bt1990_saved_counter_row, Saved),
-    beamtalk_class_metadata:insert('Counter', test_counter, [], 'Object', false),
+    swap_class_row('Counter', test_counter, [], 'Object', false),
     FakeClassPid = spawn(fun() ->
         (fun Loop() ->
             receive
@@ -4455,12 +4491,12 @@ bt1990_make_counter_class_obj() ->
     {?BT_CLASS_OBJECT_TAG, 'Counter', FakeClassPid}.
 
 bt1990_cleanup_class_obj({?BT_CLASS_OBJECT_TAG, _Class, FakeClassPid}) ->
-    case erase(bt1990_saved_counter_row) of
-        {Mod, Selectors, Super, Abstract} ->
-            beamtalk_class_metadata:insert('Counter', Mod, Selectors, Super, Abstract);
-        _ ->
-            beamtalk_class_metadata:delete('Counter')
-    end,
+    Saved =
+        case erase(bt1990_saved_counter_row) of
+            undefined -> none;
+            Row -> Row
+        end,
+    restore_class_row('Counter', Saved, self()),
     FakeClassPid ! stop,
     ok.
 
@@ -4864,19 +4900,48 @@ wait_until_count(Self, N) ->
     beamtalk_test_wait:until(fun() -> beamtalk_supervisor:countChildren(Self) =:= {ok, N} end).
 
 %% A class object for `Name` whose published class row names `Module`: a class
-%% object carries no module (ADR 0158 D2), so a test that needs one inserts the
-%% row. The row lives in a table shared by every test in the node, so it is
-%% removed when the calling test process exits (BT-6109): a row left behind
+%% object carries no module (ADR 0158 D2), so a test that needs one publishes
+%% the row. The row lives in a table shared by every test in the node, so it is
+%% put back when the calling test process exits (BT-6109): a row left behind
 %% ('X' -> x_mod) made a later `class_name_to_module('X')` answer `x_mod`.
+%% Put back means what was there before (BT-6132): when `Name` is a live class
+%% with a row of its own, that row is repointed and then restored, never
+%% replaced or deleted, or a later module that kills the class cannot restart it.
 class_arg(Name, Module, Pid) ->
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(Name, Module, [], 'Object', false),
+    Saved = save_class_row(Name),
+    swap_class_row(Name, Module, [], 'Object', false),
     Owner = self(),
     _ = spawn(fun() ->
         OwnerRef = erlang:monitor(process, Owner),
         receive
             {'DOWN', OwnerRef, process, Owner, _} ->
-                beamtalk_class_metadata:delete_if_owner(Name, Owner)
+                restore_class_row(Name, Saved, Owner)
         end
     end),
     beamtalk_class_object:new(Name, Pid).
+
+%% The identity fields of `Name`'s published row, or `none` without a row.
+save_class_row(Name) ->
+    case beamtalk_class_metadata:lookup_module(Name) of
+        {ok, Module} ->
+            {ok, Super} = beamtalk_class_metadata:lookup_superclass(Name),
+            {ok, _, Selectors} = beamtalk_class_metadata:lookup_methods(Name),
+            {ok, Abstract} = beamtalk_class_metadata:lookup_is_abstract(Name),
+            {Module, Selectors, Super, Abstract};
+        not_found ->
+            none
+    end.
+
+%% Point `Name`'s row at a test module. An existing row is updated in place
+%% (`merge_identity/5` keeps its owner and every other fact); `insert/5` would
+%% hand it to the calling test process.
+swap_class_row(Name, Module, Selectors, Super, Abstract) ->
+    beamtalk_class_metadata:merge_identity(Name, Module, Selectors, Super, Abstract).
+
+%% Undo `swap_class_row/5`: the saved identity goes back in place, or, when
+%% `Name` had no row, the swapped-in row (owned by `Owner`) is removed.
+restore_class_row(Name, {Module, Selectors, Super, Abstract}, _Owner) ->
+    swap_class_row(Name, Module, Selectors, Super, Abstract);
+restore_class_row(Name, none, Owner) ->
+    beamtalk_class_metadata:delete_if_owner(Name, Owner).
