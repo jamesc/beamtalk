@@ -361,8 +361,18 @@ promote(cold, _Key, _Gen, _Ref, _Value) ->
     ok;
 promote(warm, Key, Gen, Ref, Value) ->
     case persistent_term:get(?PT_KEY(Key), undefined) of
-        {Gen, _} -> ok;
-        _ -> promote_off_caller(Key, Gen, Ref, Value)
+        {Gen, _} ->
+            ok;
+        undefined ->
+            %% A new key. With the budget spent it will never be admitted, so do
+            %% not spawn and copy `Value` for it on every hit: the tier degrades
+            %% to ETS-only, as the moduledoc says.
+            case atomics:get(Ref, ?PROMOTED_SLOT) >= ?MAX_PROMOTED of
+                true -> ok;
+                false -> promote_off_caller(Key, Gen, Ref, Value)
+            end;
+        _Stale ->
+            promote_off_caller(Key, Gen, Ref, Value)
     end.
 
 %% Make the promotion in another process, never in the caller (BT-6104).
@@ -382,11 +392,18 @@ promote(warm, Key, Gen, Ref, Value) ->
 %% that loses the claim does nothing; its key is promoted by a later fetch.
 -spec promote_off_caller(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote_off_caller(Key, Gen, Ref, Value) ->
-    case atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
+    %% `badarg`: a counter array made by an older version of this module (two
+    %% slots, kept across an in-place code load: `persistent_term` survives it)
+    %% has no `?PROMOTING_SLOT`. Promotion is an optimisation, so such a node
+    %% runs ETS-only until it restarts.
+    try atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
         ok ->
             _ = spawn(fun() ->
                 try
                     promote_current(Key, Gen, Ref, Value)
+                catch
+                    %% An optimisation: a failure leaves the key in ETS only.
+                    _:_ -> ok
                 after
                     atomics:put(Ref, ?PROMOTING_SLOT, 0)
                 end
@@ -394,6 +411,8 @@ promote_off_caller(Key, Gen, Ref, Value) ->
             ok;
         _Claimed ->
             ok
+    catch
+        error:badarg -> ok
     end.
 
 %% The off-caller half of `promote/5`. The caller read `Gen` before it read
