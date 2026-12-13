@@ -1,10 +1,10 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for check_workflow_paths.py (BT-5032)."""
+"""Tests for ci_tool.workflow_paths (ported from test_check_workflow_paths.py, BT-5032)."""
 
 import unittest
 
-import check_workflow_paths as c
+from ci_tool import workflow_paths as c
 
 FILES = {
     "crates/x/src/build_stdlib/mod.rs",

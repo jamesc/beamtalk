@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Fail when a path literal in a workflow gate matches nothing in the repo (BT-5032).
+"""`bt-ci workflow-paths`: fail when a path literal in a workflow gate matches nothing in the repo (BT-5032).
 
 Two kinds of gate are read:
 
@@ -15,21 +14,23 @@ where `*` crosses `/`, as in the `matches` helper and, for our purposes, in
 GitHub's `**`. Exclusions (`!pattern`, `paths-ignore:`) are not checked: a stale
 one excludes nothing, so it cannot turn a job off. Tracked files come from `git ls-files`.
 
-Usage: scripts/ci/check_workflow_paths.py [repo-root]
+Usage: bt-ci workflow-paths [repo-root]
 """
 
+import argparse
 import fnmatch
 import re
 import shlex
-import subprocess
-import sys
 from pathlib import Path
+from typing import Collection, Iterator
+
+from . import core
 
 PATHS_KEY = re.compile(r"^\s*paths:\s*$")
 LIST_ITEM = re.compile(r"""^\s*-\s+(['"]?)(.+?)\1\s*(#.*)?$""")
 
 
-def filter_patterns(text):
+def filter_patterns(text: str) -> Iterator[tuple[int, str]]:
     """Yield (line_no, pattern) for each `paths:` list item."""
     in_paths, indent = False, 0
     for no, line in enumerate(text.splitlines(), 1):
@@ -47,7 +48,7 @@ def filter_patterns(text):
             in_paths = False
 
 
-def matches_patterns(text):
+def matches_patterns(text: str) -> Iterator[tuple[int, str]]:
     """Yield (line_no, pattern) for each argument of a shell `matches` call."""
     lines = text.splitlines()
     i = 0
@@ -72,16 +73,16 @@ def matches_patterns(text):
         i += 1
 
 
-def has_match(pattern, files):
+def has_match(pattern: str, files: Collection[str]) -> bool:
     pattern = pattern.lstrip("!")
     if pattern in files:
         return True
     return any(fnmatch.fnmatchcase(f, pattern.replace("**", "*")) for f in files)
 
 
-def find_stale(root, files):
+def find_stale(root: Path, files: Collection[str]) -> list[str]:
     stale = []
-    for wf in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+    for wf in core.workflow_files(root):
         text = wf.read_text()
         found = list(filter_patterns(text)) + list(matches_patterns(text))
         for no, pat in found:
@@ -93,21 +94,15 @@ def find_stale(root, files):
     return stale
 
 
-def main():
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-    out = subprocess.run(
-        ["git", "-C", str(root), "ls-files"], capture_output=True, text=True, check=True
-    ).stdout
-    files = set(out.splitlines())
-    stale = find_stale(root, files)
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("root", nargs="?", type=Path, default=Path("."), help="repository root (default: .)")
+
+
+def run(args: argparse.Namespace) -> int:
+    root = args.root.resolve()
+    stale = find_stale(root, core.tracked_files(root))
     if stale:
-        print("❌ workflow path gates naming nothing (renamed or deleted?):", file=sys.stderr)
-        for s in stale:
-            print("  " + s, file=sys.stderr)
-        return 1
-    print("✅ every workflow path gate matches something in the repo")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        core.err("❌ workflow path gates naming nothing (renamed or deleted?):", *("  " + s for s in stale))
+        return core.EXIT_FAIL
+    core.out("✅ every workflow path gate matches something in the repo")
+    return core.EXIT_OK

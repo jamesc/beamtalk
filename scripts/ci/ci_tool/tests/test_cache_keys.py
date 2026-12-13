@@ -1,10 +1,10 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for check_cache_keys.py (BT-5086)."""
+"""Tests for ci_tool.cache_keys (ported from test_check_cache_keys.py, BT-5086)."""
 
 import unittest
 
-import check_cache_keys as c
+from ci_tool import cache_keys as c
 
 GOOD = """\
         with:

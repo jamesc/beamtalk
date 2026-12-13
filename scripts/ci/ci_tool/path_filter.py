@@ -1,15 +1,16 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""GitHub Actions `paths:` filter semantics, shared by ci_ok.py and ci_code_filter.py (BT-5086).
+"""GitHub Actions `paths:` filter semantics (BT-5086), the one copy.
 
 `*` stays inside a path segment, `**` crosses `/`, `?` is one non-`/` character.
 Patterns are evaluated in order, the last match wins, and a leading `!` excludes.
 """
 
 import re
+from typing import Sequence
 
 
-def glob_regex(pat):
+def glob_regex(pat: str) -> re.Pattern[str]:
     out, i = "", 0
     while i < len(pat):
         if pat.startswith("**", i):
@@ -27,7 +28,7 @@ def glob_regex(pat):
     return re.compile(out + r"\Z")
 
 
-def included(patterns, path):
+def included(patterns: Sequence[str], path: str) -> bool:
     """True when a workflow with this `paths:` list would start for a change to `path`."""
     result = False
     for pat in patterns:

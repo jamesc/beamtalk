@@ -27,6 +27,7 @@ tests pin that:
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -304,9 +305,10 @@ class PullRequestBase(unittest.TestCase):
             self.git(work, "remote", "add", "origin", f"file://{origin}")
             self.git(work, "fetch", "-q", "--depth=1", "origin", merge)
             self.git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
-            for script in ("ci_code_filter.py", "path_filter.py"):
-                (work / "scripts/ci").mkdir(parents=True, exist_ok=True)
-                (work / "scripts/ci" / script).write_text((ROOT / "scripts/ci" / script).read_text())
+            (work / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "scripts/ci/bt-ci", work / "scripts/ci/bt-ci")
+            shutil.copytree(ROOT / "scripts/ci/ci_tool", work / "scripts/ci/ci_tool",
+                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
             (work / ".github/workflows").mkdir(parents=True)
             (work / ".github/workflows/ci.yml").write_text(CI_YML.read_text())
             out = tmp / "out"

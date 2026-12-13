@@ -1067,18 +1067,18 @@ check-ci-recipes:
 test-check-ci-recipes:
     @cd scripts/ci && python3 -m unittest -q test_check_ci_recipes
 
-# Test (BT-5032): every repo path literal in a workflow's `paths:` filter or the
+# Test (BT-5032, `bt-ci workflow-paths`): every repo path literal in a workflow's `paths:` filter or the
 # ci.yml `changes` job's `matches` gate names something that exists, so a renamed
 # file or directory cannot silently turn a gate off.
 test-workflow-paths:
-    @python3 scripts/ci/check_workflow_paths.py
-    @cd scripts/ci && python3 -m unittest -q test_check_workflow_paths
+    @python3 scripts/ci/bt-ci workflow-paths
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_workflow_paths
 
-# Test (BT-5086): every cache `restore-keys` entry in .github/ is a prefix of its
+# Test (BT-5086, `bt-ci cache-keys`): every cache `restore-keys` entry in .github/ is a prefix of its
 # step's `key`; one that is not can never match, so a key miss always starts cold.
 test-cache-keys:
-    @python3 scripts/ci/check_cache_keys.py
-    @cd scripts/ci && python3 -m unittest -q test_check_cache_keys
+    @python3 scripts/ci/bt-ci cache-keys
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_cache_keys
 
 # Test (BT-5086): ci.yml's `ci-ok` aggregate job runs always() and needs every
 # other job, every job is gated on a `changes` output (so a docs-only PR runs only
@@ -1093,7 +1093,7 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
