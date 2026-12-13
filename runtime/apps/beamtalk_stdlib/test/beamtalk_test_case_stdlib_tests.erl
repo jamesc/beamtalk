@@ -830,6 +830,11 @@ resolve_timeout_ignores_non_positive_values_test() ->
     ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => -5}, testA)),
     ?assertEqual(Default, beamtalk_test_case:resolve_timeout(#{testA => <<"1">>}, testA)).
 
+resolve_timeout_clamps_to_the_largest_receive_after_value_test() ->
+    ?assertEqual(
+        16#FFFFFFFF, beamtalk_test_case:resolve_timeout(#{testA => 5000000000}, testA)
+    ).
+
 timeout_message_names_class_selector_and_limit_test() ->
     Msg = beamtalk_test_case:timeout_message('FooTest', testBar, 1234),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"FooTest">>)),

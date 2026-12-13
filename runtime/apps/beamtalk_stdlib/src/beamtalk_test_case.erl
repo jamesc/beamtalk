@@ -1084,7 +1084,8 @@ Run a single test method with setUp/tearDown lifecycle.
 FlatMethods maps the class's own and inherited selectors (see
 `class_test_plan/1`); it is used to check for setUp/tearDown.
 Creates fresh instance, runs lifecycle, returns pass/fail.
-tearDown always runs, even if the test fails.
+tearDown always runs, even if the test fails, except when the test is
+stopped by its timeout (the process is killed).
 """.
 -spec run_test_method(atom(), atom(), atom(), map()) ->
     {pass, atom()}
@@ -1192,7 +1193,8 @@ when it is a positive integer, the default for anything else.
 -spec resolve_timeout(term(), atom()) -> pos_integer().
 resolve_timeout(#{} = Raised, MethodName) ->
     case maps:get(MethodName, Raised, undefined) of
-        N when is_integer(N), N > 0 -> N;
+        %% `receive ... after` takes at most 16#FFFFFFFF ms; clamp rather than crash.
+        N when is_integer(N), N > 0 -> min(N, 16#FFFFFFFF);
         _ -> ?DEFAULT_TEST_TIMEOUT_MS
     end;
 resolve_timeout(_, _MethodName) ->
