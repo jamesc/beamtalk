@@ -299,16 +299,17 @@ impl LoopGuards {
     }
 
     /// Control flow with field mutations forces `StateAcc` (only outside a
-    /// cell scope and a value-type method; a field write itself is still
-    /// [`Self::field_writes_need_state`] in a value type).
+    /// cell scope and a value-type method; a field write itself no longer does
+    /// in a value type: [`Self::carried_family_field_writes_need_state`]).
     fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
     }
 
     /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
     /// `StateAcc` (only outside a cell scope and a value-type method). The
-    /// write rebinds a *local*, which a tuple accumulator carries; any field
-    /// write inside the conditional is still [`Self::field_writes_need_state`].
+    /// write rebinds a *local*, which a tuple accumulator carries; a field
+    /// write inside the conditional is the carried family's business
+    /// ([`Self::carried_family_field_writes_need_state`]).
     fn conditional_writes_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_conditional_threaded_writes
     }
