@@ -125,6 +125,7 @@ next_event() ->
     end.
 
 no_event() ->
+    %% sleep: proves the event is NOT delivered; the log handler runs in the caller, so 100 ms is a margin
     receive
         {transcript_event, _, _, _} = Ev -> erlang:error({unexpected_event, Ev})
     after 100 -> ok
@@ -167,6 +168,7 @@ user_process_not_captured() ->
     Impostor = spawn(fun() ->
         register('Transcript', self()),
         Self ! registered,
+        %% sleep: bounds the impostor's life if the test dies before the kill below
         receive
             Msg -> Self ! {impostor_got, Msg}
         after 500 -> ok
@@ -176,6 +178,7 @@ user_process_not_captured() ->
     beamtalk_transcript_facade:show(<<"secret">>),
     ?assertMatch({notice, _, <<"secret">>}, next_event()),
     ?assertBtError(no_workspace, beamtalk_transcript_facade:recent()),
+    %% sleep: proves the impostor received nothing
     receive
         {impostor_got, _} -> erlang:error(impostor_captured_output)
     after 100 -> ok

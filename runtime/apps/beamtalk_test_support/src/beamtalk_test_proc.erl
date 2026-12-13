@@ -92,8 +92,8 @@ stop(_) ->
     ok.
 
 -doc """
-Unlink `Pid`, exit it with `shutdown`, and wait (5 s budget, then give up
-silently) for it to die. Ignores non-pids and dead pids. For test processes
+Unlink `Pid`, exit it with `shutdown`, and wait (5 s budget; raises
+`wait_timeout` if it does not) for it to die. Ignores non-pids and dead pids. For test processes
 linked to the test process, where `stop/1`'s `gen_server:stop/3` would race
 the link.
 """.
@@ -101,13 +101,9 @@ the link.
 shutdown(Pid) when is_pid(Pid) ->
     case is_process_alive(Pid) of
         true ->
-            MRef = monitor(process, Pid),
             unlink(Pid),
             exit(Pid, shutdown),
-            receive
-                {'DOWN', MRef, process, Pid, _} -> ok
-            after 5000 -> ok
-            end;
+            beamtalk_test_wait:dead(Pid, 5000);
         false ->
             ok
     end;
