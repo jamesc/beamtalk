@@ -15,6 +15,6 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.1",
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.1.0"
   }
 }
