@@ -330,12 +330,13 @@ pub(crate) fn new_compile_context<'a>(
         hierarchy: ClassHierarchyContext {
             class_module_index: index.class_module_index.clone(),
             class_superclass_index: index.class_superclass_index.clone(),
-            pre_loaded_classes: index.all_class_infos.clone(),
-            pre_loaded_protocols: index.all_protocol_infos.clone(),
-            pre_loaded_protocol_defs: index.all_protocol_defs.clone(),
-            pre_loaded_protocol_sources: index.all_protocol_sources.clone(),
-            pre_loaded_aliases: index.all_alias_infos.clone(),
-            ..ClassHierarchyContext::default()
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_classes(index.all_class_infos.clone())
+                .with_protocols(index.all_protocol_infos.clone())
+                .with_protocol_defs(index.all_protocol_defs.clone())
+                .with_protocol_sources(index.all_protocol_sources.clone())
+                .with_aliases(index.all_alias_infos.clone())
+                .into_shared(),
         },
         dep_registry: if index.dep_registry.is_empty() {
             None
@@ -370,7 +371,7 @@ fn flush_provision_on_error<T>(
 ) -> Result<T> {
     if result.is_err() {
         ctx.provision_sink
-            .flush(&ctx.hierarchy.pre_loaded_protocol_sources, options);
+            .flush(ctx.hierarchy.package.protocol_sources(), options);
     }
     result
 }
@@ -470,7 +471,7 @@ fn execute_build_passes(
 
     compile_ctx
         .provision_sink
-        .flush(&compile_ctx.hierarchy.pre_loaded_protocol_sources, options);
+        .flush(compile_ctx.hierarchy.package.protocol_sources(), options);
 
     let diagnostic_summary = finish_pass2(
         build_env,
@@ -718,7 +719,7 @@ impl<'a> Pass2Files<'a, '_> {
         // still reported once, against the protocol's file.
         self.compile_ctx.provision_sink.report(
             cached_diags,
-            &self.compile_ctx.hierarchy.pre_loaded_protocol_sources,
+            self.compile_ctx.hierarchy.package.protocol_sources(),
             self.options,
         );
         Ok(())

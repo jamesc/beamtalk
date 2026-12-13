@@ -220,41 +220,31 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
 /// codegen hand the analysis to `generate_analysed_module`
 /// instead of re-deriving it from scratch.
 ///
-/// `pre_loaded_protocol_defs` (ADR 0127 §10a, BT-3593) carries the full AST
-/// of every provision-bearing protocol the caller has resolved from outside
-/// this module — unlike `pre_loaded_protocols` (signature-only: selector +
-/// arity, no method bodies, used for conformance/Dnu diagnostics), this is
-/// what `trait_expansion::expand_module`'s `external_protocols` needs to
-/// flatten a cross-file/cross-package `uses:` line. Pass `vec![]` for a
-/// caller with no such protocol to carry (e.g. a bare expression or a
-/// single-method patch, where `uses:` cannot appear standalone) — a `uses:`
-/// then only resolves against protocols defined in the SAME module, exactly
-/// as before this parameter existed.
+/// `package` is the caller's cross-file knowledge: classes, protocols
+/// (signature-only metadata for conformance/Dnu diagnostics), aliases, and,
+/// ADR 0127 §10a / BT-3593, the full AST of every provision-bearing protocol
+/// resolved from outside this module, which `trait_expansion::expand_module`
+/// needs to flatten a cross-file/cross-package `uses:` line. A caller with no
+/// such protocol to carry (a bare expression or a single-method patch, where
+/// `uses:` cannot appear standalone) leaves the protocol ASTs empty: a `uses:`
+/// then only resolves against protocols defined in the SAME module.
+// Eight inputs, each independently load-bearing: the package is one bag, the rest are per-request.
 #[allow(clippy::too_many_arguments)]
-// pre_loaded_classes/protocols/protocol_defs/aliases are each independently load-bearing context, not one bag
 #[must_use]
 pub fn compute_diagnostics_and_analysis(
     module: &beamtalk_core::ast::Module,
     parse_diagnostics: Vec<Diagnostic>,
     known_vars: &[&str],
-    pre_loaded_classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    pre_loaded_protocols: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
-    pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
+    package: &beamtalk_core::semantic_analysis::PackageContext,
     diagnostics_overrides: &beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable,
     project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
     options: &beamtalk_core::CompilerOptions,
     pre_checks: PreChecks<'_>,
 ) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
-    let package = beamtalk_core::semantic_analysis::PackageContext::new()
-        .with_classes(pre_loaded_classes)
-        .with_protocols(pre_loaded_protocols)
-        .with_protocol_defs(pre_loaded_protocol_defs)
-        .with_aliases(pre_loaded_aliases);
     let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_options(options)
         .with_known_vars(known_vars)
-        .with_package(&package)
+        .with_package(package)
         .with_native_type_registry(project.native_type_registry.clone())
         .with_known_erlang_modules(project.known_erlang_modules.clone());
     if let Some(package) = project.package_name.as_deref() {

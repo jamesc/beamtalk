@@ -1221,7 +1221,7 @@ impl ProjectIndex {
     pub fn cross_file_class_infos_for(
         &self,
         file: &Utf8PathBuf,
-    ) -> Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo> {
+    ) -> Vec<std::sync::Arc<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>> {
         let current_file_classes: std::collections::HashSet<&EcoString> = self
             .file_classes
             .get(file)
@@ -1229,11 +1229,11 @@ impl ProjectIndex {
             .unwrap_or_default();
 
         self.merged_hierarchy
-            .iter_classes()
+            .iter_shared_classes()
             .filter(|(name, _)| {
                 !ClassHierarchy::is_builtin_class(name) && !current_file_classes.contains(name)
             })
-            .map(|(_, info)| info.clone())
+            .map(|(_, info)| std::sync::Arc::clone(info))
             .collect()
     }
 
@@ -1481,6 +1481,31 @@ mod tests {
                 .stdlib_class_names
                 .contains(&EcoString::from("Counter"))
         );
+    }
+
+    /// A file's diagnostics see the other files' classes as the very
+    /// allocations the index holds, not copies (BT-6044).
+    #[test]
+    fn cross_file_classes_are_shared_with_the_index_not_copied() {
+        let mut index = ProjectIndex::new();
+        let (a, b) = (Utf8PathBuf::from("a.bt"), Utf8PathBuf::from("b.bt"));
+        for (file, src) in [
+            (&a, "Object subclass: Alpha\n  go => 1"),
+            (&b, "Object subclass: Beta\n  go => 1"),
+        ] {
+            let (module, _) = parse(lex_with_eof(src));
+            index.update_file(file.clone(), &ClassHierarchy::build(&module).0);
+        }
+
+        let seen_from_a = index.cross_file_class_infos_for(&a);
+        assert_eq!(seen_from_a.len(), 1);
+        assert_eq!(seen_from_a[0].name, "Beta");
+        let (_, held) = index
+            .hierarchy()
+            .iter_shared_classes()
+            .find(|(name, _)| name.as_str() == "Beta")
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&seen_from_a[0], held));
     }
 
     #[test]

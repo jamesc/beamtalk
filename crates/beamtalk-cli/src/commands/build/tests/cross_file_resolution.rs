@@ -113,8 +113,9 @@ fn test_cross_file_subdirectory_actor_spawn_uses_correct_module() {
             hierarchy: ClassHierarchyContext {
                 class_module_index: class_module_index.clone(),
                 class_superclass_index: class_superclass_index.clone(),
-                pre_loaded_classes: all_class_infos.clone(),
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos.clone())
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -199,8 +200,9 @@ fn test_cross_file_inheritance_no_false_dnu_warning() {
             hierarchy: ClassHierarchyContext {
                 class_module_index: class_module_index.clone(),
                 class_superclass_index: class_superclass_index.clone(),
-                pre_loaded_classes: all_class_infos.clone(),
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos.clone())
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -240,8 +242,9 @@ fn compile_caller_against_shape(shape_src: &str) -> String {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -342,9 +345,10 @@ fn test_cross_file_alias_resolution_no_false_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index: class_module_index.clone(),
                 class_superclass_index: class_superclass_index.clone(),
-                pre_loaded_classes: all_class_infos.clone(),
-                pre_loaded_aliases: all_alias_infos.clone(),
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos.clone())
+                    .with_aliases(all_alias_infos.clone())
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -372,9 +376,10 @@ fn test_cross_file_alias_resolution_no_false_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                // No pre_loaded_aliases — reproduces the pre-fix gap.
-                ..ClassHierarchyContext::default()
+                // No pre_loaded_aliases — reproduces the pre-fix gap.,
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -433,9 +438,10 @@ fn test_cross_file_alias_resolution_no_false_duplicate_for_own_alias() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                pre_loaded_aliases: all_alias_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .with_aliases(all_alias_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -597,9 +603,10 @@ fn state_default_with_cross_file_alias_draws_no_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index: class_module_index.clone(),
                 class_superclass_index: class_superclass_index.clone(),
-                pre_loaded_classes: all_class_infos.clone(),
-                pre_loaded_aliases: all_alias_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos.clone())
+                    .with_aliases(all_alias_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -625,8 +632,9 @@ fn state_default_with_cross_file_alias_draws_no_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -731,10 +739,11 @@ fn dependency_protocol_and_alias_infos_merge_and_resolve() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                pre_loaded_protocols: all_protocol_infos,
-                pre_loaded_aliases: all_alias_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .with_protocols(all_protocol_infos)
+                    .with_aliases(all_alias_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -803,9 +812,10 @@ fn test_cross_file_alias_reference_emits_user_type_in_generated_core_erlang() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                pre_loaded_aliases: all_alias_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .with_aliases(all_alias_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -1296,10 +1306,11 @@ fn bt4039_stdlib_alias_union_field_default_draws_no_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
                 // Deliberately no pre_loaded_aliases: stdlib aliases must
-                // resolve via the baked snapshot, not project seeding.
-                ..ClassHierarchyContext::default()
+                // resolve via the baked snapshot, not project seeding.,
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -1393,9 +1404,10 @@ fn bt4039_cross_file_alias_union_integer_default_draws_no_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                pre_loaded_aliases: all_alias_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .with_aliases(all_alias_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -1450,8 +1462,9 @@ fn compile_own_widget_against(module_name: &str, rival_package: Option<&str>) ->
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },
@@ -1551,8 +1564,9 @@ fn dependency_internal_alias_in_signature_expands_for_consumer() {
                 hierarchy: ClassHierarchyContext {
                     class_module_index,
                     class_superclass_index,
-                    pre_loaded_classes: all_class_infos,
-                    ..ClassHierarchyContext::default()
+                    package: beamtalk_core::semantic_analysis::PackageContext::new()
+                        .with_classes(all_class_infos)
+                        .into_shared(),
                 },
                 ..CompileContext::default()
             },

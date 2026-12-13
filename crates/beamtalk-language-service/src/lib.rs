@@ -1308,7 +1308,7 @@ impl LanguageService for SimpleLanguageService {
                 // This file's view of the project: everything the index holds
                 // except the file's own contribution (so it differs per file).
                 let package = beamtalk_core::semantic_analysis::PackageContext::new()
-                    .with_classes(cross_file_classes)
+                    .with_shared_classes(cross_file_classes)
                     .with_protocols(pre_loaded_protocols)
                     .with_protocol_defs(pre_loaded_protocol_defs)
                     .with_aliases(pre_loaded_aliases);

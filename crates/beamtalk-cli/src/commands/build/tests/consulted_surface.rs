@@ -33,8 +33,9 @@ fn consulted_by(files: &[(&str, &str)], target: &str) -> ConsultedSurface {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                pre_loaded_classes: all_class_infos,
-                ..ClassHierarchyContext::default()
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(all_class_infos)
+                    .into_shared(),
             },
             ..CompileContext::default()
         },

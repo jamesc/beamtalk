@@ -80,12 +80,13 @@ fn compile_files(
         hierarchy: ClassHierarchyContext {
             class_module_index: index.class_module_index.clone(),
             class_superclass_index: index.class_superclass_index.clone(),
-            pre_loaded_classes: index.all_class_infos.clone(),
-            pre_loaded_protocols: index.all_protocol_infos.clone(),
-            pre_loaded_protocol_defs: index.all_protocol_defs.clone(),
-            pre_loaded_protocol_sources: index.all_protocol_sources.clone(),
-            pre_loaded_aliases: index.all_alias_infos.clone(),
-            ..ClassHierarchyContext::default()
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_classes(index.all_class_infos.clone())
+                .with_protocols(index.all_protocol_infos.clone())
+                .with_protocol_defs(index.all_protocol_defs.clone())
+                .with_protocol_sources(index.all_protocol_sources.clone())
+                .with_aliases(index.all_alias_infos.clone())
+                .into_shared(),
         },
         ..CompileContext::default()
     };

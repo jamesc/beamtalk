@@ -42,8 +42,10 @@ fn shared_provision_diagnostic_is_collected_once_across_users() {
     .collect();
     let ctx = CompileContext {
         hierarchy: ClassHierarchyContext {
-            pre_loaded_protocol_defs: module.protocols,
-            pre_loaded_protocol_sources: sources,
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_protocol_defs(module.protocols)
+                .with_protocol_sources(sources)
+                .into_shared(),
             ..ClassHierarchyContext::default()
         },
         provision_sink: crate::beam_compiler::ProvisionSink::collecting(),
@@ -108,8 +110,10 @@ fn compile_two_users(temp: &TempDir) -> (CompileContext<'static>, Vec<Diagnostic
     .collect();
     let ctx = CompileContext {
         hierarchy: ClassHierarchyContext {
-            pre_loaded_protocol_defs: module.protocols,
-            pre_loaded_protocol_sources: sources,
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_protocol_defs(module.protocols)
+                .with_protocol_sources(sources)
+                .into_shared(),
             ..ClassHierarchyContext::default()
         },
         provision_sink: crate::beam_compiler::ProvisionSink::collecting(),
@@ -158,7 +162,7 @@ fn flush_provision_on_error_flushes_on_failure_only() {
 
     // Success passes through and leaves the sink for the end-of-build flush.
     ctx.provision_sink
-        .report(&all, &ctx.hierarchy.pre_loaded_protocol_sources, &options);
+        .report(&all, ctx.hierarchy.package.protocol_sources(), &options);
     let ok: Result<u32> = flush_provision_on_error(Ok(7), &ctx, &options);
     assert_eq!(ok.unwrap(), 7);
     let held = ctx.provision_sink.drain();
@@ -166,7 +170,7 @@ fn flush_provision_on_error_flushes_on_failure_only() {
 
     // Failure flushes (drains) the sink and still propagates the error.
     ctx.provision_sink
-        .report(&all, &ctx.hierarchy.pre_loaded_protocol_sources, &options);
+        .report(&all, ctx.hierarchy.package.protocol_sources(), &options);
     let err: Result<u32> = flush_provision_on_error(
         Err(miette::miette!("unrelated compile error")),
         &ctx,

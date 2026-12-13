@@ -66,6 +66,12 @@ impl ClassMap {
         self.iter_unrecorded()
     }
 
+    /// Whole-map read of the shared entries: records a scan.
+    pub(super) fn iter_shared(&self) -> impl Iterator<Item = (&EcoString, &Arc<ClassInfo>)> {
+        record_scan(ScanKind::Classes);
+        self.0.iter()
+    }
+
     /// Whole-map read: records a scan.
     pub(super) fn keys(&self) -> std::collections::hash_map::Keys<'_, EcoString, Arc<ClassInfo>> {
         record_scan(ScanKind::Classes);

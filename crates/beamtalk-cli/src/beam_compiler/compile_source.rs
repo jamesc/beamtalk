@@ -34,71 +34,18 @@ pub struct ClassHierarchyContext {
     /// Maps class names to their direct superclass names.
     /// E.g., `"MyChild"` → `"MyParent"`.
     pub class_superclass_index: std::collections::HashMap<String, String>,
-    /// Full `ClassInfo` entries from all source files in the compilation unit.
-    /// Injected into the type checker's hierarchy during Pass 2 so cross-file
-    /// method resolution works without reading BEAM files.
-    pub pre_loaded_classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    /// Full `ProtocolInfo` entries from other source files in the compilation
-    /// unit (e.g. `BUnit` fixtures). Seeded into the protocol registry during
-    /// semantic analysis so the unresolved-class validator and type checker
-    /// recognise protocol names defined outside the current module.
-    pub pre_loaded_protocols:
-        Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of carried protocols from other source files in
-    /// the compilation unit, or from a resolved dependency (ADR 0127 §10a;
-    /// BT-3591) — the trait-flattening counterpart to `pre_loaded_protocols`
-    /// above. `pre_loaded_protocols` carries name/signature metadata only,
-    /// enough for conformance resolution; flattening a
-    /// cross-file or cross-package `uses:` needs the provided methods'
-    /// actual bodies, which only live here.
-    pub pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
-    /// Source file (path + text) each protocol in `pre_loaded_protocol_defs`
-    /// was parsed from (ADR 0127 §3, "Source locations"; BT-3625). Codegen
-    /// maps a flattened provision's spans through this so BEAM line
-    /// annotations and stack traces point at the protocol file rather than
-    /// at the using class's own file.
-    pub pre_loaded_protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
-    /// Type alias declarations (`type Name = ...`) from other source files in
-    /// the same package (ADR 0108). Seeded into the `AliasRegistry`
-    /// during semantic analysis so a cross-file alias reference resolves
-    /// through `resolve_type_annotation` instead of staying an opaque,
-    /// unresolved name. Structurally a `ctx.hierarchy.*` field like
-    /// `pre_loaded_protocols` above, but populated differently in practice:
-    /// the CLI build path (`execute_build_passes`) leaves `pre_loaded_protocols`
-    /// empty while fully populating `pre_loaded_aliases` from every source
-    /// file in the compilation unit, including the file being compiled —
-    /// `analyse_full`'s merge order lets the module's own declaration take
-    /// precedence over its duplicate pre-loaded entry.
-    pub pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
-    /// The five `pre_loaded_*` lists above as one shared
-    /// [`PackageContext`](beamtalk_core::semantic_analysis::PackageContext),
-    /// assembled on first use by [`Self::package`] and then shared by every
-    /// file compiled against this context. Leave it at its default; mutate the
-    /// lists only before the first file is compiled.
-    pub package_cache:
-        std::sync::OnceLock<std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>>,
-}
-
-impl ClassHierarchyContext {
-    /// The package-level knowledge every file of this build is analysed and
-    /// generated against, built once from the `pre_loaded_*` lists.
-    ///
-    /// The first call copies the lists into the shared context (one copy per
-    /// package); every later call, from any file, hands out the same
-    /// allocation.
-    #[must_use]
-    pub fn package(&self) -> &std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext> {
-        self.package_cache.get_or_init(|| {
-            std::sync::Arc::new(
-                beamtalk_core::semantic_analysis::PackageContext::new()
-                    .with_classes(self.pre_loaded_classes.clone())
-                    .with_protocols(self.pre_loaded_protocols.clone())
-                    .with_protocol_defs(self.pre_loaded_protocol_defs.clone())
-                    .with_protocol_sources(self.pre_loaded_protocol_sources.clone())
-                    .with_aliases(self.pre_loaded_aliases.clone()),
-            )
-        })
-    }
+    /// The package-level knowledge every file of the build is analysed and
+    /// generated against, shared by all of them: the `ClassInfo`s of all source
+    /// files in the compilation unit and of the dependencies (injected into
+    /// each file's hierarchy so cross-file method resolution works without
+    /// reading BEAM files), cross-file protocols (metadata, and the ASTs
+    /// `uses:` flattening needs, with the file each was parsed from) and type
+    /// aliases. See [`PackageContext`](beamtalk_core::semantic_analysis::PackageContext)
+    /// for what each list means. Built once per build; the CLI build path
+    /// leaves the protocol metadata empty and fills the aliases from every
+    /// source file in the unit, including the file being compiled, since
+    /// analysis lets the module's own declaration win.
+    pub package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
 }
 
 /// Compilation context bundling hierarchy data with dependency resolution settings.
@@ -260,13 +207,13 @@ pub fn write_core_erlang_with_bindings(
         .with_class_module_index(hierarchy.class_module_index.clone())
         .with_class_superclass_index(hierarchy.class_superclass_index.clone())
         .with_source_path_opt(source_path)
-        // The package's classes, cross-module type aliases (so an
+        // The package's classes and cross-module type aliases (so an
         // alias-typed annotation referencing a `type Name = ...` from another
         // module in the same compilation unit resolves to a `user_type`
         // reference in generated `-spec`/`-type` attributes instead of falling
-        // through to `any()`) and protocol sources: one shared context, not
-        // a copy per file.
-        .with_package(std::sync::Arc::clone(hierarchy.package()))
+        // through to `any()`): one shared context, not a copy per file. The
+        // generator still copies the protocol sources out of it per file.
+        .with_package(std::sync::Arc::clone(&hierarchy.package))
         .with_native_type_registry(native_type_registry)
         // ADR 0098 Phase 3: bake the producing-toolchain identity into __beamtalk_meta.
         .with_provenance(
@@ -456,7 +403,7 @@ pub(crate) fn analyse_source_with_bindings(
         // from Pass 1, shared by every file. Analysis leaves out the classes
         // this file declares itself (`exclude_own_classes`) and the module's
         // own aliases, so no per-file filtered copy is made.
-        package: Some(ctx.hierarchy.package()),
+        package: Some(&ctx.hierarchy.package),
         exclude_own_classes: true,
         native_type_registry: ctx.native_type_registry.clone(),
         dep_registry: ctx.dep_registry,
@@ -495,7 +442,7 @@ pub(crate) fn analyse_source_with_bindings(
     // suppresses that provision's diagnostic here, on the using file's copy,
     // before it is cached, counted or published in the protocol's file.
     beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
-        &ctx.hierarchy.pre_loaded_protocol_defs,
+        ctx.hierarchy.package.protocol_defs(),
         &mut diagnostics,
     );
 
@@ -512,7 +459,7 @@ pub(crate) fn analyse_source_with_bindings(
         );
         ctx.provision_sink.report(
             &diagnostics,
-            &ctx.hierarchy.pre_loaded_protocol_sources,
+            ctx.hierarchy.package.protocol_sources(),
             options,
         );
     }
@@ -571,30 +518,17 @@ pub(crate) fn compile_source_with_bindings(
     let embed_source_path =
         beamtalk_project::package::embedded_source_path(source_path.as_std_path());
     let embed_source_path = Some(embed_source_path.as_str());
-    // Build a codegen-specific hierarchy with every pre-loaded class,
-    // *unfiltered*: unlike analysis's `cross_file_classes`, codegen also needs
-    // the entries sharing a name with this file's own classes, because a
-    // dependency exporting the same name is a runtime collision that keeps
-    // sealed-Value sends to it dynamic (BT-4151). Folding them into the
-    // hierarchy is still a no-op — codegen's `add_from_beam_meta` only fills
-    // vacant names, and this file's classes already occupy theirs.
-    // `pre_loaded_aliases` is likewise unfiltered — it already includes the current file's own aliases (see
-    // `ClassHierarchyContext::pre_loaded_aliases`'s doc), and codegen's merge
+    // Codegen takes the whole shared package context, *unfiltered*: unlike
+    // analysis (`exclude_own_classes`), codegen also needs the entries sharing
+    // a name with this file's own classes, because a dependency exporting the
+    // same name is a runtime collision that keeps sealed-Value sends to it
+    // dynamic (BT-4151). Folding them into the hierarchy is still a no-op:
+    // codegen only fills vacant names, and this file's classes already occupy
+    // theirs. The aliases are likewise unfiltered: they include the current
+    // file's own, and codegen's merge
     // (`AliasRegistry::from_module_declarations_with_pre_loaded`) lets the
-    // module's own declaration take precedence over its duplicate pre-loaded
-    // entry, mirroring how semantic analysis's `PackageContext::aliases`
-    // already handles the same list.
-    //
-    // Codegen takes the whole shared context, which is exactly that unfiltered
-    // view. The lists codegen does not read (`pre_loaded_protocols`,
-    // `pre_loaded_protocol_defs`) are not copied: only the shared
-    // [`PackageContext`] and the two indexes are handed over.
-    let codegen_hierarchy = ClassHierarchyContext {
-        class_module_index: ctx.hierarchy.class_module_index.clone(),
-        class_superclass_index: ctx.hierarchy.class_superclass_index.clone(),
-        package_cache: std::sync::OnceLock::from(std::sync::Arc::clone(ctx.hierarchy.package())),
-        ..ClassHierarchyContext::default()
-    };
+    // module's own declaration win, as semantic analysis does.
+    let codegen_hierarchy = ctx.hierarchy.clone();
     // Lower the analysed (prepared) tree at the driver boundary: inferred
     // return types, supervisor_kind, class_kind. Nothing mutates it between
     // `compute_project_diagnostics_with_analysis` above and here.
@@ -896,7 +830,9 @@ mod tests {
 
         CompileContext {
             hierarchy: ClassHierarchyContext {
-                pre_loaded_classes: vec![sibling],
+                package: beamtalk_core::semantic_analysis::PackageContext::new()
+                    .with_classes(vec![sibling])
+                    .into_shared(),
                 ..ClassHierarchyContext::default()
             },
             diagnostics_overrides: table,

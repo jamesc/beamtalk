@@ -19,10 +19,11 @@
 
 use std::collections::HashMap;
 
-use beamtalk_core::ast::{Module, ProtocolDefinition};
+use std::sync::Arc;
+
+use beamtalk_core::ast::Module;
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
-use beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo;
-use beamtalk_core::semantic_analysis::{AliasInfo, AnalysedModule};
+use beamtalk_core::semantic_analysis::{AliasInfo, AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
 use eetf::{Map, Term};
 
@@ -33,11 +34,10 @@ use crate::project_context::RequestScope;
 pub(super) struct AmbientContext<'a> {
     /// Variables already bound in the REPL session.
     pub(super) known_vars: &'a [&'a str],
-    pub(super) class_hierarchy: Vec<ClassInfo>,
-    pub(super) protocols: Vec<ProtocolInfo>,
-    /// Full ASTs of cross-file protocols, for `uses:` flattening.
-    pub(super) protocol_defs: Vec<ProtocolDefinition>,
-    pub(super) aliases: Vec<AliasInfo>,
+    /// What the request carries about the world outside the module: classes,
+    /// protocols, the full ASTs of cross-file protocols (for `uses:`
+    /// flattening) and aliases.
+    pub(super) package: &'a PackageContext,
     pub(super) scope: &'a RequestScope,
     /// Whether the module belongs to the stdlib (`@primitive` is allowed).
     pub(super) stdlib_mode: bool,
@@ -48,6 +48,26 @@ pub(super) struct AmbientContext<'a> {
     /// finalized with the rest so `@expect` and the `[diagnostics]` table
     /// apply to them.
     pub(super) extra: Vec<Diagnostic>,
+}
+
+/// The request's classes, wrapped once so analysis and codegen share them
+/// instead of each taking a copy.
+pub(super) fn share_classes(classes: Vec<ClassInfo>) -> Vec<Arc<ClassInfo>> {
+    classes.into_iter().map(Arc::new).collect()
+}
+
+/// The package view codegen takes for a request: the shared classes and the
+/// aliases, plus the protocol sources when the caller has them.
+pub(super) fn codegen_package(
+    classes: &[Arc<ClassInfo>],
+    aliases: Vec<AliasInfo>,
+    protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
+) -> Arc<PackageContext> {
+    PackageContext::new()
+        .with_shared_classes(classes.to_vec())
+        .with_aliases(aliases)
+        .with_protocol_sources(protocol_sources)
+        .into_shared()
 }
 
 /// Run semantic analysis on `module` and finalize its diagnostics, with
@@ -74,10 +94,7 @@ pub(super) fn analyse_module(
         module,
         parse_diagnostics,
         ctx.known_vars,
-        ctx.class_hierarchy,
-        ctx.protocols,
-        ctx.protocol_defs,
-        ctx.aliases,
+        ctx.package,
         ctx.scope.diagnostics_table(),
         ctx.scope.analysis_project(),
         &options,
@@ -108,4 +125,25 @@ pub(super) fn class_name_pairs(module: &Module) -> Vec<(String, String)> {
         .iter()
         .map(|c| (c.name.name.to_string(), c.superclass_name().to_string()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A request's classes are wrapped once; the codegen package points at the
+    /// same allocations, so analysis and codegen never hold copies (BT-6044).
+    #[test]
+    fn codegen_package_shares_the_request_classes() {
+        let classes = share_classes(vec![ClassInfo::test("Wired", Some("Object"))]);
+        let package = codegen_package(
+            &classes,
+            Vec::new(),
+            beamtalk_core::semantic_analysis::ProtocolSourceMap::default(),
+        );
+        assert!(Arc::ptr_eq(&classes[0], &package.classes()[0]));
+        // And a second view of the same request shares them too.
+        let analysis = PackageContext::new().with_shared_classes(classes.clone());
+        assert!(Arc::ptr_eq(&classes[0], &analysis.classes()[0]));
+    }
 }
