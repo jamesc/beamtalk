@@ -1730,6 +1730,7 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
                         {monitors, After} = process_info(self(), monitors),
                         ?assertEqual(Before, After),
                         ?assertEqual(no_stray_ack, stray_ack()),
+                        %% sleep: proves no stray 'DOWN' is left behind by the failed spawn
                         receive
                             {'DOWN', _, process, _, _} = Down -> error({stray_down, Down})
                         after 50 -> ok
@@ -3740,6 +3741,7 @@ unchanged_state_publishes_nothing_test_() ->
             State = #{'__class_mod__' => some_mod, total => 3},
             ok = beamtalk_actor:notify_state_change(State, State),
             ?assertEqual(ok, beamtalk_actor:notify_state_change(State, State#{total => 3})),
+            %% sleep: proves an unchanged state publishes no object_changed
             receive
                 {object_changed, Self, Unexpected} -> ?assertEqual([], Unexpected)
             after 100 -> ok
