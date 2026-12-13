@@ -455,16 +455,27 @@ impl Blocking {
         let Some(mut queue) = taken else {
             return self.rt.block_on(fut);
         };
-        let result = self.rt.block_on(async {
-            let mut fut = std::pin::pin!(fut);
-            loop {
+        // `on_frame` runs here, between `block_on`s, never inside one: it may
+        // itself call back into this client (answering a prompt is a `write`),
+        // and a runtime cannot be entered from within itself.
+        enum Step<R> {
+            Frame(serde_json::Value),
+            Done(R),
+        }
+        let mut fut = std::pin::pin!(fut);
+        let result = loop {
+            let step = self.rt.block_on(async {
                 tokio::select! {
                     biased;
-                    Some(frame) = queue.recv() => on_frame(frame),
-                    result = &mut fut => break result,
+                    Some(frame) = queue.recv() => Step::Frame(frame),
+                    result = &mut fut => Step::Done(result),
                 }
+            });
+            match step {
+                Step::Frame(frame) => on_frame(frame),
+                Step::Done(result) => break result,
             }
-        });
+        };
         while let Ok(frame) = queue.try_recv() {
             on_frame(frame);
         }
@@ -649,6 +660,42 @@ mod tests {
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0]["prompt"], "name? ");
         assert_eq!(reply["value"], "done");
+    }
+
+    #[test]
+    fn a_prompt_can_be_answered_from_the_callback() {
+        // The answer is a `write`, which enters the runtime: it must not run
+        // inside the `block_on` that delivers the prompt.
+        let (rt, port, server) = serve(vec![Box::new(|req| {
+            if req["op"] == "stdin" {
+                vec![reply(req, "answered")]
+            } else {
+                vec![text(
+                    &json!({"id": req["id"], "status": ["need-input"], "prompt": "name? "}),
+                )]
+            }
+        })]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        client.set_prompts_to_frames(true);
+        let mut submitted = client.submit(&RequestBuilder::eval("y")).expect("submit");
+        let reply = loop {
+            let answered = client.wait_tick(&mut submitted, Duration::from_millis(100), &mut |f| {
+                let id = f["id"].as_str().expect("prompt id").to_string();
+                client
+                    .write(&RequestBuilder::stdin(&id, "Ada\n"))
+                    .expect("answer");
+            });
+            if let Some(r) = answered {
+                break r.expect("reply");
+            }
+        };
+        assert_eq!(reply["value"], "answered");
+        let stdins = rt
+            .block_on(server[0].seen.lock())
+            .iter()
+            .filter(|v| v["op"] == "stdin")
+            .count();
+        assert_eq!(stdins, 1);
     }
 
     #[test]
