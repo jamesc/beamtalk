@@ -27,10 +27,10 @@ use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
-use beamtalk_cerl_doc::{Document, join};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
+use beamtalk_cerl_doc::{Document, join};
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
 

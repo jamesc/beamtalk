@@ -21,8 +21,7 @@
 
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
-    tuple_with_tail,
-    VersionPrefix, VersionedVar,
+    VersionPrefix, VersionedVar, tuple_with_tail,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::LocalWrite;

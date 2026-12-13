@@ -932,7 +932,8 @@ impl ThreadingPlan {
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
-        if !allow_tuple_acc || fault!(ForceStateAccFold)
+        if !allow_tuple_acc
+            || fault!(ForceStateAccFold)
             || (threaded_locals.is_empty() && !self_only)
         {
             return false;

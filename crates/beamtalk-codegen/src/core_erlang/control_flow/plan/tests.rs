@@ -709,7 +709,8 @@ fn letrec_pure_locals_selects_direct_params() {
 
     let direct =
         ThreadingPlan::select_direct_params(true, &threaded, false, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(false, &threaded, false, NOT_CELL, &analysis, &effects);
+    let tuple =
+        ThreadingPlan::select_tuple_acc(false, &threaded, false, NOT_CELL, &analysis, &effects);
 
     assert!(direct);
     assert!(!tuple);
@@ -724,7 +725,8 @@ fn foldl_pure_locals_selects_tuple_acc() {
 
     let direct =
         ThreadingPlan::select_direct_params(false, &threaded, false, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(true, &threaded, false, NOT_CELL, &analysis, &effects);
+    let tuple =
+        ThreadingPlan::select_tuple_acc(true, &threaded, false, NOT_CELL, &analysis, &effects);
 
     assert!(!direct);
     assert!(tuple);
@@ -753,7 +755,8 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 
     let direct =
         ThreadingPlan::select_direct_params(true, &threaded, false, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(false, &threaded, false, NOT_CELL, &analysis, &effects);
+    let tuple =
+        ThreadingPlan::select_tuple_acc(false, &threaded, false, NOT_CELL, &analysis, &effects);
 
     assert!(!direct);
     assert!(!tuple);
