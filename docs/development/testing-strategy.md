@@ -1539,6 +1539,35 @@ settings, the registry index, the separately released IDE and editor extension, 
 the satellite packages' own builds. A uat red that an in-repo test could have caught
 should come with that in-repo test in the fix.
 
+#### What belongs in-repo and what belongs in uat (BT-6049)
+
+An in-repo end-to-end test (one that builds a release, installs a bundle, boots a
+node or a cluster, or drives a browser) is a second copy of a uat journey unless it
+earns its place. The rule for where a check lives:
+
+| | In-repo (per PR) | uat |
+|---|---|---|
+| **Runs on** | The PR's own commit, a dev build, before merge | The published bytes (bundle, archive, image), after a publish |
+| **Is** | Fast (seconds), and internal: a compiler or runtime invariant only the source tree can see; argument parsing and exit codes; a precise regression repro of a bug uat found | A full environment: the installer, the user's own OTP, several hosts or nodes, a browser, Docker |
+| **Examples** | ThreadedIr, codegen shape, corpus, snapshot, metamorphic, fuzz, proptest and EUnit suites; `crates/beamtalk-cli/tests/cli/` checks that fail before any build | J1 install, J2 library, J4 release, J5 cluster, J7 LiveView, J8 upgrade, the CLI contracts |
+
+Applying it to an in-repo end-to-end test:
+
+1. **Delete** it only when a named uat test asserts the same behaviour, assertion for
+   assertion, and the in-repo test is not cheap. Cite that uat test in the PR.
+2. **Demote** it when uat asserts only part of it, or you are unsure. The test and
+   every assertion stay unchanged; it moves out of the per-PR fast tier to a tier that
+   runs on `main`, nightly or with a label. A demoted test is never weakened.
+3. **Keep** it when it is cheap (argument parsing, exit codes, a refusal message,
+   anything that runs in seconds), or when uat has no test of that behaviour.
+4. A kept or demoted assertion that uat lacks but should have is a gap. File it
+   against beamtalk-uat; do not drop it silently, and do not delete the in-repo test
+   until the uat test exists.
+
+A job that needs a full environment (`test-install`, `test-cluster`) follows the
+same rule: it belongs on `main`, nightly, or on a PR that carries `ci:uat`, not on
+every PR.
+
 #### `cross-repo.yml` (until J9 retires it)
 
 The [cross-repo workflow](../../.github/workflows/cross-repo.yml) still builds the
