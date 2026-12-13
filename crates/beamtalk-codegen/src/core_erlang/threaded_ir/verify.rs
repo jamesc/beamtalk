@@ -1922,6 +1922,16 @@ impl VerifyWalk<'_> {
     /// fresh `maps:new()`, `ThreadingPlan::generate_pack_prefix`); otherwise
     /// its seed is an unbound `State` (BT-3999: `[self done] whileTrue: [nil]`
     /// in a value-type or `TestCase` method). See [`carries_family`].
+    ///
+    /// BT-6097: the `NoThreadedLocals` label itself is never legitimate in a
+    /// value type, even carrying `Self` (a body that threads no local is a
+    /// zero-local `DirectParams` loop or a `{Acc, Self}` fold); the one
+    /// locals-less `StateAcc` loop a value type keeps carries `Self` under
+    /// `ConditionStateEffects`. "Locals-less" is read from the label, not from
+    /// the node's empty `threads`: a `while` condition's closure frame
+    /// (`while_loops.rs`) is a `StateAcc(ConditionStateEffects)` node with no
+    /// threaded local whose map the loop seeds and whose `Self` rides the
+    /// loop's own parameters, so a structural rule would reject it.
     fn check_class_method_mode(
         &mut self,
         mode: &ThreadingMode,
@@ -1967,6 +1977,7 @@ impl VerifyWalk<'_> {
                     // `Self` alone (a zero-local `DirectParams` loop, a
                     // `{Acc, Self}` fold); a locals-less `StateAcc` node has
                     // nothing left to carry through a map.
+                    && !no_carrier
                     && matches!(
                         mode,
                         ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)

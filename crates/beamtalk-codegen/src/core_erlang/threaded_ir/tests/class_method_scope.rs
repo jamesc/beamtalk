@@ -154,17 +154,10 @@ fn value_type_rejects_locals_less_state_acc_loop() {
     let ir = locals_less_state_acc_loop(StateAccFallbackReason::NoThreadedLocals);
     assert_eq!(
         verify_in_scope(&ir, ScopeKind::ValueType),
-        vec![
-            VerifyError::ActorStateInClassMethod {
-                defect: ClassMethodDefect::StateAccLoopWithoutLocals,
-                at: span(),
-            },
-            // BT-6097: and the label itself is retired in a value type.
-            VerifyError::ActorStateInClassMethod {
-                defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
-                at: span(),
-            },
-        ]
+        vec![VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopWithoutLocals,
+            at: span(),
+        }]
     );
 }
 
