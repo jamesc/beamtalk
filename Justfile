@@ -384,19 +384,8 @@ ci-changed:
 ci-changed: ci
 
 # Clean all build artifacts (Rust, Erlang, VS Code, caches, examples)
-[unix]
 clean: clean-rust clean-erlang clean-vscode
-    @rm -rf runtime/_build 2>/dev/null || true
-    @rm -rf target/llvm-cov 2>/dev/null || true
-    @rm -rf examples/build 2>/dev/null || true
-    @echo "✅ All build artifacts cleaned"
-
-# Clean all build artifacts (Rust, Erlang, VS Code, caches, examples)
-[windows]
-clean: clean-rust clean-erlang clean-vscode
-    if (Test-Path runtime\_build) { Remove-Item -Recurse -Force runtime\_build }
-    if (Test-Path target\llvm-cov) { Remove-Item -Recurse -Force target\llvm-cov }
-    if (Test-Path examples\build) { Remove-Item -Recurse -Force examples\build }
+    @{{py}} -I scripts/ci/just_recipes.py rm-rf runtime/_build target/llvm-cov examples/build
     @echo "✅ All build artifacts cleaned"
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -503,42 +492,8 @@ build-lsp:
 
 # Unix-only: uses chmod, du for atomic binary staging
 # Build VS Code extension for local development (debug LSP, no .vsix packaging)
-[unix]
 build-vscode: build-lsp
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔨 Building VS Code extension for local development..."
-    if ! command -v npm >/dev/null 2>&1; then
-        echo "❌ npm not found (needed for VS Code extension)"
-        exit 1
-    fi
-    if [ ! -f target/debug/beamtalk-lsp ]; then
-        echo "❌ Debug LSP binary not found at target/debug/beamtalk-lsp"
-        echo "   Build first: just build-lsp"
-        exit 1
-    fi
-    mkdir -p editors/vscode/bin
-    TMP_BIN="editors/vscode/bin/.beamtalk-lsp.tmp.$$"
-    cp target/debug/beamtalk-lsp "${TMP_BIN}"
-    chmod +x "${TMP_BIN}"
-    mv -f "${TMP_BIN}" editors/vscode/bin/beamtalk-lsp
-    echo "   Bundled debug beamtalk-lsp ($(du -h editors/vscode/bin/beamtalk-lsp | cut -f1))"
-    cd editors/vscode
-    npm ci --quiet
-    npm run compile
-    echo "✅ VS Code extension built for local install from editors/vscode"
-
-# Build VS Code extension for local development (debug LSP, no .vsix packaging)
-[windows]
-build-vscode: build-lsp
-    @echo "🔨 Building VS Code extension for local development..."
-    if (!(Get-Command npm -ErrorAction SilentlyContinue)) { Write-Error "npm not found"; exit 1 }
-    if (!(Test-Path target\debug\beamtalk-lsp.exe)) { Write-Error "Debug LSP binary not found — run: just build-lsp"; exit 1 }
-    New-Item -ItemType Directory -Force -Path editors\vscode\bin | Out-Null
-    Copy-Item target\debug\beamtalk-lsp.exe editors\vscode\bin\beamtalk-lsp.exe
-    @echo "   Bundled debug beamtalk-lsp.exe"
-    Push-Location editors\vscode; try { npm install --quiet; if ($LASTEXITCODE -ne 0) { throw "npm install failed" }; npm run compile; if ($LASTEXITCODE -ne 0) { throw "npm run compile failed" } } finally { Pop-Location }
-    @echo "✅ VS Code extension built for local install from editors/vscode"
+    @{{py}} -I scripts/ci/just_recipes.py build-vscode
 
 # Build and deploy VS Code extension to the locally-installed extension directory.
 # Finds the first matching beamtalk.beamtalk-* dir under ~/.vscode-server*/extensions/.
@@ -860,31 +815,8 @@ test-desktop:
 # Cloud containers only (gated on CLAUDE_CODE_REMOTE): a session can outlive the
 # SessionStart launch, and a dead bridge makes `rebar3 compile` fail to fetch
 # Hex packages. No-op on local/dev machines. See scripts/hex-bridge-proxy.py.
-[unix]
 _ensure-hex-bridge:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]] || exit 0
-    port="${HEX_BRIDGE_PORT:-18081}"
-    script="scripts/hex-bridge-proxy.py"
-    [[ -f "${script}" ]] || exit 0
-    (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && exit 0
-    command -v python3 >/dev/null 2>&1 || { echo "⚠ python3 not found — hex-bridge proxy cannot start" >&2; exit 0; }
-    echo "↻ hex-bridge proxy down — starting on :${port}"
-    setsid python3 "${script}" >/dev/null 2>&1 </dev/null &
-    disown 2>/dev/null || true
-    for _ in {1..20}; do
-      (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && exit 0
-      sleep 0.1
-    done
-    # Deliberately fall through to exit 0: let `rebar3 compile` fail with its own
-    # connection error (more actionable) rather than aborting the build here.
-    echo "⚠ hex-bridge proxy did not come up on :${port}" >&2
-
-# Windows has no cloud-sandbox hex bridge; the dependency must still resolve so
-# `build-erlang` parses. No-op.
-[windows]
-_ensure-hex-bridge:
+    @{{py}} -I scripts/ci/just_recipes.py hex-bridge
 
 # Build Erlang runtime. Lock-guarded on Linux (BT-2471): a fresh remote
 # session's SessionStart hook may be running `rebar3 compile` against this
@@ -897,25 +829,10 @@ _ensure-hex-bridge:
 # have no concurrent writer to guard against — and no preinstalled `flock`
 # binary either (it's Linux-only; the macOS CI runner doesn't have it), so
 # both skip the lock.
-[linux]
 [working-directory: 'runtime']
 build-erlang: _ensure-hex-bridge
     @echo "🔨 Building Erlang runtime..."
-    @flock .rebar3-compile.lock rebar3 compile
-    @echo "✅ Erlang build complete"
-
-[macos]
-[working-directory: 'runtime']
-build-erlang: _ensure-hex-bridge
-    @echo "🔨 Building Erlang runtime..."
-    @rebar3 compile
-    @echo "✅ Erlang build complete"
-
-[windows]
-[working-directory: 'runtime']
-build-erlang: _ensure-hex-bridge
-    @echo "🔨 Building Erlang runtime..."
-    @rebar3 compile
+    @{{py}} -I ../scripts/ci/just_recipes.py erlang-compile
     @echo "✅ Erlang build complete"
 
 # Build standard library (stdlib/src/*.bt → BEAM, incremental — skips if up to date)
@@ -3033,18 +2950,9 @@ coverage-liveview:
 # ═══════════════════════════════════════════════════════════════════════════
 
 # Clean Rust build artifacts
-[unix]
 clean-rust:
     @echo "🧹 Cleaning Rust artifacts..."
-    # Devcontainers mount target as a volume cache; avoid deleting the mount point.
-    @if command -v mountpoint >/dev/null 2>&1 && mountpoint -q target; then rm -rf target/* 2>/dev/null || true; else cargo clean --quiet; fi
-    @echo "  ✅ Cleaned target/"
-
-# Clean Rust build artifacts
-[windows]
-clean-rust:
-    @echo "🧹 Cleaning Rust artifacts..."
-    @cargo clean --quiet
+    @{{py}} -I scripts/ci/just_recipes.py clean-rust
     @echo "  ✅ Cleaned target/"
 
 # Clean Erlang build artifacts
@@ -3055,36 +2963,14 @@ clean-erlang:
     @echo "  ✅ Cleaned runtime/_build/"
 
 # Clean VS Code extension build artifacts
-[unix]
 clean-vscode:
     @echo "🧹 Cleaning VS Code extension artifacts..."
-    @rm -rf editors/vscode/out 2>/dev/null || true
-    @rm -rf editors/vscode/node_modules 2>/dev/null || true
-    @echo "  ✅ Cleaned editors/vscode/{out,node_modules}/"
-
-# Clean VS Code extension build artifacts
-[windows]
-clean-vscode:
-    @echo "🧹 Cleaning VS Code extension artifacts..."
-    if (Test-Path editors/vscode/out) { Remove-Item -Recurse -Force editors/vscode/out }
-    if (Test-Path editors/vscode/node_modules) { Remove-Item -Recurse -Force editors/vscode/node_modules }
+    @{{py}} -I scripts/ci/just_recipes.py rm-rf editors/vscode/out editors/vscode/node_modules
     @echo "  ✅ Cleaned editors/vscode/{out,node_modules}/"
 
 # Purge global Cargo cache (affects all Rust projects!)
-[unix]
 purge-cargo-cache:
-    @echo "⚠️  This will delete ~/.cargo/registry/cache (affects all Rust projects)"
-    @echo "Press Enter to continue or Ctrl+C to cancel..."
-    @read _
-    @rm -rf ~/.cargo/registry/cache 2>/dev/null || true
-    @echo "  ✅ Cargo cache purged"
-
-# Purge global Cargo cache (affects all Rust projects!)
-[windows]
-purge-cargo-cache:
-    @echo "⚠️  This will delete $env:USERPROFILE\.cargo\registry\cache (affects all Rust projects)"
-    $null = Read-Host "Press Enter to continue or Ctrl+C to cancel"
-    $cachePath = "$env:USERPROFILE\.cargo\registry\cache"; if (Test-Path $cachePath) { Remove-Item -Recurse -Force $cachePath }
+    @{{py}} -I scripts/ci/just_recipes.py purge-cargo-cache
     @echo "  ✅ Cargo cache purged"
 
 # ═══════════════════════════════════════════════════════════════════════════
