@@ -11,7 +11,7 @@
 
 -define(DERIVED_CACHE_GEN_KEY, {beamtalk_class_derived_cache, generation}).
 -define(DERIVED_CACHE_WARM_KEY(Key), {beamtalk_class_derived_cache, warm, Key}).
-%% Slot 1 of the counter array is the generation (slot 2 counts warm keys).
+%% Slot 1 of the counter array is the generation (slot 2 counts warm keys, slot 3 flags a promotion in flight).
 -define(DERIVED_CACHE_GEN_SLOT, 1).
 
 %% `Hit` runs with `Value` bound when `Key` has a warm entry for the current

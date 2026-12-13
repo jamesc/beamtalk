@@ -29,6 +29,8 @@ warm_tier_test_() ->
         {"a class write invalidates a warm entry and writes no persistent_term",
             fun class_write_invalidates/0},
         {"a failed validity check repairs the warm entry", fun valid_failure_repairs/0},
+        {"a fetch makes no persistent_term write; the warm entry is written off-caller (BT-6104)",
+            fun stale_replaced_off_caller/0},
         {"a key fetched once per generation is not promoted", fun single_fetch_not_promoted/0},
         {"an unpromoted key still works with the table gone", fun table_gone_still_computes/0}
     ]}.
@@ -38,6 +40,8 @@ served_without_ets() ->
     ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
     %% Second fetch: ETS hit, promotes.
     ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
+    %% The promotion is made off the caller (BT-6104): wait until it lands.
+    ok = await_warm(Key),
     true = ets:delete_all_objects(?TABLE),
     %% Third fetch can only be answered by the warm tier.
     ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
@@ -61,6 +65,7 @@ class_write_invalidates() ->
     _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end),
     _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
     PtKey = {beamtalk_class_derived_cache, warm, Key},
+    ok = await_warm(Key),
     Warm = persistent_term:get(PtKey),
     beamtalk_class_metadata:insert(Class, warm_tier_mod, [], none, false),
     try
@@ -86,6 +91,79 @@ valid_failure_repairs() ->
     %% brings the stale value back.
     true = ets:delete_all_objects(?TABLE),
     ?assertEqual(fresh, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)).
+
+%% BT-6104: replacing a `persistent_term` blocks its writer until every process
+%% has been GC-scanned (hundreds of ms on a busy node), and the first fetch of a
+%% hot key after a class write is a dispatch path. That fetch must be served
+%% from ETS and leave the replacement to another process: the calling process
+%% makes no `persistent_term:put/2` call, yet the entry still ends up current.
+stale_replaced_off_caller() ->
+    Key = key(),
+    PtKey = {beamtalk_class_derived_cache, warm, Key},
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+    ok = await_warm(Key),
+    {Gen0, old} = persistent_term:get(PtKey),
+    ok = beamtalk_class_derived_cache:invalidate(),
+    %% Refill ETS at the new generation (a miss: the fetcher is the writer of
+    %% the ETS row only), then trace the fetch that finds the stale warm entry.
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end)),
+    Tracer = spawn_tracer(),
+    1 = erlang:trace_pattern({persistent_term, put, 2}, true, [global]),
+    1 = erlang:trace(self(), true, [call, {tracer, Tracer}]),
+    Canary = {beamtalk_class_derived_cache, warm, {warm_tier_test, canary}},
+    try
+        %% Proves the trace sees a put made by this process, so an empty
+        %% answer below means "no put", not "no tracing".
+        persistent_term:put(Canary, canary),
+        ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end))
+    after
+        erlang:trace(self(), false, [call]),
+        erlang:trace_pattern({persistent_term, put, 2}, false, [global])
+    end,
+    Puts = stop_tracer(Tracer),
+    ?assertEqual([Canary], Puts),
+    %% The replacement still happens, in another process. A fetch whose claim
+    %% lost to one still in flight does nothing, so keep fetching.
+    ok = beamtalk_test_wait:until(
+        fun() ->
+            new = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+            case persistent_term:get(PtKey, undefined) of
+                {Gen, new} when Gen > Gen0 -> true;
+                _ -> false
+            end
+        end
+    ).
+
+%% Wait for the off-caller promotion of `Key` to land (BT-6104).
+await_warm(Key) ->
+    PtKey = {beamtalk_class_derived_cache, warm, Key},
+    beamtalk_test_wait:until(
+        fun() ->
+            _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+            persistent_term:get(PtKey, undefined) =/= undefined
+        end
+    ).
+
+%% Collects the keys of the `persistent_term:put/2` calls the traced process
+%% made, until `stop_tracer/1`.
+spawn_tracer() ->
+    Parent = self(),
+    spawn_link(fun() -> tracer_loop(Parent, []) end).
+
+tracer_loop(Parent, Acc) ->
+    receive
+        {trace, Parent, call, {persistent_term, put, [PtKey | _]}} ->
+            tracer_loop(Parent, [PtKey | Acc]);
+        {done, From} ->
+            From ! {puts, lists:reverse(Acc)}
+    end.
+
+stop_tracer(Tracer) ->
+    Tracer ! {done, self()},
+    receive
+        {puts, Puts} -> Puts
+    end.
 
 single_fetch_not_promoted() ->
     Key = key(),
