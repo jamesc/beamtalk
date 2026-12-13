@@ -879,6 +879,7 @@ pub fn run_tests(
     let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     let mut pipeline = initialize_pipeline(
+        env,
         test_path,
         test_files,
         build_dir,
@@ -904,7 +905,7 @@ pub fn run_tests(
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
         build_packages(env, &mut pipeline)?;
-        refresh_native_analysis_inputs(&mut pipeline);
+        refresh_native_analysis_inputs(env, &mut pipeline);
     }
 
     compile_fixtures(&mut pipeline)?;
@@ -1006,6 +1007,7 @@ fn discover_packages_with_manifests(
 /// does (BT-4446).
 #[allow(clippy::too_many_lines)] // linear merge pipeline (per package: src + deps), as `build_class_index`
 fn build_merged_class_indexes(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
 ) -> MergedClassIndexes {
     let mut pkg_class_indexes: PkgClassIndexes = HashMap::new();
@@ -1063,7 +1065,7 @@ fn build_merged_class_indexes(
         // can resolve cross-package class references in test files.
         let dep_options = beamtalk_core::CompilerOptions::default();
         let mut dep_protocol_defs = Vec::new();
-        match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(resolved_deps) => {
                 for dep in &resolved_deps {
                     dep_protocol_defs.extend(dep.protocol_defs.iter().cloned());
@@ -1151,6 +1153,7 @@ fn build_merged_class_indexes(
 /// `.bt` files with no `beamtalk.toml` and no `stdlib/` ancestry), matching
 /// this function's pre-existing (implicit) behaviour.
 fn compute_native_type_registry(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
     test_files: &[Utf8PathBuf],
 ) -> Option<std::sync::Arc<NativeTypeRegistry>> {
@@ -1181,7 +1184,7 @@ fn compute_native_type_registry(
         // a dependency's native FFI calls on a fresh checkout/CI runner —
         // exactly the `build`/`test` drift this function exists to close.
         let dep_options = beamtalk_core::CompilerOptions::default();
-        let resolved_deps = match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        let resolved_deps = match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(deps) => deps,
             Err(e) => {
                 warn!(
@@ -1238,14 +1241,15 @@ fn collect_known_erlang_modules_for(
 /// Recompute the analysis inputs that read compiled native/hex-dep output
 /// (known Erlang modules, FFI type registry) after `build_packages` has
 /// produced it (BT-4809).
-fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) {
+fn refresh_native_analysis_inputs(env: &Env, pipeline: &mut TestPipeline) {
     pipeline.known_erlang_modules = collect_known_erlang_modules_for(&pipeline.discovered_packages);
     pipeline.native_type_registry =
-        compute_native_type_registry(&pipeline.discovered_packages, &pipeline.test_files);
+        compute_native_type_registry(env, &pipeline.discovered_packages, &pipeline.test_files);
 }
 
 /// Initialize the test pipeline: discover packages and build class indexes.
 fn initialize_pipeline(
+    env: &Env,
     test_path: Utf8PathBuf,
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
@@ -1271,7 +1275,7 @@ fn initialize_pipeline(
         all_class_infos,
         mut all_alias_infos,
         package_protocol_infos,
-    ) = build_merged_class_indexes(&discovered_packages);
+    ) = build_merged_class_indexes(env, &discovered_packages);
 
     // See `collect_sibling_src_alias_infos`'s doc: only engages when
     // manifest-based discovery found nothing at all, so a real manifest'd
@@ -1283,7 +1287,7 @@ fn initialize_pipeline(
             super::build::collect_all_alias_infos(&[&all_alias_infos, &extra_aliases]);
     }
 
-    let native_type_registry = compute_native_type_registry(&discovered_packages, &test_files);
+    let native_type_registry = compute_native_type_registry(env, &discovered_packages, &test_files);
 
     // BT-4022: project-known Erlang modules for the `unresolved_ffi` check.
     // This is the pre-build view (whatever a previous build left on disk plus
@@ -1764,10 +1768,13 @@ fn resolve_load_directives(
 /// runtime class registry is keyed by bare name, so it would replace the
 /// dependency's class for the whole run (ADR 0070 §3). `build` has already
 /// checked the package's `src/` classes.
-fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
-    let deps =
-        super::deps::ensure_deps_resolved(pkg_root, &beamtalk_core::CompilerOptions::default())
-            .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
+fn reject_test_class_clashes(env: &Env, pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
+    let deps = super::deps::ensure_deps_resolved(
+        env,
+        pkg_root,
+        &beamtalk_core::CompilerOptions::default(),
+    )
+    .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
     let test_files =
         super::build::collect_source_files_from_dir(&pkg_root.join("test")).unwrap_or_default();
     super::build::reject_test_class_clashes(&test_files, pkg_root, &deps)
@@ -1799,7 +1806,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 pkg.name
             )
         })?;
-        reject_test_class_clashes(pkg_root, &pkg.name)?;
+        reject_test_class_clashes(env, pkg_root, &pkg.name)?;
         let modules = collect_beam_module_names(&ebin_dir)?;
         debug!(count = modules.len(), "Discovered package modules");
         pipeline.package_modules.extend(modules);

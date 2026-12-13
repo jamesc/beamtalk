@@ -26,6 +26,7 @@
 //! see `deps::registry::resolve_registry_location`), so publishing and
 //! consuming a package always agree on which index is authoritative.
 
+use beamtalk_cli::env::Env;
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 
@@ -42,7 +43,7 @@ use beamtalk_package::manifest::{self, validate_exact_version};
 /// Returns an error if any preflight fails (dirty working tree, missing
 /// `origin` remote, the tag or version already exists), or if creating the
 /// tag, pushing it, or updating the registry index fails.
-pub fn run(dry_run: bool) -> Result<()> {
+pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     let project_root = find_project_root()?;
     let manifest_path = project_root.join("beamtalk.toml");
     let manifest = manifest::parse_manifest_full(&manifest_path)?;
@@ -82,7 +83,8 @@ pub fn run(dry_run: bool) -> Result<()> {
     // manually, see docs/beamtalk-packages.md, "If step 3 fails"). Knowing
     // the index state up front is what lets the tag-absence check tell those
     // two cases apart instead of always blaming the version.
-    let location = registry::resolve_registry_location(&project_root, manifest.registry.as_ref());
+    let location =
+        registry::resolve_registry_location(env, &project_root, manifest.registry.as_ref());
     // The index entry's `git` URL is read back by every consumer under the
     // registry rules (https/ssh; file:// only for a local registry): refuse to
     // publish an entry nobody could resolve.
@@ -91,11 +93,11 @@ pub fn run(dry_run: bool) -> Result<()> {
         &origin_url,
         registry::is_local_registry(&location),
     )?;
-    let index_root = registry::ensure_index(&location, &project_root, true)?;
+    let index_root = registry::ensure_index(env, &location, &project_root, true)?;
     // A corrupt cached entry is re-cloned like any other registry read
     // (BT-5730); the entry is then written into the fresh clone.
     let (index_root, existing_entry) =
-        registry::read_entry_recovering(&location, &project_root, index_root, name)?;
+        registry::read_entry_recovering(env, &location, &project_root, index_root, name)?;
     let version_recorded = existing_entry
         .as_ref()
         .is_some_and(|entry| entry.find_version(version).is_some());
@@ -777,8 +779,9 @@ mod tests {
         /// is safe here: every caller only inspects this after a `run()`
         /// that already cloned it.
         fn index_dir(&self) -> Utf8PathBuf {
+            let env = &beamtalk_cli::env::Env::from_process();
             let location = RegistryLocation::Git(file_url(self.index_bare.path()));
-            registry::ensure_index(&location, &utf8(&self.library), false).unwrap()
+            registry::ensure_index(env, &location, &utf8(&self.library), false).unwrap()
         }
     }
 
@@ -1213,7 +1216,7 @@ mod tests {
     fn test_publish_pushes_tag_and_index_entry() {
         let fixture = setup("yaml", "0.1.0", Some("YAML parsing for Beamtalk"));
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         // The tag was pushed to origin.
@@ -1267,7 +1270,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         add_package_key(&fixture, "min-beamtalk = \"0.7.0\"");
 
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         let content =
             std::fs::read_to_string(fixture.index_dir().join("packages/yaml.toml")).unwrap();
@@ -1296,7 +1299,7 @@ mod tests {
         std::fs::write(&path, manifest).unwrap();
         run_git(fixture.library.path(), &["commit", "-am", "local registry"]);
 
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         let content =
             std::fs::read_to_string(local_registry.path().join("packages/yaml.toml")).unwrap();
@@ -1307,7 +1310,7 @@ mod tests {
     #[serial(cwd)]
     fn test_publish_without_min_beamtalk_omits_key() {
         let fixture = setup("yaml", "0.1.0", None);
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
         let content =
             std::fs::read_to_string(fixture.index_dir().join("packages/yaml.toml")).unwrap();
         assert!(!content.contains("min-beamtalk"), "{content}");
@@ -1319,7 +1322,8 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         add_package_key(&fixture, "min-beamtalk = \">=0.7\"");
 
-        let err = with_cwd(utf8(&fixture.library), || run(false)).unwrap_err();
+        let err =
+            with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("min-beamtalk"), "{msg}");
         assert!(msg.contains(">=0.7"), "{msg}");
@@ -1336,7 +1340,7 @@ mod tests {
     #[serial(cwd)]
     fn test_republish_same_version_errors() {
         let fixture = setup("yaml", "0.1.0", None);
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         // Re-running against the same (already-tagged, already-published)
         // version must fail — a real republish attempt, so the original
@@ -1345,7 +1349,7 @@ mod tests {
         // remote-tag check reports in preference to the local one — it's
         // the stronger signal that this version really was published, not
         // just tagged locally and abandoned mid-publish.
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
         assert!(
@@ -1365,7 +1369,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         run_git(fixture.library.path(), &["config", "user.name", ""]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("configured but empty"));
 
@@ -1390,7 +1394,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         std::fs::write(fixture.library.path().join("dirty.txt"), "oops").unwrap();
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("uncommitted changes"));
     }
@@ -1400,7 +1404,7 @@ mod tests {
     fn test_publish_dry_run_changes_nothing() {
         let fixture = setup("yaml", "0.1.0", None);
 
-        let result = with_cwd(utf8(&fixture.library), || run(true));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), true));
         assert!(result.is_ok(), "{:?}", result.err());
 
         // No local tag was created.
@@ -1421,7 +1425,7 @@ mod tests {
     #[serial(cwd)]
     fn test_publish_second_release_appends_to_existing_entry() {
         let fixture = setup("yaml", "0.1.0", Some("YAML parsing"));
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         // Bump and republish.
         let manifest_path = fixture.library.path().join("beamtalk.toml");
@@ -1430,7 +1434,7 @@ mod tests {
         std::fs::write(&manifest_path, bumped).unwrap();
         run_git(fixture.library.path(), &["commit", "-am", "release 0.2.0"]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let index_dir = fixture.index_dir();
@@ -1466,7 +1470,7 @@ mod tests {
         // A retry (`beamtalk publish` run again) must recognize the version
         // is not actually published yet and report the partial-failure
         // recovery, not the "already published" message.
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1509,7 +1513,7 @@ mod tests {
         run_git(temp.path(), &["add", "."]);
         run_git(temp.path(), &["commit", "-m", "initial"]);
 
-        let result = with_cwd(utf8(&temp), || run(false));
+        let result = with_cwd(utf8(&temp), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("No 'origin' remote"));
     }
@@ -1555,7 +1559,7 @@ mod tests {
         .unwrap();
         run_git(index_dir.as_std_path(), &["add", "."]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1596,7 +1600,7 @@ mod tests {
         .unwrap();
         // Deliberately no `git add` — the file is fully untracked.
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1635,7 +1639,7 @@ mod tests {
             &["commit", "-am", "add description"],
         );
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let index_dir = fixture.index_dir();
@@ -1701,7 +1705,8 @@ mod tests {
             ("1.0.0-rc1", "not publishable"),
         ] {
             let fixture = setup("yaml", version, None);
-            let err = with_cwd(utf8(&fixture.library), || run(true)).unwrap_err();
+            let err =
+                with_cwd(utf8(&fixture.library), || run(&Env::from_process(), true)).unwrap_err();
             assert!(flat_err(&err).contains(expected), "{version}: {err:?}");
         }
     }
