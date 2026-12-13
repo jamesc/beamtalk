@@ -2410,10 +2410,8 @@ bt4646_removal_does_not_evict_caller_from_pg_test() ->
     ?assertEqual({error, {module_less_class_removed, Builder}}, Result),
     ?assert(InGroup),
     Helper ! stop,
-    receive
-        {'DOWN', HRef, process, Helper, _} -> ok
-    after 5000 -> ok
-    end.
+    erlang:demonitor(HRef, [flush]),
+    ok = beamtalk_test_wait:dead(Helper, 5000).
 
 %% BT-4794: a class rebuilt under the same name between the removal's re-check
 %% and its deletes must stay registered. The rebuild is injected right after the
