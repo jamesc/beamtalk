@@ -50,6 +50,39 @@ fn test_changed_native_spec_rechecks_unchanged_caller() {
     );
 }
 
+/// BT-6099: `--optimize` switches the BEAM profile, and the provenance stamp
+/// makes the switch rebuild exactly once in each direction.
+#[test]
+fn test_switching_beam_profile_rebuilds_once() {
+    let temp = TempDir::new().unwrap();
+    let project = create_test_project(&temp);
+    write_test_file(
+        &project.join("beamtalk.toml"),
+        "[package]\nname = \"prof\"\nversion = \"0.1.0\"\n",
+    );
+    write_test_file(&project.join("src/main.bt"), "main := [1].");
+    let core = BuildLayout::new(&project)
+        .ebin_dir()
+        .join("bt@prof@main.core");
+    let dev = default_options();
+    let optimized = crate::commands::OptimizeFlag { optimize: true }.apply(default_options());
+    assert!(optimized.optimize_beam && !dev.optimize_beam);
+
+    // A sentinel `.core` reappears only when main.bt is recompiled.
+    let recompiled = |options: &beamtalk_core::CompilerOptions| {
+        let _ = fs::remove_file(&core);
+        build(project.as_str(), options, false).unwrap();
+        core.exists()
+    };
+
+    build(project.as_str(), &dev, false).unwrap();
+    assert!(!recompiled(&dev), "dev after dev: up to date");
+    assert!(recompiled(&optimized), "dev -> optimized rebuilds");
+    assert!(!recompiled(&optimized), "optimized after optimized: once");
+    assert!(recompiled(&dev), "optimized -> dev rebuilds");
+    assert!(!recompiled(&dev), "dev after dev: once");
+}
+
 #[test]
 fn test_registry_fingerprint_tracks_spec_changes_but_not_line_numbers() {
     use beamtalk_core::semantic_analysis::type_checker::{

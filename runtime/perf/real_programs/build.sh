@@ -16,5 +16,5 @@ mkdir -p "$OUT"
 cp -R "$EX/src" "$OUT/src"
 cp "$EX/beamtalk.toml" "$OUT/beamtalk.toml"
 cp "$DRV" "$OUT/src/perf_driver.bt"
-(cd "$OUT" && "$BT" build --force >&2)
+(cd "$OUT" && "$BT" build --force --optimize >&2)
 echo "$OUT/_build/dev/ebin"

@@ -695,6 +695,8 @@ struct TestPipeline {
     snapshot_only: bool,
     /// Whether to treat warnings as errors.
     warnings_as_errors: bool,
+    /// Whether `--optimize` asked for full BEAM optimisation of package builds.
+    optimize_beam: bool,
     /// Whether to suppress warning diagnostics (`--no-warnings`).
     suppress_warnings: bool,
     /// Discovered packages: `(canonical_root, manifest)`.
@@ -848,6 +850,7 @@ pub fn run_tests(
     env: &Env,
     path: &str,
     warnings: super::WarningFlags,
+    optimize: super::OptimizeFlag,
     jobs: usize,
     quiet: bool,
     raw_mfa: bool,
@@ -883,6 +886,7 @@ pub fn run_tests(
         warnings,
         jobs,
     )?;
+    pipeline.optimize_beam = optimize.optimize;
     pipeline.raw_mfa = raw_mfa;
     pipeline.profile = profile;
     pipeline.format = format;
@@ -1296,6 +1300,7 @@ fn initialize_pipeline(
         native_type_registry,
         known_erlang_modules,
         warnings_as_errors: warnings.warnings_as_errors,
+        optimize_beam: false,
         suppress_warnings: warnings.no_warnings,
         discovered_packages,
         pkg_root_to_name,
@@ -1785,6 +1790,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
             allow_primitives: false,
             warnings_as_errors: pipeline.warnings_as_errors,
             suppress_warnings: pipeline.suppress_warnings,
+            optimize_beam: pipeline.optimize_beam,
             ..Default::default()
         };
         super::build::build(env, pkg_root.as_str(), &build_options, false).wrap_err_with(|| {

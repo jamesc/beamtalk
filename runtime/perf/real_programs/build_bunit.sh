@@ -15,5 +15,5 @@ rm -rf "$OUT"
 mkdir -p "$OUT/src"
 printf '[package]\nname = "bunit_slice"\nversion = "0.1.0"\n\n[dependencies]\n' > "$OUT/beamtalk.toml"
 for f in "$@"; do cp "$TESTS/$f" "$OUT/src/$f"; done
-(cd "$OUT" && "$BT" build --force >&2)
+(cd "$OUT" && "$BT" build --force --optimize >&2)
 echo "$OUT/_build/dev/ebin"
