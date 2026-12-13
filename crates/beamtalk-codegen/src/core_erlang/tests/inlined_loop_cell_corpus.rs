@@ -93,27 +93,17 @@ fn report(src: &str, fault: Option<Fault>) -> Option<String> {
     })
 }
 
-/// Whether the output holds a loop that applies its condition and body in
-/// place (`apply (fun () -> ..) ()`), the plain lowering.
-fn has_plain_loop(out: &str) -> bool {
-    out.contains("apply (fun () ->")
-        || out.contains("apply (let _ASCapture")
-        || out.contains("_CondFun@")
-        || out.contains("_BodyFun@")
-}
-
-/// Whether any loop block is a capture-wrapped fun (applied in place or bound).
+/// Whether any `CondFun`/`BodyFun` the loop binds is a capture-wrapped fun.
 fn binds_a_loop_fun_through_a_capture(out: &str) -> bool {
-    out.contains("apply (let _ASCapture")
-        || ["_CondFun@", "_BodyFun@"].iter().any(|stem| {
-            out.match_indices(stem).any(|(at, _)| {
-                let rest = &out[at..];
-                let Some(eq) = rest.find(" = ") else {
-                    return false;
-                };
-                rest[eq + 3..].starts_with("let _ASCapture")
-            })
+    ["_CondFun@", "_BodyFun@"].iter().any(|stem| {
+        out.match_indices(stem).any(|(at, _)| {
+            let rest = &out[at..];
+            let Some(eq) = rest.find(" = ") else {
+                return false;
+            };
+            rest[eq + 3..].starts_with("let _ASCapture")
         })
+    })
 }
 
 #[test]
@@ -126,7 +116,7 @@ fn inlined_loop_blocks_use_the_inline_cell_form() {
             !binds_a_loop_fun_through_a_capture(&out),
             "{selector}: a loop block was lowered as a closure:\n{src}\n{out}"
         );
-        if has_plain_loop(&out) {
+        if out.contains("_CondFun@") || out.contains("_BodyFun@") {
             plain += 1;
             // No per-iteration runtime API call: the only API path left in
             // these methods is the method's own entry/exit bracket.
@@ -143,7 +133,7 @@ fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
     let mut rejected = 0;
     for (src, selector, touches_field) in programs() {
         let out = codegen(&src);
-        if !touches_field || !has_plain_loop(&out) {
+        if !touches_field || !(out.contains("_CondFun@") || out.contains("_BodyFun@")) {
             continue; // threaded lowering, or no field access: nothing to reject
         }
         match report(&src, Some(Fault::InlinedLoopBlockAsClosure)) {
@@ -185,4 +175,16 @@ fn a_stored_block_keeps_the_capture_and_the_api_path() {
         "the stored block writes through the API:\n{out}"
     );
     assert!(out.contains("'take'()"), "stored block captures:\n{out}");
+}
+
+/// The lowering's output is valid Core Erlang: every cell of the grid
+/// compiles through `erlc`.
+#[test]
+fn every_cell_of_the_grid_compiles_through_erlc() {
+    let compiled: Vec<(String, String)> = programs()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (src, selector, _))| (format!("{selector}#{i}"), codegen(&src)))
+        .collect();
+    super::assert_all_compile_through_erlc(&compiled);
 }

@@ -242,44 +242,28 @@ impl CoreErlangGenerator {
             "body",
         )?;
 
-        // BT-6094: a loop block lowered in place in a cell-mode method is a
-        // bare `fun` literal, applied where it is built. `erlc` beta-reduces
-        // `apply (fun () -> ..) ()`, so the condition and body run in the
-        // loop's own function (no call per iteration); a `let`-bound `fun`
-        // stays a separate local function for a condition with two exits.
-        let inline = self.in_method_cell_mode()
-            && matches!(condition, Expression::Block(_))
-            && matches!(body, Expression::Block(_));
-        let applied = |var: &str, code: &Document<'static>| {
-            if inline {
-                docvec!["apply (", code.clone(), ") ()"]
-            } else {
-                docvec!["apply ", leaf::var(var.to_string()), " ()"]
-            }
-        };
-        let bind = |var: &str, code: Document<'static>| {
-            if inline {
-                Document::Str("")
-            } else {
-                docvec!["let ", leaf::var(var.to_string()), " = ", code, " in "]
-            }
-        };
         // BT-4366: the condition and body applies sit inside the loop's
         // `letrec`, so each carries the send's line itself.
-        let cond_apply = self.annotate_current_send_call(applied(&cond_var, &cond_code));
-        let body_apply = self.annotate_current_send_call(applied(&body_var, &body_code));
+        let cond_apply =
+            self.annotate_current_send_call(docvec!["apply ", leaf::var(cond_var.clone()), " ()"]);
+        let body_apply =
+            self.annotate_current_send_call(docvec!["apply ", leaf::var(body_var.clone()), " ()"]);
         let doc = docvec![
             "letrec ",
             leaf::fname(loop_fn.clone(), 0),
-            " = fun () -> ",
-            bind(&cond_var, cond_code),
-            "case ",
+            " = fun () -> let ",
+            leaf::var(cond_var.clone()),
+            " = ",
+            cond_code,
+            " in case ",
             cond_apply,
             " of <",
             continue_atom,
-            "> when 'true' -> ",
-            bind(&body_var, body_code),
-            "let _ = ",
+            "> when 'true' -> let ",
+            leaf::var(body_var.clone()),
+            " = ",
+            body_code,
+            " in let _ = ",
             body_apply,
             " in apply ",
             leaf::fname(loop_fn.clone(), 0),
