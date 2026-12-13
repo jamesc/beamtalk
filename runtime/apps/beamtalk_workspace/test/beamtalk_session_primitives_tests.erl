@@ -719,11 +719,15 @@ stop_session_sup() ->
             end
     end.
 
+%% Bind each local the way a user does: an assignment evaluated in the session.
 set_locals(Pid, Locals) ->
-    %% White-box on purpose: sets session locals on the shell's state tuple `{SessionId, ReplState, Worker}` without an eval; no public setter exists.
-    sys:replace_state(Pid, fun({SId, State, Worker}) ->
-        {SId, beamtalk_repl_state:set_bindings(Locals, State), Worker}
-    end).
+    maps:foreach(
+        fun(Name, Value) when is_integer(Value) ->
+            Src = lists:flatten(io_lib:format("~s := ~b", [Name, Value])),
+            {ok, Value, _, _} = beamtalk_repl_shell:eval(Pid, Src)
+        end,
+        Locals
+    ).
 
 %% Dispatch a class method through the real class gen_server FROM a worker
 %% process that has the session context seeded — exactly the eval-worker path.

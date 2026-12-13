@@ -22,17 +22,13 @@
 %% which ets:delete_all_objects(?TABLE) alone does not touch.
 with_clean_table(Fun) ->
     beamtalk_class_metadata:new(),
-    Saved = ets:tab2list(?TABLE),
-    SavedIndex = ets:tab2list(?SUBCLASS_INDEX),
+    Saved = beamtalk_test_class_row:snapshot_tables(),
     ets:delete_all_objects(?TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
     after
-        ets:delete_all_objects(?TABLE),
-        ets:delete_all_objects(?SUBCLASS_INDEX),
-        ets:insert(?TABLE, Saved),
-        ets:insert(?SUBCLASS_INDEX, SavedIndex)
+        beamtalk_test_class_row:restore_tables(Saved)
     end.
 
 %% Clean the metadata table, the funs sibling table, and

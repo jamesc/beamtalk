@@ -4690,8 +4690,7 @@ orphaned_init_gate_is_reclaimed_test() ->
         ?assertEqual(ok, beamtalk_supervisor_init_gate:await_initialized(SupTuple))
     after
         application:unset_env(beamtalk_runtime, init_wait_timeout_ms),
-        %% White-box: no public call drops a gate row; clears what the test armed.
-        ets:delete(beamtalk_supervisor_init_gates, Sup),
+        ok = beamtalk_supervisor_init_gate:release_init_gate(Sup),
         try
             exit(Sup, kill)
         catch
@@ -4714,8 +4713,8 @@ stray_waiter_rows_do_not_hold_gate_test() ->
         ?assert(is_process_alive(Sup))
     after
         application:unset_env(beamtalk_runtime, init_wait_timeout_ms),
-        %% White-box: clears the stray row planted above.
-        ets:delete(beamtalk_supervisor_init_gates, Sup),
+        %% Releasing the gate drops the planted row (and wakes its fake waiter, this process).
+        ok = beamtalk_supervisor_init_gate:release_init_gate(Sup),
         try
             gen_event:stop(Sup)
         catch

@@ -31,7 +31,11 @@ when the class has at least one.
     put_class_doc/2,
     set_runtime_class_methods/2,
     snapshot_tables/0,
-    restore_tables/1
+    restore_tables/1,
+    save_metadata_rows/0,
+    restore_metadata_rows/1,
+    save_class_pids/0,
+    restore_class_pids/1
 ]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
@@ -68,6 +72,70 @@ restore_tables({Meta, Funs, Index}) ->
     ets:insert(?FUN_TABLE, Funs),
     ets:insert(beamtalk_class_subclass_index, Index),
     beamtalk_class_derived_cache:invalidate(),
+    ok.
+
+-doc """
+Save the class-metadata rows without creating the table, for a test of
+`beamtalk_class_metadata:new/0` itself: `{missing, []}` if the table does not
+exist yet, else `{exists, Rows}`. Put back with `restore_metadata_rows/1`.
+""".
+-spec save_metadata_rows() -> {missing | exists, list()}.
+save_metadata_rows() ->
+    case ets:info(beamtalk_class_metadata) of
+        undefined -> {missing, []};
+        _ -> {exists, ets:tab2list(beamtalk_class_metadata)}
+    end.
+
+-doc """
+Undo a test of `beamtalk_class_metadata:new/0`. A table the test created is
+dropped, but only if the calling process owns it (a runtime-owned table is
+left alone); a table that existed has its rows put back, and derived facts
+cached against the test's rows are dropped (BT-4064).
+""".
+-spec restore_metadata_rows({missing | exists, list()}) -> ok.
+restore_metadata_rows({missing, _}) ->
+    case ets:info(beamtalk_class_metadata, owner) =:= self() of
+        true -> ets:delete(beamtalk_class_metadata);
+        false -> ok
+    end,
+    ok;
+restore_metadata_rows({exists, Saved}) ->
+    ets:delete_all_objects(beamtalk_class_metadata),
+    ets:insert(beamtalk_class_metadata, Saved),
+    beamtalk_class_derived_cache:invalidate(),
+    ok.
+
+-doc """
+Save the class-pid rows, for a test that drops and recreates
+`beamtalk_class_pids`: `{missing, []}` if there is no table, `{owned, Rows}`
+if the calling process owns it (so it may drop it), `{foreign, Rows}` if a
+persistent process owns it (leave it alone).
+""".
+-spec save_class_pids() -> {missing | owned | foreign, list()}.
+save_class_pids() ->
+    case ets:info(beamtalk_class_pids) of
+        undefined ->
+            {missing, []};
+        _ ->
+            Saved = ets:tab2list(beamtalk_class_pids),
+            case ets:info(beamtalk_class_pids, owner) =:= self() of
+                true -> {owned, Saved};
+                false -> {foreign, Saved}
+            end
+    end.
+
+-doc """
+Put the class-pid rows back as `save_class_pids/0` saw them, recreating the
+table through the registry if the test dropped it.
+""".
+-spec restore_class_pids({missing | owned | foreign, list()}) -> ok.
+restore_class_pids({missing, _}) ->
+    beamtalk_class_registry:ensure_pid_table();
+restore_class_pids({owned, Saved}) ->
+    ok = beamtalk_class_registry:ensure_pid_table(),
+    ets:insert(beamtalk_class_pids, Saved),
+    ok;
+restore_class_pids({foreign, _}) ->
     ok.
 
 -doc "Replace the reflection facts (instance methods, ivars, return-type maps).".

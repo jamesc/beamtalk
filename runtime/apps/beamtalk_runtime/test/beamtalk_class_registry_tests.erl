@@ -155,32 +155,8 @@ ensure_pg_started_test() ->
 %%% ============================================================================
 
 class_metadata_new_test_() ->
-    {setup,
-        fun() ->
-            %% Save existing entries to restore after test
-            case ets:info(beamtalk_class_metadata) of
-                undefined -> {missing, []};
-                _ -> {exists, ets:tab2list(beamtalk_class_metadata)}
-            end
-        end,
-        fun
-            ({missing, _}) ->
-                %% Table didn't exist before; delete if we created it and we own it
-                case ets:info(beamtalk_class_metadata, owner) of
-                    undefined -> ok;
-                    %% White-box on purpose: table-lifecycle test; drops the metadata table `new/0` created.
-                    Owner when Owner =:= self() -> ets:delete(beamtalk_class_metadata);
-                    _ -> ok
-                end;
-            ({exists, Saved}) ->
-                %% Restore original entries
-                ets:delete_all_objects(beamtalk_class_metadata),
-                %% White-box on purpose: table-lifecycle test; puts back the metadata rows it saved.
-                ets:insert(beamtalk_class_metadata, Saved),
-                %% A raw restore bypasses the metadata API, so drop derived
-                %% facts cached against the test rows (BT-4064).
-                beamtalk_class_derived_cache:invalidate()
-        end,
+    {setup, fun beamtalk_test_class_row:save_metadata_rows/0,
+        fun beamtalk_test_class_row:restore_metadata_rows/1,
         fun() ->
             ?assertEqual(ok, beamtalk_class_metadata:new()),
             ?assertNotEqual(undefined, ets:info(beamtalk_class_metadata)),
@@ -978,38 +954,18 @@ pid_table_survives_owner_death_test_() ->
             %% that so even if an earlier module created the table before the app.
             ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
             ok = beamtalk_test_boot:app_owned_table(beamtalk_class_pids),
-            %% Delete the table if it exists so we can recreate it
-            %% from a spawned (transient) process to test heir behavior.
-            case ets:info(beamtalk_class_pids) of
-                undefined ->
-                    {missing, []};
-                _ ->
-                    Saved = ets:tab2list(beamtalk_class_pids),
-                    %% We can only delete if we own the table. If we don't,
-                    %% skip the test setup — table is already owned by a
-                    %% persistent process (the correct state).
-                    case ets:info(beamtalk_class_pids, owner) of
-                        Owner when Owner =:= self() ->
-                            %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
-                            ets:delete(beamtalk_class_pids),
-                            {owned, Saved};
-                        _ ->
-                            {foreign, Saved}
-                    end
-            end
+            %% Save the pid rows; the test drops the table (when this process owns it)
+            %% so it can be recreated from a spawned (transient) process to test heir
+            %% behavior. A table a persistent process owns is left alone.
+            Saved = beamtalk_test_class_row:save_class_pids(),
+            case Saved of
+                %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
+                {owned, _} -> ets:delete(beamtalk_class_pids);
+                _ -> ok
+            end,
+            Saved
         end,
-        fun
-            ({missing, _}) ->
-                %% Ensure the table exists again for other tests
-                beamtalk_class_registry:ensure_pid_table();
-            ({owned, Saved}) ->
-                %% Restore table and entries
-                beamtalk_class_registry:ensure_pid_table(),
-                %% White-box: puts back the pid rows the heir test dropped.
-                ets:insert(beamtalk_class_pids, Saved);
-            ({foreign, _Saved}) ->
-                ok
-        end,
+        fun beamtalk_test_class_row:restore_class_pids/1,
         fun() ->
             %% When the ETS heir is alive, heir option is set and the table
             %% should survive the creating process dying.
