@@ -15,12 +15,15 @@ JOBS = {
     "test-beam": {"needs": "otp-matrix"},
     "test-vscode": {"needs": "changes", "if": "needs.changes.outputs.vscode == 'true'"},
     "test-dialyzer": {"needs": ["changes", "otp-matrix"], "if": "needs.changes.outputs.runtime == 'true'"},
+    "test-runtime-order": {"needs": "changes", "if": "needs.changes.outputs.erlang_order != 'none'"},
     "test-corpus": {
         "needs": "changes",
         "if": "github.event_name == 'merge_group' && needs.changes.outputs.corpus == 'true'",
     },
 }
-CODE_JOBS = ["lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer", "test-corpus"]
+CODE_JOBS = [
+    "lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer", "test-runtime-order", "test-corpus",
+]
 
 
 def needs(code="true", **results):
@@ -48,6 +51,18 @@ class Verdict(unittest.TestCase):
         self.assertEqual(c.verdict(all_ok(test_corpus="skipped"), JOBS), [])
         for bad in ("failure", "cancelled"):
             self.assertEqual(c.verdict(all_ok(test_corpus=bad), JOBS), [f"test-corpus: {bad}"])
+
+    def test_order_check_skip_is_fine_but_its_failure_is_not(self):
+        # BT-6051: a PR with no Erlang change skips test-runtime-order (erlang_order
+        # is `none`); a PR that runs it and finds an order dependence fails ci-ok.
+        self.assertEqual(c.verdict(all_ok(test_runtime_order="skipped"), JOBS), [])
+        for bad in ("failure", "cancelled"):
+            self.assertEqual(
+                c.verdict(all_ok(test_runtime_order=bad), JOBS), [f"test-runtime-order: {bad}"]
+            )
+
+    def test_order_check_is_path_gated(self):
+        self.assertTrue(c.path_gated(JOBS["test-runtime-order"]))
 
     def test_failure_and_cancelled_fail(self):
         for bad in ("failure", "cancelled"):
