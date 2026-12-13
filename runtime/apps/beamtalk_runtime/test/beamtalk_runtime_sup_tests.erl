@@ -283,7 +283,7 @@ all_children_alive_test() ->
                 exit(Sup, shutdown),
                 receive
                     {'EXIT', Sup, _} -> ok
-                after 1000 -> ok
+                after 1000 -> error({exit_not_received, Sup})
                 end;
             false ->
                 ok

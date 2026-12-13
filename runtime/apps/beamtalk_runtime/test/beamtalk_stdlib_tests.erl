@@ -497,7 +497,7 @@ start_link_returns_pid_test() ->
         exit(Pid, shutdown),
         receive
             {'EXIT', Pid, _} -> ok
-        after 1000 -> ok
+        after 1000 -> error({exit_not_received, Pid})
         end
     after
         process_flag(trap_exit, OldTrap)
@@ -526,7 +526,7 @@ start_link_handles_unknown_message_test() ->
         exit(Pid, shutdown),
         receive
             {'EXIT', Pid, _} -> ok
-        after 1000 -> ok
+        after 1000 -> error({exit_not_received, Pid})
         end
     after
         process_flag(trap_exit, OldTrap)

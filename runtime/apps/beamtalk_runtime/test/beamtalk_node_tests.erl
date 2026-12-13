@@ -475,6 +475,7 @@ hidden_peer_is_silent() ->
     try
         ?assert(lists:member(PeerNode, nodes(hidden))),
         ?assertNot(lists:member(beamtalk_node:from_atom(PeerNode), beamtalk_node:connected())),
+        %% sleep: proves a hidden peer is never announced as NodeUp
         receive
             {got, 'NodeUp', #{node := #{name := PeerNode}}} -> ?assert(false)
         after 500 -> ok
@@ -586,10 +587,7 @@ with_bare_workspace_sup(Fun) ->
             after
                 unlink(Sup),
                 exit(Sup, shutdown),
-                receive
-                    {'EXIT', Sup, _} -> ok
-                after 1000 -> ok
-                end,
+                ok = beamtalk_test_wait:dead(Sup, 1000),
                 process_flag(trap_exit, Old)
             end;
         _ ->

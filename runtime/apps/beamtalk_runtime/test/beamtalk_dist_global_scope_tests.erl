@@ -740,6 +740,7 @@ global_pool_child_name_held(Peer, PeerNode) ->
             {got, 'SupervisionChildNameHeld', #{name := Name, childId := pool_child}}
         ),
         ?assertEqual({ok, 0}, beamtalk_supervisor:countChildren(Self)),
+        %% sleep: proves no SupervisionChildAdded is announced for the refused child
         receive
             {got, 'SupervisionChildAdded', Added} ->
                 ?assertEqual(no_child_added, {child_added, Added})
