@@ -16,6 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 # BEAMTALK_NEXTEST_ARCHIVE (the run-only form, BT-6089): list a nextest archive's tests, extracted
 # into a private directory (not over target/debug), instead of building them.
 if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
+    mkdir -p "$tmp/extract"
     targets=(--archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" --extract-overwrite --workspace-remap "$root")
 else
     targets=(--lib --bins --tests --examples)
