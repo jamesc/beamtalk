@@ -9,7 +9,8 @@ unnoticed. The Justfile keeps a one-line dispatch:
     python scripts/ci/just_recipes.py <command> [args...]
 
 Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules, unix-only, stamp, git-bash.
+check-path-modules, list-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
+purge-cargo-cache, erlang-compile, hex-bridge, build-vscode.
 
 Each recipe behaves the same on every platform. Where the old Unix and Windows
 bodies had drifted, one side was chosen (see "Behaviour changes" in the BT-6048
@@ -22,8 +23,11 @@ import os
 import re
 import shlex
 import shutil
+import socket
+import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -341,6 +345,158 @@ def cmd_unix_only(args):
     return 0
 
 
+# ── build and clean recipes ────────────────────────────────────────────────────
+
+
+def _make_writable_and_retry(func, path, _exc):
+    """`rmtree` onerror: clear a read-only bit (git objects, node_modules) and retry."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def rm_rf(path, strict):
+    """`rm -rf` (strict=False: errors ignored, as `|| true`) or `Remove-Item -Recurse -Force`."""
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return
+    try:
+        if path.is_dir() and not path.is_symlink():
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=_make_writable_and_retry)
+            else:
+                shutil.rmtree(path, onerror=_make_writable_and_retry)
+        else:
+            path.unlink()
+    except OSError as e:
+        if strict:
+            out(f"❌ could not remove {path}: {e}")
+            raise SystemExit(1)
+
+
+def cmd_rm_rf(args):
+    # DRIFT(BT-6048): Unix ignores a path it cannot remove (`rm -rf ... || true`);
+    # the Windows twin used `Remove-Item`, which reports the error.
+    for path in args.paths:
+        rm_rf(ROOT / path, strict=IS_WINDOWS)
+    return 0
+
+
+def cmd_clean_rust(_args):
+    """Devcontainers mount `target` as a volume cache: empty it instead of deleting the mount point."""
+    target = ROOT / "target"
+    if have("mountpoint") and subprocess.call(resolve(["mountpoint", "-q", "target"]), cwd=ROOT) == 0:
+        for child in target.iterdir():
+            rm_rf(child, strict=False)
+        return 0
+    return run(["cargo", "clean", "--quiet"], cwd=ROOT)
+
+
+def cmd_purge_cargo_cache(_args):
+    cache = Path.home() / ".cargo" / "registry" / "cache"
+    # DRIFT(BT-6048), cosmetic: Unix printed `~/.cargo/registry/cache`, Windows the
+    # full path; the full path is printed on both now.
+    out(f"⚠️  This will delete {cache} (affects all Rust projects)")
+    out("Press Enter to continue or Ctrl+C to cancel...")
+    try:
+        input()
+    except EOFError:
+        return 1
+    rm_rf(cache, strict=IS_WINDOWS)
+    return 0
+
+
+def cmd_erlang_compile(_args):
+    """`rebar3 compile` in `runtime/` (the recipe's working directory).
+
+    Lock-guarded on Linux (BT-2471): a fresh remote session's SessionStart hook may
+    be running `rebar3 compile` against this same `runtime/_build/` in the
+    background; rebar3, unlike Cargo's locked `target/`, has no guard against two
+    concurrent writers to one output tree. `flock` (blocking, not `-n`) makes this
+    wait for that warmer rather than race it. The warmer only runs on
+    `CLAUDE_CODE_REMOTE=true` Linux sandboxes (`.claude/hooks/worktree-init.sh`), so
+    macOS and Windows have no concurrent writer to guard against, and no preinstalled
+    `flock` either (the macOS CI runner lacks it): both skip the lock.
+    """
+    cmd = ["rebar3", "compile"]
+    if sys.platform.startswith("linux"):
+        cmd = ["flock", ".rebar3-compile.lock", *cmd]
+    return run(cmd)
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def cmd_hex_bridge(_args):
+    """Ensure the loopback hex-bridge proxy is up before any rebar3/mix dep fetch.
+
+    Cloud containers only (gated on CLAUDE_CODE_REMOTE): a session can outlive the
+    SessionStart launch, and a dead bridge makes `rebar3 compile` fail to fetch Hex
+    packages. A no-op elsewhere and on Windows, which has no cloud-sandbox bridge.
+    See scripts/hex-bridge-proxy.py.
+    """
+    if IS_WINDOWS or os.environ.get("CLAUDE_CODE_REMOTE") != "true":
+        return 0
+    port = int(os.environ.get("HEX_BRIDGE_PORT", "18081"))
+    script = ROOT / "scripts/hex-bridge-proxy.py"
+    if not script.is_file() or port_open(port):
+        return 0
+    out(f"↻ hex-bridge proxy down — starting on :{port}")
+    subprocess.Popen([sys.executable, str(script)], cwd=ROOT, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(20):
+        if port_open(port):
+            return 0
+        time.sleep(0.1)
+    # Deliberately exit 0: let `rebar3 compile` fail with its own connection error
+    # (more actionable) rather than aborting the build here.
+    sys.stderr.write(f"⚠ hex-bridge proxy did not come up on :{port}\n")
+    return 0
+
+
+def human_size(n):
+    for unit in ("B", "K", "M", "G"):
+        if n < 1024 or unit == "G":
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024
+
+
+def cmd_build_vscode(_args):
+    """`build-vscode`: bundle the debug LSP into the extension and compile it."""
+    out("🔨 Building VS Code extension for local development...")
+    if not have("npm"):
+        out("❌ npm not found (needed for VS Code extension)")
+        return 1
+    name = "beamtalk-lsp.exe" if IS_WINDOWS else "beamtalk-lsp"
+    src = ROOT / "target" / "debug" / name
+    if not src.is_file():
+        out(f"❌ Debug LSP binary not found at target/debug/{name}")
+        out("   Build first: just build-lsp")
+        return 1
+    bin_dir = ROOT / "editors/vscode/bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    tmp = bin_dir / f".{name}.tmp.{os.getpid()}"
+    shutil.copyfile(src, tmp)
+    tmp.chmod(0o755)
+    os.replace(tmp, bin_dir / name)
+    out(f"   Bundled debug {name} ({human_size((bin_dir / name).stat().st_size)})")
+    vscode = ROOT / "editors/vscode"
+    # DRIFT(BT-6048): Unix installs from the lockfile (`npm ci`); the Windows twin ran
+    # `npm install`, which may rewrite package-lock.json.
+    rc = run(["npm", "install" if IS_WINDOWS else "ci", "--quiet"], cwd=vscode)
+    if rc != 0:
+        return rc
+    rc = run(["npm", "run", "compile"], cwd=vscode)
+    if rc != 0:
+        return rc
+    out("✅ VS Code extension built for local install from editors/vscode")
+    return 0
+
+
 def cmd_stamp(args):
     """`lint-<lang>`'s last step: record the lint stamp the pre-push hook checks.
 
@@ -406,6 +562,13 @@ def main(argv=None):
     s.add_argument("done")
     s.add_argument("cargo_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_cargo_summary)
+    s = sub.add_parser("rm-rf")
+    s.add_argument("paths", nargs="+")
+    s.set_defaults(fn=cmd_rm_rf)
+    for name, fn in (("clean-rust", cmd_clean_rust), ("purge-cargo-cache", cmd_purge_cargo_cache),
+                     ("erlang-compile", cmd_erlang_compile), ("hex-bridge", cmd_hex_bridge),
+                     ("build-vscode", cmd_build_vscode)):
+        sub.add_parser(name).set_defaults(fn=fn)
     s = sub.add_parser("stamp")
     s.add_argument("lang")
     s.set_defaults(fn=cmd_stamp)

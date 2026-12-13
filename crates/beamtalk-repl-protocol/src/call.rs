@@ -59,6 +59,22 @@ pub trait Link: Sync {
     ) -> impl Future<Output = Result<bool, String>> + Send;
 }
 
+/// A [`Link`] over one connection that is never replaced: for a client that
+/// does not reconnect (the language server, the handshake's own `describe`).
+/// [`Link::reconnect_after`] always fails, so pair it with [`Retry::Never`].
+#[derive(Debug, Clone)]
+pub struct SingleConnection(pub Arc<Connection>);
+
+impl Link for SingleConnection {
+    async fn begin(&self, _op: &str) -> (Option<OwnedMutexGuard<()>>, Arc<Connection>) {
+        (None, Arc::clone(&self.0))
+    }
+
+    async fn reconnect_after(&self, _failed: &Arc<Connection>) -> Result<bool, String> {
+        Err("this connection is not replaced".to_string())
+    }
+}
+
 /// Per-call time limits.
 #[derive(Debug, Clone, Copy)]
 pub struct CallTimeouts {
@@ -270,7 +286,7 @@ pub async fn call_raw<L: Link>(
             Ok(Ok(resp)) => return Ok(resp),
             Ok(Err(e)) if is_never_retried(&e) => return Err(CallError::Fatal(e)),
             Ok(Err(e)) => {
-                if !conn.request_jobs() {
+                if !conn.keeps_socket_when_abandoned() {
                     // Quarantine the socket: a late reply for this failed
                     // request must not reach the next call.
                     tracing::warn!("receive failed ({e}); closing socket");
@@ -304,7 +320,7 @@ pub async fn call_raw<L: Link>(
                 submitted.cancel();
                 let _ = tokio::time::timeout(timeouts.abandon_grace, submitted.wait_raw()).await;
                 drop(gate);
-                if !conn.request_jobs() {
+                if !conn.keeps_socket_when_abandoned() {
                     conn.close().await;
                 }
                 return Err(timeout);
@@ -695,6 +711,63 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, CallError::Timeout { .. }), "{err:?}");
         assert_eq!(seen.count("describe"), 2);
+    }
+
+    #[tokio::test]
+    async fn strict_ids_keep_the_socket_after_a_timeout_and_drop_the_late_reply() {
+        // A client that pipelines on one socket without `request_jobs` (the
+        // language server): giving up on a request must not close the socket,
+        // and the abandoned request's late reply must not be taken for the
+        // next request's.
+        let seen = Seen::default();
+        let url = serve(seen.clone(), |_, mut ws, seen| async move {
+            let slow = next_request(&mut ws, &seen).await.unwrap();
+            let fast = next_request(&mut ws, &seen).await.unwrap();
+            // The abandoned request answers late, then the live one.
+            reply(&mut ws, &slow["id"], "late").await;
+            reply(&mut ws, &fast["id"], "fast").await;
+            let _ = ws.next().await;
+        })
+        .await;
+        let conn = Connection::start_with(
+            TestLink::dial(&url).await,
+            crate::connection::StartOptions {
+                request_jobs: false,
+                sink: discard_pushes(),
+                prompts_to_sink: Arc::default(),
+                untagged_replies: false,
+                strict_ids: true,
+            },
+        );
+        let link = SingleConnection(Arc::clone(&conn));
+        let slow = RequestBuilder::describe();
+        let timed_out = call_with(
+            &link,
+            &slow,
+            CallTimeouts {
+                reply: Duration::from_millis(100),
+                abandon_grace: Duration::ZERO,
+                ..TIMEOUTS
+            },
+            Retry::Never,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(timed_out, CallError::Timeout { .. }),
+            "{timed_out:?}"
+        );
+        assert!(!conn.is_closed(), "the socket survives a timeout");
+
+        let fast = RequestBuilder::actors();
+        let resp = call_with(&link, &fast, TIMEOUTS, Retry::Never)
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.value_string(),
+            "fast",
+            "not the abandoned request's reply"
+        );
     }
 
     #[tokio::test]

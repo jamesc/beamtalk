@@ -18,7 +18,7 @@
 //! proofs; the tests below keep that the unbroken compile of the whole corpus
 //! (actor, class and value-type methods) is clean.
 
-use super::{codegen, verifier_report};
+use super::{assert_chunks_cover, chunk, codegen, verifier_report};
 use crate::core_erlang::fault::Fault;
 
 /// The issue's repro: an actor method whose taken `ifTrue:` arm answers a map
@@ -370,7 +370,7 @@ enum Under {
     /// A frame whose registration the BT-4287 review asked to prove rather than assume (an
     /// exception body or handler, a `match:` arm, a lookup handler, an applied block, a
     /// `whileTrue:` condition): whatever the analysis accepts there must lower as a producer
-    /// (`every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier`); the
+    /// (`every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunkN`); the
     /// fault is not asserted.
     Other,
 }
@@ -472,12 +472,26 @@ fn fold_body_cells() -> Vec<FoldBodyCell> {
 /// Every cell compiles clean through the verifier, its construct is lowered as a producer
 /// (its carrier bound and unpacked, never embedded in the operand), and every cell of each
 /// outer body kind, as the methods of one class, compiles through `erlc`.
-#[test]
-fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier() {
+///
+/// BT-6111: the cells are split into [`FOLD_BODY_CHUNKS`] contiguous chunks, one test each (the
+/// whole corpus took 65 s on a CI runner; a chunk's cells are compiled as the methods of one
+/// class per outer body kind, as the whole corpus was).
+/// [`fold_body_chunks_cover_the_corpus`] checks the chunks are the corpus. The `clean >= 1000`
+/// floor holds for the whole corpus: every chunk asserts the corpus has at least 1000 cells and
+/// that its own clean count is at least its share of 1000 (rounded up), so the chunks together
+/// still compile 1000 cells clean.
+fn run_fold_body_chunk(index: usize) {
+    let all_cells = fold_body_cells();
+    assert!(
+        all_cells.len() >= 1000,
+        "only {} corpus cells; the corpus has thinned out",
+        all_cells.len()
+    );
+    let cells = chunk(&all_cells, index, FOLD_BODY_CHUNKS);
     let mut failures = Vec::new();
     let mut clean = 0;
     let mut per_outer: Vec<Vec<String>> = vec![Vec::new(); FOLD_BODY_OUTERS.len()];
-    for cell in fold_body_cells() {
+    for cell in cells {
         let src = cell.program();
         // BT-4310: the analysis accepts every cell (the `StateFoldUnsequencedOperand` row
         // is gone), so every one reaches codegen.
@@ -515,7 +529,14 @@ fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier
         failures.len(),
         failures.join("\n")
     );
-    assert!(clean >= 1000, "only {clean} corpus programs compiled clean");
+    let floor = (1000 * cells.len()).div_ceil(all_cells.len());
+    assert!(
+        clean >= floor,
+        "only {clean} of this chunk's {} corpus programs compiled clean; expected >= {floor} \
+         (its share of 1000 over {} cells)",
+        cells.len(),
+        all_cells.len()
+    );
     println!("{clean} lowered");
     let rows: Vec<(String, String)> = per_outer
         .into_iter()
@@ -527,6 +548,31 @@ fn every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier
         })
         .collect();
     super::assert_all_compile_through_erlc(&rows);
+}
+
+chunk_tests!(FOLD_BODY_CHUNKS, run_fold_body_chunk;
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk0 = 0,
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk1 = 1,
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk2 = 2,
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk3 = 3,
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk4 = 4,
+    every_fold_body_operand_corpus_program_compiles_clean_and_unpacks_its_carrier_chunk5 = 5,
+);
+
+/// BT-6111: the chunks of [`fold_body_cells`] are exactly its cells (same cells, same order, same
+/// count).
+#[test]
+fn fold_body_chunks_cover_the_corpus() {
+    assert_chunks_cover(
+        "fold-body operand",
+        || {
+            fold_body_cells()
+                .into_iter()
+                .map(|c| (c.outer, c.method))
+                .collect::<Vec<_>>()
+        },
+        FOLD_BODY_CHUNKS,
+    );
 }
 
 // ── Operands the sequencing rule leaves to another lowering (BT-4310) ──────────────────────

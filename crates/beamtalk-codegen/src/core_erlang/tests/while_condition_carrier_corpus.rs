@@ -14,7 +14,7 @@
 //! `loop_body_has_carried_mutations`). The verifier catches the unbound seed as
 //! `ClassMethodDefect::StateAccLoopWithoutLocals` in the `ValueType` scope.
 //!
-//! [`while_condition_corpus_compiles`] proves it over condition x body x
+//! [`run_while_condition_chunk`] (one test per chunk, BT-6111) proves it over condition x body x
 //! position x loop x method context; [`generated_while_programs_compile`] over
 //! programs drawn from `arb_program`, which generates these loops. Each program
 //! must pass the debug `ThreadedIr` verifier and compile through `erlc`.
@@ -35,7 +35,7 @@
 //! [`generated_field_condition_loops_agree_with_the_oracle_when_run`] runs
 //! generated loops against a Rust model.
 
-use super::{assert_compiles_through_erlc, codegen};
+use super::{assert_chunks_cover, assert_compiles_through_erlc, chunk, codegen};
 #[cfg(debug_assertions)]
 use crate::core_erlang::fault::Fault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -210,8 +210,9 @@ fn method(ctx: &Context, i: usize, body: &str) -> String {
     )
 }
 
-fn check_context(ctx: &Context) -> Vec<String> {
-    let cases = cases(ctx);
+fn check_context(ctx: &Context, index: usize) -> Vec<String> {
+    let all_cases = cases(ctx);
+    let cases = chunk(&all_cases, index, WHILE_CHUNKS);
     let methods: Vec<String> = cases
         .iter()
         .enumerate()
@@ -232,15 +233,41 @@ fn check_context(ctx: &Context) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn while_condition_corpus_compiles() {
-    let failures: Vec<String> = CONTEXTS.iter().flat_map(check_context).collect();
+/// BT-6111: each context's cases are split into [`WHILE_CHUNKS`] contiguous chunks, one test each
+/// (the whole corpus took 62 s on a CI runner). A chunk compiles its cases of a context as one
+/// `erlc` run, as the whole context was. [`while_condition_chunks_cover_the_corpus`] checks the
+/// chunks are the corpus.
+fn run_while_condition_chunk(index: usize) {
+    let failures: Vec<String> = CONTEXTS
+        .iter()
+        .flat_map(|ctx| check_context(ctx, index))
+        .collect();
     assert!(
         failures.is_empty(),
         "{} while-condition case(s) fail verified codegen:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+chunk_tests!(WHILE_CHUNKS, run_while_condition_chunk;
+    while_condition_corpus_compiles_chunk0 = 0,
+    while_condition_corpus_compiles_chunk1 = 1,
+    while_condition_corpus_compiles_chunk2 = 2,
+    while_condition_corpus_compiles_chunk3 = 3,
+);
+
+/// BT-6111: in every context the chunks of [`cases`] are exactly its cases (same cases, same
+/// order, same count).
+#[test]
+fn while_condition_chunks_cover_the_corpus() {
+    for ctx in CONTEXTS {
+        assert_chunks_cover(
+            &format!("while-condition ({})", ctx.name),
+            || cases(ctx),
+            WHILE_CHUNKS,
+        );
+    }
 }
 
 /// BT-4000 (flips the `PIN-BUG BT-4000` pin): an actor loop body whose

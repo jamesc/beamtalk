@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::call::{CallError, CallTimeouts, Link, Retry, call_raw};
+use crate::call::{CallError, CallTimeouts, Link, Retry, SingleConnection, call_raw};
 use crate::connection::{Connection, RawReply, StartOptions, Submitted, Ws, decode_reply};
 use crate::handshake::{self, AuthHandshake};
 use crate::{ReplResponse, RequestBuilder, frame_limit, ws_client};
@@ -70,22 +70,6 @@ pub struct ConnectSpec {
 struct Established {
     conn: Arc<Connection>,
     session: Option<String>,
-}
-
-/// The one-connection [`Link`] used before a connection is shared.
-struct Fixed(Arc<Connection>);
-
-impl Link for Fixed {
-    async fn begin(
-        &self,
-        _op: &str,
-    ) -> (Option<tokio::sync::OwnedMutexGuard<()>>, Arc<Connection>) {
-        (None, Arc::clone(&self.0))
-    }
-
-    async fn reconnect_after(&self, _failed: &Arc<Connection>) -> Result<bool, String> {
-        Err("not reconnecting".to_string())
-    }
 }
 
 fn read_text_error(e: ws_client::ReadError) -> String {
@@ -171,6 +155,7 @@ async fn establish(
             sink,
             prompts_to_sink: Arc::clone(prompts),
             untagged_replies: true,
+            strict_ids: false,
         },
     );
     // Client side of the version lock (BT-4327): a node predating the server
@@ -221,7 +206,7 @@ async fn verify_versions(conn: &Arc<Connection>, deadline: Duration) -> Result<(
     };
     // Never retried: a reconnect would run this handshake again.
     let raw = call_raw(
-        &Fixed(Arc::clone(conn)),
+        &SingleConnection(Arc::clone(conn)),
         &RequestBuilder::describe(),
         timeouts,
         Retry::Never,
