@@ -134,6 +134,28 @@ class EunitRun(unittest.TestCase):
         self.assertEqual([c.args[0] for c in out.call_args_list], ["one", "two"])
 
 
+class ProgressSwitch(unittest.TestCase):
+    """BEAMTALK_EUNIT_PROGRESS is off when unset, empty or 0, like rebar.config.script."""
+
+    def streams(self, value):
+        env = {} if value is None else {"BEAMTALK_EUNIT_PROGRESS": value}
+        proc = mock.MagicMock()
+        proc.stdout = iter([])
+        proc.wait.return_value = 0
+        with mock.patch.object(j.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(j, "capture", return_value=(0, "x")), \
+                mock.patch.object(j, "out"):
+            j.eunit("x", [], env)
+        return popen.called
+
+    def test_off_values_buffer(self):
+        for v in (None, "", "0"):
+            self.assertFalse(self.streams(v), v)
+
+    def test_other_values_stream(self):
+        self.assertTrue(self.streams("1"))
+
+
 class UnixOnly(unittest.TestCase):
     def run_cmd(self, windows, command):
         args = j.argparse.Namespace(name="lint-x", command=command)

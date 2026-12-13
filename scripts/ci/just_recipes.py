@@ -108,7 +108,7 @@ def eunit(label, args, env):
     code is returned.
     """
     cmd = resolve(["rebar3", "eunit", "--cover=false", *args])
-    if env.get("BEAMTALK_EUNIT_PROGRESS"):
+    if env.get("BEAMTALK_EUNIT_PROGRESS") not in (None, "", "0"):
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 encoding="utf-8", errors="replace")
         lines = []
