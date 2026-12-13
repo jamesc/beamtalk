@@ -25,6 +25,10 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+# surefire suite names that wrap many modules (an app, a test directory)
+GROUPED_SUITE_PREFIXES = ('file "', 'directory "')
+
+
 def xml_files(path):
     """The report files at PATH: the file itself, or every `*.xml` in a directory."""
     if os.path.isdir(path):
@@ -53,14 +57,26 @@ def rows(paths):
     for suite in suites:
         name = suite.get("name", "")
         cases = list(suite.iter("testcase"))
-        total = 0.0
-        for case in cases:
-            t = float(case.get("time", 0) or 0)
-            total += t
-            tests.append((t, name, case.get("name", "")))
-        # A surefire suite's own `time` also holds its fixtures; nextest has none.
-        suite_time = float(suite.get("time", 0) or 0)
-        binaries.append((max(total, suite_time), name, len(cases)))
+        if name.startswith(GROUPED_SUITE_PREFIXES):
+            # rebar3 reports an app or a directory as one suite; the module is
+            # the unit with a budget, so group its cases by their module.
+            by_module = {}
+            for case in cases:
+                module = case.get("name", "").split(":", 1)[0]
+                by_module.setdefault(f"module '{module}'", []).append(case)
+            groups = list(by_module.items())
+            suite_time = 0.0
+        else:
+            groups = [(name, cases)]
+            # A surefire suite's own `time` also holds its fixtures; nextest has none.
+            suite_time = float(suite.get("time", 0) or 0)
+        for group, group_cases in groups:
+            total = 0.0
+            for case in group_cases:
+                t = float(case.get("time", 0) or 0)
+                total += t
+                tests.append((t, group, case.get("name", "")))
+            binaries.append((max(total, suite_time), group, len(group_cases)))
     binaries.sort(reverse=True)
     tests.sort(reverse=True)
     return binaries, tests

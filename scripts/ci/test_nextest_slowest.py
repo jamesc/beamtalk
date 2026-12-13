@@ -64,6 +64,19 @@ class SlowestTests(unittest.TestCase):
         binaries, _ = nextest_slowest.rows([self.dir.name])
         self.assertEqual({b[1] for b in binaries}, {"mod_a", "mod_b"})
 
+    def test_an_app_suite_is_regrouped_by_module(self):
+        path = os.path.join(self.dir.name, "app.xml")
+        with open(path, "w") as f:
+            f.write(
+                '<testsuite name="file &quot;x.app&quot;" time="30.0">'
+                '<testcase name="mod_p:0 a_test" time="2.0"/>'
+                '<testcase name="mod_p:0 b_test" time="3.0"/>'
+                '<testcase name="mod_q:0 c_test" time="1.0"/></testsuite>'
+            )
+        binaries, tests = nextest_slowest.rows([path])
+        self.assertEqual(binaries, [(5.0, "module 'mod_p'", 2), (1.0, "module 'mod_q'", 1)])
+        self.assertEqual(tests[0], (3.0, "module 'mod_p'", "mod_p:0 b_test"))
+
     def test_plurals(self):
         out = nextest_slowest.render([self.dir.name], "T", 5, 0, unit="class")
         self.assertIn("Slowest test classes", out)
