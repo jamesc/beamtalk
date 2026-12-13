@@ -259,7 +259,7 @@ fn generate_prepared(
     // a `user_type` reference instead of falling through to `any()` in
     // generated `-spec`/`-type` attributes.
     generator.alias_registry =
-        beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::from_module_declarations_with_pre_loaded(
+        beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::from_module_declarations_with_shared_pre_loaded(
             module,
             options.package.aliases(),
         );

@@ -25,13 +25,17 @@
 //! [`AnalysisContext::with_package`]: crate::semantic_analysis::AnalysisContext::with_package
 //! [`ClassHierarchy::add_shared_classes`]: crate::semantic_analysis::ClassHierarchy::add_shared_classes
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use ecow::EcoString;
 
 use crate::ast::ProtocolDefinition;
-use crate::semantic_analysis::alias_registry::AliasInfo;
+use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::protocol_registry::ProtocolInfo;
 use crate::semantic_analysis::protocol_source::ProtocolSourceMap;
+use crate::source_analysis::Diagnostic;
 
 /// Immutable package-level analysis input, built once per package (or once per
 /// session for the language service and the compiler port) and shared by every
@@ -42,19 +46,86 @@ use crate::semantic_analysis::protocol_source::ProtocolSourceMap;
 /// degradation an unset `AnalysisContext` has always had).
 #[derive(Debug, Default, Clone)]
 pub struct PackageContext {
+    /// Facts derived from the lists below, found once and shared. Never part of
+    /// the context's identity: a clone starts with none, and every setter drops them.
+    caches: DerivedFacts,
     /// Classes of every other file in the package and of the dependencies.
     classes: Vec<Arc<ClassInfo>>,
     /// Protocol name/signature metadata from outside the file under analysis.
-    protocols: Vec<ProtocolInfo>,
+    protocols: Vec<Arc<ProtocolInfo>>,
     /// Full protocol ASTs (ADR 0127 §10a), for `uses:` flattening.
-    protocol_defs: Vec<ProtocolDefinition>,
+    protocol_defs: Vec<Arc<ProtocolDefinition>>,
     /// Source identity (file and package) of `protocol_defs` (ADR 0127 §3).
     protocol_sources: ProtocolSourceMap,
     /// Type aliases declared outside the file under analysis (ADR 0108).
-    aliases: Vec<AliasInfo>,
+    aliases: Vec<Arc<AliasInfo>>,
+}
+
+/// What seeding an alias registry with a package's aliases produces — the
+/// accepted aliases, the collisions and cycles found among them — computed
+/// once per package and replayed into every file whose own declarations cannot
+/// change the outcome (see `analyse_full`'s alias registration).
+#[derive(Debug)]
+pub(crate) struct AliasSeeding {
+    /// The registry as seeding leaves it.
+    pub(crate) registry: AliasRegistry,
+    /// The diagnostics seeding reported, in the order it reported them.
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Whether any seeding call ran, i.e. whether a file's analysis consulted the
+    /// alias-seeding surface (`consulted::ScanKind::AliasSeeding`).
+    pub(crate) scanned: bool,
+    /// The baked stdlib alias names a file's analysis looked up by name while
+    /// deciding which of them to seed (`consulted` records those reads).
+    pub(crate) consulted_names: Vec<EcoString>,
+}
+
+/// The derived facts of a [`PackageContext`], see its `caches` field.
+#[derive(Debug, Default)]
+struct DerivedFacts {
+    /// The package alias seeding, for the `current_package` it was built for.
+    alias_seeding: Mutex<Option<(Option<EcoString>, Arc<AliasSeeding>)>>,
+    /// The names of the package's classes.
+    class_names: OnceLock<HashSet<EcoString>>,
+}
+
+impl Clone for DerivedFacts {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 impl PackageContext {
+    /// Whether the package has a class named `name`.
+    pub(crate) fn has_class_named(&self, name: &str) -> bool {
+        self.caches
+            .class_names
+            .get_or_init(|| self.classes.iter().map(|c| c.name.clone()).collect())
+            .contains(name)
+    }
+
+    /// The package's alias seeding for `current_package`: built by `build` the
+    /// first time it is asked for and handed out from then on, to every file
+    /// of the package, from any thread.
+    pub(crate) fn alias_seeding(
+        &self,
+        current_package: Option<&str>,
+        build: impl FnOnce() -> AliasSeeding,
+    ) -> Arc<AliasSeeding> {
+        let mut slot = self
+            .caches
+            .alias_seeding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((package, seeding)) = slot.as_ref()
+            && package.as_deref() == current_package
+        {
+            return Arc::clone(seeding);
+        }
+        let seeding = Arc::new(build());
+        *slot = Some((current_package.map(EcoString::from), Arc::clone(&seeding)));
+        seeding
+    }
+
     /// An empty context: no cross-file knowledge.
     #[must_use]
     pub fn new() -> Self {
@@ -77,6 +148,7 @@ impl PackageContext {
     #[must_use]
     pub fn with_classes(mut self, classes: Vec<ClassInfo>) -> Self {
         self.classes = classes.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
         self
     }
 
@@ -84,20 +156,42 @@ impl PackageContext {
     #[must_use]
     pub fn with_shared_classes(mut self, classes: Vec<Arc<ClassInfo>>) -> Self {
         self.classes = classes;
+        self.caches = DerivedFacts::default();
         self
     }
 
     /// Protocol name/signature metadata.
     #[must_use]
     pub fn with_protocols(mut self, protocols: Vec<ProtocolInfo>) -> Self {
+        self.protocols = protocols.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
+        self
+    }
+
+    /// Protocol metadata, already shared: nothing is copied.
+    #[must_use]
+    pub fn with_shared_protocols(mut self, protocols: Vec<Arc<ProtocolInfo>>) -> Self {
         self.protocols = protocols;
+        self.caches = DerivedFacts::default();
         self
     }
 
     /// Full protocol ASTs, for `uses:` flattening.
     #[must_use]
     pub fn with_protocol_defs(mut self, protocol_defs: Vec<ProtocolDefinition>) -> Self {
+        self.protocol_defs = protocol_defs.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
+        self
+    }
+
+    /// Full protocol ASTs, already shared: no definition is copied.
+    #[must_use]
+    pub fn with_shared_protocol_defs(
+        mut self,
+        protocol_defs: Vec<Arc<ProtocolDefinition>>,
+    ) -> Self {
         self.protocol_defs = protocol_defs;
+        self.caches = DerivedFacts::default();
         self
     }
 
@@ -105,13 +199,23 @@ impl PackageContext {
     #[must_use]
     pub fn with_protocol_sources(mut self, protocol_sources: ProtocolSourceMap) -> Self {
         self.protocol_sources = protocol_sources;
+        self.caches = DerivedFacts::default();
         self
     }
 
     /// Type aliases declared outside the file under analysis.
     #[must_use]
     pub fn with_aliases(mut self, aliases: Vec<AliasInfo>) -> Self {
+        self.aliases = aliases.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
+        self
+    }
+
+    /// Type aliases, already shared: nothing is copied.
+    #[must_use]
+    pub fn with_shared_aliases(mut self, aliases: Vec<Arc<AliasInfo>>) -> Self {
         self.aliases = aliases;
+        self.caches = DerivedFacts::default();
         self
     }
 
@@ -120,21 +224,25 @@ impl PackageContext {
     /// (a builder chain); a context already shared is never edited.
     pub fn set_classes(&mut self, classes: Vec<ClassInfo>) {
         self.classes = classes.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
     }
 
     /// Replaces the already-shared classes in place; see [`Self::set_classes`].
     pub fn set_shared_classes(&mut self, classes: Vec<Arc<ClassInfo>>) {
         self.classes = classes;
+        self.caches = DerivedFacts::default();
     }
 
     /// Replaces the aliases in place; see [`Self::set_classes`].
     pub fn set_aliases(&mut self, aliases: Vec<AliasInfo>) {
-        self.aliases = aliases;
+        self.aliases = aliases.into_iter().map(Arc::new).collect();
+        self.caches = DerivedFacts::default();
     }
 
     /// Replaces the protocol sources in place; see [`Self::set_classes`].
     pub fn set_protocol_sources(&mut self, protocol_sources: ProtocolSourceMap) {
         self.protocol_sources = protocol_sources;
+        self.caches = DerivedFacts::default();
     }
 
     /// The package's and its dependencies' classes.
@@ -145,13 +253,13 @@ impl PackageContext {
 
     /// Protocol name/signature metadata.
     #[must_use]
-    pub fn protocols(&self) -> &[ProtocolInfo] {
+    pub fn protocols(&self) -> &[Arc<ProtocolInfo>] {
         &self.protocols
     }
 
     /// Full protocol ASTs.
     #[must_use]
-    pub fn protocol_defs(&self) -> &[ProtocolDefinition] {
+    pub fn protocol_defs(&self) -> &[Arc<ProtocolDefinition>] {
         &self.protocol_defs
     }
 
@@ -163,7 +271,7 @@ impl PackageContext {
 
     /// Type aliases declared outside the file under analysis.
     #[must_use]
-    pub fn aliases(&self) -> &[AliasInfo] {
+    pub fn aliases(&self) -> &[Arc<AliasInfo>] {
         &self.aliases
     }
 }
@@ -230,6 +338,175 @@ mod tests {
         }
         // Alpha is held by the context, `held`, and one hierarchy per file.
         assert_eq!(Arc::strong_count(&held[0]), baseline + files.len());
+    }
+
+    /// The same pin for the rest of the package's knowledge: the protocols and
+    /// aliases every file's registry is seeded with are the context's own
+    /// allocations, as are the protocol definitions a `uses:` flattens from.
+    #[test]
+    fn protocols_aliases_and_definitions_are_shared_not_copied() {
+        use crate::semantic_analysis::alias_registry::AliasRegistry;
+        use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+        use crate::semantic_analysis::trait_expansion::first_wins_protocol_map;
+        use crate::semantic_analysis::{AnalysisContext, analyse_full};
+        use crate::test_helpers::test_support::parse_bt;
+
+        let declaring = parse_bt(
+            "Protocol define: Wired\n  class label -> String\n\ntype Wiring = Integer | String\n",
+        );
+        let package = PackageContext::new()
+            .with_protocols(ProtocolRegistry::extract_protocol_infos(&declaring))
+            .with_protocol_defs(declaring.protocols.clone())
+            .with_aliases(AliasRegistry::extract_package_alias_infos(
+                &declaring,
+                Some("dep"),
+            ));
+        let (protocol, alias, def) = (
+            Arc::clone(&package.protocols()[0]),
+            Arc::clone(&package.aliases()[0]),
+            Arc::clone(&package.protocol_defs()[0]),
+        );
+
+        // The map a file flattens `uses:` against points at the same definition.
+        let carried = first_wins_protocol_map(package.protocol_defs().iter().map(Arc::clone));
+        assert!(Arc::ptr_eq(&carried["Wired"], &def));
+
+        for src in ["Object subclass: One\n", "Object subclass: Two\n"] {
+            let result = analyse_full(
+                &parse_bt(src),
+                AnalysisContext::default()
+                    .with_current_package("app")
+                    .with_package(&package),
+            );
+            assert!(
+                result
+                    .protocol_registry
+                    .shares_protocol_with("Wired", &protocol),
+                "the file's protocol registry copied `Wired`"
+            );
+            assert!(
+                result.alias_registry.shares_alias_with("Wiring", &alias),
+                "the file's alias registry copied `Wiring`"
+            );
+        }
+        // Protocol, alias, and definition are held by the context, the locals
+        // above, and one registry/map per analysed file at most; none was copied.
+        assert!(Arc::strong_count(&protocol) >= 2);
+    }
+
+    #[test]
+    fn a_provision_is_copied_only_when_its_names_are_rewritten() {
+        use crate::semantic_analysis::protocol_source::{ProtocolSource, ProtocolSourceMap};
+        use crate::semantic_analysis::trait_expansion::{
+            first_wins_protocol_map, resolve_provision_names,
+        };
+        use crate::test_helpers::test_support::parse_bt;
+
+        let carried_module = |body: &str| {
+            let mut module = parse_bt(&format!(
+                "Protocol define: Greets\n  run: text :: String -> Integer => {body}\n"
+            ));
+            for protocol in &mut module.protocols {
+                protocol.package = Some("json".into());
+            }
+            module
+        };
+        let package_classes = vec![ClassInfo {
+            package: Some("json".into()),
+            ..ClassInfo::test("Parser", Some("Object"))
+        }];
+        let mut sources = ProtocolSourceMap::new();
+        sources.insert(
+            "Greets".into(),
+            ProtocolSource {
+                path: None,
+                text: "".into(),
+                package: Some("json".into()),
+            },
+        );
+
+        // A provision that names nothing of json's package is shared as is.
+        let plain = carried_module("text size");
+        let mut map = first_wins_protocol_map(plain.protocols.clone());
+        let before = Arc::clone(&map["Greets"]);
+        resolve_provision_names(&mut map, &sources, &package_classes, Some("app"));
+        assert!(Arc::ptr_eq(&map["Greets"], &before), "untouched, so shared");
+
+        // One that names `Parser` is rewritten on a copy; the original keeps
+        // its bare name, so every other file still sees it unqualified.
+        let naming = carried_module("Parser parse: text");
+        let mut map = first_wins_protocol_map(naming.protocols.clone());
+        let before = Arc::clone(&map["Greets"]);
+        resolve_provision_names(&mut map, &sources, &package_classes, Some("app"));
+        assert!(
+            !Arc::ptr_eq(&map["Greets"], &before),
+            "rewritten, so copied"
+        );
+        let qualifier_of = |def: &ProtocolDefinition| {
+            let mut found = Vec::new();
+            for stmt in &def.provided_methods[0].body {
+                crate::ast_walker::walk_expression(&stmt.expression, &mut |expr| {
+                    if let crate::ast::Expression::ClassReference { name, package, .. } = expr {
+                        found.push((name.name.to_string(), package.is_some()));
+                    }
+                });
+            }
+            found
+        };
+        assert_eq!(qualifier_of(&before), [("Parser".to_string(), false)]);
+        assert_eq!(qualifier_of(&map["Greets"]), [("Parser".to_string(), true)]);
+    }
+
+    /// The registry seeds protocols first-definition-wins and the flattener
+    /// builds its map first-definition-wins; both must pick the same definition
+    /// for a name two packages declare, or a `uses:` flattens one protocol while
+    /// conformance is checked against the other. The rule is written twice, so
+    /// this test is what keeps them aligned.
+    #[test]
+    fn the_registry_and_the_flattener_pick_the_same_first_definition() {
+        use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+        use crate::semantic_analysis::trait_expansion::first_wins_protocol_map;
+        use crate::test_helpers::test_support::parse_bt;
+
+        let declared_in = |package: &str| {
+            let mut module = parse_bt("Protocol define: Dup\n  class label -> String\n");
+            for protocol in &mut module.protocols {
+                protocol.package = Some(package.into());
+            }
+            let mut infos = ProtocolRegistry::extract_protocol_infos(&module);
+            for info in &mut infos {
+                info.package = Some(package.into());
+            }
+            (infos, module.protocols)
+        };
+        for order in [["app", "dep"], ["dep", "app"]] {
+            let (mut infos, mut defs) = (Vec::new(), Vec::new());
+            for package in order {
+                let (i, d) = declared_in(package);
+                infos.extend(i);
+                defs.extend(d);
+            }
+            let package = PackageContext::new()
+                .with_protocols(infos)
+                .with_protocol_defs(defs);
+
+            let mut registry = ProtocolRegistry::new();
+            let _ = registry.add_pre_loaded_shared(
+                package.protocols().iter().map(Arc::clone),
+                &crate::semantic_analysis::ClassHierarchy::with_builtins(),
+                None,
+            );
+            let flattened = first_wins_protocol_map(package.protocol_defs().iter().map(Arc::clone));
+            assert_eq!(
+                registry.get("Dup").and_then(|p| p.package.as_deref()),
+                flattened["Dup"].package.as_deref(),
+                "registry and flattener disagree for order {order:?}"
+            );
+            assert_eq!(
+                registry.get("Dup").and_then(|p| p.package.as_deref()),
+                Some(order[0])
+            );
+        }
     }
 
     #[test]

@@ -34,14 +34,12 @@
 //! its own protocols live from `stdlib/src/` rather than from the snapshot
 //! baked into the compiler that is building it.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use ecow::EcoString;
 
-use crate::ast::ProtocolDefinition;
 use crate::semantic_analysis::protocol_source::{ProtocolSource, ProtocolSourceMap};
-use crate::semantic_analysis::trait_expansion::first_wins_protocol_map;
+use crate::semantic_analysis::trait_expansion::{ProtocolDefMap, first_wins_protocol_map};
 use crate::source_analysis::Diagnostic;
 
 /// The package every stdlib protocol is declared in — the same identity
@@ -60,7 +58,7 @@ struct StdlibProtocols {
     /// Every protocol the baked files declare, provision-bearing or not,
     /// keyed as [`first_wins_protocol_map`] keys a map: bare name and
     /// `stdlib@Name`.
-    map: HashMap<EcoString, ProtocolDefinition>,
+    map: ProtocolDefMap,
     /// Each provision-bearing protocol's source file, by bare name.
     sources: ProtocolSourceMap,
 }
@@ -111,7 +109,7 @@ fn parse_protocol_files(files: Vec<(&'static str, &'static str)>) -> StdlibProto
 
 /// The stdlib protocols keyed as [`first_wins_protocol_map`] keys a map, for
 /// the resolver's last-tier fallback.
-pub(crate) fn stdlib_protocol_map() -> &'static HashMap<EcoString, ProtocolDefinition> {
+pub(crate) fn stdlib_protocol_map() -> &'static ProtocolDefMap {
     &stdlib_protocols().map
 }
 
@@ -187,12 +185,12 @@ mod tests {
     use super::*;
 
     /// Every stdlib protocol, sorted by name.
-    fn stdlib_protocol_defs() -> Vec<&'static ProtocolDefinition> {
+    fn stdlib_protocol_defs() -> Vec<&'static crate::ast::ProtocolDefinition> {
         let mut defs: Vec<_> = stdlib_protocols()
             .map
             .iter()
             .filter(|(key, def)| **key == def.name.name)
-            .map(|(_, def)| def)
+            .map(|(_, def)| &**def)
             .collect();
         defs.sort_by(|a, b| a.name.name.cmp(&b.name.name));
         defs

@@ -14,11 +14,12 @@
 //!
 //! The analysis produces diagnostics and metadata used by the code generator.
 
-use crate::ast::{Module, ProtocolDefinition, normalize};
+use crate::ast::{Module, normalize};
 use crate::source_analysis::{Diagnostic, Span};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use trait_expansion::ProtocolDefMap;
 
 pub mod actor_secrets;
 pub mod actor_spawn;
@@ -650,6 +651,7 @@ pub fn local_threading_diagnostics(module: &Module, hierarchy: &ClassHierarchy) 
 /// let result = analyse_full(&module, ctx);
 /// assert_eq!(result.diagnostics.len(), 0);
 /// ```
+#[allow(clippy::too_many_lines)] // the phases in order, each a call; the length is the phase list
 pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule {
     let AnalysisContext {
         known_vars,
@@ -729,11 +731,17 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     register_protocols_and_check_traits(
         module,
         &mut result,
-        package.protocols().to_vec(),
+        package.protocols(),
         trait_package,
         &external_protocols,
     );
-    register_type_aliases(module, &mut result, package.aliases(), current_package);
+    register_type_aliases(
+        module,
+        &mut result,
+        package,
+        exclude_own_classes,
+        current_package,
+    );
 
     resolve_types_and_blocks(
         module,
@@ -888,7 +896,7 @@ fn flatten_module<'m>(
 struct ProvisionScope {
     /// Every protocol carried in from outside this module, first definition
     /// winning (see [`collect_provision_scope`]).
-    external_protocols: HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: ProtocolDefMap,
     /// Protocol name -> declaring package, where known.
     provision_packages: HashMap<EcoString, EcoString>,
     /// `known_packages` extended with every provision's declaring package.
@@ -911,12 +919,13 @@ fn collect_provision_scope(
     // `excluding:`/`overriding:` names.
     //
     // First definition wins on a name clash (project before dependencies),
-    // matching `ProtocolRegistry::add_pre_loaded`'s first-wins skip — a
+    // matching `ProtocolRegistry::add_pre_loaded`'s first-wins skip (pinned by
+    // `package_context`'s `the_registry_and_the_flattener_pick_the_same_first_definition`) — a
     // last-wins `collect()` here would let the registry and the flattener
     // disagree about which same-named protocol a `uses:` line resolves to.
     let protocol_sources = package.protocol_sources();
     let mut external_protocols =
-        trait_expansion::first_wins_protocol_map(package.protocol_defs().iter().cloned());
+        trait_expansion::first_wins_protocol_map(package.protocol_defs().iter().map(Arc::clone));
     // ADR 0127 §3 "Name resolution": a provision's free class names resolve
     // in the protocol's package, so a same-named class in this module's
     // package cannot capture them. Done on the carried definitions, before
@@ -966,7 +975,7 @@ struct PreparedModule {
 fn prepare_module(
     module: &Module,
     result: &mut AnalysisResult,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
     trait_package: Option<&str>,
     stdlib_mode: bool,
 ) -> PreparedModule {
@@ -1035,7 +1044,7 @@ fn inject_cross_file_classes(
     module: &Module,
     result: &mut AnalysisResult,
     cross_file_classes: Vec<&Arc<class_hierarchy::ClassInfo>>,
-    pre_loaded_protocols: &[ProtocolInfo],
+    pre_loaded_protocols: &[Arc<ProtocolInfo>],
     current_package: Option<&str>,
 ) {
     // Filter out pre-loaded class entries whose names match a protocol
@@ -1104,9 +1113,9 @@ fn inject_cross_file_classes(
 fn register_protocols_and_check_traits(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_protocols: Vec<ProtocolInfo>,
+    pre_loaded_protocols: &[Arc<ProtocolInfo>],
     trait_package: Option<&str>,
-    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &ProtocolDefMap,
 ) {
     // Phase 0.5: Protocol Registration (ADR 0068 Phase 2b)
     // Register protocol definitions from the module into the protocol registry.
@@ -1121,7 +1130,7 @@ fn register_protocols_and_check_traits(
     // and prevents spurious "Duplicate protocol definition" errors when a
     // fixture file is itself being compiled (its own protocols are already
     // present in the pre_loaded slice).
-    let proto_diags = result.protocol_registry.seed_and_register_module(
+    let proto_diags = result.protocol_registry.seed_and_register_module_shared(
         module,
         pre_loaded_protocols,
         &result.class_hierarchy,
@@ -1151,7 +1160,8 @@ fn register_protocols_and_check_traits(
 fn register_type_aliases(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_aliases: &[AliasInfo],
+    package: &PackageContext,
+    exclude_own_classes: bool,
     current_package: Option<&str>,
 ) {
     // Phase 0.6: Type Alias Registration (ADR 0108 Phase 2/5/8)
@@ -1205,41 +1215,32 @@ fn register_type_aliases(
     // `Timeout` class).
     let current_alias_names: std::collections::HashSet<&EcoString> =
         module.type_aliases.iter().map(|a| &a.name.name).collect();
-    if !stdlib_protocols::is_stdlib_package(current_package) {
-        let pre_loaded_names: std::collections::HashSet<&EcoString> =
-            pre_loaded_aliases.iter().map(|a| &a.name).collect();
-        let baked_stdlib_aliases: Vec<_> = ClassHierarchy::generated_stdlib_aliases()
-            .into_iter()
-            .filter(|info| {
-                !current_alias_names.contains(&info.name)
-                    && !pre_loaded_names.contains(&info.name)
-                    && !result.class_hierarchy.has_class(info.name.as_str())
-                    && !result.protocol_registry.has_protocol(info.name.as_str())
-            })
-            .collect();
-        if !baked_stdlib_aliases.is_empty() {
-            let baked_diags = result.alias_registry.add_pre_loaded(
-                baked_stdlib_aliases,
-                &result.class_hierarchy,
-                &result.protocol_registry,
-                current_package,
-            );
-            result.diagnostics.extend(baked_diags);
+    if let Some(seeding) =
+        replayable_alias_seeding(module, package, exclude_own_classes, current_package)
+    {
+        // The package's aliases were seeded once, for every file this file's own
+        // declarations cannot affect: take that outcome, and leave in the
+        // consulted surface what seeding here would have.
+        result.alias_registry = seeding.registry.clone();
+        result
+            .diagnostics
+            .extend(seeding.diagnostics.iter().cloned());
+        for name in &seeding.consulted_names {
+            consulted::record_name(name);
         }
-    }
-    if !pre_loaded_aliases.is_empty() {
-        let cross_file_aliases: Vec<_> = pre_loaded_aliases
-            .iter()
-            .filter(|a| !current_alias_names.contains(&a.name))
-            .cloned()
-            .collect();
-        let collision_diags = result.alias_registry.add_pre_loaded(
-            cross_file_aliases,
+        if seeding.scanned {
+            consulted::record_scan(consulted::ScanKind::AliasSeeding);
+        }
+    } else {
+        let (diagnostics, _) = seed_package_aliases(
+            &mut result.alias_registry,
             &result.class_hierarchy,
             &result.protocol_registry,
+            &current_alias_names,
+            package.aliases(),
             current_package,
         );
-        result.diagnostics.extend(collision_diags);
+        result.diagnostics.extend(diagnostics);
     }
     if !module.type_aliases.is_empty() {
         let alias_diags = result.alias_registry.register_module(
@@ -1248,6 +1249,175 @@ fn register_type_aliases(
             &result.protocol_registry,
         );
         result.diagnostics.extend(alias_diags);
+    }
+}
+
+/// Seeds `registry` with the aliases outside the module under analysis: the
+/// compiler-baked stdlib snapshot, then `pre_loaded_aliases` (other files of the
+/// package, dependencies, earlier REPL turns), all but those named like an alias
+/// the module declares itself (`own_alias_names`: the module wins). Returns the
+/// diagnostics seeding reports, and whether it ran a seeding call at all (each
+/// one reads the alias-seeding surface the incremental build keys on).
+///
+/// The one implementation of this step: [`register_type_aliases`] runs it for a
+/// file, and [`build_alias_seeding`] runs it once for a package.
+fn seed_package_aliases(
+    registry: &mut AliasRegistry,
+    hierarchy: &ClassHierarchy,
+    protocols: &ProtocolRegistry,
+    own_alias_names: &HashSet<&EcoString>,
+    pre_loaded_aliases: &[Arc<AliasInfo>],
+    current_package: Option<&str>,
+) -> (Vec<Diagnostic>, bool) {
+    let mut diagnostics = Vec::new();
+    let mut scanned = false;
+    if !stdlib_protocols::is_stdlib_package(current_package) {
+        let pre_loaded_names: HashSet<&EcoString> =
+            pre_loaded_aliases.iter().map(|a| &a.name).collect();
+        let baked_stdlib_aliases: Vec<Arc<AliasInfo>> =
+            ClassHierarchy::generated_stdlib_aliases_shared()
+                .iter()
+                .filter(|info| {
+                    !own_alias_names.contains(&info.name)
+                        && !pre_loaded_names.contains(&info.name)
+                        && !hierarchy.has_class(info.name.as_str())
+                        && !protocols.has_protocol(info.name.as_str())
+                })
+                .map(Arc::clone)
+                .collect();
+        if !baked_stdlib_aliases.is_empty() {
+            scanned = true;
+            diagnostics.extend(registry.add_pre_loaded_shared(
+                baked_stdlib_aliases,
+                hierarchy,
+                protocols,
+                current_package,
+            ));
+        }
+    }
+    if !pre_loaded_aliases.is_empty() {
+        scanned = true;
+        let cross_file_aliases: Vec<_> = pre_loaded_aliases
+            .iter()
+            .filter(|a| !own_alias_names.contains(&a.name))
+            .cloned()
+            .collect();
+        diagnostics.extend(registry.add_pre_loaded_shared(
+            cross_file_aliases,
+            hierarchy,
+            protocols,
+            current_package,
+        ));
+    }
+    (diagnostics, scanned)
+}
+
+/// The package's alias seeding, when a file's alias registration can take it as
+/// is instead of seeding for itself — `None` when it cannot.
+///
+/// What seeding reports and leaves behind depends on the module only through
+/// the class names, protocol names and alias names the module itself declares.
+/// The package's seeding is computed against the whole package, so it is
+/// the file's own seeding exactly when
+///
+/// - the package lists every class of every file (`exclude_own_classes`, set by
+///   the callers that hand over the whole package) and this file's classes are
+///   among them, so no class name is new to this file's hierarchy;
+/// - the module declares no protocol and no alias, so neither the protocol
+///   registry nor the alias names it seeds against differ from the package's.
+///
+/// Any other file seeds for itself, as it always did.
+fn replayable_alias_seeding(
+    module: &Module,
+    package: &PackageContext,
+    exclude_own_classes: bool,
+    current_package: Option<&str>,
+) -> Option<Arc<package_context::AliasSeeding>> {
+    #[cfg(test)]
+    if REPLAY_DISABLED.with(std::cell::Cell::get) {
+        return None;
+    }
+    if !exclude_own_classes
+        || !module.type_aliases.is_empty()
+        || !module.protocols.is_empty()
+        || !module
+            .classes
+            .iter()
+            .all(|class| package.has_class_named(class.name.name.as_str()))
+    {
+        return None;
+    }
+    Some(package.alias_seeding(current_package, || {
+        build_alias_seeding(package, current_package)
+    }))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: seed every file for itself, as before the package's seeding
+    /// was shared, so a test can compare the two.
+    static REPLAY_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with every file seeding its own aliases (see `REPLAY_DISABLED`).
+#[cfg(test)]
+fn without_alias_seeding_replay<R>(f: impl FnOnce() -> R) -> R {
+    REPLAY_DISABLED.with(|d| d.set(true));
+    let out = f();
+    REPLAY_DISABLED.with(|d| d.set(false));
+    out
+}
+
+/// Seeds an alias registry with `package`'s aliases the way a file with no
+/// declarations of its own sees them: that file's hierarchy (the builtins and
+/// the package's classes, less any named like a package protocol) and its
+/// protocol registry (the package's protocols and the stdlib's).
+fn build_alias_seeding(
+    package: &PackageContext,
+    current_package: Option<&str>,
+) -> package_context::AliasSeeding {
+    // Nothing built here is a read of the file being analysed.
+    let _unrecorded = consulted::ConsultedScope::begin();
+    let protocol_names: HashSet<&EcoString> = package.protocols().iter().map(|p| &p.name).collect();
+    let mut hierarchy = ClassHierarchy::with_builtins();
+    hierarchy.add_shared_classes(
+        package
+            .classes()
+            .iter()
+            .filter(|class| !protocol_names.contains(&class.name)),
+    );
+    let mut protocols = ProtocolRegistry::new();
+    let _ = protocols.seed_and_register_module_shared(
+        &Module::new(Vec::new(), Span::default()),
+        package.protocols(),
+        &hierarchy,
+        trait_expansion::known_package(current_package),
+    );
+    let mut registry = AliasRegistry::new();
+    let (diagnostics, scanned) = seed_package_aliases(
+        &mut registry,
+        &hierarchy,
+        &protocols,
+        &HashSet::new(),
+        package.aliases(),
+        current_package,
+    );
+    let consulted_names = if stdlib_protocols::is_stdlib_package(current_package) {
+        Vec::new()
+    } else {
+        let pre_loaded_names: HashSet<&EcoString> =
+            package.aliases().iter().map(|a| &a.name).collect();
+        ClassHierarchy::generated_stdlib_aliases_shared()
+            .iter()
+            .filter(|info| !pre_loaded_names.contains(&info.name))
+            .map(|info| info.name.clone())
+            .collect()
+    };
+    package_context::AliasSeeding {
+        registry,
+        diagnostics,
+        scanned,
+        consulted_names,
     }
 }
 

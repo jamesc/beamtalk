@@ -380,19 +380,30 @@ impl ClassHierarchy {
     /// from scratch.
     #[must_use]
     pub fn generated_stdlib_aliases() -> Vec<crate::semantic_analysis::alias_registry::AliasInfo> {
-        static STDLIB_ALIASES: OnceLock<Vec<crate::semantic_analysis::alias_registry::AliasInfo>> =
-            OnceLock::new();
-        STDLIB_ALIASES
-            .get_or_init(|| {
-                let mut aliases = builtins::stdlib_aliases();
-                for info in &mut aliases {
-                    info.package = Some(EcoString::from(
-                        crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE,
-                    ));
-                }
-                aliases
-            })
-            .clone()
+        Self::generated_stdlib_aliases_shared()
+            .iter()
+            .map(|alias| (**alias).clone())
+            .collect()
+    }
+
+    /// [`Self::generated_stdlib_aliases`] as the shared entries themselves,
+    /// built once per process: analysis seeds every file's alias registry from
+    /// these without copying them.
+    #[must_use]
+    pub fn generated_stdlib_aliases_shared()
+    -> &'static [Arc<crate::semantic_analysis::alias_registry::AliasInfo>] {
+        static STDLIB_ALIASES: OnceLock<
+            Vec<Arc<crate::semantic_analysis::alias_registry::AliasInfo>>,
+        > = OnceLock::new();
+        STDLIB_ALIASES.get_or_init(|| {
+            let mut aliases = builtins::stdlib_aliases();
+            for info in &mut aliases {
+                info.package = Some(EcoString::from(
+                    crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE,
+                ));
+            }
+            aliases.into_iter().map(Arc::new).collect()
+        })
     }
 
     /// How complete the knowledge injected into this hierarchy is.

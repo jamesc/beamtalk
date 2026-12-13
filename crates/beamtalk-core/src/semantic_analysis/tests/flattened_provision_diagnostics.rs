@@ -212,10 +212,11 @@ fn same_named_user_class_does_not_capture_a_provision_reference() {
 }
 
 fn resolved_receiver_package(package_of_protocol: &str) -> Option<String> {
-    let mut protocols: HashMap<ecow::EcoString, ProtocolDefinition> = protocol_defs(RUNS_TRAIT)
-        .into_iter()
-        .map(|p| (p.name.name.clone(), p))
-        .collect();
+    let mut protocols: crate::semantic_analysis::trait_expansion::ProtocolDefMap =
+        protocol_defs(RUNS_TRAIT)
+            .into_iter()
+            .map(|p| (p.name.name.clone(), std::sync::Arc::new(p)))
+            .collect();
     crate::semantic_analysis::trait_expansion::resolve_provision_names(
         &mut protocols,
         &sources_in_package(&["Runs"], package_of_protocol),
@@ -355,10 +356,10 @@ fn dnu_diagnostics(widget_infos: Vec<ClassInfo>) -> Vec<Diagnostic> {
         .collect()
 }
 
-fn tagged_defs() -> HashMap<ecow::EcoString, ProtocolDefinition> {
+fn tagged_defs() -> crate::semantic_analysis::trait_expansion::ProtocolDefMap {
     protocol_defs(TAGGED_TRAIT)
         .into_iter()
-        .map(|p| (p.name.name.clone(), p))
+        .map(|p| (p.name.name.clone(), std::sync::Arc::new(p)))
         .collect()
 }
 

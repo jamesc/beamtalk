@@ -290,16 +290,14 @@ pub(super) fn compile_all_stdlib_files(
     // Mirrors `semantic_analysis::mod.rs`'s own `external_protocols` build
     // from `pre_loaded_protocol_defs` — see `extract_class_metadata`'s doc
     // for why this generator needs it too (ADR 0127 §10a; BT-3594).
-    let external_protocols: std::collections::HashMap<
-        ecow::EcoString,
-        beamtalk_core::ast::ProtocolDefinition,
-    > = compile_ctx
-        .hierarchy
-        .package
-        .protocol_defs()
-        .iter()
-        .map(|p| (p.name.name.clone(), p.clone()))
-        .collect();
+    let external_protocols: beamtalk_core::semantic_analysis::trait_expansion::ProtocolDefMap =
+        compile_ctx
+            .hierarchy
+            .package
+            .protocol_defs()
+            .iter()
+            .map(|p| (p.name.name.clone(), std::sync::Arc::clone(p)))
+            .collect();
     for source_file in source_files {
         let module_name = module_name_from_path(source_file)?;
         let core_file = temp_path.join(format!("{module_name}.core"));
