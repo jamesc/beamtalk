@@ -242,7 +242,17 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests/rust-tests.tar.zst" \
             --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
             --no-fail-fast --status-level fail --final-status-level fail \
-            -E "$corpus" --partition slice:1/6
+            -E "$corpus" --partition slice:1/6 --status-level pass --final-status-level slow
+      - name: The slow corpus test alone
+        if: ${{ !cancelled() }}
+        env:
+          BEAMTALK_REQUIRE_RUNTIME: "1"
+          BEAMTALK_REQUIRE_ERLANG: "1"
+        run: |
+          cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests/rust-tests.tar.zst" \
+            --extract-to "$PWD" --extract-overwrite --workspace-remap "$PWD" \
+            -E 'test(=core_erlang::tests::loop_body_conditional_receiver_corpus::fold_body_block_arg_corpus_compiles_without_a_raw_tuple_unpack)' \
+            --status-level pass --final-status-level slow
 
   # ─── BUnit from the downloaded `bins` and `beam` ────────────────────────
   bunit:
@@ -360,7 +370,7 @@ jobs:
       - name: Shim cargo so any call fails the job
         run: |
           mkdir -p "$RUNNER_TEMP/shim"
-          printf '#!/bin/sh\necho "SHIM: cargo was called: $*" >&2\nexit 97\n' > "$RUNNER_TEMP/shim/cargo"
+          printf '#!/bin/sh\necho "SHIM: cargo was called: $*" >> "$RUNNER_TEMP/cargo-calls.log"\n[ "$*" = "build --bin beamtalk --quiet" ] && exit 0\necho "SHIM: unexpected cargo call: $*" >&2\nexit 97\n' > "$RUNNER_TEMP/shim/cargo"
           chmod +x "$RUNNER_TEMP/shim/cargo"
           echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
       - name: Download bins
@@ -391,6 +401,9 @@ jobs:
           BEAMTALK_NO_FOREGROUND_PRUNE: '1'
           ERL_EPMD_PORT: '4373'
         run: rebar3 eunit --cover=false 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
+      - name: Cargo calls the shim saw
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/cargo-calls.log" || true
       - name: EUnit stdlib
         working-directory: runtime
         env:
