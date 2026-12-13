@@ -13,7 +13,7 @@
 //! The pipeline passes fuzzing if:
 //! - No stage panics on any input (including replacement characters from
 //!   invalid UTF-8)
-//! - Whenever `generate_module` returns `Ok`, the output is structurally
+//! - Whenever `generate_analysed_module` returns `Ok`, the output is structurally
 //!   valid Core Erlang — the same checks
 //!   `core_erlang_validity_tests.rs`'s proptest suite runs, shared via
 //!   `beamtalk_core::test_helpers::test_support` so the two never drift.
@@ -37,7 +37,7 @@
 
 #![no_main]
 
-use beamtalk_codegen::core_erlang::{CodegenOptions, generate_module};
+use beamtalk_codegen::core_erlang::{CodegenOptions, generate_analysed_module};
 use beamtalk_core::semantic_analysis::analyse;
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 use beamtalk_core::test_helpers::test_support::core_erlang_structural_issues;
@@ -55,7 +55,7 @@ fuzz_target!(|data: &[u8]| {
     // fuzzer-mutated input will fail semantic checks, and that's fine. Analysis
     // runs on parser-recovered ASTs too: the language service analyses them on
     // every keystroke, so a panic there is a real finding.
-    let analysis = analyse(&module);
+    let mut analysis = analyse(&module);
 
     // The real compile pipeline never runs codegen on a module whose parse or
     // analysis diagnostics include an error (`compute_diagnostics` folds the
@@ -72,12 +72,13 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    let options = CodegenOptions::new("fuzz_compile_pipeline").with_analysis(analysis);
+    let options = CodegenOptions::new("fuzz_compile_pipeline");
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
 
     // Success = no panic. When codegen succeeds, the output must be
     // structurally valid Core Erlang — the same bar the proptest suite holds
     // codegen to, via the shared checker.
-    if let Ok(output) = generate_module(&module, options) {
+    if let Ok(output) = generate_analysed_module(analysis, options) {
         let issues = core_erlang_structural_issues(&output);
         assert!(
             issues.is_empty(),

@@ -172,6 +172,7 @@ fn dictionary_view_equals_the_pre_shape_inference() {
 fn warnings(source: &str) -> Vec<(String, String)> {
     let module = parse_ok(source);
     crate::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))

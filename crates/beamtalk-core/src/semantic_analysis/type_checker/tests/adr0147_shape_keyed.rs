@@ -12,6 +12,7 @@ fn messages(body: &str) -> Vec<String> {
     );
     let module = parse_ok(&source);
     crate::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| {
@@ -112,6 +113,7 @@ fn at_if_present_block_gets_the_key_type() {
         let (module, _) =
             crate::source_analysis::parse(crate::source_analysis::lex_with_eof(&source));
         crate::semantic_analysis::analyse(&module)
+            .result
             .diagnostics
             .into_iter()
             .find_map(|d| d.hint.map(|h| h.to_string()))

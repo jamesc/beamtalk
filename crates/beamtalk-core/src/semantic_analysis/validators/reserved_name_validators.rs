@@ -339,7 +339,9 @@ mod tests {
              class fieldAt: key put: v => v\n  class hasField: key => true\n  \
              class clearField: key => self\n",
         );
-        let diagnostics = crate::semantic_analysis::analyse(&module).diagnostics;
+        let diagnostics = crate::semantic_analysis::analyse(&module)
+            .result
+            .diagnostics;
         assert!(
             !diagnostics.iter().any(|d| d.message.contains("shadowed")),
             "{diagnostics:?}"

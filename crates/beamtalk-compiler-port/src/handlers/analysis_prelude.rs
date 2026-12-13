@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use beamtalk_core::ast::{Module, ProtocolDefinition};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo;
-use beamtalk_core::semantic_analysis::{AliasInfo, AnalysisResult};
+use beamtalk_core::semantic_analysis::{AliasInfo, AnalysedModule};
 use beamtalk_core::source_analysis::Diagnostic;
 use eetf::{Map, Term};
 
@@ -53,13 +53,13 @@ pub(super) struct AmbientContext<'a> {
 /// Run semantic analysis on `module` and finalize its diagnostics, with
 /// `@primitive` validation among the pre-checks so `@expect` and the
 /// `[diagnostics]` table apply to it like every other diagnostic. Returns
-/// every diagnostic plus the full [`AnalysisResult`], which callers hand to
-/// codegen via `CodegenOptions::with_analysis`.
+/// every diagnostic plus the full [`AnalysedModule`], which callers hand to
+/// codegen via `generate_analysed_module_surfacing_verifier`.
 pub(super) fn analyse_module(
     module: &Module,
     parse_diagnostics: Vec<Diagnostic>,
     ctx: AmbientContext<'_>,
-) -> (Vec<Diagnostic>, AnalysisResult) {
+) -> (Vec<Diagnostic>, AnalysedModule) {
     let options = beamtalk_core::CompilerOptions {
         stdlib_mode: ctx.stdlib_mode,
         allow_primitives: false,

@@ -12,6 +12,7 @@ use super::*;
 /// Diagnostics from `analyse(src)` whose message contains `needle`.
 fn matching(src: &str, needle: &str) -> Vec<String> {
     analyse(&parse_bt(src))
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.message.contains(needle))

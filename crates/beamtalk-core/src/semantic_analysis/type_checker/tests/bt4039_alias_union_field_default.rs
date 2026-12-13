@@ -23,7 +23,7 @@ fn analyse_diagnostics_as_stdlib(source: &str) -> Vec<crate::source_analysis::Di
         current_package: Some(crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE),
         ..AnalysisContext::default()
     };
-    analyse_full(&module, ctx).diagnostics
+    analyse_full(&module, ctx).result.diagnostics
 }
 
 fn state_mismatches(

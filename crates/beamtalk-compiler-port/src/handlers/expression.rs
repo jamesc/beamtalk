@@ -28,12 +28,12 @@ use super::inline_definitions::{
 /// Returns `Ok((module, warnings, analysis))` on success, or
 /// `Err(response_term)` containing a formatted `diagnostic_error_response`
 /// that the caller should return directly. `analysis` is the full
-/// [`AnalysisResult`](beamtalk_core::semantic_analysis::AnalysisResult) this
+/// [`AnalysedModule`](beamtalk_core::semantic_analysis::AnalysedModule) this
 /// function's own semantic-analysis pass produced — callers that go
-/// on to run codegen for the same module thread it into
-/// `CodegenOptions::with_analysis` instead of letting codegen re-derive the
-/// class hierarchy, semantic facts, and inferred method return types from
-/// scratch. `analysis.referenced_aliases` is the alias-dependency set
+/// on to run codegen for the same module hand it to
+/// `generate_analysed_module_surfacing_verifier` instead of letting codegen
+/// re-derive the prepared tree, class hierarchy, semantic facts, and inferred
+/// method return types from scratch. `analysis.referenced_aliases` is the alias-dependency set
 /// (the ADR 0108 hot-reload re-check trigger) callers receive
 /// as this tuple's third element directly.
 ///
@@ -51,7 +51,7 @@ use super::inline_definitions::{
 ///
 /// Uses `compute_diagnostics_and_analysis` (the same analysis as
 /// `compute_diagnostics_with_known_vars_classes_and_aliases`, additionally
-/// returning the full `AnalysisResult`) so the REPL-inline
+/// returning the full `AnalysedModule`) so the REPL-inline
 /// `compile_expression` path computes the same alias-dependency set
 /// `handle_compile`'s file-compile path already does, giving
 /// `handle_inline_class_definition` and `handle_inline_protocol_definition`
@@ -66,7 +66,7 @@ pub(crate) fn parse_and_check_expression(
     (
         beamtalk_core::ast::Module,
         Vec<Warning>,
-        beamtalk_core::semantic_analysis::AnalysisResult,
+        beamtalk_core::semantic_analysis::AnalysedModule,
     ),
     Term,
 > {
@@ -276,7 +276,7 @@ fn compile_expression_request(
         // stale here.
         let analysis = Some(analysis);
         return handle_inline_class_definition(
-            module,
+            &module,
             &source,
             &module_name,
             &warnings,

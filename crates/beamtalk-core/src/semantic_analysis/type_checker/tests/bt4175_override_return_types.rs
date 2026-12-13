@@ -14,6 +14,7 @@ use crate::source_analysis::Severity;
 fn analyse_type_diags(source: &str) -> Vec<Diagnostic> {
     let module = parse_ok(source);
     crate::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| d.category == Some(DiagnosticCategory::Type))
@@ -131,7 +132,9 @@ Base subclass: Derived
   value -> String => "x"
 "#;
     let module = parse_ok(source);
-    let mut diags = crate::semantic_analysis::analyse(&module).diagnostics;
+    let mut diags = crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics;
     assert_eq!(
         override_return_warnings(&diags).len(),
         1,

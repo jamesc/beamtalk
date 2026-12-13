@@ -23,6 +23,7 @@ pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
 pub mod alias_registry;
+mod analysed_module;
 mod block_analyzer;
 pub(crate) mod block_context;
 pub mod block_facts;
@@ -80,6 +81,7 @@ pub mod test_helpers;
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
 pub use alias_registry::{AliasInfo, AliasRegistry};
+pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;
 pub use class_hierarchy::ClassHierarchy;
@@ -103,9 +105,7 @@ pub use definite_assignment::{
 };
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
-pub use lowering::{
-    apply_codegen_writebacks, lower_analysed_module_for_codegen, lower_module_for_codegen,
-};
+pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
 pub use name_resolver::NameResolver;
 pub use pattern_bindings::{extract_match_arm_bindings, extract_pattern_bindings};
 pub use protocol_registry::{ProtocolInfo, ProtocolRegistry};
@@ -149,8 +149,8 @@ pub fn check_stdlib_protocol_reservation(
 /// (`method_return_types`) alongside the class hierarchy, protocol registry,
 /// and alias registry already here — the full set of analysis outputs codegen
 /// needs. This lets a driver that already ran [`analyse_full`] for
-/// diagnostics hand the *same* `AnalysisResult` to codegen (via
-/// `CodegenOptions::with_analysis`) instead of codegen re-deriving its own
+/// diagnostics hand the *same* analysis, as an [`AnalysedModule`], to codegen
+/// instead of codegen re-deriving its own
 /// view (a fresh `ClassHierarchy::build`, a fresh `compute_semantic_facts`,
 /// and a full re-run of `infer_method_return_types`).
 #[derive(Debug, Clone)]
@@ -178,7 +178,7 @@ pub struct AnalysisResult {
     /// Pre-codegen semantic facts computed in the same pass as the rest of
     /// analysis — block mutation/capture profiles, dispatch classification,
     /// and non-local-return spans. Consumed by codegen via
-    /// `CodegenOptions::with_analysis` instead of a second
+    /// `generate_analysed_module` instead of a second
     /// `compute_semantic_facts` call.
     pub semantic_facts: facts::SemanticFacts,
 
@@ -226,48 +226,12 @@ pub struct AnalysisResult {
     /// consuming accessor mid-pass, since `analyser.result` is still
     /// consumed afterward for `block_info`/`diagnostics`).
     ///
-    /// Consumed by codegen (via `CodegenOptions::with_analysis` /
+    /// Consumed by codegen (via `generate_analysed_module` /
     /// `CoreErlangGenerator::type_map`) to project a message send's receiver
     /// type onto the xref `recv_type` field (ADR 0115 Phase 2) — see
     /// `docs/internal/adr-0115-phase1-spike-findings.md` §1a/§1d for why
     /// this field is plumbed through here rather than recomputed downstream.
     pub type_map: TypeMap,
-
-    /// Every carried protocol carried in from outside this module
-    /// (ADR 0127 §10a, BT-3591) — same-package other files plus dependency
-    /// packages — that this analysis's Phase -1 flattening resolved a
-    /// cross-file/cross-package `uses:` line against. A driver handing this
-    /// `AnalysisResult` to [`lowering::lower_module_for_codegen`] must pass
-    /// this same map back to it (as [`lowering::lower_analysed_module_for_codegen`]
-    /// does, with [`Self::trait_package`]), so that function's own re-flattening of the
-    /// driver's real module reproduces byte-for-byte the same flattened
-    /// methods this analysis already produced (see that function's module
-    /// doc, "Closing the flattening/codegen boundary") — a driver that
-    /// passes an empty map here instead would silently fail to flatten any
-    /// cross-file/cross-package `uses:` line the original analysis resolved.
-    pub external_protocols: HashMap<EcoString, ProtocolDefinition>,
-
-    /// `(class, protocol)` for every `uses:` line of the module that resolved
-    /// to the stdlib's own protocol (BT-3915) —
-    /// [`trait_expansion::expand_module_with_stdlib_uses`]. Codegen maps those
-    /// classes' provisions through the stdlib file; analysis stamps their
-    /// provision diagnostics' [`ProvisionOrigin::package`](crate::source_analysis::ProvisionOrigin::package).
-    pub stdlib_protocol_uses: trait_expansion::StdlibUses,
-
-    /// `(class, protocol)` → package for every `uses:` line that resolved to a
-    /// protocol declared in another package, the stdlib's or a dependency's
-    /// (BT-3944) — a superset of [`Self::stdlib_protocol_uses`]. Analysis
-    /// stamps it on provision diagnostics' [`ProvisionOrigin::package`](crate::source_analysis::ProvisionOrigin::package).
-    pub protocol_use_packages: trait_expansion::ResolvedUses,
-
-    /// The package this analysis's Phase -1 flattening resolved `uses:` lines
-    /// as ([`trait_expansion::known_package`] of the analysed
-    /// `current_package`). [`lowering::lower_analysed_module_for_codegen`]
-    /// re-flattens with it, so codegen resolves every `uses:` exactly as
-    /// analysis did — a dependency's own `Comparable` stays its own, and the
-    /// stdlib's own build never falls back to the compiler-baked snapshot
-    /// (BT-3915).
-    pub trait_package: Option<EcoString>,
 }
 
 impl AnalysisResult {
@@ -294,10 +258,6 @@ impl AnalysisResult {
             method_return_types: HashMap::new(),
             referenced_aliases: Vec::new(),
             type_map: TypeMap::new(),
-            external_protocols: HashMap::new(),
-            stdlib_protocol_uses: HashSet::new(),
-            protocol_use_packages: HashMap::new(),
-            trait_package: None,
         }
     }
 }
@@ -684,7 +644,7 @@ pub struct ProjectAnalysisContext {
 /// let result = analyse(&module);
 /// assert_eq!(result.diagnostics.len(), 0);
 /// ```
-pub fn analyse(module: &Module) -> AnalysisResult {
+pub fn analyse(module: &Module) -> AnalysedModule {
     analyse_full(module, AnalysisContext::default())
 }
 
@@ -743,7 +703,7 @@ pub fn local_threading_diagnostics(module: &Module, hierarchy: &ClassHierarchy) 
 /// let result = analyse_full(&module, ctx);
 /// assert_eq!(result.diagnostics.len(), 0);
 /// ```
-pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult {
+pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule {
     let AnalysisContext {
         known_vars,
         stdlib_mode,
@@ -769,8 +729,10 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
     let written_module = module;
     let FlattenedModule {
         module: prepared_module,
+        peeled_parens,
         trait_origins,
         trait_package,
+        resolved_uses,
         provisions:
             ProvisionScope {
                 external_protocols,
@@ -817,7 +779,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
         &mut result,
         pre_loaded_protocols,
         trait_package,
-        external_protocols,
+        &external_protocols,
     );
     register_type_aliases(module, &mut result, pre_loaded_aliases, current_package);
 
@@ -847,12 +809,14 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysisResult
         has_cross_file_classes,
     );
 
-    stdlib_protocols::stamp_provision_packages(
-        &mut result.diagnostics,
-        &result.protocol_use_packages,
-    );
+    stdlib_protocols::stamp_provision_packages(&mut result.diagnostics, &resolved_uses);
 
-    result
+    AnalysedModule {
+        module: prepared_module,
+        peeled_parens,
+        stdlib_protocol_uses: trait_expansion::stdlib_uses_of(&resolved_uses),
+        result,
+    }
 }
 
 /// Phases 1-3: name resolution, type checking, then block context analysis.
@@ -889,32 +853,30 @@ fn resolve_types_and_blocks(
 
 /// The module after Phase -1, with what later phases need from it.
 struct FlattenedModule<'m> {
-    /// The flattened clone, or the caller's module when there was nothing to do.
-    module: std::borrow::Cow<'m, Module>,
+    /// The prepared tree: extensions folded, `uses:` flattened, operands
+    /// peeled. Owned, and handed back to the caller in [`AnalysedModule`].
+    module: Module,
+    /// What peeling removed from `module`.
+    peeled_parens: normalize::PeeledParens,
     trait_origins: trait_expansion::OriginMap,
     trait_package: Option<&'m str>,
+    /// Which package each `uses:` line resolved its protocol in.
+    resolved_uses: trait_expansion::ResolvedUses,
     provisions: ProvisionScope,
 }
 
 /// Phase -1: Trait flattening (ADR 0127 §3, BT-3588) — expand every
 /// `uses:` line into its class's own body *before* anything else sees
 /// the module, exactly where the ADR places it ("Expansion … runs
-/// before `ClassHierarchy` is built"). A module with no `uses:` lines
-/// anywhere is untouched by `expand_module` and costs nothing beyond the
-/// one `any()` scan, so this runs unconditionally rather than gating on
-/// a knob the caller would have to remember to set.
+/// before `ClassHierarchy` is built").
 ///
-/// This flattens a *clone*, local to this function — `module` stays a
-/// `&Module` the caller owns and reuses for codegen afterward
-/// (`lower_module_for_codegen`/`generate_module`), which this function
-/// has no way to mutate through a shared reference. So the flattened
-/// methods reach every consumer of `AnalysisResult` below (diagnostics,
-/// `class_hierarchy`, `protocol_registry`, `type_map`, …) but not yet the
-/// caller's own AST — see `trait_expansion`'s module doc ("Codegen does
-/// not see this module yet") for the full boundary and BT-3590, which
-/// owns wiring the flattened module through to codegen.
+/// This builds the prepared tree on a clone of `module`, which stays the
+/// caller's as-written tree. The clone is returned to the caller (BT-6043,
+/// [`AnalysedModule::module`]) rather than dropped, so lowering and codegen
+/// apply analysis's span-keyed tables to the very tree they describe instead
+/// of rebuilding it.
 fn flatten_module<'m>(
-    module: &'m Module,
+    module: &Module,
     result: &mut AnalysisResult,
     pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
     protocol_sources: &ProtocolSourceMap,
@@ -933,17 +895,18 @@ fn flatten_module<'m>(
     // The package a qualified `uses: pkg@Name` is compared with (BT-3684); the
     // language service's placeholder package is not one.
     let trait_package = trait_expansion::known_package(current_package);
-    result.trait_package = trait_package.map(EcoString::from);
-    let (module, trait_origins) = prepare_module(
+    let prepared = prepare_module(
         module,
         result,
         &provisions.external_protocols,
         trait_package,
     );
     FlattenedModule {
-        module,
-        trait_origins,
+        module: prepared.module,
+        peeled_parens: prepared.peeled_parens,
+        trait_origins: prepared.trait_origins,
         trait_package,
+        resolved_uses: prepared.resolved_uses,
         provisions,
     }
 }
@@ -1013,57 +976,60 @@ fn collect_provision_scope(
     }
 }
 
-/// Phase -1 (second half): flatten `uses:` lines and normalise operands on an
-/// owned clone — borrowed untouched when there is nothing to do.
-fn prepare_module<'m>(
-    module: &'m Module,
+/// What [`prepare_module`] built.
+struct PreparedModule {
+    module: Module,
+    peeled_parens: normalize::PeeledParens,
+    trait_origins: trait_expansion::OriginMap,
+    resolved_uses: trait_expansion::ResolvedUses,
+}
+
+/// Phase -1 (second half): fold same-file extensions, flatten `uses:` lines
+/// and normalise operands, on an owned clone.
+fn prepare_module(
+    module: &Module,
     result: &mut AnalysisResult,
     external_protocols: &HashMap<EcoString, ProtocolDefinition>,
     trait_package: Option<&str>,
-) -> (std::borrow::Cow<'m, Module>, trait_expansion::OriginMap) {
-    // BT-4059: on the same owned clone, strip redundant parentheses from every
-    // send operand (`ast::normalize`), after expansion so spliced-in
-    // provisions are normalised too, and before anything below reads the
-    // module — `(e) foo` must analyse exactly like `e foo`. Cloned only when
-    // there is something to expand or peel.
-    let has_uses = module.classes.iter().any(|c| !c.uses.is_empty());
+) -> PreparedModule {
+    let mut owned = module.clone();
     // BT-4721: a file is one compilation unit for its class. The compile
     // pipelines fold same-file extensions before analysis, so this is a no-op
     // there; the language service and lint hand over the module as parsed, and
-    // get the same fold (and the same duplicate diagnostics) on this clone.
-    let has_same_file_ext = module
+    // get the same fold (and the same duplicate diagnostics) here.
+    if owned
         .method_definitions
         .iter()
-        .any(|md| crate::compilation::is_same_file_extension(module, md.class_name.name.as_str()));
-    if has_uses || has_same_file_ext || normalize::needs_normalising(module) {
-        let mut owned = module.clone();
-        if has_same_file_ext {
-            result
-                .diagnostics
-                .extend(crate::compilation::fold_same_file_extensions(&mut owned));
-        }
-        let trait_origins;
-        if has_uses {
-            let (expansion_diags, origins, resolved_uses) =
-                trait_expansion::expand_module_with_resolved_uses(
-                    &mut owned,
-                    external_protocols,
-                    trait_package,
-                );
-            result.stdlib_protocol_uses = trait_expansion::stdlib_uses_of(&resolved_uses);
-            result.protocol_use_packages = resolved_uses;
-            result.diagnostics.extend(expansion_diags);
-            trait_origins = origins;
-        } else {
-            trait_origins = trait_expansion::OriginMap::new();
-        }
-        normalize::peel_operand_parens(&mut owned);
-        (std::borrow::Cow::Owned(owned), trait_origins)
-    } else {
-        (
-            std::borrow::Cow::Borrowed(module),
-            trait_expansion::OriginMap::new(),
-        )
+        .any(|md| crate::compilation::is_same_file_extension(&owned, md.class_name.name.as_str()))
+    {
+        result
+            .diagnostics
+            .extend(crate::compilation::fold_same_file_extensions(&mut owned));
+    }
+    let mut trait_origins = trait_expansion::OriginMap::new();
+    let mut resolved_uses = trait_expansion::ResolvedUses::new();
+    if owned.classes.iter().any(|c| !c.uses.is_empty()) {
+        let (expansion_diags, origins, resolved) =
+            trait_expansion::expand_module_with_resolved_uses(
+                &mut owned,
+                external_protocols,
+                trait_package,
+            );
+        result.diagnostics.extend(expansion_diags);
+        trait_origins = origins;
+        resolved_uses = resolved;
+    }
+    // BT-4059: strip redundant parentheses from every send operand
+    // (`ast::normalize`), after expansion so spliced-in provisions are
+    // normalised too, and before anything below reads the module — `(e) foo`
+    // must analyse exactly like `e foo`. The record keeps reflected method
+    // source as written.
+    let peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
+    PreparedModule {
+        module: owned,
+        peeled_parens,
+        trait_origins,
+        resolved_uses,
     }
 }
 
@@ -1173,7 +1139,7 @@ fn register_protocols_and_check_traits(
     result: &mut AnalysisResult,
     pre_loaded_protocols: Vec<ProtocolInfo>,
     trait_package: Option<&str>,
-    external_protocols: HashMap<EcoString, ProtocolDefinition>,
+    external_protocols: &HashMap<EcoString, ProtocolDefinition>,
 ) {
     // Phase 0.5: Protocol Registration (ADR 0068 Phase 2b)
     // Register protocol definitions from the module into the protocol registry.
@@ -1209,13 +1175,9 @@ fn register_protocols_and_check_traits(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
-            &external_protocols,
+            external_protocols,
             trait_package,
         ));
-    // Carried for `lowering::lower_module_for_codegen` — see this field's
-    // own doc. No further use of the local `external_protocols` binding
-    // above this point, so moving (not cloning) it in is free.
-    result.external_protocols = external_protocols;
 }
 
 /// Phase 0.6: register type aliases (baked stdlib, pre-loaded, then this module's).

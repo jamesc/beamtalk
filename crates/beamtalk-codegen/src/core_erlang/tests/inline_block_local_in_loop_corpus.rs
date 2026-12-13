@@ -171,6 +171,7 @@ fn rejection(src: &str) -> Option<String> {
     let (module, _) =
         beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(src));
     beamtalk_core::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .find(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)

@@ -103,9 +103,6 @@ pub struct CodegenOptions {
     /// `any()`.
     pub(in crate::core_erlang) pre_loaded_aliases:
         Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
-    /// Pre-computed analysis outputs from the driver's own
-    /// `analyse_full` call. See [`Self::with_analysis`].
-    pub(in crate::core_erlang) analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
     /// Source identity (path + text) of every provision-bearing protocol
     /// this module's `uses:` lines may flatten (ADR 0127 §3, "Source
     /// locations"). See [`Self::with_protocol_sources`].
@@ -131,7 +128,6 @@ impl CodegenOptions {
             otp_release: None,
             native_type_registry: None,
             pre_loaded_aliases: Vec::new(),
-            analysis: None,
             protocol_sources: std::collections::HashMap::new(),
         }
     }
@@ -275,43 +271,6 @@ impl CodegenOptions {
         aliases: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     ) -> Self {
         self.pre_loaded_aliases = aliases;
-        self
-    }
-
-    /// Threads a driver's already-computed [`AnalysisResult`](beamtalk_core::semantic_analysis::AnalysisResult)
-    /// into codegen, so `generate_module`/`generate_module_with_warnings` consume
-    /// the same class hierarchy, semantic facts, and inferred method return types
-    /// the driver's own `analyse_full` call already produced for diagnostics,
-    /// instead of re-deriving all three from scratch (see ADR 0006).
-    ///
-    /// `None` (the default) preserves the previous self-sufficient behaviour —
-    /// codegen computes its own analysis internally, including running the
-    /// pre-codegen writeback trio (`semantic_analysis::lower_module_for_codegen`)
-    /// on its own clone of `module`. Callers that already run `analyse_full`
-    /// before codegen (e.g. the CLI build pipeline via
-    /// `compile_source_with_bindings`) should always supply it here to avoid
-    /// running the type checker twice per compiled module.
-    ///
-    /// **Hand-off contract:** when supplying `Some`, the caller is expected to
-    /// have already called [`beamtalk_core::semantic_analysis::lower_module_for_codegen`]
-    /// on its own `module` — using this same `analysis.class_hierarchy` and
-    /// `analysis.method_return_types` — *before* passing `module` to
-    /// `generate_module`. Codegen trusts that hand-off (skipping the writeback
-    /// trio itself, and the `module.clone()` it used to require) whenever no
-    /// cross-file enrichment from `with_class_hierarchy`/
-    /// `with_class_superclass_index` adds anything the driver's own hierarchy
-    /// didn't already have; codegen still prepares the AST itself in the
-    /// rarer case that enrichment invalidates the hand-off. Skipping the
-    /// `lower_module_for_codegen` call while still supplying `Some` silently
-    /// produces a module missing inferred return types / corrected
-    /// `class_kind` / `supervisor_kind` in the common case — see
-    /// `generate_module_with_warnings`'s hand-off-contract comment.
-    #[must_use]
-    pub fn with_analysis(
-        mut self,
-        analysis: beamtalk_core::semantic_analysis::AnalysisResult,
-    ) -> Self {
-        self.analysis = Some(analysis);
         self
     }
 

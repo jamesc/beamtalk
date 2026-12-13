@@ -670,7 +670,7 @@ pub fn compute_diagnostics_with_known_vars(
         module,
         crate::semantic_analysis::AnalysisContext::default().with_known_vars(known_vars),
     );
-    all_diagnostics.extend(analysis_result.diagnostics);
+    all_diagnostics.extend(analysis_result.result.diagnostics);
     // No `[diagnostics]` table on this path: opt-in lints stay off. Every
     // `@expect` category is validated, as `apply_expect_directives` does.
     finalize_diagnostics(

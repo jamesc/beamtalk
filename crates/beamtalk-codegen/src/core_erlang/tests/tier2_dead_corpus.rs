@@ -35,7 +35,7 @@ use crate::core_erlang::fault::recording_producers;
 use crate::core_erlang::reach;
 use crate::core_erlang::{
     CodeGenContext, CodeGenError, CodegenOptions, CoreErlangGenerator,
-    generate_module_with_warnings,
+    generate_analysed_module_with_warnings,
 };
 use beamtalk_core::ast::Expression;
 use beamtalk_core::semantic_analysis::{
@@ -287,14 +287,11 @@ fn compile(host: Host, src: &str) -> Option<Result<(), CodeGenError>> {
         });
         return Some(result);
     }
-    let mut lowered = module.clone();
-    lower_analysed_module_for_codegen(&mut lowered, &analysis);
+    let mut analysis = analysis;
+    lower_analysed_module_for_codegen(&mut analysis);
     Some(
-        generate_module_with_warnings(
-            &lowered,
-            CodegenOptions::new("tier2_dead").with_analysis(analysis),
-        )
-        .map(|_| ()),
+        generate_analysed_module_with_warnings(analysis, CodegenOptions::new("tier2_dead"))
+            .map(|_| ()),
     )
 }
 

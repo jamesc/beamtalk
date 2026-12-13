@@ -115,9 +115,9 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // Semantic analysis (also capturing `referenced_aliases`, shipped back in
     // the response so the Erlang side can populate `beamtalk_alias_xref`'s
     // alias-name -> dependent-class index at class install time) plus
-    // `@primitive` validation. The full `AnalysisResult` is threaded into
-    // codegen below via `CodegenOptions::with_analysis` so it doesn't re-derive
-    // the class hierarchy, semantic facts and inferred return types.
+    // `@primitive` validation. The full `AnalysedModule` is threaded into
+    // codegen below so it doesn't re-derive the prepared tree, class
+    // hierarchy, semantic facts and inferred return types.
     // BT-5800 (ADR 0070 §3): the same package class-name errors `beamtalk
     // build` reports, so `load_project` rejects what the build rejects.
     // Whole-file compiles of user code only; finalized with the other
@@ -224,7 +224,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
 
     // Generate Core Erlang
     let warning_msgs = warnings_from_diag_infos(&warnings);
-    let mut codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
@@ -232,12 +232,12 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .with_pre_loaded_aliases(pre_loaded_aliases)
         .with_source_path_opt(embedded_path.as_deref())
         .with_protocol_sources(codegen_protocol_sources);
-    // Prepare the AST at the driver boundary using the same analysis handed off
-    // to codegen just below — codegen no longer schedules this writeback itself.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut module, &analysis);
-    codegen_options = codegen_options.with_analysis(analysis);
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-        &module,
+    // Lower the analysed (prepared) tree at the driver boundary; codegen
+    // compiles it as is.
+    let mut analysis = analysis;
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
+    match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+        analysis,
         codegen_options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_ok_response(
