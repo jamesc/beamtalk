@@ -1341,7 +1341,10 @@ impl ProjectIndex {
         file: &Utf8PathBuf,
     ) -> Vec<beamtalk_core::semantic_analysis::AliasCollision> {
         // The collisions are the edited package's: a dependency's or the
-        // stdlib's own file reports none, even against a project alias.
+        // stdlib's own file reports none, even against a project alias. A
+        // clash between two dependencies' aliases is therefore shown in no
+        // editor file (neither is editable); the CLI still prints it against
+        // the dependency's file.
         if self.is_stdlib_file(file) || is_dependency_file(file) {
             return Vec::new();
         }

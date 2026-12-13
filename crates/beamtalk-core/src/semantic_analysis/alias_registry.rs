@@ -1041,15 +1041,11 @@ fn alias_clash_report<'a>(
     } else {
         (info, existing)
     };
-    let elsewhere = other.file.as_deref().map_or_else(
-        || {
-            format!(
-                "package `{}`",
-                other.package.as_deref().unwrap_or("a dependency")
-            )
-        },
-        |file| format!("`{file}`"),
-    );
+    let elsewhere = match (other.file.as_deref(), other.package.as_deref()) {
+        (Some(file), _) => format!("`{file}`"),
+        (None, Some(package)) => format!("package `{package}`"),
+        (None, None) => "a dependency".to_string(),
+    };
     (
         host,
         format!(
