@@ -881,5 +881,8 @@ fn the_match_arm_walk_reaches_the_classifier_on_a_raw_parse() {
         "the parser no longer produces the raw unary loop"
     );
     let hierarchy = ClassHierarchy::build(&module).0;
-    TypeChecker::new().check_normalised_module(&module, &hierarchy);
+    TypeChecker::new().check_normalised_module(
+        &crate::ast::normalize::NormalisedModule::prepared(&module),
+        &hierarchy,
+    );
 }

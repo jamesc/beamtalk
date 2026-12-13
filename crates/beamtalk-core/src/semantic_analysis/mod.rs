@@ -34,6 +34,7 @@ pub mod collision_checker;
 pub mod consulted;
 pub mod definite_assignment;
 pub mod facts;
+pub mod flattened_hierarchy;
 pub mod initialize_assigns;
 pub mod lowering;
 pub(crate) mod method_validators;
@@ -730,7 +731,8 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     let FlattenedModule {
         module: prepared_module,
         peeled_parens,
-        trait_origins,
+        hierarchy,
+        hierarchy_diagnostics,
         trait_package,
         resolved_uses,
         provisions:
@@ -742,11 +744,15 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     } = flatten_module(
         module,
         &mut result,
-        pre_loaded_protocol_defs,
-        &protocol_sources,
-        &pre_loaded_classes,
+        collect_provision_scope(
+            pre_loaded_protocol_defs,
+            &protocol_sources,
+            &pre_loaded_classes,
+            current_package,
+            known_packages,
+        ),
         current_package,
-        known_packages,
+        stdlib_mode,
     );
     let module: &Module = &prepared_module;
 
@@ -754,11 +760,10 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     // (a pure walk with no hierarchy/type dependency) instead of by codegen.
     result.semantic_facts = facts::compute_semantic_facts(module);
 
-    build_class_hierarchy(
-        module,
+    install_class_hierarchy(
         &mut result,
-        stdlib_mode,
-        &trait_origins,
+        hierarchy,
+        hierarchy_diagnostics,
         knowledge_scope,
         current_package,
     );
@@ -841,8 +846,10 @@ fn resolve_types_and_blocks(
     // - All variable bindings from name resolution
     let scope = name_resolver.into_scope();
 
+    // `module` is `analyse_full`'s prepared tree, already operand-normalised:
+    // the type checker adopts it without scanning it again.
     let (type_map, known_remote_spans) = type_check_module(
-        module,
+        &normalize::NormalisedModule::prepared(module),
         result,
         native_type_registry,
         skip_module_expression_lint,
@@ -858,7 +865,10 @@ struct FlattenedModule<'m> {
     module: Module,
     /// What peeling removed from `module`.
     peeled_parens: normalize::PeeledParens,
-    trait_origins: trait_expansion::OriginMap,
+    /// The hierarchy of `module`, built by [`flattened_hierarchy`] right after
+    /// flattening and stamped with trait provenance.
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
     trait_package: Option<&'m str>,
     /// Which package each `uses:` line resolved its protocol in.
     resolved_uses: trait_expansion::ResolvedUses,
@@ -878,20 +888,10 @@ struct FlattenedModule<'m> {
 fn flatten_module<'m>(
     module: &Module,
     result: &mut AnalysisResult,
-    pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    protocol_sources: &ProtocolSourceMap,
-    pre_loaded_classes: &[class_hierarchy::ClassInfo],
+    provisions: ProvisionScope,
     current_package: Option<&'m str>,
-    known_packages: Option<HashSet<String>>,
+    stdlib_mode: bool,
 ) -> FlattenedModule<'m> {
-    let provisions = collect_provision_scope(
-        pre_loaded_protocol_defs,
-        protocol_sources,
-        pre_loaded_classes,
-        current_package,
-        known_packages,
-    );
-
     // The package a qualified `uses: pkg@Name` is compared with (BT-3684); the
     // language service's placeholder package is not one.
     let trait_package = trait_expansion::known_package(current_package);
@@ -900,11 +900,13 @@ fn flatten_module<'m>(
         result,
         &provisions.external_protocols,
         trait_package,
+        stdlib_mode,
     );
     FlattenedModule {
         module: prepared.module,
         peeled_parens: prepared.peeled_parens,
-        trait_origins: prepared.trait_origins,
+        hierarchy: prepared.hierarchy,
+        hierarchy_diagnostics: prepared.hierarchy_diagnostics,
         trait_package,
         resolved_uses: prepared.resolved_uses,
         provisions,
@@ -980,17 +982,21 @@ fn collect_provision_scope(
 struct PreparedModule {
     module: Module,
     peeled_parens: normalize::PeeledParens,
-    trait_origins: trait_expansion::OriginMap,
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
     resolved_uses: trait_expansion::ResolvedUses,
 }
 
-/// Phase -1 (second half): fold same-file extensions, flatten `uses:` lines
-/// and normalise operands, on an owned clone.
+/// Phase -1 and Phase 0 (first half): fold same-file extensions on an owned
+/// clone, then flatten `uses:` lines, peel operands and build the class
+/// hierarchy as [`flattened_hierarchy::flatten_and_build_hierarchy`] does for
+/// every caller of that sequence.
 fn prepare_module(
     module: &Module,
     result: &mut AnalysisResult,
     external_protocols: &HashMap<EcoString, ProtocolDefinition>,
     trait_package: Option<&str>,
+    stdlib_mode: bool,
 ) -> PreparedModule {
     let mut owned = module.clone();
     // BT-4721: a file is one compilation unit for its class. The compile
@@ -1006,51 +1012,40 @@ fn prepare_module(
             .diagnostics
             .extend(crate::compilation::fold_same_file_extensions(&mut owned));
     }
-    let mut trait_origins = trait_expansion::OriginMap::new();
-    let mut resolved_uses = trait_expansion::ResolvedUses::new();
-    if owned.classes.iter().any(|c| !c.uses.is_empty()) {
-        let (expansion_diags, origins, resolved) =
-            trait_expansion::expand_module_with_resolved_uses(
-                &mut owned,
-                external_protocols,
-                trait_package,
-            );
-        result.diagnostics.extend(expansion_diags);
-        trait_origins = origins;
-        resolved_uses = resolved;
-    }
-    // BT-4059: strip redundant parentheses from every send operand
-    // (`ast::normalize`), after expansion so spliced-in provisions are
+    // BT-4059: operands are peeled after expansion so spliced-in provisions are
     // normalised too, and before anything below reads the module — `(e) foo`
-    // must analyse exactly like `e foo`. The record keeps reflected method
-    // source as written.
-    let peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
+    // must analyse exactly like `e foo`.
+    let flattened = flattened_hierarchy::flatten_and_build_hierarchy(
+        &mut owned,
+        flattened_hierarchy::FlattenSpec {
+            external_protocols,
+            package: trait_package,
+            stdlib_mode,
+            peel: true,
+        },
+    );
+    result.diagnostics.extend(flattened.expansion_diagnostics);
     PreparedModule {
         module: owned,
-        peeled_parens,
-        trait_origins,
-        resolved_uses,
+        peeled_parens: flattened.peeled_parens,
+        hierarchy: flattened.hierarchy,
+        hierarchy_diagnostics: flattened.hierarchy_diagnostics,
+        resolved_uses: flattened.resolved_uses,
     }
 }
 
-/// Phase 0: build the class hierarchy and record how complete the injected
-/// cross-file knowledge is.
-fn build_class_hierarchy(
-    module: &Module,
+/// Phase 0 (second half): install the class hierarchy and record how complete
+/// the injected cross-file knowledge is.
+fn install_class_hierarchy(
     result: &mut AnalysisResult,
-    stdlib_mode: bool,
-    trait_origins: &trait_expansion::OriginMap,
+    hierarchy: ClassHierarchy,
+    hierarchy_diagnostics: Vec<Diagnostic>,
     knowledge_scope: KnowledgeScope,
     current_package: Option<&str>,
 ) {
     // Phase 0: Build Class Hierarchy (ADR 0006 Phase 1a)
-    let (hierarchy, hierarchy_diags) = ClassHierarchy::build_with_options(module, stdlib_mode);
     result.class_hierarchy = hierarchy;
-    result.diagnostics.extend(hierarchy_diags);
-    // `MethodInfo::origin` can only be stamped once `ClassHierarchy` exists
-    // (ADR 0127 §3 — see `trait_expansion`'s module doc for why the pass
-    // above can't do this itself).
-    trait_expansion::apply_origins(&mut result.class_hierarchy, trait_origins);
+    result.diagnostics.extend(hierarchy_diagnostics);
 
     // Record how complete the injected cross-file knowledge is so the
     // receiver-knowledge classifier can consult it (ADR 0100 Rule 2).
@@ -1286,7 +1281,7 @@ fn register_type_aliases(
 /// Phase 2: type checking (ADR 0025 Phase 1 — zero-syntax inference). Returns
 /// the `TypeMap` and the known-remote provenance the block-capture check reads.
 fn type_check_module(
-    module: &Module,
+    normalised: &normalize::NormalisedModule<'_>,
     result: &mut AnalysisResult,
     native_type_registry: Option<std::sync::Arc<type_checker::NativeTypeRegistry>>,
     skip_module_expression_lint: bool,
@@ -1308,12 +1303,13 @@ fn type_check_module(
         type_checker.set_native_type_registry(registry);
     }
     type_checker.set_skip_module_expression_lint(skip_module_expression_lint);
-    type_checker.check_module_with_protocols_and_aliases(
-        module,
+    type_checker.check_normalised_with_protocols_and_aliases(
+        normalised,
         &result.class_hierarchy,
         &result.protocol_registry,
         &result.alias_registry,
     );
+    let module: &Module = normalised;
     result.diagnostics.extend(type_checker.take_diagnostics());
     // ADR 0108 hot-reload re-check trigger: sorted, deduplicated snapshot of
     // every alias name this compile's annotations transitively depended on —

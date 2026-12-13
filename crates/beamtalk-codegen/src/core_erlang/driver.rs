@@ -19,6 +19,8 @@ use crate::core_erlang::{
 };
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Module, normalize};
+use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
+use beamtalk_core::semantic_analysis::trait_expansion::stdlib_uses_of;
 use beamtalk_core::semantic_analysis::{AnalysedModule, AnalysisResult};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
@@ -361,13 +363,16 @@ fn canonical_module(module: &Module) -> Result<(Cow<'_, Module>, normalize::Peel
     }
     check_no_foreign_standalone_methods(&canonical)?;
     check_no_duplicate_methods(&canonical)?;
-    let mut peeled_parens = normalize::PeeledParens::default();
-    if normalize::needs_normalising(&canonical) {
-        let mut owned = canonical.into_owned();
-        peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
-        canonical = Cow::Owned(owned);
-    }
-    Ok((canonical, peeled_parens))
+    Ok(match canonical {
+        Cow::Borrowed(module) => {
+            let (normalised, peeled_parens) = normalize::NormalisedModule::recording(module);
+            (normalised.into_cow(), peeled_parens)
+        }
+        Cow::Owned(mut owned) => {
+            let peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
+            (Cow::Owned(owned), peeled_parens)
+        }
+    })
 }
 
 /// A generator carrying every option [`generate_module_with_warnings`]
@@ -450,7 +455,6 @@ fn derive_analysis_basis(
     // Self-sufficient path only: the `uses:`-flattened clone of `module` (so
     // return-type inference below sees flattened provisions) and its origins.
     let mut self_flattened: Option<Module> = None;
-    let self_flattened_origins;
     let mut protocol_registry = None;
     let (hierarchy, analysis_handed_off, driver_method_return_types) =
         if let Some((stdlib_protocol_uses, analysis)) = analysis {
@@ -490,10 +494,28 @@ fn derive_analysis_basis(
             // branch only runs when `analyse_full` never ran, so there is no
             // other pipeline to surface an unknown-protocol / provision-
             // conflict error (BT-3626). They are returned as warnings.
-            let (flattened, origins, diags) = flatten_uses_self_sufficient(module, generator);
-            generator.codegen_warnings.extend(diags);
-            self_flattened_origins = origins;
-            let flattened_module: &Module = match flattened {
+            let (flattened, flattened_module) = flattened_hierarchy_of(
+                module,
+                FlattenSpec {
+                    external_protocols: &std::collections::HashMap::new(),
+                    package: self_sufficient_package(generator),
+                    stdlib_mode: false,
+                    peel: true,
+                },
+            );
+            generator
+                .codegen_warnings
+                .extend(flattened.expansion_diagnostics);
+            // BT-3915: which `uses:` lines resolved to the stdlib's own protocols.
+            let stdlib_uses = stdlib_uses_of(&flattened.resolved_uses);
+            if !stdlib_uses.is_empty() {
+                generator.set_stdlib_protocol_uses(stdlib_uses);
+            }
+            // BT-4059: `module` was peeled at codegen's entry, but the
+            // provisions just spliced in were not; what peeling them removed
+            // joins the generator's record.
+            generator.peeled_parens.extend(flattened.peeled_parens);
+            let flattened_module: &Module = match flattened_module {
                 Some(owned) => self_flattened.insert(owned),
                 None => module,
             };
@@ -502,17 +524,10 @@ fn derive_analysis_basis(
             generator.semantic_facts =
                 beamtalk_core::semantic_analysis::compute_semantic_facts(flattened_module);
 
-            // Build hierarchy once for the entire generation (ADR 0006)
-            let (mut hierarchy, _) =
-                beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build(
-                    flattened_module,
-                );
-            // Stamp `MethodInfo::origin` for flattened provisions, exactly as
-            // `analyse_full` does for the driver-handoff path (BT-3626).
-            beamtalk_core::semantic_analysis::trait_expansion::apply_origins(
-                &mut hierarchy,
-                &self_flattened_origins,
-            );
+            // The hierarchy is built once for the entire generation (ADR 0006),
+            // with `MethodInfo::origin` stamped for flattened provisions
+            // exactly as `analyse_full` does (BT-3626).
+            let hierarchy = flattened.hierarchy;
             (hierarchy, false, None)
         };
     AnalysisBasis {
@@ -661,45 +676,6 @@ fn finish_generation(
         code,
         warnings: generator.codegen_warnings,
     })
-}
-
-/// Flattens `uses:` on a clone of `module` for the self-sufficient path
-/// (no `AnalysisResult` handed off), returning `None` for the clone when no
-/// class has a `uses:` line. Cross-file protocols are unavailable here, so
-/// `uses:` only resolves same-module. Spliced-in provisions have their
-/// redundant operand parentheses peeled, like the rest of codegen's tree.
-///
-/// Also records on `generator` which `uses:` lines resolved to the stdlib's
-/// own protocols (BT-3915), from the same flattening — what `analyse_full`
-/// hands off as `AnalysisResult::stdlib_protocol_uses` on the driver path.
-/// Resolves as [`self_sufficient_package`].
-fn flatten_uses_self_sufficient(
-    module: &Module,
-    generator: &mut CoreErlangGenerator,
-) -> (
-    Option<Module>,
-    beamtalk_core::semantic_analysis::trait_expansion::OriginMap,
-    Vec<beamtalk_core::source_analysis::Diagnostic>,
-) {
-    if !module.classes.iter().any(|c| !c.uses.is_empty()) {
-        return (None, std::collections::HashMap::new(), Vec::new());
-    }
-    let mut owned = module.clone();
-    let (diagnostics, origins, stdlib_uses) =
-        beamtalk_core::semantic_analysis::trait_expansion::expand_module_with_stdlib_uses(
-            &mut owned,
-            &std::collections::HashMap::new(),
-            self_sufficient_package(generator),
-        );
-    generator.set_stdlib_protocol_uses(stdlib_uses);
-    // BT-4059: `module` was peeled at codegen's entry, but the provisions just
-    // spliced in were not; peel them too, adding what is removed to the
-    // generator's record.
-    if normalize::needs_normalising(&owned) {
-        let spliced = normalize::peel_operand_parens_recording(&mut owned);
-        generator.peeled_parens.extend(spliced);
-    }
-    (Some(owned), origins, diagnostics)
 }
 
 /// The package codegen's own flattening resolves `uses:` as when no

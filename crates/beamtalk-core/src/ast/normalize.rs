@@ -249,23 +249,92 @@ pub fn peel_operand_parens(module: &mut Module) {
     let _ = peel_operand_parens_recording(module);
 }
 
-/// `module` with every redundant send-operand wrapper removed: borrowed as it
-/// is when it is already canonical (one [`needs_normalising`] scan),
-/// otherwise a peeled clone.
+/// A module whose send operands are canonical: every redundant wrapper peeled
+/// and every unary loop in its keyword form (BT-6043).
 ///
-/// The one entry for a reader that holds a parsed module by shared reference
-/// and must see what analysis sees (BT-4238): `(e) foo` then reads exactly
-/// like `e foo`. A node's span is the same in both trees, so a span taken
-/// from the result names the same source text in the parsed module.
-#[must_use]
-pub fn normalised(module: &Module) -> Cow<'_, Module> {
-    if needs_normalising(module) {
-        let mut owned = module.clone();
-        peel_operand_parens(&mut owned);
-        Cow::Owned(owned)
-    } else {
-        Cow::Borrowed(module)
+/// "Operands are normalised" used to be re-established by each consumer with
+/// its own [`needs_normalising`] walk and a clone. A consumer that needs the
+/// canonical tree takes this type instead, and the one way to get it is a
+/// constructor below, so the walk happens once, where the tree is built:
+///
+/// - [`NormalisedModule::new`] for a module held by shared reference (one
+///   scan; a peeled clone only when the scan finds something);
+/// - [`NormalisedModule::prepared`] for a tree something upstream already
+///   normalised (`analyse_full`'s prepared module): no scan in release builds,
+///   a checked invariant in debug ones.
+///
+/// A node's span is the same in the peeled tree as in the parsed one, so a
+/// span taken from a `NormalisedModule` names the same source text in the
+/// module as written.
+#[derive(Debug, Clone)]
+pub struct NormalisedModule<'m>(Cow<'m, Module>);
+
+impl<'m> NormalisedModule<'m> {
+    /// `module` with every redundant send-operand wrapper removed: borrowed as
+    /// it is when it is already canonical (one [`needs_normalising`] scan),
+    /// otherwise a peeled clone.
+    #[must_use]
+    pub fn new(module: &'m Module) -> Self {
+        if needs_normalising(module) {
+            let mut owned = module.clone();
+            peel_operand_parens(&mut owned);
+            Self(Cow::Owned(owned))
+        } else {
+            Self(Cow::Borrowed(module))
+        }
     }
+
+    /// [`Self::new`], also returning what the peel removed (empty when the
+    /// module was already canonical), for a caller that must keep reflected
+    /// source as written.
+    #[must_use]
+    pub fn recording(module: &'m Module) -> (Self, PeeledParens) {
+        if needs_normalising(module) {
+            let mut owned = module.clone();
+            let peeled = peel_operand_parens_recording(&mut owned);
+            (Self(Cow::Owned(owned)), peeled)
+        } else {
+            (Self(Cow::Borrowed(module)), PeeledParens::default())
+        }
+    }
+
+    /// A tree an earlier phase already normalised, adopted without a scan.
+    ///
+    /// Debug builds check the claim ([`assert_operands_normalised`]); a
+    /// release build trusts it, which is the point: re-scanning a tree
+    /// `analyse_full` just peeled is the walk this type replaces.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, when `module` is not canonical.
+    #[must_use]
+    pub fn prepared(module: &'m Module) -> Self {
+        #[cfg(debug_assertions)]
+        assert_operands_normalised(module, "NormalisedModule::prepared");
+        Self(Cow::Borrowed(module))
+    }
+
+    /// The canonical tree, owned or borrowed.
+    #[must_use]
+    pub fn into_cow(self) -> Cow<'m, Module> {
+        self.0
+    }
+}
+
+impl std::ops::Deref for NormalisedModule<'_> {
+    type Target = Module;
+
+    fn deref(&self) -> &Module {
+        &self.0
+    }
+}
+
+/// [`NormalisedModule::new`]: the one entry for a reader that holds a parsed
+/// module by shared reference and must see what analysis sees (BT-4238):
+/// `(e) foo` then reads exactly like `e foo`.
+#[must_use]
+pub fn normalised(module: &Module) -> NormalisedModule<'_> {
+    NormalisedModule::new(module)
 }
 
 /// [`peel_operand_parens`], returning what it removed so
@@ -1131,11 +1200,14 @@ mod tests {
     #[test]
     fn normalised_borrows_a_canonical_module_and_peels_a_clone_otherwise() {
         let canonical = parse_bt("x foo. (y bar)");
-        assert!(matches!(normalised(&canonical), Cow::Borrowed(_)));
+        assert!(matches!(
+            normalised(&canonical).into_cow(),
+            Cow::Borrowed(_)
+        ));
 
         let raw = parse_bt("(x) foo: (1)");
         let module = normalised(&raw);
-        assert!(matches!(module, Cow::Owned(_)));
+        assert!(matches!(module.clone().into_cow(), Cow::Owned(_)));
         assert!(!has_parenthesised_operand(&module));
         assert_eq!(unparse_module(&module).trim(), "x foo: 1");
         // The input is untouched.
@@ -1723,7 +1795,7 @@ Protocol define: P
         peel_operand_parens(&mut twice);
         assert_eq!(once, twice);
         assert_operands_normalised(&once, "test");
-        assert!(matches!(normalised(&once), Cow::Borrowed(_)));
+        assert!(matches!(normalised(&once).into_cow(), Cow::Borrowed(_)));
     }
 
     #[test]
