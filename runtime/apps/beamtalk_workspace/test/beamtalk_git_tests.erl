@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_git_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 Unit tests for beamtalk_git porcelain/log parsing (ADR 0082).

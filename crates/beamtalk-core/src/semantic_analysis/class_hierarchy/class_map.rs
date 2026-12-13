@@ -104,6 +104,28 @@ impl ClassMap {
         }
     }
 
+    /// [`Self::insert_if_vacant`] for an entry that is already shared: the
+    /// stored entry is another pointer to `info`, not a copy.
+    pub(super) fn insert_shared_if_vacant(
+        &mut self,
+        name: EcoString,
+        info: Arc<ClassInfo>,
+    ) -> bool {
+        match self.0.entry(name) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(info);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(_) => false,
+        }
+    }
+
+    /// Construction-time read of the shared entry; **not recorded** (see
+    /// [`Self::iter_unrecorded`]).
+    pub(super) fn get_arc_unrecorded(&self, name: &str) -> Option<&Arc<ClassInfo>> {
+        self.0.get(name)
+    }
+
     /// Removes `name`'s entry, handing back the shared `Arc` (see [`Self::insert`]).
     pub(super) fn remove(&mut self, name: &str) -> Option<Arc<ClassInfo>> {
         self.0.remove(name)

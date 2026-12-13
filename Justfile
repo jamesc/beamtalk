@@ -31,6 +31,21 @@ export ERL_EPMD_ADDRESS := env_var_or_default("ERL_EPMD_ADDRESS", "127.0.0.1")
 # ERL_EPMD_PORT already set wins; BEAMTALK_TEST_EPMD_PORT picks another default.
 test_epmd_port := env_var_or_default("BEAMTALK_TEST_EPMD_PORT", "4373")
 
+# The Python that runs scripts/ci/just_recipes.py and friends (BT-6048). The
+# Windows runner's `python3` can be the Microsoft Store alias stub; `python` is
+# the real interpreter there (see ci-platforms.yml).
+py := if os_family() == "windows" { "python" } else { "python3" }
+
+# BT-6048: every EUnit module whose name says it is path- or git-sensitive carries
+# `-beamtalk_path_sensitive(true).` (run by `test-runtime-paths` on every platform)
+# or `(false).` with a reason.
+lint-path-test-modules:
+    @{{py}} -I scripts/ci/just_recipes.py check-path-modules
+
+# Unit tests for scripts/ci/just_recipes.py (BT-6048).
+test-just-recipes:
+    @cd scripts/ci && {{py}} -m unittest -q test_just_recipes
+
 # Default recipe (list all tasks)
 default:
     @just --list
@@ -1210,6 +1225,7 @@ lint-repo: \
     lint-test-hygiene \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
+    lint-path-test-modules \
     lint-removed-facade-names \
     lint-workaround-comments \
     test-cache-keys \
@@ -1219,6 +1235,7 @@ lint-repo: \
     test-core-diff-normalise \
     test-determine-version \
     test-install-script \
+    test-just-recipes \
     test-lint-eunit-timeouts \
     test-lint-stamp \
     test-liveview-workspace-files \
@@ -1289,7 +1306,7 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_otp_window_green test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1969,42 +1986,14 @@ test-rust-crate CRATE: (_test-rust CRATE)
 # PARTITION is an optional nextest `--partition` spec (e.g. `count:1/2`) so CI can
 # shard the tier across jobs; empty runs the whole tier.
 # The slow tier (see `test-rust`). Linux-only in CI; no platform subset.
-[unix]
 test-corpus PARTITION="":
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)..."
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level pass --final-status-level pass -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }} || exit $?
-    else
-        echo "⏭️  cargo-nextest not found: the corpus tier already ran inside test-rust's cargo test fallback (no tiering without nextest)"
-    fi
-    echo "✅ Rust corpus tier complete"
-
-[windows]
-test-corpus PARTITION="":
-    @echo "🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)..."
-    @if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found: the corpus tier already ran inside test-rust's cargo test fallback (no tiering without nextest)" }
-    @echo "✅ Rust corpus tier complete"
+    @{{py}} -I scripts/ci/just_recipes.py corpus '--filterset={{ corpus_tests }}' '--partition={{ PARTITION }}'
 
 # The corpus-tier tests that read the runtime's shared fixtures (see
 # `fixture_reader_tests`). Run after `test-rust` in CI when a fixture or one of
 # its Rust readers changed; needs nextest, like `test-corpus`.
-[unix]
 test-fixture-readers:
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧬 Running the corpus-tier tests that read the shared runtime fixtures..."
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ fixture_reader_tests }}' || exit $?
-    else
-        echo "⏭️  cargo-nextest not found: these tests already ran inside test-rust's cargo test fallback"
-    fi
-    echo "✅ Shared-fixture reader tests complete"
-
-[windows]
-test-fixture-readers:
-    @echo "test-fixture-readers: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I scripts/ci/just_recipes.py fixture-readers '--filterset={{ fixture_reader_tests }}'
 
 # The platform-sensitive subset of the Rust tests: every crate except the pure
 # compiler crates whose tests are platform-independent and dominate the run
@@ -2118,46 +2107,8 @@ lib_target_kinds := "^(lib|rlib|dylib|cdylib|staticlib|proc-macro)$"
 # nextest `--partition` spec (see `test-rust-platform-shard`).
 # `cargo test --doc` runs the doctests nextest does not. The criterion bench
 # smoke is not here: see `test-benches-smoke` (nightly only, BT-3886).
-[unix]
 _test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
-    pkg=() lib=(--lib) doc=(--doc) part=() lib_kinds='{{ lib_target_kinds }}'
-    if [ -n "{{ PARTITION }}" ]; then
-        command -v cargo-nextest >/dev/null 2>&1 || { echo "❌ a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1; }
-        part=(--partition "{{ PARTITION }}")
-        # nextest cannot partition the doctests: shard 1 runs them all.
-        [[ "{{ PARTITION }}" =~ ^[a-z]+:1/ ]] || doc=()
-    fi
-    if [ -n "{{ CRATE }}" ]; then
-        pkg=(-p "{{ CRATE }}")
-        command -v jq >/dev/null 2>&1 || { echo "❌ jq is required to inspect {{ CRATE }}'s targets"; exit 1; }
-        kinds=$(cargo metadata --no-deps --format-version 1 | jq -r --arg n "{{ CRATE }}" '.packages[] | select(.name == $n) | .targets[].kind[]') || exit $?
-        [ -n "$kinds" ] || { echo "❌ no workspace package named {{ CRATE }}"; exit 1; }
-        grep -qxE "$lib_kinds" <<<"$kinds" || { lib=(); doc=(); }
-    fi
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' "${part[@]}" "${pkg[@]}" || exit $?
-        rest=()
-    else
-        echo "⚠️  cargo-nextest not found; falling back to cargo test (serial per binary, slower; runs the corpus tier and the bench smoke too)"
-        rest=("--all-targets {{ SKIP_CARGO_ARGS }}")
-    fi
-    for targets in "${rest[@]}" "${doc[@]}"; do
-        output=$(cargo test $targets --quiet "${pkg[@]}" 2>&1) && rc=0 || rc=$?
-        echo "$output" | grep -E '^test result:|FAILED|^error' || true
-        if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    done
-    echo "✅ Rust tests complete"
-
-[windows]
-_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
-    @echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
-    @$pkg = @(); $lib = @('--lib'); $doc = $true; $part = @(); if ('{{ PARTITION }}' -ne '') { if (-not (Get-Command cargo-nextest -ErrorAction SilentlyContinue)) { Write-Output "a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1 }; $part = @('--partition', '{{ PARTITION }}'); if ('{{ PARTITION }}' -notmatch '^[a-z]+:1/') { $doc = $false } }; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' @part @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
-    if ($doc) { $output = cargo test --doc --quiet @pkg 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }
-    @echo "✅ Rust tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py rust '--crate={{ CRATE }}' '--filterset={{ FILTERSET }}' '--skip-cargo-args={{ SKIP_CARGO_ARGS }}' '--partition={{ PARTITION }}' '--lib-kinds={{ lib_target_kinds }}'
 
 # Bench smoke (BT-3886): every criterion bench binary once, in test mode
 # (`cargo test --bench '*'` runs each benchmark function a single time, as the
@@ -2232,39 +2183,13 @@ test-parity: build
 
 # Run workspace integration tests (requires Erlang/OTP runtime, ~10s)
 # Output: summary only on success, full output on failure
-[unix]
 test-integration: build-stdlib
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running workspace integration tests..."
-    output=$(cargo test --bin beamtalk -- --ignored --test-threads=1 2>&1) && rc=0 || rc=$?
-    echo "$output" | grep -E '^test result:|FAILED|^error' || true
-    if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    echo "✅ Integration tests complete"
-
-[windows]
-test-integration: build-stdlib
-    @echo "🧪 Running workspace integration tests..."
-    @$output = cargo test --bin beamtalk -- --ignored --test-threads=1 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode }
-    @echo "✅ Integration tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "workspace integration tests" "Integration tests complete" --bin beamtalk -- --ignored --test-threads=1
 
 # Run MCP server integration tests (auto-starts REPL via test fixture, ~15s)
 # Output: summary only on success, full output on failure
-[unix]
 test-mcp: build
-    #!/usr/bin/env bash
-    set -o pipefail
-    echo "🧪 Running MCP server integration tests..."
-    output=$(cargo test -p beamtalk-mcp -- --ignored --test-threads=1 2>&1) && rc=0 || rc=$?
-    echo "$output" | grep -E '^test result:|FAILED|^error' || true
-    if [ $rc -ne 0 ]; then echo "$output"; exit $rc; fi
-    echo "✅ MCP integration tests complete"
-
-[windows]
-test-mcp: build
-    @echo "🧪 Running MCP server integration tests..."
-    @$output = cargo test -p beamtalk-mcp -- --ignored --test-threads=1 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode }
-    @echo "✅ MCP integration tests complete"
+    @{{py}} -I scripts/ci/just_recipes.py cargo-summary "MCP server integration tests" "MCP integration tests complete" -p beamtalk-mcp -- --ignored --test-threads=1
 
 # Run ALL tests (unit + integration + REPL protocol + Erlang runtime)
 test-all: test-rust test-stdlib test-bunit test-integration test-mcp test-repl-protocol test-runtime
@@ -2826,59 +2751,18 @@ gen-op-table-fixture: build-erlang
 # Run Erlang runtime unit tests
 # Output: summary only on success, full output on failure followed by a
 # stderr summary naming every failed/cancelled test (scripts/ci/eunit-failure-summary.sh)
-[unix]
 [working-directory: 'runtime']
 test-runtime: build-stdlib
-    #!/usr/bin/env bash
-    set -eo pipefail
-    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
-    echo "🧪 Running Erlang runtime unit tests..."
-    if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false 2>&1); then
-        echo "$OUTPUT" | tail -2
-    else
-        echo "$OUTPUT"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"
-        exit 1
-    fi
-    if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test 2>&1); then
-        echo "$OUTPUT" | tail -2
-    else
-        echo "$OUTPUT"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"
-        exit 1
-    fi
-    echo "✅ Runtime tests complete"
-
-# `"$_"` turns each stderr line (a PowerShell ErrorRecord under `2>&1`) back
-# into its plain text, so rebar3's compiler warnings print as themselves rather
-# than as NativeCommandError blocks (BT-4775). Each line is printed as it
-# arrives (`Write-Host`) and kept for the failure summary: capturing the whole
-# run first left a job cancelled at its timeout with no output at all, and
-# `BEAMTALK_EUNIT_PROGRESS` (beamtalk_eunit_progress) prints each module and,
-# past a minute, the stuck test, so a hang names itself (BT-5865).
-[windows]
-[working-directory: 'runtime']
-test-runtime: build-stdlib
-    @echo "🧪 Running Erlang runtime unit tests..."
-    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode }
-    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode }
-    @echo "✅ Runtime tests complete"
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime '--epmd-port={{ test_epmd_port }}'
 
 # The EUnit modules for path confinement and git ops on the project root
 # (BT-5727): canonical paths, case folding, symlinks and line endings are
 # platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
 # and Windows, where the full `test-runtime` runs only nightly (BT-5746).
 # Run the path-confinement and git EUnit modules
-[unix]
 [working-directory: 'runtime']
 test-runtime-paths: build-stdlib
-    BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false \
-        --module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests
-
-[windows]
-[working-directory: 'runtime']
-test-runtime-paths: build-stdlib
-    @$env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; rebar3 eunit '--cover=false' '--module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests'; exit $LASTEXITCODE
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime-paths
 
 # EUnit test-isolation check (BT-4934): catches test modules that rely on state
 # another module left behind. MODE is one of:

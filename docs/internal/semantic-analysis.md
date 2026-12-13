@@ -41,6 +41,20 @@ The caller keeps the module as written. Reflected method source, `@expect`
 spans and the package-qualifier check read *that*, never the prepared tree;
 `peeled_parens` is what lets reflected source put removed parentheses back.
 
+### Package-level input: `PackageContext`
+
+Everything analysis knows about files other than the one it is analysing (the
+package's other classes, the dependencies' classes, protocols and their ASTs,
+protocol sources, type aliases) lives in one immutable `PackageContext`
+(`package_context.rs`), built once per package and borrowed by every file's
+`AnalysisContext::with_package`. The classes are `Arc<ClassInfo>`, as in the
+hierarchy's own class map, so folding them into a file's hierarchy
+(`ClassHierarchy::add_shared_classes`) copies a pointer per class, never a
+`ClassInfo`. A file's own classes come from its own tree and win a name clash.
+`AnalysisContext::excluding_own_classes` leaves the package's entries named
+like a class the file declares out of what analysis sees; `beamtalk build` and
+`beamtalk lint` set it, the language service does not.
+
 ## Phases
 
 In the order `analyse_full` runs them. Diagnostics are appended in this order,
@@ -50,7 +64,7 @@ so reordering a phase reorders output.
 |---|---|---|
 | −1 | **Prepare the tree.** Fold same-file extensions into their class (BT-4721), flatten every `uses:` line into its class's body (ADR 0127 §3), peel redundant send-operand parentheses and canonicalise unary loops (BT-4059, `ast::normalize`). | `prepare_module`, `trait_expansion`, `ast/normalize.rs` |
 | 0 | **Class hierarchy**, built from the flattened tree and stamped with trait provenance (`MethodInfo::origin`). Phases −1 and 0 are one function shared by every caller of that sequence: see below. | `flattened_hierarchy.rs`, `class_hierarchy/` |
-| 0 (cont.) | Record how complete the cross-file knowledge is (ADR 0100), stamp the package (ADR 0071), inject pre-loaded cross-file classes (ADR 0050). | `install_class_hierarchy`, `inject_pre_loaded_classes` |
+| 0 (cont.) | Record how complete the cross-file knowledge is (ADR 0100), stamp the package (ADR 0071), inject pre-loaded cross-file classes (ADR 0050). | `install_class_hierarchy`, `inject_cross_file_classes` |
 | 0.5 | **Protocol registration** (ADR 0068): seed with pre-loaded protocols, register the module's own. | `protocol_registry.rs` |
 | 0.55 | **Trait semantic checks** (ADR 0127 §3 step 5, §3a, §5, §7): requirements, `excluding:`/`overriding:`, self-send bound. Needs the hierarchy *and* the registry. | `trait_expansion::check_after_hierarchy` |
 | 0.6 | **Type aliases** (ADR 0108): baked stdlib, pre-loaded, then the module's own. | `alias_registry.rs` |
@@ -136,9 +150,9 @@ lower before handing off, or the output silently lacks the writebacks
 
 ### What remains of the stale-hand-off branch
 
-Codegen is also given `pre_class_hierarchy` and `class_superclass_index`.
+Codegen is also given the package's classes (`CodegenOptions::package`) and `class_superclass_index`.
 They are normally the same cross-file classes the driver passed to
-`AnalysisContext::with_pre_loaded_classes`, so folding them in changes nothing.
+`AnalysisContext::with_package`, so folding them in changes nothing.
 If they add a class analysis never saw, analysis inferred return types against a
 narrower hierarchy than generation uses. `lower_for_generation` then drops the
 driver's writebacks, re-infers over the wider hierarchy and writes back again,

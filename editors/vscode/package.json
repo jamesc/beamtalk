@@ -364,7 +364,7 @@
   },
   "dependencies": {
     "vscode-languageclient": "^12.0.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.2"
   },
   "overrides": {
     "minimatch": "^11.0.10"

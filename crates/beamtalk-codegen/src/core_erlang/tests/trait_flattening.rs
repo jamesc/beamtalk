@@ -147,10 +147,9 @@ fn generate_cross_file_at(
 ) -> String {
     let protocol = parse_protocol_file(protocol_src);
     let module = parse_ok(user_src);
-    let mut analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol.clone()]),
-    );
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_protocol_defs(vec![protocol.clone()]);
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     let errors: Vec<_> = analysis
         .diagnostics
         .iter()
@@ -190,10 +189,9 @@ fn generate_cross_file_at(
 fn handed_off_analysis_pipeline_emits_a_flattened_cross_file_provision() {
     let protocol = parse_protocol_file(DESCRIBABLE_FILE);
     let module = parse_ok(REPORT_FILE);
-    let mut analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol]),
-    );
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_protocol_defs(vec![protocol]);
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         analysis.diagnostics.is_empty(),
         "unexpected analysis diagnostics: {:?}",
@@ -454,13 +452,15 @@ fn dependency_package_provision_maps_to_its_file_and_compiles_beside_a_same_name
         current_package: Some("app".into()),
         ..Default::default()
     };
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(classes)
+        .with_protocol_defs(vec![protocol])
+        .with_protocol_sources(sources.clone());
     let mut analysis = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_classes(classes)
-            .with_pre_loaded_protocol_defs(vec![protocol])
-            .with_protocol_sources(sources.clone()),
+            .with_package(&package),
     );
     lower_analysed_module_for_codegen(&mut analysis);
     let code = generate_analysed_module(

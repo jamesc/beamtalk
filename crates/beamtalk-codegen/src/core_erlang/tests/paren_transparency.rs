@@ -938,10 +938,9 @@ fn a_cross_file_provision_and_a_class_method_with_colliding_operand_spans_reflec
         module.protocols.into_iter().next().expect("a protocol")
     };
     let (module, _) = parse(lex_with_eof(&class_src));
-    let mut analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol]),
-    );
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_protocol_defs(vec![protocol]);
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         !analysis
             .diagnostics

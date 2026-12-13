@@ -85,6 +85,7 @@ fn compile_files(
             pre_loaded_protocol_defs: index.all_protocol_defs.clone(),
             pre_loaded_protocol_sources: index.all_protocol_sources.clone(),
             pre_loaded_aliases: index.all_alias_infos.clone(),
+            ..ClassHierarchyContext::default()
         },
         ..CompileContext::default()
     };

@@ -335,6 +335,7 @@ pub(crate) fn new_compile_context<'a>(
             pre_loaded_protocol_defs: index.all_protocol_defs.clone(),
             pre_loaded_protocol_sources: index.all_protocol_sources.clone(),
             pre_loaded_aliases: index.all_alias_infos.clone(),
+            ..ClassHierarchyContext::default()
         },
         dep_registry: if index.dep_registry.is_empty() {
             None

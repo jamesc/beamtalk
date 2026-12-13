@@ -44,12 +44,14 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
     };
 
     let options = crate::CompilerOptions::default();
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(vec![dummy_class])
+        .with_protocols(vec![fixture_protocol]);
     let result = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_classes(vec![dummy_class])
-            .with_pre_loaded_protocols(vec![fixture_protocol]),
+            .with_package(&package),
     );
 
     let unresolved: Vec<_> = result
@@ -113,12 +115,14 @@ fn pre_loaded_synthetic_protocol_class_entry_does_not_shadow_protocol() {
     );
 
     let options = crate::CompilerOptions::default();
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(vec![synthetic_entry])
+        .with_protocols(protocol_infos);
     let result = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_classes(vec![synthetic_entry])
-            .with_pre_loaded_protocols(protocol_infos),
+            .with_package(&package),
     );
 
     let false_mismatches: Vec<_> = result
@@ -191,15 +195,16 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
         current_package: Some("app".to_string()),
         ..Default::default()
     };
+    let package = crate::semantic_analysis::PackageContext::new().with_aliases(vec![
+        cross_file_alias,
+        shadowed_alias,
+        foreign_internal_alias,
+    ]);
     let result = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_aliases(vec![
-                cross_file_alias,
-                shadowed_alias,
-                foreign_internal_alias,
-            ]),
+            .with_package(&package),
     );
 
     assert!(
@@ -257,11 +262,13 @@ fn pre_loaded_internal_alias_from_same_package_is_still_seeded() {
         current_package: Some("json".to_string()),
         ..Default::default()
     };
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_aliases(vec![same_package_internal_alias]);
     let result = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_aliases(vec![same_package_internal_alias]),
+            .with_package(&package),
     );
 
     assert!(
@@ -320,11 +327,13 @@ fn referenced_aliases_records_a_seeded_cross_package_alias_and_excludes_a_foreig
         current_package: Some("app".to_string()),
         ..Default::default()
     };
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_aliases(vec![public_dependency_alias, foreign_internal_alias]);
     let result = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_aliases(vec![public_dependency_alias, foreign_internal_alias]),
+            .with_package(&package),
     );
 
     // (a) The public dependency alias is seeded and, once referenced by

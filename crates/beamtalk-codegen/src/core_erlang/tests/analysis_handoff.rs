@@ -133,7 +133,7 @@ fn base_class_info(
 
 /// Real multi-file package drivers (`compile_source_with_bindings`,
 /// compiler-port's `handle_compile`) feed the *same* cross-file class list to
-/// both `AnalysisContext::with_pre_loaded_classes` (for `analyse_full`) and
+/// both `AnalysisContext::with_package` (for `analyse_full`) and
 /// `CodegenOptions::with_class_hierarchy`/`with_class_superclass_index` (for
 /// codegen) — see `write_core_erlang_with_bindings`'s own doc comment. This
 /// guards against a regression where that overlap stops being a no-op: if
@@ -160,10 +160,9 @@ fn analysed_module_skips_re_derivation_with_overlapping_cross_file_metadata() {
     let build_before = BUILD_CALL_COUNT.with(std::cell::Cell::get);
     let check_before = CHECK_MODULE_CALL_COUNT.with(std::cell::Cell::get);
 
-    let analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_classes(vec![foo_info.clone()]),
-    );
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_classes(vec![foo_info.clone()]);
+    let analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert_eq!(
         BUILD_CALL_COUNT.with(std::cell::Cell::get) - build_before,
         1
@@ -184,7 +183,7 @@ fn analysed_module_skips_re_derivation_with_overlapping_cross_file_metadata() {
 
     // The overlap must be recognised as a no-op: codegen must not fall back
     // to rebuilding the hierarchy or re-running the type checker just
-    // because `pre_class_hierarchy`/`class_superclass_index` were non-empty.
+    // because `CodegenOptions::package`/`class_superclass_index` were non-empty.
     assert_eq!(
         BUILD_CALL_COUNT.with(std::cell::Cell::get) - build_before,
         1,
@@ -358,11 +357,9 @@ fn stale_hand_off_never_reflattens_against_the_stdlib() {
         "Value subclass: Rank\n  uses: Comparable\n  field: level :: Integer = 0\n\n  \
          < other => self.level < other level\n",
     );
-    let mut analysis = analyse_full(
-        &module,
-        AnalysisContext::default()
-            .with_pre_loaded_protocol_defs(carried_protocols(&other_file, None)),
-    );
+    let package = beamtalk_core::semantic_analysis::PackageContext::new()
+        .with_protocol_defs(carried_protocols(&other_file, None));
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         first_wins_protocol_map(carried_protocols(&other_file, None)).contains_key("Comparable"),
         "test setup: the package's own Comparable is carried"

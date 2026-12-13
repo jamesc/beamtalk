@@ -14,9 +14,8 @@
 //!
 //! 1. every cell compiles through the debug `ThreadedIr` verifier and `erlc`;
 //! 2. no loop is `StateAcc`: a letrec loop is `DirectParams`, a fold `TupleAcc`;
-//! 3. with the zero-local shape put back ([`Fault::KeepValueTypeLoopGuards`] puts the planner back
-//!    on `StateAcc`) the verifier reports every cell (`StateAccLoopForLiftedGuard`): the check
-//!    that fails before the fix;
+//! 3. (the verifier rejects a value-type `StateAcc` node with any reason but
+//!    `ConditionStateEffects`: `threaded_ir/tests/class_method_scope.rs`);
 //! 4. **every gate slot has an answer.** A fold outside `SELF_THREADING_FOLDS` (`select:`,
 //!    `detect:`, `takeWhile:`, `partition:`, ...) has no `Self` slot: a field write in its body
 //!    stays the structured `FieldAssignmentInUnsupportedBlock` rejection, with a local or
@@ -28,10 +27,9 @@
 //! `stdlib/test/value_type_loop_field_body_value_position_test.bt`.
 
 use super::field_assignment_value_position::VT_HEADER;
-use super::value_type_loop_guard_lift_corpus::modes;
+use super::no_state_acc_corpus::modes;
 use super::{compile, verifier_report};
 use crate::core_erlang::CodeGenError;
-use crate::core_erlang::fault::Fault;
 
 /// Loop forms whose body (`{s}`) writes a field and no local; `e` / `i` are the block parameter.
 const SELF_THREADING: &[(&str, &str)] = &[
@@ -168,24 +166,6 @@ fn zero_local_grid_compiles_through_erlc() {
             super::codegen(&src),
         )]);
     }
-}
-
-/// Proof 3: with the planner back on `StateAcc` every cell is a verifier report.
-#[test]
-fn a_zero_local_value_type_loop_on_state_acc_is_rejected_by_the_verifier() {
-    let mut rejected = 0;
-    for cell in self_threading_cells() {
-        let src = module(&cell.method);
-        let report = verifier_report(&src, Some(Fault::KeepValueTypeLoopGuards));
-        let report = report.unwrap_or_else(|| panic!("no report for\n{}", cell.method));
-        assert!(
-            report.contains("StateAccLoopForLiftedGuard"),
-            "{report}\n{}",
-            cell.method
-        );
-        rejected += 1;
-    }
-    assert!(rejected >= 24, "{rejected}");
 }
 
 /// Proof 4: every fold outside `SELF_THREADING_FOLDS` keeps the structured rejection of a field

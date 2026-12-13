@@ -200,27 +200,11 @@ mod registry {
         /// threads its locals through the `StateAcc` map, as before BT-4116.
         /// The agreement corpus's oracle build (`fold_acc_shape_agreement`).
         ForceStateAccFold,
-        /// BT-6013: a cell scope keeps the loop guards it had before BT-6013,
-        /// so a self-send, a field write or a control-flow mutation in a loop
-        /// body sends the loop to `StateAcc` (`LoopGuards` in `plan.rs`;
-        /// `StateAccLoopForLiftedGuard`).
-        KeepCellLoopGuards,
-        /// BT-6015: put the value-type loop guards back, so a self-send, a
-        /// control-flow mutation or a conditional threaded-local write in a
-        /// value-type loop body sends the loop to `StateAcc` (`LoopGuards` in
-        /// `plan.rs`; `StateAccLoopForLiftedGuard`).
-        KeepValueTypeLoopGuards,
         /// BT-6096: a `DirectParams` letrec loop that advances the value-type
         /// `Self` drops the family's `produces` entry (its trailing fun
         /// parameter), the shape the planner guard used to hide
         /// (`DirectParamsFamilyNotCarried`).
         DropLetrecFamilyParam,
-        /// BT-6033: put the retired list-op fallback mirror back, so a loop
-        /// whose body holds a nested list op with a cross-scope mutation, or a
-        /// fold whose body ends in a destructure, is sent to `StateAcc`
-        /// (`NestedListOpCrossScope` / `DestructureAsLastExpr`;
-        /// `StateAccLoopForLiftedGuard`).
-        KeepListOpFallbackMirror,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).

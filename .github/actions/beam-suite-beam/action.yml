@@ -31,9 +31,26 @@ runs:
       shell: bash
       run: just test-stdlib
 
+    # BT-6080 (ADR 0159 decision 4): `--junit` writes the run's per-test times for
+    # the summary below. A test over the 0.5 s budget never fails the run; only
+    # the BUnit timeout (30 s) does.
     - name: Test BUnit (TestCase tests)
       shell: bash
-      run: just test-bunit
+      run: just test-bunit --junit "$RUNNER_TEMP/bunit-junit.xml"
+
+    - name: Slowest BUnit tests
+      if: always()
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ -f "$RUNNER_TEMP/bunit-junit.xml" ]; then
+          python3 -I scripts/ci/nextest_slowest.py "$RUNNER_TEMP/bunit-junit.xml" \
+            "BUnit (test-bunit, OTP ${{ inputs.otp }})" --unit class \
+            --binaries 5 --tests 15 --test-budget 0.5 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "no BUnit JUnit report to summarise"
+        fi
 
     # ADR 0111 / BT-3136: no separate "verify-threaded-ir" step. Its only
     # prerequisites are test-stdlib and test-bunit above, which run via

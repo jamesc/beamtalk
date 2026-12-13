@@ -1,5 +1,7 @@
 # ADR 0115 — Phase 1 Validation Spike Findings (BT-3216)
 
+> **Historical.** A record of the ADR 0115 Phase 1 spike, run before the ADR was implemented (done 2026-08-20). The outcome is in [ADR 0115](../ADR/0115-xref-receiver-type-key.md); the spike's probe file is gone.
+
 **Status:** complete · **Deliverable:** knowledge, not code.
 **Question:** can Phase 2 commit to ADR 0115's `recv_type` schema as written, or
 does something load-bearing not hold?

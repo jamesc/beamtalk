@@ -1,5 +1,7 @@
 # ADR 0105 — Phase 0 Spike Findings (BT-2776)
 
+> **Historical.** A record of the ADR 0105 Phase 0 spike, run before the ADR was implemented (done 2026-07-11). The outcome is in [ADR 0105](../ADR/0105-live-image-recheck-on-reload.md); the spike's test file is gone.
+
 **Status:** complete · **Branch:** `claude/bt-2776-live-recheck-spike`
 **Deliverable:** knowledge. Prove (or refute) the three Phase-0 assumptions of
 ADR 0105 (Live Image Re-Checking on Hot Reload) end-to-end for one case, plus

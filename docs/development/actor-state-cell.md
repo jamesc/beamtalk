@@ -453,8 +453,8 @@ cost of gate 3. The bracket closes it without threading (BT-4121):
   would otherwise put that stale `State` back (BT-4179).
 - **No loop that brackets admits a field write in its body (BT-4369).** Mode
   selection keeps a body with a field write off the stateless paths
-  (`select_direct_params` and `select_tuple_acc` require
-  `!has_state_effects()`), so such a loop is a `StateAcc` frame that holds a
+  (before BT-6097, `select_direct_params` and `select_tuple_acc` required
+  `!has_state_effects()`; mode selection is now `ModeChoice::select`), so such a loop is a `StateAcc` frame that holds a
   whole `State` and never brackets around the write. The rule is also checked
   independently of mode selection: every field-write lowering calls
   `note_field_write` (`lower_simple_field_write_bind`,
