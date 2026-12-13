@@ -652,11 +652,7 @@ loaded_class_index_drops_dead_pid_test() ->
     %% skipped terminate/1). We can write directly because the table is public.
     DeadPid = spawn(fun() -> ok end),
     %% Wait for the spawned process to exit so the pid is reliably dead.
-    Ref = monitor(process, DeadPid),
-    receive
-        {'DOWN', Ref, process, DeadPid, _} -> ok
-    after 1000 -> ok
-    end,
+    ok = beamtalk_test_wait:dead(DeadPid, 1000),
     ok = beamtalk_class_registry:record_loaded_class(Class, DeadPid),
     ?assertNot(sets:is_element(Class, beamtalk_class_registry:loaded_class_names())),
     ?assertNot(lists:keymember(Class, 1, beamtalk_class_registry:loaded_class_entries())),

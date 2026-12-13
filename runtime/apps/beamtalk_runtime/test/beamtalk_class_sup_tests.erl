@@ -111,16 +111,12 @@ teardown(#{
 stop_if_alive(Pid) when is_pid(Pid) ->
     case is_process_alive(Pid) of
         true ->
-            MRef = erlang:monitor(process, Pid),
             (try
                 gen_server:stop(Pid)
             catch
                 _:_ -> exit(Pid, kill)
             end),
-            receive
-                {'DOWN', MRef, process, Pid, _} -> ok
-            after 2000 -> ok
-            end;
+            beamtalk_test_wait:dead(Pid, 2000);
         false ->
             ok
     end;
