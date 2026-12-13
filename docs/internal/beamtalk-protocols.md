@@ -1,601 +1,136 @@
-# Beamtalk Network Protocols
+# Beamtalk Internal Protocols
 
-**Status:** In Progress - Core protocols defined, future extensions planned
-
-This document describes the internal protocols used for communication between Beamtalk components: the compiler daemon JSON-RPC API, the actor message protocol, and the future resolution protocol.
-
-For the CLI ↔ REPL protocol, see [repl-protocol.md](../repl-protocol.md) (the authoritative reference). For architecture context, see [beamtalk-architecture.md](../beamtalk-architecture.md).
-
----
+The protocols Beamtalk components use to talk to each other: the REPL wire
+protocol, the compiler port, the actor message protocol, and the future
+protocol.
 
 ## Overview
 
-The Beamtalk system uses three main communication protocols:
-
-```
-┌─────────────────┐         ┌─────────────────────────────────┐
-│   REPL CLI      │  TCP    │         BEAM Node               │
-│   (Rust)        │◄───────►│                                 │
-│                 │ :49152  │  ┌─────────────────────────┐    │
-└─────────────────┘         │  │   REPL Backend          │    │
-                            │  │   (beamtalk_repl.erl)   │    │
-                            │  └───────────┬─────────────┘    │
-                            │              │                  │
-                            │              │ Actor Messages   │
-                            │              ▼                  │
-                            │  ┌─────────────────────────┐    │
-                            │  │   Beamtalk Actors       │    │
-                            │  │   (gen_server)          │    │
-                            │  └─────────────────────────┘    │
-                            └─────────────────────────────────┘
-                                           ▲
-                                           │ Unix Socket
-                                           │ JSON-RPC 2.0
-┌─────────────────┐                        │
-│ Compiler Daemon │◄───────────────────────┘
-│ (Rust)          │  ~/.beamtalk/daemon.sock
-│                 │
-│ LSP, REPL, CLI  │◄─── Other Clients
-└─────────────────┘
-```
-
 | Protocol | Transport | Reference |
-|----------|-----------|-----------|
-| CLI ↔ REPL Backend | TCP (localhost:49152) | [repl-protocol.md](../repl-protocol.md) |
-| Clients ↔ Compiler Daemon | Unix socket | [Below](#compiler-daemon-protocol-json-rpc-20) |
-| Actor Messages | BEAM process messages | [Below](#actor-message-protocol) |
-| Future Resolution | BEAM process messages | [Below](#future-resolution-protocol) |
-
----
-
-## Compiler Daemon Protocol (JSON-RPC 2.0)
-
-**Transport:** Unix socket at `~/.beamtalk/daemon.sock`  
-**Format:** Newline-delimited JSON-RPC 2.0  
-**Implementation:** `crates/beamtalk-cli/src/commands/daemon.rs`
-
-### Daemon Lifecycle
-
-```bash
-# Start daemon (foreground mode)
-beamtalk daemon start --foreground
-
-# Check status
-beamtalk daemon status
-
-# Stop daemon
-beamtalk daemon stop
-```
-
-**Files:**
-- Socket: `~/.beamtalk/daemon.sock`
-- Lockfile: `~/.beamtalk/daemon.lock` (contains PID)
-
-### JSON-RPC 2.0 Framing
-
-Each message is a single JSON object on one line, terminated by newline (`\n`).
-
-**Request format:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "<method_name>",
-  "params": { ... }
-}
-```
-
-**Success response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": { ... }
-}
-```
-
-**Error response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "error": {
-    "code": -32600,
-    "message": "Invalid Request"
-  }
-}
-```
-
-### Error Codes
-
-#### Standard Codes
-
-| Code | Name | Description |
-|------|------|-------------|
-| -32700 | Parse Error | Invalid JSON |
-| -32600 | Invalid Request | Not a valid JSON-RPC request |
-| -32601 | Method Not Found | Unknown method name |
-| -32602 | Invalid Params | Invalid method parameters |
-| -32603 | Internal Error | Unexpected server-side error |
-
-#### Custom Codes
-
-Custom error codes are in the -32000 to -32099 range, reserved for implementation-defined server errors per JSON-RPC 2.0.
-
-| Code | Name | Description |
-|------|------|-------------|
-| -32001 | File Read Error | Cannot read source file from disk |
-
-### Methods
-
-#### `ping`
-
-Health check to verify daemon is running.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "ping"
-}
-```
-
-**Response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": "pong"
-}
-```
-
-#### `compile`
-
-Compile a Beamtalk source file to Core Erlang.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "compile",
-  "params": {
-    "path": "/project/src/counter.bt",
-    "source": "Actor subclass: Counter ..."
-  }
-}
-```
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `path` | string | Yes | File path (used for module name derivation) |
-| `source` | string | No | Source code. If omitted, reads from `path` |
-
-**Response (success):**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": {
-    "success": true,
-    "beam_path": null,
-    "core_erlang": "module 'counter' ...",
-    "diagnostics": [],
-    "classes": ["Counter"]
-  }
-}
-```
-
-**Response (with errors):**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": {
-    "success": false,
-    "beam_path": null,
-    "core_erlang": null,
-    "diagnostics": [
-      {
-        "message": "Unexpected token",
-        "severity": "error",
-        "start": 42,
-        "end": 45
-      }
-    ],
-    "classes": []
-  }
-}
-```
-
-#### `compile_expression`
-
-Compile a single expression for REPL evaluation.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "compile_expression",
-  "params": {
-    "source": "x := 42",
-    "module_name": "beamtalk_repl_eval_0"
-  }
-}
-```
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `source` | string | Yes | Expression source code |
-| `module_name` | string | Yes | Unique module name for this evaluation |
-
-**Response (success):**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": {
-    "success": true,
-    "core_erlang": "module 'beamtalk_repl_eval_0' ...",
-    "diagnostics": []
-  }
-}
-```
-
-#### `diagnostics`
-
-Get diagnostics (errors, warnings) for a file without full compilation.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "diagnostics",
-  "params": {
-    "path": "/project/src/counter.bt",
-    "source": "..."
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": [
-    {
-      "message": "Undefined variable: foo",
-      "severity": "error",
-      "start": 100,
-      "end": 103
-    }
-  ]
-}
-```
-
-#### `shutdown`
-
-Gracefully stop the daemon.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "shutdown"
-}
-```
-
-**Response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": null
-}
-```
-
-### Diagnostic Object
-
-```json
-{
-  "message": "Human-readable error message",
-  "severity": "error",
-  "start": 42,
-  "end": 50
-}
-```
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `message` | string | Human-readable diagnostic message |
-| `severity` | string | `"error"` or `"warning"` |
-| `start` | number | Start byte offset in source |
-| `end` | number | End byte offset in source |
-
-### Connection Example (Erlang)
-
-```erlang
-%% Connect to daemon
-{ok, Socket} = gen_tcp:connect({local, "~/.beamtalk/daemon.sock"}, 0,
-                               [binary, {active, false}, {packet, line}]),
-
-%% Send request
-Request = jsx:encode(#{
-    <<"jsonrpc">> => <<"2.0">>,
-    <<"id">> => 1,
-    <<"method">> => <<"ping">>
-}),
-gen_tcp:send(Socket, [Request, <<"\n">>]),
-
-%% Receive response
-{ok, ResponseLine} = gen_tcp:recv(Socket, 0, 5000),
-Response = jsx:decode(ResponseLine, [return_maps]),
-%% Response = #{<<"jsonrpc">> => <<"2.0">>, <<"id">> => 1, <<"result">> => <<"pong">>}
-
-gen_tcp:close(Socket).
-```
-
----
-
-## Actor Message Protocol
-
-**Transport:** BEAM process messages via `gen_server`  
-**Format:** Erlang terms  
-**Implementation:**
-- `runtime/apps/beamtalk_runtime/src/beamtalk_actor.erl`
-- `runtime/apps/beamtalk_runtime/src/beamtalk_future.erl`
-
-### Overview
-
-Every Beamtalk actor is a BEAM process running a `gen_server`. Message sends compile to either asynchronous casts (returning futures) or synchronous calls.
-
-### Async Message Format (Cast)
-
-Async messages return a future immediately. The result is delivered later via the future.
-
-**Message format:**
-```erlang
-{Selector, Args, FuturePid}
-```
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `Selector` | atom | Message selector (e.g., `increment`, `'at:put:'`) |
-| `Args` | list | Argument list |
-| `FuturePid` | pid | Future process to resolve with result |
-
-**Example:**
-```erlang
-%% Beamtalk: counter increment
-FuturePid = beamtalk_future:new(),
-gen_server:cast(CounterPid, {increment, [], FuturePid}),
-%% Returns FuturePid immediately
-
-%% Beamtalk: array at: 1 put: 'hello'
-FuturePid = beamtalk_future:new(),
-gen_server:cast(ArrayPid, {'at:put:', [1, <<"hello">>], FuturePid}),
-```
-
-### Sync Message Format (Call)
-
-Sync messages block until the result is available.
-
-**Message format:**
-```erlang
-{Selector, Args}
-```
-
-**Example:**
-```erlang
-%% Synchronous call
-Result = gen_server:call(CounterPid, {getValue, []})
-```
-
-### Message Dispatch
-
-```mermaid
-sequenceDiagram
-    participant Sender
-    participant Actor as Actor (gen_server)
-    participant Future
-
-    Note over Sender: Async message send
-    Sender->>Future: beamtalk_future:new()
-    Sender->>Actor: cast({Selector, Args, FuturePid})
-    Sender->>Sender: Continue with FuturePid
-
-    Actor->>Actor: dispatch(Selector, Args, State)
-    alt Method found
-        Actor->>Actor: Execute method
-        Actor->>Future: resolve(FuturePid, Result)
-    else Method not found
-        alt has doesNotUnderstand handler
-            Actor->>Actor: Call DNU handler
-            Actor->>Future: resolve(FuturePid, Result)
-        else no handler
-            Actor->>Future: reject(FuturePid, #beamtalk_error{kind = does_not_understand})
-        end
-    end
-```
-
-The class's generated `dispatch/4` selects the method: a `case` on the selector
-with one clause per method the class defines. Any other selector tries the
-memoised inherited compiled method, then extensions, then the superclass walk
-(`beamtalk_dispatch:super`), then the DNU handler below.
-
-### doesNotUnderstand Handler
-
-When a message selector is not found, the actor attempts to call `doesNotUnderstand:args:` if defined:
-
-The generated `dispatch/4` checks the class's `method_table/0` for
-`doesNotUnderstand:args:` and, if present, dispatches to it with
-`[Selector, Args]`. Otherwise it returns
-`{error, #beamtalk_error{kind = does_not_understand}, State}`.
-
-**Beamtalk example:**
-```
-Actor subclass: Proxy
-  state: target = nil
-
-  doesNotUnderstand: selector args: args =>
-    self.target perform: selector withArgs: args
-```
-
-### Method Return Values
-
-Methods can return one of three response tuples:
-
-| Return | Meaning |
-|--------|---------|
-| `{reply, Result, NewState}` | Method returned a value |
-| `{noreply, NewState}` | Method completed without a return value (resolves future with `nil`) |
-| `{error, Reason, State}` | Method failed (rejects future with reason) |
-
-### Actor State Structure
-
-Each actor maintains state in a map:
+|---|---|---|
+| Clients ↔ workspace (REPL, MCP, LSP, IDE) | WebSocket, JSON | [repl-protocol.md](../repl-protocol.md) (authoritative) |
+| Runtime ↔ compiler | OTP port, `{packet, 4}`, ETF | [Below](#compiler-port) |
+| Actor messages | BEAM messages to a `gen_server` | [Below](#actor-message-protocol) |
+| Futures (FFI only) | BEAM messages to a future process | [Below](#future-protocol) |
+
+There is no compiler daemon and no Unix-socket JSON-RPC protocol. The compiler
+daemon was replaced by the OTP port (ADR 0022).
+
+## REPL wire protocol
+
+`docs/repl-protocol.md` owns the format. Two points matter for internals.
+
+**Request handling (ADR 0157 Part B).** A connection serves one request at a time
+unless it sets `request_jobs` in `auth`. With it, each request other than
+`eval`, `run-entry`, `stdin`, log subscriptions, `shutdown`, `close`,
+`interrupt` and `cancel-tests` runs as a job process. Replies may arrive out of
+order, so the client matches them by `id`. `interrupt {target}` kills any live
+job by `id`. A duplicate live `id` is refused. `beamtalk_repl_jobs` holds the
+registry. See [repl-internals.md](repl-internals.md) § Request jobs.
+
+**Edits (ADR 0157 Part A).** Ops that install code (`save-method`, `save-class`,
+loads, reloads, rewrites) go through `beamtalk_workspace_edit_executor:run/2`.
+It is a single writer with no per-class locks. Each edit runs in an install job
+that an interrupt or a closed connection cannot stop part-way. See
+[repl-internals.md](repl-internals.md) § Live edits.
+
+## Compiler port
+
+**Transport:** an OTP port to the `beamtalk-compiler-port` binary
+(`crates/beamtalk-compiler-port`), `{packet, 4}` framing, ETF-encoded requests
+and replies (`crates/beamtalk-etf`).
+**Runtime side:** `runtime/apps/beamtalk_compiler/`.
+
+| Module | Job |
+|---|---|
+| `beamtalk_compiler_port` | Opens the port. One function per request kind (`compile_expression/4`, `find_senders_in_source/3`, `resolve_method_span/5`, and so on). |
+| `beamtalk_compiler_server` | `gen_server` that owns the port. Default call budget is 30 s. |
+| `beamtalk_compiler_sup` | Supervises the server. A crash budget is shared by all users. |
+| `beamtalk_build_worker` | Build-time compilation of files. |
+
+A request that exceeds the budget answers a timeout error. A port crash is
+restarted by the supervisor. The port runs the same pipeline as `beamtalk build`
+(see [semantic-analysis.md](semantic-analysis.md)).
+
+## Actor message protocol
+
+**Transport:** BEAM messages to a generated `gen_server`.
+**Implementation:** each compiled actor class generates its own callbacks
+(`crates/beamtalk-codegen/src/core_erlang/gen_server/`). Shared runtime code is in
+`runtime/apps/beamtalk_runtime/src/beamtalk_actor.erl`.
+
+Message sends are synchronous (ADR 0043). A send compiles to a `gen_server:call`.
+
+| Form | Message | Use |
+|---|---|---|
+| Call | `{Selector, Args}` | Ordinary send. Blocks until the reply. |
+| Cast | `{cast, Selector, Args}` | Fire-and-forget (`!`). The result is dropped. An error crashes the actor (ADR 0134). |
+
+The generated `dispatch` selects the method. An unknown selector tries
+inherited methods and extensions, then the superclass walk, then
+`doesNotUnderstand:args:`. With no handler it answers a
+`#beamtalk_error{kind = does_not_understand}`.
+
+`handle_call` answers `{reply, Result, NewState}`. A raised error is answered as
+a structured `#beamtalk_error{}`.
+
+### Actor state
+
+The `gen_server` state is a map. Besides the user's fields it holds the class tag
+and the class module:
 
 ```erlang
 #{
-  '__class__' => 'Counter',
-  '__methods__' => #{
-    increment => fun handle_increment/2,
-    decrement => fun handle_decrement/2,
-    getValue => fun handle_getValue/2,
-    'incrementBy:' => fun 'handle_incrementBy:'/2
-  },
-  %% User-defined state fields
-  value => 0
+  '$beamtalk_class' => 'Counter',
+  '__class_mod__'   => counter,
+  value             => 0
 }
 ```
 
----
+**Fields live in the cell (ADR 0156).** While a method runs, its fields live
+in one place: the actor-state cell, the `'$bt_actor_state'` process-dictionary
+entry. A method stores the `State` it was given in the cell on entry, reads and
+writes fields through the cell, and answers the cell as `NewState` for its
+reply. Nothing threads actor fields through method locals. Self-sends, blocks
+at home, loops and `ensure:` all see the same cell. A compiled method entered
+with no cell is a bug.
 
-## Future Resolution Protocol
+Locals a loop or conditional writes are still threaded, through the
+`Bindings` family (`StateAcc`). Value types thread `Self`. Class methods have
+no cell. The full design is in
+[actor-state-cell.md](../development/actor-state-cell.md).
 
-**Transport:** BEAM process messages  
-**Implementation:** `runtime/apps/beamtalk_runtime/src/beamtalk_future.erl`
+## Future protocol
 
-### Future States
+Futures are an **FFI-only** library (BT-5909). Ordinary Beamtalk code never
+produces one, because sends are synchronous. The compiler emits no async send
+and no `await`. Erlang code and Beamtalk code that calls the module through FFI
+can still use `runtime/apps/beamtalk_runtime/src/beamtalk_future.erl`.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: new()
-    Pending --> Resolved: resolve(Value)
-    Pending --> Rejected: reject(Reason)
-    Resolved --> [*]: 5 min timeout
-    Rejected --> [*]: 5 min timeout
-```
+A future is a process with three states: pending, resolved, rejected. A
+completed future ends after 5 minutes. A pending future nobody settles is
+rejected after an hour.
 
-### Messages to Future Process
+| Message to the future | Meaning |
+|---|---|
+| `{resolve, Value}` | Move to resolved |
+| `{reject, Reason}` | Move to rejected |
+| `{await, Pid}` / `{await, Pid, Timeout}` | Ask to be told when done |
+| `{add_callback, resolved \| rejected, Fun}` | Run `Fun` when it settles |
 
-| Message | Description |
-|---------|-------------|
-| `{resolve, Value}` | Transition to resolved state with Value |
-| `{reject, Reason}` | Transition to rejected state with Reason |
-| `{await, Pid}` | Register Pid to be notified when complete |
-| `{await, Pid, Timeout}` | Register Pid with timeout (milliseconds) |
-| `{add_callback, resolved, Fun}` | Register callback for resolved state |
-| `{add_callback, rejected, Fun}` | Register callback for rejected state |
-
-### Messages from Future Process
-
-| Message | Description |
-|---------|-------------|
-| `{future_resolved, FuturePid, Value}` | Future was resolved with Value |
-| `{future_rejected, FuturePid, Reason}` | Future was rejected with Reason |
+| Message from the future | Meaning |
+|---|---|
+| `{future_resolved, FuturePid, Value}` | Resolved |
+| `{future_rejected, FuturePid, Reason}` | Rejected |
 | `{future_timeout, FuturePid}` | Await timed out |
 
-### Await Sequence
-
-```mermaid
-sequenceDiagram
-    participant Waiter
-    participant Future
-
-    Waiter->>Future: {await, self()}
-    
-    alt Future pending
-        Note over Future: Add to waiters list
-        Note over Future: Later: resolve/reject happens
-        Future->>Waiter: {future_resolved, FuturePid, Value}
-    else Future already resolved
-        Future->>Waiter: {future_resolved, FuturePid, Value}
-    else Future already rejected
-        Future->>Waiter: {future_rejected, FuturePid, Reason}
-    end
-```
-
-### Await with Timeout
-
-```erlang
-%% Request await with 5 second timeout
-FuturePid ! {await, self(), 5000},
-
-receive
-    {future_resolved, FuturePid, Value} ->
-        {ok, Value};
-    {future_rejected, FuturePid, Reason} ->
-        {error, Reason};
-    {future_timeout, FuturePid} ->
-        {error, timeout}
-after 5000 ->
-    {error, timeout}
-end.
-```
-
-### Callback Registration
-
-```erlang
-%% Register callbacks (non-blocking)
-FuturePid ! {add_callback, resolved, fun(Value) ->
-    io:format("Got value: ~p~n", [Value])
-end},
-FuturePid ! {add_callback, rejected, fun(Reason) ->
-    io:format("Got error: ~p~n", [Reason])
-end}.
-```
-
-Callbacks are executed in a separate spawned process to avoid blocking the future.
-
-### Future Lifecycle
-
-1. **Creation**: `beamtalk_future:new()` spawns a new process in `pending` state
-2. **Resolution**: Either `resolve(Value)` or `reject(Reason)` transitions state
-3. **Notification**: All registered waiters and callbacks are notified
-4. **Cleanup**: After 5 minutes of inactivity in resolved/rejected state, process terminates
-5. **Garbage Collection**: BEAM GC cleans up when no references remain
-
-### Usage Example
-
-```erlang
-%% Create and resolve
-Future = beamtalk_future:new(),
-spawn(fun() ->
-    Result = expensive_computation(),
-    beamtalk_future:resolve(Future, Result)
-end),
-
-%% Await result (blocking)
-Value = beamtalk_future:await(Future),
-
-%% Or with timeout
-case beamtalk_future:await(Future, 5000) of
-    {ok, Value} -> handle_success(Value);
-    {error, timeout} -> handle_timeout();
-    {error, Reason} -> handle_error(Reason)
-end.
-```
-
----
+Use the API (`new/0`, `resolve/2`, `reject/2`, `await/1,2`, `when_resolved/2`,
+`when_rejected/2`), not raw messages. The REPL still awaits a future value it
+is handed.
 
 ## References
 
-- [JSON-RPC 2.0 Specification](https://www.jsonrpc.org/specification)
-- [Erlang gen_server Behaviour](https://www.erlang.org/doc/man/gen_server.html)
-- [Beamtalk Architecture](../beamtalk-architecture.md)
+- [repl-protocol.md](../repl-protocol.md)
+- [ADR 0022: Embedded compiler via OTP port](../ADR/0022-embedded-compiler-via-otp-port.md)
+- [ADR 0043](../ADR/0043-sync-by-default-actor-messaging.md), [ADR 0134](../ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)
+- [ADR 0156](../ADR/0156-single-home-for-actor-state-in-compiled-methods.md), [ADR 0157](../ADR/0157-one-owner-for-live-image-edits-and-request-jobs.md)

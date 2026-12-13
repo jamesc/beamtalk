@@ -1,5 +1,7 @@
 # Core Erlang Compilation Verification Coverage Analysis
 
+> **Historical.** A record of the compile-test coverage when the snapshot suite was first counted; its operator and future claims are out of date. Superseded by [ADR 0159](../ADR/0159-how-tests-are-built-split-and-run.md) and `docs/development/testing-strategy.md`.
+
 **Status:** Test case count grows continuously — derive it rather than trust a
 baked-in number (see below).
 
