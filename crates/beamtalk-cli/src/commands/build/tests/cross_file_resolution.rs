@@ -376,7 +376,7 @@ fn test_cross_file_alias_resolution_no_false_type_mismatch() {
             hierarchy: ClassHierarchyContext {
                 class_module_index,
                 class_superclass_index,
-                // No pre_loaded_aliases — reproduces the pre-fix gap.,
+                // No `with_aliases` — reproduces the pre-fix gap.
                 package: beamtalk_core::semantic_analysis::PackageContext::new()
                     .with_classes(all_class_infos)
                     .into_shared(),

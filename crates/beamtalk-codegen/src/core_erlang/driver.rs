@@ -190,7 +190,7 @@ fn generate_prepared(
     // one package in scope declares — every cross-file/dependency/ambient
     // declaration plus this unit's own classes. Each producer (batch build,
     // `beamtalk test`, path dependencies, REPL, `compile:source:`) already
-    // hands its whole scope in through `with_class_hierarchy`, so the signal
+    // hands its whole scope in through `with_package`, so the signal
     // needs no per-producer plumbing.
     //
     // The unit's own package is the one its module name encodes (what its
