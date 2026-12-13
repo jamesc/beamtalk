@@ -34,6 +34,7 @@ use beamtalk_package::lint_pipeline::find_package_root;
 use beamtalk_package::manifest;
 
 mod execution;
+mod junit;
 use execution::{TestResults, execute_tests};
 
 /// Per-package class module indexes: package root → (`class_module_index`, `class_superclass_index`).
@@ -768,6 +769,9 @@ struct TestPipeline {
     /// (`beamtalk_test_runner:profile_run/1`) and the report is printed, or
     /// carried in the JSON document.
     profile: bool,
+    /// BT-6080: `beamtalk test --junit PATH`: the `BUnit` run is also written
+    /// there as `JUnit` XML, for the CI slowest-test summary.
+    junit: Option<Utf8PathBuf>,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -855,6 +859,7 @@ pub fn run_tests(
     quiet: bool,
     raw_mfa: bool,
     profile: bool,
+    junit: Option<Utf8PathBuf>,
     format: super::OutputFormat,
 ) -> Result<()> {
     info!("Starting BUnit test run");
@@ -890,6 +895,7 @@ pub fn run_tests(
     pipeline.optimize_beam = optimize.optimize;
     pipeline.raw_mfa = raw_mfa;
     pipeline.profile = profile;
+    pipeline.junit = junit;
     pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
@@ -1325,6 +1331,7 @@ fn initialize_pipeline(
         jobs,
         raw_mfa: false,
         profile: false,
+        junit: None,
         format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
@@ -2088,6 +2095,13 @@ fn report_results(
     start_time: Instant,
     quiet: bool,
 ) -> Result<()> {
+    // BT-6080: written before any failure bails, so a failed run still reports.
+    if let (Some(path), Some(bunit)) = (&pipeline.junit, &results.bunit) {
+        // A report that cannot be written must not hide the test outcome.
+        if let Err(e) = fs::write(path, junit::render(bunit)) {
+            eprintln!("warning: could not write JUnit report '{path}': {e}");
+        }
+    }
     let mut failed_details = Vec::new();
     let mut total_tests: usize = 0;
     let mut total_passed: usize = 0;

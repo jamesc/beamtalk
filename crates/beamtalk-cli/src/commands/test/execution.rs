@@ -58,6 +58,8 @@ pub(super) struct TestResultDetail {
     /// The runner's structured stack frames for a failure, passed through
     /// verbatim to `--format json` (`None` when none were captured).
     pub(super) frames: Option<serde_json::Value>,
+    /// Seconds the test took, as the runner measured it (BT-6080).
+    pub(super) duration: Option<f64>,
 }
 
 /// Parsed per-module `EUnit` output sections, split by `NATIVE_EUNIT_DONE` markers.
@@ -289,12 +291,14 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
             let status = t["status"].as_str().unwrap_or("unknown").to_string();
             let error = t["error"].as_str().map(String::from);
             let frames = t.get("frames").filter(|f| f.is_array()).cloned();
+            let duration = t["duration"].as_f64();
             TestResultDetail {
                 name,
                 class,
                 status,
                 error,
                 frames,
+                duration,
             }
         })
         .collect();
