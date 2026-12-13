@@ -561,17 +561,38 @@ def cmd_unpack_build(args):
 
 @contextlib.contextmanager
 def extracted(archive):
-    """The flags that make a nextest `list` or `run` read ARCHIVE, extracted into a private directory.
+    """The flags that make a nextest `list` or `run` use the tests of ARCHIVE, extracted privately.
 
-    Not into the checkout: extracting over target/debug would replace the shipped binaries
+    Not over the checkout: extracting over target/debug would replace the shipped binaries
     (`bins`) with the archive's, which carry the test features (BT-4749), and `just ci` runs
     groups side by side that exec them (a write to a running binary fails with ETXTBSY). The
     workspace stays at the same path, so the `env!("CARGO_BIN_EXE_...")` and
     `CARGO_MANIFEST_DIR` paths baked into the test binaries name the tree's own `bins`.
+
+    The archive holds `beamtalk` and a few more binaries but not `beamtalk-compiler-port`, and
+    the tests (and the `beamtalk` they spawn) find their helper binaries next to themselves, so
+    the shipped five are linked into the extracted `target/debug`, replacing the archive's.
+    nextest then runs from the extracted metadata, which keeps the links (a second extraction
+    would write through them).
     """
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="nextest-", dir=ROOT / "target") as into:
-        yield ["--archive-file", str(archive), "--extract-to", into, "--workspace-remap", str(ROOT)]
+        proc = subprocess.run(
+            resolve(["cargo", "nextest", "list", "--archive-file", str(archive), "--extract-to", into,
+                     "--workspace-remap", str(ROOT), "--list-type", "binaries-only"]),
+            stdout=subprocess.DEVNULL)
+        if proc.returncode != 0:
+            sys.exit(proc.returncode)
+        debug = Path(into) / "target" / "debug"
+        for b in BUNDLE_BINS:
+            link = debug / f"{b}{EXE}"
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            os.symlink(ROOT / "target" / "debug" / f"{b}{EXE}", link)
+        meta = Path(into) / "target" / "nextest"
+        yield ["--binaries-metadata", str(meta / "binaries-metadata.json"),
+               "--cargo-metadata", str(meta / "cargo-metadata.json"),
+               "--target-dir-remap", str(Path(into) / "target"), "--workspace-remap", str(ROOT)]
 
 
 NEXTEST_RUN = ["--no-fail-fast", "--status-level", "fail", "--final-status-level", "fail"]
