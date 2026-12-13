@@ -87,7 +87,10 @@ jobs:
         if: steps.stale.outputs.skip != 'true'
         run: |
           mkdir -p "$CONTEXT_DIR"
-          pr="$(gh pr view "$BRANCH" --repo "$REPO" --json number --jq .number)"
+          if ! pr="$(gh pr view "$BRANCH" --repo "$REPO" --json number --jq .number)" || [ -z "$pr" ]; then
+            echo "::error::could not find a pull request for branch $BRANCH"
+            exit 1
+          fi
           if ! gh pr view "$pr" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx 'n8n'; then
             echo "::error::pull request #$pr is not labelled n8n; the factory only works on labelled PRs"
             exit 1
@@ -107,8 +110,15 @@ jobs:
           gh pr checks "$pr" --repo "$REPO" > "$CONTEXT_DIR/checks.txt" || true
 
           : > "$CONTEXT_DIR/ci-failures.log"
-          for run in $(gh run list --repo "$REPO" --commit "$REPORTED_SHA" \
-                         --status failure --json databaseId --jq '.[].databaseId'); do
+          # A failed listing must be visible: otherwise the agent gets an empty log
+          # and cannot see what CI reported.
+          if ! failed_runs="$(gh run list --repo "$REPO" --commit "$REPORTED_SHA" \
+                                --status failure --json databaseId --jq '.[].databaseId')"; then
+            echo "::warning::could not list failed CI runs; ci-failures.log may be incomplete"
+            echo "(the failed CI runs could not be listed; rely on checks.txt)" >> "$CONTEXT_DIR/ci-failures.log"
+            failed_runs=""
+          fi
+          for run in $failed_runs; do
             echo "===== failed run $run =====" >> "$CONTEXT_DIR/ci-failures.log"
             gh run view "$run" --repo "$REPO" --log-failed 2>/dev/null \
               | tail -c 150000 >> "$CONTEXT_DIR/ci-failures.log" || true
