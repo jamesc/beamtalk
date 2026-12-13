@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** REPL — Client Communication
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -22,6 +23,9 @@ const CLOSE_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 /// REPL client that wraps [`ProtocolClient`] with REPL-specific operations.
 pub(crate) struct ReplClient {
     inner: ProtocolClient,
+    /// The `workspaces/` directory the node-identity check reads port files
+    /// from (`BeamtalkPaths::workspaces_base_dir`), kept for reconnects.
+    workspaces_root: PathBuf,
     /// Session ID assigned by the server
     session_id: Option<String>,
     /// Host address for this connection
@@ -41,8 +45,14 @@ pub(crate) struct ReplClient {
 
 impl ReplClient {
     /// Connect to the REPL backend.
-    pub(crate) fn connect(host: &str, port: u16, cookie: &str) -> Result<Self> {
+    pub(crate) fn connect(
+        workspaces_root: &Path,
+        host: &str,
+        port: u16,
+        cookie: &str,
+    ) -> Result<Self> {
         Self::connect_with_handshake_timeout(
+            workspaces_root,
             host,
             port,
             cookie,
@@ -57,12 +67,14 @@ impl ReplClient {
     /// handshake completes the connection has no read timeout (evals can run
     /// arbitrarily long).
     pub(crate) fn connect_with_handshake_timeout(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
         handshake_timeout: Duration,
     ) -> Result<Self> {
         let inner = ProtocolClient::connect_with_handshake_timeout(
+            workspaces_root,
             host,
             port,
             cookie,
@@ -75,6 +87,7 @@ impl ReplClient {
 
         Ok(Self {
             inner,
+            workspaces_root: workspaces_root.to_path_buf(),
             session_id,
             host: host.to_string(),
             port,
@@ -98,16 +111,19 @@ impl ReplClient {
     /// shares that session's bindings and eval queue instead of getting its own.
     /// An unknown, ended or malformed id is a structured error from the node.
     pub(crate) fn connect_joined(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
         session: &str,
     ) -> Result<Self> {
-        let inner = ProtocolClient::connect_join(host, port, cookie, None, session)?;
+        let inner =
+            ProtocolClient::connect_join(workspaces_root, host, port, cookie, None, session)?;
         let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
         Ok(Self {
             inner,
+            workspaces_root: workspaces_root.to_path_buf(),
             session_id,
             host: host.to_string(),
             port,
@@ -132,6 +148,7 @@ impl ReplClient {
         let requested_session = self.session_id.clone();
         for attempt in 1..=max_retries {
             match ProtocolClient::connect_with_resume(
+                &self.workspaces_root,
                 &self.host,
                 self.port,
                 &self.cookie,
@@ -377,6 +394,7 @@ impl ReplClient {
         };
         let interrupt_req = self.interrupt_request(Some(target));
         match ProtocolClient::connect_with_resume(
+            &self.workspaces_root,
             &self.host,
             self.port,
             &self.cookie,
@@ -404,6 +422,7 @@ impl ReplClient {
         let interrupt_req = self.interrupt_request(target);
         // Open a new connection and send interrupt — best effort
         if let Ok(mut interrupt_client) = ProtocolClient::connect_with_resume(
+            &self.workspaces_root,
             &self.host,
             self.port,
             &self.cookie,
@@ -457,8 +476,14 @@ impl ReplClient {
         if self.session_id.as_deref() == Some(session) {
             return Ok(());
         }
-        let joined =
-            ProtocolClient::connect_join(&self.host, self.port, &self.cookie, None, session)?;
+        let joined = ProtocolClient::connect_join(
+            &self.workspaces_root,
+            &self.host,
+            self.port,
+            &self.cookie,
+            None,
+            session,
+        )?;
         // Leave the old session: `close` stops a plain one, and only disconnects
         // this shell from one it shares.
         self.close_session();
@@ -555,8 +580,8 @@ impl ReplClient {
 mod tests {
     use super::*;
     use crate::commands::test_support::{
-        answer_describe, closed_port, fake_node_handshake, read_auth_frame, read_json, send_json,
-        spawn_auth_error_server, spawn_auth_ok_server,
+        answer_describe, closed_port, empty_workspaces_root as empty_root, fake_node_handshake,
+        read_auth_frame, read_json, send_json, spawn_auth_error_server, spawn_auth_ok_server,
     };
     use std::net::TcpListener;
     use tungstenite::Message;
@@ -566,7 +591,8 @@ mod tests {
         // `closed_port` never has a listener (BT-4058): no bind/drop
         // window for a parallel test to steal the port through, so one
         // attempt is deterministic — this replaces the BT-3628 retry loop.
-        let Err(err) = ReplClient::connect("127.0.0.1", closed_port(), "cookie") else {
+        let Err(err) = ReplClient::connect(&empty_root(), "127.0.0.1", closed_port(), "cookie")
+        else {
             panic!("expected connect to fail against an unbound port");
         };
         assert!(err.to_string().contains("Failed to connect"), "got: {err}");
@@ -587,6 +613,7 @@ mod tests {
             let _ = release_rx.recv();
         });
         let result = ReplClient::connect_with_handshake_timeout(
+            &empty_root(),
             "127.0.0.1",
             port,
             "cookie",
@@ -612,6 +639,7 @@ mod tests {
             let _ = release_rx.recv();
         });
         let result = ReplClient::connect_with_handshake_timeout(
+            &empty_root(),
             "127.0.0.1",
             port,
             "cookie",
@@ -628,7 +656,7 @@ mod tests {
     #[test]
     fn connect_with_bad_cookie_surfaces_auth_error_message() {
         let port = spawn_auth_error_server("bad cookie");
-        let Err(err) = ReplClient::connect("127.0.0.1", port, "wrong-cookie") else {
+        let Err(err) = ReplClient::connect(&empty_root(), "127.0.0.1", port, "wrong-cookie") else {
             panic!("expected connect to fail on auth_error");
         };
         assert!(err.to_string().contains("bad cookie"));
@@ -669,7 +697,8 @@ mod tests {
                 answer_describe(&mut ws, &req, Some(&versions));
             }
         });
-        let _client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let _client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let auth = rx
             .recv_timeout(Duration::from_secs(10))
             .expect("auth frame");
@@ -680,7 +709,8 @@ mod tests {
     #[test]
     fn connect_success_assigns_server_session_id() {
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         assert_eq!(client.session_id(), Some("sess-test"));
     }
 
@@ -695,7 +725,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client.eval("21 + 21").expect("eval should succeed");
         assert_eq!(resp.value, Some(serde_json::json!("42")));
     }
@@ -711,7 +742,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client.list_actors().expect("list_actors should succeed");
         assert!(resp.actors.is_some_and(|a| a.is_empty()));
     }
@@ -731,7 +763,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client.close_session();
         assert!(
             close_seen.load(Ordering::SeqCst),
@@ -743,7 +776,8 @@ mod tests {
     #[test]
     fn close_session_returns_when_the_node_never_answers() {
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let started = std::time::Instant::now();
         client.close_session();
         assert!(
@@ -775,7 +809,8 @@ mod tests {
                     ));
                 }
             });
-            let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client =
+                ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
             let result = match op {
                 "eval" => client.eval("Counter increment"),
                 "unload" => client.unload("Counter"),
@@ -814,7 +849,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client
             .list_actors()
             .expect("a read op is retried transparently");
@@ -827,7 +863,8 @@ mod tests {
     #[test]
     fn a_reconnect_inside_send_request_refreshes_session_state() {
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client.last_eval_id = Some("msg-ab12cd34-001".to_string());
         client.sync_after_reconnect();
         assert!(client.last_eval_id.is_some(), "same session: kept");
@@ -844,7 +881,8 @@ mod tests {
     #[test]
     fn interrupt_names_this_shells_last_eval_never_a_peers() {
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let session = client.session_id().expect("session").to_string();
         // Nothing sent yet: `:interrupt` carries no target.
         let req = client.interrupt_request(client.last_eval_id.as_deref());
@@ -865,7 +903,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         // It names this shell's own eval, so it needs one.
         client.last_eval_id = Some("msg-ab12cd34-001".to_string());
         assert!(client.interrupt().expect("interrupt should succeed"));
@@ -881,7 +920,8 @@ mod tests {
                 let _ = tx.send(op.to_string());
             }
         });
-        let client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         assert!(
             !client.interrupt().expect("no eval is not an error"),
             "nothing of this shell's to interrupt"
@@ -895,7 +935,8 @@ mod tests {
     #[test]
     fn a_resumed_reconnect_keeps_the_eval_id() {
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client.last_eval_id = Some("msg-ab12cd34-001".to_string());
         // Resumed (the fake node keeps one session id): the id still names our eval.
         assert!(client.reconnect().expect("reconnect"));
@@ -907,7 +948,8 @@ mod tests {
         // The fake server always assigns "sess-test", so a reconnect that
         // requests that same session id back reports `resumed == true`.
         let port = spawn_auth_ok_server(|_req, _ws| {});
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         assert_eq!(client.session_id(), Some("sess-test"));
 
         let resumed = client.reconnect().expect("reconnect should succeed");
@@ -933,7 +975,8 @@ mod tests {
                 answer_describe(&mut ws, &req, Some(&versions));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", handler_port, "cookie").expect("connect");
+        let mut client = ReplClient::connect(&empty_root(), "127.0.0.1", handler_port, "cookie")
+            .expect("connect");
         accepted.join().expect("server thread");
         // The server thread is gone, so its port is free again — and a
         // parallel test could grab it before the retries below run (BT-4058).
@@ -981,7 +1024,8 @@ mod tests {
                 _ => {}
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
 
         let interrupted = Arc::new(AtomicBool::new(true));
         let resp = client
@@ -1013,7 +1057,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client
             .load_project("/tmp/some-project")
             .expect("load_project should succeed");
@@ -1037,7 +1082,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client
             .load_project_opts("/tmp/some-project", true)
             .expect("load_project_opts should succeed");
@@ -1055,7 +1101,8 @@ mod tests {
                 ));
             }
         });
-        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let mut client =
+            ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client.unload("Counter").expect("unload should succeed");
         assert_eq!(resp.value, Some(serde_json::json!("Counter")));
     }

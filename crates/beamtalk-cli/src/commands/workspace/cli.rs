@@ -798,7 +798,12 @@ fn list_sessions(
     let node_info = super::get_node_info(paths, workspace_id)?
         .ok_or_else(|| miette::miette!("no node info for workspace '{workspace_id}'"))?;
     let cookie = super::read_workspace_cookie(paths, workspace_id)?;
-    let mut client = ReplClient::connect(node_info.connect_host(), port, &cookie)?;
+    let mut client = ReplClient::connect(
+        &paths.workspaces_base_dir()?,
+        node_info.connect_host(),
+        port,
+        &cookie,
+    )?;
     let own = client.session_id().map(String::from);
     let response = client.send_request(&beamtalk_repl_protocol::RequestBuilder::sessions());
     client.close_session();

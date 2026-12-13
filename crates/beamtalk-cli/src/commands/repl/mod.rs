@@ -507,7 +507,12 @@ pub fn run(
     };
 
     // Connect to REPL backend
-    let mut client = connect_with_retries(&connect_host, connect_port, &cookie)?;
+    let mut client = connect_with_retries(
+        &paths.workspaces_base_dir()?,
+        &connect_host,
+        connect_port,
+        &cookie,
+    )?;
 
     println!("Connected to REPL backend on port {connect_port}.");
     if let Some(session_id) = client.session_id() {
@@ -880,7 +885,13 @@ pub(crate) fn repl_loop(
 ) -> Result<()> {
     let mut input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         LineSource::editor(
-            ReplHelper::new(host, port, cookie, client.session_id()),
+            ReplHelper::new(
+                &paths.workspaces_base_dir()?,
+                host,
+                port,
+                cookie,
+                client.session_id(),
+            ),
             history_path(paths, env)?,
         )?
     } else {

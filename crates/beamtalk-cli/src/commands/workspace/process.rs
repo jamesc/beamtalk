@@ -529,7 +529,7 @@ fn wait_for_tcp_ready(
     // if ProtocolClient::connect's error were discarded.
     let mut last_ws_err: Option<String> = None;
     for attempt in 0..WS_HEALTH_RETRIES {
-        match ProtocolClient::connect_in(
+        match ProtocolClient::connect(
             &workspaces_base_dir(paths)?,
             host,
             port,
