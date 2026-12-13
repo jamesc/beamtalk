@@ -46,6 +46,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_NO_FILE_LOG` | `1` disables the workspace file logger (`workspace.log`). |
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
 | `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. The Windows `test-runtime` recipe sets it (BT-5865). |
+| `BEAMTALK_EUNIT_SUREFIRE_DIR` | Set, `runtime/rebar.config.script` makes `rebar3 eunit` also write a surefire XML per module into this directory. `just test-isolation-groups-shadow` uses it to compare the test cases with the node-group run (BT-6078). |
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
 | `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
@@ -156,6 +157,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `E2E_DEBUG` | Prints REPL protocol test output. |
 | `BUNIT_COVER` | When set, `beamtalk test` instruments the Beamtalk app ebins with `cover` for the BUnit run. |
 | `STDLIB_COVER` | When set, the stdlib test run is `cover`-instrumented. |
+| `EUNIT_ISOLATION_GROUPS` | Node-group count of `eunit-isolation.escript groups`; default the number of available logical processors. |
 | `EUNIT_ISOLATION_JOBS` | Job count of `scripts/ci/eunit-isolation.escript`; default `min(4, available logical processors)`. |
 | `PHX_PLAYWRIGHT` | Selects the Playwright browser suite in LiveView tests. |
 | `PLAYWRIGHT_HEADLESS` | `false` runs the browser suite headed. |
