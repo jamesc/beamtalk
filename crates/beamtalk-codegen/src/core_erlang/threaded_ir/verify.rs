@@ -1478,22 +1478,47 @@ pub(in crate::core_erlang) struct ConditionWriteSite {
 ///
 /// The inline form is a bare `fun`. The actor-closure lowering
 /// (`with_actor_closure`) is the only thing that puts a `let _ASCapture = ...
-/// in` ahead of one, so a lowered block that opens with it was built as a
-/// closure.
+/// in` ahead of one, so a lowered block whose first two leaves are `let ` and
+/// an `_ASCapture` variable was built as a closure. Only the head of the
+/// `Document` is read, so the check costs O(1) however deep the loops nest.
 pub(in crate::core_erlang) fn verify_inlined_loop_block(
     lowered: &beamtalk_cerl_doc::Document<'static>,
     construct: &'static str,
     block: &'static str,
     at: Span,
 ) -> Option<VerifyError> {
-    lowered
-        .to_pretty_string()
-        .starts_with("let _ASCapture")
-        .then_some(VerifyError::InlinedLoopBlockOnApiPath {
+    use beamtalk_cerl_doc::Document;
+
+    /// The first `want` text leaves of `doc`, in order (empty documents skipped).
+    fn leading_leaves<'d>(doc: &'d Document<'static>, out: &mut Vec<&'d str>, want: usize) {
+        if out.len() >= want {
+            return;
+        }
+        match doc {
+            Document::Str(s) if !s.is_empty() => out.push(s),
+            Document::Owned(s) if !s.is_empty() => out.push(s),
+            Document::Vec(parts) => {
+                for part in parts {
+                    leading_leaves(part, out, want);
+                    if out.len() >= want {
+                        break;
+                    }
+                }
+            }
+            Document::Nest(_, inner) => leading_leaves(inner, out, want),
+            _ => {}
+        }
+    }
+
+    let mut head = Vec::with_capacity(2);
+    leading_leaves(lowered, &mut head, 2);
+    (head.len() == 2 && head[0] == "let " && head[1].starts_with("_ASCapture")).then_some(
+        VerifyError::InlinedLoopBlockOnApiPath {
             construct,
             block,
             at,
-        })
+        },
+    )
 }
 
 /// BT-4584, [`VerifyError::ConditionWriteNotInMap`] over one carried loop

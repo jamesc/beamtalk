@@ -42,10 +42,12 @@ const BODIES: [&str; 6] = [
     "self.m := self.n * 2. self.n := self.m - 1",
 ];
 
-/// `(source, selector, touches_field)` for every cell of the grid. A loop whose
+/// `(source, selector, touches_field, closure_free)` for every cell of the grid;
+/// `closure_free` is false for a body that holds a real closure of its own
+/// (which legitimately keeps the API path). A loop whose
 /// blocks read or write no field never captures the cell (no capture is
 /// emitted for an unused closure), so there is nothing for the check to reject.
-fn programs() -> Vec<(String, &'static str, bool)> {
+fn programs() -> Vec<(String, &'static str, bool, bool)> {
     let mut out = Vec::new();
     for selector in LOOPS {
         for body in BODIES {
@@ -58,6 +60,7 @@ fn programs() -> Vec<(String, &'static str, bool)> {
                     ),
                     selector,
                     body.contains("self."),
+                    true,
                 ));
                 continue;
             }
@@ -69,7 +72,54 @@ fn programs() -> Vec<(String, &'static str, bool)> {
                     ),
                     selector,
                     cond.contains("self.") || body.contains("self."),
+                    true,
                 ));
+            }
+        }
+    }
+    out.extend(scope_branch_programs());
+    out
+}
+
+/// Moving a loop block from closure scope to method scope also switches the
+/// branches inside it that test `in_method_cell_mode()`: a sealed class's
+/// self-send is bound statically, a block-local assignment goes through
+/// `threaded_expression`, producers (`inject:into:`, `on:do:`, `ensure:`, `^`)
+/// see an `Actor` rather than a `Class` root, and `fieldAt:` / `hasField:` read
+/// the cell. One program per branch, each in a plain loop (`whileTrue:`,
+/// `whileFalse:` and `repeat`), over an unsealed and a sealed `Probe`.
+fn scope_branch_programs() -> Vec<(String, &'static str, bool, bool)> {
+    let bodies = [
+        // sealed self-send beside a field write
+        "self.n := self tick + 1",
+        // a block temp assigned in the body
+        "t := self.n. self.n := t + 1",
+        // a producer writing a block temp
+        "self.n := (#(1, 2) inject: 0 into: [:a :b | a + b + self.n])",
+        // a nested loop
+        "[self.m < 3] whileTrue: [self.m := self.m + 1]. self.n := self.m",
+        // protected regions
+        "[self.n := self.n + 1] on: Error do: [:e | 0]",
+        "[self.n := self.n + 1] ensure: [self.m := self.m + 1]",
+        // a non-local return from the body
+        "self.n := self.n + 1. self.n > 9 ifTrue: [^ self.n]",
+        // reflection on the cell
+        "self fieldAt: #n put: (self fieldAt: #m) + 1",
+        "(self hasField: #n) ifTrue: [self.n := self.n + 1]",
+    ];
+    let mut out = Vec::new();
+    for sealed in ["", "sealed "] {
+        let pre = format!("{sealed}Actor subclass: Probe\n  state: n = 0\n  state: m = 0\n\n");
+        for body in bodies {
+            for selector in LOOPS {
+                let src = if selector == "repeat" {
+                    format!("{pre}  tick => self.n\n\n  run =>\n    [{body}] repeat\n    self.n\n")
+                } else {
+                    format!(
+                        "{pre}  tick => self.n\n\n  run =>\n    [self.n < 5] {selector} [{body}]\n    self.n\n"
+                    )
+                };
+                out.push((src, selector, true, false));
             }
         }
     }
@@ -109,14 +159,14 @@ fn binds_a_loop_fun_through_a_capture(out: &str) -> bool {
 #[test]
 fn inlined_loop_blocks_use_the_inline_cell_form() {
     let mut plain = 0;
-    for (src, selector, _) in programs() {
+    for (src, selector, _, closure_free) in programs() {
         assert_eq!(report(&src, None), None, "{src}");
         let out = codegen(&src);
         assert!(
             !binds_a_loop_fun_through_a_capture(&out),
             "{selector}: a loop block was lowered as a closure:\n{src}\n{out}"
         );
-        if out.contains("_CondFun@") || out.contains("_BodyFun@") {
+        if closure_free && (out.contains("_CondFun@") || out.contains("_BodyFun@")) {
             plain += 1;
             // No per-iteration runtime API call: the only API path left in
             // these methods is the method's own entry/exit bracket.
@@ -130,8 +180,8 @@ fn inlined_loop_blocks_use_the_inline_cell_form() {
 
 #[test]
 fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
-    let mut rejected = 0;
-    for (src, selector, touches_field) in programs() {
+    let (mut rejected, mut scope_rejected) = (0, 0);
+    for (src, selector, touches_field, closure_free) in programs() {
         let out = codegen(&src);
         if !touches_field || !(out.contains("_CondFun@") || out.contains("_BodyFun@")) {
             continue; // threaded lowering, or no field access: nothing to reject
@@ -139,14 +189,26 @@ fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
         match report(&src, Some(Fault::InlinedLoopBlockAsClosure)) {
             Some(r) => {
                 assert!(r.contains("InlinedLoopBlockOnApiPath"), "{r}\n{src}");
-                rejected += 1;
+                if closure_free {
+                    rejected += 1;
+                } else {
+                    scope_rejected += 1;
+                }
             }
+            // A scope-branch cell whose loop lowers through another
+            // generator (a self-send or a producer in the body threads the
+            // loop) never reaches `inlined_block_doc`; the base grid must.
+            None if !closure_free => {}
             None => panic!("{selector}: not rejected:\n{src}"),
         }
     }
     assert!(
         rejected > 20,
         "{rejected} cells rejected: the grid is vacuous"
+    );
+    assert!(
+        scope_rejected > 10,
+        "{scope_rejected} scope-branch cells rejected: those axes are vacuous"
     );
 }
 
@@ -184,7 +246,7 @@ fn every_cell_of_the_grid_compiles_through_erlc() {
     let compiled: Vec<(String, String)> = programs()
         .into_iter()
         .enumerate()
-        .map(|(i, (src, selector, _))| (format!("{selector}#{i}"), codegen(&src)))
+        .map(|(i, (src, selector, _, _))| (format!("{selector}#{i}"), codegen(&src)))
         .collect();
     super::assert_all_compile_through_erlc(&compiled);
 }
