@@ -719,6 +719,18 @@ jobs:
     if: needs.check-activity.outputs.has_commits == 'true'
     uses: ./.github/workflows/otp-window.yml
 
+  # ─── Full-environment tier (BT-6049) ────────────────────────────────
+  # test-cluster and the slow `beamtalk-cli` end-to-end tier, which no longer
+  # run on every PR. test-install is skipped: the `linux`, `macos` and `windows`
+  # legs above run it per platform. Not a gate of `publish-nightly`, like the
+  # EUnit isolation job.
+  full-env:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    uses: ./.github/workflows/full-env.yml
+    with:
+      skip_install: true
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
     # The window jobs gate the publish: a nightly build has passed the full
