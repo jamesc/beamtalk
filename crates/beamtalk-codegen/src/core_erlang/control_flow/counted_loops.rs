@@ -88,9 +88,10 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         // repeat: infinite loop - execute body forever
         // Generate: letrec '_LoopN'/0 = fun () ->
-        //     let _BodyFun = <body> in
-        //     let _ = apply _BodyFun& () in apply '_LoopN'/0 ()
+        //     let _ = <body> in apply '_LoopN'/0 ()
         // in apply '_LoopN'/0 ()
+        // (BT-6136: a body that cannot run as an expression keeps
+        // `let _BodyFun = <fun> in let _ = apply _BodyFun () in ...`.)
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
         // BT-6136: a body that runs in place is a plain expression in the loop

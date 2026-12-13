@@ -184,15 +184,19 @@ impl CoreErlangGenerator {
     /// Generates a recursive function:
     /// ```text
     /// letrec '_LoopN'/0 = fun () ->
-    ///     let _CondFun = <condition> in
-    ///     case apply _CondFun () of
-    ///       <continue_atom> when 'true' -> let _BodyFun = <body> in
-    ///                                      let _ = apply _BodyFun () in
+    ///     let _CondVal = <condition> in
+    ///     case _CondVal of
+    ///       <continue_atom> when 'true' -> let _ = <body> in
     ///                                      apply '_LoopN'/0 ()
     ///       <exit_atom> when 'true' -> 'nil'
     ///     end
     /// in apply '_LoopN'/0 ()
     /// ```
+    ///
+    /// BT-6136: that is the shape for a block literal that runs in place in a
+    /// cell-mode method. Any other condition or body keeps the per-iteration
+    /// `let _CondFun = fun () -> .. in case apply _CondFun ()` /
+    /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form.
     fn generate_while_simple(
         &mut self,
         condition: &Expression,
