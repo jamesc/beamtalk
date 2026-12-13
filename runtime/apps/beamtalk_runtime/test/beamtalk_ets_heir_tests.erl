@@ -258,6 +258,7 @@ boot_tables_name_heir() ->
     %% beamtalk_runtime_app:start/2, whatever ran before.
     ok = application:stop(beamtalk_runtime),
     try
+        %% White-box on purpose: removes the runtime-owned warnings table so app start recreates it with the heir.
         ets:delete(beamtalk_class_warnings)
     catch
         error:badarg -> ok
@@ -338,8 +339,7 @@ spawn_table_owner(Table, HeirOpts) ->
 
 %% A synchronous call is processed after the 'ETS-TRANSFER' already queued.
 sync_heir() ->
-    _ = sys:get_state(beamtalk_ets_heir),
-    ok.
+    beamtalk_test_wait:sync(beamtalk_ets_heir).
 
 wait_for_restart(Name, OldPid) ->
     ok = beamtalk_test_wait:until(fun() ->
@@ -350,7 +350,7 @@ wait_for_restart(Name, OldPid) ->
     end),
     Pid = whereis(Name),
     %% init/1 has returned once the process answers a sys call.
-    _ = sys:get_state(Pid),
+    ok = beamtalk_test_wait:sync(Pid),
     Pid.
 
 delete_test_table() ->
