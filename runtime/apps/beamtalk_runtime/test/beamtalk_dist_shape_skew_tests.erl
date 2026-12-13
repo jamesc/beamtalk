@@ -1375,12 +1375,23 @@ load_fixture_settled(Basename, ClassName) ->
     after
         beamtalk_announcements:unsubscribe(Sub)
     end,
+    %% BT-6144: the handler also fires for classes the fixture drags in, and
+    %% only `ClassName`'s event is received above; drop the rest so they do
+    %% not outlive this call in the test process's mailbox.
+    ok = flush_class_loaded_seen(),
     %% The monitor has now been handed (or is about to drain) its own copy of
     %% the event; a synchronous call flushes it, and the spawned re-check it
     %% starts sees `nodes() =:= []` and exits at once.
     ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     ok.
+
+-spec flush_class_loaded_seen() -> ok.
+flush_class_loaded_seen() ->
+    receive
+        {class_loaded_seen, _} -> flush_class_loaded_seen()
+    after 0 -> ok
+    end.
 
 -doc """
 Disconnect from `PeerNode` and wait until `nodes()` no longer lists it, so
