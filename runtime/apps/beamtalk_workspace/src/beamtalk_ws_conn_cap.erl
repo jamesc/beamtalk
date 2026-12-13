@@ -298,7 +298,7 @@ evict_first([], Stamp, true) ->
     evict_pass(Stamp);
 evict_first([{_Stamp, Victim} | Rest], Stamp, Lost) when Victim =:= self() ->
     evict_first(Rest, Stamp, Lost);
-evict_first([{_, Victim} | Rest], Stamp, Lost) ->
+evict_first([{_, Victim} | Rest], Stamp, _Lost) ->
     %% Our row goes in before the victim's comes out, so the table never
     %% holds fewer rows than the count: another evictor looking now finds a
     %% victim instead of an empty table. The count is unchanged either way:
