@@ -1384,7 +1384,8 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
   budget in `ci.yml`; `ci_tool/tests/test_ci_budget.py` fails when they differ, when a `test-*` job is not
   `2x`, or when a job has no budget. A `generous` job keeps a limit that is not derived from its budget:
   the ones that build cold (`core-diff-modes`, `check-release-build`; a `Cargo.toml` change misses the Rust
-  cache) and the jobs that are not tests. There is no `build` job yet; when build-once lands (ADR 0159 step B), it
+  cache), the test jobs whose sample holds no cold-cache run (`test-desktop`, `test-dialyzer`, `test-vscode`;
+  each says why in a `reason` line, and the test requires one) and the jobs that are not tests. There is no `build` job yet; when build-once lands (ADR 0159 step B), it
   gets `generous`.
 - **How a budget was chosen.** `max(ceil(1.25 x p90), 5)` minutes, from the job's durations over 28
   successful first-attempt runs that touched code (2026-12-13, the job layout of that day). A budget sits
@@ -1397,11 +1398,11 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
 | `test-runtime` | 15.0 | 17.2 | 22 | 44 (20) |
 | `test-runtime-order` | 12.9 | 15.4 | 20 | 40 (20) |
 | `test-beam` | 9.5 | 10.9 | 14 | 28 (20) |
-| `test-dialyzer` | 5.6 | 6.5 | 9 | 18 (20) |
+| `test-dialyzer` | 5.6 | 6.5 | 9 | 20, kept (`generous`: a cold PLT) |
 | `test-integration-a` | 9.5 | 11.4 | 15 | 30 (35) |
 | `test-integration-b` | 10.5 | 12.6 | 16 | 32 (35) |
-| `test-desktop` | 3.6 | 4.3 | 5 | 10 (30) |
-| `test-vscode` | 0.3 | 0.4 | 5 | 10 (15) |
+| `test-desktop` | 3.6 | 4.3 | 5 | 30, kept (`generous`: a cold Tauri build) |
+| `test-vscode` | 0.3 | 0.4 | 5 | 15, kept (`generous`: `npm install` on a cache miss) |
 | `test-corpus` | not measured (a PR runs it only with `ci:corpus`) | | 15 | 30 (30) |
 
 **When the check fails.** The two medians are over target; the job summary names the slowest jobs. Read

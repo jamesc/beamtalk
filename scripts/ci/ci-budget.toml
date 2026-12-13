@@ -15,6 +15,7 @@ tolerance_pct = 10
 
 # One entry per ci.yml job id (a matrix's legs share it: `test-rust (3)` is `test-rust`).
 # budget  = minutes the job should take, one leg of it, on a loaded runner.
+# reason   = required on a generous test job: why its timeout is not 2x the budget.
 # timeout = "2x":      ci.yml's `timeout-minutes` is exactly twice the budget (a hang fails by name);
 #           "generous": ci.yml's `timeout-minutes` is kept as it was and is not derived from the
 #                       budget: a job that builds cold (a Cargo.toml change misses the cache),
@@ -41,9 +42,10 @@ timeout = "2x"
 budget = 14
 timeout = "2x"
 
-[jobs.test-dialyzer]      # p90 6.5, max 6.5 (5 runs: path-gated)
+[jobs.test-dialyzer] # p90 6.5, max 6.5 (5 runs: path-gated)
 budget = 9
-timeout = "2x"
+timeout = "generous"  # kept at 20
+reason = "no cold-cache run in the sample: a cold PLT (an OTP bump) can take far longer than these warm runs"
 
 [jobs.test-integration-a] # p90 11.4, max 11.8
 budget = 15
@@ -53,13 +55,15 @@ timeout = "2x"
 budget = 16
 timeout = "2x"
 
-[jobs.test-desktop]       # p90 4.3, max 4.3 (8 runs: path-gated)
+[jobs.test-desktop] # p90 4.3, max 4.3 (8 runs: path-gated)
 budget = 5
-timeout = "2x"
+timeout = "generous"  # kept at 30
+reason = "no cold-cache run in the sample: a dependency change misses the cache and builds Tauri cold"
 
-[jobs.test-vscode]        # p90 0.4, max 0.4 (9 runs: path-gated)
+[jobs.test-vscode] # p90 0.4, max 0.4 (9 runs: path-gated)
 budget = 5
-timeout = "2x"
+timeout = "generous"  # kept at 15
+reason = "no cold-cache run in the sample: npm install on a cache miss"
 
 [jobs.test-corpus]        # no measurement: it runs on a PR only with the `ci:corpus` label.
 budget = 15               # Half its current timeout, so the timeout does not move until it is measured.

@@ -189,10 +189,12 @@ class BudgetsFile(unittest.TestCase):
             if entry["timeout"] == "2x":
                 self.assertEqual(self.jobs[name]["timeout-minutes"], 2 * entry["budget"], name)
 
-    def test_every_test_job_is_2x(self):
+    def test_every_test_job_is_2x_or_says_why_not(self):
         for name in self.jobs:
             if name.startswith("test-"):
-                self.assertEqual(self.budget["jobs"][name]["timeout"], "2x", name)
+                entry = self.budget["jobs"][name]
+                if entry["timeout"] != "2x":
+                    self.assertTrue(entry.get("reason"), f"{name} is not 2x and gives no reason")
 
     def test_a_generous_timeout_is_not_tighter_than_its_budget(self):
         for name, entry in self.budget["jobs"].items():
