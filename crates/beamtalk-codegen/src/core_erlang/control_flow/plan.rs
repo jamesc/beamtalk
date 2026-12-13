@@ -586,10 +586,21 @@ impl ThreadingPlan {
         // Pre-compute all body-effect predicates once to avoid repeated iteration.
         let effects = BodyEffects::analyze(generator, body, condition, &threaded_locals);
 
+        // BT-6097: a value-type body that threads no local but rebinds `Self`
+        // carries `Self` alone (a zero-local loop / `{Acc, Self}` fold).
+        let self_only = guards.value_type
+            && threaded_locals.is_empty()
+            && if allow_direct_params {
+                generator.letrec_loop_threads_value_self(condition, body)
+            } else {
+                generator.loop_body_threads_value_self(body)
+            };
+
         // Direct fun parameters for letrec loops.
         let use_direct_params = Self::select_direct_params(
             allow_direct_params,
             &threaded_locals,
+            self_only,
             guards,
             &body_analysis,
             &effects,
@@ -599,6 +610,7 @@ impl ThreadingPlan {
         let use_tuple_acc = Self::select_tuple_acc(
             allow_tuple_acc,
             &threaded_locals,
+            self_only,
             guards,
             &body_analysis,
             &effects,
@@ -882,11 +894,12 @@ impl ThreadingPlan {
     fn select_direct_params(
         allow_direct_params: bool,
         threaded_locals: &[String],
+        self_only: bool,
         guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
-        if !allow_direct_params || threaded_locals.is_empty() {
+        if !allow_direct_params || (threaded_locals.is_empty() && !self_only) {
             return false;
         }
         // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
@@ -914,11 +927,14 @@ impl ThreadingPlan {
     fn select_tuple_acc(
         allow_tuple_acc: bool,
         threaded_locals: &[String],
+        self_only: bool,
         guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
-        if !allow_tuple_acc || fault!(ForceStateAccFold) || threaded_locals.is_empty() {
+        if !allow_tuple_acc || fault!(ForceStateAccFold)
+            || (threaded_locals.is_empty() && !self_only)
+        {
             return false;
         }
         !guards.self_sends_need_state(body_analysis)
@@ -943,6 +959,12 @@ impl ThreadingPlan {
     ) -> StateAccFallbackReason {
         if optimized_selected {
             return StateAccFallbackReason::None;
+        }
+        // BT-6097: a loop whose condition has state effects is
+        // `ConditionStateEffects` whether or not it threads a local; only a
+        // body that carries nothing at all is `NoThreadedLocals`.
+        if effects.cond_has_state_effects {
+            return StateAccFallbackReason::ConditionStateEffects;
         }
         if threaded_locals.is_empty() {
             return StateAccFallbackReason::NoThreadedLocals;

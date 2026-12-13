@@ -99,7 +99,7 @@ pub(super) use ir::CallSiteLine;
 // BT-4405: the loop `fn_name`s, one source for producers and test scanners.
 pub(super) use fold_acc::{
     ACC_LIST, AccSlot, BoolArm, FoldAccBody, FoldAccValue, bool_arm_clause, render_bool_case,
-    render_tuple,
+    render_tuple, tuple_with_tail,
 };
 pub(super) use ir::RebindFrameKind;
 #[cfg(test)]

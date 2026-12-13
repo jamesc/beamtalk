@@ -1962,7 +1962,15 @@ impl VerifyWalk<'_> {
                         StateAccFallbackReason::SelfSendInBody
                             | StateAccFallbackReason::InlineConditionalThreadedWrite
                     )
-                )
+                ) || (self.scope == ScopeKind::ValueType
+                    // BT-6097: a value-type body that threads no local carries
+                    // `Self` alone (a zero-local `DirectParams` loop, a
+                    // `{Acc, Self}` fold); a locals-less `StateAcc` node has
+                    // nothing left to carry through a map.
+                    && matches!(
+                        mode,
+                        ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
+                    ))
             }
             ScopeKind::Instance | ScopeKind::Repl => false,
         };

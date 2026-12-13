@@ -27,7 +27,7 @@ use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
-use beamtalk_cerl_doc::Document;
+use beamtalk_cerl_doc::{Document, join};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
@@ -552,11 +552,11 @@ fn tuple_init_doc(
     tail: Document<'static>,
 ) -> Document<'static> {
     let mut docs = vec![Document::Str(if pad { "{ " } else { "{" })];
-    for seed in seeds {
-        docs.push(seed.clone());
-        docs.push(Document::Str(", "));
+    let mut items: Vec<Document<'static>> = seeds.to_vec();
+    if tail != Document::Nil {
+        items.push(tail);
     }
-    docs.push(tail);
+    docs.push(join(items, &Document::Str(", ")));
     docs.push(Document::Str("}"));
     Document::Vec(docs)
 }
