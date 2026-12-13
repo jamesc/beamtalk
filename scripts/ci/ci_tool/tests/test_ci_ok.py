@@ -1,11 +1,11 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for ci_ok.py (BT-5086)."""
+"""Tests for ci_tool.ci_ok (ported from test_ci_ok.py, BT-5086)."""
 
 import unittest
 from pathlib import Path
 
-import ci_ok as c
+from ci_tool import ci_ok as c, core
 
 JOBS = {
     "changes": {"outputs": {"code": "x"}},
@@ -121,7 +121,7 @@ class Structure(unittest.TestCase):
         self.assertEqual(c.structure(jobs), ["`changes` must emit a `code` output"])
 
     def test_real_workflow(self):
-        jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        jobs = core.load_jobs(core.REPO_ROOT / ".github/workflows/ci.yml")
         self.assertEqual(c.structure(jobs), [])
 
     def test_integration_halves_are_both_required_and_gated_alike(self):
@@ -129,7 +129,7 @@ class Structure(unittest.TestCase):
         # Both must be needed by ci-ok and carry the same gate as each other, and
         # a skipped or failed half must be red on a code PR, so neither half can
         # be dropped or left ungated without this failing.
-        jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        jobs = core.load_jobs(core.REPO_ROOT / ".github/workflows/ci.yml")
         halves = ["test-integration-a", "test-integration-b"]
         self.assertNotIn("test-integration", jobs)
         for h in halves:
@@ -146,7 +146,7 @@ class Structure(unittest.TestCase):
             code_pr[h]["result"] = "success"
 
     def test_real_workflow_docs_only_is_green_and_code_job_skip_is_red(self):
-        jobs = c.load_jobs(Path(c.__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        jobs = core.load_jobs(core.REPO_ROOT / ".github/workflows/ci.yml")
         names = [j for j in jobs if j not in ("changes", "ci-ok")]
         docs_only = {j: {"result": "skipped"} for j in names if j not in c.ALWAYS_RUN}
         docs_only.update({j: {"result": "success"} for j in c.ALWAYS_RUN})
@@ -170,7 +170,7 @@ class Structure(unittest.TestCase):
         self.assertEqual(c.verdict(docs_only, jobs), ["docs-checks: skipped"])
 
 
-ROOT = Path(c.__file__).resolve().parents[2]
+ROOT = core.REPO_ROOT
 FULL_ENV_JOBS = ("test-install", "test-cluster", "test-cli-slow")
 
 
@@ -178,8 +178,8 @@ class FullEnvironmentJobs(unittest.TestCase):
     """BT-6049: the full-environment jobs are not per-PR jobs and not required checks."""
 
     def setUp(self):
-        self.ci = c.load_jobs(ROOT / ".github/workflows/ci.yml")
-        self.full = c.load_jobs(ROOT / ".github/workflows/full-env.yml")
+        self.ci = core.load_jobs(ROOT / ".github/workflows/ci.yml")
+        self.full = core.load_jobs(ROOT / ".github/workflows/full-env.yml")
 
     def test_ci_yml_has_none_of_them_so_ci_ok_cannot_require_them(self):
         needed = set(c.needs_of(self.ci[c.JOB]))
@@ -195,7 +195,7 @@ class FullEnvironmentJobs(unittest.TestCase):
             self.assertIn("'ci:uat'", cond, name)
 
     def test_nightly_runs_the_workflow_without_a_second_install_run(self):
-        nightly = c.load_jobs(ROOT / ".github/workflows/nightly.yml")
+        nightly = core.load_jobs(ROOT / ".github/workflows/nightly.yml")
         job = nightly["full-env"]
         self.assertEqual(job["uses"], "./.github/workflows/full-env.yml")
         self.assertIs(job["with"]["skip_install"], True)

@@ -196,7 +196,7 @@ class LinuxRustShards(unittest.TestCase):
 
     def test_a_failed_shard_fails_ci_ok(self):
         jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
-        import ci_ok
+        from ci_tool import ci_ok
 
         needs = {
             "changes": {"result": "success", "outputs": {"code": "true"}},

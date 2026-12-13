@@ -61,9 +61,10 @@ park_busy(Session) ->
             release -> ok
         end
     end),
-    sys:replace_state(Session, fun({SId, State, undefined}) ->
-        {SId, State, {Worker, make_ref(), {async, self()}}}
-    end),
+    %% The shell itself is the reply target, as when this ran inside the shell process.
+    beamtalk_test_repl:inject_shell_worker(
+        Session, Worker, fun(_) -> make_ref() end, {async, Session}
+    ),
     Worker.
 
 start_normalises_kind(_) ->

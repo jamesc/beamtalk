@@ -1,0 +1,82 @@
+{
+  "check/default-real-ci-yml": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  "check/good": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  "check/missing-need": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "check/missing-need.yml: ci-ok does not need: test-beam\n"
+  },
+  "check/no-ci-ok": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "check/no-ci-ok.yml: no `ci-ok` job\n"
+  },
+  "check/no-code-output": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "check/no-code-output.yml: `changes` must emit a `code` output\n"
+  },
+  "check/not-always": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "check/not-always.yml: ci-ok must run with `if: always()` (a skipped aggregate reads as green)\n"
+  },
+  "check/ungated": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "check/ungated.yml: extra is not gated on a `changes` output (it would run on docs-only PRs)\n"
+  },
+  "verdict/all-success": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "ci-ok: every needed job succeeded or was skipped for a stated reason\n"
+  },
+  "verdict/changes-failed-with-skips": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: changes: failure\n::error::ci-ok: lint: skipped\n::error::ci-ok: test-beam: skipped\n::error::ci-ok: test-vscode: skipped\n"
+  },
+  "verdict/code-skip-on-code-pr": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: lint: skipped\n::error::ci-ok: test-beam: skipped\n"
+  },
+  "verdict/docs-only-docs-checks-skipped": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: docs-checks: skipped\n"
+  },
+  "verdict/docs-only-failed-job": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: lint: failure\n"
+  },
+  "verdict/docs-only-green": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "ci-ok: every needed job succeeded or was skipped for a stated reason\n"
+  },
+  "verdict/failure-and-cancelled": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: lint: failure\n::error::ci-ok: test-vscode: cancelled\n"
+  },
+  "verdict/missing-code-output": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "::error::ci-ok: lint: skipped\n"
+  },
+  "verdict/path-gated-skip": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "ci-ok: every needed job succeeded or was skipped for a stated reason\n"
+  }
+}

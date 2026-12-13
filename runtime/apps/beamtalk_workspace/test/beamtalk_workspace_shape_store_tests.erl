@@ -44,8 +44,6 @@ store's own API contract in isolation.
 
 -include_lib("eunit/include/eunit.hrl").
 
--define(TABLE, beamtalk_class_metadata).
-
 %% A shape() value, eager kind — every fixture module in this file declares
 %% no `field_kinds` meta, so normalize_shape/2 always defaults to eager.
 e(TypeBin) -> {TypeBin, <<"eager">>}.

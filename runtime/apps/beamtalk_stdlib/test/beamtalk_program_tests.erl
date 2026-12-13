@@ -183,28 +183,16 @@ package_raises_package_not_loaded_when_app_missing_test() ->
 
 root_supervisor_returns_nil_when_not_registered_test() ->
     %% rootSupervisor/0 returns nil when no root supervisor has been registered.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     ?assertEqual(nil, beamtalk_program:rootSupervisor()).
 
 root_supervisor_returns_registered_value_test() ->
     %% rootSupervisor/0 returns the tuple registered via beamtalk_supervisor:register_root/1.
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
+    ok = beamtalk_supervisor:clear_root(),
     SupTuple = {beamtalk_supervisor, 'AppSup', 'bt@my_app@app_sup', self()},
     beamtalk_supervisor:register_root(SupTuple),
     try
         ?assertEqual(SupTuple, beamtalk_program:rootSupervisor())
     after
-        (try
-            ets:delete(beamtalk_root_supervisor)
-        catch
-            _:_ -> ok
-        end)
+        ok = beamtalk_supervisor:clear_root()
     end.

@@ -1,0 +1,47 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+== incrementIf:
+        <'incrementIf:'> when 'true' ->
+            case Args of
+                <[_flag@4]> when 'true' ->
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _Unit = let _Cond@5 = _flag@4 in case _Cond@5 of <'true'> when 'true' -> let _ASVal@6 = call 'erlang':'+'(call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 1) in let _ASCell@8 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@7 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@8), call 'maps':'put'('count', _ASVal@6, call 'erlang':'element'(2, _ASCell@8))}) in _ASVal@6 <'false'> when 'true' -> _Cond@5 <_CondNoMatch@12> when 'true' -> call 'beamtalk_message_dispatch':'send'(_Cond@5, 'ifTrue:', [let _ASCapture@9 = call 'beamtalk_actor_state':'take'() in fun () -> let _ASVal@10 = call 'erlang':'+'(call 'beamtalk_actor_state':'get'(Self, 'count', _ASCapture@9), 1) in let _ASOk@11 = call 'beamtalk_actor_state':'put'(Self, 'count', _ASVal@10) in _ASVal@10]) end in let _CellReply = call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+                <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+            end
+
+
+== decrementIfNot:
+        <'decrementIfNot:'> when 'true' ->
+            case Args of
+                <[_flag@13]> when 'true' ->
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _Unit = let _Cond@14 = _flag@13 in case _Cond@14 of <'true'> when 'true' -> _Cond@14 <'false'> when 'true' -> let _ASVal@15 = call 'erlang':'-'(call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 1) in let _ASCell@17 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@16 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@17), call 'maps':'put'('count', _ASVal@15, call 'erlang':'element'(2, _ASCell@17))}) in _ASVal@15 <_CondNoMatch@21> when 'true' -> call 'beamtalk_message_dispatch':'send'(_Cond@14, 'ifFalse:', [let _ASCapture@18 = call 'beamtalk_actor_state':'take'() in fun () -> let _ASVal@19 = call 'erlang':'-'(call 'beamtalk_actor_state':'get'(Self, 'count', _ASCapture@18), 1) in let _ASOk@20 = call 'beamtalk_actor_state':'put'(Self, 'count', _ASVal@19) in _ASVal@19]) end in let _CellReply = call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+                <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+            end
+
+
+== setByFlag:
+        <'setByFlag:'> when 'true' ->
+            case Args of
+                <[_flag@22]> when 'true' ->
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _Unit = let _Cond@23 = _flag@22 in case _Cond@23 of <'true'> when 'true' -> let _ASVal@24 = 1 in let _ASCell@26 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@25 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@26), call 'maps':'put'('count', _ASVal@24, call 'erlang':'element'(2, _ASCell@26))}) in _ASVal@24 <'false'> when 'true' -> let _ASVal@27 = -1 in let _ASCell@29 = call 'erlang':'get'('$bt_actor_state') in let _ASOk@28 = call 'erlang':'put'('$bt_actor_state', {call 'erlang':'element'(1, _ASCell@29), call 'maps':'put'('count', _ASVal@27, call 'erlang':'element'(2, _ASCell@29))}) in _ASVal@27 <_CondNoMatch@36> when 'true' -> call 'beamtalk_message_dispatch':'send'(_Cond@23, 'ifTrue:ifFalse:', [fun () -> let _ASVal@31 = 1 in let _ASOk@32 = call 'beamtalk_actor_state':'put'(Self, 'count', _ASVal@31) in _ASVal@31, fun () -> let _ASVal@34 = -1 in let _ASOk@35 = call 'beamtalk_actor_state':'put'(Self, 'count', _ASVal@34) in _ASVal@34]) end in let _CellReply = call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+                <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+            end
+
+
+== setTagIfPresent:
+        <'setTagIfPresent:'> when 'true' ->
+            case Args of
+                <[_value@37]> when 'true' ->
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let _Unit = let _Obj@42 = _value@37 in let _NotNilBlk@43 = fun (_v@39) -> let _ASVal@40 = _v@39 in let _ASOk@41 = call 'beamtalk_actor_state':'put'(Self, 'tag', _ASVal@40) in _ASVal@40 in case _Obj@42 of <'nil'> when 'true' -> 'nil' <_> when 'true' -> apply _NotNilBlk@43 (_Obj@42) end in let _CellReply = call 'maps':'get'('tag', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+                <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+            end
+
+
+== localConditional:
+        <'localConditional:'> when 'true' ->
+            case Args of
+                <[_flag@44]> when 'true' ->
+                    let _EntryStore = call 'beamtalk_actor_state':'store'(State) in let N@ = 0 in let _CF@53 = let _SeededState@47 = call 'maps':'put'('__local__n', N@, call 'maps':'new'()) in let _Cond@46 = _flag@44 in case _Cond@46 of <'true'> when 'true' -> let StateAcc = _SeededState@47 in let _Val@48 = call 'erlang':'+'(call 'maps':'get'('count', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))), 1) in let StateAcc1 = call 'maps':'put'('__local__n', _Val@48, StateAcc) in {_Val@48, StateAcc1} <'false'> when 'true' -> {_Cond@46, _SeededState@47} <_CondNoMatch@52> when 'true' -> {call 'beamtalk_message_dispatch':'send'(_Cond@46, 'ifTrue:', [fun () -> let _Err@49 = call 'beamtalk_error':'new'('stateful_block_dispatch', 'Block') in let _Err@50 = call 'beamtalk_error':'with_selector'(_Err@49, 'ifTrue:') in let _Err@51 = call 'beamtalk_error':'with_hint'(_Err@50, #{#<65>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<45>(8,1,'integer',['unsigned'|['big']]),#<66>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<99>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<118>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<99>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<100>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<99>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<100>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<39>(8,1,'integer',['unsigned'|['big']]),#<115>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<98>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<99>(8,1,'integer',['unsigned'|['big']]),#<107>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<104>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<121>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<115>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']])}#) in call 'beamtalk_error':'raise'(_Err@51)]), _SeededState@47} end in let _n@54 = call 'maps':'get'('__local__n', call 'erlang':'element'(2, _CF@53)) in let _seq@45 = call 'erlang':'element'(1, _CF@53) in let _CellReply = _n@54 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}
+                <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+            end

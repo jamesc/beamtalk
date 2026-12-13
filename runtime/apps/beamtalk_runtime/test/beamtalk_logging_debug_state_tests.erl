@@ -74,6 +74,7 @@ stale_unwatch_keeps_monitor() ->
     nil = beamtalk_logging_config:enableDebug(actor_ref(Pid)),
     %% A concurrent disable deleted the row, a re-enable re-inserted it, and
     %% only then did the disable's unwatch cast arrive.
+    %% White-box on purpose: reproduces the race (row deleted, re-inserted, then the stale unwatch arrives) that no public sequence can force.
     ets:delete(?TABLE, Pid),
     ets:insert(?TABLE, {Pid, actor_instance, 'Counter'}),
     beamtalk_debug_actor_watcher:unwatch(Pid),

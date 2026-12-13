@@ -857,12 +857,13 @@ loggerInfo_with_mcp_shows_signal_file() ->
     %% running workspace.
     beamtalk_logging_config:disableAllDebug(),
     beamtalk_logging_config:ensure_table(),
+    %% White-box on purpose: injects an `mcp` debug entry to reach the signal-file branch without a running workspace.
     ets:insert(beamtalk_debug_targets, {mcp, subsystem, []}),
     try
         {beamtalk_string, Info} = beamtalk_logging_config:loggerInfo(),
         ?assertNotEqual(nomatch, binary:match(Info, <<"signal file">>))
     after
-        ets:delete(beamtalk_debug_targets, mcp)
+        beamtalk_logging_config:disableAllDebug()
     end.
 
 enable_supervisor_progress_idempotent() ->

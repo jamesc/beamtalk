@@ -19,7 +19,8 @@ construction and cross-reference table reset. Replaces the per-file
     assert_error_response/1,
     fake_self/2,
     inject_shell_worker/4,
-    inject_shell_worker/5
+    inject_shell_worker/5,
+    backdate_workspace_activity/2
 ]).
 
 -doc """
@@ -40,6 +41,23 @@ inject_shell_worker(Shell, Worker, MonFun, Reply) ->
 inject_shell_worker(Shell, Worker, MonFun, Reply, StateFun) ->
     sys:replace_state(Shell, fun({SId, State, _W}) ->
         {SId, StateFun(State), {Worker, MonFun(Worker), Reply}}
+    end),
+    ok.
+
+-doc """
+Move `beamtalk_workspace_meta`'s last-activity stamp `Seconds` into the past
+(BT-6066), so idle-timeout tests need not wait.
+
+White-box: `#state.last_activity` is element 6 of the meta server's state (record
+tag, workspace_id, project_path, package_name, created_at, last_activity); the
+match fails loudly if the layout shifts. The server exposes no setter.
+""".
+-spec backdate_workspace_activity(pid(), non_neg_integer()) -> ok.
+backdate_workspace_activity(MetaPid, Seconds) ->
+    {ok, Now} = beamtalk_workspace_meta:get_last_activity(),
+    _ = sys:replace_state(MetaPid, fun(State) ->
+        Now = element(6, State),
+        setelement(6, State, Now - Seconds)
     end),
     ok.
 

@@ -24,13 +24,13 @@ and beamtalk_object_class registry for realistic testing.
 
 %%% ============================================================================
 %%% Test Setup/Teardown
+%%% ============================================================================
+
 %% White-box on purpose: these tests are about what the derived-class cache stores
 %% and when it is invalidated, so they read its raw rows
 %% (`{Key, Gen, Value}`); `fetch/2,3` answers the value but not whether a row exists.
 derived_row(Key) ->
     ets:lookup(beamtalk_class_derived_cache, Key).
-
-%%% ============================================================================
 
 %% Setup function that starts minimal required services
 setup() ->

@@ -184,15 +184,19 @@ impl CoreErlangGenerator {
     /// Generates a recursive function:
     /// ```text
     /// letrec '_LoopN'/0 = fun () ->
-    ///     let _CondFun = <condition> in
-    ///     case apply _CondFun () of
-    ///       <continue_atom> when 'true' -> let _BodyFun = <body> in
-    ///                                      let _ = apply _BodyFun () in
+    ///     let _CondVal = <condition> in
+    ///     case _CondVal of
+    ///       <continue_atom> when 'true' -> let _ = <body> in
     ///                                      apply '_LoopN'/0 ()
     ///       <exit_atom> when 'true' -> 'nil'
     ///     end
     /// in apply '_LoopN'/0 ()
     /// ```
+    ///
+    /// BT-6136: that is the shape for a block literal that runs in place in a
+    /// cell-mode method. Any other condition or body keeps the per-iteration
+    /// `let _CondFun = fun () -> .. in case apply _CondFun ()` /
+    /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form.
     fn generate_while_simple(
         &mut self,
         condition: &Expression,
@@ -229,43 +233,72 @@ impl CoreErlangGenerator {
         );
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
-        let cond_var = self.fresh_temp_var("CondFun");
-        let cond_code = self.inlined_block_doc(
-            condition,
-            if negate { "whileFalse:" } else { "whileTrue:" },
-            "condition",
-        )?;
-        let body_var = self.fresh_temp_var("BodyFun");
-        let body_code = self.inlined_block_doc(
-            body,
-            if negate { "whileFalse:" } else { "whileTrue:" },
-            "body",
-        )?;
-
-        // BT-4366: the condition and body applies sit inside the loop's
-        // `letrec`, so each carries the send's line itself.
-        let cond_apply =
-            self.annotate_current_send_call(docvec!["apply ", leaf::var(cond_var.clone()), " ()"]);
-        let body_apply =
-            self.annotate_current_send_call(docvec!["apply ", leaf::var(body_var.clone()), " ()"]);
+        // BT-6136: a condition or body that runs in place is a plain expression
+        // in the loop function, bound with `let` (Core Erlang cannot apply a
+        // literal fun, nor scrutinise a parenthesised let). The two slots are
+        // independent: one that cannot (a captured-local write, a non-literal
+        // block, outside a cell-mode method) keeps its per-iteration fun.
+        let construct = if negate { "whileFalse:" } else { "whileTrue:" };
+        let (cond_bind, cond_scrutinee) =
+            if let Some(expr) = self.inlined_block_expr_doc(condition)? {
+                {
+                    let value = self.fresh_temp_var("CondVal");
+                    (
+                        docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
+                        docvec![leaf::var(value)],
+                    )
+                }
+            } else {
+                {
+                    let cond_var = self.fresh_temp_var("CondFun");
+                    let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
+                    // BT-4366: the condition apply sits inside the loop's `letrec`,
+                    // so it carries the send's line itself.
+                    let apply = self.annotate_current_send_call(docvec![
+                        "apply ",
+                        leaf::var(cond_var.clone()),
+                        " ()"
+                    ]);
+                    (
+                        docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
+                        apply,
+                    )
+                }
+            };
+        let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
+            docvec![" let _ = ", expr, " in"]
+        } else {
+            {
+                let body_var = self.fresh_temp_var("BodyFun");
+                let body_code = self.inlined_block_doc(body, construct, "body")?;
+                let apply = self.annotate_current_send_call(docvec![
+                    "apply ",
+                    leaf::var(body_var.clone()),
+                    " ()"
+                ]);
+                docvec![
+                    " let ",
+                    leaf::var(body_var),
+                    " = ",
+                    body_code,
+                    " in let _ = ",
+                    apply,
+                    " in"
+                ]
+            }
+        };
         let doc = docvec![
             "letrec ",
             leaf::fname(loop_fn.clone(), 0),
-            " = fun () -> let ",
-            leaf::var(cond_var.clone()),
-            " = ",
-            cond_code,
-            " in case ",
-            cond_apply,
+            " = fun () ->",
+            cond_bind,
+            " case ",
+            cond_scrutinee,
             " of <",
             continue_atom,
-            "> when 'true' -> let ",
-            leaf::var(body_var.clone()),
-            " = ",
-            body_code,
-            " in let _ = ",
-            body_apply,
-            " in apply ",
+            "> when 'true' ->",
+            body_step,
+            " apply ",
             leaf::fname(loop_fn.clone(), 0),
             " () <",
             exit_atom,
@@ -1438,10 +1471,18 @@ mod tests {
             code.contains("letrec"),
             "whileTrue: should generate a letrec for the loop. Got:\n{code}"
         );
-        // Simple variant evaluates condition via case apply (distinguishing it from repeat)
+        // BT-6136: the simple variant binds the condition's value with `let` and
+        // scrutinises that variable (distinguishing it from repeat); the
+        // condition and body are plain expressions, not per-iteration funs.
         assert!(
-            code.contains("case apply"),
-            "whileTrue: should evaluate condition via case apply. Got:\n{code}"
+            code.contains("= 'false' in case _CondVal"),
+            "whileTrue: should bind the condition expression and case on it. Got:\n{code}"
+        );
+        assert!(
+            !code.contains("case apply")
+                && !code.contains("_CondFun")
+                && !code.contains("_BodyFun"),
+            "whileTrue: must not apply a per-iteration condition or body fun. Got:\n{code}"
         );
         assert!(
             code.contains("<'true'> when 'true'"),

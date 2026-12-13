@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Verdict for ci.yml's `ci-ok` aggregate job, and a structural check of it (BT-5086).
+"""`bt-ci ci-ok`: verdict for ci.yml's `ci-ok` aggregate job, and a structural check of it (BT-5086).
 
 `ci-ok` is the one check branch protection should require. ci.yml runs on every
 pull_request; its `changes` job decides which jobs have work (`code` for a PR
@@ -20,16 +19,18 @@ so does any skip after a failed `changes` job.
 The skippable set is read from ci.yml, not listed here, so adding a gated job
 needs no change to this script.
 
-  ci_ok.py verdict <ci.yml>     NEEDS_JSON in $NEEDS; exit 1 on a bad verdict
-  ci_ok.py check   [ci.yml]     fail unless ci-ok needs every other job and every
-                                job is gated on a `changes` output
+  bt-ci ci-ok verdict <ci.yml>     NEEDS_JSON in $NEEDS; exit 1 on a bad verdict
+  bt-ci ci-ok check   [ci.yml]     fail unless ci-ok needs every other job and every
+                                   job is gated on a `changes` output
 """
 
+import argparse
 import json
 import os
 import re
-import sys
-from pathlib import Path
+from typing import Any, Mapping
+
+from . import core
 
 JOB = "ci-ok"
 
@@ -40,22 +41,24 @@ ALWAYS_RUN = {"docs-checks"}
 
 OUTPUT = re.compile(r"needs\.changes\.outputs\.(\w+)")
 
+Jobs = Mapping[str, Any]
 
-def gates(job):
+
+def gates(job: Mapping[str, Any]) -> set[str]:
     return set(OUTPUT.findall(str(job.get("if", ""))))
 
 
-def needs_of(job):
+def needs_of(job: Mapping[str, Any]) -> list[str]:
     needs = job.get("needs", [])
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def path_gated(job):
+def path_gated(job: Mapping[str, Any]) -> bool:
     """A path gate: `if:` reads a `changes` output other than `code`."""
     return bool(gates(job) - {"code"})
 
 
-def code_gated(name, jobs, seen=()):
+def code_gated(name: str, jobs: Jobs, seen: tuple[str, ...] = ()) -> bool:
     """Gated on `code` directly, or because a job it needs is."""
     job = jobs.get(name, {})
     if "code" in gates(job):
@@ -63,7 +66,7 @@ def code_gated(name, jobs, seen=()):
     return any(code_gated(n, jobs, seen + (name,)) for n in needs_of(job) if n not in seen)
 
 
-def verdict(needs, jobs):
+def verdict(needs: Mapping[str, Any], jobs: Jobs) -> list[str]:
     """Return a list of problems for `needs` (the `toJSON(needs)` map)."""
     problems = []
     changes = needs.get("changes", {})
@@ -80,7 +83,7 @@ def verdict(needs, jobs):
     return problems
 
 
-def structure(jobs):
+def structure(jobs: Jobs) -> list[str]:
     """ci-ok must exist, run always, and need every other job."""
     if JOB not in jobs:
         return [f"no `{JOB}` job"]
@@ -105,29 +108,24 @@ def structure(jobs):
     return problems
 
 
-def load_jobs(path):
-    import yaml
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("mode", nargs="?", choices=("verdict", "check"), default="check",
+                        help="verdict: judge $NEEDS; check: structural check (default)")
+    parser.add_argument("workflow", nargs="?", help="workflow to read (default: ci.yml)")
 
-    return yaml.safe_load(Path(path).read_text())["jobs"]
 
-
-def main(argv):
-    cmd = argv[1] if len(argv) > 1 else "check"
-    path = argv[2] if len(argv) > 2 else str(Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml")
-    jobs = load_jobs(path)
-    if cmd == "verdict":
+def run(args: argparse.Namespace) -> int:
+    path = args.workflow or str(core.REPO_ROOT / core.CI_WORKFLOW)
+    jobs = core.load_jobs(path)
+    if args.mode == "verdict":
         problems = verdict(json.loads(os.environ["NEEDS"]), jobs)
         for p in problems:
-            print(f"::error::ci-ok: {p}")
+            core.out(f"::error::ci-ok: {p}")
         if problems:
-            return 1
-        print("ci-ok: every needed job succeeded or was skipped for a stated reason")
-        return 0
+            return core.EXIT_FAIL
+        core.out("ci-ok: every needed job succeeded or was skipped for a stated reason")
+        return core.EXIT_OK
     problems = structure(jobs)
     for p in problems:
-        print(f"{path}: {p}")
-    return 1 if problems else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+        core.out(f"{path}: {p}")
+    return core.EXIT_FAIL if problems else core.EXIT_OK

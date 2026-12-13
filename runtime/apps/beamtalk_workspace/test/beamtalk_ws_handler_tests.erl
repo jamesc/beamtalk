@@ -340,6 +340,7 @@ with_conn_cap(Limits, Fun) ->
             end
          || {K, P} <- Prev
         ],
+        %% White-box on purpose: drops the connection-cap table the test populated, so the next test starts from a fresh one.
         ets:delete(beamtalk_ws_conn_cap)
     end.
 

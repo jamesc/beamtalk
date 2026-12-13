@@ -3084,9 +3084,9 @@ interrupt_install(Proj, Point) ->
             end,
         ?assertNotEqual(Worker, Job),
         {ok, Shell} = beamtalk_repl_shell:start_link(list_to_binary("intr-" ++ Name)),
-        sys:replace_state(Shell, fun({SId, St, undefined}) ->
-            {SId, St, {Worker, make_ref(), {async, Test}}}
-        end),
+        beamtalk_test_repl:inject_shell_worker(
+            Shell, Worker, fun(_) -> make_ref() end, {async, Test}
+        ),
         ok = beamtalk_repl_shell:interrupt(Shell),
         Err =
             receive

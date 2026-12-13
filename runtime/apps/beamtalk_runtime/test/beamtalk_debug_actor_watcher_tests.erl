@@ -57,6 +57,7 @@ watch_when_not_running_returns_ok_test() ->
 init_with_preexisting_target_monitors_it_test() ->
     beamtalk_logging_config:ensure_table(),
     IdlePid = beamtalk_test_proc:spawn_idle(),
+    %% White-box on purpose: plants a debug-target row that exists before the watcher starts; `enableDebug` would also start watching it.
     ets:insert(?TABLE, {IdlePid, actor_instance, 'SomeClass'}),
     try
         {ok, Monitors} = beamtalk_debug_actor_watcher:init([]),
@@ -65,7 +66,7 @@ init_with_preexisting_target_monitors_it_test() ->
         demonitor(MRef, [flush])
     after
         beamtalk_test_proc:kill_and_wait(IdlePid),
-        ets:delete(?TABLE, IdlePid)
+        ok = beamtalk_logging_config:actor_down(IdlePid)
     end.
 
 %%====================================================================
@@ -113,13 +114,14 @@ watch_pid_not_in_table_returns_ok() ->
 %% Second watch (Pid already in Monitors map) exercises line 67.
 watch_pid_already_monitored_returns_ok() ->
     Pid = beamtalk_test_proc:spawn_idle(),
+    %% White-box on purpose: plants a debug-target row the watcher has not yet monitored; `enableDebug` would also start watching it.
     ets:insert(?TABLE, {Pid, actor_instance, 'SomeClass'}),
     try
         ?assertEqual(ok, beamtalk_debug_actor_watcher:watch(Pid)),
         ?assertEqual(ok, beamtalk_debug_actor_watcher:watch(Pid))
     after
         beamtalk_test_proc:kill_and_wait(Pid),
-        ets:delete(?TABLE, Pid)
+        ok = beamtalk_logging_config:actor_down(Pid)
     end.
 
 %% Line 72: an unknown `gen_server:call` returns `{error, unknown_request}`.

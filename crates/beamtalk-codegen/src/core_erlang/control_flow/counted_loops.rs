@@ -88,11 +88,26 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         // repeat: infinite loop - execute body forever
         // Generate: letrec '_LoopN'/0 = fun () ->
-        //     let _BodyFun = <body> in
-        //     let _ = apply _BodyFun& () in apply '_LoopN'/0 ()
+        //     let _ = <body> in apply '_LoopN'/0 ()
         // in apply '_LoopN'/0 ()
+        // (BT-6136: a body that cannot run as an expression keeps
+        // `let _BodyFun = <fun> in let _ = apply _BodyFun () in ...`.)
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
+        // BT-6136: a body that runs in place is a plain expression in the loop
+        // function, not a per-iteration fun.
+        if let Some(body_expr) = self.inlined_block_expr_doc(body)? {
+            return Ok(docvec![
+                "letrec ",
+                leaf::fname(loop_fn.clone(), 0),
+                " = fun () -> let _ = ",
+                body_expr,
+                " in apply ",
+                leaf::fname(loop_fn.clone(), 0),
+                " () in ",
+                self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
+            ]);
+        }
         let body_var = self.fresh_temp_var("BodyFun");
         let body_code = self.inlined_block_doc(body, "repeat", "body")?;
         Ok(docvec![
@@ -660,8 +675,13 @@ mod tests {
             "repeat should generate a letrec. Got:\n{code}"
         );
         assert!(
-            code.contains("fun () -> 'true'"),
-            "repeat's condition should be a constant `true`. Got:\n{code}"
+            code.contains("= 'true' in case _CondVal"),
+            "repeat's condition should be a constant `true`, bound with `let`. Got:\n{code}"
+        );
+        // BT-6136: no per-iteration condition fun.
+        assert!(
+            !code.contains("fun () -> 'true'") && !code.contains("_CondFun"),
+            "repeat's condition must not be a per-iteration fun. Got:\n{code}"
         );
     }
 

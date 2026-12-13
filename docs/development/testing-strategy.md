@@ -325,7 +325,7 @@ There is deliberately **no lexer snapshot**: the lexer is covered by unit and pr
 - **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
 - **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
 
-A case that has targeted assertions must not keep a `_codegen.snap`; `test_{case}_codegen` fails if one is left behind. A case not yet converted still has its whole-file snapshot (the conversion is landing in batches).
+No case keeps a whole-file `_codegen.snap`, and `test_{case}_codegen` fails if one reappears or if a new case has neither a check in `targeted.rs` nor an `ERLC_ONLY` entry naming the snapshot that pins it. The threading-matrix cases (`foldl_*`, `letrec_*`, `while_true_simple`, ...) assert each user method's *threading features* (fold, `letrec`, bare `_AccSt` accumulator, map-shaped `StateAcc`, actor cell write, NLR throw) and snapshot only those methods as `{case}_codegen_methods.snap`.
 
 **Whole-output regression is `just core-diff`'s job**, not a snapshot's: it compares the generated `.core` for the whole corpus between a base and a branch (see [§7b Corpus `.core` diff harness](#7b-corpus-core-diff-harness-bt-3509)). Reach for a targeted assertion when a behaviour needs a *named* guard, and for `core-diff` when you want to know what a refactor changed.
 
@@ -628,7 +628,7 @@ only). The check runs in two places, both through the composite action
   Reverse is the PR mode because it is deterministic: the same commit gives the same
   verdict, so a red run is the change's and a rerun does not flip it. Seeded `random`
   and `alone` stay nightly. The job feeds `ci-ok` (a skip is fine only for
-  `erlang_order == 'none'`; `scripts/ci/test_ci_ok.py` and `test_merge_queue.py`
+  `erlang_order == 'none'`; `scripts/ci/ci_tool/tests/test_ci_ok.py` and `test_merge_queue.py`
   pin both). **Cost:** about six minutes of one runner per node it runs (the
   runtime node is the longer), in parallel with the other jobs, so a PR's wall clock
   is unchanged unless this job becomes its longest, and a PR that only touches
@@ -1262,7 +1262,7 @@ one failed, and dumps epmd state and workspace startup logs on failure.
 | `test-integration-b` | MCP (`just test-mcp`), workspace integration (`just test-integration`), parity (`just test-parity`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
-single job they replaced; `scripts/ci/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
+single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
 parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
 spends about 5 min on its build), not the ADR's first draft. Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
@@ -1344,6 +1344,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 
 | Subcommand | What it does | Replaced |
 |---|---|---|
+| `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
@@ -1353,9 +1354,11 @@ Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the exi
 loading, the tracked-file list and the changed-file list. A new gating check is a module
 with `add_arguments` and `run` registered in `ci_tool/cli.py`; do not add a standalone script.
 
-Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py` replays the inputs under
-`scripts/ci/ci_tool/tests/fixtures/` and compares exit code, stdout and stderr with `scripts/ci/ci_tool/tests/golden.json`, which
-was recorded from the scripts the tool replaced, so a port is checked to be byte-identical.
+Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py` and
+`test_golden_ci_ok.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
+compare exit code, stdout and stderr with `golden.json` and `golden_ci_ok.json` in that
+directory. Both were recorded from the scripts the tool replaced, so a port is checked to be
+byte-identical.
 
 ### Opt-in CI checks
 
@@ -1389,7 +1392,7 @@ its test commit, which is the combined change of the entry and every entry
 ahead of it, and emits `corpus`. The `test-corpus` job (two shards, the same
 `.github/actions/corpus-tier` steps `corpus.yml` uses) runs in a `merge_group`
 run when `corpus` is true and is skipped otherwise. It is a `needs` of `ci-ok`,
-and `ci_ok.py` treats its skip as legitimate because it is path-gated, so a
+and `bt-ci ci-ok` treats its skip as legitimate because it is path-gated, so a
 corpus failure blocks the merge and no label is needed. If the diff cannot be
 read the gate fails closed and the tier runs. A PR run never starts
 `test-corpus`; a PR sees the tier early only through the `ci:corpus` label.

@@ -323,7 +323,7 @@ live_registry_test_() ->
                         )
                     )
                 after
-                    ets:delete(beamtalk_class_pids, Dead)
+                    ok = beamtalk_class_registry:forget_class_pids(Dead, 'BT4095Crashed')
                 end
             end},
             {"classNamed integer arg raises type_error", fun() ->

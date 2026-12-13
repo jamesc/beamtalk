@@ -187,9 +187,20 @@ fn report(src: &str, fault: Option<Fault>) -> Option<String> {
     })
 }
 
-/// Whether any `CondFun`/`BodyFun` the loop binds is a capture-wrapped fun.
+/// Whether the loop reaches `inlined_block_doc` / `inlined_block_expr_doc`: it
+/// binds its condition as a `CondFun` fun (a block that cannot be an
+/// expression) or, BT-6136, as a `CondVal` expression. A literal `repeat` is a
+/// `[true] whileTrue:` (BT-4589), so every plain loop binds one of the two.
+fn lowers_an_inlined_loop(out: &str) -> bool {
+    ["_CondFun@", "_BodyFun@", "_CondVal@"]
+        .iter()
+        .any(|stem| out.contains(stem))
+}
+
+/// Whether any `CondFun`/`BodyFun`/`CondVal` the loop binds is capture-wrapped
+/// (a closure, not an in-place block).
 fn binds_a_loop_fun_through_a_capture(out: &str) -> bool {
-    ["_CondFun@", "_BodyFun@"].iter().any(|stem| {
+    ["_CondFun@", "_BodyFun@", "_CondVal@"].iter().any(|stem| {
         out.match_indices(stem).any(|(at, _)| {
             let rest = &out[at..];
             let Some(eq) = rest.find(" = ") else {
@@ -211,7 +222,7 @@ fn inlined_loop_blocks_use_the_inline_cell_form() {
             !binds_a_loop_fun_through_a_capture(&out),
             "{selector}: a loop block was lowered as a closure:\n{src}\n{out}"
         );
-        if !cell.holds_closure && (out.contains("_CondFun@") || out.contains("_BodyFun@")) {
+        if !cell.holds_closure && lowers_an_inlined_loop(&out) {
             plain += 1;
             // No per-iteration runtime API call: the only API path left in
             // these methods is the method's own entry/exit bracket.
@@ -232,7 +243,7 @@ fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
         // Only a loop that lowers through `inlined_block_doc` (it binds a
         // `CondFun`/`BodyFun`) whose block carries a capture is visible to
         // the check (see `Cell::capture_visible`).
-        if !cell.capture_visible || !(out.contains("_CondFun@") || out.contains("_BodyFun@")) {
+        if !cell.capture_visible || !lowers_an_inlined_loop(&out) {
             continue;
         }
         match report(src, Some(Fault::InlinedLoopBlockAsClosure)) {

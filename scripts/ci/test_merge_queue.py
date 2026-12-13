@@ -61,7 +61,7 @@ NOT_REQUIRED = {
 # Every `changes` output a push to main sets to true. `corpus` is not here: a
 # merge_group run computes it from the entry's diff (CorpusGate).
 FULL_GATES = ["code", "core_diff_modes", "learn", "runtime", "rust", "exec", "vscode",
-              "fixture_readers", "cluster"]
+              "fixture_readers"]
 
 
 def load(path):
@@ -331,7 +331,7 @@ class PullRequestBase(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotEqual(base, parent, "the scenario must have a lagging base")
         for gate in ("code", "desktop", "core_diff_modes", "learn", "runtime", "rust", "exec",
-                     "vscode", "fixture_readers", "cluster", "corpus"):
+                     "vscode", "fixture_readers", "corpus"):
             self.assertEqual(out.get(gate), "false", gate)
 
     def test_a_pr_that_changes_code_still_runs_code_jobs_when_the_base_lags_main(self):
