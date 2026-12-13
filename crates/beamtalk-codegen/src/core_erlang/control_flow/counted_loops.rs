@@ -488,16 +488,11 @@ impl CoreErlangGenerator {
         let exit_arm = docvec!["<'false'> when 'true' -> ", exit_arm_tuple, " end "];
 
         let mut produces = vec![VersionedVar::new(VersionPrefix::Bindings, 0, ir_frame)];
-        for param in &family_params {
-            // ADR 0111 Addendum 15: see `Self::rebase_loop_seed`'s doc
-            // comment for why this loop's own family `produces` entry must
-            // be `Gensym`-seeded, not the method's live (possibly nonzero)
-            // version.
-            let real_seed = param.real_seed(ir_frame);
-            let gensym_seed = param.gensym_seed(ir_frame);
-            Self::rebase_loop_seed(&mut body_stmts, &real_seed, &gensym_seed);
-            produces.push(gensym_seed);
-        }
+        produces.extend(Self::carried_family_produces(
+            &mut body_stmts,
+            &family_params,
+            ir_frame,
+        ));
         // See `ConditionalLoop::outer_args`'s doc comment: the value
         // actually live at the call site for `produces[0]` is whatever
         // `generate_pack_prefix` produced above, never necessarily the
@@ -568,6 +563,10 @@ impl CoreErlangGenerator {
         // OUTER call's own argument can differ from that generic name (e.g.
         // a method parameter's own gensym'd `Args`-pattern binding).
         let initial_direct_args = plan.initial_direct_args(self);
+        // BT-6096: a value-type body that writes a field carries `Self` as a
+        // trailing fun parameter next to the locals (`capture_loop_family_params`,
+        // BT-3515), captured before the body lowers.
+        let family_params = plan.capture_loop_family_params(self);
 
         let scope = DirectParamsLoopScope {
             plan,
@@ -587,21 +586,31 @@ impl CoreErlangGenerator {
                 lowered
             },
             // Build exit StateAcc using the INITIAL param names (current iteration values).
-            |this| {
-                let exit_stateacc = plan.generate_exit_stateacc(&param_names, this);
+            |this, (_, ir_frame)| {
+                let exit_stateacc =
+                    plan.generate_exit_stateacc(&param_names, &family_params, *ir_frame, this);
                 docvec!["<'false'> when 'true' -> ", exit_stateacc, " end "]
             },
         )?;
         let condition_stmt = ThreadedStmt::Statement(frame.condition_prelude.clone(), body.span);
         let condition_value = ValueRef::Doc(frame.condition_value.clone());
-        let (body_stmts, ir_frame) = outcome.lowered;
+        let (mut body_stmts, ir_frame) = outcome.lowered;
         let exit_arm = outcome.exit_stateacc;
 
-        let produces: Vec<VersionedVar> = plan
+        let mut produces: Vec<VersionedVar> = plan
             .threaded_locals
             .iter()
             .map(|name| VersionedVar::new(VersionPrefix::Local(name.clone()), 0, ir_frame))
             .collect();
+        // The family entries follow the locals; `outer_args` below covers the
+        // locals only, so each family's outer argument falls through to the
+        // generic derivation (its `Gensym` name, the live `Self`).
+        let carried = Self::carried_family_produces(&mut body_stmts, &family_params, ir_frame);
+        // Test-only: the family's loop parameter is dropped, so the verifier's
+        // `DirectParamsFamilyNotCarried` is shown to fire on a real compile.
+        if !fault!(DropLetrecFamilyParam) {
+            produces.extend(carried);
+        }
 
         let ir = vec![ThreadedStmt::ConditionalLoop {
             fn_name: frame.fn_name.clone(),

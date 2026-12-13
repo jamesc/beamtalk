@@ -546,6 +546,7 @@ mod value_inherited_target;
 mod value_position_assignment_agreement;
 mod value_type_conditional_family_verifier_corpus;
 mod value_type_fold_family_corpus;
+mod value_type_letrec_self_corpus;
 mod value_type_loop_guard_lift_corpus;
 mod verifier_surfacing;
 mod while_condition_binding_corpus;

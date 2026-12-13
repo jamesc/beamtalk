@@ -54,6 +54,7 @@ fn test_changed_native_spec_rechecks_unchanged_caller() {
 /// makes the switch rebuild exactly once in each direction.
 #[test]
 fn test_switching_beam_profile_rebuilds_once() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
     write_test_file(
@@ -71,11 +72,11 @@ fn test_switching_beam_profile_rebuilds_once() {
     // A sentinel `.core` reappears only when main.bt is recompiled.
     let recompiled = |options: &beamtalk_core::CompilerOptions| {
         let _ = fs::remove_file(&core);
-        build(project.as_str(), options, false).unwrap();
+        build(env, project.as_str(), options, false).unwrap();
         core.exists()
     };
 
-    build(project.as_str(), &dev, false).unwrap();
+    build(env, project.as_str(), &dev, false).unwrap();
     assert!(!recompiled(&dev), "dev after dev: up to date");
     assert!(recompiled(&optimized), "dev -> optimized rebuilds");
     assert!(!recompiled(&optimized), "optimized after optimized: once");

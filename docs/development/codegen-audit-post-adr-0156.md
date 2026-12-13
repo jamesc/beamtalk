@@ -456,6 +456,17 @@ real cause is the value-type field-write guard (`LoopGuards::field_writes_need_s
 - **Lines freed after this step alone.** About **0**. The guard narrows, nothing becomes unreachable
   (measured: one line changed, no dead-code warning). The code goes with step 3.
 
+**Progress (BT-6096, letrec half).** The six letrec loops are `DirectParams` now. The prototype's `bad argument`
+was real missing lowering: the direct-params emitters (`generate_counted_stateful_loop_direct`,
+`generate_while_loop_direct`) never captured the loop's family parameter, so a body that bound `Self1` had no
+`Self` fun parameter, no `produces` entry and no third slot in the exit tuple, while the loop's consumer read
+`element(3, ...)`. They now capture `capture_loop_family_params`, extend `produces` with the `Gensym`-seeded
+family parameter (`carried_family_produces`, shared with the `StateAcc` letrec) and hand `Self` back in the
+exit tuple (`generate_exit_stateacc`). `VerifyError::DirectParamsFamilyNotCarried` is the invariant ("a loop's
+carried families are those its condition and body produce, in every threading mode"); it failed on the six
+repro loops before the lowering and is proved over `value_type_letrec_self_corpus.rs`. The fold half
+(`TupleAccWithFamily`) is the follow-up in the same issue.
+
 #### `NoThreadedLocals` (54): step 3
 
 ```beamtalk
