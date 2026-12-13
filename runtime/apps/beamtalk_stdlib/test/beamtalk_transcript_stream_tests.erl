@@ -182,6 +182,7 @@ unsubscribe_stops_output() ->
     show(Pid, str(<<"x">>)),
     ?assertEqual(
         ok,
+        %% sleep: proves an unsubscribed pid gets no output
         receive
             {transcript_output, _} -> got
         after 50 -> ok
@@ -204,6 +205,7 @@ duplicate_subscribe_delivers_once() ->
     ?awaitMessage({transcript_output, <<"once">>}, 500),
     ?assertEqual(
         ok,
+        %% sleep: proves a duplicate subscribe delivers only once
         receive
             {transcript_output, _} -> dup
         after 50 -> ok

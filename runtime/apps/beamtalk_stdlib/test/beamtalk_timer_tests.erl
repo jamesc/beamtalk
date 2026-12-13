@@ -279,6 +279,7 @@ send_after_cancel_before_fire_test() ->
     ?assert(beamtalk_timer:cancel(T)),
     ?assertNot(beamtalk_timer:'isActive'(T)),
     ?assertNot(beamtalk_timer:cancel(T)),
+    %% sleep: proves the cancelled timer never delivers; the timer was set for 10 s, so 50 ms is ample
     receive
         never -> ?assert(false, "cancelled timer delivered")
     after 50 -> ok
@@ -489,6 +490,7 @@ send_every_delivers_until_cancelled_test() ->
     ?assert(beamtalk_timer:cancel(T)),
     ?assertNot(beamtalk_timer:'isActive'(T)),
     flush_ticks(),
+    %% sleep: proves no tick arrives after cancel; flush_ticks/0 already drained any in flight
     receive
         tick -> ?assert(false, "tick after cancel")
     after 50 -> ok
