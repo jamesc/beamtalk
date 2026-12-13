@@ -24,9 +24,12 @@
 
 use beamtalk_cli::env::Env;
 use miette::Result;
-use tracing::{debug, error, info, instrument};
+use tracing::{error, info, instrument};
 
-use crate::beam_compiler::{analyse_source_with_bindings, diagnostics_are_errors};
+use crate::beam_compiler::{CompileContext, diagnostics_are_errors};
+use crate::commands::build::compile_loop::{
+    CompileSession, SourceUnit, UnitCompiled, UnitSink, compile_package_sources,
+};
 use crate::commands::build::{
     Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
     lock_check_build, new_compile_context, pass2_inputs, prepare_options,
@@ -155,7 +158,6 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // Seed with stubs/ diagnostics (skipped signatures, version drift),
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
-    let mut failed_files = 0usize;
     // BT-6135: the package's alias collisions, once, in the declaring file.
     // Unlike `build`, check carries on, so one run still reports every file.
     let alias_collisions = crate::beam_compiler::report_alias_collisions(&check_ctx, options);
@@ -165,35 +167,26 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         error!("Check failed for type alias collisions");
     }
     all_check_diags.extend(alias_collisions);
-    let mut files_checked = 0usize;
-
     // Unlike `build` (which stops at the first failing file), check analyses
     // every file so one run reports the whole error surface.
-    for (file, _, _) in &file_module_pairs {
-        debug!("Checking {file}");
-        let cached = cached_asts.remove(file);
-        let (_source, _module, file_diags, _analysis) =
-            match analyse_source_with_bindings(file, options, &check_ctx, cached) {
-                Ok(analysed) => analysed,
-                Err(e) => {
-                    // I/O failure (parse problems are diagnostics, not
-                    // errors): record the file as failed and keep checking
-                    // the rest, so one unreadable file doesn't hide the
-                    // whole package's error surface. The provision sink
-                    // flushes at the end of the loop regardless.
-                    error!("Failed to check '{file}': {e:#}");
-                    failed_files += 1;
-                    continue;
-                }
-            };
-        files_checked += 1;
-        crate::diagnostic::collect_fact("files_checked", files_checked.into());
-        if diagnostics_are_errors(&file_diags, options, &check_ctx.diagnostics_overrides) {
-            error!("Check failed for '{file}'");
-            failed_files += 1;
-        }
-        all_check_diags.extend(file_diags);
-    }
+    let mut sink = CheckSink {
+        options,
+        ctx: &check_ctx,
+        files_checked: 0,
+        failed_files: 0,
+        diagnostics: all_check_diags,
+    };
+    compile_package_sources(
+        &CompileSession::new(options, &check_ctx).analyse_only(),
+        &file_module_pairs,
+        &mut cached_asts,
+        &mut sink,
+    )?;
+    let CheckSink {
+        failed_files,
+        diagnostics: all_check_diags,
+        ..
+    } = sink;
 
     check_ctx
         .provision_sink
@@ -226,6 +219,45 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     eprintln!("Checked {} file(s) — no errors", file_module_pairs.len());
     Ok(())
+}
+
+/// `check`'s policy for the shared compile loop: analyse every file, never
+/// stopping at one that fails, and count what failed.
+struct CheckSink<'a, 'c> {
+    options: &'a beamtalk_core::CompilerOptions,
+    ctx: &'a CompileContext<'c>,
+    files_checked: usize,
+    failed_files: usize,
+    /// The stub and alias diagnostics the run was seeded with, then every
+    /// file's.
+    diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
+}
+
+impl<'u> UnitSink<'u> for CheckSink<'_, '_> {
+    fn finished(&mut self, unit: &'u SourceUnit, outcome: Result<UnitCompiled>) -> Result<()> {
+        let file = &unit.0;
+        let file_diags = match outcome {
+            Ok(compiled) => compiled.diagnostics,
+            Err(e) => {
+                // I/O failure (parse problems are diagnostics, not
+                // errors): record the file as failed and keep checking
+                // the rest, so one unreadable file doesn't hide the
+                // whole package's error surface. The provision sink
+                // flushes at the end of the loop regardless.
+                error!("Failed to check '{file}': {e:#}");
+                self.failed_files += 1;
+                return Ok(());
+            }
+        };
+        self.files_checked += 1;
+        crate::diagnostic::collect_fact("files_checked", self.files_checked.into());
+        if diagnostics_are_errors(&file_diags, self.options, &self.ctx.diagnostics_overrides) {
+            error!("Check failed for '{file}'");
+            self.failed_files += 1;
+        }
+        self.diagnostics.extend(file_diags);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

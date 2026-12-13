@@ -550,7 +550,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     let mut all_fixture_modules = Vec::new();
 
     for test_file in &test_files {
-        let result = compile_single_test_file(
+        let result = compile_btscript_test_file(
             test_file,
             &FixtureCompiler::bootstrap(
                 &build_dir,
@@ -712,7 +712,7 @@ pub(crate) struct CompilationResult {
 ///
 /// `fixtures` (a [`FixtureCompiler::bootstrap`]) compiles every `@load` fixture
 /// this test file names and says where all output goes.
-pub(crate) fn compile_single_test_file(
+pub(crate) fn compile_btscript_test_file(
     test_file: &Utf8Path,
     fixtures: &FixtureCompiler<'_>,
 ) -> Result<CompilationResult> {

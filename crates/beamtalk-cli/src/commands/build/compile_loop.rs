@@ -1,0 +1,311 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! The one per-file compile loop (BT-6045): `build`, `check`, dependency
+//! compile and `beamtalk test`'s fixtures and test files all compile their
+//! sources through [`compile_package_sources`].
+//!
+//! What differs between them is policy, not mechanism, and each caller supplies
+//! it through a [`UnitSink`]:
+//!
+//! * `build` skips unchanged files and replays their cached diagnostics, stops
+//!   at the first failing file and re-keys each compiled file on the surface it
+//!   consulted (BT-4690);
+//! * `check` analyses without emitting Core Erlang and carries on past a
+//!   failing file;
+//! * a dependency compile and a fixture/test file collect the `.core` files for
+//!   one batched `erlc` run and stop at the first error.
+//!
+//! The module also owns the two rules every loop applies before compiling: a
+//! source file's stem must be a legal module name, and no two files may derive
+//! one module ([`reject_module_collisions`], the one error shape for
+//! BT-5074).
+
+use camino::{Utf8Path, Utf8PathBuf};
+use miette::Result;
+use std::collections::HashMap;
+use tracing::debug;
+
+use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
+use beamtalk_core::source_analysis::Diagnostic;
+
+use super::class_index::CachedAst;
+use crate::beam_compiler::{
+    CompileContext, analyse_source_with_bindings, compile_source_with_bindings,
+};
+
+/// One source file to compile: `(source, module name, .core output)`.
+pub(crate) type SourceUnit = (Utf8PathBuf, String, Utf8PathBuf);
+
+/// What the sources being compiled belong to; picks the wording of the errors
+/// the shared rules raise.
+#[derive(Clone, Copy)]
+pub(crate) enum UnitScope<'a> {
+    /// The package being built or checked.
+    Package,
+    /// A dependency compiled for a downstream package.
+    Dependency(&'a str),
+    /// The standard library (module names come from the file stem alone).
+    Stdlib,
+}
+
+/// The file stem of `file`, checked to be a legal module-name segment: only
+/// alphanumerics and underscores (the Erlang atom is built from it).
+///
+/// # Errors
+///
+/// Returns an error when `file` has no name or its stem has other characters.
+pub(crate) fn module_stem<'f>(file: &'f Utf8Path, scope: UnitScope<'_>) -> Result<&'f str> {
+    let stem = file
+        .file_stem()
+        .ok_or_else(|| miette::miette!("File '{}' has no name", file))?;
+    if !stem.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
+        match scope {
+            UnitScope::Dependency(dep_name) => miette::bail!(
+                "Invalid module name '{stem}' in dependency '{dep_name}': \
+                 must contain only alphanumeric characters and underscores"
+            ),
+            UnitScope::Package | UnitScope::Stdlib => miette::bail!(
+                "Invalid module name '{stem}': must contain only alphanumeric characters and \
+                 underscores"
+            ),
+        }
+    }
+    Ok(stem)
+}
+
+/// Fails when two sources derive the same Erlang module (BT-5074).
+///
+/// Module names are a lossy function of the path (snake-cased and
+/// case-folded), so `src/FooBar.bt` and `src/foo_bar.bt` both become
+/// `bt@pkg@foo_bar`; the second compile would silently overwrite the first and
+/// a class would vanish. The package build, the dependency build and the stdlib
+/// build all report it here; only the advice differs with `scope`.
+///
+/// # Errors
+///
+/// Returns an error naming the first colliding pair.
+pub(crate) fn reject_module_collisions<'a>(
+    sources: impl IntoIterator<Item = (&'a Utf8Path, &'a str)>,
+    scope: UnitScope<'_>,
+) -> Result<()> {
+    let Some((first, second, module)) = crate::commands::util::find_module_collision(sources)
+    else {
+        return Ok(());
+    };
+    match scope {
+        UnitScope::Package => miette::bail!(
+            "Source files '{first}' and '{second}' both compile to module '{module}'. \
+             Module names are lower-cased and snake-cased from the file path, so the two \
+             names are the same module. Rename one of the two files."
+        ),
+        UnitScope::Dependency(dep_name) => miette::bail!(
+            "Sources '{first}' and '{second}' in dependency '{dep_name}' both compile to \
+             module '{module}'. Module names are lower-cased and snake-cased from the file \
+             path, so the two names are the same module. Rename one of the two files."
+        ),
+        UnitScope::Stdlib => miette::bail!(
+            "Stdlib sources '{first}' and '{second}' both compile to module '{module}'. \
+             Module names come from the file stem alone (case-folded), and subdirectories \
+             do not namespace them, so stdlib class file names must be unique across all \
+             subdirectories. Rename one of the two files."
+        ),
+    }
+}
+
+/// Derives the unit of each `files` entry (`module_of` names its module,
+/// `.core` goes under `out_dir`), rejecting an illegal stem or two files that
+/// derive one module before any of them compiles.
+///
+/// # Errors
+///
+/// Returns an error for an illegal stem, a naming failure or a collision.
+pub(crate) fn derive_units(
+    files: &[Utf8PathBuf],
+    out_dir: &Utf8Path,
+    scope: UnitScope<'_>,
+    mut module_of: impl FnMut(&Utf8Path, &str) -> Result<String>,
+) -> Result<Vec<SourceUnit>> {
+    let mut units = Vec::with_capacity(files.len());
+    for file in files {
+        let stem = module_stem(file, scope)?;
+        let module = module_of(file, stem)?;
+        let core_file = out_dir.join(format!("{module}.core"));
+        units.push((file.clone(), module, core_file));
+    }
+    reject_module_collisions(
+        units.iter().map(|(f, m, _)| (f.as_path(), m.as_str())),
+        scope,
+    )?;
+    Ok(units)
+}
+
+/// How a unit is compiled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Emit {
+    /// Analyse and write Core Erlang.
+    Core,
+    /// Analyse only (`beamtalk check`): no `.core` is written.
+    AnalyseOnly,
+}
+
+/// What the units of one run are compiled against.
+pub(crate) struct CompileSession<'a, 'c> {
+    pub(crate) options: &'a beamtalk_core::CompilerOptions,
+    pub(crate) ctx: &'a CompileContext<'c>,
+    pub(crate) emit: Emit,
+    /// Primitive bindings for stdlib builds; `None` compiles with none.
+    pub(crate) bindings:
+        Option<&'a beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable>,
+}
+
+impl<'a, 'c> CompileSession<'a, 'c> {
+    /// A session that writes Core Erlang with no primitive bindings.
+    pub(crate) fn new(
+        options: &'a beamtalk_core::CompilerOptions,
+        ctx: &'a CompileContext<'c>,
+    ) -> Self {
+        Self {
+            options,
+            ctx,
+            emit: Emit::Core,
+            bindings: None,
+        }
+    }
+
+    /// The same session, analysing without emitting (`beamtalk check`).
+    pub(crate) fn analyse_only(mut self) -> Self {
+        self.emit = Emit::AnalyseOnly;
+        self
+    }
+}
+
+/// One unit's compile result.
+pub(crate) struct UnitCompiled {
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    /// What the unit's analysis consulted (BT-4586); `None` when only analysed.
+    pub(crate) surface: Option<ConsultedSurface>,
+}
+
+/// Whether a unit is compiled or already dealt with by its sink.
+pub(crate) enum UnitPlan {
+    Compile,
+    /// The sink handled the unit itself (e.g. replayed cached diagnostics).
+    Handled,
+}
+
+/// A caller's policy for the units of [`compile_package_sources`].
+pub(crate) trait UnitSink<'u> {
+    /// Called for every unit, in order, before it compiles.
+    ///
+    /// # Errors
+    ///
+    /// An error stops the run.
+    fn plan(&mut self, _unit: &'u SourceUnit) -> Result<UnitPlan> {
+        Ok(UnitPlan::Compile)
+    }
+
+    /// Called with each compiled unit's outcome. Returning an error stops the
+    /// run; returning `Ok` carries on to the next unit, whatever the outcome.
+    ///
+    /// # Errors
+    ///
+    /// An error stops the run.
+    fn finished(&mut self, unit: &'u SourceUnit, outcome: Result<UnitCompiled>) -> Result<()>;
+}
+
+/// Compiles `unit` in `session`.
+pub(crate) fn compile_unit(
+    session: &CompileSession<'_, '_>,
+    unit: &SourceUnit,
+    cached: Option<CachedAst>,
+) -> Result<UnitCompiled> {
+    let (file, module, core_file) = unit;
+    debug!("Compiling {file}");
+    match session.emit {
+        Emit::AnalyseOnly => {
+            let (_source, _module, diagnostics, _analysis) =
+                analyse_source_with_bindings(file, session.options, session.ctx, cached)?;
+            Ok(UnitCompiled {
+                diagnostics,
+                surface: None,
+            })
+        }
+        Emit::Core => {
+            // A recorder scope is installed for the whole per-file compile, so
+            // every class / protocol / alias lookup and whole-store scan is
+            // captured (BT-4586).
+            let scope = ConsultedScope::begin();
+            let no_bindings =
+                beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new();
+            let bindings = session.bindings.unwrap_or(&no_bindings);
+            let result = compile_source_with_bindings(
+                file,
+                module,
+                core_file,
+                session.options,
+                bindings,
+                session.ctx,
+                cached,
+            );
+            let surface = scope.finish();
+            let diagnostics = result?;
+            debug!(
+                file = %file,
+                scanned_classes = surface.scanned_classes,
+                scanned_protocols = surface.scanned_protocols,
+                scanned_aliases = surface.scanned_aliases,
+                alias_seeding = surface.alias_seeding,
+                consulted = surface.names.len(),
+                names = ?surface.names,
+                "Consulted analysis surface"
+            );
+            debug!("Generated Core Erlang: {core_file}");
+            Ok(UnitCompiled {
+                diagnostics,
+                surface: Some(surface),
+            })
+        }
+    }
+}
+
+/// Compiles `units` in order through `session`, taking each unit's pre-parsed
+/// AST from `cached_asts` when Pass 1 kept one, and handing every outcome to
+/// `sink`.
+///
+/// # Errors
+///
+/// Returns the first error `sink` returns.
+pub(crate) fn compile_package_sources<'u>(
+    session: &CompileSession<'_, '_>,
+    units: &'u [SourceUnit],
+    cached_asts: &mut HashMap<Utf8PathBuf, CachedAst>,
+    sink: &mut impl UnitSink<'u>,
+) -> Result<()> {
+    for unit in units {
+        if matches!(sink.plan(unit)?, UnitPlan::Handled) {
+            continue;
+        }
+        let cached = cached_asts.remove(&unit.0);
+        sink.finished(unit, compile_unit(session, unit, cached))?;
+    }
+    Ok(())
+}
+
+/// The sink for callers that write `.core` files and batch them into BEAM
+/// afterwards (dependency compile, fixtures, test files): the first failing
+/// unit stops the run; every compiled unit's `.core` and module are recorded.
+#[derive(Default)]
+pub(crate) struct CollectCore {
+    pub(crate) core_files: Vec<Utf8PathBuf>,
+    pub(crate) module_names: Vec<String>,
+}
+
+impl<'u> UnitSink<'u> for CollectCore {
+    fn finished(&mut self, unit: &'u SourceUnit, outcome: Result<UnitCompiled>) -> Result<()> {
+        outcome?;
+        self.core_files.push(unit.2.clone());
+        self.module_names.push(unit.1.clone());
+        Ok(())
+    }
+}

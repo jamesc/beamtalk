@@ -30,9 +30,13 @@ use miette::Result;
 use tracing::{debug, error, info, instrument};
 
 use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
+use compile_loop::{
+    CompileSession, SourceUnit, UnitCompiled, UnitPlan, UnitSink, compile_package_sources,
+};
 
 mod changes;
 mod class_index;
+pub(crate) mod compile_loop;
 mod environment;
 pub(crate) mod native;
 mod outputs;
@@ -65,14 +69,14 @@ pub(crate) use outputs::{
     generate_package_outputs,
 };
 pub(crate) use package_inputs::{
-    MergedPackageInputs, NativeScope, PackageCompileInputs, resolve_native_registry,
+    MergedPackageInputs, NativeScope, PackageCompileInputs, PackageSurface, resolve_native_registry,
 };
 #[cfg(test)]
 pub(crate) use sources::compile_file;
+#[cfg(test)]
+pub(crate) use sources::compile_file_with_surface;
 pub use sources::{collect_formattable_files_from_dir, collect_source_files_from_dir};
-pub(crate) use sources::{
-    compile_file_with_surface, compile_to_beam, compute_file_module_pairs, compute_relative_module,
-};
+pub(crate) use sources::{compile_to_beam, compute_file_module_pairs, compute_relative_module};
 pub(crate) use stubs::{
     dependency_stub_dirs, extract_type_specs, render_stub_reports, resolve_package_type_registry,
 };
@@ -333,15 +337,16 @@ pub(crate) fn new_compile_context<'a>(
         hierarchy: ClassHierarchyContext {
             class_module_index: index.class_module_index.clone(),
             class_superclass_index: index.class_superclass_index.clone(),
-            package: beamtalk_core::semantic_analysis::PackageContext::new()
-                .with_classes(index.all_class_infos.clone())
-                .with_protocols(index.all_protocol_infos.clone())
-                .with_protocol_defs(index.all_protocol_defs.clone())
-                .with_protocol_sources(index.all_protocol_sources.clone())
-                .with_aliases(index.all_alias_infos.clone())
-                // Reported once by the build, in the declaring file.
-                .with_alias_collisions_reported_by_caller()
-                .into_shared(),
+            // Alias collisions are reported once by the build, in the
+            // declaring file.
+            package: PackageSurface {
+                classes: index.all_class_infos.clone(),
+                protocols: index.all_protocol_infos.clone(),
+                protocol_defs: index.all_protocol_defs.clone(),
+                protocol_sources: index.all_protocol_sources.clone(),
+                aliases: index.all_alias_infos.clone(),
+            }
+            .into_package_context(true),
         },
         dep_registry: if index.dep_registry.is_empty() {
             None
@@ -633,7 +638,7 @@ impl<'a> Pass2Files<'a, '_> {
         source_hashes: &mut HashMap<String, String>,
         seed_diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
     ) -> Result<Pass2Compiled<'a>> {
-        let mut out = Pass2Compiled {
+        let out = Pass2Compiled {
             module_names: Vec::new(),
             core_files: Vec::new(),
             batch_files: Vec::new(),
@@ -643,61 +648,18 @@ impl<'a> Pass2Files<'a, '_> {
             diagnostics_cache_miss_recompiles: 0,
         };
 
-        for (file, module_name, core_file) in self.pairs {
-            out.module_names.push(module_name.clone());
-
-            if self.changed_set.contains(file.as_path()) {
-                let file_diags =
-                    self.compile_one(file, module_name, core_file, cached_asts, source_hashes)?;
-                out.record_compiled(file, core_file, file_diags);
-                continue;
-            }
-
-            if let Some(cached_diags) = self.previous_diagnostics.get(file.as_str()) {
-                debug!(file = %file, "Skipping unchanged file (diagnostics replayed from cache)");
-                self.replay_cached_diagnostics(file, cached_diags)?;
-                out.files_with_known_diagnostics += 1;
-                out.all_build_diags.extend(cached_diags.iter().cloned());
-                out.new_diagnostics_cache
-                    .insert(file.as_str().to_string(), cached_diags.clone());
-                continue;
-            }
-
-            // Unchanged, but no diagnostics cache entry — recompile now
-            // so the gap closes within this one build instead of leaving the
-            // file silently unreported until its content next changes or
-            // `--force` is used. `compile_file` transparently falls back to
-            // reading and parsing from disk when Pass 1 didn't cache this file's
-            // AST either (its own, separate incremental cache), so this is safe
-            // even though the file was never in `cached_asts`.
-            debug!(file = %file, "Unchanged file has no diagnostics cache entry — recompiling");
-            let file_diags =
-                self.compile_one(file, module_name, core_file, cached_asts, source_hashes)?;
-            out.diagnostics_cache_miss_recompiles += 1;
-            out.record_compiled(file, core_file, file_diags);
-        }
-        Ok(out)
-    }
-
-    fn compile_one(
-        &self,
-        file: &Utf8Path,
-        module_name: &str,
-        core_file: &Utf8Path,
-        cached_asts: &mut HashMap<Utf8PathBuf, CachedAst>,
-        source_hashes: &mut HashMap<String, String>,
-    ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-        let cached = cached_asts.remove(file);
-        compile_and_rekey(
-            file,
-            module_name,
-            core_file,
-            self.options,
-            self.compile_ctx,
-            cached,
-            self.edges,
+        let mut sink = BuildSink {
+            files: self,
+            out,
             source_hashes,
-        )
+        };
+        compile_package_sources(
+            &CompileSession::new(self.options, self.compile_ctx),
+            self.pairs,
+            cached_asts,
+            &mut sink,
+        )?;
+        Ok(sink.out)
     }
 
     /// Show, judge and report an unchanged file's cached diagnostics as if it
@@ -739,6 +701,63 @@ impl<'a> Pass2Files<'a, '_> {
             self.compile_ctx.hierarchy.package.protocol_sources(),
             self.options,
         );
+        Ok(())
+    }
+}
+
+/// `build`'s policy for the shared compile loop: compile what changed (and any
+/// unchanged file with no cached diagnostics), replay the rest, stop at the
+/// first failing file and re-key each compiled file on the surface it consulted
+/// (BT-4690).
+struct BuildSink<'p, 'a, 'c> {
+    files: &'p Pass2Files<'a, 'c>,
+    out: Pass2Compiled<'a>,
+    source_hashes: &'p mut HashMap<String, String>,
+}
+
+impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
+    fn plan(&mut self, unit: &'a SourceUnit) -> Result<UnitPlan> {
+        let (file, module_name, _) = unit;
+        self.out.module_names.push(module_name.clone());
+
+        if self.files.changed_set.contains(file.as_path()) {
+            return Ok(UnitPlan::Compile);
+        }
+
+        if let Some(cached_diags) = self.files.previous_diagnostics.get(file.as_str()) {
+            debug!(file = %file, "Skipping unchanged file (diagnostics replayed from cache)");
+            self.files.replay_cached_diagnostics(file, cached_diags)?;
+            self.out.files_with_known_diagnostics += 1;
+            self.out
+                .all_build_diags
+                .extend(cached_diags.iter().cloned());
+            self.out
+                .new_diagnostics_cache
+                .insert(file.as_str().to_string(), cached_diags.clone());
+            return Ok(UnitPlan::Handled);
+        }
+
+        // Unchanged, but no diagnostics cache entry — recompile now
+        // so the gap closes within this one build instead of leaving the
+        // file silently unreported until its content next changes or
+        // `--force` is used. The compile transparently falls back to
+        // reading and parsing from disk when Pass 1 didn't cache this file's
+        // AST either (its own, separate incremental cache), so this is safe
+        // even though the file was never in `cached_asts`.
+        debug!(file = %file, "Unchanged file has no diagnostics cache entry — recompiling");
+        self.out.diagnostics_cache_miss_recompiles += 1;
+        Ok(UnitPlan::Compile)
+    }
+
+    fn finished(&mut self, unit: &'a SourceUnit, outcome: Result<UnitCompiled>) -> Result<()> {
+        let (file, _, core_file) = unit;
+        let compiled =
+            flush_provision_on_error(outcome, self.files.compile_ctx, self.files.options)?;
+        if let Some(surface) = &compiled.surface {
+            changes::record_compiled_surface(self.source_hashes, self.files.edges, file, surface);
+        }
+        self.out
+            .record_compiled(file, core_file, compiled.diagnostics);
         Ok(())
     }
 }
@@ -976,33 +995,6 @@ fn fold_native_registry(
     beamtalk_package::content_hash::sha256_hex(
         format!("{stub_inputs_hash}\nregistry:{registry_hash}").as_bytes(),
     )
-}
-
-/// Compile one file and re-key it on the slice of the cross-file surface that
-/// compile consulted (BT-4690), so the next build skips it unless that slice
-/// changed.
-#[allow(clippy::too_many_arguments)] // the compile inputs plus the key bookkeeping
-fn compile_and_rekey(
-    file: &Utf8Path,
-    module_name: &str,
-    core_file: &Utf8Path,
-    options: &beamtalk_core::CompilerOptions,
-    compile_ctx: &CompileContext<'_>,
-    cached: Option<CachedAst>,
-    edges: &BuildGraphEdges,
-    source_hashes: &mut HashMap<String, String>,
-) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    let compiled =
-        compile_file_with_surface(file, module_name, core_file, options, compile_ctx, cached);
-    let (diags, surface) = match compiled {
-        Ok(ok) => (Ok(ok.0), Some(ok.1)),
-        Err(e) => (Err(e), None),
-    };
-    let file_diags = flush_provision_on_error(diags, compile_ctx, options)?;
-    if let Some(surface) = surface {
-        changes::record_compiled_surface(source_hashes, edges, file, &surface);
-    }
-    Ok(file_diags)
 }
 
 /// Fold the project-known Erlang modules (BT-4022) into the analysis

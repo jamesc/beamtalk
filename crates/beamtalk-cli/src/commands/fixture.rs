@@ -19,9 +19,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use std::sync::Arc;
 
-use crate::beam_compiler::{
-    BeamCompiler, ClassHierarchyContext, CompileContext, compile_source_with_bindings,
-};
+use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext, CompileContext};
+use crate::commands::build::compile_loop::{CollectCore, CompileSession, compile_package_sources};
+use std::collections::HashMap;
 
 /// The compile environment a fixture (or test file) is analysed in.
 pub(crate) enum FixtureScope<'a> {
@@ -182,14 +182,17 @@ impl FixtureCompiler<'_> {
             native_type_registry: self.native_type_registry.cloned(),
             ..CompileContext::default()
         };
-        compile_source_with_bindings(
-            source_path,
-            module_name,
-            &core_file,
-            &options,
-            &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new(),
-            &ctx,
-            None,
+        // The shared compile loop, with this one file as its only unit.
+        let unit = (
+            source_path.to_path_buf(),
+            module_name.to_owned(),
+            core_file.clone(),
+        );
+        compile_package_sources(
+            &CompileSession::new(&options, &ctx),
+            std::slice::from_ref(&unit),
+            &mut HashMap::new(),
+            &mut CollectCore::default(),
         )
         .wrap_err_with(|| format!("Failed to compile '{source_path}'"))?;
         Ok(core_file)

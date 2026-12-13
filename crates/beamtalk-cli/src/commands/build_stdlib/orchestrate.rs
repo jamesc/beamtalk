@@ -19,10 +19,11 @@ use super::metadata::{
     collect_stdlib_protocol_infos, extract_class_metadata, is_protocol_only_file,
     mark_actor_subclasses, mark_value_subclasses,
 };
-use crate::beam_compiler::{
-    BeamCompiler, ClassHierarchyContext, CompileContext, compile_source_with_bindings,
-};
+use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext, CompileContext};
 use crate::commands::build::build_alias_metadata;
+use crate::commands::build::compile_loop::{
+    CompileSession, UnitScope, compile_unit, module_stem, reject_module_collisions,
+};
 use beamtalk_cli::env::Env;
 use beamtalk_package::native_type_specs::extract_stdlib_type_specs;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -651,15 +652,7 @@ pub(super) fn check_duplicate_module_names(source_files: &[Utf8PathBuf]) -> Resu
         .iter()
         .map(Utf8PathBuf::as_path)
         .zip(modules.iter().map(String::as_str));
-    if let Some((first, file, module)) = crate::commands::util::find_module_collision(pairs) {
-        miette::bail!(
-            "Stdlib sources '{first}' and '{file}' both compile to module '{module}'. \
-             Module names come from the file stem alone (case-folded), and subdirectories \
-             do not namespace them, so stdlib class file names must be unique across all \
-             subdirectories. Rename one of the two files."
-        );
-    }
-    Ok(())
+    reject_module_collisions(pairs, UnitScope::Stdlib)
 }
 
 /// Extract the module name from a `.bt` file path.
@@ -679,17 +672,7 @@ pub(super) fn check_duplicate_module_names(source_files: &[Utf8PathBuf]) -> Resu
 /// atom would couple that hot dispatch path to a purely cosmetic layout
 /// choice.
 pub(super) fn module_name_from_path(path: &Utf8Path) -> Result<String> {
-    let stem = path
-        .file_stem()
-        .ok_or_else(|| miette::miette!("File '{}' has no name", path))?;
-
-    // Validate module name
-    if !stem.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
-        miette::bail!(
-            "Invalid module name '{}': must contain only alphanumeric characters and underscores",
-            stem
-        );
-    }
+    let stem = module_stem(path, UnitScope::Stdlib)?;
 
     let snake = beamtalk_core::ast::to_module_name(stem);
 
@@ -706,8 +689,16 @@ pub(super) fn compile_stdlib_file(
     bindings: &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable,
     ctx: &CompileContext<'_>,
 ) -> Result<()> {
-    compile_source_with_bindings(path, module_name, core_file, options, bindings, ctx, None)
-        .map(|_diags| ())
+    let session = CompileSession {
+        bindings: Some(bindings),
+        ..CompileSession::new(options, ctx)
+    };
+    let unit = (
+        path.to_path_buf(),
+        module_name.to_owned(),
+        core_file.to_path_buf(),
+    );
+    compile_unit(&session, &unit, None).map(|_compiled| ())
 }
 
 /// The `CompilerOptions` every stdlib compile in [`build_stdlib`] runs with.

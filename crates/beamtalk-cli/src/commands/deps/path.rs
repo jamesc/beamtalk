@@ -21,6 +21,11 @@ use tracing::{debug, info};
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
 
+use crate::commands::build::PackageSurface;
+use crate::commands::build::compile_loop::{
+    CollectCore, CompileSession, UnitScope, compile_package_sources, derive_units,
+};
+
 /// A resolved dependency with its compiled ebin path and class index.
 #[derive(Debug)]
 pub struct ResolvedDependency {
@@ -461,13 +466,14 @@ fn compile_dependency_with_context(
             // trait declared in a sibling file, or in one of the
             // dependency's own dependencies (BT-3678), must resolve and
             // flatten.
-            package: beamtalk_core::semantic_analysis::PackageContext::new()
-                .with_classes(all_class_infos.clone())
-                .with_protocols(dep_metadata.protocol_infos)
-                .with_protocol_defs(dep_metadata.protocol_defs)
-                .with_protocol_sources(dep_metadata.protocol_sources)
-                .with_aliases(dep_metadata.alias_infos)
-                .into_shared(),
+            package: PackageSurface {
+                classes: all_class_infos.clone(),
+                protocols: dep_metadata.protocol_infos,
+                protocol_defs: dep_metadata.protocol_defs,
+                protocol_sources: dep_metadata.protocol_sources,
+                aliases: dep_metadata.alias_infos,
+            }
+            .into_package_context(false),
         },
         dep_registry: None, // No collision detection within dependency compilation
         strict_deps: false, // Dependencies use their own strict-deps setting, not root's
@@ -715,7 +721,8 @@ fn dependency_module_name(
     Ok(format!("bt@{dep_name}@{relative_module}"))
 }
 
-/// Compile each source file in a dependency to Core Erlang.
+/// Compile each source file in a dependency to Core Erlang, through the shared
+/// compile loop.
 ///
 /// Returns the list of `.core` file paths and corresponding BEAM module names.
 fn compile_sources_to_core(
@@ -727,60 +734,21 @@ fn compile_sources_to_core(
     compile_ctx: &crate::beam_compiler::CompileContext,
     mut cached_asts: HashMap<Utf8PathBuf, crate::commands::build::CachedAst>,
 ) -> Result<(Vec<Utf8PathBuf>, Vec<String>)> {
-    let mut core_files = Vec::new();
-    let mut module_names: Vec<String> = Vec::new();
-
     // BT-5074: refuse two sources that derive one module before compiling any.
-    let derived = source_files
-        .iter()
-        .map(|file| dependency_module_name(file, source_root, dep_name))
-        .collect::<Result<Vec<_>>>()?;
-    if let Some((first, second, module)) = crate::commands::util::find_module_collision(
-        source_files
-            .iter()
-            .map(Utf8PathBuf::as_path)
-            .zip(derived.iter().map(String::as_str)),
-    ) {
-        miette::bail!(
-            "Sources '{first}' and '{second}' in dependency '{dep_name}' both compile to \
-             module '{module}'. Module names are lower-cased and snake-cased from the file \
-             path, so the two names are the same module. Rename one of the two files."
-        );
-    }
-
-    for file in source_files {
-        let stem = file
-            .file_stem()
-            .ok_or_else(|| miette::miette!("File '{}' has no name", file))?;
-
-        // Validate module name
-        if !stem.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
-            miette::bail!(
-                "Invalid module name '{}' in dependency '{dep_name}': \
-                 must contain only alphanumeric characters and underscores",
-                stem
-            );
-        }
-
-        let module_name = dependency_module_name(file, source_root, dep_name)?;
-        let core_file = ebin_path.join(format!("{module_name}.core"));
-
-        let cached = cached_asts.remove(file);
-        crate::beam_compiler::compile_source_with_bindings(
-            file,
-            &module_name,
-            &core_file,
-            options,
-            &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new(),
-            compile_ctx,
-            cached,
-        )?;
-
-        core_files.push(core_file);
-        module_names.push(module_name);
-    }
-
-    Ok((core_files, module_names))
+    let units = derive_units(
+        source_files,
+        ebin_path,
+        UnitScope::Dependency(dep_name),
+        |file, _stem| dependency_module_name(file, source_root, dep_name),
+    )?;
+    let mut sink = CollectCore::default();
+    compile_package_sources(
+        &CompileSession::new(options, compile_ctx),
+        &units,
+        &mut cached_asts,
+        &mut sink,
+    )?;
+    Ok((sink.core_files, sink.module_names))
 }
 
 /// The classes a compiled dependency's `.app` file and corpus describe.
