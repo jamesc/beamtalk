@@ -51,6 +51,13 @@ class SlowestTests(unittest.TestCase):
         out = nextest_slowest.render([self.dir.name], "T", 0, 5, test_budget=1.0)
         self.assertIn("Over budget: 1 of 3 tests. A budget", out)
 
+    def test_a_suites_own_time_counts_its_fixtures(self):
+        path = os.path.join(self.dir.name, "c.xml")
+        with open(path, "w") as f:
+            f.write('<testsuite name="mod_c" time="12.0"><testcase name="t" time="0.1"/></testsuite>')
+        binaries, _ = nextest_slowest.rows([path])
+        self.assertEqual(binaries[0][0], 12.0)
+
     def test_plurals(self):
         out = nextest_slowest.render([self.dir.name], "T", 5, 0, unit="class")
         self.assertIn("Slowest test classes", out)

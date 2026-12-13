@@ -50,7 +50,9 @@ def rows(paths):
             t = float(case.get("time", 0) or 0)
             total += t
             tests.append((t, name, case.get("name", "")))
-        binaries.append((total or float(suite.get("time", 0) or 0), name, len(cases)))
+        # A surefire suite's own `time` also holds its fixtures; nextest has none.
+        suite_time = float(suite.get("time", 0) or 0)
+        binaries.append((max(total, suite_time), name, len(cases)))
     binaries.sort(reverse=True)
     tests.sort(reverse=True)
     return binaries, tests
