@@ -30,6 +30,7 @@
 use super::field_assignment_value_position::VT_HEADER;
 use super::value_type_loop_guard_lift_corpus::modes;
 use super::{compile, verifier_report};
+use crate::core_erlang::CodeGenError;
 use crate::core_erlang::fault::Fault;
 
 /// Loop forms whose body (`{s}`) writes a field and no local; `e` / `i` are the block parameter.
@@ -254,13 +255,16 @@ fn a_condition_that_writes_a_field_nested_in_every_loop_form_never_trips_the_ver
             let m = method(&name, form, outer_body, with_local);
             let src = module(&m);
             super::assert_parses(&src);
-            let outcome = std::panic::catch_unwind(|| compile(&src))
+            let outcome = std::panic::catch_unwind(|| super::codegen_error(&src))
                 .unwrap_or_else(|_| panic!("the verifier panicked on\n{m}"));
             cells += 1;
-            if let Err(message) = outcome {
+            if let Some(error) = outcome {
                 assert!(
-                    message.contains("field") || message.contains("nested"),
-                    "{message}\n{m}"
+                    matches!(
+                        error,
+                        CodeGenError::ValueSelfMutationLostAcrossNestedLoop { .. }
+                    ),
+                    "{error:?}\n{m}"
                 );
                 rejected += 1;
             }

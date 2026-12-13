@@ -1927,11 +1927,12 @@ impl VerifyWalk<'_> {
     /// value type, even carrying `Self` (a body that threads no local is a
     /// zero-local `DirectParams` loop or a `{Acc, Self}` fold); the one
     /// locals-less `StateAcc` loop a value type keeps carries `Self` under
-    /// `ConditionStateEffects`. "Locals-less" is read from the label, not from
-    /// the node's empty `threads`: a `while` condition's closure frame
-    /// (`while_loops.rs`) is a `StateAcc(ConditionStateEffects)` node with no
-    /// threaded local whose map the loop seeds and whose `Self` rides the
-    /// loop's own parameters, so a structural rule would reject it.
+    /// `ConditionStateEffects`. In a value type "locals-less" is read from the
+    /// label, not from the node's empty `threads`: a `while` condition's closure
+    /// frame (`while_loops.rs`) is a `StateAcc(ConditionStateEffects)` node with
+    /// no threaded local whose map the loop seeds and whose `Self` rides the
+    /// loop's own parameters, so a structural rule would reject it. In a class
+    /// method (no ambient carrier) the empty `threads` decides, whatever the label.
     fn check_class_method_mode(
         &mut self,
         mode: &ThreadingMode,
