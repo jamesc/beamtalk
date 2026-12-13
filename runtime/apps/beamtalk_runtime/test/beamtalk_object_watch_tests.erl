@@ -44,6 +44,7 @@ expect_change(Pid) ->
     Slots.
 
 refute_change(Pid) ->
+    %% sleep: proves no object_changed arrives
     receive
         {object_changed, Pid, _Slots} -> ?assert(false)
     after 100 ->

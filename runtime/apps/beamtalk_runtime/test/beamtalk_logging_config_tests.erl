@@ -1084,6 +1084,7 @@ log_filtered_level_files_nothing_test() ->
         nil = beamtalk_logging_config:log(
             debug, {beamtalk_string, <<"quiet">>}, #{domain => ?BT_4321_DOMAIN}
         ),
+        %% sleep: proves a filtered-out level logs nothing
         receive
             {bt_4321_log_event, Event} -> ?assertEqual(no_event, Event)
         after 100 ->

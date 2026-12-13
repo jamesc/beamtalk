@@ -39,15 +39,6 @@ replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_revert_tes
 # wait for a message. Each is reviewed in a later batch: replace it with beamtalk_test_wait, or keep it and add the note.
 sleep	runtime/apps/beamtalk_runtime/test/beamtalk_bounded_tests.erl	2	unreviewed; BT-6081 later batch
 sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_dist_global_scope_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	4	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_logging_config_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_node_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_object_watch_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_runtime_sup_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_script_harness_tests.erl	1	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_stdlib_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	5	unreviewed; BT-6081 later batch
 sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl	5	unreviewed; BT-6081 later batch
 sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl	2	unreviewed; BT-6081 later batch
 sleep	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_recheck_tests.erl	1	unreviewed; BT-6081 later batch

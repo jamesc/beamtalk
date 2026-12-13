@@ -113,6 +113,7 @@ entry_completion_defers_to_requested_stop_test_() ->
             %% "Entry": completes normally and reaches its implicit halt.
             Entry = spawn(fun() -> beamtalk_script_harness:halt_unless_stopping(0) end),
             Ref = erlang:monitor(process, Entry),
+            %% sleep: proves the entry process stays alive (does not reach halt) while a stop is requested
             receive
                 {'DOWN', Ref, process, Entry, _} -> ?assert(false)
             after 200 -> ok

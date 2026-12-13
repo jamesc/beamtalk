@@ -533,6 +533,7 @@ earlier_connection_notification_dropped(Peer, PeerNode) ->
         ?assertEqual(Before, peer_count(Peer)),
         ?assert(peer_call(Peer, has_monitor_entry, [node()])),
         ?assertEqual(undefined, peer_call(Peer, reload_seq_of, [node(), Class])),
+        %% sleep: proves no stale NodeShapeSkew is announced
         receive
             {peer_got, 'NodeShapeSkew', #{className := Class} = Event} ->
                 erlang:error({stale_notification_announced, Event})
@@ -937,6 +938,7 @@ expect_version_skew_event(PeerNode) ->
 
 expect_no_version_skew_event(PeerNode, TimeoutMs) ->
     PeerValue = beamtalk_node:from_atom(PeerNode),
+    %% sleep: proves no NodeVersionSkew arrives within the caller's window
     receive
         {got, 'NodeVersionSkew', #{node := PeerValue} = Event} ->
             erlang:error({unexpected_version_skew_event, Event})
@@ -1365,10 +1367,7 @@ load_fixture_settled(Basename, ClassName) ->
         ok = load_fixture(Basename, ClassName),
         case Fresh of
             true ->
-                receive
-                    {class_loaded_seen, ClassName} -> ok
-                after 5000 -> ok
-                end;
+                ?awaitMessage({class_loaded_seen, ClassName}, 5000);
             false ->
                 ok
         end
@@ -1445,6 +1444,7 @@ expect_skew_event(PeerNode, ClassName) ->
 %% `expect_skew_event/2` has consumed the one expected event, to prove it
 %% was not followed by a duplicate.
 expect_no_skew_event(ClassName, TimeoutMs) ->
+    %% sleep: proves no NodeShapeSkew arrives within the caller's window
     receive
         {got, 'NodeShapeSkew', #{className := ClassName} = Event} ->
             erlang:error({unexpected_skew_event, ClassName, Event})

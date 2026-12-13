@@ -1152,6 +1152,8 @@ start_failing(Args) ->
     Trapping = process_flag(trap_exit, true),
     try
         {error, Reason} = beamtalk_bt3963_sup_fixture:start_link(Args),
+        %% sleep: best-effort drain of the EXIT a failed start_link may leave; it is not
+        %% guaranteed to arrive, so there is nothing to wait for
         receive
             {'EXIT', _, _} -> ok
         after 100 -> ok
@@ -1961,6 +1963,7 @@ supervise_starts_registered_unlinked_and_runs_initialize_once_test() ->
             end,
             %% Idempotent: the running instance, and no second initialize.
             ?assertEqual({ok, Sup}, beamtalk_supervisor:supervise('BT3963Sup', ?BT3963_MOD)),
+            %% sleep: proves a second initialize does not run
             receive
                 {initialized, _, _} -> error(initialized_twice)
             after 100 -> ok
@@ -2030,6 +2033,7 @@ supervise_callers_racing_during_start_get_one_instance_test() ->
             ?assertEqual({ok, bt3963_sup('BT3963Sup', SupPid)}, First),
             ?assertEqual(First, Second),
             ?awaitMessage(initialized, 2000),
+            %% sleep: proves a second initialize does not run
             receive
                 initialized -> error(initialized_twice)
             after 100 -> ok
@@ -4743,6 +4747,7 @@ bt4033_static_child_failing_initialize_fails_supervisor_start_test() ->
             supervisor:start_link(?MODULE, {SupFlags, [ChildSpec]})
         )
     after
+        %% sleep: best-effort drain of the EXIT the failed start_link may leave
         receive
             {'EXIT', _, _} -> ok
         after 100 -> ok
@@ -4805,7 +4810,7 @@ bt4033_failing_initialize_on_restart_counts_against_intensity_test() ->
         end,
         receive
             {'EXIT', SupPid, _} -> ok
-        after 1000 -> ok
+        after 1000 -> error({exit_not_received, SupPid})
         end,
         process_flag(trap_exit, OldTrap)
     end.
