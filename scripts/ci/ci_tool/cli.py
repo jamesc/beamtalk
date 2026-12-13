@@ -6,12 +6,13 @@ import argparse
 from types import ModuleType
 from typing import Sequence
 
-from . import cache_keys, ci_ok, code_filter, core, workflow_paths
+from . import cache_keys, ci_ok, code_filter, core, promote_verify, workflow_paths
 
 SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "cache-keys": (cache_keys, "every cache restore-keys entry is a prefix of its key"),
     "ci-ok": (ci_ok, "ci.yml's ci-ok verdict (from $NEEDS) and structural check"),
     "code-filter": (code_filter, "print true when a changed path (stdin) is code for ci.yml"),
+    "promote-verify": (promote_verify, "verify a release candidate before promote.yml promotes it"),
     "workflow-paths": (workflow_paths, "every workflow path gate names something in the repo"),
 }
 

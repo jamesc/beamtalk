@@ -14,7 +14,7 @@
 # This workflow promotes the candidate only after proving that the bytes it
 # promotes are the bytes uat tested. Commit statuses are ignored, and so is
 # GITHUB_SHA: the tag and sha come from the payload, and
-# scripts/ci/promote_verify.py checks every claim in it:
+# `bt-ci promote-verify` (scripts/ci/ci_tool/promote_verify.py) checks every claim in it:
 #   * `result` is success (failure and inconclusive are refused);
 #   * the tag still resolves to `sha`, and its release is still a pre-release;
 #   * `run_id` is a completed, successful gate.yml run on uat's main, started
@@ -63,7 +63,7 @@
 # is the owner's kill switch (docs/development/releasing.md § Promotion).
 #
 # Related: release.yml, release-vscode.yml, liveview-docker.yml,
-#          liveview-release.yml, desktop-release.yml, scripts/ci/promote_verify.py
+#          liveview-release.yml, desktop-release.yml, scripts/ci/ci_tool/promote_verify.py
 # Issue: BT-5315 (epic BT-5302)
 
 name: Promote
@@ -157,7 +157,9 @@ jobs:
       # main's copy of the verifier: never the candidate's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout: |
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -195,7 +197,7 @@ jobs:
             echo "::error::a waiver needs a reason (at least a sentence); it goes into the release notes"
             exit 1
           fi
-          python3 scripts/ci/promote_verify.py waiver-payload --image-repo "${IMAGE_REPO}" --tag "${TAG}" --sha "${SHA}" > payload.json
+          python3 scripts/ci/bt-ci promote-verify waiver-payload --image-repo "${IMAGE_REPO}" --tag "${TAG}" --sha "${SHA}" > payload.json
 
       - name: Verify
         id: verify
@@ -211,7 +213,7 @@ jobs:
           set -euo pipefail
           jq . payload.json
           # shellcheck disable=SC2086  # WAIVER is one flag or nothing
-          python3 scripts/ci/promote_verify.py verify --image-repo "${IMAGE_REPO}" --payload payload.json ${WAIVER}
+          python3 scripts/ci/bt-ci promote-verify verify --image-repo "${IMAGE_REPO}" --payload payload.json ${WAIVER}
 
       - name: Refuse
         if: steps.verify.outputs.refused != 'false'
@@ -271,7 +273,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout: |
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -289,7 +293,7 @@ jobs:
           fi
           # The verifier died before recording a refusal: say so, not nothing.
           printf '%s' "${REFUSAL:-[\"promote.yml failed before the verifier recorded its reasons; see the run\"]}" > refusal.json
-          python3 scripts/ci/promote_verify.py file-bug --tag "${TAG:-unknown tag}" --run-url "${RUN_URL}" --refusal-file refusal.json
+          python3 scripts/ci/bt-ci promote-verify file-bug --tag "${TAG:-unknown tag}" --run-url "${RUN_URL}" --refusal-file refusal.json
 
   # ─── Publish halves that only re-check bytes (no secrets) ───────────────
   # write, not read: GitHub checks a called workflow's job permissions
@@ -354,7 +358,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout: |
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -370,7 +376,7 @@ jobs:
           set -euo pipefail
           printf '%s' "${PAYLOAD}" > payload.json
           image_repo="ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-ide"
-          python3 scripts/ci/promote_verify.py recheck --image-repo "${image_repo}" --payload payload.json
+          python3 scripts/ci/bt-ci promote-verify recheck --image-repo "${image_repo}" --payload payload.json
 
       - name: Record the promotion in the release notes
         env:

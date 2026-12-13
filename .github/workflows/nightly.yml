@@ -118,7 +118,7 @@ jobs:
           sparse-checkout: |
             VERSION
             scripts/ci/check_version_ahead.py
-            scripts/ci/promote_verify.py
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
