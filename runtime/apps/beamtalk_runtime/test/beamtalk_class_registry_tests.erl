@@ -673,16 +673,12 @@ loaded_class_index_reload_keeps_new_pid_test() ->
     %% forget itself. The guard must leave the new pid's row intact.
     ok = beamtalk_class_registry:record_loaded_class(Class, NewPid),
     ok = beamtalk_class_registry:forget_loaded_class(Class, OldPid),
-    ?assertEqual(
-        {Class, NewPid},
-        lists:keyfind(Class, 1, beamtalk_class_registry:loaded_class_entries())
-    ),
+    %% White-box on purpose: `loaded_class_entries/0` hides dead pids, and these are fake pids,
+    %% so the raw row is the only way to see which pid the index kept.
+    ?assertEqual([{Class, NewPid}], ets:lookup(beamtalk_loaded_classes, Class)),
     %% Forgetting with the matching pid removes it.
     ok = beamtalk_class_registry:forget_loaded_class(Class, NewPid),
-    ?assertEqual(
-        false,
-        lists:keyfind(Class, 1, beamtalk_class_registry:loaded_class_entries())
-    ).
+    ?assertEqual([], ets:lookup(beamtalk_loaded_classes, Class)).
 
 %%% ============================================================================
 %%% backing-module reverse index tests
