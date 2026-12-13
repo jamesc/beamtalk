@@ -148,7 +148,10 @@ impl CoreErlangGenerator {
                 .as_ref()
                 .map_or(Document::Nil, |s| s.unwrap_result(&fold_result));
             let extract_doc = plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self);
-            let result_doc = if self.loop_mode.in_direct_params_loop {
+            // The open chain (a `do:` inside a direct-params loop) hands nothing back:
+            // it cannot carry `Self`, so a fold with `Self` slots takes the closed tail
+            // (`{'nil', StateAcc, Self}`) instead (BT-6096).
+            let result_doc = if self.loop_mode.in_direct_params_loop && slots.is_none() {
                 // In direct-params loop context, skip StateAcc repack and omit
                 // trailing 'nil'. The extracted vars are left as open let-bindings so they
                 // escape to the outer scope (the caller chains the next expression directly).

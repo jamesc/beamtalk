@@ -598,17 +598,18 @@ impl ThreadingPlan {
         let use_tuple_acc = Self::select_tuple_acc(
             allow_tuple_acc,
             &threaded_locals,
-            context,
             guards,
             &body_analysis,
             &effects,
         );
 
-        // BT-4116: `select_tuple_acc` no longer excludes `ValueType` (a value
-        // type's fold bodies read fields from `Self`, not an actor `State`).
-        // What it still guarantees is checked by the verifier: a tuple-acc
-        // plan threads no family (`TupleAccWithFamily`) and its accumulator
-        // statement has its mode's shape (`FoldAccShapeMismatch`).
+        // BT-4116: `select_tuple_acc` does not exclude `ValueType` (a value
+        // type's fold bodies read fields from `Self`, not an actor `State`),
+        // and since BT-6096 not a field write either: `Self` rides the
+        // `{Acc, Self}` wrapper. What the verifier checks: a tuple-acc plan
+        // threads no family the wrapper cannot carry (`TupleAccWithFamily`),
+        // a body that advances `Self` returns it (`FoldFamilyNotCarried`), and
+        // its accumulator statement has its mode's shape (`FoldAccShapeMismatch`).
 
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
         // In a cell scope or a value type an inner fold that mutates an outer
@@ -903,28 +904,22 @@ impl ThreadingPlan {
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
-    /// only simple local var mutations — no field writes, self-sends,
-    /// complex control flow, or conditional threaded writes (outside a cell scope).
+    /// only simple local var mutations — no self-sends, complex control flow, or
+    /// conditional threaded writes (outside a cell scope).
     ///
-    /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
-    /// field (its `Self` rides the `{Acc, Self}` map path, BT-3827).
+    /// BT-4116: allowed in `ValueType` context too. BT-6096: also for a body that
+    /// writes a field: its `Self` rides the `{Acc, Self}` wrapper around the
+    /// tuple accumulator (`FoldFamilySlots`), as it does around the `StateAcc` map.
     fn select_tuple_acc(
         allow_tuple_acc: bool,
         threaded_locals: &[String],
-        _context: CodeGenContext,
         guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
-        // BT-3827: a value-type body that writes a field carries `Self` in a
-        // `{Acc, Self}` wrapper (the map path); the tuple accumulator carries
-        // locals only.
         if !allow_tuple_acc || fault!(ForceStateAccFold) || threaded_locals.is_empty() {
             return false;
         }
-        // BT-6096: a value-type fold that writes a field carries `Self` in the
-        // `{Acc, Self}` wrapper around the tuple accumulator
-        // (`FoldFamilySlots`), exactly as around the `StateAcc` map.
         !guards.self_sends_need_state(body_analysis)
             && !guards.carried_family_field_writes_need_state(body_analysis)
             && !guards.cf_mutations_need_state(effects)
