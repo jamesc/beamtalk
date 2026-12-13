@@ -20,6 +20,9 @@ use super::*;
 
 #[test]
 fn test_value_type_field_write_in_to_do_threads_self_through_tail_call() {
+    // BT-6096: the loop is a `DirectParams` letrec, `fun (_loopidx, Seen, Self)`:
+    // `Self` is a trailing parameter next to the local, no `StateAcc` map.
+    //
     // Before this fix, the loop's `letrec 'loop'/2 = fun (_loopidx, StateAcc)`
     // carried only the outer-locals map: the body's own
     // `let Self1 = maps:put('total', _Val, Self) in` was correct but never
@@ -48,15 +51,15 @@ fn test_value_type_field_write_in_to_do_threads_self_through_tail_call() {
         .expect("value-type field write inside to:do: must compile");
 
     assert!(
-        code.contains("fun (_loopidx@3, StateAcc, Self)"),
+        code.contains("fun (_loopidx@3, Seen@, Self)"),
         "the loop's letrec fun must take `Self` as an extra trailing parameter. Got:\n{code}"
     );
     assert!(
-        code.contains("apply 'loop'/3 (call 'erlang':'+'(_loopidx@3, 1), StateAcc1, Self1)"),
+        code.contains("apply 'loop'/3 (call 'erlang':'+'(_loopidx@3, 1), _Seen@18, Self1)"),
         "the recursive tail call must carry the body's own mutated Self1 forward. Got:\n{code}"
     );
     assert!(
-        code.contains("{'nil', StateAcc, Self}"),
+        code.contains("{'nil', _ExitSA@20, Self}"),
         "the exit arm must return the fun's own incoming Self in the trailing slot. Got:\n{code}"
     );
     assert!(
