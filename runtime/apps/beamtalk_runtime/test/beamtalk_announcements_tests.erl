@@ -68,6 +68,7 @@ clear_all_subscriptions() ->
             beamtalk_announcements:delivery_pids()
         ),
         ets:delete_all_objects(beamtalk_announcement_delivery),
+        %% White-box: resets the bus's monitor map (record field 2) and delivery-process map (field 3); no public reset exists, and none should be added only for tests.
         sys:replace_state(beamtalk_announcements, fun(S) ->
             %% Clear the in-state monitor map (record field 2) and the delivery
             %% process map (field 3).
@@ -1387,6 +1388,7 @@ run_handler_arity0_test_() ->
         %% Async path: announce/2 → deliver/3 → claim_row not_found → ok
         ?_test(begin
             SubRef = make_ref(),
+            %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
             true = ets:insert(
                 beamtalk_announcement_by_class,
                 {{beamtalk_system_announcer, 'OrphanAsyncEvent', SubRef}}
@@ -1396,6 +1398,7 @@ run_handler_arity0_test_() ->
         %% Sync path: announceAndWait/2 → do_announce_and_wait → claim_row not_found → skip
         ?_test(begin
             SubRef2 = make_ref(),
+            %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
             true = ets:insert(
                 beamtalk_announcement_by_class,
                 {{beamtalk_system_announcer, 'OrphanSyncEvent', SubRef2}}
@@ -1419,6 +1422,7 @@ a_remote_pid() ->
 %% asserts, and the direct insert also models the heir-surviving stale row.
 insert_subscription_row(Class, Pid, Handler, Once) ->
     SubRef = make_ref(),
+    %% White-box on purpose: plants rows directly (an orphaned by-class entry, or a stale subscription row) that no public call can leave behind.
     true = ets:insert(
         beamtalk_announcement_subs,
         {SubRef, beamtalk_system_announcer, Class, Pid, Handler, Once}
@@ -1489,6 +1493,7 @@ stop_existing_bus() ->
     end,
     %% Delete any leftover tables so they get recreated with the correct heir.
     try
+        %% White-box: drops the announcement tables so they are recreated with the correct heir.
         ets:delete(beamtalk_announcement_subs)
     catch
         _:_ -> ok
@@ -2180,6 +2185,7 @@ do_once_orphan_follows_subscriber() ->
     ?assert(is_pid(DeliveryPid)),
     %% What an announcer killed between `claim_row` and the send leaves behind.
     [{SubRef, Ref, Class, Sub, _, true}] = ets:take(beamtalk_announcement_subs, SubRef),
+    %% White-box on purpose: leaves what an announcer killed between `claim_row` and the send leaves behind.
     true = ets:delete(beamtalk_announcement_by_class, {Ref, Class, SubRef}),
     ?assert(is_process_alive(DeliveryPid)),
     beamtalk_test_proc:kill_and_wait(Sub),
@@ -2565,6 +2571,7 @@ adopt_without_row_test_() ->
                             fun({SubRef, Class}) ->
                                 [{SubRef, Ref, Class, Sub, _, _}] =
                                     ets:take(beamtalk_announcement_subs, SubRef),
+                                %% White-box on purpose: reproduces what each announcer crash window leaves in the by-class index.
                                 true = ets:delete(
                                     beamtalk_announcement_by_class, {Ref, Class, SubRef}
                                 )
@@ -2602,6 +2609,7 @@ delivery_exit_without_table_test_() ->
                         SubRef, {bus, erlang:monitor(process, Bus)}, SubMon
                     )
                 end),
+                %% White-box on purpose: plants a delivery row, then hides the table, to test a delivery process exiting after the table is gone (BT-6021).
                 true = ets:insert(beamtalk_announcement_delivery, {SubRef, Pid}),
                 Table = beamtalk_announcement_delivery,
                 Hidden = beamtalk_announcement_delivery_hidden,
@@ -2615,6 +2623,7 @@ delivery_exit_without_table_test_() ->
                     end
                 after
                     Table = ets:rename(Hidden, Table),
+                    %% White-box: removes the delivery row planted above.
                     ets:delete(Table, SubRef)
                 end
             end)}

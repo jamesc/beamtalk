@@ -52,6 +52,7 @@
 //!   `TypeAnnotation` machinery this extends
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ecow::EcoString;
 
@@ -139,7 +140,7 @@ impl AliasInfo {
 /// — see module docs for the required batch registration order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AliasRegistry {
-    aliases: HashMap<EcoString, AliasInfo>,
+    aliases: HashMap<EcoString, Arc<AliasInfo>>,
     /// Canonicalised cycle chains (see [`canonical_cycle_key`]) already
     /// reported by [`register_module`](Self::register_module) — that method
     /// re-scans the *whole* accumulated `aliases` map on every
@@ -236,8 +237,10 @@ impl AliasRegistry {
             // alongside (not as a byproduct of) `resolve_type_annotation`.
             check_unbound_type_vars(&alias_def.annotation, hierarchy, name, &mut diagnostics);
 
-            self.aliases
-                .insert(name.clone(), AliasInfo::from_definition(alias_def));
+            self.aliases.insert(
+                name.clone(),
+                Arc::new(AliasInfo::from_definition(alias_def)),
+            );
         }
 
         // ADR 0108 "No recursion": cycle detection + topological
@@ -329,7 +332,10 @@ impl AliasRegistry {
         check_unbound_type_vars(&alias_def.annotation, hierarchy, name, &mut diagnostics);
 
         let mut candidate = self.aliases.clone();
-        candidate.insert(name.clone(), AliasInfo::from_definition(alias_def));
+        candidate.insert(
+            name.clone(),
+            Arc::new(AliasInfo::from_definition(alias_def)),
+        );
         // Always a fresh judgement of this one trial — never deduplicated
         // against `self.reported_cycles` (see its doc): a live redefinition
         // must be re-flagged every time it (re)introduces a cycle, even if
@@ -383,7 +389,7 @@ impl AliasRegistry {
         for alias_def in &module.type_aliases {
             aliases
                 .entry(alias_def.name.name.clone())
-                .or_insert_with(|| AliasInfo::from_definition(alias_def));
+                .or_insert_with(|| Arc::new(AliasInfo::from_definition(alias_def)));
         }
         Self {
             aliases,
@@ -420,12 +426,25 @@ impl AliasRegistry {
         module: &Module,
         pre_loaded_aliases: &[AliasInfo],
     ) -> Self {
+        let shared: Vec<Arc<AliasInfo>> =
+            pre_loaded_aliases.iter().cloned().map(Arc::new).collect();
+        Self::from_module_declarations_with_shared_pre_loaded(module, &shared)
+    }
+
+    /// [`Self::from_module_declarations_with_pre_loaded`] for aliases that are
+    /// already shared (a [`PackageContext`](crate::semantic_analysis::PackageContext)'s):
+    /// the registry holds another pointer to each, never a copy.
+    #[must_use]
+    pub fn from_module_declarations_with_shared_pre_loaded(
+        module: &Module,
+        pre_loaded_aliases: &[Arc<AliasInfo>],
+    ) -> Self {
         let mut registry = Self::from_module_declarations(module);
         for info in pre_loaded_aliases {
             registry
                 .aliases
                 .entry(info.name.clone())
-                .or_insert_with(|| info.clone());
+                .or_insert_with(|| Arc::clone(info));
         }
         registry
     }
@@ -567,6 +586,25 @@ impl AliasRegistry {
         protocol_registry: &ProtocolRegistry,
         current_package: Option<&str>,
     ) -> Vec<Diagnostic> {
+        self.add_pre_loaded_shared(
+            aliases.into_iter().map(Arc::new),
+            hierarchy,
+            protocol_registry,
+            current_package,
+        )
+    }
+
+    /// [`Self::add_pre_loaded`] for aliases that are already shared (a
+    /// [`PackageContext`](crate::semantic_analysis::PackageContext)'s): the
+    /// registry holds another pointer to each `AliasInfo`, never a copy. All
+    /// of [`Self::add_pre_loaded`]'s rules apply.
+    pub fn add_pre_loaded_shared(
+        &mut self,
+        aliases: impl IntoIterator<Item = Arc<AliasInfo>>,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        current_package: Option<&str>,
+    ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         for info in aliases {
             // Seeding-boundary exclusion: an internal alias is seeded only
@@ -630,7 +668,7 @@ impl AliasRegistry {
                 // vanishingly unlikely trade-off against the alternative:
                 // every project with a singly-declared dependency alias
                 // failing lint/build outright.)
-                if existing == &info {
+                if **existing == *info {
                     continue;
                 }
 
@@ -683,11 +721,21 @@ impl AliasRegistry {
         diagnostics
     }
 
+    /// Whether this registry's entry for `name` is the very `AliasInfo`
+    /// allocation `shared` points to — it was seeded by
+    /// [`Self::add_pre_loaded_shared`] and not copied since. Records nothing.
+    #[must_use]
+    pub fn shares_alias_with(&self, name: &str, shared: &Arc<AliasInfo>) -> bool {
+        self.aliases
+            .get(name)
+            .is_some_and(|own| Arc::ptr_eq(own, shared))
+    }
+
     /// Looks up an alias by name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&AliasInfo> {
         crate::semantic_analysis::consulted::record_name(name);
-        self.aliases.get(name)
+        self.aliases.get(name).map(|a| &**a)
     }
 
     /// Best-effort alias-aware display for a bare type name pulled from
@@ -788,7 +836,7 @@ impl AliasRegistry {
         crate::semantic_analysis::consulted::record_scan(
             crate::semantic_analysis::consulted::ScanKind::Aliases,
         );
-        self.aliases.iter()
+        self.aliases.iter().map(|(name, info)| (name, &**info))
     }
 
     /// Register an alias directly for testing purposes.
@@ -807,7 +855,7 @@ impl AliasRegistry {
     /// (non-test) rlib from its own crate.
     #[cfg(any(test, feature = "test"))]
     pub fn register_test_alias(&mut self, info: AliasInfo) {
-        self.aliases.insert(info.name.clone(), info);
+        self.aliases.insert(info.name.clone(), Arc::new(info));
     }
 }
 
@@ -951,7 +999,7 @@ enum VisitState {
 /// formatting (see [`AliasRegistry::register_module`]'s use of
 /// [`canonical_cycle_key`]). Use [`cycle_diagnostic`] to format one.
 fn find_cycles(
-    aliases: &HashMap<EcoString, AliasInfo>,
+    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
 ) -> (Vec<(Vec<EcoString>, Span)>, Vec<EcoString>) {
     find_cycles_from(aliases, aliases.keys().cloned().collect(), false)
 }
@@ -962,7 +1010,7 @@ fn find_cycles(
 /// consulted dependency: an incremental build keys the calling file on exactly
 /// the aliases it can reach (BT-4791).
 fn find_cycles_from(
-    aliases: &HashMap<EcoString, AliasInfo>,
+    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
     mut roots: Vec<EcoString>,
     record: bool,
 ) -> (Vec<(Vec<EcoString>, Span)>, Vec<EcoString>) {
@@ -993,7 +1041,7 @@ fn find_cycles_from(
 /// for the overall algorithm and its guarantees.
 fn visit_alias(
     name: &EcoString,
-    aliases: &HashMap<EcoString, AliasInfo>,
+    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
     state: &mut HashMap<EcoString, VisitState>,
     path: &mut Vec<EcoString>,
     order: &mut Vec<EcoString>,
@@ -1056,9 +1104,9 @@ fn visit_alias(
 /// (BT-4791).
 #[must_use]
 pub fn alias_cycle_keys(aliases: &[AliasInfo]) -> Vec<Vec<EcoString>> {
-    let map: HashMap<EcoString, AliasInfo> = aliases
+    let map: HashMap<EcoString, Arc<AliasInfo>> = aliases
         .iter()
-        .map(|a| (a.name.clone(), a.clone()))
+        .map(|a| (a.name.clone(), Arc::new(a.clone())))
         .collect();
     let mut keys: Vec<_> = find_cycles(&map)
         .0
@@ -1099,7 +1147,7 @@ fn canonical_cycle_key(cycle: &[EcoString]) -> Vec<EcoString> {
 /// edge — existence of that class is checked elsewhere, not here.
 fn collect_alias_references(
     ann: &TypeAnnotation,
-    aliases: &HashMap<EcoString, AliasInfo>,
+    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
     out: &mut Vec<EcoString>,
     record: bool,
 ) {
@@ -1657,7 +1705,7 @@ mod tests {
         // pass/fail outcome. type Pa = Integer, type Qb = Pa, type Rc = Qb:
         // `Pa` (no dependencies) must resolve before `Qb`, which must
         // resolve before `Rc`.
-        let mut aliases = HashMap::new();
+        let mut aliases: HashMap<EcoString, AliasInfo> = HashMap::new();
         aliases.insert(
             EcoString::from("Pa"),
             AliasInfo {
@@ -1689,6 +1737,10 @@ mod tests {
             },
         );
 
+        let aliases: HashMap<EcoString, Arc<AliasInfo>> = aliases
+            .into_iter()
+            .map(|(name, info)| (name, Arc::new(info)))
+            .collect();
         let (cycles, order) = find_cycles(&aliases);
         assert!(cycles.is_empty(), "unexpected cycles: {cycles:?}");
         assert_eq!(

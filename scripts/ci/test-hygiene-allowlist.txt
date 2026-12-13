@@ -4,13 +4,13 @@
 # Classifying each site, and converting the ones that should use the public API, is BT-6066.
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_readers_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_actor_scan_tests.erl	1	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	9	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	9	white-box on purpose: plants orphaned / stale announcement rows and drops tables to test crash windows and heir recreation (BT-6066 batch 4)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_dispatch_tests.erl	2	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_instantiation_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_metadata_tests.erl	6	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	9	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_debug_actor_watcher_tests.erl	4	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_ets_heir_tests.erl	1	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_ets_heir_tests.erl	1	white-box on purpose: removes the runtime-owned warnings table so app start recreates it with the heir (BT-6066 batch 3)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_fifo_lock_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_logging_config_tests.erl	2	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_logging_debug_state_tests.erl	2	pre-existing; to be classified in BT-6066
@@ -21,7 +21,7 @@ ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_protocol_registry_tests.er
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	5	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_telemetry_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	7	white-box on purpose or restore plumbing; classified in BT-6066 batch 2
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	1	pre-existing; to be classified in BT-6066
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	1	white-box on purpose: drops the epoch table inside its owner to reproduce a hot-upgraded xref (BT-6066 batch 4)
 ets-write	runtime/apps/beamtalk_stdlib/test/beamtalk_interface_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_stdlib/test/beamtalk_program_tests.erl	3	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_release_shapes_conformance_tests.erl	2	pre-existing; to be classified in BT-6066
@@ -36,19 +36,18 @@ ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_install_job_te
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_install_journal_tests.erl	2	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_interface_primitives_load_tests.erl	3	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_interface_primitives_tests.erl	2	pre-existing; to be classified in BT-6066
-ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_shape_store_tests.erl	20	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_signature_store_tests.erl	4	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_ws_handler_tests.erl	1	pre-existing; to be classified in BT-6066
 ets-write	runtime/apps/beamtalk_test_support/src/beamtalk_test_class_row.erl	3	white-box on purpose: restore_tables puts back the class-metadata tables a test rewrote (BT-6066 batch 2)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_activity_tracking_tests.erl	1	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_state_otp_tests.erl	1	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	1	pre-existing; to be classified in BT-6066
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_state_otp_tests.erl	1	white-box on purpose: the test is that the actor honours sys:replace_state (BT-6066 batch 3)
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	white-box on purpose: tests the OTP sys protocol and a raw extra state key (BT-6066 batch 2)
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	1	white-box on purpose: resets the bus monitor and delivery maps; no public reset (BT-6066 batch 4)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_node_monitor_tests.erl	1	white-box on purpose: monitor_state/update_monitor_state pin the #state{} record (BT-6066 batch 1)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	1	white-box on purpose: plant_child_class pins the child-class process-dictionary entry (BT-6066 batch 2)
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	1	pre-existing; to be classified in BT-6066
-replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	pre-existing; to be classified in BT-6066
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	1	white-box on purpose: plants a sweep continuation in the store state (BT-6066 batch 2)
+replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	white-box: protected tables can only be cleared or dropped from inside the owner (BT-6066 batch 4)
 replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	2	clear_xref (pre-existing); inject_shell_worker is white-box on purpose: pins the repl shell {SessionId, State, Worker} tuple (BT-6066 batch 1)
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl	1	pre-existing; to be classified in BT-6066
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_session_api_tests.erl	1	pre-existing; to be classified in BT-6066

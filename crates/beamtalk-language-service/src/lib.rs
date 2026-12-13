@@ -1309,9 +1309,9 @@ impl LanguageService for SimpleLanguageService {
                 // except the file's own contribution (so it differs per file).
                 let package = beamtalk_core::semantic_analysis::PackageContext::new()
                     .with_shared_classes(cross_file_classes)
-                    .with_protocols(pre_loaded_protocols)
-                    .with_protocol_defs(pre_loaded_protocol_defs)
-                    .with_aliases(pre_loaded_aliases);
+                    .with_shared_protocols(pre_loaded_protocols)
+                    .with_shared_protocol_defs(pre_loaded_protocol_defs)
+                    .with_shared_aliases(pre_loaded_aliases);
                 let ctx = crate::queries::diagnostic_provider::ProjectDiagnosticContext {
                     options,
                     package: Some(&package),

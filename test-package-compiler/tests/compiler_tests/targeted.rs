@@ -198,82 +198,187 @@ fn erlc_only(case: &str) -> bool {
     true
 }
 
+/// Cases whose whole generated module is boilerplate: no top-level binding
+/// became a field or a method (every one is a send, an operator expression or
+/// a parse error, all dropped), so the shape is empty. Their real pin is the
+/// kept `_parser` / `_semantic` snapshot or the parser round trip.
+const EMPTY_MODULE_CASES: &[&str] = &[
+    "boundary_mixed_errors",
+    "boundary_unicode_identifiers",
+    "error_recovery_invalid_syntax",
+    "error_recovery_malformed_message",
+    "error_recovery_unterminated_string",
+    "future_pattern_matching",
+    "hello_world",
+    "cascade_complex",
+    "multi_keyword_complex_args",
+    "nested_keyword_messages",
+    "ws_stdlib_array",
+    "ws_stdlib_boolean",
+    "ws_stdlib_dictionary",
+    "ws_stdlib_nil",
+    "ws_stdlib_set",
+];
+
 /// Runs the targeted assertions for `case`, returning `false` when the case
 /// is still covered by a whole-file snapshot.
 pub fn check(case: &str, core_text: &str) -> bool {
     let core = Core::new(core_text);
+    if EMPTY_MODULE_CASES.contains(&case) {
+        module_shape(&core, &[], "~{}~");
+        return true;
+    }
+    check_clauses(case, &core) || check_shapes(case, &core) || erlc_only(case)
+}
+
+/// Cases that assert a function or clause, not just the module shape.
+fn check_clauses(case: &str, core: &Core) -> bool {
     match case {
-        "method_lookup" => method_lookup(case, &core),
-        "self_send_open_actor" => self_send_open_actor(&core),
-        "self_send_sealed_class" => self_send_sealed_class(case, &core),
-        "value_type_param_collision" => value_type_param_collision(case, &core),
-        "value_type_multi_expr_method" => value_type_multi_expr_method(&core),
-        "intrinsic_keyword" => intrinsic_keyword(case, &core),
-        "if_false_if_true_inline" => if_false_if_true_inline(case, &core),
-        "error_message" => error_message(&core),
-        "nlr_matching_token_value_type" => nlr_value_type(&core),
-        "nlr_matching_token_class_method" => nlr_class_method(&core),
-        "nlr_matching_token_actor" => nlr_actor(&core),
-        "workspace_binding_send" => workspace_binding_send(&core),
-        "workspace_binding_cascade" => workspace_binding_cascade(&core),
-        "initializing_counter" => initializing_counter(&core),
-        "logging_counter" => logging_counter(&core),
-        "logging_init_counter" => logging_init_counter(&core),
-        "self_version_branch_context_regression" => self_version_branch_context(&core),
-        "trait_flattened_value_user" => trait_flattened_value_user(&core),
-        "trait_flattened_actor_user" => trait_flattened_actor_user(&core),
-        "native_actor_facade" => native_actor_facade(&core),
+        "method_lookup" => method_lookup(case, core),
+        "self_send_open_actor" => self_send_open_actor(core),
+        "self_send_sealed_class" => self_send_sealed_class(case, core),
+        "value_type_param_collision" => value_type_param_collision(case, core),
+        "value_type_multi_expr_method" => value_type_multi_expr_method(core),
+        "intrinsic_keyword" => intrinsic_keyword(case, core),
+        "if_false_if_true_inline" => if_false_if_true_inline(case, core),
+        "error_message" => error_message(core),
+        "nlr_matching_token_value_type" => nlr_value_type(core),
+        "nlr_matching_token_class_method" => nlr_class_method(core),
+        "nlr_matching_token_actor" => nlr_actor(core),
+        "workspace_binding_send" => workspace_binding_send(core),
+        "workspace_binding_cascade" => workspace_binding_cascade(core),
+        "initializing_counter" => initializing_counter(core),
+        "logging_counter" => logging_counter(core),
+        "logging_init_counter" => logging_init_counter(core),
+        "self_version_branch_context_regression" => self_version_branch_context(core),
+        "trait_flattened_value_user" => trait_flattened_value_user(core),
+        "trait_flattened_actor_user" => trait_flattened_actor_user(core),
+        "native_actor_facade" => native_actor_facade(core),
         // Batch 2 (BT-6050).
-        "nlr_foreign_relay_actor" => nlr_foreign_relay_actor(&core),
-        "state_and_self_sequential_mutations" => state_and_self_sequential_mutations(&core),
-        "class_methods" => class_methods(&core),
-        "typed_methods" => typed_methods(&core),
-        "typed_value_type" => typed_value_type(&core),
-        "value_enumeration_ops" => value_enumeration_ops(&core),
-        "actor_enumeration_ops" => actor_enumeration_ops(&core),
-        "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, &core),
-        "character_literals" => character_literals(&core),
-        "unicode_string_literals" => unicode_string_literals(&core),
+        "nlr_foreign_relay_actor" => nlr_foreign_relay_actor(core),
+        "state_and_self_sequential_mutations" => state_and_self_sequential_mutations(core),
+        "class_methods" => class_methods(core),
+        "typed_methods" => typed_methods(core),
+        "typed_value_type" => typed_value_type(core),
+        "value_enumeration_ops" => value_enumeration_ops(core),
+        "actor_enumeration_ops" => actor_enumeration_ops(core),
+        "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, core),
+        "character_literals" => character_literals(core),
+        "unicode_string_literals" => unicode_string_literals(core),
         // Batch 3 (BT-6050).
-        "boundary_deeply_nested" => module_shape(&core, &[], "~{'result4' => 0, 'result5' => 0}~"),
+        "async_keyword_message" => send_in_actor_method(
+            core,
+            ("update", "object", "'foo:bar:', [1, {'beamtalk_string'"),
+        ),
+        "async_unary_message" => {
+            send_in_actor_method(core, ("run", "counter", "'increment', [])"));
+        }
+        "async_with_await" => send_in_actor_method(core, ("waitFor", "future", "'await', [])")),
+        "cascades" => cascades(core),
+        "actor_spawn" | "actor_spawn_with_args" => actor_spawn(core),
+        "actor_state_mutation" => actor_state_mutation(core),
+        "class_definition" => class_definition(core),
+        "empty_blocks" => empty_blocks(core),
+        // Batch 4 (BT-6050).
+        "ws_list_ops_mutations" | "ws_list_ops_simple" | "ws_stdlib_list" => {
+            numbers_method(core, &[]);
+        }
+        "ws_list_ops_search" => numbers_method(
+            core,
+            &[
+                "'anySeen'=0",
+                "'allSeen'=0",
+                "'detectSeen'=0",
+                "'detectNoneSeen'=0",
+            ],
+        ),
+        "nested_blocks" => nested_blocks(core),
+        "blocks_no_args" => blocks_no_args(core),
+        "binary_operators" => binary_operators(core),
+        "unary_operators" => unary_operators(core),
+        "ws_stdlib_block" => ws_stdlib_block(core),
+        _ => return false,
+    }
+    true
+}
+
+/// Cases whose pin is the module shape alone: which top-level bindings became
+/// fields (with their literal values) and which became methods.
+fn check_shapes(case: &str, core: &Core) -> bool {
+    match case {
+        "boundary_deeply_nested" => module_shape(core, &[], "~{'result4' => 0, 'result5' => 0}~"),
         "boundary_long_identifiers" => module_shape(
-            &core,
+            core,
             &[
                 "'thisIsAVeryLongIdentifierNameThatTestsTheParserAbilityToHandleExtremelyLongVariableNamesWithoutIssues'=42",
                 "'longString'=str(213)",
             ],
             "~{}~",
         ),
-        "boundary_mixed_errors"
-        | "boundary_unicode_identifiers"
-        | "error_recovery_invalid_syntax"
-        | "error_recovery_malformed_message"
-        | "error_recovery_unterminated_string"
-        | "future_pattern_matching"
-        | "hello_world" => module_shape(&core, &[], "~{}~"),
         "comment_handling" => module_shape(
-            &core,
+            core,
             &["'x'=5", "'y'=10", "'a'=1", "'b'=2"],
             "~{'block' => 0}~",
         ),
-        "expect_directive" => module_shape(&core, &["'tempVar'=99"], "~{}~"),
+        "expect_directive" => module_shape(core, &["'tempVar'=99"], "~{}~"),
         "whitespace_handling" => {
-            module_shape(&core, &["'z'=100", "'leadingSpace'=42"], "~{}~");
+            module_shape(core, &["'z'=100", "'leadingSpace'=42"], "~{}~");
         }
-        "async_keyword_message" => send_in_actor_method(
-            &core,
-            ("update", "object", "'foo:bar:', [1, {'beamtalk_string'"),
+        "control_flow_mutations" => module_shape(
+            core,
+            &[
+                "'count'=0",
+                "'count2'=10",
+                "'sum'=0",
+                "'product'=1",
+                "'i'=1",
+                "'counter'=0",
+                "'total'=0",
+                "'arraySum'=0",
+                "'evenCount'=0",
+            ],
+            "~{}~",
         ),
-        "async_unary_message" => {
-            send_in_actor_method(&core, ("run", "counter", "'increment', [])"));
+        "future_string_interpolation" => module_shape(
+            core,
+            &[
+                "'name'=str(5)",
+                "'age'=25",
+                "'firstName'=str(3)",
+                "'lastName'=str(5)",
+                "'emojiVar'=str(4)",
+                "'count'=10",
+                "'plain'=str(13)",
+            ],
+            "~{}~",
+        ),
+        "string_operations" => module_shape(
+            core,
+            &[
+                "'greeting'=str(5)",
+                "'name'=str(5)",
+                "'padded'=str(9)",
+                "'empty'=str(0)",
+                "'csv'=str(7)",
+            ],
+            "~{}~",
+        ),
+        "ws_stdlib_integer" => module_shape(core, &["'intDiv'=17", "'isEqual'=7"], "~{}~"),
+        "ws_stdlib_nil_object" => module_shape(
+            core,
+            &[
+                "'value'=42",
+                "'value2'=10",
+                "'userName'=str(5)",
+                "'userInput'=42",
+                "'maybeNumber'=7",
+            ],
+            "~{}~",
+        ),
+        "ws_stdlib_string" => {
+            module_shape(core, &["'greeting'=str(5)", "'name'=str(5)"], "~{}~");
         }
-        "async_with_await" => send_in_actor_method(&core, ("waitFor", "future", "'await', [])")),
-        "cascades" => cascades(&core),
-        "actor_spawn" | "actor_spawn_with_args" => actor_spawn(&core),
-        "actor_state_mutation" => actor_state_mutation(&core),
-        "class_definition" => class_definition(&core),
-        "empty_blocks" => empty_blocks(&core),
-        _ => return erlc_only(case),
+        _ => return false,
     }
     true
 }
@@ -1289,4 +1394,155 @@ fn empty_blocks(core: &Core) {
             "an empty block body replies with `Self`",
         );
     }
+}
+
+// ---- Batch 4 ----------------------------------------------------------------
+
+/// `numbers := [1, 2, 3, 4, 5]` is a block binding, so it is the method
+/// `numbers`; its body is the comma-separated expression sequence, replying
+/// with `1`. The list operations that follow in these sources are dropped
+/// (their receivers and results are not literals or blocks), so the module is
+/// just this method and any literal fields.
+fn numbers_method(core: &Core, fields: &[&str]) {
+    module_shape(core, fields, "~{'numbers' => 0}~");
+    assert_has(
+        core.dispatch_clause("numbers"),
+        "let _CellReply = 1 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        "`numbers` replies with its first element and does not touch the state",
+    );
+}
+
+/// Blocks bound at the top level lose their outer brackets: a block with
+/// parameters is a method of that arity, a block without is a unary method,
+/// and a nested block is a closure in the reply.
+fn nested_blocks(core: &Core) {
+    module_shape(
+        core,
+        &[],
+        "~{'outerBlock' => 0, 'deeplyNested' => 0, 'blockWithNested' => 1}~",
+    );
+    let outer = core.dispatch_clause("outerBlock");
+    assert_has(
+        outer,
+        "let _CellReply = fun (_x@",
+        "`[[:x | x + 1]]` replies with the inner one-argument closure",
+    );
+    assert_has(
+        core.dispatch_clause("deeplyNested"),
+        "let _CellReply = fun () -> fun () -> 42 in",
+        "`[[[42]]]` replies with two nested zero-argument closures",
+    );
+    let with_nested = core.dispatch_clause("blockWithNested");
+    assert_in_order(
+        with_nested,
+        &[
+            "<[_x@",
+            "let Inner@ = fun (_y@",
+            "call 'erlang':'is_function'(_ValRecv@",
+            "apply _ValRecv@",
+            "<_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}",
+        ],
+        "an inner block is bound to a local and applied; a wrong arity replies bad_arity",
+    );
+}
+
+/// Zero-argument blocks: a constant, a read of a captured field, a condition,
+/// all as unary methods replying with the block body.
+fn blocks_no_args(core: &Core) {
+    module_shape(
+        core,
+        &["'outer'=10"],
+        "~{'noArgs' => 0, 'captureBlock' => 0, 'condition' => 0, 'block1' => 0, 'block2' => 0, 'block3' => 0}~",
+    );
+    assert_has(
+        core.dispatch_clause("noArgs"),
+        "let _CellReply = 42 in",
+        "`[42]` replies with 42",
+    );
+    assert_in_order(
+        core.dispatch_clause("captureBlock"),
+        &[
+            "call 'maps':'get'('outer', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+            "call 'erlang':'+'(_BinLeft@",
+        ],
+        "`[outer + 5]` reads the captured field from the actor cell, then adds",
+    );
+    assert_in_order(
+        core.dispatch_clause("condition"),
+        &[
+            "call 'maps':'get'('counter', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+            "call 'erlang':'>'(_BinLeft@",
+        ],
+        "`[counter > 0]` compares the field read",
+    );
+    assert_has(
+        core.dispatch_clause("block1"),
+        "let _CellReply = 1 in",
+        "`[1]` replies with 1",
+    );
+}
+
+/// `x + y * 2` parses with `*` binding tighter than `+`: the product is the
+/// right operand of the sum. The sum is wrapped in a coercion `try`; the
+/// product (its operand check is `is_number`) is the inner computation.
+fn binary_operators(core: &Core) {
+    module_shape(core, &["'x'=10", "'y'=3"], "~{'blockWithOp' => 2}~");
+    assert_in_order(
+        core.dispatch_clause("blockWithOp"),
+        &[
+            "<[_x@",
+            "let _BinLeft@",
+            "= _y@",
+            "= 2 in case call 'erlang':'is_number'(_BinLeft@",
+            "call 'erlang':'*'(_BinLeft@",
+            "try call 'erlang':'+'(_BinLeft@",
+            "'plusFromNumber:'",
+        ],
+        "`x + y * 2` multiplies y by 2 first, then adds it to x with number coercion",
+    );
+}
+
+/// A unary message on a block parameter is an ordinary send (no inline
+/// arithmetic for `negated`), in a one-argument method.
+fn unary_operators(core: &Core) {
+    module_shape(core, &["'counter'=0"], "~{'blockUnary' => 1}~");
+    assert_in_order(
+        core.dispatch_clause("blockUnary"),
+        &[
+            "<[_x@",
+            "call 'beamtalk_message_dispatch':'send'(_x@",
+            "'negated', [])",
+        ],
+        "`[:x | x negated]` sends `negated` to its parameter",
+    );
+}
+
+/// Block bindings with 0, 1 and 2 parameters become methods of that arity
+/// whose body is the block body; a captured field is read from the cell.
+fn ws_stdlib_block(core: &Core) {
+    module_shape(
+        core,
+        &["'counter'=0", "'outer'=10"],
+        "~{'block' => 0, 'increment' => 1, 'add' => 2, 'captureBlock' => 0}~",
+    );
+    assert_has(
+        core.dispatch_clause("block"),
+        "let _CellReply = 42 in",
+        "`[42]` replies with 42",
+    );
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &["<[_x@", "call 'erlang':'+'(_BinLeft@"],
+        "`[:x | x + 1]` is a one-argument method adding 1",
+    );
+    assert_in_order(
+        core.dispatch_clause("add"),
+        &["<[_x@", ", _y@", "]> when 'true' ->", "'plusFromNumber:'"],
+        "`[:x :y | x + y]` is a two-argument method with number coercion",
+    );
+    assert_in_order(
+        core.dispatch_clause("captureBlock"),
+        &["call 'maps':'get'('outer', ", "call 'erlang':'+'(_BinLeft@"],
+        "`[outer + 5]` reads the captured field, then adds",
+    );
 }

@@ -21,17 +21,16 @@
 
 use super::class_hierarchy::ClassHierarchy;
 use super::trait_expansion::{self, ResolvedUses};
+use crate::ast::Module;
 use crate::ast::normalize::{self, PeeledParens};
-use crate::ast::{Module, ProtocolDefinition};
+use crate::semantic_analysis::trait_expansion::ProtocolDefMap;
 use crate::source_analysis::Diagnostic;
-use ecow::EcoString;
-use std::collections::HashMap;
 
 /// What varies between the callers of [`flatten_and_build_hierarchy`].
 #[derive(Debug, Clone, Copy)]
 pub struct FlattenSpec<'a> {
     /// Protocols carried in from other files or packages, keyed by bare name.
-    pub external_protocols: &'a HashMap<EcoString, ProtocolDefinition>,
+    pub external_protocols: &'a ProtocolDefMap,
     /// The package `uses:` lines resolve as
     /// ([`trait_expansion::known_package`] of the compiled package).
     pub package: Option<&'a str>,

@@ -1,0 +1,37 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6051: the EUnit order-dependence check (`scripts/ci/eunit-isolation.escript`).
+# One definition, called by ci.yml (`test-runtime-order`: reverse order, only the
+# part of the suite a pull request's diff touches) and by nightly.yml
+# (`eunit-isolation`: alone, reverse and random, on the whole suite). The caller checks the repository out first.
+name: EUnit order check
+description: "EUnit in an order the normal run never uses, to catch a test that relies on state another one left behind."
+inputs:
+  mode:
+    description: "alone, reverse, random or forward"
+    required: true
+  part:
+    description: "runtime, stdlib or all: which node's suites"
+    required: false
+    default: all
+  rust-cache-save-if:
+    description: rust-cache `save-if` (nightly saves; a pull request restores only)
+    required: false
+    default: ${{ github.ref == 'refs/heads/main' }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        rust-cache-shared-key: linux-test
+        rust-cache-save-if: ${{ inputs.rust-cache-save-if }}
+        erlang-cache: 'true'
+
+    - name: EUnit order check (${{ inputs.mode }}, ${{ inputs.part }})
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        PART: ${{ inputs.part }}
+      run: just test-isolation "$MODE" --part "$PART"

@@ -2336,7 +2336,8 @@ test-runtime-paths: build-stdlib
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
-# Details: scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml).
+# --part runtime|stdlib. Details: scripts/ci/eunit-isolation.escript. Run nightly
+# (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib

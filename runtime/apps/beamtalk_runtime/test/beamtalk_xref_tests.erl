@@ -41,6 +41,7 @@ clear_all_tables() ->
     %% expose a public clear API yet (lands with the Phase 4 sweep); for tests
     %% we ride sys:replace_state to mutate from inside the gen_server.
     try
+        %% White-box: the tables are `protected`, so the reset runs inside the owner; no public clear exists, and none should be added only for tests.
         sys:replace_state(beamtalk_xref, fun(S) ->
             ets:delete_all_objects(beamtalk_xref_methods),
             ets:delete_all_objects(beamtalk_xref_senders),
@@ -556,6 +557,7 @@ recv_type_propagates_through_senders_of_test_() ->
             %% step 4). Flush the gen_server mailbox so the sweep cast has
             %% certainly been processed before asserting.
             flush_xref(),
+            %% White-box on purpose: the raw bag shows that stale-generation rows were swept; the public API hides them.
             Rows = ets:lookup(beamtalk_xref_methods, {'Counter', false, 'increment'}),
             ?assertEqual(1, length(Rows)),
             [{_, OnlyInfo}] = Rows,
@@ -580,6 +582,7 @@ recv_type_propagates_through_senders_of_test_() ->
         %% table may be missing: the first write must recreate it, owned by the xref
         %% gen_server (the only process allowed to write a `protected` table).
         ?_test(begin
+            %% White-box on purpose: drops the epoch table from inside its owner to reproduce a hot-upgraded xref that kept its old tables (BT-4071).
             sys:replace_state(beamtalk_xref, fun(S) ->
                 true = ets:delete(xref_gen_epoch),
                 S
@@ -2342,6 +2345,8 @@ single_name_and_dynamic_recv_type_unaffected_by_composed_types_test_() ->
 %% Internal helpers
 %%====================================================================
 
+%% White-box on purpose: the per-class generation counter in `xref_class_gen` is what
+%% the tests pin; the public API exposes only the rows of the current generation.
 current_gen(Class) ->
     case ets:lookup(xref_class_gen, Class) of
         [] -> 0;
@@ -2349,9 +2354,8 @@ current_gen(Class) ->
     end.
 
 %% Barrier that guarantees every async sweep cast enqueued by a prior write
-%% has been processed. A `sys:get_state/1` is a synchronous call into the
+%% has been processed. `beamtalk_test_wait:sync/1` is a synchronous call into the
 %% gen_server, so it cannot be handled until the gen_server has drained all
 %% earlier mailbox messages (the sweep casts) ahead of it.
 flush_xref() ->
-    _ = sys:get_state(beamtalk_xref),
-    ok.
+    ok = beamtalk_test_wait:sync(beamtalk_xref).
