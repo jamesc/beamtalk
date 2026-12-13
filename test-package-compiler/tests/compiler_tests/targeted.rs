@@ -158,6 +158,46 @@ fn let_binders(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Cases whose codegen has nothing of its own to pin: the behaviour under
+/// test is parse or analysis level, and `pin` (a snapshot kept in
+/// `tests/snapshots/`, named `compiler_tests__{case}_{pin}.snap`) is its guard.
+/// Their generated module is still proved by `test_{case}_compiles` (erlc).
+/// `None` means the parser round trip in `test_{case}_parser` is the pin and
+/// the case has no snapshot at all.
+const ERLC_ONLY: &[(&str, Option<&str>)] = &[
+    ("abstract_class_spawn", Some("semantic")),
+    ("class_state_removed", Some("parser_diagnostics")),
+    ("empty_method_body", Some("semantic")),
+    ("match_exhaustiveness_missing_arm", Some("semantic")),
+    ("sealed_class_violation", Some("semantic")),
+    ("sealed_method_override", Some("semantic")),
+    ("typed_class_warnings", Some("warnings")),
+    ("set_theoretic_operators", Some("warnings")),
+    ("control_flow_mutations_errors", Some("semantic")),
+    // The module's default state has no field at all: every top-level map
+    // literal is dead-eliminated, so the old snapshot pinned only boilerplate.
+    ("map_literals", None),
+];
+
+/// For an [`ERLC_ONLY`] case: checks that its named pin snapshot still exists
+/// (so the claim "the pin lives elsewhere" is enforced) and returns `true`.
+fn erlc_only(case: &str) -> bool {
+    let Some((_, pin)) = ERLC_ONLY.iter().find(|(name, _)| *name == case) else {
+        return false;
+    };
+    if let Some(pin) = pin {
+        let path = camino::Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("snapshots")
+            .join(format!("compiler_tests__{case}_{pin}.snap"));
+        assert!(
+            path.exists(),
+            "'{case}' relies on {path} as its pin; restore it or add targeted assertions"
+        );
+    }
+    true
+}
+
 /// Runs the targeted assertions for `case`, returning `false` when the case
 /// is still covered by a whole-file snapshot.
 pub fn check(case: &str, core_text: &str) -> bool {
@@ -183,7 +223,18 @@ pub fn check(case: &str, core_text: &str) -> bool {
         "trait_flattened_value_user" => trait_flattened_value_user(&core),
         "trait_flattened_actor_user" => trait_flattened_actor_user(&core),
         "native_actor_facade" => native_actor_facade(&core),
-        _ => return false,
+        // Batch 2 (BT-6050).
+        "nlr_foreign_relay_actor" => nlr_foreign_relay_actor(&core),
+        "state_and_self_sequential_mutations" => state_and_self_sequential_mutations(&core),
+        "class_methods" => class_methods(&core),
+        "typed_methods" => typed_methods(&core),
+        "typed_value_type" => typed_value_type(&core),
+        "value_enumeration_ops" => value_enumeration_ops(&core),
+        "actor_enumeration_ops" => actor_enumeration_ops(&core),
+        "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, &core),
+        "character_literals" => character_literals(&core),
+        "unicode_string_literals" => unicode_string_literals(&core),
+        _ => return erlc_only(case),
     }
     true
 }
@@ -443,14 +494,14 @@ fn nlr_value_type(core: &Core) {
         method,
         "value-type NLR: token, throw, token-matched catch, re-raise",
     );
-    assert_has(
+    assert_in_order(
         method,
-        "{'$bt_nlr', _NlrToken@3, _each@7, Self}",
+        &["call 'erlang':'throw'({'$bt_nlr', _NlrToken@", ", Self})"],
         "a value-type NLR carries `Self` as its state",
     );
-    assert_has(
+    assert_in_order(
         method,
-        "-> _NlrVal@17",
+        &["'=:='(_CatchTok@", ") -> _NlrVal@"],
         "the matching catch returns the thrown value as the method result",
     );
 }
@@ -462,9 +513,9 @@ fn nlr_class_method(core: &Core) {
         method,
         "class-method NLR: token, throw, token-matched catch, re-raise",
     );
-    assert_has(
+    assert_in_order(
         method,
-        "_each@10, 'nil'})",
+        &["call 'erlang':'throw'({'$bt_nlr', _NlrToken@", ", 'nil'})"],
         "a class-method NLR carries `'nil'` as its state",
     );
 }
@@ -746,4 +797,279 @@ fn native_actor_facade(core: &Core) {
         "'handle_call'/3",
         "a facade is not a gen_server (the native module is)",
     );
+}
+
+// ---- Batch 2 ----------------------------------------------------------------
+
+/// ADR 0111 A3 "foreign relay": a `^` block handed to *another* method
+/// (`applyBlock:`) throws the owning frame's token, and only the owning
+/// `findOver:in:` frame catches it; the callee has no catch of its own.
+fn nlr_foreign_relay_actor(core: &Core) {
+    let owner = core.dispatch_clause("findOver:in:");
+    assert_nlr_frame(
+        owner,
+        "relay NLR: the owning method makes the token and catches it",
+    );
+    assert_in_order(
+        owner,
+        &[
+            "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'applyBlock:', [",
+            "call 'erlang':'throw'({'$bt_nlr', _NlrToken@",
+        ],
+        "the throw sits inside the block passed to the foreign `applyBlock:`",
+    );
+    assert_has(
+        owner,
+        "call 'beamtalk_actor_state':'view'(Self, _ASCapture@",
+        "the relayed throw carries a view of the captured actor state",
+    );
+    assert_has(
+        owner,
+        "call 'beamtalk_actor_state':'commit'(Self, _NlrState@",
+        "the catch commits the state the throw carried",
+    );
+    let callee = core.dispatch_clause("applyBlock:");
+    assert_lacks(
+        callee,
+        "'$bt_nlr'",
+        "the callee neither throws nor catches the relayed token",
+    );
+}
+
+/// With actor fields in the process-dictionary cell (ADR 0156), sequential
+/// field writes are in-order read-modify-writes of `$bt_actor_state`, with no
+/// versioned `State1`/`State2` rebinding.
+fn state_and_self_sequential_mutations(core: &Core) {
+    let twice = core.dispatch_clause("incrementTwice");
+    assert_eq!(
+        twice
+            .matches("call 'erlang':'put'('$bt_actor_state'")
+            .count(),
+        2,
+        "two `self.n :=` writes are two cell puts:\n{twice}"
+    );
+    assert_lacks(twice, "State1", "no versioned state rebinding");
+    assert_in_order(
+        twice,
+        &[
+            "call 'maps':'put'('n', _ASVal@",
+            "call 'maps':'put'('n', _ASVal@",
+            "call 'maps':'get'('n', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
+        ],
+        "both writes land before the final read of `self.n`",
+    );
+    let reset = core.dispatch_clause("resetAndBump");
+    assert_in_order(
+        reset,
+        &[
+            "call 'maps':'put'('n', _ASVal@",
+            "call 'maps':'put'('label', _ASVal@",
+            "call 'maps':'put'('n', _ASVal@",
+        ],
+        "writes to different fields keep source order: n, label, n",
+    );
+}
+
+/// Class-side methods are `class_*` functions taking `ClassSelf`; instance
+/// methods stay in `dispatch/4`.
+fn class_methods(core: &Core) {
+    assert_has(
+        core.function("'class_create'/1"),
+        "call 'beamtalk_class_instantiation':'class_self_spawn'(",
+        "`class create => self spawn` spawns through the instantiation helper",
+    );
+    let label = core.function("'class_label'/1");
+    assert_has(
+        label.lines().next().unwrap_or(""),
+        "fun (ClassSelf)",
+        "a class method takes `ClassSelf`",
+    );
+    assert_has(
+        label,
+        "{'beamtalk_string',",
+        "`class label` returns its string literal",
+    );
+    for instance in ["increment", "getCount"] {
+        core.dispatch_clause(instance);
+        assert_lacks(
+            core.text,
+            &format!("'class_{instance}'/"),
+            "an instance method is not also emitted as a class function",
+        );
+    }
+}
+
+/// The attribute block, before the first function.
+fn attributes<'a>(core: &Core<'a>) -> &'a str {
+    core.text
+        .split("\n'")
+        .next()
+        .expect("split always yields one part")
+}
+
+/// Actors emit no `spec` attribute, typed or not.
+fn typed_methods(core: &Core) {
+    assert_lacks(
+        attributes(core),
+        "'spec'",
+        "an actor's typed methods produce no `spec` attribute",
+    );
+    assert_has(
+        attributes(core),
+        "'beamtalk_class' = [{'TypedCounter', 'Actor'}]",
+        "the module still declares its class",
+    );
+}
+
+/// A value type emits `spec` for exactly its typed methods, plus the `t()` type.
+fn typed_value_type(core: &Core) {
+    let attrs = attributes(core);
+    assert_eq!(
+        attrs.matches("'spec' =").count(),
+        3,
+        "exactly the three typed methods get a spec:\n{attrs}"
+    );
+    for (selector, arity, ret) in [
+        ("getX", 1, "{'type', 0, 'integer', []}"),
+        ("getY", 1, "{'type', 0, 'integer', []}"),
+        ("distanceTo:", 2, "{'type', 0, 'float', []}"),
+    ] {
+        assert_has(
+            attrs,
+            &format!("[{{{{'{selector}', {arity}}}, [{{'type', 0, 'fun',"),
+            "a typed method has a spec keyed by selector/arity",
+        );
+        assert_has(attrs, ret, "the spec carries the declared return type");
+    }
+    assert_lacks(
+        attrs,
+        "{{'printString', 1}",
+        "an untyped method has no spec",
+    );
+    assert_has(
+        attrs,
+        "'export_type' = [{'t', 0}]",
+        "the value type exports `t/0`",
+    );
+}
+
+/// BT-2703, value type: `eachWithIndex:` over a captured-local mutation
+/// desugars to a `lists:foldl` whose accumulator is `{Index, Local}`, and the
+/// fold result is read back without an actor-state wrapper.
+fn value_enumeration_ops(core: &Core) {
+    let method = core.function("'sumWithIndex:'/2");
+    assert_in_order(
+        method,
+        &[
+            "call 'beamtalk_collection':'to_list_for_threading'(",
+            "'eachWithIndex:'",
+            "fun (_Item@",
+            "_AccSt@",
+            "call 'lists':'foldl'(",
+        ],
+        "the block is folded over the list with an item and an accumulator",
+    );
+    assert_has(
+        method,
+        "call 'erlang':'element'(2, _FoldlListOpResult@",
+        "the mutated local is read back from the fold result",
+    );
+    assert_lacks(
+        method,
+        "'beamtalk_actor_state'",
+        "a value-type method has no actor state to re-project",
+    );
+}
+
+/// BT-2703, actor: a field-mutating block stays an ordinary send (fields live
+/// in the actor cell), while a local-mutating separator block desugars to a
+/// fold that re-projects `{'nil', element(2, EnumFold)}`.
+fn actor_enumeration_ops(core: &Core) {
+    for (selector, send) in [
+        ("sumWithIndex:", "'eachWithIndex:'"),
+        ("joinSum:", "'do:separatedBy:'"),
+    ] {
+        let clause = core.dispatch_clause(selector);
+        assert_has(clause, send, "a field-writing block is sent, not folded");
+        assert_lacks(
+            clause,
+            "call 'lists':'foldl'",
+            "no fold desugar when only fields are mutated",
+        );
+    }
+    let gaps = core.dispatch_clause("gapCount:");
+    assert_in_order(
+        gaps,
+        &[
+            "call 'lists':'foldl'(",
+            "{'nil', call 'erlang':'element'(2, _EnumFold@",
+        ],
+        "a local-mutating `do:separatedBy:` folds and re-projects the fold result",
+    );
+}
+
+/// ADR 0111 A3, byte-level shape of the `ValueType` fold cell: a `do:` over one
+/// local folds a bare accumulator (no tuple, no map); `inject:into:` threads
+/// its own accumulator. Only the first class in `main.bt` (`FoldValueCtr`) is
+/// generated; the `FoldClassMethodCtr` half of the case never reached the old
+/// snapshot either, so the `ClassMethod` cell is not covered here (see the PR).
+fn foldl_value_type_and_class_method(case: &str, core: &Core) {
+    for (head, label) in [
+        ("'sumDo:'/2", "sum_do"),
+        ("'totalInject:'/2", "total_inject"),
+    ] {
+        let method = core.function(head);
+        assert_lacks(
+            method,
+            "call 'maps':'put'('__local__",
+            "the fold takes the bare/tuple convention, never the map-shaped StateAcc",
+        );
+        snapshot_function(case, label, method);
+    }
+    assert_in_order(
+        core.function("'sumDo:'/2"),
+        &[
+            "fun (Each@, _AccSt@",
+            "let Sum@ = _AccSt@",
+            "call 'lists':'foldl'(_temp@",
+            ", Sum@, _temp@",
+        ],
+        "`do:` over one captured local folds that local as a bare accumulator",
+    );
+}
+
+/// `$A`, `$z`, `$0` compile to their codepoints in the actor's default state.
+fn character_literals(core: &Core) {
+    let init = core.function("'init'/1");
+    for (field, codepoint) in [("letterA", 65), ("letterZ", 122), ("digit", 48)] {
+        assert_has(
+            init,
+            &format!("'{field}' => {codepoint}\n"),
+            "a character literal is its integer codepoint",
+        );
+    }
+}
+
+/// Non-ASCII string literals are UTF-8 byte sequences in a `beamtalk_string`.
+fn unicode_string_literals(core: &Core) {
+    let init = core.function("'init'/1");
+    let byte = |b: u8| format!("#<{b}>(8,1,'integer',['unsigned'|['big']])");
+    for (field, bytes) in [
+        ("cafe", &[99u8, 97, 102, 195, 169][..]),
+        (
+            "japanese",
+            &[230, 151, 165, 230, 156, 172, 232, 170, 158][..],
+        ),
+        ("emoji", &[240, 159, 142, 137][..]),
+    ] {
+        let expected = format!(
+            "'{field}' => {{'beamtalk_string', #{{{}}}#}}",
+            bytes.iter().map(|b| byte(*b)).collect::<Vec<_>>().join(",")
+        );
+        assert_has(
+            init,
+            &expected,
+            "a non-ASCII literal is its exact UTF-8 byte sequence",
+        );
+    }
 }
