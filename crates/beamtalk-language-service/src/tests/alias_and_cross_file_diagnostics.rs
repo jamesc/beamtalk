@@ -1114,3 +1114,25 @@ fn a_clash_with_a_stdlib_alias_is_reported_on_the_project_file_only() {
     );
     assert!(shared_collisions_in(&service, &stdlib).is_empty());
 }
+
+#[test]
+fn an_alias_named_like_a_class_is_reported_once_in_the_declaring_file() {
+    let mut service = SimpleLanguageService::new();
+    let class_file = Utf8PathBuf::from("widget.bt");
+    let alias_file = Utf8PathBuf::from("w_alias.bt");
+    service.update_file(
+        class_file.clone(),
+        "Object subclass: Widget\n  go => 1\n".to_string(),
+    );
+    service.update_file(alias_file.clone(), "type Widget = Integer\n".to_string());
+
+    let clashes = |file: &Utf8PathBuf| {
+        service
+            .diagnostics(file)
+            .into_iter()
+            .filter(|d| d.message.contains("Widget"))
+            .count()
+    };
+    assert_eq!(clashes(&alias_file), 1, "one error on the alias, not two");
+    assert_eq!(clashes(&class_file), 0, "none on the class's file");
+}

@@ -1328,6 +1328,18 @@ impl ProjectIndex {
     /// them ([`PackageContext::with_alias_collisions_reported_by_caller`]).
     #[must_use]
     pub fn alias_collisions_in(&self, file: &Utf8PathBuf) -> Vec<Diagnostic> {
+        self.alias_collisions_declared_in(file)
+            .into_iter()
+            .map(|collision| collision.diagnostic)
+            .collect()
+    }
+
+    /// [`Self::alias_collisions_in`], with each collision's alias name.
+    #[must_use]
+    pub fn alias_collisions_declared_in(
+        &self,
+        file: &Utf8PathBuf,
+    ) -> Vec<beamtalk_core::semantic_analysis::AliasCollision> {
         // The collisions are the edited package's: a dependency's or the
         // stdlib's own file reports none, even against a project alias.
         if self.is_stdlib_file(file) || is_dependency_file(file) {
@@ -1338,7 +1350,6 @@ impl ProjectIndex {
             .alias_collisions(Some(current_package.as_str()))
             .into_iter()
             .filter(|collision| collision.file.as_deref() == Some(file.as_str()))
-            .map(|collision| collision.diagnostic)
             .collect()
     }
 

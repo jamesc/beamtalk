@@ -1355,6 +1355,7 @@ fn drop_reported_local_collisions(
         .alias_collisions(current_package)
         .into_iter()
         .map(|collision| collision.alias)
+        .chain(package.reported_alias_names().iter().cloned())
         .collect();
     let covered: HashSet<Span> = module
         .type_aliases

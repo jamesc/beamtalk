@@ -64,6 +64,10 @@ pub struct PackageContext {
     /// file's analysis repeats them. Off by default: a caller that has not
     /// opted in (the REPL, a one-off analysis) still sees them per file.
     alias_collisions_reported_by_caller: bool,
+    /// Names of aliases whose collision the caller reports from a wider view
+    /// than this context (the language service's per-file context leaves out
+    /// the file's own aliases), so [`Self::alias_collisions`] cannot see them.
+    reported_alias_names: Vec<EcoString>,
 }
 
 /// A collision between two of a package's pre-loaded type aliases (or between
@@ -249,6 +253,20 @@ impl PackageContext {
     pub fn with_alias_collisions_reported_by_caller(mut self) -> Self {
         self.alias_collisions_reported_by_caller = true;
         self
+    }
+
+    /// Also names the aliases the caller reports a collision for from a wider
+    /// view than this context's own aliases; a file declaring one drops its own
+    /// copy of the clash.
+    #[must_use]
+    pub fn with_reported_alias_names(mut self, names: Vec<EcoString>) -> Self {
+        self.reported_alias_names = names;
+        self
+    }
+
+    /// The alias names named by [`Self::with_reported_alias_names`].
+    pub(crate) fn reported_alias_names(&self) -> &[EcoString] {
+        &self.reported_alias_names
     }
 
     /// Whether the caller reports alias collisions itself; see
