@@ -568,6 +568,7 @@ message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
 message_text(#beamtalk_error{message = Text}) -> Text.
 
 refute_started(Tag) ->
+    %% sleep: proves the refused edit never started
     receive
         {started, Tag, _} -> error({ran, Tag})
     after 200 -> ok

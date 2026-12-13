@@ -1074,12 +1074,8 @@ teardown_chain_registry(Pids) ->
         fun(Pid) ->
             case is_process_alive(Pid) of
                 true ->
-                    MRef = monitor(process, Pid),
                     exit(Pid, kill),
-                    receive
-                        {'DOWN', MRef, process, Pid, _} -> ok
-                    after 1000 -> ok
-                    end;
+                    beamtalk_test_wait:dead(Pid, 1000);
                 false ->
                     ok
             end
@@ -1728,12 +1724,8 @@ teardown_dev_runtime(Pids) ->
         fun(Pid) ->
             case is_process_alive(Pid) of
                 true ->
-                    MRef = monitor(process, Pid),
                     exit(Pid, kill),
-                    receive
-                        {'DOWN', MRef, process, Pid, _} -> ok
-                    after 1000 -> ok
-                    end;
+                    beamtalk_test_wait:dead(Pid, 1000);
                 false ->
                     ok
             end

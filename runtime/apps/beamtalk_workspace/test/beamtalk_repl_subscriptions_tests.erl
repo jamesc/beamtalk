@@ -91,6 +91,7 @@ unsubscribe_pid_removes_that_pid() ->
         ok = beamtalk_repl_subscriptions:unsubscribe(classes, SubPid),
 
         beamtalk_announcements:system_announce('ClassLoaded', #{className => 'NotDelivered'}),
+        %% sleep: proves an unsubscribed pid receives nothing
         receive
             {got, _} -> ?assert(false)
         after 200 -> ok
@@ -145,6 +146,7 @@ subscribe_twice_delivers_once() ->
             {got, {beamtalk_announcement, _Ref, 'BindingChanged', ?PUSH_HANDLER, _Event}}, 1000
         ),
         %% Exactly one delivery — no duplicate from the second subscribe.
+        %% sleep: proves a second subscribe does not duplicate the delivery
         receive
             {got, {beamtalk_announcement, _R2, 'BindingChanged', ?PUSH_HANDLER, _E2}} ->
                 ?assert(false)

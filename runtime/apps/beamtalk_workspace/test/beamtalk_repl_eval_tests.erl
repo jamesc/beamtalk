@@ -447,6 +447,7 @@ maybe_await_future_non_future_pid_test() ->
     %% A PID that doesn't respond to the future protocol
     %% should be returned as-is after timeout
     NonFuturePid = spawn(fun() ->
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             _ -> ok
         after 5000 -> ok
@@ -822,6 +823,7 @@ maybe_await_future_non_future_pid_v2_test() ->
     %% Test that a non-future PID (e.g., a plain process) returns the PID as-is
     %% Covers lines 518-530 (after timeout, flush, return Value)
     Pid = spawn(fun() ->
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             stop -> ok
         after 5000 -> ok
@@ -847,6 +849,7 @@ maybe_await_future_resolved_test() ->
                 From ! {future_resolved, self(), 42}
         end,
         %% Keep alive briefly
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             stop -> ok
         after 1000 -> ok
@@ -864,6 +867,7 @@ maybe_await_future_rejected_test() ->
             {await, From, _Timeout} ->
                 From ! {future_rejected, self(), some_error}
         end,
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             stop -> ok
         after 1000 -> ok
@@ -935,6 +939,7 @@ handle_io_request_put_chars_bad_encoding_test() ->
 reset_captured_group_leaders_no_matches_test() ->
     %% Test with a capture PID that no process has as group_leader
     FakePid = spawn(fun() ->
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             stop -> ok
         after 5000 -> ok

@@ -1891,12 +1891,8 @@ session_setup() ->
 session_cleanup({started, Pid}) ->
     case is_process_alive(Pid) of
         true ->
-            Ref = monitor(process, Pid),
             exit(Pid, kill),
-            receive
-                {'DOWN', Ref, process, Pid, _} -> ok
-            after 1000 -> ok
-            end;
+            beamtalk_test_wait:dead(Pid, 1000);
         false ->
             ok
     end;
@@ -2412,6 +2408,7 @@ terminate_spares_a_flush_job_test() ->
     ),
     State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
     ok = beamtalk_ws_handler:terminate(normal, #{}, State),
+    %% sleep: proves terminate/3 does not kill a detached job
     receive
         {'DOWN', MonRef, process, Pid, _} -> error(flush_job_killed)
     after 200 -> ok

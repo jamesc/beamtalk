@@ -2004,6 +2004,7 @@ handle_op_inspect_dead_actor_test() ->
 
 handle_op_inspect_live_non_actor_test() ->
     Pid = spawn(fun() ->
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             stop -> ok
         after 5000 -> ok
@@ -2056,6 +2057,7 @@ handle_op_kill_invalid_pid_test() ->
 
 handle_op_kill_valid_pid_test() ->
     Pid = spawn(fun() ->
+        %% sleep: bounds the helper's life if the test dies before stopping it
         receive
             _ -> ok
         after 5000 -> ok

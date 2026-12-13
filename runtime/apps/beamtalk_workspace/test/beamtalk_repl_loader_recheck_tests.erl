@@ -46,6 +46,7 @@ fixture_opts() ->
 %% check", the same rigor `?assertNot`/refute patterns give synchronous
 %% assertions.
 assert_no_reload_check_announcement() ->
+    %% sleep: proves no ReloadCheckCompleted announcement arrives
     receive
         {beamtalk_announcement, _SubRef, 'ReloadCheckCompleted', _Handler, Event} ->
             error({unexpected_announcement, Event})
