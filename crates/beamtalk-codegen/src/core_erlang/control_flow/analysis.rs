@@ -706,8 +706,7 @@ impl CoreErlangGenerator {
     /// don't have to re-match. Does not itself unwrap parens or an
     /// assignment RHS — callers that need that (e.g.
     /// [`Self::nested_loop_or_fold_body`]'s `unwrap_parens`,
-    /// [`Self::fault_nested_list_op_cross_scope`]'s assignment-RHS
-    /// unwrap) do it before calling, matching each site's pre-existing
+    /// an assignment-RHS unwrap) do it before calling, matching each site's pre-existing
     /// behavior exactly.
     ///
     /// Position eligibility is delegated to
@@ -1055,59 +1054,5 @@ impl CoreErlangGenerator {
                 _ => None,
             })
             .collect()
-    }
-
-    /// BT-6033, `Fault::KeepListOpFallbackMirror` only: whether `expr` (through
-    /// an assignment's value) is a list op whose block captures and mutates an
-    /// outer local. The pre-BT-6033 mirror sent every such enclosing loop to
-    /// `StateAcc`; the verifier now rejects that label (`StateAccLoopForLiftedGuard`).
-    pub(super) fn fault_nested_list_op_cross_scope(
-        expr: &Expression,
-        facts: &beamtalk_core::semantic_analysis::SemanticFacts,
-    ) -> bool {
-        use beamtalk_core::ast::MessageSelector;
-        let inner = match expr {
-            Expression::Assignment { value, .. } => value.as_ref(),
-            other => other,
-        };
-        let Expression::MessageSend {
-            selector: MessageSelector::Keyword(parts),
-            arguments,
-            ..
-        } = inner
-        else {
-            return false;
-        };
-        let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        let Some(block) = Self::block_arg_for_selector(&sel, arguments) else {
-            return false;
-        };
-        if !matches!(
-            Construct::from_selector(&sel),
-            Some(
-                Construct::Do
-                    | Construct::Collect
-                    | Construct::Select
-                    | Construct::Reject
-                    | Construct::AnySatisfy
-                    | Construct::AllSatisfy
-                    | Construct::InjectInto
-            )
-        ) {
-            return false;
-        }
-        let analysis = facts
-            .block_profile(block.id)
-            .cloned()
-            .unwrap_or_else(|| block_analysis::analyze_block(block));
-        analysis
-            .captured_reads
-            .intersection(&analysis.local_writes)
-            .any(|v| {
-                !block
-                    .parameters
-                    .iter()
-                    .any(|p| p.name.as_str() == v.as_str())
-            })
     }
 }

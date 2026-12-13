@@ -495,7 +495,7 @@ fn verify_unpack_mismatch_inside_direct_params_mode() {
 fn verify_unpack_silent_inside_stateacc_mode() {
     let frame = FrameId::new(1);
     let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::StateAcc(StateAccFallbackReason::SelfSendInBody),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {

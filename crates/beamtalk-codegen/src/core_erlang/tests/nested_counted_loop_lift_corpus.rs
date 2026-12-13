@@ -6,7 +6,7 @@
 //! the outer loop to `StateAcc` in any scope: a cell scope (an actor method, an
 //! actor closure, a class method; BT-6032) or a value type (BT-6095).
 //!
-//! **The invariant** (`ThreadingPlan::select_direct_params` in
+//! **The invariant** (`ModeChoice` in
 //! `control_flow/plan.rs`): an inner counted loop hands its threaded locals
 //! back as a tuple (`DirectParams` or `TupleAcc`, never `StateAcc`: proof 1b),
 //! and the outer loop rebinds them from it. Nothing in the outer loop's carrier

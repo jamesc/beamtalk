@@ -6,7 +6,7 @@
 //! carries `Self` as a trailing fun parameter next to the locals, in
 //! `DirectParams` mode.
 //!
-//! **The invariant** (`LoopGuards` in `control_flow/plan.rs`,
+//! **The invariant** (`ModeChoice` in `control_flow/plan.rs`,
 //! `VerifyError::DirectParamsFamilyNotCarried`): a loop's carried families are
 //! those its condition and body produce, in *every* threading mode. A value
 //! type's only family is `SelfVt`, the immutable `Self`; a field write rebinds
@@ -34,15 +34,15 @@
 //! 3. with the family's loop parameter dropped ([`Fault::DropLetrecFamilyParam`])
 //!    the verifier rejects every `DirectParams` cell with
 //!    `DirectParamsFamilyNotCarried`: the check that fails before the fix;
-//! 4. with the guards put back ([`Fault::KeepValueTypeLoopGuards`]) every such
-//!    loop is `StateAcc` again: the lift is what moved them.
+//! 4. (every such loop is `DirectParams`, never `StateAcc`: proof 2, and
+//!    `no_state_acc_corpus.rs` over every scope).
 //!
 //! The grid in proof 2 includes [`condition_programs`]: a `while` whose *condition*
 //! reads a field its body writes only ends if the condition sees the carried `Self`.
 
 use super::field_assignment_value_position::VT_HEADER;
+use super::no_state_acc_corpus::modes;
 use super::value_type_fold_family_corpus::run_probes;
-use super::value_type_loop_guard_lift_corpus::modes;
 use super::{codegen, verifier_report};
 use crate::core_erlang::fault::Fault;
 
@@ -479,24 +479,4 @@ fn dropping_the_family_parameter_of_a_direct_params_loop_is_rejected() {
         rejected > 60,
         "{rejected} cells rejected: the grid is vacuous"
     );
-}
-
-/// Proof 4: with the guards put back every `DirectParams` cell is `StateAcc`
-/// again, so the lift is what moved them.
-#[test]
-fn pre_fix_guards_send_every_field_writing_letrec_loop_to_state_acc() {
-    let mut regressed = 0;
-    for p in programs().iter().filter(|p| p.direct) {
-        let found = modes(
-            &module(std::slice::from_ref(p)),
-            Some(Fault::KeepValueTypeLoopGuards),
-        );
-        assert!(
-            found.iter().all(|(_, m)| m.starts_with("StateAcc")),
-            "{found:?}\n{}",
-            p.method
-        );
-        regressed += 1;
-    }
-    assert!(regressed > 60, "{regressed} cells: the grid is vacuous");
 }

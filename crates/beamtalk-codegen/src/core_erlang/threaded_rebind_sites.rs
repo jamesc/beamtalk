@@ -714,7 +714,7 @@ impl CoreErlangGenerator {
         // In an actor instance frame the carrier's element 2 is the `State`
         // family's next version (ADR 0131 §2). A direct-params or tuple-acc
         // frame has no `State` chain to extend: its body has no state effect
-        // (`select_direct_params`/`select_tuple_acc`), so the nested
+        // (`ModeChoice::select`), so the nested
         // construct's `State` is the one already in scope.
         if actor && enclosing.kind.extends_state_chain() {
             let _ = self.next_state_var();

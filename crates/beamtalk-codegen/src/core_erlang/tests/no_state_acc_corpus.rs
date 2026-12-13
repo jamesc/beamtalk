@@ -1,59 +1,46 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6033: a nested list op whose block mutates an outer local, and a fold
-//! body that ends in a destructure, do not send the loop to `StateAcc` either.
+//! BT-6097 (codegen audit 7, step 3): **no non-REPL scope sends a loop or fold to
+//! `StateAcc`, except for a `whileTrue:`/`whileFalse:` whose condition has state
+//! effects** (`ConditionStateEffects`, BT-6035).
 //!
-//! **Invariant.** A nested list op is a tuple-acc fold in the enclosing loop's
-//! frame (ADR 0131 Phase 2b/2c): its locals are rebound through the enclosing
-//! loop's own argument chain, so the enclosing loop needs no `StateAcc` map to
-//! unpack it into. A destructure as the last expression binds locals exactly as
-//! `name := value` does, so a tuple accumulator carries them and the tail
-//! repacks as for a trailing assignment. `Effect::NestedListOp` and
-//! `DESTRUCTURE_LAST` cover them; `Fault::KeepListOpFallbackMirror` puts the
-//! retired `list_op_needs_stateacc_fallback` mirror back, and the verifier then
-//! rejects the loops (`NestedListOpCrossScope` / `DestructureAsLastExpr`).
+//! This is the one generated corpus that replaces `cell_loop_guard_lift_corpus.rs`
+//! (BT-6013, BT-6031, BT-6033, BT-6098) and `value_type_loop_guard_lift_corpus.rs`
+//! (BT-6015), which proved the guards (`LoopGuards`, `BodyEffects`,
+//! `select_direct_params`, `select_tuple_acc`, `determine_fallback_reason`) that no
+//! longer exist. Every shape those corpora generated is generated here, in every
+//! scope they used it in.
 //!
-//! BT-6031: an inline conditional that writes a threaded local
-//! (`x > m ifTrue: [m := x]`) is lifted on the same argument: it rebinds a
-//! local, which a tuple accumulator carries. `Effect::CondWrite` cells cover it.
+//! **The invariant** (`ModeChoice` in `control_flow/plan.rs`): a loop or fold carries
+//! exactly the families its condition and body produce.
 //!
-//! BT-6013 (codegen audit 6): a self-send, a field write or a control-flow
-//! mutation in a loop body does not send the loop to `StateAcc` in a cell
-//! scope (an actor method, an actor closure, a class method).
-//!
-//! **The invariant, per scope kind** (`LoopGuards` in `control_flow/plan.rs`):
-//!
-//! - *Actor method* (cell mode, ADR 0156): a field read or write is an
-//!   in-place cell get/put, and a self-send is bracketed with a cell
-//!   store/reload by the call itself (ADR 0137). Neither reads nor rebinds
-//!   anything a loop carries, so the loop carries exactly its threaded locals.
-//! - *Actor closure* (ADR 0137 §3): the closure reaches the same cell through
-//!   its capture variable; the same holds.
-//! - *Class method* (ADR 0153, ADR 0142): a class has no state of its own and
-//!   a self-send rebinds nothing, so there is no family to thread.
-//!
-//! A value type's `Self` is rebound by a field write, so its guards stay
-//! (BT-6015), and a `whileTrue:` condition with state effects stays on
-//! `StateAcc` (`ConditionFamilyNotCarried`).
+//! - *Actor method* (cell mode, ADR 0156): a field read or write is an in-place cell
+//!   get/put, a self-send brackets itself with a cell store/reload (ADR 0137).
+//! - *Actor closure* (ADR 0137 §3): the closure reaches the same cell.
+//! - *Class method* (ADR 0153, ADR 0142): a class has no state of its own.
+//! - *Value type*: the only family is the immutable `Self`; a field write rebinds it
+//!   (BT-6096, BT-6097: a letrec loop carries it as a fun parameter, a fold in the
+//!   `{Acc, Self}` wrapper, a zero-local loop alone).
 //!
 //! **Proofs**, over a generated grid (loop form x body effect x scope kind):
 //!
-//! 1. every cell compiles through the debug `ThreadedIr` verifier (a wrong lift
-//!    is `ActorStateInClassMethod` / a family error) and each module through
-//!    `erlc`;
-//! 2. in a cell scope no loop is `StateAcc` for `SelfSendInBody` or
-//!    `ControlFlowMutations`, and a loop whose only effects are the lifted ones
-//!    is not `StateAcc` at all;
-//! 3. with the guards put back ([`Fault::KeepCellLoopGuards`], the pre-fix
-//!    behaviour) every cell with a self-send is rejected by the verifier
-//!    (`StateAccLoopForLiftedGuard`), the check that fails on the repro before
-//!    the fix; and a cell with only a field write or a control-flow mutation
-//!    is `StateAcc` again, so the corpus is not vacuous;
-//! 4. the guards that stay do stay: the same shapes in a value type, and a
-//!    condition with state effects, are still `StateAcc`.
+//! 1. every cell compiles through the debug `ThreadedIr` verifier and `erlc`;
+//! 2. over every compiled loop of every cell and every scope, a census line is
+//!    `StateAcc` only as `StateAcc:ConditionStateEffects`, and a loop with none of
+//!    that shape is not `StateAcc` at all;
+//! 3. a method with a nested list op never holds a `StateAcc` loop beside a
+//!    `DirectParams` one (the pairing the retired list-op mirror kept apart);
+//! 4. the shapes that stay `StateAcc` (a condition with state effects) stay, in every
+//!    scope, with the one label; the REPL keeps the map for every loop and never
+//!    lowers a `DirectParams` one.
 //!
-//! The runtime answers are `BUnit` cells: `stdlib/test/cell_loop_guard_lift_test.bt`.
+//! The verifier is the backstop: `check_class_method_mode` rejects any other
+//! `StateAcc` reason outside the REPL (`StateAccLoopForUnexpectedReason`), pinned over
+//! hand-built IR in `threaded_ir/tests/class_method_scope.rs`.
+//!
+//! The runtime answers are `BUnit` cells: `stdlib/test/cell_loop_guard_lift_test.bt`,
+//! `stdlib/test/value_type_loop_guard_lift_test.bt`.
 
 use super::{assert_all_compile_through_erlc, codegen, erlc_available, verifier_report};
 use crate::core_erlang::fault::Fault;
@@ -68,6 +55,13 @@ enum Scope {
 }
 
 const CELL_SCOPES: &[Scope] = &[Scope::ActorMethod, Scope::ActorClosure, Scope::ClassMethod];
+
+const ALL_SCOPES: &[Scope] = &[
+    Scope::ActorMethod,
+    Scope::ActorClosure,
+    Scope::ClassMethod,
+    Scope::ValueType,
+];
 
 /// Loop forms writing the outer local `acc`; `{s}` is the body.
 const LOOPS: &[&str] = &[
@@ -118,6 +112,16 @@ const EFFECTS: &[(Effect, &str)] = &[
     (
         Effect::CfMutation,
         "x > 1 ifTrue: [self.total := self.total + 1] ifFalse: [self.total := 0]. acc := acc + x",
+    ),
+    // From the retired value-type corpus (BT-6015): a control-flow mutation that is a
+    // self-send, with and without a threaded local written in the same arm.
+    (
+        Effect::CfMutation,
+        "acc := acc + x. x > 1 ifTrue: [self bump]",
+    ),
+    (
+        Effect::CfMutation,
+        "x > 1 ifTrue: [acc := acc + (self weigh: x)] ifFalse: [self bump]",
     ),
     (Effect::CondWrite, "x > acc ifTrue: [acc := x]"),
     (
@@ -258,7 +262,7 @@ fn cells(scopes: &[Scope]) -> Vec<Cell> {
 
 /// The census lines of the loops of `src`, one per distinct node: the
 /// (`meth=`, `mode=`) pair.
-fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
+pub(super) fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
     let run = || capture(|| codegen(src)).1;
     let lines = match fault {
         Some(f) => crate::core_erlang::fault::with(f, run),
@@ -274,17 +278,17 @@ fn modes(src: &str, fault: Option<Fault>) -> Vec<(String, String)> {
         .collect()
 }
 
-fn is_lifted_reason(mode: &str) -> bool {
-    mode == "StateAcc:SelfSendInBody"
-        || mode == "StateAcc:NestedListOpCrossScope"
-        || mode == "StateAcc:DestructureAsLastExpr"
-        || mode == "StateAcc:ControlFlowMutations"
-        || mode == "StateAcc:InlineConditionalThreadedWrite"
+/// The one reason a loop is `StateAcc` outside the REPL (BT-6035).
+const STAYING_MODE: &str = "StateAcc:ConditionStateEffects";
+
+/// Proof 2's predicate: a census line is `StateAcc` only for [`STAYING_MODE`].
+fn is_allowed_mode(mode: &str) -> bool {
+    !mode.starts_with("StateAcc") || mode == STAYING_MODE
 }
 
 /// Proof 1: the whole grid compiles through the verifier and `erlc`.
 #[test]
-fn cell_loop_guard_lift_grid_compiles_through_verifier_and_erlc() {
+fn no_state_acc_grid_compiles_through_verifier_and_erlc() {
     let all = cells(&[
         Scope::ActorMethod,
         Scope::ActorClosure,
@@ -313,33 +317,36 @@ fn cell_loop_guard_lift_grid_compiles_through_verifier_and_erlc() {
     assert_all_compile_through_erlc(&rows);
 }
 
-/// Proof 2: in a cell scope no loop is `StateAcc` for a lifted guard, and a
-/// loop with only lifted effects is not `StateAcc` at all (per cell, so a
-/// regression names its shape).
+/// Proof 2: over every cell of every scope, no loop is `StateAcc` except for a
+/// condition with state effects, and (every cell's condition is a plain one) no
+/// loop is `StateAcc` at all. Per cell, so a regression names its shape. A method
+/// with a nested list op never pairs a `StateAcc` loop with a `DirectParams` one
+/// (proof 3; one probe method per module, so per-method is per-nesting).
 #[test]
-fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
+fn no_non_repl_scope_is_state_acc_except_for_condition_state_effects() {
     let mut loops_seen = 0;
-    for cell in cells(CELL_SCOPES) {
+    for cell in cells(ALL_SCOPES) {
         let src = module(cell.scope, &cell.method);
         super::assert_parses(&src);
         let found = modes(&src, None);
         for (meth, mode) in &found {
             loops_seen += 1;
             assert!(
-                !is_lifted_reason(mode),
+                is_allowed_mode(mode),
                 "{:?} {:?}: {meth} {mode}\n{}",
                 cell.scope,
                 cell.effect,
                 cell.method
             );
         }
+        assert!(
+            found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
+            "{:?} {:?}: {found:?}\n{}",
+            cell.scope,
+            cell.effect,
+            cell.method
+        );
         if matches!(cell.effect, Effect::NestedListOp | Effect::NestedTier2) {
-            // BT-6033: one probe method (one loop nest) per module here, so a
-            // per-method check is per nesting; a multi-method refactor must
-            // scope it. A `StateAcc` loop
-            // beside a `DirectParams` one would be the pairing the retired mirror
-            // kept apart. Generated code is where this is proved (the verifier
-            // sees each fold on its own).
             let direct = found.iter().any(|(_, m)| m == "DirectParams");
             let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
             assert!(
@@ -349,27 +356,11 @@ fn cell_scope_loops_are_not_state_acc_for_the_lifted_guards() {
                 cell.method
             );
         }
-        if !matches!(cell.effect, Effect::All) {
-            // `All` holds a `^`, whose own guards (the `^` guard, labelled `Other`) are not lifted here.
-            assert!(
-                found.iter().all(|(_, mode)| !mode.starts_with("StateAcc")),
-                "{:?} {:?}: {found:?}\n{}",
-                cell.scope,
-                cell.effect,
-                cell.method
-            );
-        }
     }
     assert!(
-        loops_seen > 100,
+        loops_seen > 150,
         "{loops_seen} loops seen: the grid is vacuous"
     );
-}
-
-/// The one reason a cell-scope loop is still `StateAcc` (BT-6019, BT-6098): the
-/// verifier's `StateAccLoopForUnexpectedReason` allows exactly this.
-fn is_staying_reason(mode: &str) -> bool {
-    mode == "StateAcc:ConditionStateEffects"
 }
 
 /// Loops whose condition writes an outer local (BT-6035) and a threaded
@@ -439,21 +430,21 @@ fn tier2_value_call_on_a_threaded_local_is_not_state_acc_in_a_cell_scope() {
     super::assert_all_compile_through_erlc(&rows);
 }
 
-/// BT-6019, proof 5: over the generated grid, plus the shapes that stay, no
-/// cell-scope `StateAcc` loop carries any reason but the ones that stay, and
+/// BT-6019, BT-6097, proof 4: over the generated grid, plus the shapes that stay, no
+/// `StateAcc` loop of any scope carries any reason but the ones that stay, and
 /// none hides behind `Other` (a class method's `ConditionStateEffects` used to
 /// read `Other("ValueType context")`). The verifier rejects any other reason
 /// (`StateAccLoopForUnexpectedReason`), so this also holds for every
 /// compiled stdlib method.
 #[test]
-fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
+fn state_acc_loops_have_only_the_reason_that_stays() {
     let mut staying = std::collections::BTreeSet::new();
     let mut sources: Vec<(Scope, String, String)> = Vec::new();
-    for cell in cells(CELL_SCOPES) {
+    for cell in cells(ALL_SCOPES) {
         sources.push((cell.scope, module(cell.scope, &cell.method), cell.method));
     }
     for (n, body) in STAYING_BODIES.iter().enumerate() {
-        for scope in CELL_SCOPES {
+        for scope in ALL_SCOPES {
             let src_body = format!("acc := 0\n{body}\nacc");
             let lines = match scope {
                 Scope::ActorClosure => {
@@ -479,10 +470,7 @@ fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
         super::assert_parses(src);
         for (meth, mode) in modes(src, None) {
             if mode.starts_with("StateAcc") {
-                assert!(
-                    is_staying_reason(&mode),
-                    "{scope:?}: {meth} {mode}\n{method}"
-                );
+                assert!(mode == STAYING_MODE, "{scope:?}: {meth} {mode}\n{method}");
                 staying.insert((format!("{scope:?}"), mode));
             }
         }
@@ -492,6 +480,7 @@ fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
         ("ActorMethod", "StateAcc:ConditionStateEffects"),
         ("ActorClosure", "StateAcc:ConditionStateEffects"),
         ("ClassMethod", "StateAcc:ConditionStateEffects"),
+        ("ValueType", "StateAcc:ConditionStateEffects"),
     ] {
         assert!(
             staying.contains(&(scope.to_string(), reason.to_string())),
@@ -500,122 +489,18 @@ fn cell_scope_state_acc_loops_have_only_the_reasons_that_stay() {
     }
 }
 
-/// Proof 3: the pre-fix guards (`KeepCellLoopGuards`) put every self-send cell
-/// back on `StateAcc`, which the verifier rejects.
+/// Proof 4: the shapes that stay `StateAcc` stay, and the value-type shapes the
+/// retired corpus pinned keep their exact mode.
 #[test]
-fn pre_fix_cell_guards_are_rejected_by_the_verifier() {
-    let mut rejected = 0;
-    let mut state_acc_again = 0;
-    let mut cond_write_rejected = 0;
-    let mut cond_write_state_acc_again = 0;
-    for cell in cells(CELL_SCOPES) {
-        let src = module(cell.scope, &cell.method);
-        match cell.effect {
-            Effect::SelfSend => {
-                let report =
-                    verifier_report(&src, Some(Fault::KeepCellLoopGuards)).unwrap_or_else(|| {
-                        panic!(
-                            "{:?}: pre-fix guard not rejected\n{}",
-                            cell.scope, cell.method
-                        )
-                    });
-                assert!(
-                    report.contains("StateAccLoopForLiftedGuard"),
-                    "{:?}: {report}\n{}",
-                    cell.scope,
-                    cell.method
-                );
-                rejected += 1;
-            }
-            Effect::CondWrite => {
-                // BT-6031: the guard put back sends a fold to `StateAcc` (a
-                // counted loop stays direct-params, which carries locals), and
-                // an actor/closure loop labelled for the guard is rejected.
-                // A rejected cell never reaches `modes` (the debug verifier
-                // panics on it), so the two outcomes are counted apart.
-                if let Some(report) = verifier_report(&src, Some(Fault::KeepCellLoopGuards)) {
-                    // BT-6019: a loop the guard put back on `StateAcc` under a
-                    // label no lifted-guard check names (`ControlFlowMutations`,
-                    // the default of `diagnose_guard_failure`) is rejected by the
-                    // unexpected-reason check instead: still `StateAcc` again.
-                    if report.contains("StateAccLoopForLiftedGuard") {
-                        cond_write_rejected += 1;
-                    } else {
-                        assert!(
-                            report.contains("StateAccLoopForUnexpectedReason"),
-                            "{report}"
-                        );
-                        cond_write_state_acc_again += 1;
-                    }
-                } else {
-                    let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
-                    if guarded.iter().any(|(_, m)| m.starts_with("StateAcc")) {
-                        cond_write_state_acc_again += 1;
-                    }
-                }
-                let lifted = modes(&src, None);
-                assert!(
-                    lifted.iter().all(|(_, m)| !m.starts_with("StateAcc")),
-                    "{:?}: {lifted:?}\n{}",
-                    cell.scope,
-                    cell.method
-                );
-            }
-            Effect::FieldWrite | Effect::CfMutation if cell.scope != Scope::ClassMethod => {
-                // Not a label the verifier can attribute to a lifted guard, but the
-                // loop is back on `StateAcc`: the lift is what moved it.
-                // BT-6019: the verifier now rejects that loop itself (a cell
-                // scope's `StateAcc` loop may only carry the reasons that stay),
-                // and a rejected cell never reaches `modes`; either outcome
-                // shows the loop is back on `StateAcc`.
-                if let Some(report) = verifier_report(&src, Some(Fault::KeepCellLoopGuards)) {
-                    assert!(
-                        report.contains("StateAccLoopForUnexpectedReason"),
-                        "{:?} {:?}: {report}\n{}",
-                        cell.scope,
-                        cell.effect,
-                        cell.method
-                    );
-                } else {
-                    let guarded = modes(&src, Some(Fault::KeepCellLoopGuards));
-                    assert!(
-                        guarded.iter().any(|(_, m)| m.starts_with("StateAcc")),
-                        "{:?} {:?}: {guarded:?}\n{}",
-                        cell.scope,
-                        cell.effect,
-                        cell.method
-                    );
-                }
-                let lifted = modes(&src, None);
-                assert!(lifted.iter().all(|(_, m)| !m.starts_with("StateAcc")));
-                state_acc_again += 1;
-            }
-            _ => {}
-        }
-    }
-    assert!(
-        rejected > 30 && state_acc_again > 30,
-        "{rejected} {state_acc_again}"
-    );
-    assert!(
-        cond_write_state_acc_again + cond_write_rejected > 20 && cond_write_rejected > 0,
-        "BT-6031: {cond_write_state_acc_again} conditional-write loops back on StateAcc, {cond_write_rejected} rejected"
-    );
-}
-
-/// Proof 4: the guards that stay, stay.
-#[test]
-fn value_type_and_condition_guards_stay() {
-    // BT-6015: a value-type self-send loop is no longer `StateAcc` for the
-    // self-send (that guard was lifted), nor (BT-6096) for a field write
-    // (BT-6095 lifted the nested-counted-loop guard).
+fn condition_effects_stay_and_value_type_shapes_keep_their_mode() {
+    // BT-6015: a value-type self-send loop is not `StateAcc`.
     let mut value_loops = 0;
     for cell in cells(&[Scope::ValueType]) {
         if cell.effect == Effect::SelfSend {
             let src = module(cell.scope, &cell.method);
             let found = modes(&src, None);
             assert!(
-                found.iter().all(|(_, m)| m != "StateAcc:SelfSendInBody"),
+                found.iter().all(|(_, m)| !m.starts_with("StateAcc")),
                 "{found:?}\n{}",
                 cell.method
             );
@@ -652,20 +537,28 @@ fn value_type_and_condition_guards_stay() {
         "{found:?}"
     );
 
-    // A condition with state effects stays on `StateAcc` in a cell scope.
-    let src = module(
-        Scope::ActorMethod,
-        "  run =>\n    i := 0\n    [self bump. self.total < 3] whileTrue: [i := i + 1]\n    i\n",
-    );
-    super::assert_parses(&src);
-    assert_eq!(verifier_report(&src, None), None);
-    let found = modes(&src, None);
-    assert!(
-        found
-            .iter()
-            .any(|(_, m)| m == "StateAcc:ConditionStateEffects"),
-        "{found:?}"
-    );
+    // A condition with state effects stays on `StateAcc` in a cell scope, and (the
+    // retired value-type corpus) in a value type, with the one label.
+    for (scope, src_body) in [
+        (
+            Scope::ActorMethod,
+            "  run =>\n    i := 0\n    [self bump. self.total < 3] whileTrue: [i := i + 1]\n    i\n",
+        ),
+        (
+            Scope::ValueType,
+            "  run =>\n    i := 0\n    [self bump. i < 3] whileTrue: [i := i + 1]\n    i\n",
+        ),
+    ] {
+        let src = module(scope, src_body);
+        super::assert_parses(&src);
+        assert_eq!(verifier_report(&src, None), None);
+        let found = modes(&src, None);
+        assert!(
+            found.iter().any(|(_, m)| m == STAYING_MODE),
+            "{scope:?}: {found:?}"
+        );
+        assert!(found.iter().all(|(_, m)| is_allowed_mode(m)), "{found:?}");
+    }
 }
 
 /// BT-6033 family E: fold forms whose body *ends* in a destructure, so the
@@ -753,57 +646,9 @@ fn destructure_last_folds_are_not_state_acc() {
     assert!(folds > 50, "{folds} folds seen: the grid is vacuous");
 }
 
-/// Proof 3 (BT-6033 C and E): with the retired mirror put back
-/// (`KeepListOpFallbackMirror`) the verifier rejects the loops it sends to
-/// `StateAcc` (`StateAccLoopForLiftedGuard`): the check that fails on the repro
-/// before the change. Both families are counted, so the proof is not vacuous.
-#[test]
-fn pre_fix_list_op_mirror_is_rejected_by_the_verifier() {
-    let mut nested_rejected = 0;
-    for cell in cells(CELL_SCOPES)
-        .into_iter()
-        .filter(|c| c.effect == Effect::NestedListOp)
-    {
-        let src = module(cell.scope, &cell.method);
-        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
-            assert!(
-                report.contains("StateAccLoopForLiftedGuard"),
-                "{:?}: {report}\n{}",
-                cell.scope,
-                cell.method
-            );
-            nested_rejected += 1;
-        }
-        // And off the fault the loop is not rejected and not `StateAcc`.
-        assert_eq!(verifier_report(&src, None), None);
-    }
-    assert!(
-        nested_rejected > 20,
-        "{nested_rejected} nested-list-op cells rejected"
-    );
-
-    let mut destructure_rejected = 0;
-    for cell in destructure_cells(CELL_SCOPES) {
-        let src = module(cell.scope, &cell.method);
-        if let Some(report) = verifier_report(&src, Some(Fault::KeepListOpFallbackMirror)) {
-            assert!(
-                report.contains("StateAccLoopForLiftedGuard"),
-                "{:?}: {report}\n{}",
-                cell.scope,
-                cell.method
-            );
-            destructure_rejected += 1;
-        }
-    }
-    assert!(
-        destructure_rejected > 20,
-        "{destructure_rejected} destructure-last cells rejected"
-    );
-}
-
 /// Proof 4 (BT-6033, REPL): a REPL input's loops thread bindings, not
 /// locals, so none is ever `DirectParams` and a nested fold can never sit under
-/// one; and neither retired label appears. Every nested-list-op effect of the
+/// one (the REPL keeps the map, ADR 0131, audit § 7.5). Every nested-list-op effect of the
 /// grid and every destructure-last form is compiled as a REPL input (verifier
 /// on); the answers are `tests/repl-protocol/cases/bt6033_nested_list_ops.btscript`.
 #[test]
@@ -834,10 +679,7 @@ fn repl_loops_are_never_direct_params_over_a_nested_fold() {
         for line in &lines {
             loops += 1;
             let mode = line.split("mode=").nth(1).unwrap_or("").trim();
-            assert!(
-                !mode.starts_with("DirectParams") && !is_lifted_reason(mode),
-                "{src}: {line}"
-            );
+            assert!(!mode.starts_with("DirectParams"), "{src}: {line}");
         }
     }
     assert!(loops > 100, "{loops} REPL loops seen: the grid is vacuous");
@@ -867,33 +709,4 @@ fn loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none() {
             "{report}"
         );
     }
-}
-
-/// Proof 2b (BT-6033, value type): the same pairing census for a value type,
-/// the scope the retired `nested_non_producer_map_acc_list_op` branch was for.
-/// A method with a nested list op (tier-2 inner folds included) never holds a
-/// `DirectParams` loop beside a `StateAcc` one, and none carries a retired label.
-///
-/// Like Proof 2's pairing check, this is per method, not per nesting: it is
-/// sound only because each module here holds a single probe method. A
-/// multi-method refactor must scope the check to one loop nest.
-#[test]
-fn value_type_nested_list_ops_never_pair_state_acc_under_direct_params() {
-    let mut seen = 0;
-    for cell in cells(&[Scope::ValueType])
-        .into_iter()
-        .filter(|c| matches!(c.effect, Effect::NestedListOp | Effect::NestedTier2))
-    {
-        let src = module(cell.scope, &cell.method);
-        let found = modes(&src, None);
-        let direct = found.iter().any(|(_, m)| m == "DirectParams");
-        let state_acc = found.iter().any(|(_, m)| m.starts_with("StateAcc"));
-        assert!(!(direct && state_acc), "{found:?}\n{}", cell.method);
-        assert!(found.iter().all(|(_, m)| !is_lifted_reason(m)), "{found:?}");
-        seen += found.len();
-    }
-    assert!(
-        seen > 50,
-        "{seen} value-type loops seen: the grid is vacuous"
-    );
 }

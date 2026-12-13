@@ -203,26 +203,6 @@ pub(in crate::core_erlang) enum VerifyError {
         at: Span,
     },
 
-    /// Invariant class 3: a nested list-op that falls back to a
-    /// `StateAcc`-map accumulator is incompatible with an enclosing
-    /// `DirectParams` loop, pinned structurally (BT-6033 retired the
-    /// `list_op_needs_stateacc_fallback` mirror: every nested list op is
-    /// tuple-acc, so the situation no longer arises). A nested list-op whose
-    /// own inner block cannot use tuple-acc (so it falls back to a
-    /// `StateAcc`-map accumulator to thread its cross-scope mutation) is
-    /// incompatible with an *enclosing* `DirectParams` loop: `DirectParams`
-    /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
-    /// to unpack into.
-    ///
-    /// BT-6033: a structural check over one IR tree (any scope). It fires on
-    /// hand-built IR with a `DirectParams` ancestor; it is NOT a production
-    /// safety net, because codegen verifies each fold node on its own and the
-    /// enclosing loop sees it as rendered text. The invariant is proved on
-    /// generated code by the per-method census assertions in
-    /// `cell_loop_guard_lift_corpus` and `nested_counted_loop_lift_corpus`
-    /// (no method has a `StateAcc` loop under a `DirectParams` one).
-    NestedStateAccFallbackUnderDirectParams { at: Span },
-
     /// ADR 0118 §Decision 5: a [`ThreadedValue`] whose prelude
     /// carries a versioned `Bind` for `prefix` was closed
     /// in a context that cannot thread that prefix
@@ -864,23 +844,15 @@ pub(in crate::core_erlang) enum ScopeKind {
 /// ([`VerifyError::ActorStateInClassMethod`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core_erlang) enum ClassMethodDefect {
-    /// A `StateAcc` loop whose fallback reason is
-    /// [`StateAccFallbackReason::NoThreadedLocals`]: it carries nothing, so its
-    /// seed is the ambient actor `State` — unbound in a class method, and in a
-    /// value-type method unless the loop carries `SelfVt` (BT-3999).
+    /// A [`ScopeKind::ClassMethod`] `StateAcc` node that threads no local: its
+    /// seed is the ambient actor `State`, unbound in a class method (BT-3694,
+    /// BT-3999).
     StateAccLoopWithoutLocals,
-    /// BT-6013: a `StateAcc` loop in a cell scope (an actor method or closure,
-    /// a class method) whose fallback reason is
-    /// [`StateAccFallbackReason::SelfSendInBody`]. Nothing in a cell scope
-    /// makes a self-send force `StateAcc` (`LoopGuards` in `plan.rs`): the
-    /// loop carries its locals only, so the label can only come from a guard
-    /// that was not lifted for this scope. BT-6015: likewise a value-type
-    /// loop labelled `SelfSendInBody` or `InlineConditionalThreadedWrite`.
-    StateAccLoopForLiftedGuard,
-    /// BT-6019, BT-6098: a `StateAcc` loop in a cell scope whose fallback reason
-    /// is not `ConditionStateEffects` (a `whileTrue:` condition that writes an
-    /// outer local, BT-6035), the one reason that stays. Any other reason is a
-    /// guard that was not lifted for this scope, or a label hiding one.
+    /// BT-6019, BT-6097, BT-6098: a `StateAcc` loop in an instance, class-method
+    /// or value-type scope whose fallback reason is not `ConditionStateEffects`
+    /// (a `whileTrue:` condition with state effects, BT-6035), the one reason that
+    /// stays outside the REPL. Any other reason is a guard that was not lifted for
+    /// this scope, or a label hiding one.
     StateAccLoopForUnexpectedReason,
     /// A versioned `Bind` / `Return` of the actor `State` family produced at
     /// method level (outside every threading frame, where `State` is not the
@@ -1435,37 +1407,6 @@ fn direct_params_family_not_carried(
     }
 }
 
-/// Whether a locals-less `StateAcc` loop/fold node carries a storage family
-/// (BT-3999), so its seed is a fresh map rather than the ambient `State`.
-///
-/// A `Letrec` loop that threads a family passes it as a trailing loop
-/// parameter: a `produces` entry other than the `StateAcc` map's own `State`
-/// (`ThreadingPlan::capture_loop_family_params`, a `Gensym` seed). A fold
-/// carries it through its accumulator instead (`carry_fold_families`): its
-/// body binds the family's versions (a `SelfVt` `Bind`) or ends in the
-/// `Return` that hands the family out (a `SelfVt` version, or the `Gensym`
-/// seed when the body never rebinds it). A nested loop or fold is its own node,
-/// checked on its own, so the walk stops there: an inner loop's family does
-/// not vouch for an outer loop's seed.
-fn carries_family(produces: &[VersionedVar], body: &[ThreadedStmt]) -> bool {
-    fn binds_self_vt(stmts: &[ThreadedStmt]) -> bool {
-        stmts.iter().any(|stmt| match stmt {
-            ThreadedStmt::Bind { target, .. } => target.prefix == VersionPrefix::SelfVt,
-            ThreadedStmt::Return(_, var, _) => {
-                matches!(var.prefix, VersionPrefix::SelfVt | VersionPrefix::Gensym(_))
-            }
-            ThreadedStmt::MethodBody { body, .. } | ThreadedStmt::BranchArm { body, .. } => {
-                binds_self_vt(body)
-            }
-            _ => false,
-        })
-    }
-    produces
-        .iter()
-        .any(|v| !matches!(v.prefix, VersionPrefix::Bindings))
-        || binds_self_vt(body)
-}
-
 /// BT-4002, [`VerifyError::ConditionFamilyNotCarried`] over one
 /// `ConditionalLoop` (in `frame`): every family the condition advanced
 /// (`condition_families`) must be handed back into the loop's frame by a
@@ -1910,153 +1851,47 @@ impl VerifyWalk<'_> {
         }
     }
 
-    /// [`VerifyError::ActorStateInClassMethod`]: a loop/fold node whose mode is
-    /// a locals-less `StateAcc` in a scope with no ambient carrier to seed it.
+    /// BT-6097: outside the REPL a loop or fold is `StateAcc` for exactly one
+    /// reason, a `whileTrue:`/`whileFalse:` condition with state effects
+    /// (`ConditionStateEffects`, BT-6035); every other loop carries its families as
+    /// parameters or accumulator elements (see `ModeChoice` in `control_flow/plan.rs`).
+    /// [`VerifyError::ActorStateInClassMethod`] with
+    /// [`ClassMethodDefect::StateAccLoopForUnexpectedReason`] rejects any other
+    /// `StateAcc` reason in an instance, class-method or value-type scope. The
+    /// REPL keeps the map for every loop.
     ///
-    /// A `StateAcc` loop that threads no local is seeded from the scope's
-    /// ambient map: the actor `State` ([`ScopeKind::Instance`]) or the REPL
-    /// bindings ([`ScopeKind::Repl`]). A [`ScopeKind::ClassMethod`] has
-    /// neither, and threads no family. A [`ScopeKind::ValueType`] method has
-    /// neither either, so there such a loop is legitimate only when it carries
-    /// the value type's own `SelfVt` family (the pack prefix then starts from a
-    /// fresh `maps:new()`, `ThreadingPlan::generate_pack_prefix`); otherwise
-    /// its seed is an unbound `State` (BT-3999: `[self done] whileTrue: [nil]`
-    /// in a value-type or `TestCase` method). See [`carries_family`].
+    /// A [`ScopeKind::ClassMethod`] has no ambient map to seed a `StateAcc` node
+    /// that threads nothing (BT-3694, BT-3999: an unbound `State`): its empty
+    /// `threads` is rejected whatever the label
+    /// ([`ClassMethodDefect::StateAccLoopWithoutLocals`]). A class method has no
+    /// ambient carrier, so its condition-effects loops always thread a local
+    /// (`while_condition_has_carried_effects`). A value type is not checked this way:
+    /// a `while` condition's closure frame (`while_loops.rs`) is a
+    /// `StateAcc(ConditionStateEffects)` node with no threaded local whose map the
+    /// loop seeds and whose `Self` rides the loop's own parameters.
     ///
-    /// BT-6097: the `NoThreadedLocals` label itself is never legitimate in a
-    /// value type, even carrying `Self` (a body that threads no local is a
-    /// zero-local `DirectParams` loop or a `{Acc, Self}` fold); the one
-    /// locals-less `StateAcc` loop a value type keeps carries `Self` under
-    /// `ConditionStateEffects`. In a value type "locals-less" is read from the
-    /// label, not from the node's empty `threads`: a `while` condition's closure
-    /// frame (`while_loops.rs`) is a `StateAcc(ConditionStateEffects)` node with
-    /// no threaded local whose map the loop seeds and whose `Self` rides the
-    /// loop's own parameters, so a structural rule would reject it. In a class
-    /// method (no ambient carrier) the empty `threads` decides, whatever the label.
-    fn check_class_method_mode(
-        &mut self,
-        mode: &ThreadingMode,
-        threads: &[String],
-        produces: &[VersionedVar],
-        body: &[ThreadedStmt],
-        at: Span,
-    ) {
-        // BT-6097: in a class method the node's empty `threads` decides, whatever
-        // the label: a class method has no ambient carrier, so its condition-effects
-        // loops always thread a local (`while_condition_has_carried_effects`), and a
-        // `StateAcc` node that threads nothing has no seed. A `None` reason
-        // is a hand-built frame, not a loop's fallback.
-        let locals_less = matches!(
-            mode,
-            ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
-        ) || (self.scope == ScopeKind::ClassMethod
-            && threads.is_empty()
-            && matches!(
-                mode,
-                ThreadingMode::StateAcc(reason) if *reason != StateAccFallbackReason::None
-            ));
-        let no_carrier = match self.scope {
-            ScopeKind::ClassMethod => true,
-            ScopeKind::ValueType => !carries_family(produces, body),
-            ScopeKind::Instance | ScopeKind::Repl => false,
+    /// `None` is a hand-built frame (a branch arm), not a loop's fallback.
+    /// `ForceStateAccFold` is the agreement corpus's oracle build: it forces every
+    /// fold onto the map path on purpose, whatever the scope.
+    fn check_class_method_mode(&mut self, mode: &ThreadingMode, threads: &[String], at: Span) {
+        let ThreadingMode::StateAcc(reason) = mode else {
+            return;
         };
-        if locals_less && no_carrier {
+        if self.scope == ScopeKind::Repl || *reason == StateAccFallbackReason::None {
+            return;
+        }
+        if self.scope == ScopeKind::ClassMethod && threads.is_empty() {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopWithoutLocals,
                 at,
             });
-        }
-        // BT-6013: a cell-scope loop is never sent to `StateAcc` for a lifted
-        // guard. `ScopeKind::ClassMethod` is the cell scope (it is what
-        // `threads_no_actor_state` maps to).
-        // BT-6015: nor is a value-type loop, for a self-send or an inline
-        // conditional write of a threaded local. A value type's remaining
-        // guard is the field write, whose label is neither.
-        let lifted_reason = match self.scope {
-            // BT-6031: nor for an inline conditional write of a local.
-            // BT-6032, BT-6095: no scope sends a loop to `StateAcc` for a
-            // nested counted loop writing an outer local, so there is no label
-            // for it to reject.
-            ScopeKind::ClassMethod | ScopeKind::ValueType => {
-                matches!(
-                    mode,
-                    ThreadingMode::StateAcc(
-                        StateAccFallbackReason::SelfSendInBody
-                            | StateAccFallbackReason::InlineConditionalThreadedWrite
-                    )
-                ) || (self.scope == ScopeKind::ValueType
-                    // BT-6097: a value-type body that threads no local carries
-                    // `Self` alone (a zero-local `DirectParams` loop, a
-                    // `{Acc, Self}` fold); a locals-less `StateAcc` node has
-                    // nothing left to carry through a map.
-                    && !no_carrier
-                    && matches!(
-                        mode,
-                        ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
-                    ))
-            }
-            ScopeKind::Instance | ScopeKind::Repl => false,
-        };
-        // BT-6033: no scope sends a loop to `StateAcc` for a nested list op
-        // with a cross-scope mutation or a destructure as the last expression:
-        // the inner fold carries its locals in a tuple.
-        let retired_reason = matches!(
-            mode,
-            ThreadingMode::StateAcc(
-                StateAccFallbackReason::NestedListOpCrossScope
-                    | StateAccFallbackReason::DestructureAsLastExpr
-            )
-        );
-        if lifted_reason || retired_reason {
-            self.errors.push(VerifyError::ActorStateInClassMethod {
-                defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
-                at,
-            });
-        }
-        // BT-6019, BT-6098: a cell-scope loop is `StateAcc` for exactly one reason
-        // (`ConditionStateEffects`, BT-6035). Anything else is an unlifted guard or a label hiding one. The reasons
-        // the checks above already name (`NoThreadedLocals`, the lifted and
-        // retired guards) keep their own defect and are not reported twice.
-        // `None` is a hand-built frame, not a loop's fallback.
-        let reported = lifted_reason || retired_reason || locals_less;
-        // `ForceStateAccFold` is the agreement corpus's oracle build: it forces
-        // every fold onto the map path on purpose, whatever the scope.
-        if self.scope == ScopeKind::ClassMethod
-            && !reported
+        } else if *reason != StateAccFallbackReason::ConditionStateEffects
             && !fault!(ForceStateAccFold)
-            && let ThreadingMode::StateAcc(reason) = mode
-            && !matches!(
-                reason,
-                StateAccFallbackReason::None | StateAccFallbackReason::ConditionStateEffects
-            )
         {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopForUnexpectedReason,
                 at,
             });
-        }
-    }
-
-    /// BT-6033, invariant class 3: a fold that fell back to a `StateAcc` map
-    /// for a real reason (a guard, not "no threaded locals") nested in a
-    /// `DirectParams` loop has no `StateAcc` for its `{value, StateAcc}` result
-    /// to unpack into.
-    fn check_nested_state_acc_under_direct_params(&mut self, mode: &ThreadingMode, at: Span) {
-        let real_fallback = match mode {
-            ThreadingMode::StateAcc(reason) => !matches!(
-                reason,
-                StateAccFallbackReason::None | StateAccFallbackReason::NoThreadedLocals
-            ),
-            _ => false,
-        };
-        if real_fallback
-            && self
-                .mode_stack
-                .iter()
-                .any(|m| matches!(m, ThreadingMode::DirectParams))
-        {
-            self.errors
-                .push(VerifyError::NestedStateAccFallbackUnderDirectParams { at });
         }
     }
 
@@ -2103,8 +1938,7 @@ impl VerifyWalk<'_> {
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, threads, produces, body, *span);
-                self.check_nested_state_acc_under_direct_params(mode, *span);
+                self.check_class_method_mode(mode, threads, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
                 self.in_frame(stmt, |this| this.walk(body));
@@ -2127,7 +1961,7 @@ impl VerifyWalk<'_> {
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, threads, produces, body, *span);
+                self.check_class_method_mode(mode, threads, *span);
                 self.errors.extend(direct_params_family_not_carried(
                     mode, condition, body, produces, *frame, *span,
                 ));
