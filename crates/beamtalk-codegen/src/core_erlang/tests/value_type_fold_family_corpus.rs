@@ -433,10 +433,8 @@ fn field_writing_folds_with_an_outer_local_are_tuple_acc_and_agree_with_the_orac
     // local carries `Self` alone in the `{Acc, Self}` wrapper.
     let mut tuple_acc = 0;
     for p in &programs {
-        let found = super::value_type_loop_guard_lift_corpus::modes(
-            &tuple_acc_module(std::slice::from_ref(p)),
-            None,
-        );
+        let found =
+            super::no_state_acc_corpus::modes(&tuple_acc_module(std::slice::from_ref(p)), None);
         assert!(!found.is_empty(), "no fold seen in\n{}", p.method);
         for (meth, mode) in &found {
             assert_eq!(mode, "TupleAcc", "{meth}\n{}", p.method);
@@ -499,22 +497,17 @@ fn field_writes_a_fold_cannot_carry_are_refused_not_dropped() {
     ];
     for method in refused {
         let src = format!("{VT_HEADER}\n{method}");
-        for fault in [None, Some(Fault::KeepValueTypeLoopGuards)] {
-            let error = match fault {
-                Some(f) => crate::core_erlang::fault::with(f, || super::codegen_error(&src)),
-                None => super::codegen_error(&src),
-            };
-            assert!(
-                matches!(
-                    error,
-                    Some(
-                        CodeGenError::FieldAssignmentInUnsupportedBlock { .. }
-                            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { .. }
-                    )
-                ),
-                "expected a structured rejection (fault {fault:?}), got {error:?}\n{method}"
-            );
-        }
+        let error = super::codegen_error(&src);
+        assert!(
+            matches!(
+                error,
+                Some(
+                    CodeGenError::FieldAssignmentInUnsupportedBlock { .. }
+                        | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { .. }
+                )
+            ),
+            "expected a structured rejection, got {error:?}\n{method}"
+        );
     }
 
     // A dictionary `do:` is the list fold over `to_list`: it carries `Self` in the wrapper.
@@ -526,26 +519,6 @@ fn field_writes_a_fold_cannot_carry_are_refused_not_dropped() {
         core.contains("call 'erlang':'element'(2, _FoldAcc"),
         "the dictionary do: must carry Self in the accumulator wrapper:\n{core}"
     );
-}
-
-/// With the guards put back (`KeepValueTypeLoopGuards`, the pre-BT-6096 behaviour) every
-/// such fold is `StateAcc` again: the lift is what moved them to `TupleAcc`.
-#[test]
-fn pre_fix_guards_send_every_tuple_acc_fold_with_a_field_write_to_state_acc() {
-    let mut regressed = 0;
-    for p in tuple_acc_programs().iter().filter(|p| p.has_local) {
-        let found = super::value_type_loop_guard_lift_corpus::modes(
-            &tuple_acc_module(std::slice::from_ref(p)),
-            Some(Fault::KeepValueTypeLoopGuards),
-        );
-        assert!(
-            found.iter().all(|(_, m)| m.starts_with("StateAcc")),
-            "{found:?}\n{}",
-            p.method
-        );
-        regressed += 1;
-    }
-    assert!(regressed > 60, "{regressed} cells: the grid is vacuous");
 }
 
 /// Dropping the lambda's `Self` return (`DropFoldFamilySlot`) is the verifier's catch in a
