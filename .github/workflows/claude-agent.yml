@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Claude agent
 
-# Implements one Linear issue and opens a pull request for it. Dispatched by the
-# n8n workflow "Software Factory: Linear to Claude Agent to PR" when an issue
-# gains the `agent-ready` label; n8n then turns on auto-merge for the PR, so it
-# lands once `ci-ok` and the Claude review pass.
+# Build stage of the n8n software factory. Implements one Linear issue and opens
+# a pull request labelled `n8n`. Dispatched by n8n once the plan from
+# claude-agent-plan.yml is approved (automatically for a low-risk plan, or by a
+# human adding the `plan-approved` label). n8n then turns on auto-merge for the
+# PR, so it lands once `ci-ok` and the Claude review pass; if either fails, n8n
+# sends it back through claude-agent-fix.yml.
 #
 # Secrets:
 #   CLAUDE_CODE_OAUTH_TOKEN  already in the repo; authenticates Claude.
@@ -60,6 +62,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.AGENT_PR_TOKEN }}
 
+      # One build per issue: a second dispatch (the label re-applied, or a plan
+      # approved twice) must not start over on top of an existing branch.
+      - name: Stop if the agent branch already exists
+        run: |
+          if git ls-remote --exit-code --heads origin "agent/$ISSUE_ID" > /dev/null; then
+            echo "::error::branch agent/$ISSUE_ID already exists; delete it to rebuild from scratch"
+            exit 1
+          fi
+
       # Rust, Erlang/OTP, rebar3 and just, so the agent can build and test.
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
@@ -79,8 +90,11 @@ jobs:
             Rules:
             - Create and work on a branch named exactly agent/${{ inputs.issue_id }}.
             - Run the relevant tests and linters and fix what you break.
+            - If the brief contains an agreed plan, follow it.
             - Commit, push the branch, then open a non-draft pull request against main
-              with `gh pr create`. Start the PR title with ${{ inputs.issue_id }}.
+              with `gh pr create --label n8n`. End the PR title with
+              "(Fixes ${{ inputs.issue_id }})". The `n8n` label is required: it is what
+              opts the pull request into the factory's review and ship stages.
             - Never push to main, never merge the pull request, and never edit
               files under .github/workflows.
           claude_args: |
