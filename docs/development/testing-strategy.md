@@ -1272,6 +1272,23 @@ than the module has: lower the count or delete the line when a raise goes. The l
 `baseline` are the raises that existed when the list was made; shortening them is not yet done.
 `just test-lint-eunit-timeouts` is the lint's self-test.
 
+### Slowest-test summaries and budgets (BT-6080, ADR 0159 decision 4)
+
+A timeout fails; a budget only reports. The EUnit and BUnit CI jobs print their slowest tests to the
+job summary, in the format the Rust jobs use (`scripts/ci/nextest_slowest.py`; one report tool for all
+three), with a row marked `over N s` when it is past its budget. A test over budget never fails the run.
+
+| Layer | Budget | Summary step |
+|---|---|---|
+| EUnit test | 1 s | `Slowest EUnit tests and modules` in `.github/actions/beam-suite-runtime` (rebar3's surefire XML, via `BEAMTALK_EUNIT_SUREFIRE_DIR`) |
+| EUnit module (its tests and fixtures) | 10 s | the same step |
+| BUnit test | 0.5 s | `Slowest BUnit tests` in `.github/actions/beam-suite-beam` (`beamtalk test --junit PATH`) |
+
+To see the same report locally: `just test-bunit --junit /tmp/bunit.xml`, then
+`python3 scripts/ci/nextest_slowest.py /tmp/bunit.xml BUnit --unit class --tests 15 --test-budget 0.5`.
+For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
+`just test-ci-ok` runs the script's own tests.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so

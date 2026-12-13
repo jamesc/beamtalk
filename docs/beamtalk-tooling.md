@@ -1186,6 +1186,7 @@ beamtalk test --jobs 4     # Up to 4 classes concurrently
 beamtalk test -j 1         # Sequential (backward-compatible)
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
 beamtalk test --profile    # After the results, the methods the run spent its time in (BT-6061)
+beamtalk test --junit PATH # Also write the BUnit run as JUnit XML, one case per test with its time (BT-6080; CI's slowest-test summary)
 ```
 
 `--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.

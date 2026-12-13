@@ -399,6 +399,11 @@ enum Command {
         #[arg(long)]
         profile: bool,
 
+        /// Also write the `BUnit` run to this file as `JUnit` XML (one suite per
+        /// class, one case per test with its time), for CI's slowest-test summary
+        #[arg(long, value_name = "PATH")]
+        junit: Option<camino::Utf8PathBuf>,
+
         /// Output format: `json` prints one JSON document (per-test results
         /// and a summary) on stdout; the human report moves to stderr
         #[arg(long, default_value = "text")]
@@ -879,9 +884,10 @@ fn dispatch_command(
             quiet,
             raw_mfa,
             profile,
+            junit,
             format,
         } => commands::test::run_tests(
-            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, format,
+            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format,
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),

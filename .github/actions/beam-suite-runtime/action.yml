@@ -27,9 +27,27 @@ runs:
       shell: bash
       run: just build
 
+    # BT-6080 (ADR 0159 decision 4): rebar3 also writes one surefire XML per
+    # module there, for the slowest-test summary below. A test over its budget
+    # never fails the run; only the 5 s EUnit timeout does.
     - name: Test Erlang runtime (unit tests)
       shell: bash
+      env:
+        BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ runner.temp }}/eunit-surefire
       run: just test-runtime
+
+    - name: Slowest EUnit tests and modules
+      if: always()
+      shell: bash
+      run: |
+        if [ -d "$RUNNER_TEMP/eunit-surefire" ]; then
+          python3 -I scripts/ci/nextest_slowest.py "$RUNNER_TEMP/eunit-surefire" \
+            "EUnit (test-runtime, OTP ${{ inputs.otp }})" --unit module \
+            --binaries 10 --tests 15 --test-budget 1 --binary-budget 10 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "no EUnit surefire reports to summarise"
+        fi
 
     # BT-3937: test/sys.config writes warning-level logger output (e.g. the
     # ERTS `bad_dist_ext` warning behind a killed dist connection on OTP 27)
