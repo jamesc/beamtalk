@@ -24,6 +24,12 @@ and beamtalk_object_class registry for realistic testing.
 
 %%% ============================================================================
 %%% Test Setup/Teardown
+%% White-box on purpose: these tests are about what the derived-class cache stores
+%% and when it is invalidated, so they read its raw rows
+%% (`{Key, Gen, Value}`); `fetch/2,3` answers the value but not whether a row exists.
+derived_row(Key) ->
+    ets:lookup(beamtalk_class_derived_cache, Key).
+
 %%% ============================================================================
 
 %% Setup function that starts minimal required services
@@ -1278,9 +1284,7 @@ test_cached_lookup_skips_walk() ->
         Cold = beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf),
         ColdEnd = erlang:monotonic_time(microsecond),
         ?assertMatch({reply, bt3482_deep_result, _}, Cold),
-        [{_, _, {owner, Base, BaseMod}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod}
-        ),
+        [{_, _, {owner, Base, BaseMod}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
 
         %% Warm average over many iterations, untraced.
         WarmStart = erlang:monotonic_time(microsecond),
@@ -1352,9 +1356,7 @@ test_hot_patch_invalidates_cached_owner() ->
             {reply, bt3482_deep_result, _},
             beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf)
         ),
-        [{_, _, {owner, Base, _}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod}
-        ),
+        [{_, _, {owner, Base, _}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
         MidPid = beamtalk_class_registry:whereis_class(Mid),
         ?assertNotEqual(undefined, MidPid),
         ok = beamtalk_object_class:put_method(
@@ -1362,15 +1364,13 @@ test_hot_patch_invalidates_cached_owner() ->
         ),
         ?assertEqual(
             [],
-            ets:lookup(beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod})
+            derived_row({defining_method, Leaf, bt3482DeepMethod})
         ),
         ?assertMatch(
             {reply, bt3482_deep_result, _},
             beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf)
         ),
-        [{_, _, {owner, Mid, MidMod}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod}
-        )
+        [{_, _, {owner, Mid, MidMod}}] = derived_row({defining_method, Leaf, bt3482DeepMethod})
     after
         bt3482_teardown_chain(Chain)
     end.
@@ -1387,9 +1387,7 @@ test_kill_budget_exhausted_flushes_cache() ->
     ?assertMatch(
         {reply, _, _}, beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
     ),
-    [{_, _, {owner, 'Counter', _}}] = ets:lookup(
-        beamtalk_class_derived_cache, {defining_method, 'Counter', increment}
-    ),
+    [{_, _, {owner, 'Counter', _}}] = derived_row({defining_method, 'Counter', increment}),
     try
         P0 = beamtalk_class_registry:whereis_class('Counter'),
         %% BT-5845: the budget counts every Counter crash in the window,
@@ -1405,9 +1403,7 @@ test_kill_budget_exhausted_flushes_cache() ->
         ?assertMatch(
             {reply, _, _}, beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
         ),
-        [{_, _, {owner, 'Counter', _}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, 'Counter', increment}
-        ),
+        [{_, _, {owner, 'Counter', _}}] = derived_row({defining_method, 'Counter', increment}),
         exit(P3, kill),
         %% Budget is 3 restarts per window: the fourth DOWN gives up.
         %% Restarts land in milliseconds, so 300ms of continued absence
@@ -1418,7 +1414,7 @@ test_kill_budget_exhausted_flushes_cache() ->
         ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Counter')),
         ?assertEqual(
             [],
-            ets:lookup(beamtalk_class_derived_cache, {defining_method, 'Counter', increment})
+            derived_row({defining_method, 'Counter', increment})
         ),
         ?assertMatch(
             {error, #beamtalk_error{kind = class_not_found}},
@@ -1494,8 +1490,8 @@ test_cached_and_walked_agree_through_skips() ->
         Self = make_ref(),
         Cold = beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, 'DifSkipLeaf'),
         ?assertMatch({reply, bt3482_deep_result, _}, Cold),
-        [{_, _, {owner, Base, _}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, 'DifSkipLeaf', bt3482DeepMethod}
+        [{_, _, {owner, Base, _}}] = derived_row(
+            {defining_method, 'DifSkipLeaf', bt3482DeepMethod}
         ),
         ?assertEqual(
             Cold, beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, 'DifSkipLeaf')
@@ -1528,7 +1524,7 @@ test_misses_never_cache_rows() ->
     ),
     ?assertEqual(
         [],
-        ets:lookup(beamtalk_class_derived_cache, {defining_method, 'Counter', freshMiss4109})
+        derived_row({defining_method, 'Counter', freshMiss4109})
     ).
 
 %% Reparenting under a chain that lacks the selector flushes the warm
@@ -1552,7 +1548,7 @@ test_reparent_invalidates_cached_owner() ->
         ),
         ?assertMatch(
             [{_, _, {owner, _, _}}],
-            ets:lookup(beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod})
+            derived_row({defining_method, Leaf, bt3482DeepMethod})
         ),
         %% update_class sources superclass from module meta rather than the
         %% info map, so metadata-less stubs cannot reparent through it; merge
@@ -1563,7 +1559,7 @@ test_reparent_invalidates_cached_owner() ->
         ),
         ?assertEqual(
             [],
-            ets:lookup(beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod})
+            derived_row({defining_method, Leaf, bt3482DeepMethod})
         ),
         ?assertMatch(
             {error, #beamtalk_error{kind = does_not_understand}},
@@ -1631,12 +1627,10 @@ test_super_send_warms_shared_entry() ->
             {reply, bt3482_deep_result, _},
             beamtalk_dispatch:super(bt3482DeepMethod, [], Self, State, Leaf)
         ),
-        [{_, _, {owner, _, _}}] = ets:lookup(
-            beamtalk_class_derived_cache, {defining_method, Mid, bt3482DeepMethod}
-        ),
+        [{_, _, {owner, _, _}}] = derived_row({defining_method, Mid, bt3482DeepMethod}),
         ?assertEqual(
             [],
-            ets:lookup(beamtalk_class_derived_cache, {defining_method, Leaf, bt3482DeepMethod})
+            derived_row({defining_method, Leaf, bt3482DeepMethod})
         )
     after
         bt3482_teardown_chain(Chain)
@@ -1658,8 +1652,8 @@ test_inherited_target_compiled() ->
         {compiled, 'Counter', 'bt@counter'},
         beamtalk_dispatch:inherited_target('LoggingCounter', decrement)
     ),
-    [{_, _, {compiled, 'Counter', 'bt@counter'}}] = ets:lookup(
-        beamtalk_class_derived_cache, {inherited_target, 'LoggingCounter', decrement}
+    [{_, _, {compiled, 'Counter', 'bt@counter'}}] = derived_row(
+        {inherited_target, 'LoggingCounter', decrement}
     ),
     ?assertEqual(
         {compiled, 'Counter', 'bt@counter'},
@@ -1742,7 +1736,7 @@ test_inherited_target_value_owner() ->
     ?assertEqual(Object, beamtalk_dispatch:inherited_target('String', 'isKindOf:')),
     ?assertMatch(
         [{_, _, Object}],
-        ets:lookup(beamtalk_class_derived_cache, {inherited_target, 'String', 'isKindOf:'})
+        derived_row({inherited_target, 'String', 'isKindOf:'})
     ),
     ?assertEqual(Object, beamtalk_dispatch:inherited_target('String', 'isKindOf:')),
     ?assertEqual(Object, beamtalk_dispatch:inherited_target('Integer', 'isKindOf:')),
@@ -1753,5 +1747,5 @@ test_inherited_target_unregistered() ->
     ?assertEqual(slow, beamtalk_dispatch:inherited_target('Bt4280NoSuchClass', anything)),
     ?assertEqual(
         [],
-        ets:lookup(beamtalk_class_derived_cache, {inherited_target, 'Bt4280NoSuchClass', anything})
+        derived_row({inherited_target, 'Bt4280NoSuchClass', anything})
     ).
