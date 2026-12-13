@@ -39,6 +39,42 @@ use super::{build_class_module_index, collect_source_files_from_dir};
 use crate::commands::deps::path::ResolvedDependency;
 use crate::commands::util::collect_beam_module_names;
 
+/// The classes, protocols and aliases a compile resolves against, before they
+/// become the one shared [`PackageContext`](beamtalk_core::semantic_analysis::PackageContext).
+/// `build`, a dependency compile and `beamtalk test` each assemble these from
+/// their own sources; this is the one place they are turned into the context.
+#[derive(Default)]
+pub(crate) struct PackageSurface {
+    pub(crate) classes: Vec<ClassInfo>,
+    pub(crate) protocols: Vec<ProtocolInfo>,
+    pub(crate) protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
+    pub(crate) protocol_sources: ProtocolSourceMap,
+    pub(crate) aliases: Vec<AliasInfo>,
+}
+
+impl PackageSurface {
+    /// The shared package context. `collisions_reported_by_caller` is set by a
+    /// whole-package build, which reports alias collisions once, in the
+    /// declaring file (BT-6135), instead of in every file.
+    pub(crate) fn into_package_context(
+        self,
+        collisions_reported_by_caller: bool,
+    ) -> std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext> {
+        let package = beamtalk_core::semantic_analysis::PackageContext::new()
+            .with_classes(self.classes)
+            .with_protocols(self.protocols)
+            .with_protocol_defs(self.protocol_defs)
+            .with_protocol_sources(self.protocol_sources)
+            .with_aliases(self.aliases);
+        if collisions_reported_by_caller {
+            package.with_alias_collisions_reported_by_caller()
+        } else {
+            package
+        }
+        .into_shared()
+    }
+}
+
 /// A package's `(class → module, class → superclass)` indexes.
 pub(crate) type ClassIndexPair = (HashMap<String, String>, HashMap<String, String>);
 

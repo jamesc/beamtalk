@@ -4,16 +4,21 @@
 //! Source-file discovery, module-name computation, and per-file Core Erlang /
 //! BEAM compilation (Pass 2).
 
-use crate::beam_compiler::{
-    BeamCompiler, BeamProfile, CompileContext, compile_source_with_bindings,
-};
+#[cfg(test)]
+use crate::beam_compiler::CompileContext;
+use crate::beam_compiler::{BeamCompiler, BeamProfile};
 use beamtalk_core::file_walker::{FileWalker, collect_project_source_files};
-use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
+#[cfg(test)]
+use beamtalk_core::semantic_analysis::consulted::ConsultedSurface;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
-use tracing::{debug, info};
+use tracing::info;
 
+#[cfg(test)]
 use super::class_index::CachedAst;
+#[cfg(test)]
+use super::compile_loop::{CompileSession, compile_unit};
+use super::compile_loop::{SourceUnit, UnitScope, derive_units};
 use super::environment::BuildEnvironment;
 
 /// Find all `.bt` source files at the given path.
@@ -114,62 +119,29 @@ pub(crate) fn package_module_name(
 ///
 /// For each `.bt` source file, computes the Erlang module name (using the
 /// package naming convention for package builds) and the corresponding
-/// `.core` output path.
-pub(crate) fn compute_file_module_pairs(
-    build_env: &BuildEnvironment,
-) -> Result<Vec<(Utf8PathBuf, String, Utf8PathBuf)>> {
+/// `.core` output path, rejecting an illegal stem or two files that derive one
+/// module (BT-5074) before anything compiles.
+pub(crate) fn compute_file_module_pairs(build_env: &BuildEnvironment) -> Result<Vec<SourceUnit>> {
     let pkg_manifest = build_env.pkg_manifest();
-    let mut pairs = Vec::new();
-
-    for file in &build_env.source_files {
-        let stem = file
-            .file_stem()
-            .ok_or_else(|| miette::miette!("File '{}' has no name", file))?;
-
-        // Validate module name contains only safe characters
-        if !stem.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
-            miette::bail!(
-                "Invalid module name '{}': must contain only alphanumeric characters and underscores",
-                stem
-            );
-        }
-
-        // ADR 0026: Package mode uses bt@{package}@{relative_path} naming
-        // ADR 0016: Single-file mode uses bt@{module} naming
-        let module_name = if let Some(pkg) = pkg_manifest {
-            package_module_name(file, build_env.source_root.as_deref(), &pkg.name)?
-        } else {
-            crate::commands::util::bt_module_name_from_stem(stem)
-        };
-        let core_file = build_env.build_dir.join(format!("{module_name}.core"));
-        pairs.push((file.clone(), module_name, core_file));
-    }
-
-    // BT-5074: two files mapping to one module would overwrite each other.
-    if let Some((first, second, module)) = crate::commands::util::find_module_collision(
-        pairs.iter().map(|(f, m, _)| (f.as_path(), m.as_str())),
-    ) {
-        miette::bail!(
-            "Source files '{first}' and '{second}' both compile to module '{module}'. \
-             Module names are lower-cased and snake-cased from the file path, so the two \
-             names are the same module. Rename one of the two files."
-        );
-    }
-
-    Ok(pairs)
+    derive_units(
+        &build_env.source_files,
+        &build_env.build_dir,
+        UnitScope::Package,
+        |file, stem| {
+            // ADR 0026: Package mode uses bt@{package}@{relative_path} naming
+            // ADR 0016: Single-file mode uses bt@{module} naming
+            if let Some(pkg) = pkg_manifest {
+                package_module_name(file, build_env.source_root.as_deref(), &pkg.name)
+            } else {
+                Ok(crate::commands::util::bt_module_name_from_stem(stem))
+            }
+        },
+    )
 }
 
-/// Compile a single `.bt` source file to Core Erlang, printing progress, and
-/// return the diagnostics with the consulted surface.
-///
-/// When `cached_ast` is `Some`, reuses the pre-parsed source and `Module` from
-/// Pass 1 instead of re-reading and re-parsing the file.
-///
-/// Returns the file's diagnostics and the [`ConsultedSurface`] its semantic
-/// analysis and codegen consulted (BT-4586), which keys the file's incremental
-/// build (BT-4690). A recorder scope is installed for the whole per-file
-/// compile, so every class / protocol / alias lookup and whole-store scan is
-/// captured.
+/// [`compile_unit`] for one file, returning its diagnostics with the consulted
+/// surface (BT-4586), for tests that compile a file outside a run.
+#[cfg(test)]
 pub(crate) fn compile_file_with_surface(
     path: &Utf8Path,
     module_name: &str,
@@ -181,34 +153,16 @@ pub(crate) fn compile_file_with_surface(
     Vec<beamtalk_core::source_analysis::Diagnostic>,
     ConsultedSurface,
 )> {
-    debug!("Compiling {path}");
-
-    let scope = ConsultedScope::begin();
-    let result = compile_source_with_bindings(
-        path,
-        module_name,
-        core_file,
-        options,
-        &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new(),
-        ctx,
-        cached_ast,
+    let unit = (
+        path.to_path_buf(),
+        module_name.to_owned(),
+        core_file.to_path_buf(),
     );
-    let surface = scope.finish();
-    let diags = result?;
-
-    debug!(
-        file = %path,
-        scanned_classes = surface.scanned_classes,
-        scanned_protocols = surface.scanned_protocols,
-        scanned_aliases = surface.scanned_aliases,
-        alias_seeding = surface.alias_seeding,
-        consulted = surface.names.len(),
-        names = ?surface.names,
-        "Consulted analysis surface"
-    );
-    debug!("Generated Core Erlang: {core_file}");
-
-    Ok((diags, surface))
+    let compiled = compile_unit(&CompileSession::new(options, ctx), &unit, cached_ast)?;
+    let surface = compiled
+        .surface
+        .expect("a Core-emitting compile always records its consulted surface");
+    Ok((compiled.diagnostics, surface))
 }
 
 /// [`compile_file_with_surface`] keeping only the diagnostics, for tests that

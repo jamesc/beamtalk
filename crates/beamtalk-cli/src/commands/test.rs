@@ -25,7 +25,7 @@ use std::fs;
 use std::time::Instant;
 use tracing::{debug, info, instrument, warn};
 
-use super::build::{MergedPackageInputs, NativeScope, PackageCompileInputs};
+use super::build::{MergedPackageInputs, NativeScope, PackageCompileInputs, PackageSurface};
 #[cfg(test)]
 use super::fixture::test_compile_scope;
 use super::fixture::{FixtureCompiler, FixtureScope, fixture_module_name};
@@ -1200,13 +1200,14 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
     pipeline.all_alias_infos.extend(fixture_alias_infos);
     // Everything every test file and fixture compiles against is now known:
     // build the package once and share it, rather than copying it per file.
-    pipeline.package = beamtalk_core::semantic_analysis::PackageContext::new()
-        .with_classes(pipeline.all_class_infos.clone())
-        .with_protocols(pipeline.protocol_infos.clone())
-        .with_protocol_defs(pipeline.fixture_protocol_defs.defs.clone())
-        .with_protocol_sources(pipeline.fixture_protocol_defs.sources.clone())
-        .with_aliases(pipeline.all_alias_infos.clone())
-        .into_shared();
+    pipeline.package = PackageSurface {
+        classes: pipeline.all_class_infos.clone(),
+        protocols: pipeline.protocol_infos.clone(),
+        protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
+        protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
+        aliases: pipeline.all_alias_infos.clone(),
+    }
+    .into_package_context(false);
 
     let fixture_hierarchy = ClassHierarchyContext {
         class_module_index: pipeline.class_module_index.clone(),
@@ -1244,7 +1245,7 @@ fn discover_and_compile_tests(pipeline: &mut TestPipeline) -> Result<()> {
     let test_files = pipeline.test_files.clone();
 
     for test_file in &test_files {
-        compile_single_test_file(
+        compile_bunit_test_file(
             pipeline,
             test_file,
             &fixtures_dir,
@@ -1362,7 +1363,7 @@ fn test_file_module_name(
 /// Handles `@load` directive resolution, path-based module naming
 /// (`test_file_module_name`), `TestCase` compilation, `EUnit` wrapper
 /// generation, and doc test discovery.
-fn compile_single_test_file(
+fn compile_bunit_test_file(
     pipeline: &mut TestPipeline,
     test_file: &Utf8Path,
     fixtures_dir: &Utf8Path,

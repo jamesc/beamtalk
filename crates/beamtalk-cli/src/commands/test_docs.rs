@@ -30,7 +30,7 @@
 //! `<!-- btskip -->` to exclude an illustrative, non-compilable block.
 
 use super::test_stdlib::{
-    CompiledTestFile, TestRunOptions, compile_erl_files, compile_single_test_file, erlang_atom,
+    CompiledTestFile, TestRunOptions, compile_btscript_test_file, compile_erl_files, erlang_atom,
     report_results, run_all_eunit_tests,
 };
 use crate::beam_compiler::escape_erlang_string;
@@ -544,7 +544,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     let mut all_fixture_modules: Vec<String> = Vec::new();
 
     for (md_path, btscript_path) in &btscript_files {
-        let result = compile_single_test_file(
+        let result = compile_btscript_test_file(
             btscript_path,
             &FixtureCompiler::bootstrap(
                 &build_dir,
