@@ -544,6 +544,174 @@ fn ctrl_c_interrupts_an_evaluation_on_a_console_bt_5971() {
     );
 }
 
+/// beamtalk-uat's terminal for an interactive REPL (BT-5971): a Python relay that opens
+/// its own `ConPTY` (flags 0, 200x50) and runs the REPL on it, with keystrokes piped to
+/// the relay's stdin. [`ConsoleRepl`] drives `portable-pty` instead, and passes there.
+const UAT_RELAY: &str = include_str!("../fixtures/uat_repl_relay.py");
+
+/// `beamtalk repl` the way beamtalk-uat starts it: through [`UAT_RELAY`], run by a
+/// parent with no console (as Node runs it), in an isolated home with a private epmd.
+struct RelayRepl {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    output: Arc<Mutex<String>>,
+}
+
+impl RelayRepl {
+    fn start(
+        project: &std::path::Path,
+        home: &std::path::Path,
+        epmd: &cli_common::PrivateEpmd,
+    ) -> Self {
+        let relay = home.join("repl-relay.py");
+        std::fs::write(&relay, UAT_RELAY).expect("write the relay");
+        let spec = serde_json::json!({
+            "cmd": cli_common::beamtalk_binary(),
+            "args": ["repl"],
+            "cwd": project,
+        });
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let mut cmd = std::process::Command::new(python);
+        cmd.arg("-I")
+            .arg(&relay)
+            .arg(spec.to_string())
+            .current_dir(project)
+            .envs(cli_common::test_env())
+            .env_remove("RUST_LOG")
+            // lib/env.ts `childEnv`: an isolated home, and a private epmd.
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("APPDATA", home.join("AppData").join("Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData").join("Local"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("XDG_DATA_HOME", home.join(".local").join("share"))
+            .env("TMPDIR", home)
+            .env("TEMP", home)
+            .env("TMP", home)
+            .env("NO_COLOR", "1")
+            .env("ERL_EPMD_PORT", epmd.0.to_string())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            // Node's `windowsHide: true`: the relay has no console of its own.
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().expect("start the relay");
+        let stdin = child.stdin.take().expect("relay stdin");
+        let mut stdout = child.stdout.take().expect("relay stdout");
+        let mut stderr = child.stderr.take().expect("relay stderr");
+        let output = Arc::new(Mutex::new(String::new()));
+        let sink = Arc::clone(&output);
+        std::thread::spawn(move || {
+            let mut stripper = Stripper::default();
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = stdout.read(&mut buf) {
+                if n == 0 {
+                    return;
+                }
+                let text = stripper.feed(&buf[..n]);
+                sink.lock().unwrap().push_str(&text);
+            }
+        });
+        let errs = Arc::clone(&output);
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            if !text.is_empty() {
+                let mut shown = errs.lock().unwrap();
+                shown.push_str("\n[relay stderr] ");
+                shown.push_str(&text);
+            }
+        });
+        let mut repl = Self {
+            child,
+            stdin,
+            output,
+        };
+        repl.wait_for(0, "Connected to REPL backend", Duration::from_mins(3));
+        repl.wait_for(0, "\n>", Duration::from_mins(1));
+        repl
+    }
+
+    fn shown(&self) -> String {
+        self.output.lock().unwrap().clone()
+    }
+
+    fn type_keys(&mut self, text: &str) {
+        self.stdin.write_all(text.as_bytes()).expect("type");
+        self.stdin.flush().expect("flush keystrokes");
+    }
+
+    fn wait_for(&mut self, from: usize, needle: &str, within: Duration) -> usize {
+        let deadline = Instant::now() + within;
+        loop {
+            let shown = self.shown();
+            if let Some(at) = shown.get(from..).and_then(|t| t.find(needle)) {
+                return from + at + needle.len();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "`{needle}` was not shown within {within:?}; the console showed:\n{shown}"
+            );
+            if let Ok(Some(status)) = self.child.try_wait() {
+                panic!("the relay exited ({status:?}) before it showed `{needle}`:\n{shown}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for RelayRepl {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// BT-5971: beamtalk-uat's J6 step, sent the way uat sends it: a project with a live
+/// actor class, the REPL started through uat's own `ConPTY` relay, a private epmd, an
+/// isolated home. `[true] whileTrue: [1 + 1]`, then a raw `\x03` two seconds later.
+/// The REPL must say `Interrupted` within 30 s and answer `1 + 1`.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971() {
+    let project = cli_common::fixture_project();
+    std::fs::write(
+        project.path().join("src").join("counter.bt"),
+        UAT_COUNTER_SOURCE,
+    )
+    .expect("write counter.bt");
+    let home = tempfile::tempdir().expect("an isolated home");
+    let epmd = cli_common::PrivateEpmd::new();
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut repl = RelayRepl::start(project.path(), home.path(), &epmd);
+
+    let from = repl.shown().len();
+    repl.type_keys("[true] whileTrue: [1 + 1]\r");
+    // sleep: let the evaluation start before the interrupt arrives (uat waits 2 s).
+    std::thread::sleep(Duration::from_secs(2));
+    repl.type_keys("\x03");
+    let interrupted = repl.wait_for(from, "Interrupted", Duration::from_secs(30));
+    repl.wait_for(interrupted, "\n>", Duration::from_secs(30));
+    let from = repl.shown().len();
+    repl.type_keys("1 + 1\r");
+    let end = repl.wait_for(from, "\n>", Duration::from_secs(30));
+    assert!(
+        has_line(&repl.shown()[from..end], "2"),
+        "the REPL did not answer after the interrupt:\n{}",
+        repl.shown()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::Stripper;
