@@ -80,7 +80,6 @@ reason = "The recipe is Unix-only (`just_recipes.py unix-only`, bash/escript/npm
 recipes = [
   "lint-banned-patterns",
   "lint-binary-literal-encoding",
-  "lint-cluster-gate",
   "lint-compiler-made-names",
   "lint-coverage-skips",
   "lint-duplicate-erlang-modules",
