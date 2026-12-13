@@ -241,6 +241,27 @@ class BuildAndClean(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     j.rm_rf(f, strict=True)
 
+    def test_clean_and_purge_fail_naming_the_path_on_unix(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "IS_WINDOWS", False):
+            root = Path(d)
+            stuck = root / "stuck"
+            stuck.write_text("x")
+            cache = root / ".cargo/registry/cache"
+            cache.mkdir(parents=True)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(Path, "home", return_value=root), \
+                    mock.patch.object(Path, "unlink", side_effect=PermissionError("denied")), \
+                    mock.patch.object(Path, "is_dir", return_value=False), \
+                    mock.patch("builtins.input", return_value=""):
+                with mock.patch.object(j, "out") as out, self.assertRaises(SystemExit) as cm:
+                    j.cmd_rm_rf(j.argparse.Namespace(paths=["stuck"]))
+                self.assertEqual(cm.exception.code, 1)
+                self.assertIn(str(stuck), out.call_args[0][0])
+                with mock.patch.object(j, "out") as out, self.assertRaises(SystemExit) as cm:
+                    j.cmd_purge_cargo_cache(None)
+                self.assertEqual(cm.exception.code, 1)
+                self.assertIn(str(cache), out.call_args[0][0])
+
     def test_cargo_cache_purge_asks_first_and_deletes(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -298,9 +319,9 @@ class BuildAndClean(unittest.TestCase):
             self.assertEqual(j.cmd_build_vscode(None), 1)
         self.assertIn("   Build first: just build-lsp", [c.args[0] for c in out.call_args_list])
 
-    def test_build_vscode_installs_from_the_lockfile_on_unix_and_with_install_on_windows(self):
+    def test_build_vscode_installs_from_the_lockfile_on_every_platform(self):
         import tempfile
-        for windows, verb in ((False, "ci"), (True, "install")):
+        for windows, verb in ((False, "ci"), (True, "ci")):
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 name = "beamtalk-lsp.exe" if windows else "beamtalk-lsp"
