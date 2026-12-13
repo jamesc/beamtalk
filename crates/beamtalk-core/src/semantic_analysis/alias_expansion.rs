@@ -350,6 +350,7 @@ mod tests {
             is_internal,
             package: Some("dep".into()),
             span: Span::new(0, 0),
+            file: None,
         }
     }
 

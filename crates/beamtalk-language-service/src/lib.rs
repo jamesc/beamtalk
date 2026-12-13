@@ -1311,7 +1311,9 @@ impl LanguageService for SimpleLanguageService {
                     .with_shared_classes(cross_file_classes)
                     .with_shared_protocols(pre_loaded_protocols)
                     .with_shared_protocol_defs(pre_loaded_protocol_defs)
-                    .with_shared_aliases(pre_loaded_aliases);
+                    .with_shared_aliases(pre_loaded_aliases)
+                    // Reported once, in the declaring file, below.
+                    .with_alias_collisions_reported_by_caller();
                 let ctx = crate::queries::diagnostic_provider::ProjectDiagnosticContext {
                     options,
                     package: Some(&package),
@@ -1335,6 +1337,9 @@ impl LanguageService for SimpleLanguageService {
                     data.diagnostics.clone(),
                     &ctx,
                 );
+                // BT-6135: the package's alias collisions declared in this
+                // file — each is reported once, here, not in every file.
+                diags.extend(self.project_index.alias_collisions_in(file));
                 // BT-5080: the same class in two project files. The sorted-first
                 // path wins deterministically; say so on the losing/winning
                 // definition so the conflict is visible instead of silent.

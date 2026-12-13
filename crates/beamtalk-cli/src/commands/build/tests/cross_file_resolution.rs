@@ -720,6 +720,8 @@ fn dependency_protocol_and_alias_infos_merge_and_resolve() {
         is_internal: false,
         package: Some("dep_types".into()),
         span: beamtalk_core::source_analysis::Span::default(),
+
+        file: None,
     }];
 
     let all_protocol_infos =

@@ -168,6 +168,8 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
         is_internal: false,
         package: Some(EcoString::from("app")),
         span: Span::default(),
+
+        file: None,
     };
     let shadowed_alias = AliasInfo {
         name: EcoString::from("Id"),
@@ -178,6 +180,8 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
         is_internal: false,
         package: Some(EcoString::from("app")),
         span: Span::default(),
+
+        file: None,
     };
     // Internal alias declared in a *different* package — must be excluded.
     let foreign_internal_alias = AliasInfo {
@@ -189,6 +193,8 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
         is_internal: true,
         package: Some(EcoString::from("other_pkg")),
         span: Span::default(),
+
+        file: None,
     };
 
     let options = crate::CompilerOptions {
@@ -256,6 +262,8 @@ fn pre_loaded_internal_alias_from_same_package_is_still_seeded() {
         is_internal: true,
         package: Some(EcoString::from("json")),
         span: Span::default(),
+
+        file: None,
     };
 
     let options = crate::CompilerOptions {
@@ -311,6 +319,8 @@ fn referenced_aliases_records_a_seeded_cross_package_alias_and_excludes_a_foreig
         is_internal: false,
         package: Some(EcoString::from("net")),
         span: Span::default(),
+
+        file: None,
     };
     let foreign_internal_alias = AliasInfo {
         name: EcoString::from("ParserState"),
@@ -321,6 +331,8 @@ fn referenced_aliases_records_a_seeded_cross_package_alias_and_excludes_a_foreig
         is_internal: true,
         package: Some(EcoString::from("other_pkg")),
         span: Span::default(),
+
+        file: None,
     };
 
     let options = crate::CompilerOptions {

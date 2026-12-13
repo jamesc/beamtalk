@@ -1598,6 +1598,18 @@ every surface fills in is one struct, `project_diagnostics::ProjectDiagnosticCon
 Diagnostics that need acting on carry a typed `Diagnostic::subject`
 (`UnresolvedClass`, `PreLoadedAliasCollision`) instead of being found by message text.
 
+A pre-loaded type alias collision (an alias named like a class or protocol, or
+declared twice differently) is a fact about the package, not about any one file
+(BT-6135). Every surface reports it **once**, against the file that declares the
+colliding alias (`AliasInfo::file`), found by `PackageContext::alias_collisions`
+from the seeding every file's analysis already shares: `beamtalk lint` and
+`beamtalk check`/`build` print it before or beside the per-file diagnostics, and
+the LSP publishes it only in the declaring file. A caller opts in with
+`PackageContext::with_alias_collisions_reported_by_caller`; without it (the
+REPL) each file's analysis still reports it. `beamtalk build` fails on it before
+compiling any file, `check` carries on and reports every file. The incremental
+build key no longer carries collisions per file: only cycles do.
+
 User-visible changes, each resolving a drift to the behaviour `build` and the LSP
 already had:
 

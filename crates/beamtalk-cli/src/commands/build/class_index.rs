@@ -1143,6 +1143,7 @@ fn collect_project_protocol_and_alias_infos(
             beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::extract_package_alias_infos(
                 &module,
                 Some(pkg_name),
+                Some(file.as_str()),
             ),
         );
     }

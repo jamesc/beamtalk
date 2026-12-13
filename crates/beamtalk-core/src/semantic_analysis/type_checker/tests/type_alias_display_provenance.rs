@@ -277,6 +277,8 @@ Object subclass: Widget
         is_internal: false,
         package: None,
         span: crate::source_analysis::Span::new(0, 1),
+
+        file: None,
     });
 
     let mut checker = crate::semantic_analysis::type_checker::TypeChecker::new();
@@ -560,6 +562,8 @@ fn instance_arg_rejected_for_class_typed_alias_parameter() {
         is_internal: false,
         package: None,
         span: crate::source_analysis::Span::new(0, 1),
+
+        file: None,
     });
 
     let mut checker = crate::semantic_analysis::type_checker::TypeChecker::new();
@@ -656,6 +660,8 @@ fn arg_ty_side_alias_name_is_recorded_in_referenced_aliases() {
         is_internal: false,
         package: None,
         span: crate::source_analysis::Span::new(0, 1),
+
+        file: None,
     });
 
     let mut checker = crate::semantic_analysis::type_checker::TypeChecker::new();

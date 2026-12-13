@@ -981,3 +981,85 @@ fn a_project_without_class_name_clashes_has_no_class_name_errors_in_the_editor()
     service.update_file(file.clone(), main.to_string());
     assert!(class_name_errors(&service, &file).is_empty());
 }
+
+// -----------------------------------------------------------------------
+// BT-6135: a package-level alias collision is reported once, in the file
+// that declares the colliding alias
+// -----------------------------------------------------------------------
+
+/// Every diagnostic in `files` that reports an alias collision, as
+/// `(file, 1-based line of its span)`.
+fn alias_collisions_reported(
+    service: &SimpleLanguageService,
+    files: &[Utf8PathBuf],
+) -> Vec<(Utf8PathBuf, usize)> {
+    let mut found = Vec::new();
+    for file in files {
+        let source = service.get_file(file).unwrap().source.clone();
+        for diagnostic in service.diagnostics(file) {
+            if diagnostic.message.contains("collides with") && diagnostic.message.contains("Shared")
+            {
+                let line = source[..diagnostic.span.start() as usize]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                found.push((file.clone(), line));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn an_alias_collision_is_reported_once_in_the_declaring_file() {
+    let mut service = SimpleLanguageService::new();
+    let a = Utf8PathBuf::from("a_alias.bt");
+    let b = Utf8PathBuf::from("b_alias.bt");
+    let mut files = vec![a.clone(), b.clone()];
+    service.update_file(a.clone(), "type Shared = Integer\n".to_string());
+    // The colliding declaration is on line 3 of its file: line 1 of `a_alias.bt`
+    // would be the wrong place for it.
+    service.update_file(
+        b.clone(),
+        "// the second Shared\n\ntype Shared = String\n".to_string(),
+    );
+    for i in 0..4 {
+        let plain = Utf8PathBuf::from(format!("plain{i}.bt"));
+        service.update_file(
+            plain.clone(),
+            format!("Object subclass: Plain{i}\n  foo => {i}\n"),
+        );
+        files.push(plain);
+    }
+
+    let reported = alias_collisions_reported(&service, &files);
+    assert_eq!(
+        reported.len(),
+        1,
+        "reported once, not once per file: {reported:?}"
+    );
+    let (file, line) = &reported[0];
+    assert!(
+        (file == &a && *line == 1) || (file == &b && *line == 3),
+        "reported in the file whose alias the span points at: {file}:{line}"
+    );
+}
+
+#[test]
+fn an_alias_collision_goes_away_when_its_declaring_file_is_fixed() {
+    let mut service = SimpleLanguageService::new();
+    let a = Utf8PathBuf::from("a_alias.bt");
+    let b = Utf8PathBuf::from("b_alias.bt");
+    let files = [a.clone(), b.clone()];
+    service.update_file(a.clone(), "type Shared = Integer\n".to_string());
+    service.update_file(b.clone(), "type Shared = String\n".to_string());
+    assert_eq!(alias_collisions_reported(&service, &files).len(), 1);
+
+    // Renaming the alias in `b` removes the collision from every file.
+    service.update_file(b.clone(), "type Other = String\n".to_string());
+    assert_eq!(
+        alias_collisions_reported(&service, &files),
+        Vec::new(),
+        "the package-wide view is rebuilt after an edit"
+    );
+}

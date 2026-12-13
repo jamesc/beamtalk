@@ -59,6 +59,23 @@ pub struct PackageContext {
     protocol_sources: ProtocolSourceMap,
     /// Type aliases declared outside the file under analysis (ADR 0108).
     aliases: Vec<Arc<AliasInfo>>,
+    /// Whether the caller reports the package's alias collisions itself
+    /// ([`Self::alias_collisions`], once, against the declaring file), so no
+    /// file's analysis repeats them. Off by default: a caller that has not
+    /// opted in (the REPL, a one-off analysis) still sees them per file.
+    alias_collisions_reported_by_caller: bool,
+}
+
+/// A collision between two of a package's pre-loaded type aliases (or between
+/// one and a class or protocol), found once for the whole package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliasCollision {
+    /// The file that declares the colliding alias, when the package's alias
+    /// list carries it ([`AliasInfo::file`]); `diagnostic`'s span is an offset
+    /// into it.
+    pub file: Option<EcoString>,
+    /// The collision, as `AliasRegistry::add_pre_loaded` reports it.
+    pub diagnostic: Diagnostic,
 }
 
 /// What seeding an alias registry with a package's aliases produces — the
@@ -71,6 +88,9 @@ pub(crate) struct AliasSeeding {
     pub(crate) registry: AliasRegistry,
     /// The diagnostics seeding reported, in the order it reported them.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// The collisions among `diagnostics`, each with the file that declares
+    /// the alias it is about.
+    pub(crate) collisions: Vec<AliasCollision>,
     /// Whether any seeding call ran, i.e. whether a file's analysis consulted the
     /// alias-seeding surface (`consulted::ScanKind::AliasSeeding`).
     pub(crate) scanned: bool,
@@ -220,6 +240,22 @@ impl PackageContext {
         self
     }
 
+    /// Marks the caller as reporting the package's alias collisions itself
+    /// ([`Self::alias_collisions`]): a file's analysis against this context
+    /// leaves them out instead of repeating them in every file.
+    #[must_use]
+    pub fn with_alias_collisions_reported_by_caller(mut self) -> Self {
+        self.alias_collisions_reported_by_caller = true;
+        self
+    }
+
+    /// Whether the caller reports alias collisions itself; see
+    /// [`Self::with_alias_collisions_reported_by_caller`].
+    #[must_use]
+    pub fn alias_collisions_reported_by_caller(&self) -> bool {
+        self.alias_collisions_reported_by_caller
+    }
+
     /// Replaces the classes in place. For an owner that holds the context
     /// behind an `Arc` and edits it through `Arc::make_mut` before sharing it
     /// (a builder chain); a context already shared is never edited.
@@ -361,6 +397,7 @@ mod tests {
             .with_aliases(AliasRegistry::extract_package_alias_infos(
                 &declaring,
                 Some("dep"),
+                None,
             ));
         let (protocol, alias, def) = (
             Arc::clone(&package.protocols()[0]),

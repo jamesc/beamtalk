@@ -107,6 +107,16 @@ pub struct AliasInfo {
     pub package: Option<EcoString>,
     /// Source span of the `type Name = ...` declaration (for diagnostics).
     pub span: Span,
+    /// Path of the file that declares this alias, when its caller knows it
+    /// (`None` for the baked stdlib snapshot, a REPL turn and
+    /// [`Self::from_definition`]'s raw output). [`span`](Self::span) is an
+    /// offset into *this* file, so a diagnostic about the alias is reported
+    /// against it — see [`PackageContext::alias_collisions`]. Part of the
+    /// alias's identity: two declarations in different files are never "the
+    /// same declaration" to [`AliasRegistry::add_pre_loaded`].
+    ///
+    /// [`PackageContext::alias_collisions`]: crate::semantic_analysis::PackageContext::alias_collisions
+    pub file: Option<EcoString>,
 }
 
 impl AliasInfo {
@@ -126,6 +136,7 @@ impl AliasInfo {
             is_internal: def.is_internal,
             package: None,
             span: def.span,
+            file: None,
         }
     }
 }
@@ -480,13 +491,22 @@ impl AliasRegistry {
     /// lint`, and the compiler port's project scope (BT-4378) — so the
     /// `uses:`/`internal` seeding boundary in [`Self::add_pre_loaded`] sees
     /// the same package on every surface.
+    ///
+    /// `file` is the path of the file `module` was parsed from, stamped as
+    /// [`AliasInfo::file`] so a diagnostic about an alias is reported against
+    /// the file that declares it (`None` when the caller has no path).
     #[must_use]
-    pub fn extract_package_alias_infos(module: &Module, package: Option<&str>) -> Vec<AliasInfo> {
+    pub fn extract_package_alias_infos(
+        module: &Module,
+        package: Option<&str>,
+        file: Option<&str>,
+    ) -> Vec<AliasInfo> {
         let mut infos = Self::extract_alias_infos(module);
-        if let Some(package) = package {
-            for info in &mut infos {
+        for info in &mut infos {
+            if let Some(package) = package {
                 info.package = Some(package.into());
             }
+            info.file = file.map(EcoString::from);
         }
         infos
     }
@@ -605,7 +625,24 @@ impl AliasRegistry {
         protocol_registry: &ProtocolRegistry,
         current_package: Option<&str>,
     ) -> Vec<Diagnostic> {
-        let mut diagnostics = Vec::new();
+        self.add_pre_loaded_attributed(aliases, hierarchy, protocol_registry, current_package)
+            .into_iter()
+            .map(|(diagnostic, _file)| diagnostic)
+            .collect()
+    }
+
+    /// [`Self::add_pre_loaded_shared`], pairing each diagnostic with the file
+    /// its span lies in: the [`AliasInfo::file`] of the alias it is about
+    /// (`None` for a cycle, which names several aliases, and for an alias whose
+    /// file is unknown). All of [`Self::add_pre_loaded`]'s rules apply.
+    pub fn add_pre_loaded_attributed(
+        &mut self,
+        aliases: impl IntoIterator<Item = Arc<AliasInfo>>,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        current_package: Option<&str>,
+    ) -> Vec<(Diagnostic, Option<EcoString>)> {
+        let mut diagnostics: Vec<(Diagnostic, Option<EcoString>)> = Vec::new();
         for info in aliases {
             // Seeding-boundary exclusion: an internal alias is seeded only
             // when it belongs to the package currently being compiled (or
@@ -623,23 +660,29 @@ impl AliasRegistry {
             // Unrecorded: collisions are keyed through the alias-seeding
             // marker below, not through every pre-loaded alias name (BT-4791).
             if hierarchy.has_class_unrecorded(&info.name) {
-                diagnostics.push(namespace_collision(
-                    Declared::TypeAlias,
-                    Existing::Class,
-                    Origin::PreLoaded,
-                    &info.name,
-                    info.span,
+                diagnostics.push((
+                    namespace_collision(
+                        Declared::TypeAlias,
+                        Existing::Class,
+                        Origin::PreLoaded,
+                        &info.name,
+                        info.span,
+                    ),
+                    info.file.clone(),
                 ));
                 continue;
             }
 
             if protocol_registry.has_protocol_unrecorded(&info.name) {
-                diagnostics.push(namespace_collision(
-                    Declared::TypeAlias,
-                    Existing::Protocol,
-                    Origin::PreLoaded,
-                    &info.name,
-                    info.span,
+                diagnostics.push((
+                    namespace_collision(
+                        Declared::TypeAlias,
+                        Existing::Protocol,
+                        Origin::PreLoaded,
+                        &info.name,
+                        info.span,
+                    ),
+                    info.file.clone(),
                 ));
                 continue;
             }
@@ -660,19 +703,16 @@ impl AliasRegistry {
                 // genuinely different aliases that happen to share a name
                 // are extremely unlikely to also share every other field.
                 // (`span` is a byte offset local to whichever file produced
-                // it, not a globally unique id, so in principle two distinct
-                // same-package files could coincidentally declare `Foo` with
-                // identical RHS text at the same offset and be silently
-                // coalesced here instead of flagged — `AliasInfo` has no
-                // file-path field to rule this out precisely. Accepted as a
-                // vanishingly unlikely trade-off against the alternative:
-                // every project with a singly-declared dependency alias
-                // failing lint/build outright.)
+                // it, so the comparison includes `AliasInfo::file`: two files
+                // that coincidentally declare `Foo` with identical RHS text at
+                // the same offset are still two declarations. A caller that
+                // does not know the files leaves them `None` on both sides and
+                // keeps the old, vanishingly unlikely, coalescing.)
                 if **existing == *info {
                     continue;
                 }
 
-                diagnostics.push(
+                diagnostics.push((
                     Diagnostic::error(
                         format!(
                             "Pre-loaded type alias `{}` collides with another type alias of the same name",
@@ -688,7 +728,8 @@ impl AliasRegistry {
                     ))
                     .with_category(DiagnosticCategory::Type)
                     .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
-                );
+                    info.file.clone(),
+                ));
                 continue;
             }
 
@@ -714,7 +755,7 @@ impl AliasRegistry {
         let (cycles, _resolution_order) = find_cycles(&self.aliases);
         for (cycle, cycle_span) in cycles {
             if self.reported_cycles.insert(canonical_cycle_key(&cycle)) {
-                diagnostics.push(cycle_diagnostic(&cycle, cycle_span));
+                diagnostics.push((cycle_diagnostic(&cycle, cycle_span), None));
             }
         }
 
@@ -1714,6 +1755,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
         aliases.insert(
@@ -1724,6 +1767,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
         aliases.insert(
@@ -1734,6 +1779,8 @@ mod tests {
                 is_internal: false,
                 package: None,
                 span: span(),
+
+                file: None,
             },
         );
 
@@ -1885,6 +1932,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2001,6 +2050,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2244,6 +2295,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let diags = registry.redefine_alias(
@@ -2446,6 +2499,7 @@ mod tests {
             is_internal,
             package: package.map(EcoString::from),
             span: span(),
+            file: None,
         }
     }
 

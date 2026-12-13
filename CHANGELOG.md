@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Diagnostics: a type alias collision is reported once, in the file that declares the alias (BT-6135).** When two files declare `type Foo` differently, or an alias is named like a class or protocol, `beamtalk check` used to print the collision once for every file that does not declare `Foo`, and the language server showed it in every such open file, each time against whichever file saw it first. `lint`, `build`, `check` and the language server now each report it once, in the declaring file, at the alias's own line. `beamtalk build` still stops on it before compiling.
+
 - **Behaviour change: a `sort:` comparator that assigns an outer local is a compile error, in every scope (BT-6034, #6292).** `lists:sort/2` chooses the order and the number of comparisons, so a write made inside the comparator depended on an unspecified call order. The error is reported at the assignment, with a hint to compute the value outside the sort or fold with `inject:into:` or a loop. Reads of captured variables are fine. See `docs/beamtalk-language-features.md`.
 
 - **Tooling: package builds compile BEAM without erlc's SSA optimiser by default; `--optimize` opts back in (BT-5993, #6299; BT-6099, #6325).** `beamtalk build`, `run`, `test` and the REPL's project build leave out `beam_ssa_opt` to cut build time; `beamtalk release` and `beamtalk build --escript` keep every pass. `beamtalk build --optimize`, `run --optimize` and `test --optimize` keep all passes, for benchmarks and for timing your own code (switching profile rebuilds once). `beamtalk run .` (service mode) defaults to the optimised profile. See `docs/beamtalk-tooling.md`.

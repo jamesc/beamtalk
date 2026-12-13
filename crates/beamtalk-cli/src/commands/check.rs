@@ -156,6 +156,15 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
     let mut failed_files = 0usize;
+    // BT-6135: the package's alias collisions, once, in the declaring file.
+    // Unlike `build`, check carries on, so one run still reports every file.
+    let alias_collisions = crate::beam_compiler::report_alias_collisions(&check_ctx, options);
+    let alias_collisions_failed =
+        diagnostics_are_errors(&alias_collisions, options, &check_ctx.diagnostics_overrides);
+    if alias_collisions_failed {
+        error!("Check failed for type alias collisions");
+    }
+    all_check_diags.extend(alias_collisions);
     let mut files_checked = 0usize;
 
     // Unlike `build` (which stops at the first failing file), check analyses
@@ -204,6 +213,9 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     if stub_failed {
         miette::bail!("check failed: stub declarations contain errors");
+    }
+    if alias_collisions_failed && failed_files == 0 {
+        miette::bail!("check failed: type alias collisions");
     }
     if failed_files > 0 {
         miette::bail!(

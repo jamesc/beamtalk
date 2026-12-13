@@ -155,6 +155,42 @@ impl ProvisionSink {
     }
 }
 
+/// Reports the package's pre-loaded type alias collisions once (BT-6135):
+/// each is printed against the file that declares the colliding alias (read
+/// from disk for its line numbers), not against whichever file's analysis
+/// found it. File analysis leaves them out
+/// ([`PackageContext::with_alias_collisions_reported_by_caller`]), so this is
+/// the only report. Returns the diagnostics reported, for the run's summary and
+/// verdict.
+///
+/// [`PackageContext::with_alias_collisions_reported_by_caller`]: beamtalk_core::semantic_analysis::PackageContext::with_alias_collisions_reported_by_caller
+pub fn report_alias_collisions(
+    ctx: &CompileContext<'_>,
+    options: &beamtalk_core::CompilerOptions,
+) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
+    let mut reported = Vec::new();
+    for collision in ctx
+        .hierarchy
+        .package
+        .alias_collisions(options.current_package.as_deref())
+    {
+        let path = collision.file.as_deref().unwrap_or("<type alias>");
+        let source = collision
+            .file
+            .as_deref()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .unwrap_or_default();
+        crate::diagnostic::print_diagnostics_text(
+            std::slice::from_ref(&collision.diagnostic),
+            path,
+            &source,
+            options,
+        );
+        reported.push(collision.diagnostic);
+    }
+    reported
+}
+
 /// What [`write_core_erlang_with_bindings`] compiles: exactly one tree, so a
 /// module and an analysis from different sources cannot be paired by mistake.
 ///
