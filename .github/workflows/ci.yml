@@ -1117,7 +1117,7 @@ jobs:
   # Branch protection should require this one job. `if: always()` makes it run
   # (and report) even when a needed job failed or was cancelled; a bare `needs:`
   # job would be skipped instead, and a skipped required check reads as passing.
-  # scripts/ci/ci_ok.py decides: every job must have succeeded, except a job
+  # `bt-ci ci-ok` (scripts/ci/ci_tool/ci_ok.py) decides: every job must have succeeded, except a job
   # with a path gate (`needs.changes.outputs.<gate>`) may be skipped, and a
   # code job may be skipped when `changes` says `code=false` (docs-only PR), in
   # both cases only while `changes` succeeded. A code job skipped while `code` is
@@ -1135,9 +1135,10 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/ci.yml
-            scripts/ci/ci_ok.py
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool
 
       - name: Every needed job passed or was skipped by a path gate
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/ci_ok.py verdict .github/workflows/ci.yml
+        run: python3 scripts/ci/bt-ci ci-ok verdict .github/workflows/ci.yml

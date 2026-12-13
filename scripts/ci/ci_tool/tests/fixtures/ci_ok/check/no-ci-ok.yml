@@ -1,0 +1,14 @@
+jobs:
+  changes:
+    outputs:
+      code: ${{ steps.g.outputs.code }}
+  docs-checks:
+    needs: changes
+  lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+  test-vscode:
+    needs: changes
+    if: needs.changes.outputs.vscode == 'true'
+  test-beam:
+    needs: lint

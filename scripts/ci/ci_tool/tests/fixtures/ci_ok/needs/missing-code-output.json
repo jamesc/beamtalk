@@ -1,0 +1,17 @@
+{
+ "changes": {
+  "result": "success"
+ },
+ "docs-checks": {
+  "result": "success"
+ },
+ "lint": {
+  "result": "skipped"
+ },
+ "test-beam": {
+  "result": "success"
+ },
+ "test-vscode": {
+  "result": "success"
+ }
+}
