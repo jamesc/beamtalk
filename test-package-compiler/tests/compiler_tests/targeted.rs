@@ -234,6 +234,45 @@ pub fn check(case: &str, core_text: &str) -> bool {
         "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, &core),
         "character_literals" => character_literals(&core),
         "unicode_string_literals" => unicode_string_literals(&core),
+        // Batch 3 (BT-6050).
+        "boundary_deeply_nested" => module_shape(&core, &[], "~{'result4' => 0, 'result5' => 0}~"),
+        "boundary_long_identifiers" => module_shape(
+            &core,
+            &[
+                "'thisIsAVeryLongIdentifierNameThatTestsTheParserAbilityToHandleExtremelyLongVariableNamesWithoutIssues'=42",
+                "'longString'=str(213)",
+            ],
+            "~{}~",
+        ),
+        "boundary_mixed_errors"
+        | "boundary_unicode_identifiers"
+        | "error_recovery_invalid_syntax"
+        | "error_recovery_malformed_message"
+        | "error_recovery_unterminated_string"
+        | "future_pattern_matching"
+        | "hello_world" => module_shape(&core, &[], "~{}~"),
+        "comment_handling" => module_shape(
+            &core,
+            &["'x'=5", "'y'=10", "'a'=1", "'b'=2"],
+            "~{'block' => 0}~",
+        ),
+        "expect_directive" => module_shape(&core, &["'tempVar'=99"], "~{}~"),
+        "whitespace_handling" => {
+            module_shape(&core, &["'z'=100", "'leadingSpace'=42"], "~{}~");
+        }
+        "async_keyword_message" => send_in_actor_method(
+            &core,
+            ("update", "object", "'foo:bar:', [1, {'beamtalk_string'"),
+        ),
+        "async_unary_message" => {
+            send_in_actor_method(&core, ("run", "counter", "'increment', [])"));
+        }
+        "async_with_await" => send_in_actor_method(&core, ("waitFor", "future", "'await', [])")),
+        "cascades" => cascades(&core),
+        "actor_spawn" | "actor_spawn_with_args" => actor_spawn(&core),
+        "actor_state_mutation" => actor_state_mutation(&core),
+        "class_definition" => class_definition(&core),
+        "empty_blocks" => empty_blocks(&core),
         _ => return erlc_only(case),
     }
     true
@@ -1070,6 +1109,184 @@ fn unicode_string_literals(core: &Core) {
             init,
             &expected,
             "a non-ASCII literal is its exact UTF-8 byte sequence",
+        );
+    }
+}
+
+// ---- Batch 3 ----------------------------------------------------------------
+
+/// The module's *shape*: which top-level bindings became actor fields (with
+/// their literal default values) and which became methods. A top-level
+/// `name := <literal>` is a field, `name := [ ... ]` is a method, and anything
+/// else (a send, an operator expression) is dropped. These cases exist to pin
+/// exactly that classification, not the boilerplate around it.
+///
+/// Fields are rendered `'name'=value`, with a string literal as `str(N)` for
+/// its N bytes; `methods` is the `method_table/0` body.
+#[track_caller]
+fn module_shape(core: &Core, fields: &[&str], methods: &str) {
+    let init = core.function("'init'/1");
+    let state = init
+        .split_once("let DefaultState = ~{")
+        .and_then(|(_, rest)| rest.split_once("}~"))
+        .map_or_else(|| panic!("no DefaultState in init/1:\n{init}"), |(s, _)| s);
+    let actual: Vec<String> = state
+        .lines()
+        .map(|l| l.trim().trim_start_matches(", "))
+        .filter(|l| !l.is_empty() && !l.starts_with("'__"))
+        .map(|l| {
+            let (key, value) = l.split_once(" => ").expect("`key => value` state line");
+            if value.starts_with("{'beamtalk_string'") {
+                format!("{key}=str({})", value.matches("#<").count())
+            } else {
+                format!("{key}={value}")
+            }
+        })
+        .collect();
+    assert_eq!(actual, fields, "top-level bindings that became fields");
+    let table = core
+        .function("'method_table'/0")
+        .lines()
+        .nth(1)
+        .unwrap_or("")
+        .trim();
+    assert_eq!(
+        table, methods,
+        "top-level block bindings that became methods"
+    );
+}
+
+/// A send in an actor method is the ordinary `beamtalk_message_dispatch:send`
+/// on the receiver read from the actor state cell: no future wrapper, no
+/// special lowering for `await`.
+fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)) {
+    let clause = core.dispatch_clause(selector);
+    assert_in_order(
+        clause,
+        &[
+            &format!(
+                "call 'beamtalk_message_dispatch':'send'(call 'maps':'get'('{field}', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))"
+            ),
+            send,
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "a send reads its receiver from the state cell and replies with the result",
+    );
+    assert_lacks(
+        clause,
+        "'beamtalk_future'",
+        "no future wrapper around the send",
+    );
+}
+
+/// A cascade evaluates its receiver once and sends every message to it; the
+/// cascade's value is the last message's result.
+fn cascades(core: &Core) {
+    let clause = core.dispatch_clause("runCascade");
+    assert_eq!(
+        clause.matches("call 'maps':'get'('counter'").count(),
+        1,
+        "the cascade receiver is read once:\n{clause}"
+    );
+    assert_in_order(
+        clause,
+        &[
+            "let _Receiver@",
+            "let _ = call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'increment', [])",
+            "let _ = call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'increment', [])",
+            " in call 'beamtalk_message_dispatch':'send'(_Receiver@",
+            "'getValue', [])",
+        ],
+        "increment, increment, then getValue as the cascade's value",
+    );
+}
+
+/// `value := 0` is a field with its default and `increment := [...]` a method;
+/// `counter := Counter spawn` is a send, so it is dropped.
+fn actor_spawn(core: &Core) {
+    module_shape(core, &["'value'=0"], "~{'increment' => 0}~");
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &[
+            "call 'maps':'put'('value', _ASVal@",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "the field write goes through the actor cell",
+    );
+}
+
+/// An assigning method writes the cell once and replies with the value read
+/// after the write; a reading method never writes it.
+fn actor_state_mutation(core: &Core) {
+    module_shape(
+        core,
+        &["'value'=0"],
+        "~{'increment' => 0, 'getValue' => 0}~",
+    );
+    let increment = core.dispatch_clause("increment");
+    assert_eq!(
+        increment
+            .matches("call 'erlang':'put'('$bt_actor_state'")
+            .count(),
+        1,
+        "one field write is one cell put:\n{increment}"
+    );
+    assert_in_order(
+        increment,
+        &[
+            "call 'erlang':'put'('$bt_actor_state'",
+            "let _CellReply = call 'maps':'get'('value'",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "`^self.value` after the write reads the updated field and replies",
+    );
+    assert_lacks(
+        core.dispatch_clause("getValue"),
+        "call 'erlang':'put'('$bt_actor_state'",
+        "a pure read never writes the cell",
+    );
+}
+
+/// An actor class with state and two methods: fields, methods, and the
+/// assignment's value as the reply.
+fn class_definition(core: &Core) {
+    module_shape(
+        core,
+        &["'value'=0"],
+        "~{'increment' => 0, 'getValue' => 0}~",
+    );
+    assert_in_order(
+        core.dispatch_clause("increment"),
+        &[
+            "let _CellReply = let _ASVal@",
+            "call 'erlang':'put'('$bt_actor_state'",
+            "in _ASVal@",
+            "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
+        ],
+        "an assignment as the last expression replies with the assigned value",
+    );
+    assert_has(
+        core.dispatch_clause("getValue"),
+        "let _CellReply = call 'maps':'get'('value'",
+        "`^self.value` replies with the field",
+    );
+}
+
+/// A block-valued binding with an empty body (`[]`, with or without
+/// whitespace/newlines) is a method that replies with `Self`.
+fn empty_blocks(core: &Core) {
+    module_shape(
+        core,
+        &[],
+        "~{'empty' => 0, 'emptyWithSpace' => 0, 'emptyWithNewlines' => 0}~",
+    );
+    for selector in ["empty", "emptyWithSpace", "emptyWithNewlines"] {
+        assert_has(
+            core.dispatch_clause(selector),
+            "let _CellReply = Self in",
+            "an empty block body replies with `Self`",
         );
     }
 }
