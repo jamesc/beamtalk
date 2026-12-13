@@ -12,7 +12,7 @@ beamtalk_runtime/test/ (a different instrumentation scope).
 
 Targets uncovered paths: skip/1 atom/other, fail/1 atom/other,
 should_raise/2 type errors, execute_tests/5 with real methods,
-format_results/2 all branches, and run_test_method/5 failure catch clauses.
+format_results/2 all branches, and run_test_method/5 (its body's failure catch clauses).
 """.
 
 -include_lib("eunit/include/eunit.hrl").

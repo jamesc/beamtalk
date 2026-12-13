@@ -19,7 +19,10 @@ TestCase subclass: TestTimeoutTest
     self assert: (summary includesSubstring: "2 passed")
     self assert: (summary includesSubstring: "1 failed")
 
-  testRaisedLimitLetsASlowerTestPass =>
+  // The limit comes from the test's own entry, not a class-wide one: a test
+  // slower than `testHang`'s limit passes under its own. (That a raise lifts the
+  // 30 s default is covered by `resolve_timeout/2` in the stdlib EUnit tests.)
+  testEachTestUsesItsOwnEntryInTestTimeouts =>
     summary := Bt6080TimeoutFixture run: #testRaised
     self assert: (summary includesSubstring: "1 passed")
     self deny: (summary includesSubstring: "failed")

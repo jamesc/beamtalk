@@ -13,5 +13,5 @@ abstract TestCase subclass: Bt6080TimeoutFixture
 
   testFast => self assert: true
 
-  // Slower than `testHang`'s limit; passes only because its own limit is raised.
+  // Slower than `testHang`'s 200 ms limit, with a limit of its own.
   testRaised => Timer sleep: 400

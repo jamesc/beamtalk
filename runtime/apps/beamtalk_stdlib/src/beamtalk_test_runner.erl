@@ -1045,27 +1045,8 @@ mutating the image behind a pane that says the run stopped.
 -spec spawn_class_worker(atom(), pid(), reference()) -> {pid(), reference()}.
 spawn_class_worker(ClassName, Parent, Ref) ->
     {Pid, MonRef} = spawn_class_worker_process(ClassName, Parent, Ref),
-    _ = spawn(fun() -> kill_with_runner(Parent, Pid) end),
+    _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Pid) end),
     {Pid, MonRef}.
-
--doc """
-Kill `Worker` if `Runner` dies before it; return once either is gone. A
-process already gone when monitored yields an immediate `noproc` `DOWN`, so
-neither ordering race leaves the worker running or this watcher waiting.
-""".
--spec kill_with_runner(pid(), pid()) -> ok.
-kill_with_runner(Runner, Worker) ->
-    RunnerRef = erlang:monitor(process, Runner),
-    WorkerRef = erlang:monitor(process, Worker),
-    receive
-        {'DOWN', WorkerRef, process, Worker, _} ->
-            erlang:demonitor(RunnerRef, [flush]),
-            ok;
-        {'DOWN', RunnerRef, process, Runner, _} ->
-            exit(Worker, kill),
-            erlang:demonitor(WorkerRef, [flush]),
-            ok
-    end.
 
 -spec spawn_class_worker_process(atom(), pid(), reference()) -> {pid(), reference()}.
 spawn_class_worker_process(ClassName, Parent, Ref) ->

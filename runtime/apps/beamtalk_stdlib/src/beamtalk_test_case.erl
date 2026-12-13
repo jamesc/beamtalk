@@ -37,6 +37,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     %% Exported for beamtalk_test_runner
     run_test_method/4,
     run_test_method/5,
+    kill_with_runner/2,
     run_suite_lifecycle/5,
     structure_results/3,
     resolve_module/1,
@@ -1111,7 +1112,7 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     {Pid, MonRef} = spawn_monitor(fun() ->
         Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
     end),
-    stop_with_caller(Parent, Pid),
+    _ = spawn(fun() -> kill_with_runner(Parent, Pid) end),
     receive
         {ResultRef, Result} ->
             erlang:demonitor(MonRef, [flush]),
@@ -1134,20 +1135,27 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     end.
 
 -doc """
-Kill the test process when its caller dies (BT-5189 semantics): a runner or a
-class worker killed mid-test must not leave the test running. The guard ends
-as soon as the test process does.
+Kill `Worker` if `Runner` dies before it; return once either is gone. A
+process already gone when monitored yields an immediate `noproc` `DOWN`, so
+neither ordering race leaves the worker running or this watcher waiting.
+
+The one watcher for the runner's class workers and for each test process
+(BT-5189, BT-6080): a runner or class worker killed mid-test must not leave
+the test running.
 """.
--spec stop_with_caller(pid(), pid()) -> pid().
-stop_with_caller(Caller, TestPid) ->
-    spawn(fun() ->
-        CallerRef = erlang:monitor(process, Caller),
-        TestRef = erlang:monitor(process, TestPid),
-        receive
-            {'DOWN', CallerRef, process, Caller, _} -> exit(TestPid, kill);
-            {'DOWN', TestRef, process, TestPid, _} -> ok
-        end
-    end).
+-spec kill_with_runner(pid(), pid()) -> ok.
+kill_with_runner(Runner, Worker) ->
+    RunnerRef = erlang:monitor(process, Runner),
+    WorkerRef = erlang:monitor(process, Worker),
+    receive
+        {'DOWN', WorkerRef, process, Worker, _} ->
+            erlang:demonitor(RunnerRef, [flush]),
+            ok;
+        {'DOWN', RunnerRef, process, Runner, _} ->
+            exit(Worker, kill),
+            erlang:demonitor(WorkerRef, [flush]),
+            ok
+    end.
 
 -doc """
 The per-test timeout, in milliseconds (BT-6080, ADR 0159 decision 4).
