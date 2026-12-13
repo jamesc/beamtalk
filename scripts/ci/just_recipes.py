@@ -214,7 +214,7 @@ NEXTEST = ["--lib", "--bins", "--tests", "--examples", "--no-fail-fast",
 def cmd_corpus(args):
     out("🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)...")
     if have("cargo-nextest"):
-        cmd = ["cargo", "nextest", "run", *NEXTEST, "-E", args.filterset]
+        cmd = ["cargo", "nextest", "run", *NEXTEST[:-4], "--status-level", "pass", "--final-status-level", "pass", "-E", args.filterset]  # TEMP BT-6134
         if args.partition:
             cmd += ["--partition", args.partition]
         rc = run(cmd)
