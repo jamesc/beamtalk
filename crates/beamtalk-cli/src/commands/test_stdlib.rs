@@ -875,11 +875,8 @@ fn cover_fragments(
     );
 
     let preamble = format!(
-        "cover:start(), \
-         cover:compile_beam_directory(\"{runtime_ebin}\"), \
-         cover:compile_beam_directory(\"{workspace_ebin}\"), ",
-        runtime_ebin = beam_paths.runtime_ebin.display(),
-        workspace_ebin = beam_paths.workspace_ebin.display(),
+        "cover:start(), {compile_calls}",
+        compile_calls = beamtalk_cli::repl_startup::cover_compile_calls(beam_paths),
     );
     let epilogue = format!(
         "cover:export(\"{export}\"), cover:stop(), ",
