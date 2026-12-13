@@ -179,6 +179,22 @@ impl ProvisionSink {
     }
 }
 
+/// What [`write_core_erlang_with_bindings`] compiles: exactly one tree, so a
+/// module and an analysis from different sources cannot be paired by mistake.
+///
+/// `analysed` is the output of
+/// [`analyse_full`](beamtalk_core::semantic_analysis::analyse_full), lowered
+/// for codegen; codegen compiles its prepared tree and consumes its class
+/// hierarchy, semantic facts and inferred return types. `Written` is the
+/// self-sufficient path: codegen derives all of that itself.
+#[derive(Debug)]
+pub enum CoreErlangInput<'a> {
+    /// A module with no analysis: codegen analyses it itself.
+    Written(&'a beamtalk_core::ast::Module),
+    /// A lowered analysed module (the build pipeline).
+    Analysed(Box<beamtalk_core::semantic_analysis::AnalysedModule>),
+}
+
 /// Writes Core Erlang code with primitive bindings.
 ///
 /// ADR 0007 Phase 3: Same as [`write_core_erlang`] but accepts
@@ -193,7 +209,7 @@ impl ProvisionSink {
 /// or the output file cannot be written.
 #[allow(clippy::too_many_arguments)]
 pub fn write_core_erlang_with_bindings(
-    module: &beamtalk_core::ast::Module,
+    input: CoreErlangInput<'_>,
     module_name: &str,
     output_path: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
@@ -201,7 +217,6 @@ pub fn write_core_erlang_with_bindings(
     hierarchy: &ClassHierarchyContext,
     source: Option<(&str, Option<&str>)>,
     native_type_registry: Option<std::sync::Arc<NativeTypeRegistry>>,
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
     validate_module_name(module_name)?;
 
@@ -236,7 +251,7 @@ pub fn write_core_erlang_with_bindings(
     // analysed module's prepared tree and consumes its class hierarchy,
     // semantic facts and inferred method return types instead of re-deriving
     // all of them, including a second full type-checking pass.
-    write_core_erlang_with_options(module, codegen_options, analysis, output_path)
+    write_core_erlang_with_options(input, codegen_options, output_path)
 }
 
 /// Generates Core Erlang with fully prepared `codegen_options` and writes it,
@@ -246,22 +261,23 @@ pub fn write_core_erlang_with_bindings(
 /// Split out of [`write_core_erlang_with_bindings`] so a test can inject a
 /// verifier violation through the options.
 fn write_core_erlang_with_options(
-    module: &beamtalk_core::ast::Module,
+    input: CoreErlangInput<'_>,
     codegen_options: beamtalk_codegen::core_erlang::CodegenOptions,
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
     output_path: &Utf8Path,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    let generated = match analysis {
-        Some(analysed) => {
+    let generated = match input {
+        CoreErlangInput::Analysed(analysed) => {
             beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-                analysed,
+                *analysed,
                 codegen_options,
             )
         }
-        None => beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-            module,
-            codegen_options,
-        ),
+        CoreErlangInput::Written(module) => {
+            beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
+                module,
+                codegen_options,
+            )
+        }
     };
     let (core_erlang, verifier_diagnostics) = generated
         .into_diagnostic()
@@ -513,7 +529,7 @@ pub(crate) fn compile_source_with_bindings(
     // Analysis (lex/parse, `@primitive` validation, semantic analysis +
     // post-analysis passes, `@expect` suppression, diagnostic printing) is
     // shared with `beamtalk check` — see [`analyse_source_with_bindings`].
-    let (source, module, diagnostics, mut analysis_result) =
+    let (source, _module, diagnostics, mut analysis_result) =
         analyse_source_with_bindings(source_path, options, ctx, cached_ast)?;
 
     // Fail on the same diagnostics `beamtalk check` fails on — see
@@ -563,7 +579,10 @@ pub(crate) fn compile_source_with_bindings(
     // `compute_project_diagnostics_with_analysis` above and here.
     beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis_result);
     let verifier_diagnostics = write_core_erlang_with_bindings(
-        &module,
+        // Hand off the `AnalysedModule` this function's own
+        // `compute_project_diagnostics_with_analysis` call above already
+        // computed (see below).
+        CoreErlangInput::Analysed(Box::new(analysis_result)),
         module_name,
         core_output,
         options,
@@ -571,15 +590,6 @@ pub(crate) fn compile_source_with_bindings(
         &codegen_hierarchy,
         Some((&source, embed_source_path)),
         ctx.native_type_registry.clone(),
-        // Hand off the `AnalysisResult` this function's own
-        // `compute_project_diagnostics_with_analysis` call above already
-        // computed — `codegen_hierarchy`'s `pre_loaded_classes` above is
-        // `cross_file_classes` (this analysis's
-        // `AnalysisContext::pre_loaded_classes`) plus only entries named like
-        // this file's own classes, so codegen's `add_from_beam_meta` call is
-        // a guaranteed no-op and this handoff always skips the second
-        // type-checking pass for this driver.
-        Some(analysis_result),
     )
     .wrap_err_with(|| format!("Failed to generate Core Erlang for '{source_path}'"))?;
 
@@ -622,17 +632,20 @@ mod tests {
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
 
         let options = beamtalk_codegen::core_erlang::CodegenOptions::new("probe");
-        let clean =
-            write_core_erlang_with_options(&module, options.clone(), None, &output_path).unwrap();
+        let clean = write_core_erlang_with_options(
+            CoreErlangInput::Written(&module),
+            options.clone(),
+            &output_path,
+        )
+        .unwrap();
         assert!(
             clean.is_empty(),
             "valid program emits no new diagnostics: {clean:?}"
         );
 
         let diags = write_core_erlang_with_options(
-            &module,
+            CoreErlangInput::Written(&module),
             options.with_injected_verifier_violation(),
-            None,
             &output_path,
         )
         .expect("a verifier finding must not fail the build");

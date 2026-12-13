@@ -130,10 +130,13 @@ mod tests {
     }
 
     fn analyse_report() -> (Module, AnalysedModule) {
+        // `size` is unannotated: only inference can give it a return type, so
+        // the idempotency test below can see an inferred type change.
         let src = "Protocol define: Describable\n  \
                        printString -> String => \"a describable thing\"\n\n\
                    Object subclass: Report\n  \
-                       uses: Describable\n";
+                       uses: Describable\n  \
+                       size => 42\n";
         let module = parse_bt(src);
         let analysed = crate::semantic_analysis::analyse_full(
             &module,
@@ -182,6 +185,13 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let after_first = return_types(&analysed);
+        assert!(
+            analysed.module.classes[0]
+                .methods
+                .iter()
+                .any(|m| m.selector.name() == "size" && m.return_type.is_some()),
+            "test setup: the first lowering must write back an inferred return type"
+        );
         lower_analysed_module_for_codegen(&mut analysed);
         assert_eq!(
             after_first,

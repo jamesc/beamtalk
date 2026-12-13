@@ -50,20 +50,28 @@ pub(crate) fn build_hierarchy_with_trait_origins(
     current_package: Option<&str>,
     external_protocols: impl FnOnce() -> HashMap<EcoString, beamtalk_core::ast::ProtocolDefinition>,
 ) -> (ClassHierarchy, Vec<Diagnostic>) {
+    use beamtalk_core::semantic_analysis::flattened_hierarchy::{
+        FlattenSpec, flattened_hierarchy_of,
+    };
     use beamtalk_core::semantic_analysis::trait_expansion;
 
-    if !module.classes.iter().any(|c| !c.uses.is_empty()) {
-        return ClassHierarchy::build(module);
-    }
-    let mut expanded = module.clone();
-    let (_expansion_diags, origins) = trait_expansion::expand_module_in_package(
-        &mut expanded,
-        &external_protocols(),
-        trait_expansion::known_package(current_package),
+    // The cross-file collection is clone-heavy, so it only runs when some class
+    // has a `uses:` line.
+    let external_protocols = if module.classes.iter().any(|c| !c.uses.is_empty()) {
+        external_protocols()
+    } else {
+        HashMap::new()
+    };
+    let (flattened, _flattened_module) = flattened_hierarchy_of(
+        module,
+        FlattenSpec {
+            external_protocols: &external_protocols,
+            package: trait_expansion::known_package(current_package),
+            stdlib_mode: false,
+            peel: false,
+        },
     );
-    let (mut hierarchy, diags) = ClassHierarchy::build(&expanded);
-    trait_expansion::apply_origins(&mut hierarchy, &origins);
-    (hierarchy, diags)
+    (flattened.hierarchy, flattened.hierarchy_diagnostics)
 }
 
 // `CURRENT_PROJECT_PACKAGE_MARKER` — the package stamp used for a same-project
