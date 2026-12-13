@@ -230,9 +230,17 @@ impl CoreErlangGenerator {
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
         let cond_var = self.fresh_temp_var("CondFun");
-        let cond_code = self.expression_doc(condition)?;
+        let cond_code = self.inlined_block_doc(
+            condition,
+            if negate { "whileFalse:" } else { "whileTrue:" },
+            "condition",
+        )?;
         let body_var = self.fresh_temp_var("BodyFun");
-        let body_code = self.expression_doc(body)?;
+        let body_code = self.inlined_block_doc(
+            body,
+            if negate { "whileFalse:" } else { "whileTrue:" },
+            "body",
+        )?;
 
         // BT-4366: the condition and body applies sit inside the loop's
         // `letrec`, so each carries the send's line itself.
