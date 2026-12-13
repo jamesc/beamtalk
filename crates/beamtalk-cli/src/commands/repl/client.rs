@@ -267,53 +267,44 @@ impl ReplClient {
         request: &serde_json::Value,
         interrupted: &Arc<AtomicBool>,
     ) -> Result<ReplResponse> {
-        self.inner.send_only(request)?;
+        let mut submitted = self.inner.submit(request)?;
         self.last_eval_id = request.get("id").and_then(|v| v.as_str()).map(String::from);
 
-        // Set a short read timeout for polling
-        self.inner
-            .set_read_timeout(Some(Duration::from_millis(200)))?;
+        // `need-input` prompts come to this loop while the eval runs.
+        self.inner.set_prompts(true);
 
         // Track whether we received streaming output chunks
         let mut streamed = false;
 
         let result = loop {
-            match self.inner.read_response_line() {
-                Ok(line) => {
-                    // Got a response — parse it
-                    // Every exit from this loop goes through `break`, so the
-                    // read timeout below is always restored.
-                    let parsed: serde_json::Value = match serde_json::from_str(&line) {
-                        Ok(parsed) => parsed,
-                        Err(e) => break Err(miette!("Failed to parse response: {e}\nRaw: {line}")),
-                    };
-
-                    // Check for streaming output chunk
-                    if parsed.get("out").is_some() && parsed.get("status").is_none() {
-                        if let Some(chunk) = parsed["out"].as_str() {
-                            print!("{chunk}");
-                            let _ = std::io::Write::flush(&mut std::io::stdout());
-                        }
+            // Poll in short ticks so Ctrl-C is noticed. Pushes and `out`
+            // chunks are printed as they arrive, in order, by the thread that
+            // waits here.
+            let inner = &self.inner;
+            let mut prompt_failed: Option<miette::Report> = None;
+            let reply = inner.wait_tick(&mut submitted, Duration::from_millis(200), &mut |frame| {
+                if frame.get("status").is_none() {
+                    // Streaming output chunk
+                    if let Some(chunk) = frame.get("out").and_then(|o| o.as_str()) {
+                        print!("{chunk}");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
                         streamed = true;
-                        continue;
                     }
-
-                    // Check for need-input status (stdin request)
-                    if let Some(status) = parsed.get("status").and_then(|s| s.as_array()) {
-                        let has_need_input =
-                            status.iter().any(|s| s.as_str() == Some("need-input"));
-                        if has_need_input {
-                            if let Err(e) = self.handle_stdin_request(&parsed) {
-                                break Err(e);
-                            }
-                            continue;
-                        }
-                    }
-
+                } else if prompt_failed.is_none()
+                    && let Err(e) = Self::answer_prompt(inner, &frame)
+                {
+                    prompt_failed = Some(e);
+                }
+            });
+            if let Some(e) = prompt_failed {
+                break Err(e);
+            }
+            match reply {
+                Some(Ok(raw)) => {
                     // Final response with status
-                    let mut response: ReplResponse = match serde_json::from_value(parsed) {
+                    let mut response: ReplResponse = match serde_json::from_value(raw.clone()) {
                         Ok(response) => response,
-                        Err(e) => break Err(miette!("Failed to parse response: {e}\nRaw: {line}")),
+                        Err(e) => break Err(miette!("Failed to parse response: {e}\nRaw: {raw}")),
                     };
                     // Clear output field if already streamed to avoid double-printing
                     if streamed {
@@ -321,10 +312,8 @@ impl ReplClient {
                     }
                     break Ok(response);
                 }
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut =>
-                {
+                Some(Err(e)) => break Err(miette!("Communication error: {e}")),
+                None => {
                     // Timeout — check if interrupted
                     if interrupted.swap(false, Ordering::SeqCst) {
                         // Send interrupt on a separate connection, naming this
@@ -333,14 +322,11 @@ impl ReplClient {
                         // Continue waiting for the eval response (which should now be an error)
                     }
                 }
-                Err(e) => {
-                    break Err(miette!("Communication error: {e}"));
-                }
             }
         };
 
-        // Restore blocking read timeout
-        self.inner.set_read_timeout(None)?;
+        // Prompts end a request again, as they do for every other call.
+        self.inner.set_prompts(false);
         result
     }
 
@@ -350,7 +336,7 @@ impl ReplClient {
     ///
     /// The line is read by `input::read_answer`, so piped stdin is split into
     /// lines the same way the REPL's own prompt splits it (BT-5764).
-    fn handle_stdin_request(&mut self, parsed: &serde_json::Value) -> Result<()> {
+    fn answer_prompt(inner: &ProtocolClient, parsed: &serde_json::Value) -> Result<()> {
         let prompt = parsed.get("prompt").and_then(|p| p.as_str()).unwrap_or("");
         // Reuse the eval request id for correlation
         let req_id = parsed
@@ -372,7 +358,7 @@ impl ReplClient {
             eprintln!("{e}");
             request = RequestBuilder::stdin(&req_id, "eof");
         }
-        self.inner.send_only(&request)?;
+        inner.send_only(&request)?;
         Ok(())
     }
 

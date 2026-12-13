@@ -68,10 +68,43 @@ impl SendFailure {
 /// What a request resolves to: the decoded reply, or why there is none.
 pub type Reply = Result<ReplResponse, String>;
 
+/// A reply as the frame the server sent, for a client that reads fields
+/// [`ReplResponse`] does not model.
+pub type RawReply = Result<serde_json::Value, String>;
+
+/// Decode a reply frame, with the message every client reports for one that
+/// does not decode.
+///
+/// # Errors
+/// `Failed to deserialize response: …` when `frame` is not a [`ReplResponse`].
+pub fn decode_reply(frame: &serde_json::Value) -> Reply {
+    serde_json::from_value(frame.clone())
+        .map_err(|e| format!("Failed to deserialize response: {e}\nRaw: {frame}"))
+}
+
 /// Receives every frame that is not a reply (no `status`): streaming `out`
 /// chunks and server pushes (transcript, announcements), in arrival order,
 /// from the connection's socket task. It must not block.
 pub type PushSink = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
+
+/// How a [`Connection`] starts.
+#[allow(missing_debug_implementations, reason = "holds a closure")]
+pub struct StartOptions {
+    /// Whether the server echoed the `request_jobs` opt-in.
+    pub request_jobs: bool,
+    /// Where non-reply frames go.
+    pub sink: PushSink,
+    /// While `true`, a `need-input` status frame is a prompt for the sink, not
+    /// the request's final reply: the request is still running and waits for
+    /// an answer (`stdin`, see [`Connection::write`]). A client that cannot
+    /// answer leaves it `false`, and the prompt ends the request as its reply.
+    pub prompts_to_sink: Arc<std::sync::atomic::AtomicBool>,
+    /// On a connection that did not opt in to `request_jobs`, take a frame
+    /// with no `status` that is not an `out` chunk or a push as the reply of
+    /// the one request in flight, as clients did before replies were matched
+    /// by `id`. Only the blocking client sets it.
+    pub untagged_replies: bool,
+}
 
 /// A sink that drops every push, for a client that renders none.
 #[must_use]
@@ -84,7 +117,12 @@ enum Command {
         key: String,
         text: String,
         sent: oneshot::Sender<Result<(), SendFailure>>,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<RawReply>,
+    },
+    /// Write a frame that has no reply of its own (the answer to a prompt).
+    Write {
+        text: String,
+        sent: oneshot::Sender<Result<(), SendFailure>>,
     },
     /// The caller stopped waiting: drop the pending entry so a late reply is
     /// discarded instead of delivered to nobody.
@@ -127,8 +165,22 @@ impl Connection {
     /// echoed the opt-in; without it no reply is trusted unless it is the only
     /// request in flight.
     pub fn start(ws: Ws, request_jobs: bool, sink: PushSink) -> Arc<Self> {
+        Self::start_with(
+            ws,
+            StartOptions {
+                request_jobs,
+                sink,
+                prompts_to_sink: Arc::default(),
+                untagged_replies: false,
+            },
+        )
+    }
+
+    /// [`Self::start`] with every option.
+    pub fn start_with(ws: Ws, options: StartOptions) -> Arc<Self> {
+        let request_jobs = options.request_jobs;
         let (commands, inbox) = mpsc::unbounded_channel();
-        tokio::spawn(run(ws, inbox, request_jobs, sink));
+        tokio::spawn(run(ws, inbox, options));
         Arc::new(Self {
             commands,
             request_jobs,
@@ -197,6 +249,26 @@ impl Connection {
         })
     }
 
+    /// Write `request` without waiting for, or expecting, a reply of its own:
+    /// the answer (`stdin`) to a `need-input` prompt on a request that is
+    /// still pending, which carries that request's `id`.
+    ///
+    /// # Errors
+    /// [`SendFailure`] as for [`Self::submit`].
+    pub async fn write(&self, request: &serde_json::Value) -> Result<(), SendFailure> {
+        let text = serde_json::to_string(request)
+            .map_err(|e| SendFailure::Other(format!("Failed to serialize: {e}")))?;
+        let (sent_tx, sent_rx) = oneshot::channel();
+        let closed = || SendFailure::Closed("REPL WebSocket connection closed".to_string());
+        self.commands
+            .send(Command::Write {
+                text,
+                sent: sent_tx,
+            })
+            .map_err(|_| closed())?;
+        sent_rx.await.map_err(|_| closed())?
+    }
+
     /// Send a ping.
     ///
     /// # Errors
@@ -258,7 +330,7 @@ pub struct Submitted {
     conn: Arc<Connection>,
     key: String,
     cancellable: bool,
-    reply: Option<oneshot::Receiver<Reply>>,
+    reply: Option<oneshot::Receiver<RawReply>>,
     /// The reply (or the connection's failure) was delivered.
     finished: bool,
     /// The server was already told to stop this request ([`Self::cancel`]).
@@ -273,6 +345,14 @@ impl Submitted {
     /// The reason there is no reply: the connection ended, the reply did not
     /// decode, or it was already taken.
     pub async fn wait(&mut self) -> Reply {
+        self.wait_raw().await.and_then(|frame| decode_reply(&frame))
+    }
+
+    /// [`Self::wait`] for the reply frame itself, undecoded.
+    ///
+    /// # Errors
+    /// The connection ended, or the reply was already taken.
+    pub async fn wait_raw(&mut self) -> RawReply {
         let Some(rx) = self.reply.as_mut() else {
             return Err("reply already taken".to_string());
         };
@@ -327,13 +407,18 @@ impl Drop for Submitted {
 }
 
 /// The socket task: write what callers submit, route what the server sends.
-async fn run(
-    mut ws: Ws,
-    mut inbox: mpsc::UnboundedReceiver<Command>,
-    request_jobs: bool,
-    sink: PushSink,
-) {
-    let mut pending: HashMap<String, oneshot::Sender<Reply>> = HashMap::new();
+#[allow(
+    clippy::too_many_lines,
+    reason = "one select loop over the socket and the commands it serves"
+)]
+async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, options: StartOptions) {
+    let StartOptions {
+        request_jobs,
+        sink,
+        prompts_to_sink,
+        untagged_replies,
+    } = options;
+    let mut pending: HashMap<String, oneshot::Sender<RawReply>> = HashMap::new();
     let ended: String = loop {
         tokio::select! {
             command = inbox.recv() => {
@@ -388,6 +473,32 @@ async fn run(
                             }
                         }
                     }
+                    Command::Write { text, sent } => {
+                        match tokio::time::timeout(
+                            WRITE_TIMEOUT,
+                            ws.send(Message::Text(text.into())),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {
+                                let _ = sent.send(Ok(()));
+                            }
+                            Ok(Err(e)) => {
+                                let _ = sent.send(Err(SendFailure::Other(format!(
+                                    "Failed to send: {e}"
+                                ))));
+                                close_socket(&mut ws).await;
+                                break format!("Failed to send: {e}");
+                            }
+                            Err(_) => {
+                                let _ = sent.send(Err(SendFailure::Other(
+                                    "REPL write timed out".to_string(),
+                                )));
+                                close_socket(&mut ws).await;
+                                break "REPL write timed out".to_string();
+                            }
+                        }
+                    }
                     Command::Forget(key) => {
                         pending.remove(&key);
                     }
@@ -417,7 +528,12 @@ async fn run(
                 }
             }
             frame = ws_client::read_text(&mut ws) => match frame {
-                Ok(text) => route(&mut pending, request_jobs, &sink, &text),
+                Ok(text) => route(
+                    &mut pending,
+                    request_jobs,
+                    (&sink, &prompts_to_sink, untagged_replies),
+                    &text,
+                ),
                 Err(e) => break read_error_message(e),
             },
         }
@@ -444,11 +560,20 @@ fn read_error_message(e: ws_client::ReadError) -> String {
     }
 }
 
+/// Whether a reply frame is the server asking for input (`need-input`) rather
+/// than finishing the request.
+fn is_prompt(frame: &serde_json::Value) -> bool {
+    frame
+        .get("status")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|s| s.iter().any(|v| v.as_str() == Some("need-input")))
+}
+
 /// Deliver one text frame to the request it answers.
 fn route(
-    pending: &mut HashMap<String, oneshot::Sender<Reply>>,
+    pending: &mut HashMap<String, oneshot::Sender<RawReply>>,
     request_jobs: bool,
-    sink: &PushSink,
+    (sink, prompts_to_sink, untagged_replies): (&PushSink, &std::sync::atomic::AtomicBool, bool),
     text: &str,
 ) {
     let parsed: serde_json::Value = match serde_json::from_str(text) {
@@ -469,7 +594,17 @@ fn route(
     };
     // Replies carry a `status`; `out` chunks and pushes do not: those go to
     // the sink, never to a waiting request.
-    if parsed.get("status").is_none() {
+    let untagged_reply = untagged_replies
+        && !request_jobs
+        && pending.len() == 1
+        && parsed.get("out").is_none()
+        && parsed.get("push").is_none()
+        && parsed.get("type").and_then(serde_json::Value::as_str) != Some("push");
+    if parsed.get("status").is_none() && !untagged_reply {
+        sink(parsed);
+        return;
+    }
+    if prompts_to_sink.load(std::sync::atomic::Ordering::Relaxed) && is_prompt(&parsed) {
         sink(parsed);
         return;
     }
@@ -485,10 +620,7 @@ fn route(
         tracing::debug!("dropping a reply no request is waiting for: {text}");
         return;
     };
-    let _ = reply.send(
-        serde_json::from_value(parsed)
-            .map_err(|e| format!("Failed to deserialize response: {e}\nRaw: {text}")),
-    );
+    let _ = reply.send(Ok(parsed));
 }
 
 #[cfg(test)]
@@ -498,8 +630,8 @@ mod tests {
     fn pending_for(
         keys: &[&str],
     ) -> (
-        HashMap<String, oneshot::Sender<Reply>>,
-        Vec<oneshot::Receiver<Reply>>,
+        HashMap<String, oneshot::Sender<RawReply>>,
+        Vec<oneshot::Receiver<RawReply>>,
     ) {
         let mut map = HashMap::new();
         let mut rxs = Vec::new();
@@ -517,17 +649,25 @@ mod tests {
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"id":"b","status":["done"],"value":"B"}"#,
         );
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"id":"a","status":["done"],"value":"A"}"#,
         );
-        let b = rxs.pop().unwrap().try_recv().unwrap().unwrap();
-        let a = rxs.pop().unwrap().try_recv().unwrap().unwrap();
+        let b = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
+        let a = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
         assert_eq!(a.value_string(), "A");
         assert_eq!(b.value_string(), "B");
         assert!(pending.is_empty());
@@ -539,13 +679,21 @@ mod tests {
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"id":"a","out":"chunk"}"#,
         );
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"push":"actors","id":"a"}"#,
         );
         assert!(rxs[0].try_recv().is_err(), "no reply yet");
@@ -560,13 +708,21 @@ mod tests {
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"id":"zzz","status":["done"]}"#,
         );
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"status":["done"]}"#,
         );
         assert!(rxs[0].try_recv().is_err());
@@ -579,18 +735,15 @@ mod tests {
         route(
             &mut pending,
             false,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"status":["done"],"value":"1"}"#,
         );
-        assert_eq!(
-            rxs.pop()
-                .unwrap()
-                .try_recv()
-                .unwrap()
-                .unwrap()
-                .value_string(),
-            "1"
-        );
+        let reply = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
+        assert_eq!(reply.value_string(), "1");
     }
 
     #[test]
@@ -599,10 +752,14 @@ mod tests {
         route(
             &mut pending,
             true,
-            &discard_pushes(),
+            (
+                &discard_pushes(),
+                &std::sync::atomic::AtomicBool::new(false),
+                false,
+            ),
             r#"{"id":"a","status":"not-a-list"}"#,
         );
-        let err = rxs.pop().unwrap().try_recv().unwrap().unwrap_err();
+        let err = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap_err();
         assert!(err.starts_with("Failed to deserialize"), "{err}");
     }
 
