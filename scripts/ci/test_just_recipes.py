@@ -55,6 +55,16 @@ class RepoState(unittest.TestCase):
         self.assertIn("beamtalk_repl_paths_tests", sel)
 
 
+class Resolve(unittest.TestCase):
+    def test_program_resolved_through_which(self):
+        with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
+            self.assertEqual(j.resolve(["rebar3", "eunit"]), ["C:/x/rebar3.CMD", "eunit"])
+
+    def test_unfound_program_is_left_as_written(self):
+        with mock.patch.object(j.shutil, "which", return_value=None):
+            self.assertEqual(j.resolve(["nope", "a"]), ["nope", "a"])
+
+
 class Summary(unittest.TestCase):
     def test_summary_lines_match(self):
         for line in ("test result: ok. 3 passed", "test x ... FAILED", "error[E0061]: x"):

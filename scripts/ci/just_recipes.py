@@ -51,15 +51,26 @@ def out(text=""):
     sys.stdout.flush()
 
 
+def resolve(cmd):
+    """`cmd` with its program resolved through PATH and PATHEXT.
+
+    On Windows `subprocess` with an argv list only appends `.exe`, so `rebar3`
+    installed as `rebar3.cmd` (the usual install) would not be found; the
+    PowerShell bodies this replaced resolved it. A program that is not found is
+    left as written, so the error names it.
+    """
+    return [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
+
+
 def run(cmd, env=None, cwd=None):
     """Run `cmd` with inherited stdio; return its exit code."""
-    return subprocess.call(cmd, env=env, cwd=cwd)
+    return subprocess.call(resolve(cmd), env=env, cwd=cwd)
 
 
 def capture(cmd, env=None, cwd=None):
     """Run `cmd`, stderr merged into stdout; return (exit code, output text)."""
     proc = subprocess.run(
-        cmd,
+        resolve(cmd),
         env=env,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -80,7 +91,7 @@ def have(program):
 def eunit_summary(label, text):
     """Pipe `text` through eunit-failure-summary.sh (names every failed test)."""
     subprocess.run(
-        ["bash", str(ROOT / "scripts/ci/eunit-failure-summary.sh"), label],
+        resolve(["bash", str(ROOT / "scripts/ci/eunit-failure-summary.sh"), label]),
         input=text,
         encoding="utf-8",
         errors="replace",
@@ -102,7 +113,7 @@ def eunit_unix(label, args, env):
 def eunit_windows(label, args, env):
     """Stream each line as it arrives (BT-4775, BT-5865), keep it for the summary."""
     proc = subprocess.Popen(
-        ["rebar3", "eunit", "--cover=false", *args],
+        resolve(["rebar3", "eunit", "--cover=false", *args]),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
