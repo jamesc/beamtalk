@@ -1,3 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pre-codegen AST lowering.
 //!
 //! **DDD Context:** Semantic Analysis
@@ -171,7 +174,20 @@ mod tests {
     fn lowering_twice_does_not_duplicate_the_provision() {
         let (_written, mut analysed) = analyse_report();
         lower_analysed_module_for_codegen(&mut analysed);
+        let return_types = |a: &AnalysedModule| {
+            a.module.classes[0]
+                .methods
+                .iter()
+                .map(|m| format!("{:?}", m.return_type))
+                .collect::<Vec<_>>()
+        };
+        let after_first = return_types(&analysed);
         lower_analysed_module_for_codegen(&mut analysed);
+        assert_eq!(
+            after_first,
+            return_types(&analysed),
+            "a second lowering must leave every return type unchanged"
+        );
 
         let count = analysed.module.classes[0]
             .methods
