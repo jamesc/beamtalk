@@ -244,6 +244,7 @@ fn write_metadata_if_no_workspace(
 
 /// Create a new workspace.
 pub fn create_workspace(
+    env: &Env,
     paths: &BeamtalkPaths,
     project_path: &Path,
     workspace_name: Option<&str>,
@@ -252,7 +253,7 @@ pub fn create_workspace(
 
     // Acquire exclusive lock to prevent TOCTOU race on concurrent creation.
     // The lock is released when `_lock` is dropped at end of scope.
-    let _lock = acquire_workspace_lock(paths, &workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     create_workspace_impl(paths, &workspace_id, project_path)
 }
@@ -287,7 +288,7 @@ pub fn get_or_start_workspace(
     //   node already running (written by the first caller), and returns it directly.
     //
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
-    let _lock = acquire_workspace_lock(paths, &workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     // Create workspace if it doesn't exist (under lock)
     create_workspace_impl(paths, &workspace_id, project_path)?;
@@ -903,6 +904,7 @@ impl UnreadableWorkspace {
 /// `nested` widens a directory `project_filter` from its enclosing project
 /// to every project at or below it (see [`ProjectFilter::parse`]).
 pub fn prune_workspaces(
+    env: &Env,
     paths: &BeamtalkPaths,
     dry_run: bool,
     project_filter: Option<&str>,
@@ -929,7 +931,7 @@ pub fn prune_workspaces(
             report.kept_unreadable.push(ws);
             continue;
         }
-        match prune_unreadable_one(paths, &ws.workspace_id, dry_run) {
+        match prune_unreadable_one(env, paths, &ws.workspace_id, dry_run) {
             Ok(UnreadablePrune::Removed) => {
                 report.removed_unreadable.push(ws.workspace_id.clone());
                 report.removed.push(ws.workspace_id);
@@ -967,7 +969,7 @@ pub fn prune_workspaces(
             continue;
         }
 
-        match prune_one(paths, &ws.workspace_id, dry_run) {
+        match prune_one(env, paths, &ws.workspace_id, dry_run) {
             Ok(true) => report.removed.push(ws.workspace_id),
             Ok(false) => report.skipped_running += 1,
             Err(err) => report.failed.push(PruneFailure {
@@ -983,10 +985,10 @@ pub fn prune_workspaces(
 
 /// Prune one listed workspace under its lock: `Ok(true)` when removed (or,
 /// with `dry_run`, removable), `Ok(false)` when it re-probed as running.
-fn prune_one(paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool) -> Result<bool> {
+fn prune_one(env: &Env, paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool) -> Result<bool> {
     // Serialize with a concurrent start: a node that comes up between
     // listing and deletion re-probes as running here and is spared.
-    let _lock = acquire_workspace_lock(paths, workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
     let (status, _) = probe_node_status(paths, workspace_id);
     // A hung node's directory is still in use: spared like a running one.
     if matches!(
@@ -1025,11 +1027,12 @@ enum UnreadablePrune {
 /// `node.info` is absent or names a dead node, and only while
 /// `metadata.json` is still unreadable under the lock.
 fn prune_unreadable_one(
+    env: &Env,
     paths: &BeamtalkPaths,
     workspace_id: &str,
     dry_run: bool,
 ) -> Result<UnreadablePrune> {
-    let _lock = acquire_workspace_lock(paths, workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
     if get_workspace_metadata(paths, workspace_id).is_ok() {
         return Ok(UnreadablePrune::Readable);
     }
@@ -1594,6 +1597,8 @@ mod tests {
         use fs2::FileExt;
         use std::sync::mpsc;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
@@ -1602,7 +1607,7 @@ mod tests {
         let lock_path = super::super::storage::workspace_lockfile_path(paths, &ws_id).unwrap();
 
         // The holder (e.g. a concurrent `start` or `stop`) owns the lock.
-        let holder = acquire_workspace_lock(paths, &ws_id).expect("holder lock");
+        let holder = acquire_workspace_lock(env, paths, &ws_id).expect("holder lock");
         // An early contender's handle, opened before prune runs.
         let early = fs::OpenOptions::new()
             .write(true)
@@ -1611,8 +1616,10 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         let thread_paths = home_paths.clone();
+        let env = env.clone();
         let pruner = std::thread::spawn(move || {
-            let report = prune_workspaces(&thread_paths, false, Some("prune-lock-race"), false);
+            let report =
+                prune_workspaces(&env, &thread_paths, false, Some("prune-lock-race"), false);
             let _ = tx.send(());
             report
         });
@@ -1666,6 +1673,8 @@ mod tests {
     fn failed_prune_keeps_metadata_so_prune_can_retry() {
         use std::os::unix::fs::PermissionsExt;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         // SAFETY: `geteuid` has no preconditions and cannot fail.
         if unsafe { libc::geteuid() } == 0 {
             eprintln!("skipping: directory permissions do not bind root");
@@ -1681,7 +1690,8 @@ mod tests {
         fs::write(stuck.join("held"), b"x").unwrap();
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let report = prune_workspaces(paths, false, Some("prune-partial-failure"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(
             workspace_exists(paths, &ws_id).unwrap(),
@@ -1697,7 +1707,8 @@ mod tests {
         );
 
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let report = prune_workspaces(paths, false, Some("prune-partial-failure"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
         assert!(
             !workspace_dir(paths, &ws_id).unwrap().exists(),
@@ -1710,6 +1721,7 @@ mod tests {
     /// prunes none of them (and says `--nested` would) unless `--nested`.
     #[test]
     fn prune_project_dir_prunes_the_enclosing_project_only() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
@@ -1729,7 +1741,7 @@ mod tests {
         let app = project("app");
         project("other");
         let dry_run = |dir: &Path, nested: bool| {
-            prune_workspaces(paths, true, Some(dir.to_str().unwrap()), nested).unwrap()
+            prune_workspaces(env, paths, true, Some(dir.to_str().unwrap()), nested).unwrap()
         };
 
         assert_eq!(dry_run(&app, false).removed, ["prune-dir-app"]);
@@ -1742,7 +1754,7 @@ mod tests {
             ["prune-dir-app", "prune-dir-other"]
         );
         assert!(
-            prune_workspaces(paths, true, Some("./no-such-dir-xyz"), false).is_err(),
+            prune_workspaces(env, paths, true, Some("./no-such-dir-xyz"), false).is_err(),
             "a path that does not exist is an error, never a substring match"
         );
     }
@@ -1751,6 +1763,7 @@ mod tests {
     /// `--project` filter.
     #[test]
     fn prune_counts_skipped_releases_after_project_filter() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
@@ -1765,10 +1778,10 @@ mod tests {
         )
         .unwrap();
 
-        let report = prune_workspaces(paths, true, Some("no-such-project"), false).unwrap();
+        let report = prune_workspaces(env, paths, true, Some("no-such-project"), false).unwrap();
         assert_eq!(report.skipped_releases, 0, "release is outside the filter");
 
-        let report = prune_workspaces(paths, true, Some("prune-release"), false).unwrap();
+        let report = prune_workspaces(env, paths, true, Some("prune-release"), false).unwrap();
         assert_eq!(report.skipped_releases, 1, "release is inside the filter");
         assert!(report.removed.is_empty());
     }

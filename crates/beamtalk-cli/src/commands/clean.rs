@@ -23,6 +23,7 @@
 //!   while another process has it open: see `clean_all_holding`).
 //! - `--dry-run`: list what would be removed without deleting anything.
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::{debug, info};
@@ -58,7 +59,7 @@ impl CleanScope {
 }
 
 /// Run `beamtalk clean` from the current working directory.
-pub fn run(deps: bool, all: bool, dry_run: bool) -> Result<()> {
+pub fn run(env: &Env, deps: bool, all: bool, dry_run: bool) -> Result<()> {
     let project_root = find_project_root()?;
     let layout = BuildLayout::new(&project_root);
     let scope = CleanScope::from_flags(deps, all);
@@ -68,7 +69,7 @@ pub fn run(deps: bool, all: bool, dry_run: bool) -> Result<()> {
     }
 
     // Do not delete `_build/` out from under a running build (BT-5075).
-    let lock = super::dir_lock::lock_project_build(&project_root)?;
+    let lock = super::dir_lock::lock_project_build(env, &project_root)?;
     // A symlinked `_build` is unlinked itself, never emptied through the link.
     if scope != CleanScope::All || is_symlink(&layout.build_root())? {
         return clean_with_layout(&layout, scope, dry_run);
@@ -312,19 +313,22 @@ mod tests {
         use fs2::FileExt as _;
         use std::time::Duration;
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let temp = TempDir::new().unwrap();
         let layout = layout_in(&temp);
         let root = layout.project_root().to_path_buf();
         fs::create_dir_all(layout.profile_dir()).unwrap();
         fs::write(layout.profile_dir().join("artifact.beam"), b"x").unwrap();
 
-        let lock = crate::commands::dir_lock::lock_project_build(&root).unwrap();
+        let lock = crate::commands::dir_lock::lock_project_build(env, &root).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let waiter = std::thread::spawn({
+            let env = env.clone();
             let root = root.clone();
             move || {
-                let guard = crate::commands::dir_lock::lock_project_build(&root).unwrap();
+                let guard = crate::commands::dir_lock::lock_project_build(&env, &root).unwrap();
                 tx.send(()).unwrap();
                 release_rx.recv().unwrap();
                 drop(guard);
@@ -362,6 +366,7 @@ mod tests {
     /// `_build/` entirely, its lock file included, on Windows as on Unix.
     #[test]
     fn clean_all_uncontended_removes_the_whole_build_root() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let layout = layout_in(&temp);
         touch(&layout.ebin_dir().join("foo.beam"));
@@ -369,7 +374,8 @@ mod tests {
         let source = layout.project_root().join("src").join("Main.bt");
         touch(&source);
 
-        let lock = crate::commands::dir_lock::lock_project_build(layout.project_root()).unwrap();
+        let lock =
+            crate::commands::dir_lock::lock_project_build(env, layout.project_root()).unwrap();
         clean_all_holding(&layout, lock, || {}).unwrap();
 
         let left: Vec<_> = fs::read_dir(layout.build_root())

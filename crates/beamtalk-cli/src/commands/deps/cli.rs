@@ -102,6 +102,7 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
         None
     } else {
         Some(crate::commands::dir_lock::lock_project_build(
+            env,
             &project_root,
         )?)
     };
@@ -194,7 +195,7 @@ fn run_add(
 
         // Resolve the git dep to validate URL and ref, and get the SHA
         let reference = build_git_reference(tag, branch, rev)?;
-        let resolved = git::resolve_git_dep(name, url, &reference, project_root, None)?;
+        let resolved = git::resolve_git_dep(env, name, url, &reference, project_root, None)?;
         // The fetched package must be the one `name` says, or every later
         // command refuses the manifest this would write (BT-5399).
         discard_checkout_on_error(&resolved.checkout_path, || {
@@ -421,7 +422,7 @@ fn add_registry_dependency(
     // Resolve the release's (git url, tag) through the ordinary git machinery
     // to validate it and pin an exact SHA.
     let reference = GitReference::Tag(release.tag.clone());
-    let resolved = git::resolve_git_dep(name, &release.git, &reference, project_root, None)?;
+    let resolved = git::resolve_git_dep(env, name, &release.git, &reference, project_root, None)?;
 
     // Catch a registry index that points this version at the wrong tag (or a
     // package whose tag and beamtalk.toml have drifted apart) right now,
@@ -798,7 +799,7 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
     if let Some(target_name) = name {
         // Update a single dep — check existence before emptiness
         if !manifest.dependencies.contains_key(target_name) {
-            if unlock_native_package(project_root, target_name)? {
+            if unlock_native_package(env, project_root, target_name)? {
                 return Ok(());
             }
             miette::bail!("Dependency '{target_name}' not found in beamtalk.toml");
@@ -906,7 +907,7 @@ fn relock(
 /// re-resolves it: drop its `beamtalk.lock` entry and its rebar3 checkout —
 /// rebar3 keeps an existing checkout that no `rebar.lock` entry moves.
 /// Returns `false` if no native package of that name is locked.
-fn unlock_native_package(project_root: &Utf8Path, name: &str) -> Result<bool> {
+fn unlock_native_package(env: &Env, project_root: &Utf8Path, name: &str) -> Result<bool> {
     let is_locked = |lockfile: &Option<Lockfile>| {
         lockfile
             .as_ref()
@@ -921,7 +922,7 @@ fn unlock_native_package(project_root: &Utf8Path, name: &str) -> Result<bool> {
     // Same lock a build's native step holds while it rewrites `beamtalk.lock`
     // and touches the checkouts; read the lockfile again under it.
     let _native_build_lock =
-        crate::commands::dir_lock::lock_dir(&layout.native_dir(), "native build")?;
+        crate::commands::dir_lock::lock_dir(env, &layout.native_dir(), "native build")?;
     let Some(mut lockfile) = Lockfile::read(project_root)? else {
         return Ok(false);
     };

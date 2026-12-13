@@ -100,7 +100,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`). Outside
     // a package the native step runs only under the lock, which is taken
     // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
-    let project_lock = lock_check_build(path)?;
+    let project_lock = lock_check_build(env, path)?;
 
     let build_env = setup_build_environment(path)?;
 

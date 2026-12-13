@@ -25,6 +25,7 @@
 //!
 //! **DDD Context:** Build System
 
+use beamtalk_cli::env::Env;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,14 +55,13 @@ pub(crate) const NETWORK_TIMEOUT_ENV: &str = "BEAMTALK_GIT_TIMEOUT_SECS";
 
 /// The deadline for a network probe: [`NETWORK_TIMEOUT_ENV`] if the user set it,
 /// otherwise the shorter [`PROBE_TIMEOUT`].
-pub(crate) fn probe_timeout() -> Duration {
-    env_timeout().unwrap_or(PROBE_TIMEOUT)
+pub(crate) fn probe_timeout(env: &Env) -> Duration {
+    env_timeout(env).unwrap_or(PROBE_TIMEOUT)
 }
 
 /// [`NETWORK_TIMEOUT_ENV`] as a duration, if it holds a positive number of seconds.
-fn env_timeout() -> Option<Duration> {
-    std::env::var(NETWORK_TIMEOUT_ENV)
-        .ok()
+fn env_timeout(env: &Env) -> Option<Duration> {
+    env.var(NETWORK_TIMEOUT_ENV)
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&s| s > 0)
         .map(Duration::from_secs)
@@ -69,8 +69,8 @@ fn env_timeout() -> Option<Duration> {
 
 /// The network deadline: [`NETWORK_TIMEOUT_ENV`] if it holds a positive number
 /// of seconds, otherwise [`NETWORK_TIMEOUT`].
-pub(crate) fn network_timeout() -> Duration {
-    env_timeout().unwrap_or(NETWORK_TIMEOUT)
+pub(crate) fn network_timeout(env: &Env) -> Duration {
+    env_timeout(env).unwrap_or(NETWORK_TIMEOUT)
 }
 
 /// Subcommands that talk to a remote.
@@ -339,16 +339,21 @@ pub(crate) fn run_local_unchecked(
 }
 
 /// Run a network git command with [`network_timeout`].
-pub(crate) fn run_network(args: &[&str], cwd: impl AsRef<Path>) -> Result<GitOutput, GitError> {
-    run(args, cwd, network_timeout())
+pub(crate) fn run_network(
+    env: &Env,
+    args: &[&str],
+    cwd: impl AsRef<Path>,
+) -> Result<GitOutput, GitError> {
+    run(args, cwd, network_timeout(env))
 }
 
 /// Like [`run_network`], but a non-zero exit is returned, not raised.
 pub(crate) fn run_network_unchecked(
+    env: &Env,
     args: &[&str],
     cwd: impl AsRef<Path>,
 ) -> Result<GitOutput, GitError> {
-    run_unchecked(args, cwd, network_timeout())
+    run_unchecked(args, cwd, network_timeout(env))
 }
 
 /// A `git clone` ready to run: its arguments and the directory to run it in.
@@ -580,6 +585,7 @@ mod tests {
 
     #[test]
     fn timeout_hints_are_only_for_remote_operations() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let local = GitError::TimedOut {
             command: "git status".to_string(),
             remote: None,
@@ -589,7 +595,7 @@ mod tests {
         let remote = GitError::TimedOut {
             command: "git push".to_string(),
             remote: Some("origin".to_string()),
-            limit: network_timeout(),
+            limit: network_timeout(env),
         };
         let msg = remote.to_string();
         assert!(

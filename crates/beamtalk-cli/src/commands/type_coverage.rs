@@ -471,7 +471,7 @@ mod tests {
         print_text_report(&empty_report(), true, &parsed);
     }
 
-    // --- run(&Env::from_process(), ) ---
+    // --- run() ---
 
     fn write_minimal_bt(dir: &TempDir, name: &str, content: &str) -> Utf8PathBuf {
         let p = dir.path().join(name);
@@ -493,7 +493,7 @@ mod tests {
                 None
             )
             .is_ok(),
-            "run(&Env::from_process(), ) should succeed on a valid .bt file"
+            "run() should succeed on a valid .bt file"
         );
     }
 
@@ -570,7 +570,7 @@ mod tests {
     fn run_at_least_above_actual_coverage_returns_error() {
         let dir = TempDir::new().unwrap();
         let p = write_minimal_bt(&dir, "Foo.bt", "Object subclass: Foo\n  bar => 42\n");
-        // 101% threshold is always unachievable, so run(&Env::from_process(), ) should bail
+        // 101% threshold is always unachievable, so run() should bail
         let result = run(
             &Env::from_process(),
             p.as_str(),
