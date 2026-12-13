@@ -1119,11 +1119,16 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
         {'DOWN', MonRef, process, Pid, Reason} ->
             {fail, MethodName, <<"test process exited: ", (error_head(exit, Reason))/binary>>}
     after LimitMs ->
-        %% Kill, then wait for the DOWN so the process (and what it is linked
-        %% to) is gone before the next test starts.
+        %% Kill, then wait for the DOWN so the test process is gone before the
+        %% next test starts (processes linked to it get the exit signal
+        %% asynchronously). A result sent just before the kill is dropped.
         exit(Pid, kill),
         receive
             {'DOWN', MonRef, process, Pid, _} -> ok
+        end,
+        receive
+            {ResultRef, _} -> ok
+        after 0 -> ok
         end,
         {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
     end.
@@ -1159,7 +1164,13 @@ test_timeout_ms(ClassName, MethodName) ->
             try beamtalk_object_class:class_send(ClassPid, testTimeouts, []) of
                 Raised -> resolve_timeout(Raised, MethodName)
             catch
-                _:_ -> ?DEFAULT_TEST_TIMEOUT_MS
+                Class:Reason ->
+                    ?LOG_WARNING(
+                        "~p testTimeouts raised ~p:~p; using the default test timeout",
+                        [ClassName, Class, Reason],
+                        #{domain => [beamtalk, stdlib]}
+                    ),
+                    ?DEFAULT_TEST_TIMEOUT_MS
             end
     end.
 

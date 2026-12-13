@@ -1249,7 +1249,9 @@ TestCase subclass: ReindexTest
 ```
 
 A value that is not a positive integer is ignored. A timed-out test is killed, so its `tearDown` does
-not run; the processes it linked to die with it. The REPL `test` op and `beamtalk test` share the
+not run; the processes it linked to die with it. Each test (`setUp`, the test, `tearDown`) runs in its
+own process: it does not see the caller's process dictionary (REPL session context), and a resource
+`setUpOnce` creates that only its owner may write (a `protected` ETS table) cannot be written from a test. The REPL `test` op and `beamtalk test` share the
 runner, so both honour it.
 
 The slowest Rust test on a CI runner was 61 s when this landed. A Rust test that gets near 120 s
