@@ -1664,6 +1664,14 @@ mod tests {
 1. Add function to appropriate `*_tests.erl` file
 2. Name it `descriptive_name_test()` (EUnit convention)
 3. Run `cd runtime && rebar3 eunit`
+4. If the module tests path confinement, git operations or anything else whose
+   behaviour differs per OS (canonical paths, case folding, symlinks, line
+   endings), put `-beamtalk_path_sensitive(true).` under its `-module(...)`. `just
+   test-runtime-paths` (run on macOS and Windows by `ci-platforms.yml`) selects
+   modules by that attribute, so there is no list to edit. `just
+   lint-path-test-modules` (part of `lint-repo`) fails on a module whose name
+   contains `path`/`paths`, `git`, `staging` or `workspace_file` and has no
+   attribute; `-beamtalk_path_sensitive(false).` with a comment opts a module out.
 
 ### Adding a Codegen Simulation Test
 

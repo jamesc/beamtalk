@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_workspace_file_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 Unit tests for `beamtalk_workspace_file` (BT-4683): component-wise path
