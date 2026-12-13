@@ -595,13 +595,17 @@ failures, time) and exits non-zero on any failure:
 `--only M1,M2` narrows a mode to named modules and `--skip-prepare` reuses the
 existing `_build/test` (debugging only). The check runs nightly (`nightly.yml`,
 job `eunit-isolation`, one job per mode), not on PRs: reverse and random take
-about six minutes each. A failure in `alone` or `reverse` (deterministic, clean
-on main) fails the Nightly run and is triaged like any other main-red. `random`
-(a new seed every night) still finds order dependencies in some seeds, so it is
-reported but does not fail the run yet; reproduce a failing seed with
-`just test-isolation random --seed S`, list its order with `--print-order`, and
-shrink it with `forward --order <modules>` (`--order` runs exactly those modules,
-in that order, in one node) or `culprit <module>`.
+about six minutes each. The job runs four modes: `alone`, `reverse`, `random` and
+`groups`. `forward` and `culprit` are for local debugging and do not run nightly.
+`alone`, `reverse` and `random` are all blocking: a failure fails the Nightly run
+and is triaged like any other main-red. `random` uses a new seed every night. It
+became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
+`groups` is not blocking (below). None of the four gates `publish-nightly`.
+`alone` also fails a module that leaves a bare-started `beamtalk_*` server behind.
+Reproduce a failing seed with `just test-isolation random --seed S`, list its
+order with `--print-order`, and shrink it with `forward --order <modules>`
+(`--order` runs exactly those modules, in that order, in one node) or
+`culprit <module>`.
 
 ##### Node groups (BT-6078, ADR 0159 decision 3)
 
@@ -629,7 +633,8 @@ does not move any other. `--group I` runs only group I of N.
   different count or name fails the run and lists the first 20 on each side.
 - **Shadow only.** `just test-runtime` still runs `rebar3 eunit` in one node (BT-6084
   switches it over). The nightly `eunit-isolation` job has a `groups` leg that runs the
-  shadow recipe with `continue-on-error`, so it cannot fail the night; its result,
+  shadow recipe with `continue-on-error`, so it is the one leg that cannot fail the
+  night; its result,
   wall time, per-group table and case check are in the job summary
   (`runtime/_build/isolation/groups-summary.md`).
 - Windows, `coverage-runtime` and `test-runtime-paths` keep the one-node run.
@@ -1224,12 +1229,14 @@ PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
 it carries their label (BT-4609). Adding the label starts a run, and later
 pushes to a labelled PR re-run it. The exception is `ci:corpus`, which is an
-early-run convenience only: the merge queue runs the corpus tier itself (below).
+the only way to see the corpus tier before a merge. There is no merge queue yet
+(§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
+and nowhere else.
 AGENTS.md (Opt-in CI labels) says when to add each label.
 
 | Label | Workflow | Runs on `main` | Add it when |
 |-------|----------|----------------|-------------|
-| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before queueing: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
+| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before merging: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
@@ -1239,7 +1246,10 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
 pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
-The corpus tier in the merge queue (BT-5915). `ci.yml`'s `changes` job runs
+The corpus tier in the merge queue (BT-5915). **Dormant: there is no merge queue
+yet** (§ Merge queue). Until the queue is on, the corpus tier runs on a push to
+`main` and on a PR with `ci:corpus`; what follows is the design for when it is on.
+`ci.yml`'s `changes` job runs
 `scripts/ci/corpus-gate.sh` over the diff from the queue entry's `base_sha` to
 its test commit, which is the combined change of the entry and every entry
 ahead of it, and emits `corpus`. The `test-corpus` job (two shards, the same
@@ -1290,7 +1300,21 @@ nightly).
 
 ### Merge queue
 
-`main` is merged through a GitHub merge queue (BT-5247). Two PRs can each be
+**Status: not active.** `main` has no merge queue. A personal account cannot have
+one. The queue is off until the repositories move to the `beamtalk-lang`
+organization (BT-6069). A PR merges today on `ci-ok` and `Claude BeamTalk Review`
+alone, with the BEAM suites on one OTP, and the corpus tier is first seen on
+`main`, or earlier on a PR with the `ci:corpus` label.
+
+The queue pieces are dormant, not deleted: the `merge_group` trigger and the
+queue-only `test-corpus` job in `ci.yml`, `scripts/ci/corpus-gate.sh`,
+`claude-review-queue.yml` and `scripts/ci/test_merge_queue.py`. They are tested
+and have never run. What turns the queue on is the last issue in the ADR 0159
+epic (phase 11): once the organization move is done, enable the queue for
+`main` with `ci-ok` and `Claude BeamTalk Review` as its checks, and correct this
+section. Everything below describes the queue as designed, for that day.
+
+`main` is to be merged through a GitHub merge queue (BT-5247). Two PRs can each be
 green against their own base and still break `main` together (BT-5232 and
 BT-5154 did this on 2026-11-25). The queue catches that: it builds a test
 commit of each queued PR on top of `main` and every PR ahead of it, runs the
