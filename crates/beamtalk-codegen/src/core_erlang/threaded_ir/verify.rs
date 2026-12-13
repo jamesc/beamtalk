@@ -1942,9 +1942,9 @@ impl VerifyWalk<'_> {
         at: Span,
     ) {
         // BT-6097: in a class method the node's empty `threads` decides, whatever
-        // the label: a class method has no condition-effects loop
-        // (`condition_has_state_effects` answers false there) and no ambient map,
-        // so a `StateAcc` node that threads nothing has no seed. A `None` reason
+        // the label: a class method has no ambient carrier, so its condition-effects
+        // loops always thread a local (`while_condition_has_carried_effects`), and a
+        // `StateAcc` node that threads nothing has no seed. A `None` reason
         // is a hand-built frame, not a loop's fallback.
         let locals_less = matches!(
             mode,
