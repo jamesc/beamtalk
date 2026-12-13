@@ -153,6 +153,28 @@ When adding a new type to `spec_codegen.rs`:
 3. Run `just dialyzer-specs` to verify the generated spec is valid
 4. Run `cargo test --test spec_validation -- --ignored` for the full round-trip
 
+## Adding or Changing a Justfile Recipe (BT-6048)
+
+A recipe with more than one line of real work has **one** body that runs on Linux,
+macOS and Windows. Do not write a `[windows]` twin in PowerShell.
+
+- Put the body in `scripts/ci/just_recipes.py` (a subcommand) and keep the Justfile
+  line a dispatch: `@{{py}} -I scripts/ci/just_recipes.py NAME ARGS`. `{{py}}` is
+  `python` on Windows and `python3` elsewhere (the Windows runner's `python3` can be the
+  Store stub). Pass an optional value as `--name=VALUE`, never as a bare `''`: Windows
+  PowerShell 5.1 drops an empty argument. Add a unit test in
+  `scripts/ci/test_just_recipes.py` (`just test-just-recipes`).
+- A recipe that only works with bash, escript or npm: `just_recipes.py unix-only NAME cmd [--and cmd]...`
+  runs it on Unix and prints `NAME: skipped on Windows (covered by Linux CI)` on Windows.
+- A `[windows]` twin is allowed only when the two forms differ in something a recipe body
+  cannot express, namely the dependency list. Each remaining twin has a comment saying
+  why (`ci`, `ci-changed`, `fmt-check`, `dialyzer-specs`). The Windows `ci` list is
+  checked against the Unix one: see `[[windows_ci_skips]]` in `scripts/ci/ci-recipes.toml`.
+- EUnit modules that must run on macOS and Windows too (paths, git, line endings) carry
+  `-beamtalk_path_sensitive(true).`; see `testing-strategy.md`.
+- A PR that touches test recipes: dispatch `ci-platforms.yml` on the branch and wait for
+  macOS and Windows.
+
 ## Debugging Compilation
 
 1. Use `BEAMTALK_DEBUG=1` to print intermediate representations
