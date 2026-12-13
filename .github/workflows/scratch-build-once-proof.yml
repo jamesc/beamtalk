@@ -186,11 +186,21 @@ jobs:
           echo "BT_ROOT=$root" >> "$GITHUB_ENV"
           echo "workspace for this run: $root (checkout is $GITHUB_WORKSPACE)"
 
-      - name: Download rust-tests
+      - name: Download rust-tests, bins, beam
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: rust-tests
           path: ${{ runner.temp }}/dl
+          pattern: '{rust-tests,bins,beam}'
+
+      # The CLI subprocess tests need the helper binaries (beamtalk-compiler-port,
+      # beamtalk-exec) in target/debug and the built stdlib/runtime. The nextest
+      # archive does not put them there. Unpack before nextest extracts the archive,
+      # which then overwrites only the files it carries.
+      - name: Unpack bins and beam
+        working-directory: ${{ env.BT_ROOT }}
+        run: |
+          tar -xf "$RUNNER_TEMP/dl/bins/bins.tar"
+          tar -xf "$RUNNER_TEMP/dl/beam/beam.tar"
 
       - name: Run slice 1 of 4 of the fast tier from the archive
         working-directory: ${{ env.BT_ROOT }}
@@ -198,7 +208,7 @@ jobs:
           NEXTEST_PROFILE: platform
         run: |
           fast='not (package(/^beamtalk-(core|codegen|repl)$/) & (test(/agreement|_corpus|^repl_local_producer::/)))'
-          cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests.tar.zst" \
+          cargo nextest run --archive-file "$RUNNER_TEMP/dl/rust-tests/rust-tests.tar.zst" \
             --extract-to "$BT_ROOT" --extract-overwrite --workspace-remap "$BT_ROOT" \
             --no-fail-fast --status-level fail --final-status-level fail \
             -E "$fast" --partition slice:1/4
