@@ -154,3 +154,52 @@ fn the_declaring_file_does_not_repeat_a_class_clash_the_package_reports() {
         .collect();
     assert_eq!(package_level.len(), 1);
 }
+
+fn aliases_of(package: &str, file: &str, src: &str) -> Vec<AliasInfo> {
+    AliasRegistry::extract_package_alias_infos(&parse_bt(src), Some(package), Some(file))
+}
+
+/// A project alias that clashes with a dependency's or the stdlib's is
+/// reported on the project's own declaration, naming the other file — in
+/// whichever order the two are seeded. The other file is never blamed.
+#[test]
+fn a_clash_with_a_dependency_or_stdlib_alias_is_reported_on_the_project_alias() {
+    for (other_package, other_file) in [("dep", "deps/dep/src/b.bt"), ("stdlib", "stdlib/src/s.bt")]
+    {
+        let own = aliases_of("app", "src/a.bt", "type Shared = Integer\n");
+        let other = aliases_of(other_package, other_file, "type Shared = String\n");
+        for order in [
+            [own.clone(), other.clone()].concat(),
+            [other.clone(), own.clone()].concat(),
+        ] {
+            let collisions = PackageContext::new()
+                .with_aliases(order)
+                .alias_collisions(Some("app"));
+            assert_eq!(collisions.len(), 1, "{other_package}: {collisions:?}");
+            let collision = &collisions[0];
+            assert_eq!(
+                collision.file.as_deref(),
+                Some("src/a.bt"),
+                "{other_package}"
+            );
+            assert!(
+                collision.diagnostic.message.contains(other_file),
+                "names the other file: {}",
+                collision.diagnostic.message
+            );
+            assert_eq!(collision.diagnostic.span, own[0].span);
+        }
+    }
+}
+
+/// Two project files still report the clash on the declaring (second) file.
+#[test]
+fn a_clash_between_two_project_files_stays_on_the_declaring_file() {
+    let mut all = aliases_of("app", "src/a.bt", "type Shared = Integer\n");
+    all.extend(aliases_of("app", "src/b.bt", "type Shared = String\n"));
+    let collisions = PackageContext::new()
+        .with_aliases(all)
+        .alias_collisions(Some("app"));
+    assert_eq!(collisions.len(), 1);
+    assert_eq!(collisions[0].file.as_deref(), Some("src/b.bt"));
+}

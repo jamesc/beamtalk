@@ -513,6 +513,80 @@ mod tests {
         )
     }
 
+    /// `check`, with its diagnostics gathered as JSON records. Other tests in
+    /// this binary may record into the collector too, so callers filter on a
+    /// name only they use.
+    fn check_diagnostics(project: &Utf8Path) -> (Result<()>, Vec<serde_json::Value>) {
+        let env = &beamtalk_cli::env::Env::from_process();
+        crate::diagnostic::collect_begin();
+        let result = run_check(
+            env,
+            project.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        );
+        let (diagnostics, _) = crate::diagnostic::collect_finish();
+        (result, diagnostics)
+    }
+
+    /// BT-6135: a project alias clashing with a dependency's is reported once,
+    /// on the project's declaration, naming the dependency's file — never on
+    /// the dependency's file.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn alias_clash_with_a_dependency_is_reported_once_on_the_project_file() {
+        let temp = TempDir::new().unwrap();
+        let consumer = consumer_with_dependency(
+            &temp,
+            &[("types.bt", "type ClashWithDep = String\n")],
+            &[
+                (
+                    "app.bt",
+                    "// the project's alias\n\ntype ClashWithDep = Integer\n",
+                ),
+                ("plain.bt", "Object subclass: Plain\n  foo => 1\n"),
+            ],
+        );
+        let (result, diagnostics) = check_diagnostics(&consumer);
+        let err = result.expect_err("a collision fails the check");
+        assert!(
+            flat_report(&err).contains("type alias collisions"),
+            "{err:?}"
+        );
+        let clashes: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| {
+                d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("ClashWithDep"))
+            })
+            .collect();
+        assert_eq!(clashes.len(), 1, "{diagnostics:?}");
+        assert!(clashes[0]["file"].as_str().unwrap().ends_with("app.bt"));
+        assert_eq!(clashes[0]["line"], 3, "on the project's own declaration");
+        assert!(
+            clashes[0]["message"].as_str().unwrap().contains("types.bt"),
+            "names the dependency's file: {:?}",
+            clashes[0]
+        );
+    }
+
+    /// A project alias named like a stdlib alias is not a collision in `check`
+    /// or `build`: the baked stdlib aliases are an implicit fallback that a
+    /// package's own alias silently wins over (ADR 0108 / BT-4039).
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn alias_named_like_a_stdlib_alias_is_not_a_collision_in_check() {
+        let (_temp, project) = test_project_with("app.bt", "type Timeout = Integer\n");
+        let (result, diagnostics) = check_diagnostics(&project);
+        result.expect("shadowing a stdlib alias is allowed");
+        assert!(
+            !diagnostics.iter().any(|d| d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Timeout") && m.contains("collides"))),
+            "{diagnostics:?}"
+        );
+    }
+
     #[test]
     fn missing_selector_is_reported_in_a_package_with_dependencies() {
         let env = &beamtalk_cli::env::Env::from_process();

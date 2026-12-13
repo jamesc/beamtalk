@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Diagnostics: a type alias collision is reported once, in the file that declares the alias (BT-6135).** When two files declare `type Foo` differently, or an alias is named like a class or protocol, `beamtalk check` used to print the collision once for every file that does not declare `Foo`, and the language server showed it in every such open file, each time against whichever file saw it first. `lint`, `build`, `check` and the language server now each report it once, in the declaring file, at the alias's own line. `beamtalk build` still stops on it before compiling.
+- **Diagnostics: a type alias collision is reported once, in the file that declares the alias (BT-6135).** When two files declare `type Foo` differently, or an alias is named like a class or protocol, `beamtalk check` used to print the collision once for every file that does not declare `Foo`, and the language server showed it in every such open file, each time against whichever file saw it first. `lint`, `build`, `check` and the language server now each report it once, in the declaring file, at the alias's own line. When a project alias clashes with a dependency's, the report is on the project's alias and names the dependency's file. `beamtalk build` still stops on it before compiling.
 
 - **Behaviour change: a `sort:` comparator that assigns an outer local is a compile error, in every scope (BT-6034, #6292).** `lists:sort/2` chooses the order and the number of comparisons, so a write made inside the comparator depended on an unspecified call order. The error is reported at the assignment, with a hint to compute the value outside the sort or fold with `inject:into:` or a loop. Reads of captured variables are fine. See `docs/beamtalk-language-features.md`.
 

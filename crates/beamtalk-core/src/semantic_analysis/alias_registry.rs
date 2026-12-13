@@ -727,23 +727,13 @@ impl AliasRegistry {
                     continue;
                 }
 
+                let (host, message, hint) = alias_clash_report(existing, &info, current_package);
                 diagnostics.push(SeededDiagnostic {
-                    diagnostic: Diagnostic::error(
-                        format!(
-                            "Pre-loaded type alias `{}` collides with another type alias of the same name",
-                            info.name
-                        ),
-                        info.span,
-                    )
-                    .with_hint(format!(
-                        "Rename one of the `{}` type aliases — cross-package alias name collisions \
-                         always have a zero-cost workaround (write the expansion, or re-declare a \
-                         local alias under a different name)",
-                        info.name
-                    ))
-                    .with_category(DiagnosticCategory::Type)
-                    .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
-                    file: info.file.clone(),
+                    diagnostic: Diagnostic::error(message, host.span)
+                        .with_hint(hint)
+                        .with_category(DiagnosticCategory::Type)
+                        .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
+                    file: host.file.clone(),
                     alias: Some(info.name.clone()),
                 });
                 continue;
@@ -1015,6 +1005,63 @@ fn namespace_collision_diagnostic(
         name,
         span,
     ))
+}
+
+/// Which alias a clash between two same-named pre-loaded aliases is reported
+/// on, and what it says. A clash between the package's own alias and a
+/// dependency's (or the stdlib's) is reported on the package's own
+/// declaration — the file the user can edit — and names the other file.
+/// Between two aliases of the same side, the one seeded second (`info`) is the
+/// one reported.
+fn alias_clash_report<'a>(
+    existing: &'a AliasInfo,
+    info: &'a AliasInfo,
+    current_package: Option<&str>,
+) -> (&'a AliasInfo, String, String) {
+    let is_own = |alias: &AliasInfo| {
+        current_package.is_some() && alias.package.as_deref() == current_package
+    };
+    if is_own(existing) == is_own(info) {
+        return (
+            info,
+            format!(
+                "Pre-loaded type alias `{}` collides with another type alias of the same name",
+                info.name
+            ),
+            format!(
+                "Rename one of the `{}` type aliases — cross-package alias name collisions \
+                 always have a zero-cost workaround (write the expansion, or re-declare a \
+                 local alias under a different name)",
+                info.name
+            ),
+        );
+    }
+    let (host, other) = if is_own(existing) {
+        (existing, info)
+    } else {
+        (info, existing)
+    };
+    let elsewhere = other.file.as_deref().map_or_else(
+        || {
+            format!(
+                "package `{}`",
+                other.package.as_deref().unwrap_or("a dependency")
+            )
+        },
+        |file| format!("`{file}`"),
+    );
+    (
+        host,
+        format!(
+            "Type alias `{}` collides with a type alias of the same name declared in {elsewhere}",
+            info.name
+        ),
+        format!(
+            "Rename the `{}` type alias here, or write its expansion — a name declared by a \
+             dependency or the stdlib cannot be renamed from this package",
+            info.name
+        ),
+    )
 }
 
 /// DFS visitation state for [`find_cycles`] — standard white/grey/black

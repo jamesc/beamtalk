@@ -1063,3 +1063,54 @@ fn an_alias_collision_goes_away_when_its_declaring_file_is_fixed() {
         "the package-wide view is rebuilt after an edit"
     );
 }
+
+/// The `Shared` collision diagnostics in `file`, as `(message, line)`.
+fn shared_collisions_in(service: &SimpleLanguageService, file: &Utf8PathBuf) -> Vec<String> {
+    service
+        .diagnostics(file)
+        .into_iter()
+        .filter(|d| d.message.contains("Shared") && d.message.contains("collides"))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn a_clash_with_a_dependency_alias_is_reported_on_the_project_file_only() {
+    let mut service = SimpleLanguageService::new();
+    let project = Utf8PathBuf::from("src/app.bt");
+    let dependency = Utf8PathBuf::from("_build/deps/dep/src/types.bt");
+    let plain = Utf8PathBuf::from("src/plain.bt");
+    service.update_file(project.clone(), "type Shared = Integer\n".to_string());
+    service.update_file(dependency.clone(), "type Shared = String\n".to_string());
+    service.update_file(
+        plain.clone(),
+        "Object subclass: Plain\n  foo => 1\n".to_string(),
+    );
+
+    let on_project = shared_collisions_in(&service, &project);
+    assert_eq!(on_project.len(), 1, "{on_project:?}");
+    assert!(
+        on_project[0].contains("_build/deps/dep/src/types.bt"),
+        "names the dependency file: {on_project:?}"
+    );
+    assert!(shared_collisions_in(&service, &dependency).is_empty());
+    assert!(shared_collisions_in(&service, &plain).is_empty());
+}
+
+#[test]
+fn a_clash_with_a_stdlib_alias_is_reported_on_the_project_file_only() {
+    let mut service = SimpleLanguageService::new();
+    let stdlib = Utf8PathBuf::from("stdlib/src/types.bt");
+    let project = Utf8PathBuf::from("src/app.bt");
+    service.project_index.mark_stdlib_file(stdlib.clone());
+    service.update_file(stdlib.clone(), "type Shared = String\n".to_string());
+    service.update_file(project.clone(), "type Shared = Integer\n".to_string());
+
+    let on_project = shared_collisions_in(&service, &project);
+    assert_eq!(on_project.len(), 1, "{on_project:?}");
+    assert!(
+        on_project[0].contains("stdlib/src/types.bt"),
+        "names the stdlib file: {on_project:?}"
+    );
+    assert!(shared_collisions_in(&service, &stdlib).is_empty());
+}

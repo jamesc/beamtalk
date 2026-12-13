@@ -1328,6 +1328,11 @@ impl ProjectIndex {
     /// them ([`PackageContext::with_alias_collisions_reported_by_caller`]).
     #[must_use]
     pub fn alias_collisions_in(&self, file: &Utf8PathBuf) -> Vec<Diagnostic> {
+        // The collisions are the edited package's: a dependency's or the
+        // stdlib's own file reports none, even against a project alias.
+        if self.is_stdlib_file(file) || is_dependency_file(file) {
+            return Vec::new();
+        }
         let current_package = self.alias_package_for_file(file);
         self.package_wide()
             .alias_collisions(Some(current_package.as_str()))
