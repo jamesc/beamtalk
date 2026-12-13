@@ -640,7 +640,10 @@ def cmd_run_hermetic_home(args):
     if not ids:
         out("❌ run-test-hermetic-home: the archive has no beamtalk-cli lib or bin test binary")
         return 1
-    erl = shutil.which("erl")
+    # The real `erl`, not mise's shim (which needs a version set for the fake HOME): what the
+    # recipe did with `mise which erl`.
+    rc, found = capture(["mise", "which", "erl"]) if have("mise") else (1, "")
+    erl = found.strip() if rc == 0 and found.strip() else shutil.which("erl")
     path = os.pathsep.join([str(Path(erl).parent)] * bool(erl) + [os.environ.get("PATH", "")])
     with tempfile.TemporaryDirectory() as fake_home:
         env = {**os.environ, "HOME": fake_home, "USERPROFILE": fake_home, "PATH": path,
