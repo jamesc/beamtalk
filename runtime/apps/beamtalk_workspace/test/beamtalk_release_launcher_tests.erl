@@ -442,13 +442,16 @@ collect_port(Port, Acc) ->
     after 30000 -> error({erl_timeout, Acc})
     end.
 
-%% The port may already be closed if erl exited first; either way it is done.
+%% The port may already be closed if erl exited first (`badarg`), or erl may
+%% exit between the answer and this write (`epipe`, seen when several test
+%% nodes load one machine, BT-6078); either way it is done.
 end_key_wait(Port) ->
     try
         port_command(Port, <<"\n">>),
         port_close(Port)
     catch
-        error:badarg -> ok
+        error:badarg -> ok;
+        error:epipe -> ok
     end,
     ok.
 

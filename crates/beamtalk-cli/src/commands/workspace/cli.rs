@@ -211,12 +211,14 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             project.as_deref(),
             nested,
         ),
-        WorkspaceCommand::Stop { name, force } => stop_workspace(paths, name.as_deref(), force),
+        WorkspaceCommand::Stop { name, force } => {
+            stop_workspace(env, paths, name.as_deref(), force)
+        }
         WorkspaceCommand::Prune {
             dry_run,
             project,
             nested,
-        } => run_prune(paths, dry_run, project.as_deref(), nested),
+        } => run_prune(env, paths, dry_run, project.as_deref(), nested),
         WorkspaceCommand::Status { name } => run_status(paths, name.as_deref()),
         WorkspaceCommand::Attach {
             name,
@@ -268,7 +270,7 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
                     confirm_network,
                 )
             } else {
-                run_create(paths, &name)
+                run_create(env, paths, &name)
             }
         }
     }
@@ -664,12 +666,13 @@ fn run_list(
 
 /// Delete on-disk state for stopped workspaces.
 fn run_prune(
+    env: &Env,
     paths: &BeamtalkPaths,
     dry_run: bool,
     project_filter: Option<&str>,
     nested: bool,
 ) -> Result<()> {
-    let report = super::prune_workspaces(paths, dry_run, project_filter, nested)?;
+    let report = super::prune_workspaces(env, paths, dry_run, project_filter, nested)?;
 
     if report.removed.is_empty() && report.failed.is_empty() {
         println!("Nothing to prune.");
@@ -795,7 +798,12 @@ fn list_sessions(
     let node_info = super::get_node_info(paths, workspace_id)?
         .ok_or_else(|| miette::miette!("no node info for workspace '{workspace_id}'"))?;
     let cookie = super::read_workspace_cookie(paths, workspace_id)?;
-    let mut client = ReplClient::connect(node_info.connect_host(), port, &cookie)?;
+    let mut client = ReplClient::connect(
+        &paths.workspaces_base_dir()?,
+        node_info.connect_host(),
+        port,
+        &cookie,
+    )?;
     let own = client.session_id().map(String::from);
     let response = client.send_request(&beamtalk_repl_protocol::RequestBuilder::sessions());
     client.close_session();
@@ -832,12 +840,12 @@ fn print_sessions(sessions: &[beamtalk_repl_protocol::SessionInfo]) {
 }
 
 /// Create a new workspace.
-fn run_create(paths: &BeamtalkPaths, name: &str) -> Result<()> {
+fn run_create(env: &Env, paths: &BeamtalkPaths, name: &str) -> Result<()> {
     let cwd = std::env::current_dir()
         .map_err(|e| miette::miette!("Could not determine current directory: {e}"))?;
     let project_root = beamtalk_project::discover_project_root(&cwd);
 
-    let metadata = create_workspace(paths, &project_root, Some(name))?;
+    let metadata = create_workspace(env, paths, &project_root, Some(name))?;
 
     println!("Workspace '{}' created", metadata.workspace_id);
     println!("Project:   {}", metadata.project_path.display());
@@ -1029,12 +1037,13 @@ mod tests {
     /// level against the real directory).
     #[test]
     fn run_create_creates_workspace_under_overridden_home() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
 
         let name = format!("run-create-test-{}", std::process::id());
-        run_create(paths, &name).expect("run_create should succeed");
+        run_create(env, paths, &name).expect("run_create should succeed");
 
         assert!(
             workspace_exists(paths, &name).unwrap(),
@@ -1050,12 +1059,13 @@ mod tests {
     /// (`workspace::mod`'s tests), not this wrapper's own body.
     #[test]
     fn run_list_succeeds_with_a_workspace_present() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
 
         let name = format!("run-list-test-{}", std::process::id());
-        run_create(paths, &name).expect("seed workspace should be created");
+        run_create(env, paths, &name).expect("seed workspace should be created");
 
         run_list(paths, false, None, None, false).expect("table output should succeed");
         run_list(paths, true, None, None, false).expect("json output should succeed");
@@ -1110,13 +1120,14 @@ mod tests {
     /// one of each, dry-run first (deletes nothing), then prune for real.
     #[test]
     fn run_prune_removes_stopped_and_spares_running() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
 
         // Stopped workspace: created, never started, so no live node.
         let stopped = format!("prune-stopped-{}", std::process::id());
-        run_create(paths, &stopped).expect("seed stopped workspace should be created");
+        run_create(env, paths, &stopped).expect("seed stopped workspace should be created");
 
         // Running workspace: created the same way, then given a `node.info`
         // pointing at a live listener, so it probes as running (`nonce` stays
@@ -1126,7 +1137,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();
         let running = format!("prune-running-{}", std::process::id());
-        run_create(paths, &running).expect("seed running workspace should be created");
+        run_create(env, paths, &running).expect("seed running workspace should be created");
         super::super::storage::save_node_info(
             paths,
             &running,
@@ -1143,14 +1154,15 @@ mod tests {
         // `listener` is held to end of scope: keeps the port accepting.
 
         // Dry run reports but deletes nothing.
-        run_prune(paths, true, None, false).expect("dry run should succeed");
+        run_prune(env, paths, true, None, false).expect("dry run should succeed");
         assert!(
             workspace_exists(paths, &stopped).unwrap(),
             "dry run must not delete the stopped workspace"
         );
 
         // Scoped to the stopped one by --project: running is out of scope.
-        run_prune(paths, false, Some("prune-stopped"), false).expect("scoped prune should succeed");
+        run_prune(env, paths, false, Some("prune-stopped"), false)
+            .expect("scoped prune should succeed");
         assert!(
             !workspace_exists(paths, &stopped).unwrap(),
             "stopped workspace should be pruned"
@@ -1161,7 +1173,7 @@ mod tests {
         );
 
         // Nothing left to prune now except the running workspace.
-        run_prune(paths, false, None, false).expect("second prune should succeed");
+        run_prune(env, paths, false, None, false).expect("second prune should succeed");
         assert!(
             workspace_exists(paths, &running).unwrap(),
             "running workspace must survive an unscoped prune too"
@@ -1177,14 +1189,16 @@ mod tests {
         use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
         use super::super::storage::{NodeInfo, save_node_info};
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
 
         let stopped = format!("stale-stopped-{}", std::process::id());
-        run_create(paths, &stopped).expect("seed stopped workspace");
+        run_create(env, paths, &stopped).expect("seed stopped workspace");
         let stale = format!("stale-killed-{}", std::process::id());
-        run_create(paths, &stale).expect("seed stale workspace");
+        run_create(env, paths, &stale).expect("seed stale workspace");
 
         // A process that has exited, identified by its start time so a
         // reused PID cannot pass for it.
@@ -1250,7 +1264,7 @@ mod tests {
         );
         run_list(paths, false, None, None, false).expect("table with a stale row prints");
 
-        run_prune(paths, false, Some("stale-killed"), false).expect("prune");
+        run_prune(env, paths, false, Some("stale-killed"), false).expect("prune");
         assert!(
             !workspace_exists(paths, &stale).unwrap(),
             "prune removes a stale workspace"
@@ -1271,11 +1285,13 @@ mod tests {
         use super::super::shutdown::stop_workspace;
         use super::super::storage::{NodeInfo, get_node_info, save_node_info};
 
+        let env = &beamtalk_cli::env::Env::from_process();
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
         let hung = format!("hung-{}", std::process::id());
-        run_create(paths, &hung).expect("seed workspace");
+        run_create(env, paths, &hung).expect("seed workspace");
 
         let mut child = std::process::Command::new("sleep")
             .arg("30")
@@ -1300,17 +1316,17 @@ mod tests {
             workspace_status(paths, Some(&hung)).unwrap().status,
             WorkspaceStatus::Unresponsive
         );
-        run_prune(paths, false, Some("hung-"), false).expect("prune");
+        run_prune(env, paths, false, Some("hung-"), false).expect("prune");
         assert!(
             workspace_exists(paths, &hung).unwrap(),
             "prune spares a hung node's workspace"
         );
 
-        let err = stop_workspace(paths, Some(&hung), false)
+        let err = stop_workspace(env, paths, Some(&hung), false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("not responding"), "got: {err}");
-        stop_workspace(paths, Some(&hung), true).expect("stop --force kills a hung node");
+        stop_workspace(env, paths, Some(&hung), true).expect("stop --force kills a hung node");
         assert!(
             child.try_wait().unwrap().is_some(),
             "the hung process was killed"
@@ -1496,12 +1512,13 @@ mod tests {
     /// `workspace_status()` (already covered in `workspace::mod`'s tests).
     #[test]
     fn run_status_succeeds_for_an_existing_workspace() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(tmp.path());
         let paths = &home_paths;
 
         let name = format!("run-status-test-{}", std::process::id());
-        run_create(paths, &name).expect("seed workspace should be created");
+        run_create(env, paths, &name).expect("seed workspace should be created");
 
         run_status(paths, Some(&name)).expect("status should succeed for an existing workspace");
     }

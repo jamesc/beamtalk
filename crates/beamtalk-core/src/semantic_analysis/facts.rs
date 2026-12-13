@@ -318,7 +318,7 @@ pub fn block_has_nlr(block: &Block) -> bool {
 thread_local! {
     /// Test-only instrumentation: counts calls to
     /// [`compute_semantic_facts`]. Used by a codegen test to verify that a driver
-    /// threading an `AnalysisResult` into codegen via `CodegenOptions::with_analysis`
+    /// threading an `AnalysisResult` into codegen via `generate_analysed_module`
     /// doesn't trigger a second pass. `#[cfg(any(test, feature = "test"))]` —
     /// compiled out of plain release/production builds (ADR 0117
     /// Decision step 5): the `feature = "test"` half exists because the

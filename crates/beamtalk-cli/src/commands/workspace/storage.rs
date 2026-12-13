@@ -6,6 +6,7 @@
 //! **DDD Context:** CLI
 
 use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -441,6 +442,7 @@ pub fn cleanup_stale_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Res
 /// Returns the lock guard. The lock is released when it is dropped.
 /// The lockfile is created at [`workspace_lockfile_path`].
 pub(super) fn acquire_workspace_lock(
+    env: &Env,
     paths: &BeamtalkPaths,
     workspace_id: &str,
 ) -> Result<crate::commands::dir_lock::DirLock> {
@@ -449,7 +451,7 @@ pub(super) fn acquire_workspace_lock(
 
     // Shared with the directory locks: logs a "waiting" message when another
     // process holds the lock (workspace startup can hold it for minutes).
-    crate::commands::dir_lock::lock_file(&lockfile_path, "workspace")
+    crate::commands::dir_lock::lock_file(env, &lockfile_path, "workspace")
 }
 
 #[cfg(test)]

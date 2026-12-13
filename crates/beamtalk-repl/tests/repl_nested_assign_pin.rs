@@ -26,6 +26,7 @@ fn a_conditional_receiver_assignment_in_a_repl_loop_body_is_accepted() {
         &module,
         AnalysisContext::default().with_known_vars(&["t", "u"]),
     )
+    .result
     .diagnostics;
     let errors: Vec<_> = diags
         .iter()

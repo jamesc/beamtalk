@@ -11,6 +11,7 @@
 //! **DDD Context:** CLI
 
 use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_cli::env::Env;
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -203,14 +204,19 @@ pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) {
 /// Uses TCP shutdown (graceful OTP teardown via `init:stop()`) as primary
 /// mechanism. Falls back to OS-level force-kill if `force` is true or if
 /// graceful shutdown times out.
-pub fn stop_workspace(paths: &BeamtalkPaths, name_or_id: Option<&str>, force: bool) -> Result<()> {
+pub fn stop_workspace(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    name_or_id: Option<&str>,
+    force: bool,
+) -> Result<()> {
     let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
     // Serialize stop with create/start operations on the same workspace.
     // Prevents a concurrent get_or_start_workspace from observing "not running"
     // and starting a new node while stop is still draining or cleaning up.
     // Released when `_lock` is dropped at end of scope (including error paths).
-    let _lock = acquire_workspace_lock(paths, &workspace_id)?;
+    let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     if !workspace_exists(paths, &workspace_id)? {
         return Err(match name_or_id {
@@ -627,6 +633,7 @@ mod tests {
 
     #[test]
     fn stop_workspace_graceful_shutdown_succeeds_and_cleans_up() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let port = spawn_shutdown_server(None);
@@ -634,7 +641,7 @@ mod tests {
         // so `wait_for_workspace_exit` succeeds without ever force-killing.
         let fixture = WorkspaceFixture::new(paths, "graceful", port, 999_999);
 
-        stop_workspace(paths, Some(&fixture.id), false).expect("graceful stop should succeed");
+        stop_workspace(env, paths, Some(&fixture.id), false).expect("graceful stop should succeed");
 
         assert!(
             get_node_info(paths, &fixture.id).unwrap().is_none(),
@@ -644,6 +651,7 @@ mod tests {
 
     #[test]
     fn stop_workspace_tcp_shutdown_rejected_and_pid_unknown_errors() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let port = spawn_shutdown_server(Some("bad cookie"));
@@ -652,7 +660,7 @@ mod tests {
         // must surface a clear error instead of panicking or hanging.
         let fixture = WorkspaceFixture::new(paths, "tcp-reject-pid0", port, 0);
 
-        let err = stop_workspace(paths, Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("TCP shutdown failed"), "got: {msg}");
         assert!(msg.contains("process ID unknown"), "got: {msg}");
@@ -660,6 +668,7 @@ mod tests {
 
     #[test]
     fn stop_workspace_force_flag_with_unknown_pid_errors() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // A listener with nobody driving the ADR 0020 protocol on it is
@@ -669,7 +678,7 @@ mod tests {
         let port = listener.local_addr().expect("local_addr").port();
         let fixture = WorkspaceFixture::new(paths, "force-pid0", port, 0);
 
-        let err = stop_workspace(paths, Some(&fixture.id), true).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), true).unwrap_err();
         assert!(
             err.to_string().contains("Force-kill is not available"),
             "got: {err}"
@@ -680,6 +689,7 @@ mod tests {
 
     #[test]
     fn stop_workspace_when_node_not_running_errors() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // `closed_port` never has a listener (BT-4058) — the node.info
@@ -687,7 +697,7 @@ mod tests {
         // bind/drop window for a parallel test to steal the port through.
         let fixture = WorkspaceFixture::new(paths, "not-running", closed_port(), 4_194_304);
 
-        let err = stop_workspace(paths, Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
         assert!(err.to_string().contains("is not running"), "got: {err}");
     }
 }

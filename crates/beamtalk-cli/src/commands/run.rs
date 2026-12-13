@@ -251,6 +251,7 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// Builds the project, discovers the runtime layout, constructs the BEAM
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
+#[allow(clippy::too_many_arguments)] // the script's entry point plus env and the BEAM profile
 fn prepare_eval_environment(
     env: &Env,
     project_root: &Utf8PathBuf,
@@ -508,7 +509,7 @@ fn run_connected(
     let port = node_info.port;
 
     eprintln!("Connecting to workspace {workspace_id} (port {port})...");
-    let mut client = connect_with_retries(&host, port, &cookie)?;
+    let mut client = connect_with_retries(&paths.workspaces_base_dir()?, &host, port, &cookie)?;
 
     eprintln!("Running {class_name}>>{selector} (connected)...\n");
 
@@ -828,7 +829,7 @@ fn hidden_client_command(
         // the project, that epmd would hold the project directory open on
         // Windows. The client only makes RPCs with absolute paths, so it
         // needs no project cwd of its own.
-        .current_dir(repl_startup::ErlSpawnDir::for_project(project_root).cwd());
+        .current_dir(repl_startup::ErlSpawnDir::for_project(env, project_root).cwd());
     cookie_home.apply(&mut cmd, env);
     cmd.into_command()
 }

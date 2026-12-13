@@ -58,6 +58,8 @@ pub(super) struct TestResultDetail {
     /// The runner's structured stack frames for a failure, passed through
     /// verbatim to `--format json` (`None` when none were captured).
     pub(super) frames: Option<serde_json::Value>,
+    /// Seconds the test took, as the runner measured it (BT-6080).
+    pub(super) duration: Option<f64>,
 }
 
 /// Parsed per-module `EUnit` output sections, split by `NATIVE_EUNIT_DONE` markers.
@@ -289,12 +291,14 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
             let status = t["status"].as_str().unwrap_or("unknown").to_string();
             let error = t["error"].as_str().map(String::from);
             let frames = t.get("frames").filter(|f| f.is_array()).cloned();
+            let duration = t["duration"].as_f64();
             TestResultDetail {
                 name,
                 class,
                 status,
                 error,
                 frames,
+                duration,
             }
         })
         .collect();
@@ -336,7 +340,8 @@ const PROFILE_TEXT_END: &str = "@@beamtalk-profile-end@@";
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
 /// Gated on the `BUNIT_COVER` env var (mirrors `STDLIB_COVER` in
-/// `test_stdlib.rs`). Instruments all four Beamtalk app ebins that carry
+/// `test_stdlib.rs`; both use `repl_startup::cover_ebin_dirs`). Instruments all
+/// four Beamtalk app ebins that carry
 /// Erlang abstract code; the compiled `bt@*` stdlib modules have no abstract
 /// code and are silently skipped by `cover:compile_beam_directory/1`. The
 /// result is exported to `_build/test/cover/bunit.coverdata` so the
@@ -359,15 +364,8 @@ fn bunit_cover_fragments(
     );
 
     let preamble = format!(
-        "cover:start(), \
-         cover:compile_beam_directory(\"{runtime_ebin}\"), \
-         cover:compile_beam_directory(\"{workspace_ebin}\"), \
-         cover:compile_beam_directory(\"{compiler_ebin}\"), \
-         cover:compile_beam_directory(\"{stdlib_ebin}\"), ",
-        runtime_ebin = beam_paths.runtime_ebin.display(),
-        workspace_ebin = beam_paths.workspace_ebin.display(),
-        compiler_ebin = beam_paths.compiler_ebin.display(),
-        stdlib_ebin = beam_paths.stdlib_erlang_ebin.display(),
+        "cover:start(), {compile_calls}",
+        compile_calls = beamtalk_cli::repl_startup::cover_compile_calls(beam_paths),
     );
     let epilogue = format!(
         "cover:export(\"{export}\"), cover:stop(), ",

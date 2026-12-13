@@ -245,7 +245,7 @@ fn generated_cases() -> &'static GeneratedCases {
 fn generate_core_erlang_uncached(case_name: &str) -> (String, String) {
     let source = read_test_case(case_name);
     let tokens = lex_with_eof(&source);
-    let (mut module, _diagnostics) = parse(tokens);
+    let (module, _diagnostics) = parse(tokens);
 
     // Generate Core Erlang with a module name derived from the test case
     let module_name = case_name.replace('-', "_");
@@ -259,21 +259,21 @@ fn generate_core_erlang_uncached(case_name: &str) -> (String, String) {
     }
 
     // Cross-file trait case: the CLI build pipeline —
-    // `analyse_full` (with the sibling protocols) -> `lower_module_for_codegen`
-    // -> `generate_module(..).with_analysis(..)`.
+    // `analyse_full` (with the sibling protocols) -> `lower_analysed_module_for_codegen`
+    // -> `generate_analysed_module(..)`.
     let (protocol_defs, protocol_sources) = sibling_protocols(&siblings);
-    let analysis = semantic_analysis::analyse_full(
+    let package = semantic_analysis::PackageContext::new().with_protocol_defs(protocol_defs);
+    let mut analysis = semantic_analysis::analyse_full(
         &module,
-        semantic_analysis::AnalysisContext::default().with_pre_loaded_protocol_defs(protocol_defs),
+        semantic_analysis::AnalysisContext::default().with_package(&package),
     );
-    semantic_analysis::lower_analysed_module_for_codegen(&mut module, &analysis);
-    let core_erlang = generate_module(
-        &module,
+    semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
+    let core_erlang = beamtalk_codegen::core_erlang::generate_analysed_module(
+        analysis,
         options
             .with_source(&source)
             .with_source_path_opt(Some("main.bt"))
-            .with_protocol_sources(protocol_sources)
-            .with_analysis(analysis),
+            .with_protocol_sources(protocol_sources),
     )
     .unwrap_or_else(|e| panic!("Codegen failed for '{case_name}': {e}"));
 
@@ -353,10 +353,11 @@ fn test_diagnostics_snapshot(
     let result = if siblings.is_empty() {
         semantic_analysis::analyse(&module)
     } else {
+        let package = semantic_analysis::PackageContext::new()
+            .with_protocol_defs(sibling_protocols(&siblings).0);
         semantic_analysis::analyse_full(
             &module,
-            semantic_analysis::AnalysisContext::default()
-                .with_pre_loaded_protocol_defs(sibling_protocols(&siblings).0),
+            semantic_analysis::AnalysisContext::default().with_package(&package),
         )
     };
 

@@ -17,6 +17,7 @@ struct Diag {
 fn diagnostics(source: &str) -> Vec<Diag> {
     let module = parse_ok(source);
     crate::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))

@@ -106,9 +106,11 @@ pub(in crate::core_erlang) enum VerifyError {
     },
 
     /// BT-4116 (replaces the retired `ValueType`-context rule, invariant
-    /// class 2): a tuple-accumulator fold whose plan also threads a family
-    /// (`Self`, ...). The tuple accumulator carries locals only; a family
-    /// rides the map path (`select_tuple_acc`'s `field_writes` guard).
+    /// class 2): a tuple-accumulator fold whose plan threads a family the
+    /// accumulator wrapper cannot carry. BT-6096: the `{Acc, Family}` wrapper
+    /// (`FoldFamilySlots`) carries a value type's `SelfVt` around a tuple
+    /// accumulator as it does around the `StateAcc` map; any other family
+    /// (`State`, ...) has no slot, and the call site passes only those.
     TupleAccWithFamily { at: Span },
 
     /// BT-4116: a `TupleAccUnpack` node's `shape` disagrees with its
@@ -200,26 +202,6 @@ pub(in crate::core_erlang) enum VerifyError {
         found: &'static str,
         at: Span,
     },
-
-    /// Invariant class 3: a nested list-op that falls back to a
-    /// `StateAcc`-map accumulator is incompatible with an enclosing
-    /// `DirectParams` loop, pinned structurally (BT-6033 retired the
-    /// `list_op_needs_stateacc_fallback` mirror: every nested list op is
-    /// tuple-acc, so the situation no longer arises). A nested list-op whose
-    /// own inner block cannot use tuple-acc (so it falls back to a
-    /// `StateAcc`-map accumulator to thread its cross-scope mutation) is
-    /// incompatible with an *enclosing* `DirectParams` loop: `DirectParams`
-    /// has no `StateAcc` map for the inner loop's `{value, StateAcc}` result
-    /// to unpack into.
-    ///
-    /// BT-6033: a structural check over one IR tree (any scope). It fires on
-    /// hand-built IR with a `DirectParams` ancestor; it is NOT a production
-    /// safety net, because codegen verifies each fold node on its own and the
-    /// enclosing loop sees it as rendered text. The invariant is proved on
-    /// generated code by the per-method census assertions in
-    /// `cell_loop_guard_lift_corpus` and `nested_counted_loop_lift_corpus`
-    /// (no method has a `StateAcc` loop under a `DirectParams` one).
-    NestedStateAccFallbackUnderDirectParams { at: Span },
 
     /// ADR 0118 §Decision 5: a [`ThreadedValue`] whose prelude
     /// carries a versioned `Bind` for `prefix` was closed
@@ -489,6 +471,24 @@ pub(in crate::core_erlang) enum VerifyError {
     /// shape the fold lowering used to reject rather than miscompile. Applies
     /// to every fold of every kind; checked by [`verify_fold_family_carried`].
     FoldFamilyNotCarried { family: VersionPrefix, at: Span },
+
+    /// BT-6096: a `DirectParams` letrec loop whose condition or body advances
+    /// the value-type `Self` family (`family`, a top-level `Bind` in the
+    /// loop's own frame) but whose frame does not carry it. A letrec loop
+    /// carries a storage family as its own trailing fun parameter, a
+    /// `Gensym`-seeded `produces` entry
+    /// (`ThreadingPlan::capture_loop_family_params`); without one the body's
+    /// `Self{N}` rebind dies with the iteration, the exit arm hands back no
+    /// `Self` slot, and the loop's consumer, which reads that slot
+    /// (`extract_vt_loop_family_slot`), fails with `badarg` on `element/2`
+    /// (`erlc`-clean). **Invariant (every scope):** the families a loop's
+    /// condition and body produce are the families its `produces` list
+    /// carries, in `DirectParams` mode as in `StateAcc` mode. The check is
+    /// the *entry* half only (the chain's first `Bind` reads the loop's own
+    /// parameter); that the recursive call and the exit arm hand on the
+    /// chain's last version is the emitter's (`final_loop_arg_identities`),
+    /// not a whole-chain check.
+    DirectParamsFamilyNotCarried { family: VersionPrefix, at: Span },
 
     /// BT-3863 (ADR 0131 §4): a fold frame that threads outer locals
     /// (`threads`, non-empty) does not end its lambda body in the
@@ -844,23 +844,15 @@ pub(in crate::core_erlang) enum ScopeKind {
 /// ([`VerifyError::ActorStateInClassMethod`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core_erlang) enum ClassMethodDefect {
-    /// A `StateAcc` loop whose fallback reason is
-    /// [`StateAccFallbackReason::NoThreadedLocals`]: it carries nothing, so its
-    /// seed is the ambient actor `State` — unbound in a class method, and in a
-    /// value-type method unless the loop carries `SelfVt` (BT-3999).
+    /// A [`ScopeKind::ClassMethod`] `StateAcc` node that threads no local: its
+    /// seed is the ambient actor `State`, unbound in a class method (BT-3694,
+    /// BT-3999).
     StateAccLoopWithoutLocals,
-    /// BT-6013: a `StateAcc` loop in a cell scope (an actor method or closure,
-    /// a class method) whose fallback reason is
-    /// [`StateAccFallbackReason::SelfSendInBody`]. Nothing in a cell scope
-    /// makes a self-send force `StateAcc` (`LoopGuards` in `plan.rs`): the
-    /// loop carries its locals only, so the label can only come from a guard
-    /// that was not lifted for this scope. BT-6015: likewise a value-type
-    /// loop labelled `SelfSendInBody` or `InlineConditionalThreadedWrite`.
-    StateAccLoopForLiftedGuard,
-    /// BT-6019, BT-6098: a `StateAcc` loop in a cell scope whose fallback reason
-    /// is not `ConditionStateEffects` (a `whileTrue:` condition that writes an
-    /// outer local, BT-6035), the one reason that stays. Any other reason is a
-    /// guard that was not lifted for this scope, or a label hiding one.
+    /// BT-6019, BT-6097, BT-6098: a `StateAcc` loop in an instance, class-method
+    /// or value-type scope whose fallback reason is not `ConditionStateEffects`
+    /// (a `whileTrue:` condition with state effects, BT-6035), the one reason that
+    /// stays outside the REPL. Any other reason is a guard that was not lifted for
+    /// this scope, or a label hiding one.
     StateAccLoopForUnexpectedReason,
     /// A versioned `Bind` / `Return` of the actor `State` family produced at
     /// method level (outside every threading frame, where `State` is not the
@@ -1053,7 +1045,9 @@ pub(in crate::core_erlang) fn verify_fold_family_carried(
 }
 
 /// BT-4116: [`VerifyError::TupleAccWithFamily`] — a tuple-accumulator fold
-/// must thread no family.
+/// must thread no family the accumulator wrapper cannot carry. Callers pass
+/// whether the plan's families, less the `SelfVt` the `{Acc, Self}` wrapper
+/// carries (BT-6096), are empty.
 pub(in crate::core_erlang) fn verify_tuple_acc_no_family(
     mode: &ThreadingMode,
     families_empty: bool,
@@ -1368,35 +1362,49 @@ fn collect_producer_consumer_counts(
     }
 }
 
-/// Whether a locals-less `StateAcc` loop/fold node carries a storage family
-/// (BT-3999), so its seed is a fresh map rather than the ambient `State`.
-///
-/// A `Letrec` loop that threads a family passes it as a trailing loop
-/// parameter: a `produces` entry other than the `StateAcc` map's own `State`
-/// (`ThreadingPlan::capture_loop_family_params`, a `Gensym` seed). A fold
-/// carries it through its accumulator instead (`carry_fold_families`): its
-/// body binds the family's versions (a `SelfVt` `Bind`) or ends in the
-/// `Return` that hands the family out (a `SelfVt` version, or the `Gensym`
-/// seed when the body never rebinds it). A nested loop or fold is its own node,
-/// checked on its own, so the walk stops there: an inner loop's family does
-/// not vouch for an outer loop's seed.
-fn carries_family(produces: &[VersionedVar], body: &[ThreadedStmt]) -> bool {
-    fn binds_self_vt(stmts: &[ThreadedStmt]) -> bool {
-        stmts.iter().any(|stmt| match stmt {
-            ThreadedStmt::Bind { target, .. } => target.prefix == VersionPrefix::SelfVt,
-            ThreadedStmt::Return(_, var, _) => {
-                matches!(var.prefix, VersionPrefix::SelfVt | VersionPrefix::Gensym(_))
-            }
-            ThreadedStmt::MethodBody { body, .. } | ThreadedStmt::BranchArm { body, .. } => {
-                binds_self_vt(body)
-            }
-            _ => false,
-        })
+/// BT-6096, [`VerifyError::DirectParamsFamilyNotCarried`] over one
+/// `ConditionalLoop` (in `frame`): in `DirectParams` mode, a `Self` family
+/// advanced by a top-level `Bind` of the condition or body must have a
+/// `Gensym`-seeded `produces` entry, the loop parameter the recursive call
+/// and the exit arm's family slot hand on, and the chain's first `Bind` must
+/// read that entry (the seed rebase). A nested loop or fold is its own
+/// node (its `Bind`s live in another frame), so only `frame`'s own binds count.
+/// Needs no version history.
+fn direct_params_family_not_carried(
+    mode: &ThreadingMode,
+    condition: &[ThreadedStmt],
+    body: &[ThreadedStmt],
+    produces: &[VersionedVar],
+    frame: FrameId,
+    at: Span,
+) -> Vec<VerifyError> {
+    if !matches!(mode, ThreadingMode::DirectParams) {
+        return Vec::new();
     }
-    produces
-        .iter()
-        .any(|v| !matches!(v.prefix, VersionPrefix::Bindings))
-        || binds_self_vt(body)
+    // The chain's first `Self` `Bind` in this frame (the condition runs before
+    // the body): `rebase_loop_seed` must have re-anchored it onto the loop's
+    // own `Gensym`-seeded parameter, so that parameter, not the method's live
+    // `Self`, is what the first write reads.
+    let first_self_bind = condition.iter().chain(body).find_map(|stmt| match stmt {
+        ThreadedStmt::Bind { target, source, .. }
+            if target.prefix == VersionPrefix::SelfVt && target.frame == frame =>
+        {
+            Some(source)
+        }
+        _ => None,
+    });
+    let advances_self = first_self_bind.is_some();
+    let carries_self = first_self_bind.is_none_or(|source| {
+        matches!(source.prefix, VersionPrefix::Gensym(_)) && produces.contains(source)
+    });
+    if advances_self && !carries_self {
+        vec![VerifyError::DirectParamsFamilyNotCarried {
+            family: VersionPrefix::SelfVt,
+            at,
+        }]
+    } else {
+        Vec::new()
+    }
 }
 
 /// BT-4002, [`VerifyError::ConditionFamilyNotCarried`] over one
@@ -1843,122 +1851,47 @@ impl VerifyWalk<'_> {
         }
     }
 
-    /// [`VerifyError::ActorStateInClassMethod`]: a loop/fold node whose mode is
-    /// a locals-less `StateAcc` in a scope with no ambient carrier to seed it.
+    /// BT-6097: outside the REPL a loop or fold is `StateAcc` for exactly one
+    /// reason, a `whileTrue:`/`whileFalse:` condition with state effects
+    /// (`ConditionStateEffects`, BT-6035); every other loop carries its families as
+    /// parameters or accumulator elements (see `ModeChoice` in `control_flow/plan.rs`).
+    /// [`VerifyError::ActorStateInClassMethod`] with
+    /// [`ClassMethodDefect::StateAccLoopForUnexpectedReason`] rejects any other
+    /// `StateAcc` reason in an instance, class-method or value-type scope. The
+    /// REPL keeps the map for every loop.
     ///
-    /// A `StateAcc` loop that threads no local is seeded from the scope's
-    /// ambient map: the actor `State` ([`ScopeKind::Instance`]) or the REPL
-    /// bindings ([`ScopeKind::Repl`]). A [`ScopeKind::ClassMethod`] has
-    /// neither, and threads no family. A [`ScopeKind::ValueType`] method has
-    /// neither either, so there such a loop is legitimate only when it carries
-    /// the value type's own `SelfVt` family (the pack prefix then starts from a
-    /// fresh `maps:new()`, `ThreadingPlan::generate_pack_prefix`); otherwise
-    /// its seed is an unbound `State` (BT-3999: `[self done] whileTrue: [nil]`
-    /// in a value-type or `TestCase` method). See [`carries_family`].
-    fn check_class_method_mode(
-        &mut self,
-        mode: &ThreadingMode,
-        produces: &[VersionedVar],
-        body: &[ThreadedStmt],
-        at: Span,
-    ) {
-        let locals_less = matches!(
-            mode,
-            ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
-        );
-        let no_carrier = match self.scope {
-            ScopeKind::ClassMethod => true,
-            ScopeKind::ValueType => !carries_family(produces, body),
-            ScopeKind::Instance | ScopeKind::Repl => false,
+    /// A [`ScopeKind::ClassMethod`] has no ambient map to seed a `StateAcc` node
+    /// that threads nothing (BT-3694, BT-3999: an unbound `State`): its empty
+    /// `threads` is rejected whatever the label
+    /// ([`ClassMethodDefect::StateAccLoopWithoutLocals`]). A class method has no
+    /// ambient carrier, so its condition-effects loops always thread a local
+    /// (`while_condition_has_carried_effects`). A value type is not checked this way:
+    /// a `while` condition's closure frame (`while_loops.rs`) is a
+    /// `StateAcc(ConditionStateEffects)` node with no threaded local whose map the
+    /// loop seeds and whose `Self` rides the loop's own parameters.
+    ///
+    /// `None` is a hand-built frame (a branch arm), not a loop's fallback.
+    /// `ForceStateAccFold` is the agreement corpus's oracle build: it forces every
+    /// fold onto the map path on purpose, whatever the scope.
+    fn check_class_method_mode(&mut self, mode: &ThreadingMode, threads: &[String], at: Span) {
+        let ThreadingMode::StateAcc(reason) = mode else {
+            return;
         };
-        if locals_less && no_carrier {
+        if self.scope == ScopeKind::Repl || *reason == StateAccFallbackReason::None {
+            return;
+        }
+        if self.scope == ScopeKind::ClassMethod && threads.is_empty() {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopWithoutLocals,
                 at,
             });
-        }
-        // BT-6013: a cell-scope loop is never sent to `StateAcc` for a lifted
-        // guard. `ScopeKind::ClassMethod` is the cell scope (it is what
-        // `threads_no_actor_state` maps to).
-        // BT-6015: nor is a value-type loop, for a self-send or an inline
-        // conditional write of a threaded local. A value type's remaining
-        // guard is the field write, whose label is neither.
-        let lifted_reason = match self.scope {
-            // BT-6031: nor for an inline conditional write of a local.
-            // BT-6032, BT-6095: no scope sends a loop to `StateAcc` for a
-            // nested counted loop writing an outer local, so there is no label
-            // for it to reject.
-            ScopeKind::ClassMethod | ScopeKind::ValueType => {
-                matches!(
-                    mode,
-                    ThreadingMode::StateAcc(
-                        StateAccFallbackReason::SelfSendInBody
-                            | StateAccFallbackReason::InlineConditionalThreadedWrite
-                    )
-                )
-            }
-            ScopeKind::Instance | ScopeKind::Repl => false,
-        };
-        // BT-6033: no scope sends a loop to `StateAcc` for a nested list op
-        // with a cross-scope mutation or a destructure as the last expression:
-        // the inner fold carries its locals in a tuple.
-        let retired_reason = matches!(
-            mode,
-            ThreadingMode::StateAcc(
-                StateAccFallbackReason::NestedListOpCrossScope
-                    | StateAccFallbackReason::DestructureAsLastExpr
-            )
-        );
-        if lifted_reason || retired_reason {
-            self.errors.push(VerifyError::ActorStateInClassMethod {
-                defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
-                at,
-            });
-        }
-        // BT-6019, BT-6098: a cell-scope loop is `StateAcc` for exactly one reason
-        // (`ConditionStateEffects`, BT-6035). Anything else is an unlifted guard or a label hiding one. The reasons
-        // the checks above already name (`NoThreadedLocals`, the lifted and
-        // retired guards) keep their own defect and are not reported twice.
-        // `None` is a hand-built frame, not a loop's fallback.
-        let reported = lifted_reason || retired_reason || locals_less;
-        // `ForceStateAccFold` is the agreement corpus's oracle build: it forces
-        // every fold onto the map path on purpose, whatever the scope.
-        if self.scope == ScopeKind::ClassMethod
-            && !reported
+        } else if *reason != StateAccFallbackReason::ConditionStateEffects
             && !fault!(ForceStateAccFold)
-            && let ThreadingMode::StateAcc(reason) = mode
-            && !matches!(
-                reason,
-                StateAccFallbackReason::None | StateAccFallbackReason::ConditionStateEffects
-            )
         {
             self.errors.push(VerifyError::ActorStateInClassMethod {
                 defect: ClassMethodDefect::StateAccLoopForUnexpectedReason,
                 at,
             });
-        }
-    }
-
-    /// BT-6033, invariant class 3: a fold that fell back to a `StateAcc` map
-    /// for a real reason (a guard, not "no threaded locals") nested in a
-    /// `DirectParams` loop has no `StateAcc` for its `{value, StateAcc}` result
-    /// to unpack into.
-    fn check_nested_state_acc_under_direct_params(&mut self, mode: &ThreadingMode, at: Span) {
-        let real_fallback = match mode {
-            ThreadingMode::StateAcc(reason) => !matches!(
-                reason,
-                StateAccFallbackReason::None | StateAccFallbackReason::NoThreadedLocals
-            ),
-            _ => false,
-        };
-        if real_fallback
-            && self
-                .mode_stack
-                .iter()
-                .any(|m| matches!(m, ThreadingMode::DirectParams))
-        {
-            self.errors
-                .push(VerifyError::NestedStateAccFallbackUnderDirectParams { at });
         }
     }
 
@@ -2001,11 +1934,11 @@ impl VerifyWalk<'_> {
                 frame,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
-                self.check_nested_state_acc_under_direct_params(mode, *span);
+                self.check_class_method_mode(mode, threads, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
                 self.in_frame(stmt, |this| this.walk(body));
@@ -2024,10 +1957,14 @@ impl VerifyWalk<'_> {
                 condition_value,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
+                self.check_class_method_mode(mode, threads, *span);
+                self.errors.extend(direct_params_family_not_carried(
+                    mode, condition, body, produces, *frame, *span,
+                ));
                 self.errors.extend(condition_families_not_carried(
                     condition_families,
                     condition,

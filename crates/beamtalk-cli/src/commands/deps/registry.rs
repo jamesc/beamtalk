@@ -65,10 +65,12 @@
 //! serialise instead of interleaving and observing a partially-swapped
 //! index.
 
+use beamtalk_cli::env::{BeamtalkPaths, Env};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use serde::Deserialize;
 use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 
 use crate::commands::fs_retry::{remove_dir_all_retrying, rename_retrying};
@@ -245,10 +247,11 @@ pub fn parse_index_entry(expected_name: &str, content: &str) -> Result<RegistryE
 /// A value naming an existing directory becomes [`RegistryLocation::LocalDir`];
 /// anything else is treated as a git URL.
 pub fn resolve_registry_location(
+    env: &Env,
     project_root: &Utf8Path,
     registry: Option<&RegistryConfig>,
 ) -> RegistryLocation {
-    let env_value = std::env::var(REGISTRY_ENV_VAR).ok();
+    let env_value = env.var(REGISTRY_ENV_VAR).map(str::to_string);
     resolve_registry_location_from(project_root, env_value.as_deref(), registry)
 }
 
@@ -284,8 +287,8 @@ fn raw_registry_value(env_value: Option<&str>, registry: Option<&RegistryConfig>
 /// lockfile pinned against a locally vendored registry perpetually "stale"
 /// the moment it's built somewhere else — the opposite of the stable
 /// identity a lock entry needs.
-pub fn registry_identity(registry: Option<&RegistryConfig>) -> String {
-    let env_value = std::env::var(REGISTRY_ENV_VAR).ok();
+pub fn registry_identity(env: &Env, registry: Option<&RegistryConfig>) -> String {
+    let env_value = env.var(REGISTRY_ENV_VAR).map(str::to_string);
     raw_registry_value(env_value.as_deref(), registry)
 }
 
@@ -329,6 +332,7 @@ pub(crate) fn classify_location(project_root: &Utf8Path, raw: &str) -> RegistryL
 /// Returns an error if the local directory has no `packages/` subdirectory, or
 /// if cloning the git registry fails.
 pub fn ensure_index(
+    env: &Env,
     location: &RegistryLocation,
     project_root: &Utf8Path,
     refresh: bool,
@@ -346,7 +350,7 @@ pub fn ensure_index(
             }
             Ok(dir.clone())
         }
-        RegistryLocation::Git(url) => ensure_git_index(url, project_root, refresh),
+        RegistryLocation::Git(url) => ensure_git_index(env, url, project_root, refresh),
     }
 }
 
@@ -376,13 +380,34 @@ pub fn ensure_index(
 /// Under `cfg(test)`, a `test_support::IsolatedRegistryCache` installed on
 /// the calling thread outranks all of the above, so unit tests never resolve
 /// to the real user-level cache (see [`ensure_git_index`]'s guard).
-fn registry_cache_root(url: &str, project_root: &Utf8Path) -> Utf8PathBuf {
+fn registry_cache_root(env: &Env, url: &str, project_root: &Utf8Path) -> Utf8PathBuf {
     #[cfg(test)]
     if let Some(root) = test_support::isolated_root() {
         return root.join(cache_key(url));
     }
 
-    if let Ok(dir) = std::env::var(REGISTRY_CACHE_DIR_ENV_VAR) {
+    let beamtalk_root = BeamtalkPaths::resolve(env)
+        .root()
+        .ok()
+        .map(Path::to_path_buf);
+    registry_cache_root_from(
+        env.var(REGISTRY_CACHE_DIR_ENV_VAR),
+        beamtalk_root,
+        url,
+        project_root,
+    )
+}
+
+/// The pure core of [`registry_cache_root`]: the cache-dir override and the
+/// `~/.beamtalk` root are supplied by the caller (BT-6056), so the fallback
+/// branches are testable without touching the process environment.
+fn registry_cache_root_from(
+    cache_dir_override: Option<&str>,
+    beamtalk_root: Option<PathBuf>,
+    url: &str,
+    project_root: &Utf8Path,
+) -> Utf8PathBuf {
+    if let Some(dir) = cache_dir_override {
         let trimmed = dir.trim();
         if !trimmed.is_empty() {
             // A relative override is resolved against `project_root`, not the
@@ -404,8 +429,7 @@ fn registry_cache_root(url: &str, project_root: &Utf8Path) -> Utf8PathBuf {
         }
     }
 
-    beamtalk_workspace::beamtalk_root_dir()
-        .ok()
+    beamtalk_root
         .and_then(|root| Utf8PathBuf::from_path_buf(root).ok())
         .map_or_else(
             || {
@@ -430,13 +454,21 @@ fn cache_key(url: &str) -> String {
 
 /// Acquire the exclusive advisory lock covering `cache_root`'s clone,
 /// refresh, and swap. Hold it for no longer than that sequence.
-fn lock_registry_cache(cache_root: &Utf8Path) -> Result<crate::commands::dir_lock::DirLock> {
-    crate::commands::dir_lock::lock_dir(cache_root, "registry cache")
+fn lock_registry_cache(
+    env: &Env,
+    cache_root: &Utf8Path,
+) -> Result<crate::commands::dir_lock::DirLock> {
+    crate::commands::dir_lock::lock_dir(env, cache_root, "registry cache")
 }
 
 /// Clone or refresh the git registry index into its cache directory
 /// (see the module-level "Cache location" section).
-fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result<Utf8PathBuf> {
+fn ensure_git_index(
+    env: &Env,
+    url: &str,
+    project_root: &Utf8Path,
+    refresh: bool,
+) -> Result<Utf8PathBuf> {
     // Unit tests must never clone (or even lock) under the real, shared
     // `~/.beamtalk/registry/`: each throwaway `file://` registry hashes to a
     // fresh cache directory there that nothing ever removes (BT-3900).
@@ -448,7 +480,7 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
          for the duration of the test"
     );
 
-    let cache_root = registry_cache_root(url, project_root);
+    let cache_root = registry_cache_root(env, url, project_root);
     let index_dir = cache_root.join("index");
 
     // Hold the lock for the whole clone/refresh/swap sequence, so two
@@ -461,7 +493,7 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
     // That race only produces a spurious `Ok(None)` miss (the directory is
     // momentarily absent mid-rename), which the miss-path retry — itself
     // lock-protected — recovers from transparently.
-    let _lock = lock_registry_cache(&cache_root)?;
+    let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
     // into place. If a previous run was killed between those two renames, the
@@ -478,13 +510,13 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
         }
 
         info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
-        if fast_forward_index(&index_dir) {
+        if fast_forward_index(env, &index_dir) {
             return Ok(index_dir);
         }
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
 
-    match clone_and_swap_index(url, &cache_root, &index_dir) {
+    match clone_and_swap_index(env, url, &cache_root, &index_dir) {
         Ok(()) => Ok(index_dir),
         Err(e) => {
             if has_index {
@@ -504,9 +536,14 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
 /// complete. A clone that fails (offline, VPN down, transient DNS) leaves the
 /// index already on disk exactly where it was, rather than deleting it up
 /// front and then failing to replace it. The caller holds the cache lock.
-fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+fn clone_and_swap_index(
+    env: &Env,
+    url: &str,
+    cache_root: &Utf8Path,
+    index_dir: &Utf8Path,
+) -> Result<()> {
     let staging_dir = cache_root.join("index.staging");
-    if let Err(e) = clone_index(url, &staging_dir) {
+    if let Err(e) = clone_index(env, url, &staging_dir) {
         let _ = std::fs::remove_dir_all(&staging_dir);
         return Err(e);
     }
@@ -516,11 +553,11 @@ fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) 
 /// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
 /// whose working tree is corrupt: a fast-forward would keep the corrupt files,
 /// since git sees nothing to pull.
-fn reclone_git_index(url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
-    let cache_root = registry_cache_root(url, project_root);
+fn reclone_git_index(env: &Env, url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
+    let cache_root = registry_cache_root(env, url, project_root);
     let index_dir = cache_root.join("index");
-    let _lock = lock_registry_cache(&cache_root)?;
-    clone_and_swap_index(url, &cache_root, &index_dir)?;
+    let _lock = lock_registry_cache(env, &cache_root)?;
+    clone_and_swap_index(env, url, &cache_root, &index_dir)?;
     Ok(index_dir)
 }
 
@@ -564,6 +601,7 @@ impl IndexReadError {
 /// is an error with a hint saying what to do: `hints.local` for a local
 /// registry, `hints.upstream` when the registry itself publishes the bad file.
 fn with_index_recovery<T>(
+    env: &Env,
     location: &RegistryLocation,
     project_root: &Utf8Path,
     index_root: Utf8PathBuf,
@@ -584,13 +622,13 @@ fn with_index_recovery<T>(
             ),
         ));
     };
-    let cache_root = registry_cache_root(url, project_root);
+    let cache_root = registry_cache_root(env, url, project_root);
     let cache_help =
         || format!("delete the registry cache '{cache_root}' and run `beamtalk deps update` again");
     warn!(%index_root, error = %err, "Corrupt registry cache entry; re-cloning the index");
     eprintln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
     let index_root =
-        reclone_git_index(url, project_root).map_err(|e| with_help(e, cache_help()))?;
+        reclone_git_index(env, url, project_root).map_err(|e| with_help(e, cache_help()))?;
     // A fresh clone that still cannot be read means the registry itself
     // publishes the bad entry: deleting the cache would not help.
     let value = read(&index_root).map_err(|e| match e {
@@ -611,6 +649,7 @@ struct RecoveryHints {
 /// Read a package's index entry (`Ok(None)` when it has none), recovering a
 /// corrupt cache: see [`with_index_recovery`].
 pub(crate) fn read_entry_recovering(
+    env: &Env,
     location: &RegistryLocation,
     project_root: &Utf8Path,
     index_root: Utf8PathBuf,
@@ -623,7 +662,7 @@ pub(crate) fn read_entry_recovering(
              registry, or declare '{name}' as a git dependency meanwhile"
         ),
     };
-    with_index_recovery(location, project_root, index_root, &hints, |root| {
+    with_index_recovery(env, location, project_root, index_root, &hints, |root| {
         read_entry_checked(root, name)
     })
 }
@@ -632,6 +671,7 @@ pub(crate) fn read_entry_recovering(
 /// cache: see
 /// [`with_index_recovery`].
 pub(crate) fn list_all_entries_recovering(
+    env: &Env,
     location: &RegistryLocation,
     project_root: &Utf8Path,
     index_root: Utf8PathBuf,
@@ -642,6 +682,7 @@ pub(crate) fn list_all_entries_recovering(
             .to_string(),
     };
     with_index_recovery(
+        env,
         location,
         project_root,
         index_root,
@@ -704,8 +745,13 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
 
 /// Try to fast-forward an existing index clone. Returns `false` when the
 /// caller should fall back to a fresh clone.
-fn fast_forward_index(index_dir: &Utf8Path) -> bool {
-    git_exec::run_network(&["pull", "--quiet", "--ff-only"], index_dir.as_std_path()).is_ok()
+fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> bool {
+    git_exec::run_network(
+        env,
+        &["pull", "--quiet", "--ff-only"],
+        index_dir.as_std_path(),
+    )
+    .is_ok()
 }
 
 /// Clone the registry index into `target`, replacing anything already there.
@@ -721,7 +767,7 @@ fn fast_forward_index(index_dir: &Utf8Path) -> bool {
 /// this is not reachable in practice today — but a registry `file://` URL
 /// is expected to always be absolute; this isn't enforced beyond
 /// convention.
-fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
+fn clone_index(env: &Env, url: &str, target: &Utf8Path) -> Result<()> {
     // The registry URL can come from the environment or the manifest; screen it
     // with the same rules as a dependency URL so `ext::` and option-lookalikes
     // can't reach `git clone`.
@@ -766,7 +812,7 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
         url,
         target.as_std_path(),
         Some(1),
-        git_exec::network_timeout(),
+        git_exec::network_timeout(env),
     )
     .map_err(|e| {
         miette::miette!(
@@ -855,25 +901,27 @@ fn entry_path(index_root: &Utf8Path, name: &str) -> Result<Utf8PathBuf> {
 /// the requested version is not published. The error lists what *is*
 /// available.
 pub fn resolve_release(
+    env: &Env,
     project_root: &Utf8Path,
     location: &RegistryLocation,
     name: &str,
     version: &str,
 ) -> Result<RegistryRelease> {
-    let release = lookup_release(project_root, location, name, version)?;
+    let release = lookup_release(env, project_root, location, name, version)?;
     check_release_url(location, name, &release)?;
     Ok(release)
 }
 
 fn lookup_release(
+    env: &Env,
     project_root: &Utf8Path,
     location: &RegistryLocation,
     name: &str,
     version: &str,
 ) -> Result<RegistryRelease> {
     // First attempt: whatever index is already on disk.
-    let index_root = ensure_index(location, project_root, false)?;
-    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
+    let index_root = ensure_index(env, location, project_root, false)?;
+    if let (_, Some(entry)) = read_entry_recovering(env, location, project_root, index_root, name)?
         && let Some(release) = entry.find_version(version)
     {
         return Ok(release.clone());
@@ -884,8 +932,8 @@ fn lookup_release(
         name,
         version, "Registry lookup miss, refreshing index and retrying"
     );
-    let index_root = ensure_index(location, project_root, true)?;
-    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
+    let index_root = ensure_index(env, location, project_root, true)?;
+    let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -957,22 +1005,24 @@ fn check_release_url(
 /// the package has no published releases. The error lists what packages the
 /// index does have.
 pub fn resolve_latest_release(
+    env: &Env,
     project_root: &Utf8Path,
     location: &RegistryLocation,
     name: &str,
 ) -> Result<RegistryRelease> {
-    let release = lookup_latest_release(project_root, location, name)?;
+    let release = lookup_latest_release(env, project_root, location, name)?;
     check_release_url(location, name, &release)?;
     Ok(release)
 }
 
 fn lookup_latest_release(
+    env: &Env,
     project_root: &Utf8Path,
     location: &RegistryLocation,
     name: &str,
 ) -> Result<RegistryRelease> {
-    let index_root = ensure_index(location, project_root, false)?;
-    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
+    let index_root = ensure_index(env, location, project_root, false)?;
+    if let (_, Some(entry)) = read_entry_recovering(env, location, project_root, index_root, name)?
         && let Some(release) = entry.latest_version()
     {
         return Ok(release.clone());
@@ -980,8 +1030,8 @@ fn lookup_latest_release(
 
     // Miss — refresh the index once and retry before failing.
     debug!(name, "Registry lookup miss, refreshing index and retrying");
-    let index_root = ensure_index(location, project_root, true)?;
-    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
+    let index_root = ensure_index(env, location, project_root, true)?;
+    let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -1583,9 +1633,11 @@ git = "g"
 
     #[test]
     fn test_ensure_index_local_dir_passthrough() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let resolved = ensure_index(
+            env,
             &RegistryLocation::LocalDir(root.clone()),
             &utf8(&project),
             false,
@@ -1625,19 +1677,25 @@ git = "g"
 
     #[test]
     fn test_ensure_index_clones_git_registry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
 
-        let index_root =
-            ensure_index(&RegistryLocation::Git(url.clone()), &project_root, false).unwrap();
+        let index_root = ensure_index(
+            env,
+            &RegistryLocation::Git(url.clone()),
+            &project_root,
+            false,
+        )
+        .unwrap();
 
         // The clone lands in the cache root keyed by the registry URL —
         // never inside the project's `_build/` — so N projects pointing at
         // the same registry URL share one clone instead of each cloning it
         // separately.
-        let cache_root = registry_cache_root(&url, &project_root);
+        let cache_root = registry_cache_root(env, &url, &project_root);
         assert_eq!(cache_root, cache.path().join(cache_key(&url)));
         assert_eq!(index_root, cache_root.join("index"));
         assert!(
@@ -1653,6 +1711,7 @@ git = "g"
 
     #[test]
     fn test_isolated_registry_cache_is_removed_on_drop() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // `test_ensure_index_clones_git_registry` proves clones land under
         // `cache.path()`; this checks that the root itself goes away. A
         // plain file stands in for the clone, whose read-only git objects
@@ -1660,7 +1719,7 @@ git = "g"
         let cache = IsolatedRegistryCache::new();
         let root = cache.path().to_path_buf();
         let project = TempDir::new().unwrap();
-        let cache_root = registry_cache_root("https://example.test/registry", &utf8(&project));
+        let cache_root = registry_cache_root(env, "https://example.test/registry", &utf8(&project));
         assert!(cache_root.starts_with(&root), "{cache_root}");
         std::fs::create_dir_all(&cache_root).unwrap();
         std::fs::write(cache_root.join("marker"), "x").unwrap();
@@ -1676,11 +1735,13 @@ git = "g"
     #[test]
     #[should_panic(expected = "without an isolated cache root")]
     fn test_ensure_index_git_without_isolated_cache_panics_in_tests() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The BT-3900 guard: a test that forgets `IsolatedRegistryCache`
         // fails loudly rather than cloning into the real user-level cache.
         // It fires before any lock file or clone is created.
         let project = TempDir::new().unwrap();
         let _ = ensure_index(
+            env,
             &RegistryLocation::Git("https://example.test/registry".to_string()),
             &utf8(&project),
             false,
@@ -1689,12 +1750,13 @@ git = "g"
 
     #[test]
     fn test_resolve_release_through_git_registry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::Git(url);
 
-        let release = resolve_release(&utf8(&project), &location, "yaml", "0.2.1").unwrap();
+        let release = resolve_release(env, &utf8(&project), &location, "yaml", "0.2.1").unwrap();
         assert_eq!(release.tag, "release-0.2.1");
     }
 
@@ -1703,19 +1765,20 @@ git = "g"
     /// fast-forward would not do: git sees nothing to pull.
     #[test]
     fn test_resolve_release_recovers_a_corrupt_cached_entry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let location = RegistryLocation::Git(url);
 
-        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let index_root = ensure_index(env, &location, &project_root, false).unwrap();
         let entry = index_root.join("packages/yaml.toml");
         std::fs::write(&entry, "garbage\n\u{0}\u{ff}").unwrap();
 
-        let release = resolve_release(&project_root, &location, "yaml", "0.2.1").unwrap();
+        let release = resolve_release(env, &project_root, &location, "yaml", "0.2.1").unwrap();
         assert_eq!(release.tag, "release-0.2.1");
-        let latest = resolve_latest_release(&project_root, &location, "yaml").unwrap();
+        let latest = resolve_latest_release(env, &project_root, &location, "yaml").unwrap();
         assert_eq!(latest.version, "0.2.1");
         assert!(
             std::fs::read_to_string(&entry)
@@ -1729,10 +1792,12 @@ git = "g"
     /// after a fresh clone; the hint says so, rather than "delete the cache".
     #[test]
     fn test_resolve_release_bad_upstream_entry_says_the_registry_is_at_fault() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", "garbage =")]);
         let project = TempDir::new().unwrap();
         let err = resolve_release(
+            env,
             &utf8(&project),
             &RegistryLocation::Git(url),
             "yaml",
@@ -1750,9 +1815,11 @@ git = "g"
     /// files, not a cache) is an error naming it, with a hint.
     #[test]
     fn test_resolve_release_corrupt_local_entry_has_a_hint() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", "garbage =")]);
         let project = TempDir::new().unwrap();
         let err = resolve_release(
+            env,
             &utf8(&project),
             &RegistryLocation::LocalDir(root),
             "yaml",
@@ -1771,18 +1838,19 @@ git = "g"
     /// corrupt cached entry the same way a single lookup does.
     #[test]
     fn test_list_all_entries_recovering_recovers_a_corrupt_cached_entry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let location = RegistryLocation::Git(url);
 
-        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let index_root = ensure_index(env, &location, &project_root, false).unwrap();
         let entry = index_root.join("packages/yaml.toml");
         std::fs::write(&entry, "garbage\n\u{0}\u{ff}").unwrap();
 
         let (_, entries) =
-            list_all_entries_recovering(&location, &project_root, index_root).unwrap();
+            list_all_entries_recovering(env, &location, &project_root, index_root).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "yaml");
         assert!(
@@ -1797,11 +1865,17 @@ git = "g"
     /// corrupt one is re-cloned there too, as `deps` does for one entry.
     #[test]
     fn test_registry_site_recovers_a_corrupt_cached_entry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
-        let index_root =
-            ensure_index(&RegistryLocation::Git(url.clone()), &utf8(&project), false).unwrap();
+        let index_root = ensure_index(
+            env,
+            &RegistryLocation::Git(url.clone()),
+            &utf8(&project),
+            false,
+        )
+        .unwrap();
         std::fs::write(
             index_root.join("packages/yaml.toml"),
             "garbage\n\u{0}\u{ff}",
@@ -1810,7 +1884,7 @@ git = "g"
 
         let out = TempDir::new().unwrap();
         let out_dir = utf8(&out).join("site");
-        crate::commands::registry::run_site(&url, out_dir.as_str()).unwrap();
+        crate::commands::registry::run_site(env, &url, out_dir.as_str()).unwrap();
         assert!(out_dir.join("index.html").is_file());
     }
 
@@ -1818,17 +1892,18 @@ git = "g"
     /// clone, say) is re-cloned by a listing too.
     #[test]
     fn test_list_all_entries_recovering_recovers_a_missing_packages_dir() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let location = RegistryLocation::Git(url);
 
-        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let index_root = ensure_index(env, &location, &project_root, false).unwrap();
         std::fs::remove_dir_all(index_root.join("packages")).unwrap();
 
         let (_, entries) =
-            list_all_entries_recovering(&location, &project_root, index_root).unwrap();
+            list_all_entries_recovering(env, &location, &project_root, index_root).unwrap();
         assert_eq!(entries.len(), 1);
     }
 
@@ -1852,9 +1927,11 @@ git = "g"
     /// listing as from a lookup.
     #[test]
     fn test_list_all_entries_recovering_corrupt_local_entry_has_a_hint() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", "garbage =")]);
         let project = TempDir::new().unwrap();
         let err = list_all_entries_recovering(
+            env,
             &RegistryLocation::LocalDir(root.clone()),
             &utf8(&project),
             root,
@@ -1873,13 +1950,15 @@ git = "g"
     #[test]
     fn test_unreadable_cached_entry_is_not_recloned() {
         use std::os::unix::fs::PermissionsExt as _;
+
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let location = RegistryLocation::Git(url);
 
-        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let index_root = ensure_index(env, &location, &project_root, false).unwrap();
         let entry = index_root.join("packages/yaml.toml");
         std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read(&entry).is_ok() {
@@ -1890,7 +1969,7 @@ git = "g"
         let marker = index_root.join("marker");
         std::fs::write(&marker, "").unwrap();
 
-        let err = read_entry_recovering(&location, &project_root, index_root.clone(), "yaml")
+        let err = read_entry_recovering(env, &location, &project_root, index_root.clone(), "yaml")
             .unwrap_err();
         std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(format!("{err:?}").contains("yaml.toml"), "{err:?}");
@@ -1925,6 +2004,7 @@ git = "g"
     /// A newly published version is picked up by the miss-then-refresh retry.
     #[test]
     fn test_resolve_release_refresh_picks_up_new_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
@@ -1932,7 +2012,7 @@ git = "g"
         let location = RegistryLocation::Git(url);
 
         // Populate the local clone at the current index state.
-        resolve_release(&project_root, &location, "yaml", "0.2.1").unwrap();
+        resolve_release(env, &project_root, &location, "yaml", "0.2.1").unwrap();
 
         // Publish 0.3.0 upstream.
         let mut updated = YAML_ENTRY.to_string();
@@ -1942,7 +2022,7 @@ git = "g"
         run_git(repo.path(), &["add", "."]);
         run_git(repo.path(), &["commit", "-m", "publish 0.3.0"]);
 
-        let release = resolve_release(&project_root, &location, "yaml", "0.3.0").unwrap();
+        let release = resolve_release(env, &project_root, &location, "yaml", "0.3.0").unwrap();
         assert_eq!(release.version, "0.3.0");
         assert_eq!(release.tag, "v0.3.0");
     }
@@ -1951,20 +2031,21 @@ git = "g"
     /// intact rather than deleting it and failing.
     #[test]
     fn test_failed_refresh_keeps_existing_index() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let location = RegistryLocation::Git(url.clone());
 
-        resolve_release(&project_root, &location, "yaml", "0.2.1").unwrap();
-        let cache_root = registry_cache_root(&url, &project_root);
+        resolve_release(env, &project_root, &location, "yaml", "0.2.1").unwrap();
+        let cache_root = registry_cache_root(env, &url, &project_root);
         let index_dir = cache_root.join("index");
         assert!(index_dir.join("packages/yaml.toml").is_file());
 
         // Destroy the remote, then force a refresh via a lookup miss.
         repo.close().unwrap();
-        let err = resolve_release(&project_root, &location, "yaml", "9.9.9").unwrap_err();
+        let err = resolve_release(env, &project_root, &location, "yaml", "9.9.9").unwrap_err();
 
         // The failure is about the missing version, not a broken registry, and
         // the cached index survives for the next build.
@@ -1977,11 +2058,13 @@ git = "g"
 
     #[test]
     fn test_ensure_index_rejects_dangerous_registry_url() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // `ensure_git_index` takes the cache lock before validating the URL,
         // so even this rejected URL needs an isolated cache root.
         let _cache = IsolatedRegistryCache::new();
         let project = TempDir::new().unwrap();
         let err = ensure_index(
+            env,
             &RegistryLocation::Git("ext::sh -c 'touch /tmp/pwned'".to_string()),
             &utf8(&project),
             false,
@@ -1992,9 +2075,11 @@ git = "g"
 
     #[test]
     fn test_ensure_index_local_dir_without_packages_errors() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         let project = TempDir::new().unwrap();
         let err = ensure_index(
+            env,
             &RegistryLocation::LocalDir(utf8(&dir)),
             &utf8(&project),
             false,
@@ -2005,47 +2090,6 @@ git = "g"
     }
 
     // ── Cache location & locking ────────────────────────────────────────
-
-    /// RAII guard restoring an environment variable's previous value on drop.
-    /// Callers must serialize tests using this with `#[serial(env_var)]`.
-    struct EnvVarGuard {
-        key: &'static str,
-        prev: Option<String>,
-    }
-
-    impl EnvVarGuard {
-        /// SAFETY: caller must ensure tests using this are `#[serial(env_var)]`.
-        unsafe fn set(key: &'static str, value: &str) -> Self {
-            let prev = std::env::var(key).ok();
-            // SAFETY: caller ensures tests are serialized.
-            unsafe {
-                std::env::set_var(key, value);
-            }
-            Self { key, prev }
-        }
-
-        /// SAFETY: caller must ensure tests using this are `#[serial(env_var)]`.
-        unsafe fn unset(key: &'static str) -> Self {
-            let prev = std::env::var(key).ok();
-            // SAFETY: caller ensures tests are serialized.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, prev }
-        }
-    }
-
-    impl Drop for EnvVarGuard {
-        fn drop(&mut self) {
-            // SAFETY: test cleanup — restores previous env var state.
-            unsafe {
-                match &self.prev {
-                    Some(val) => std::env::set_var(self.key, val),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
 
     #[test]
     fn test_cache_key_is_stable_and_differs_by_url() {
@@ -2066,63 +2110,58 @@ git = "g"
         assert_eq!(cache_key("https://example.test/a"), "37f58c3315be7800");
     }
 
+    /// An environment holding only the cache-dir override (and a private
+    /// `BEAMTALK_HOME`, so the shared-cache fallback never touches the real
+    /// user cache).
+    fn cache_env(cache_dir: Option<&str>, home: &Path) -> Env {
+        let env = Env::from_pairs([("BEAMTALK_HOME", home.as_os_str())]);
+        match cache_dir {
+            Some(dir) => env.with(REGISTRY_CACHE_DIR_ENV_VAR, dir),
+            None => env,
+        }
+    }
+
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_env_var_override() {
         let project = TempDir::new().unwrap();
         let override_dir = TempDir::new().unwrap();
-        // SAFETY: serialized via #[serial(env_var)].
-        let _guard = unsafe {
-            EnvVarGuard::set(
-                REGISTRY_CACHE_DIR_ENV_VAR,
-                override_dir.path().to_str().unwrap(),
-            )
-        };
+        let home = TempDir::new().unwrap();
+        let env = cache_env(override_dir.path().to_str(), home.path());
 
         let url = "https://example.test/registry";
-        let cache_root = registry_cache_root(url, &utf8(&project));
+        let cache_root = registry_cache_root(&env, url, &utf8(&project));
         assert_eq!(cache_root, utf8(&override_dir).join(cache_key(url)));
     }
 
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_env_var_override_keys_by_url() {
         // Two different registries pointing at the same override root (e.g.
         // a team-wide mount) must not clobber each other's `index/`.
         let project = TempDir::new().unwrap();
         let override_dir = TempDir::new().unwrap();
-        // SAFETY: serialized via #[serial(env_var)].
-        let _guard = unsafe {
-            EnvVarGuard::set(
-                REGISTRY_CACHE_DIR_ENV_VAR,
-                override_dir.path().to_str().unwrap(),
-            )
-        };
+        let home = TempDir::new().unwrap();
+        let env = cache_env(override_dir.path().to_str(), home.path());
 
         let project_root = utf8(&project);
-        let root_a = registry_cache_root("https://example.test/registry-a", &project_root);
-        let root_b = registry_cache_root("https://example.test/registry-b", &project_root);
+        let root_a = registry_cache_root(&env, "https://example.test/registry-a", &project_root);
+        let root_b = registry_cache_root(&env, "https://example.test/registry-b", &project_root);
         assert_ne!(root_a, root_b);
         assert!(root_a.starts_with(utf8(&override_dir)));
         assert!(root_b.starts_with(utf8(&override_dir)));
     }
 
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_relative_env_var_override_resolves_against_project_root() {
         // A relative override must resolve against `project_root`,
         // not the process cwd — matching how a relative `BEAMTALK_REGISTRY`/
         // `[registry] url` already resolves (see `classify_location`).
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
-        // SAFETY: serialized via #[serial(env_var)].
-        let _guard = unsafe { EnvVarGuard::set(REGISTRY_CACHE_DIR_ENV_VAR, "_build/registry") };
+        let home = TempDir::new().unwrap();
+        let env = cache_env(Some("_build/registry"), home.path());
 
         let url = "https://example.test/registry";
-        let cache_root = registry_cache_root(url, &project_root);
+        let cache_root = registry_cache_root(&env, url, &project_root);
         assert_eq!(
             cache_root,
             project_root.join("_build/registry").join(cache_key(url))
@@ -2130,8 +2169,8 @@ git = "g"
     }
 
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var, cwd)]
+    // serial: with_cwd changes the process-wide working directory
+    #[serial_test::serial(cwd)]
     fn test_registry_cache_root_relative_env_var_override_ignores_process_cwd() {
         // Regression: the CLI and the LSP server can run with
         // different working directories. If a relative override resolved
@@ -2143,29 +2182,29 @@ git = "g"
         let project = TempDir::new().unwrap();
         let project_root = utf8(&project);
         let elsewhere = TempDir::new().unwrap();
-        // SAFETY: serialized via #[serial(env_var, cwd)].
-        let _env_guard = unsafe { EnvVarGuard::set(REGISTRY_CACHE_DIR_ENV_VAR, "_build/registry") };
+        let home = TempDir::new().unwrap();
+        let env = cache_env(Some("_build/registry"), home.path());
         let url = "https://example.test/registry";
 
-        let from_project_root_cwd =
-            with_cwd(&project_root, || registry_cache_root(url, &project_root));
-        let from_elsewhere_cwd =
-            with_cwd(elsewhere.path(), || registry_cache_root(url, &project_root));
+        let from_project_root_cwd = with_cwd(&project_root, || {
+            registry_cache_root(&env, url, &project_root)
+        });
+        let from_elsewhere_cwd = with_cwd(elsewhere.path(), || {
+            registry_cache_root(&env, url, &project_root)
+        });
 
         assert_eq!(from_project_root_cwd, from_elsewhere_cwd);
     }
 
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_blank_env_var_falls_back_to_shared_cache() {
         let project = TempDir::new().unwrap();
-        // SAFETY: serialized via #[serial(env_var)].
-        let _guard = unsafe { EnvVarGuard::set(REGISTRY_CACHE_DIR_ENV_VAR, "   ") };
+        let home = TempDir::new().unwrap();
+        let env = cache_env(Some("   "), home.path());
 
         let url = "https://example.test/registry";
         let project_root = utf8(&project);
-        let cache_root = registry_cache_root(url, &project_root);
+        let cache_root = registry_cache_root(&env, url, &project_root);
         assert!(
             !cache_root.starts_with(project_root),
             "a blank override must not be treated as a project-local path: {cache_root}"
@@ -2174,52 +2213,45 @@ git = "g"
     }
 
     #[test]
-    // Reads the home directory (`beamtalk_env::home_dir`, `$HOME` first); serialized against
-    // `test_registry_cache_root_no_home_dir_still_keys_by_url`, which
-    // unsets `$HOME` to exercise the fallback path.
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_shared_across_projects() {
         // Two different projects pointing at the same registry URL must
         // resolve to the *same* cache directory — that sharing is the whole
         // point of the shared cache.
         let project_a = TempDir::new().unwrap();
         let project_b = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let env = cache_env(None, home.path());
         let url = "https://example.test/shared-registry";
 
         assert_eq!(
-            registry_cache_root(url, &utf8(&project_a)),
-            registry_cache_root(url, &utf8(&project_b))
+            registry_cache_root(&env, url, &utf8(&project_a)),
+            registry_cache_root(&env, url, &utf8(&project_b))
         );
     }
 
     #[test]
-    // See serialization note on `test_registry_cache_root_shared_across_projects`.
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_differs_by_url() {
         let project = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let env = cache_env(None, home.path());
         assert_ne!(
-            registry_cache_root("https://example.test/one", &utf8(&project)),
-            registry_cache_root("https://example.test/two", &utf8(&project))
+            registry_cache_root(&env, "https://example.test/one", &utf8(&project)),
+            registry_cache_root(&env, "https://example.test/two", &utf8(&project))
         );
     }
 
     #[test]
-    // serial: sets the registry URL / cache-dir override, which the `deps` command group still reads from the process (BT-6056 follow-up)
-    #[serial_test::serial(env_var)]
     fn test_registry_cache_root_no_home_dir_still_keys_by_url() {
         // When the home directory can't be determined (e.g. a minimal
         // sandbox with no $HOME), `registry_cache_root` falls back to a
         // per-project `_build/registry/` root — but that fallback must
         // still key by URL, or switching registries in that environment
         // makes the second registry's clone silently overwrite the first's.
-        // SAFETY: serialized via #[serial(env_var)].
-        let _guard = unsafe { EnvVarGuard::unset("HOME") };
-
         let project = TempDir::new().unwrap();
-        let root_a = registry_cache_root("https://example.test/one", &utf8(&project));
-        let root_b = registry_cache_root("https://example.test/two", &utf8(&project));
+        let root_a =
+            registry_cache_root_from(None, None, "https://example.test/one", &utf8(&project));
+        let root_b =
+            registry_cache_root_from(None, None, "https://example.test/two", &utf8(&project));
         assert_ne!(root_a, root_b);
     }
 
@@ -2228,6 +2260,7 @@ git = "g"
     /// both succeed, and must never see a half-swapped index.
     #[test]
     fn test_concurrent_resolutions_against_same_registry_both_succeed() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let location = RegistryLocation::Git(url);
@@ -2248,7 +2281,8 @@ git = "g"
                         // converging on the same cache directory.
                         let project = TempDir::new().unwrap();
                         let release =
-                            resolve_release(&utf8(&project), &location, "yaml", "0.2.1").unwrap();
+                            resolve_release(env, &utf8(&project), &location, "yaml", "0.2.1")
+                                .unwrap();
                         assert_eq!(release.tag, "release-0.2.1");
                     })
                 })
@@ -2284,11 +2318,12 @@ git = "g"
 
     #[test]
     fn test_resolve_release_hit() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let release = resolve_release(&utf8(&project), &location, "yaml", "0.2.1").unwrap();
+        let release = resolve_release(env, &utf8(&project), &location, "yaml", "0.2.1").unwrap();
         assert_eq!(release.version, "0.2.1");
         assert_eq!(release.git, "https://example.test/yaml");
         assert_eq!(release.tag, "release-0.2.1");
@@ -2296,6 +2331,7 @@ git = "g"
 
     #[test]
     fn test_resolve_release_rejects_insecure_and_local_urls_from_index() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let project = TempDir::new().unwrap();
         for (url, why) in [
             ("http://example.test/yaml", "http"),
@@ -2311,30 +2347,32 @@ git = "g"
             assert!(is_local_registry(&local));
             assert!(!is_local_registry(&remote_like));
 
-            let err = resolve_release(&utf8(&project), &local, "yaml", "0.1.0");
+            let err = resolve_release(env, &utf8(&project), &local, "yaml", "0.1.0");
             assert_eq!(err.is_ok(), why == "file", "{url}: {err:?}");
-            let err = resolve_latest_release(&utf8(&project), &local, "yaml");
+            let err = resolve_latest_release(env, &utf8(&project), &local, "yaml");
             assert_eq!(err.is_ok(), why == "file", "{url}: {err:?}");
         }
     }
 
     #[test]
     fn test_resolve_release_defaults_tag_from_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let release = resolve_release(&utf8(&project), &location, "yaml", "0.1.0").unwrap();
+        let release = resolve_release(env, &utf8(&project), &location, "yaml", "0.1.0").unwrap();
         assert_eq!(release.tag, "v0.1.0");
     }
 
     #[test]
     fn test_resolve_release_unknown_package_lists_available() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let err = resolve_release(&utf8(&project), &location, "json", "1.0.0").unwrap_err();
+        let err = resolve_release(env, &utf8(&project), &location, "json", "1.0.0").unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("not found in the registry"), "{msg}");
         assert!(
@@ -2370,11 +2408,12 @@ git = "g"
 
     #[test]
     fn test_resolve_release_unknown_version_lists_versions() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let err = resolve_release(&utf8(&project), &location, "yaml", "9.9.9").unwrap_err();
+        let err = resolve_release(env, &utf8(&project), &location, "yaml", "9.9.9").unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("Available versions"), "{msg}");
         assert!(msg.contains("0.2.1"), "{msg}");
@@ -2424,22 +2463,24 @@ git = "g"
 
     #[test]
     fn test_resolve_latest_release_hit() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let release = resolve_latest_release(&utf8(&project), &location, "yaml").unwrap();
+        let release = resolve_latest_release(env, &utf8(&project), &location, "yaml").unwrap();
         assert_eq!(release.version, "0.2.1");
         assert_eq!(release.tag, "release-0.2.1");
     }
 
     #[test]
     fn test_resolve_latest_release_unknown_package_lists_available() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let err = resolve_latest_release(&utf8(&project), &location, "json").unwrap_err();
+        let err = resolve_latest_release(env, &utf8(&project), &location, "json").unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("not found in the registry"), "{msg}");
         assert!(
@@ -2450,22 +2491,24 @@ git = "g"
 
     #[test]
     fn test_resolve_latest_release_no_published_versions() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_dir, root) = make_index(&[("empty", "name = \"empty\"\n")]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::LocalDir(root);
 
-        let err = resolve_latest_release(&utf8(&project), &location, "empty").unwrap_err();
+        let err = resolve_latest_release(env, &utf8(&project), &location, "empty").unwrap_err();
         assert!(flat_err(&err).contains("no published versions"), "{err:?}");
     }
 
     #[test]
     fn test_resolve_latest_release_through_git_registry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let _cache = IsolatedRegistryCache::new();
         let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
         let project = TempDir::new().unwrap();
         let location = RegistryLocation::Git(url);
 
-        let release = resolve_latest_release(&utf8(&project), &location, "yaml").unwrap();
+        let release = resolve_latest_release(env, &utf8(&project), &location, "yaml").unwrap();
         assert_eq!(release.version, "0.2.1");
     }
 

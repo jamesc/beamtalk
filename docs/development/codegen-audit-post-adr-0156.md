@@ -456,6 +456,17 @@ real cause is the value-type field-write guard (`LoopGuards::field_writes_need_s
 - **Lines freed after this step alone.** About **0**. The guard narrows, nothing becomes unreachable
   (measured: one line changed, no dead-code warning). The code goes with step 3.
 
+**Progress (BT-6096, letrec half).** The six letrec loops are `DirectParams` now. The prototype's `bad argument`
+was real missing lowering: the direct-params emitters (`generate_counted_stateful_loop_direct`,
+`generate_while_loop_direct`) never captured the loop's family parameter, so a body that bound `Self1` had no
+`Self` fun parameter, no `produces` entry and no third slot in the exit tuple, while the loop's consumer read
+`element(3, ...)`. They now capture `capture_loop_family_params`, extend `produces` with the `Gensym`-seeded
+family parameter (`carried_family_produces`, shared with the `StateAcc` letrec) and hand `Self` back in the
+exit tuple (`generate_exit_stateacc`). `VerifyError::DirectParamsFamilyNotCarried` is the invariant ("a loop's
+carried families are those its condition and body produce, in every threading mode"); it failed on the six
+repro loops before the lowering and is proved over `value_type_letrec_self_corpus.rs`. The fold half
+(`TupleAccWithFamily`) is the follow-up in the same issue.
+
 #### `NoThreadedLocals` (54): step 3
 
 ```beamtalk
@@ -467,6 +478,22 @@ r := self take: (#(1, 2, 3) do: [:e | self.m := self.m + e])
 The body writes a field and no outer local. `select_direct_params` and `select_tuple_acc` both
 return `false` when `threaded_locals` is empty, and the fold carries `Self` through a `{Acc, Self}` map.
 
+- **Status: done (BT-6097; lowering #6344, deletion this change).** Census: value-type
+  `NoThreadedLocals` 54 to 0. Value-type `ConditionStateEffects` reads 64, not 55: nine loops whose
+  *condition* writes a field and whose body threads nothing were labelled `NoThreadedLocals`
+  because that check ran first; they are `StateAcc` for the condition, as before. The
+  gate slots: `SELF_THREADING_FOLDS` is unchanged (`do:`, `collect:`, `inject:into:`); every other
+  fold (`select:`, `reject:`, `detect:`, `detect:ifNone:`, `takeWhile:`, `dropWhile:`, `partition:`,
+  `anySatisfy:`, `allSatisfy:`, `count:`, `flatMap:`, `groupBy:`) keeps the structured
+  `FieldAssignmentInUnsupportedBlock` rejection of a field write, with a local or without
+  (`value_type_self_only_corpus.rs`). Deleted: `LoopGuards`, `BodyEffects`, `select_direct_params`,
+  `select_tuple_acc`, `determine_fallback_reason`, `diagnose_guard_failure` (replaced by the 60-line
+  `ModeChoice::select`), five `StateAccFallbackReason` variants, `StateAccLoopForLiftedGuard`,
+  `NestedStateAccFallbackUnderDirectParams`, `carries_family`, the three guard faults and most of
+  `check_class_method_mode` (now one rule: outside the REPL a `StateAcc` node is
+  `ConditionStateEffects`). Production lines out: 769 deleted, 147 added, **622 net** (test code:
+  2,282 deleted, 430 added; `no_state_acc_corpus.rs` replaces the two guard corpora, 1,167 lines).
+  The text below is the plan as measured before the change.
 - **Replacement ("self in the tuple accumulator").** A value type's `self` is immutable, so a field write
   is a rebinding. The loop carries a zero-local `DirectParams` loop with a `SelfVt` parameter, and a fold
   carries a tuple with the `Self` slot only. This is step 2's shape with zero locals; do it in the same

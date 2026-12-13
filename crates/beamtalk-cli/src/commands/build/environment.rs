@@ -128,10 +128,11 @@ pub(crate) fn is_package_build(path: &str) -> bool {
 /// Returns an error if the lock cannot be taken (see
 /// [`crate::commands::dir_lock::lock_project_build`]).
 pub(crate) fn lock_package_build(
+    env: &Env,
     path: &str,
 ) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
     if is_package_build(path) {
-        crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
+        crate::commands::dir_lock::lock_project_build(env, &project_root_of(path)).map(Some)
     } else {
         Ok(None)
     }
@@ -174,10 +175,10 @@ impl CheckBuildLock {
 ///
 /// Returns an error if the lock cannot be taken for a package build (see
 /// [`crate::commands::dir_lock::lock_project_build`]).
-pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
+pub(crate) fn lock_check_build(env: &Env, path: &str) -> Result<CheckBuildLock> {
     if is_package_build(path) {
         return Ok(CheckBuildLock {
-            lock: lock_package_build(path)?,
+            lock: lock_package_build(env, path)?,
             run_native_step: true,
         });
     }
@@ -188,7 +189,7 @@ pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
             run_native_step: false,
         });
     }
-    match crate::commands::dir_lock::lock_project_build(&root) {
+    match crate::commands::dir_lock::lock_project_build(env, &root) {
         Ok(lock) => Ok(CheckBuildLock {
             lock: Some(lock),
             run_native_step: true,
@@ -283,7 +284,7 @@ pub(crate) fn resolve_and_validate_dependencies(
     // Uses staleness detection: no-op when lockfile is fresh and deps are compiled.
     // Otherwise resolves the full transitive graph in topological order.
     let resolved_deps = if build_env.pkg_manifest().is_some() {
-        crate::commands::deps::ensure_deps_resolved(&build_env.project_root, options)?
+        crate::commands::deps::ensure_deps_resolved(env, &build_env.project_root, options)?
     } else {
         Vec::new()
     };

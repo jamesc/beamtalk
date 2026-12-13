@@ -239,11 +239,13 @@ fn test_internal_alias_resolves_cross_file_within_stdlib() {
         current_package: Some("not_stdlib".into()),
         ..options.clone()
     };
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_aliases(pre_loaded_aliases);
     let result = beamtalk_core::semantic_analysis::analyse_full(
         &module_b,
         beamtalk_core::semantic_analysis::AnalysisContext::default()
             .with_options(&mismatched)
-            .with_pre_loaded_aliases(pre_loaded_aliases.clone()),
+            .with_package(&package),
     );
     assert!(
         !result.alias_registry.has_alias("Direction"),
@@ -255,7 +257,7 @@ fn test_internal_alias_resolves_cross_file_within_stdlib() {
         &module_b,
         beamtalk_core::semantic_analysis::AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_aliases(pre_loaded_aliases),
+            .with_package(&package),
     );
     assert!(
         result.alias_registry.has_alias("Direction"),
@@ -359,11 +361,13 @@ fn test_cross_file_protocol_resolution_seeds_pre_loaded_protocols() {
     let tokens_b = beamtalk_core::source_analysis::lex_with_eof(&source_b);
     let (module_b, _diags) = beamtalk_core::source_analysis::parse(tokens_b);
 
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_protocols(protocol_infos);
     let result = beamtalk_core::semantic_analysis::analyse_full(
         &module_b,
         beamtalk_core::semantic_analysis::AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_protocols(protocol_infos),
+            .with_package(&package),
     );
     assert!(
         result.protocol_registry.has_protocol("ProtocolFixtureA"),

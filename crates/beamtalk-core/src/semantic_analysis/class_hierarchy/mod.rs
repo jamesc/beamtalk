@@ -48,7 +48,7 @@ thread_local! {
     /// [`ClassHierarchy::build_with_options`] (which [`ClassHierarchy::build`]
     /// delegates to) — the from-scratch hierarchy construction pass. Used by a
     /// codegen test to verify that a driver threading an `AnalysisResult` into
-    /// codegen via `CodegenOptions::with_analysis` doesn't trigger a second
+    /// codegen via `generate_analysed_module` doesn't trigger a second
     /// build. `#[cfg(any(test, feature = "test"))]` — compiled out of plain
     /// release/production builds (ADR 0117 Decision step 5): the `feature =
     /// "test"` half exists because the codegen test that reads this lives in
@@ -715,6 +715,38 @@ impl ClassHierarchy {
         // Only the inserted classes need indexing; builtin indexes stay (BT-5910).
         self.reindex_classes(inserted.iter());
         !inserted.is_empty()
+    }
+    /// [`Self::add_from_beam_meta`] for classes that are already shared: each
+    /// entry is added as another pointer to the same `ClassInfo`, never a copy
+    /// (the package's classes are folded into every file's hierarchy this way,
+    /// see [`PackageContext`](crate::semantic_analysis::PackageContext)). Same
+    /// rules: builtins and names already present are skipped.
+    pub fn add_shared_classes<'a>(
+        &mut self,
+        classes: impl IntoIterator<Item = &'a Arc<ClassInfo>>,
+    ) -> bool {
+        let mut inserted: Vec<EcoString> = Vec::new();
+        for info in classes {
+            if !Self::is_builtin_class(&info.name)
+                && self
+                    .classes
+                    .insert_shared_if_vacant(info.name.clone(), Arc::clone(info))
+            {
+                inserted.push(info.name.clone());
+            }
+        }
+        self.reindex_classes(inserted.iter());
+        !inserted.is_empty()
+    }
+    /// Whether this hierarchy's entry for `name` is the very `ClassInfo`
+    /// allocation `shared` points to — i.e. it was folded in by
+    /// [`Self::add_shared_classes`] and not copied since. Not a read of the
+    /// hierarchy for analysis: it records nothing.
+    #[must_use]
+    pub fn shares_class_with(&self, name: &str, shared: &Arc<ClassInfo>) -> bool {
+        self.classes
+            .get_arc_unrecorded(name)
+            .is_some_and(|own| Arc::ptr_eq(own, shared))
     }
     /// Set the `package` field on all non-builtin classes that don't already
     /// have a package assigned (ADR 0071).

@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The workflows are ready for a GitHub merge queue on main (BT-5247).
 
+DORMANT until the organization move (BT-6069): there is no merge queue, so the
+`merge_group` pieces these tests pin have never run. They stay, and these tests
+keep passing, so the queue can be turned on without rework.
+
 In a merge queue every required check must also report on the queue's test
 commit, which GitHub builds and announces with a `merge_group` event. These
 tests pin that:

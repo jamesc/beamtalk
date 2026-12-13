@@ -98,7 +98,7 @@ fn codegen_hints_are_surfaced_only_on_request() {
 ///
 /// BT-6013: the loop is one that still falls back in a cell scope: its
 /// *condition* sends to `self` (`ConditionStateEffects`). A self-send in the
-/// loop *body* no longer does (`LoopGuards`).
+/// loop *body* no longer does (`ModeChoice`).
 #[test]
 fn stateacc_fallback_hint_is_surfaced_on_request() {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(concat!(

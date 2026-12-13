@@ -8,6 +8,7 @@
 //! Distinct from `beamtalk deps` (consuming a registry dependency): these
 //! commands render the registry index itself into a browsable static site.
 
+use beamtalk_cli::env::Env;
 use clap::Subcommand;
 use miette::Result;
 
@@ -33,8 +34,8 @@ pub enum RegistryCommand {
 }
 
 /// Run the given registry subcommand.
-pub fn run(command: RegistryCommand) -> Result<()> {
+pub fn run(env: &Env, command: RegistryCommand) -> Result<()> {
     match command {
-        RegistryCommand::Site { index, output } => super::run_site(&index, &output),
+        RegistryCommand::Site { index, output } => super::run_site(env, &index, &output),
     }
 }

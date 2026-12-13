@@ -589,18 +589,59 @@ failures, time) and exits non-zero on any failure:
 | `reverse` | the whole suite in reverse module order |
 | `random` | the whole suite in a shuffled order; the seed is printed, `--seed S` reproduces it |
 | `forward` | the whole suite in sorted order (a control for the other two) |
+| `groups` | the whole suite as N fresh nodes at once (BT-6078, below) |
 | `culprit M` | runs `[X, M]` in a fresh node for every other module X and lists the X after which `M` fails: who leaves state behind |
 
 `--only M1,M2` narrows a mode to named modules and `--skip-prepare` reuses the
 existing `_build/test` (debugging only). The check runs nightly (`nightly.yml`,
 job `eunit-isolation`, one job per mode), not on PRs: reverse and random take
-about six minutes each. A failure in `alone` or `reverse` (deterministic, clean
-on main) fails the Nightly run and is triaged like any other main-red. `random`
-(a new seed every night) still finds order dependencies in some seeds, so it is
-reported but does not fail the run yet; reproduce a failing seed with
-`just test-isolation random --seed S`, list its order with `--print-order`, and
-shrink it with `forward --order <modules>` (`--order` runs exactly those modules,
-in that order, in one node) or `culprit <module>`.
+about six minutes each. The job runs four modes: `alone`, `reverse`, `random` and
+`groups`. `forward` and `culprit` are for local debugging and do not run nightly.
+`alone`, `reverse` and `random` are all blocking: a failure fails the Nightly run
+and is triaged like any other main-red. `random` uses a new seed every night. It
+became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
+`groups` is not blocking (below). None of the four gates `publish-nightly`.
+`alone` also fails a module that leaves a bare-started `beamtalk_*` server behind.
+Reproduce a failing seed with `just test-isolation random --seed S`, list its
+order with `--print-order`, and shrink it with `forward --order <modules>`
+(`--order` runs exactly those modules, in that order, in one node) or
+`culprit <module>`.
+
+##### Node groups (BT-6078, ADR 0159 decision 3)
+
+`just test-isolation groups` runs the whole suite as N fresh `erl` nodes at once
+on one runner. `rebar3` starts once, to compile the test build. N is the number of
+cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
+group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
+does not move any other. `--group I` runs only group I of N.
+
+- **The module set** is the one `runtime/rebar.config.script` computes for
+  `rebar3 eunit` (`eunit_tests`, `EunitApps`, `EunitExcluded`) plus the stdlib test
+  suites of `rebar3 eunit --dir=apps/beamtalk_stdlib/test`. The script exposes it as
+  `beamtalk_eunit_modules`; `eunit-isolation.escript` reads it and has no discovery
+  of its own, so every mode (`alone`, `reverse`, `random`, `forward`, `groups`) runs
+  the same modules. `--only` takes a suite or its `M_tests` companion.
+- **Each node has its own working directory**, `runtime/_build/isolation/group_I/cwd`,
+  for the files the test `sys.config` writes by relative path
+  (`beamtalk_test_warnings.log`). The nightly job uploads them all on failure.
+- **A failure** prints the group, the module, `just test-isolation groups --groups N
+  --group I` to rerun the group and `just test-isolation alone --only M` for the module.
+- **Same cases as `rebar3 eunit`:** `just test-isolation-groups-shadow` runs `rebar3
+  eunit` (both halves of `test-runtime`) with `BEAMTALK_EUNIT_SUREFIRE_DIR` set, which
+  makes `rebar.config.script` add a surefire XML per module; then the node groups with
+  `--check-cases DIR`, which compares the multiset of `<testcase name>` of both. A
+  different count or name fails the run and lists the first 20 on each side.
+- **Shadow only.** `just test-runtime` still runs `rebar3 eunit` in one node (BT-6084
+  switches it over). The nightly `eunit-isolation` job has a `groups` leg that runs the
+  shadow recipe with `continue-on-error`, so it is the one leg that cannot fail the
+  night; its result,
+  wall time, per-group table and case check are in the job summary
+  (`runtime/_build/isolation/groups-summary.md`).
+- Windows, `coverage-runtime` and `test-runtime-paths` keep the one-node run.
+
+First measurement (4 local cores, 2026-12-13): `rebar3 eunit` 605s; node groups 183s
+plus 22s for the one `rebar3` start; 14,374 cases, the same names in both. The CI
+runner time is recorded in the pull request for BT-6078.
 
 A test must set up and tear down what it needs and assert its own
 preconditions; never skip or quarantine a test to make this check pass. The
@@ -1093,6 +1134,44 @@ sees another's nodes. The parity suites (`parity`, `diagnostic_parity`,
 `lsp_parity`) are one test binary, so `just test-parity` links once and boots its
 pooled workspace once.
 
+### The OTP window: one version on `main`, all of it nightly (BT-6082, ADR 0159 decision 2)
+
+The BEAM suites are `test-beam`, `test-runtime` and `test-dialyzer`. They are the
+jobs whose result depends on the OTP version; every other suite runs on the OTP in
+`.tool-versions`. `otp-support.toml` declares the window (ADR 0125 §3.1), and the
+`otp-matrix` job turns it into the matrix, with `just otp-matrix` as the one reader.
+
+| Run | OTP versions the BEAM suites run on |
+|-----|-------------------------------------|
+| Pull request | The newest in the window |
+| Pull request that changes `otp-support.toml`, `.tool-versions` or `runtime/rebar.config*` | Every one (the `otp_window` path gate in the `changes` job) |
+| Push to `main` | The newest in the window |
+| Nightly (`nightly.yml`, through `otp-window.yml`) | Every one |
+| Release (`release.yml`) | Every one: it uses the commit's green window run, or runs `otp-window.yml` itself before it creates the release |
+| Manual `ci.yml` dispatch, merge-queue entry | Every one (the queue is off; ADR 0159 open question 9 decides whether the window moves there) |
+
+**What each channel has passed.** A green `main` means one OTP version, not the window.
+
+| Channel | Has passed |
+|---------|------------|
+| A merged pull request, and `main` at any commit | The BEAM suites on the newest OTP in the window; every other suite on the `.tool-versions` OTP |
+| An edge build (`edge.yml`, every merge) | The same as `main`. It has not been tested on the older OTP |
+| A nightly build | The full window, for the commit the nightly ran on (`publish-nightly` waits for `otp-window`) |
+| A release | The full window, for the release commit |
+
+The rule that keeps ADR 0125 §3.3 true (Dialyzer on every supported major before a
+release claims both): a release is cut only from a commit whose full-window run is
+green. `window-gate` in `release.yml` runs `scripts/ci/otp_window_green.py`, which
+reads the commit's `ci.yml`, `nightly.yml` and `otp-window.yml` runs (never a pull
+request's) and needs a successful job for each suite on each OTP in the window. If
+any is missing, or the runs cannot be read, `otp-window` runs the window, and
+`prepare`, which every other release job needs, does not run unless it is green.
+A nightly failure is triaged by `ci-triage.yml`, and the issue names the OTP in the
+failing job (`otp-window-dialyzer (28)`).
+
+The suites' steps are in `.github/actions/beam-suite-{beam,runtime,dialyzer}`, called
+by `ci.yml` and `otp-window.yml` alike, so there is one definition of what each runs.
+
 ### The Linux Rust shards (BT-6076, ADR 0159 step A)
 
 `ci.yml`'s `test-rust` job is one matrix job of nextest shards, `test-rust (1)`
@@ -1144,18 +1223,86 @@ parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
 spends about 5 min on its build), not the ADR's first draft. Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
+### Test timeouts (BT-6079, ADR 0159 decision 4)
+
+A test that runs past its framework's timeout fails the pull request, even if it is correct.
+Both limits sit far above a normal run because shared runners are noisy (run time varies by a
+factor of two between runs of one commit); read them as a ceiling, not a budget.
+
+| Framework | Timeout | Where |
+|---|---|---|
+| Rust (nextest, Linux) | 120 s: a warning at 60 s, terminate after two periods. A hit is a named `TIMEOUT` failure. One value for every Rust test. | `.config/nextest.toml` (macOS and Windows keep their own 10-minute limit; `bt_5648` keeps its own) |
+| Erlang (EUnit) | 5 s per test by default. A raise, `{timeout, N, Fun}`, must be on the allowlist. | `scripts/ci/eunit-timeout-allowlist.txt`, checked by `just lint-eunit-timeouts` |
+| BUnit (`TestCase`) | 30 s per test by default (BT-6080). A test past it is stopped and fails with a `test_timeout` message naming the class, the selector and the limit; the rest of the class still runs. A raise is declared in the test class: `class testTimeouts -> Dictionary => #{#testSlow => 60000}` (milliseconds, keyed by selector). | `beamtalk_test_case:run_test_method/5`; `TestCase class testTimeouts` in `stdlib/src/test_case.bt` |
+
+The slowest BUnit tests were 6.0 s, 5.2 s and 5.0 s when the BUnit timeout landed (measured on a full
+local `just test-bunit` run); every other test of the 10,882 took 1.0 s or less. 30 s is five
+times the slowest, so a noisy runner (a factor of two between runs) cannot reach it. The BUnit timeout
+changes what fails a pull request: a test past it is a failure, not a warning.
+
+**Raising a BUnit timeout.** Prefer making the test faster. If it genuinely needs longer, override the
+class method on the test class and name the selector:
+
+```beamtalk
+TestCase subclass: ReindexTest
+  class testTimeouts -> Dictionary => #{#testFullReindex => 60000}
+```
+
+A value that is not a positive integer is ignored. A timed-out test is killed, so its `tearDown` does
+not run; the processes it linked to die with it. Each test (`setUp`, the test, `tearDown`) runs in its
+own process: it does not see the caller's process dictionary (REPL session context), and a resource
+`setUpOnce` creates that only its owner may write (a `protected` ETS table) cannot be written from a test. The REPL `test` op and `beamtalk test` share the
+runner, so both honour it.
+
+The slowest Rust test on a CI runner was 61 s when this landed. A Rust test that gets near 120 s
+is split, not given a longer limit.
+
+**Adding an EUnit raise.** Prefer no raise: pass a short timeout into the code under test, or
+wait with `beamtalk_test_wait`. If the test really needs more than 5 s, add the `{timeout, N,
+Fun}` and add or bump one line in the allowlist:
+
+```
+eunit-timeout<TAB>runtime/apps/<app>/test/<module>.erl<TAB><N> raises: <why it needs more than 5 s>
+```
+
+The format is `banned-patterns-allowlist.txt`'s, and `N` is the module's exact number of raises
+(one line per module; one reason may cover them all). The lint parses the Erlang forms, so
+comments and strings do not count. A new raise fails it, and so does an entry that lists more
+than the module has: lower the count or delete the line when a raise goes. The lines marked
+`baseline` are the raises that existed when the list was made; shortening them is not yet done.
+`just test-lint-eunit-timeouts` is the lint's self-test.
+
+### Slowest-test summaries and budgets (BT-6080, ADR 0159 decision 4)
+
+A timeout fails; a budget only reports. The EUnit and BUnit CI jobs print their slowest tests to the
+job summary, in the format the Rust jobs use (`scripts/ci/nextest_slowest.py`; one report tool for all
+three), with a row marked `over N s` when it is past its budget. A test over budget never fails the run.
+
+| Layer | Budget | Summary step |
+|---|---|---|
+| EUnit test | 1 s | `Slowest EUnit tests and modules` in `.github/actions/beam-suite-runtime` (rebar3's surefire XML, via `BEAMTALK_EUNIT_SUREFIRE_DIR`) |
+| EUnit module (its tests and fixtures) | 10 s | the same step |
+| BUnit test | 0.5 s | `Slowest BUnit tests` in `.github/actions/beam-suite-beam` (`beamtalk test --junit PATH`) |
+
+To see the same report locally: `just test-bunit --junit bunit.xml`, then
+`python3 scripts/ci/nextest_slowest.py bunit.xml BUnit --unit class --tests 15 --test-budget 0.5`.
+For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
+`just test-ci-ok` runs the script's own tests.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
 it carries their label (BT-4609). Adding the label starts a run, and later
 pushes to a labelled PR re-run it. The exception is `ci:corpus`, which is an
-early-run convenience only: the merge queue runs the corpus tier itself (below).
+the only way to see the corpus tier before a merge. There is no merge queue yet
+(§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
+and nowhere else.
 AGENTS.md (Opt-in CI labels) says when to add each label.
 
 | Label | Workflow | Runs on `main` | Add it when |
 |-------|----------|----------------|-------------|
-| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before queueing: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
+| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before merging: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
@@ -1165,7 +1312,10 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
 pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
-The corpus tier in the merge queue (BT-5915). `ci.yml`'s `changes` job runs
+The corpus tier in the merge queue (BT-5915). **Dormant: there is no merge queue
+yet** (§ Merge queue). Until the queue is on, the corpus tier runs on a push to
+`main` and on a PR with `ci:corpus`; what follows is the design for when it is on.
+`ci.yml`'s `changes` job runs
 `scripts/ci/corpus-gate.sh` over the diff from the queue entry's `base_sha` to
 its test commit, which is the combined change of the entry and every entry
 ahead of it, and emits `corpus`. The `test-corpus` job (two shards, the same
@@ -1216,7 +1366,21 @@ nightly).
 
 ### Merge queue
 
-`main` is merged through a GitHub merge queue (BT-5247). Two PRs can each be
+**Status: not active.** `main` has no merge queue. A personal account cannot have
+one. The queue is off until the repositories move to the `beamtalk-lang`
+organization (BT-6069). A PR merges today on `ci-ok` and `Claude BeamTalk Review`
+alone, with the BEAM suites on one OTP, and the corpus tier is first seen on
+`main`, or earlier on a PR with the `ci:corpus` label.
+
+The queue pieces are dormant, not deleted: the `merge_group` trigger and the
+queue-only `test-corpus` job in `ci.yml`, `scripts/ci/corpus-gate.sh`,
+`claude-review-queue.yml` and `scripts/ci/test_merge_queue.py`. They are tested
+and have never run. What turns the queue on is the last issue in the ADR 0159
+epic (phase 11): once the organization move is done, enable the queue for
+`main` with `ci-ok` and `Claude BeamTalk Review` as its checks, and correct this
+section. Everything below describes the queue as designed, for that day.
+
+`main` is to be merged through a GitHub merge queue (BT-5247). Two PRs can each be
 green against their own base and still break `main` together (BT-5232 and
 BT-5154 did this on 2026-11-25). The queue catches that: it builds a test
 commit of each queued PR on top of `main` and every PR ahead of it, runs the
@@ -1234,7 +1398,7 @@ it re-queues while auto-merge is still on.
 
 | Check | Workflow | On `merge_group` |
 |-------|----------|------------------|
-| `ci-ok` | `ci.yml` | The full Linux suite, as on a push to `main`: every path gate true, every OTP in the window. Not the corpus tier: `corpus.yml` runs on `main` after the merge, and the queue run has only its fixture-reader subset |
+| `ci-ok` | `ci.yml` | The full Linux suite: every path gate true, every OTP in the window (a push to `main` runs the newest only, see § The OTP window). Not the corpus tier: `corpus.yml` runs on `main` after the merge, and the queue run has only its fixture-reader subset |
 | `Claude BeamTalk Review` | `claude-review.yml` on the PR; `claude-review-queue.yml` on `merge_group` | Reports a pass without reviewing: the review already ran on the PR |
 
 No other check may be required. The other workflows a PR starts
@@ -1517,6 +1681,14 @@ mod tests {
 1. Add function to appropriate `*_tests.erl` file
 2. Name it `descriptive_name_test()` (EUnit convention)
 3. Run `cd runtime && rebar3 eunit`
+4. If the module tests path confinement, git operations or anything else whose
+   behaviour differs per OS (canonical paths, case folding, symlinks, line
+   endings), put `-beamtalk_path_sensitive(true).` under its `-module(...)`. `just
+   test-runtime-paths` (run on macOS and Windows by `ci-platforms.yml`) selects
+   modules by that attribute, so there is no list to edit. `just
+   lint-path-test-modules` (part of `lint-repo`) fails on a module whose name
+   contains `path`/`paths`, `git`, `staging` or `workspace_file` and has no
+   attribute; `-beamtalk_path_sensitive(false).` with a comment opts a module out.
 
 ### Adding a Codegen Simulation Test
 

@@ -99,16 +99,20 @@ impl TypeChecker {
     /// module `analyse_full` hands in, so `(e) foo` types as `e foo` and the
     /// [`TypeMap`](super::TypeMap) has no entry for a removed wrapper's span.
     pub fn check_module(&mut self, module: &Module, hierarchy: &ClassHierarchy) {
-        self.check_normalised_module(&crate::ast::normalize::normalised(module), hierarchy);
+        self.check_normalised_module(
+            &crate::ast::normalize::NormalisedModule::new(module),
+            hierarchy,
+        );
     }
 
     /// [`Self::check_module`] on a module whose send operands are already
     /// normalised.
     pub(in crate::semantic_analysis::type_checker) fn check_normalised_module(
         &mut self,
-        module: &Module,
+        module: &crate::ast::normalize::NormalisedModule<'_>,
         hierarchy: &ClassHierarchy,
     ) {
+        let module: &Module = module;
         // Test-only instrumentation — see `CHECK_MODULE_CALL_COUNT`'s doc.
         #[cfg(any(test, feature = "test"))]
         super::CHECK_MODULE_CALL_COUNT.with(|c| c.set(c.get() + 1));

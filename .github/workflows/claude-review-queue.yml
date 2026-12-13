@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Claude Review (merge queue)
 
+# DORMANT until the organization move (BT-6069): there is no merge queue, so
+# this workflow has never run. Kept and tested; do not delete it. It is needed
+# the day the queue is turned on.
+
 # BT-5247: "Claude BeamTalk Review" is a required check on main, so in a merge
 # queue it must also report on the queue's test commit (the `merge_group`
 # event), or the queue stalls. The review already ran, and passed, on the PR,

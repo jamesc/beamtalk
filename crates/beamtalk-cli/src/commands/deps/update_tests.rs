@@ -140,7 +140,8 @@ fn set_deps(root: &Utf8Path, registry: &Registry, deps: &[(&str, &str)]) {
 }
 
 fn resolve(root: &Utf8Path) {
-    resolve_dependency_graph(root, &beamtalk_core::CompilerOptions::default()).unwrap();
+    let env = &beamtalk_cli::env::Env::from_process();
+    resolve_dependency_graph(env, root, &beamtalk_core::CompilerOptions::default()).unwrap();
 }
 
 fn lock(root: &Utf8Path) -> Lockfile {
@@ -172,8 +173,9 @@ fn bumped_transitive() -> (Registry, TempDir, Utf8PathBuf) {
 
 #[test]
 fn update_named_relocks_transitive_dep_bumped_by_new_version() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let (_reg, _dir, root) = bumped_transitive();
-    run_update(&root, Some("a_pkg")).unwrap();
+    run_update(env, &root, Some("a_pkg")).unwrap();
     assert_eq!(locked_version(&root, "a_pkg").as_deref(), Some("2.0.0"));
     assert_eq!(locked_version(&root, "b_pkg").as_deref(), Some("2.0.0"));
     assert_eq!(
@@ -184,8 +186,9 @@ fn update_named_relocks_transitive_dep_bumped_by_new_version() {
 
 #[test]
 fn update_all_relocks_transitive_dep_bumped_by_new_version() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let (_reg, _dir, root) = bumped_transitive();
-    run_update(&root, None).unwrap();
+    run_update(env, &root, None).unwrap();
     assert_eq!(locked_version(&root, "a_pkg").as_deref(), Some("2.0.0"));
     assert_eq!(locked_version(&root, "b_pkg").as_deref(), Some("2.0.0"));
 }
@@ -201,6 +204,7 @@ fn build_after_pin_bump_without_update_still_relocks_transitive() {
 
 #[test]
 fn update_named_removes_transitive_dropped_by_new_version() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("b_pkg", "1.0.0", &[]);
     reg.publish("a_pkg", "1.0.0", &[("b_pkg", "1.0.0")]);
@@ -209,7 +213,7 @@ fn update_named_removes_transitive_dropped_by_new_version() {
     assert!(lock(&root).get("b_pkg").is_some());
 
     set_deps(&root, &reg, &[("a_pkg", "2.0.0")]);
-    run_update(&root, Some("a_pkg")).unwrap();
+    run_update(env, &root, Some("a_pkg")).unwrap();
 
     assert!(
         lock(&root).get("b_pkg").is_none(),
@@ -220,6 +224,7 @@ fn update_named_removes_transitive_dropped_by_new_version() {
 
 #[test]
 fn update_all_removes_transitive_dropped_by_new_version() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("b_pkg", "1.0.0", &[]);
     reg.publish("a_pkg", "1.0.0", &[("b_pkg", "1.0.0")]);
@@ -227,7 +232,7 @@ fn update_all_removes_transitive_dropped_by_new_version() {
     let (_dir, root) = project(&reg, &[("a_pkg", "1.0.0")]);
 
     set_deps(&root, &reg, &[("a_pkg", "2.0.0")]);
-    run_update(&root, None).unwrap();
+    run_update(env, &root, None).unwrap();
 
     assert!(lock(&root).get("b_pkg").is_none());
 }
@@ -235,6 +240,7 @@ fn update_all_removes_transitive_dropped_by_new_version() {
 /// A transitive both A and C need at the same version stays locked as is.
 #[test]
 fn update_named_keeps_shared_transitive_when_requirements_agree() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("b_pkg", "1.0.0", &[]);
     reg.publish("a_pkg", "1.0.0", &[("b_pkg", "1.0.0")]);
@@ -247,7 +253,7 @@ fn update_named_keeps_shared_transitive_when_requirements_agree() {
     reg.move_tag("b_pkg", "1.0.0");
 
     set_deps(&root, &reg, &[("a_pkg", "2.0.0"), ("c_pkg", "1.0.0")]);
-    run_update(&root, Some("a_pkg")).unwrap();
+    run_update(env, &root, Some("a_pkg")).unwrap();
 
     assert_eq!(locked_version(&root, "a_pkg").as_deref(), Some("2.0.0"));
     assert_eq!(entry(&root, "b_pkg"), b_before);
@@ -257,6 +263,7 @@ fn update_named_keeps_shared_transitive_when_requirements_agree() {
 /// policy rejects it, and the lock must be left untouched.
 #[test]
 fn update_named_conflicting_with_other_dependents_fails_and_keeps_lock() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("b_pkg", "1.0.0", &[]);
     reg.publish("b_pkg", "2.0.0", &[]);
@@ -267,7 +274,7 @@ fn update_named_conflicting_with_other_dependents_fails_and_keeps_lock() {
     let lock_before = fs::read_to_string(root.join("beamtalk.lock")).unwrap();
 
     set_deps(&root, &reg, &[("a_pkg", "2.0.0"), ("c_pkg", "1.0.0")]);
-    let err = format!("{:?}", run_update(&root, Some("a_pkg")).unwrap_err());
+    let err = format!("{:?}", run_update(env, &root, Some("a_pkg")).unwrap_err());
 
     assert!(
         err.contains("b_pkg"),
@@ -285,6 +292,7 @@ fn update_named_conflicting_with_other_dependents_fails_and_keeps_lock() {
 /// alone; a bare `update` moves everything.
 #[test]
 fn update_named_leaves_unrelated_entries_but_update_all_moves_them() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("e_pkg", "1.0.0", &[]);
     reg.publish("d_pkg", "1.0.0", &[("e_pkg", "1.0.0")]);
@@ -299,7 +307,7 @@ fn update_named_leaves_unrelated_entries_but_update_all_moves_them() {
     reg.move_tag("e_pkg", "1.0.0");
 
     set_deps(&root, &reg, &[("a_pkg", "2.0.0"), ("d_pkg", "1.0.0")]);
-    run_update(&root, Some("a_pkg")).unwrap();
+    run_update(env, &root, Some("a_pkg")).unwrap();
     assert_eq!(locked_version(&root, "b_pkg").as_deref(), Some("2.0.0"));
     assert_eq!(
         entry(&root, "d_pkg"),
@@ -312,7 +320,7 @@ fn update_named_leaves_unrelated_entries_but_update_all_moves_them() {
         "unrelated transitive moved"
     );
 
-    run_update(&root, None).unwrap();
+    run_update(env, &root, None).unwrap();
     assert_ne!(entry(&root, "d_pkg").resolved_sha, d_before.resolved_sha);
     assert_ne!(entry(&root, "e_pkg").resolved_sha, e_before.resolved_sha);
 }
@@ -320,15 +328,16 @@ fn update_named_leaves_unrelated_entries_but_update_all_moves_them() {
 /// An orphaned entry no dependency reaches is only pruned by a full update.
 #[test]
 fn update_all_prunes_orphans_but_named_update_keeps_them() {
+    let env = &beamtalk_cli::env::Env::from_process();
     let mut reg = Registry::new();
     reg.publish("z_pkg", "1.0.0", &[]);
     reg.publish("a_pkg", "1.0.0", &[]);
     let (_dir, root) = project(&reg, &[("a_pkg", "1.0.0"), ("z_pkg", "1.0.0")]);
     set_deps(&root, &reg, &[("a_pkg", "1.0.0")]);
 
-    run_update(&root, Some("a_pkg")).unwrap();
+    run_update(env, &root, Some("a_pkg")).unwrap();
     assert!(lock(&root).get("z_pkg").is_some());
 
-    run_update(&root, None).unwrap();
+    run_update(env, &root, None).unwrap();
     assert!(lock(&root).get("z_pkg").is_none());
 }

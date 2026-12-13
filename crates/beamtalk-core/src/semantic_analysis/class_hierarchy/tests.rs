@@ -2549,9 +2549,10 @@ fn indirect_value_subclass_incomplete_ancestor_fails_closed_for_new1() {
             info.surface_incomplete = mid_incomplete;
         }
         let module = crate::test_helpers::test_support::parse_bt("Mid subclass: Sub\n");
+        let package = crate::semantic_analysis::PackageContext::new().with_classes(mid_infos);
         let result = crate::semantic_analysis::analyse_full(
             &module,
-            crate::semantic_analysis::AnalysisContext::default().with_pre_loaded_classes(mid_infos),
+            crate::semantic_analysis::AnalysisContext::default().with_package(&package),
         );
         assert!(
             result
@@ -2610,10 +2611,12 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
         "Base subclass: Collide\n  state: y :: Integer = 0\n\n  class y: v => nil\n",
     ));
     let module = crate::test_helpers::test_support::parse_bt("Object subclass: User\n");
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(pre_loaded);
     let h = crate::semantic_analysis::analyse_full(
         &module,
-        crate::semantic_analysis::AnalysisContext::default().with_pre_loaded_classes(pre_loaded),
+        crate::semantic_analysis::AnalysisContext::default().with_package(&package),
     )
+    .result
     .class_hierarchy;
     let anchor = |name: &str| h.get_class(name).expect(name).auto_ctors.clone();
     assert_eq!(

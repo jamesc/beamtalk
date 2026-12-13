@@ -44,20 +44,13 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The workspace's port file names another port, is missing, or (without
 /// `allow_legacy`) has no nonce: the cookie must not be sent.
 fn expected_identity(
-    workspaces_root: Option<&Path>,
+    workspaces_root: &Path,
     port: u16,
     cookie: &str,
     allow_legacy: bool,
 ) -> Result<Option<String>> {
-    let base = workspaces_root.map_or_else(
-        || beamtalk_workspace::workspaces_base_dir().ok(),
-        |root| Some(root.to_path_buf()),
-    );
-    let Some(base) = base else {
-        return Ok(None);
-    };
-    let owners = beamtalk_workspace::workspaces_with_cookie_in(&base, cookie);
-    let port_file = |id: &str| beamtalk_workspace::read_port_file_under(&base, id);
+    let owners = beamtalk_workspace::workspaces_with_cookie_in(workspaces_root, cookie);
+    let port_file = |id: &str| beamtalk_workspace::read_port_file_under(workspaces_root, id);
     // More than one owner only for a copied workspace directory: prefer the
     // one whose port file names this port, else the first by id.
     let Some(id) = owners
@@ -92,9 +85,7 @@ struct HandshakeOpts {
     /// The `resume` id is a strict `join` of a live session (BT-5768).
     join: bool,
     /// The `workspaces/` directory the identity check reads port files from.
-    /// `None` resolves it from the environment (BT-6056: the one command
-    /// group still doing that; tests inject a temp directory).
-    workspaces_root: Option<PathBuf>,
+    workspaces_root: PathBuf,
 }
 
 /// Low-level JSON-over-WebSocket protocol client (ADR 0020).
@@ -121,23 +112,27 @@ pub struct ProtocolClient {
 
 impl ProtocolClient {
     /// Connect to a workspace backend at `ws://{host}:{port}/ws` and
-    /// authenticate with the given cookie.
+    /// authenticate with the given cookie. The identity check reads port
+    /// files under `workspaces_root` (`BeamtalkPaths::workspaces_base_dir`),
+    /// resolved once by the caller (BT-6056).
     ///
     /// `read_timeout` bounds how long a request waits for its reply (None to
     /// wait indefinitely).
     pub fn connect(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
         read_timeout: Option<Duration>,
     ) -> Result<Self> {
         // Delegate to connect_with_resume with no resume requested.
-        Self::connect_with_resume(host, port, cookie, read_timeout, None)
+        Self::connect_with_resume(workspaces_root, host, port, cookie, read_timeout, None)
     }
 
     /// Connect with optional session resume. If `resume` is `Some(session_id)`,
     /// the auth handshake will request session resumption on the server side.
     pub fn connect_with_resume(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
@@ -145,6 +140,7 @@ impl ProtocolClient {
         resume: Option<&str>,
     ) -> Result<Self> {
         Self::connect_with_handshake_timeout(
+            workspaces_root,
             host,
             port,
             cookie,
@@ -157,6 +153,7 @@ impl ProtocolClient {
     /// [`connect_with_resume`](Self::connect_with_resume) with an explicit
     /// handshake deadline (injectable so tests need not wait out the default).
     pub fn connect_with_handshake_timeout(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
@@ -175,7 +172,7 @@ impl ProtocolClient {
                 client_surface: "repl",
                 timeout: handshake_timeout,
                 join: false,
-                workspaces_root: None,
+                workspaces_root: workspaces_root.to_path_buf(),
             },
         )
     }
@@ -187,6 +184,7 @@ impl ProtocolClient {
     /// ended or malformed id fails with the server's structured refusal, which
     /// names the id and points at `workspace status`.
     pub fn connect_join(
+        workspaces_root: &Path,
         host: &str,
         port: u16,
         cookie: &str,
@@ -204,39 +202,13 @@ impl ProtocolClient {
                 client_surface: "repl",
                 timeout: HANDSHAKE_TIMEOUT,
                 join: true,
-                workspaces_root: None,
-            },
-        )
-    }
-
-    /// [`connect`](Self::connect) with the identity check reading port files
-    /// under `workspaces_root` instead of the environment's `~/.beamtalk`
-    /// (BT-6056: tests, and callers that already hold a `BeamtalkPaths`).
-    pub fn connect_in(
-        workspaces_root: &Path,
-        host: &str,
-        port: u16,
-        cookie: &str,
-        read_timeout: Option<Duration>,
-    ) -> Result<Self> {
-        Self::connect_impl(
-            host,
-            port,
-            cookie,
-            read_timeout,
-            None,
-            HandshakeOpts {
-                verify_versions: true,
-                client_surface: "repl",
-                timeout: HANDSHAKE_TIMEOUT,
-                join: false,
-                workspaces_root: Some(workspaces_root.to_path_buf()),
+                workspaces_root: workspaces_root.to_path_buf(),
             },
         )
     }
 
     /// Connect for workspace shutdown (BT-4327), the identity check reading
-    /// port files under `workspaces_root` as [`connect_in`](Self::connect_in).
+    /// port files under `workspaces_root` as [`connect`](Self::connect).
     ///
     /// The `shutdown` admin surface is exempt from the version lock on both
     /// sides: the server skips its auth gate for it (and restricts the
@@ -262,7 +234,7 @@ impl ProtocolClient {
                 client_surface: "shutdown",
                 timeout: HANDSHAKE_TIMEOUT,
                 join: false,
-                workspaces_root: Some(workspaces_root.to_path_buf()),
+                workspaces_root: workspaces_root.to_path_buf(),
             },
         )
     }
@@ -290,7 +262,7 @@ impl ProtocolClient {
         let identity: IdentityCheck = {
             let cookie = cookie.to_string();
             Arc::new(move || {
-                expected_identity(workspaces_root.as_deref(), port, &cookie, !verify_versions)
+                expected_identity(&workspaces_root, port, &cookie, !verify_versions)
                     .map_err(|e| e.to_string())
             })
         };
@@ -304,7 +276,7 @@ impl ProtocolClient {
             handshake_timeout: timeout,
             identity,
         };
-        let mut link = Blocking::connect(spec, resume).map_err(|e| miette!("{e}"))?;
+        let link = Blocking::connect(spec, resume).map_err(|e| miette!("{e}"))?;
         link.set_reply_timeout(read_timeout);
         let session_id = link.session_id();
         Ok(Self {
@@ -325,8 +297,7 @@ impl ProtocolClient {
     /// using the last-known session id if present.
     ///
     /// Returns `true` if the previous session was successfully resumed,
-    /// `false` if a fresh session was established instead. Only tests call it
-    /// directly: `send_request` reconnects through the core's retry rule.
+    /// `false` if a fresh session was established instead.
     #[cfg(test)]
     pub fn reconnect(&mut self) -> Result<bool> {
         tracing::debug!("Attempting WebSocket reconnect");
@@ -348,7 +319,11 @@ impl ProtocolClient {
     }
 
     /// Bound how long a request waits for its reply (`None`: no bound).
-    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<()> {
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "callers (and their tests) handle the setter's Result, as when it set a socket option"
+    )]
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<()> {
         self.link.set_reply_timeout(timeout);
         Ok(())
     }
@@ -740,6 +715,7 @@ mod tests {
     use super::format_transcript_chunk;
 
     mod protocol_client {
+        use crate::commands::test_support::empty_workspaces_root as empty_root;
         use std::net::TcpListener;
         use std::time::Duration;
 
@@ -755,7 +731,8 @@ mod tests {
         fn connect_to_unbound_port_fails_with_connect_error() {
             // `closed_port` never has a listener (BT-4058): no bind/drop
             // window for a parallel test to steal the port through.
-            let Err(err) = ProtocolClient::connect("127.0.0.1", closed_port(), "cookie", None)
+            let Err(err) =
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", closed_port(), "cookie", None)
             else {
                 panic!("expected connect to fail against an unbound port");
             };
@@ -765,7 +742,9 @@ mod tests {
         #[test]
         fn connect_with_bad_cookie_surfaces_auth_error_message() {
             let port = spawn_auth_error_server("nope");
-            let Err(err) = ProtocolClient::connect("127.0.0.1", port, "wrong-cookie", None) else {
+            let Err(err) =
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "wrong-cookie", None)
+            else {
                 panic!("expected connect to fail on auth_error");
             };
             assert!(err.to_string().contains("nope"));
@@ -774,8 +753,8 @@ mod tests {
         #[test]
         fn connect_success_assigns_server_session_id() {
             let port = spawn_auth_ok_server(|_req, _ws| {});
-            let client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+            let client = ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                .expect("connect");
             assert_eq!(client.session_id(), Some("sess-test"));
         }
 
@@ -783,7 +762,8 @@ mod tests {
         fn reconnect_swaps_in_a_fresh_connection_and_reports_resumed() {
             let port = spawn_auth_ok_server(|_req, _ws| {});
             let mut client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                    .expect("connect");
             let resumed = client.reconnect().expect("reconnect should succeed");
             assert!(resumed, "fake server always assigns the same session id");
             assert_eq!(client.session_id(), Some("sess-test"));
@@ -806,8 +786,9 @@ mod tests {
                     answer_describe(&mut ws, &req, Some(&versions));
                 }
             });
-            let mut client = ProtocolClient::connect("127.0.0.1", handshake_port, "cookie", None)
-                .expect("connect");
+            let mut client =
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", handshake_port, "cookie", None)
+                    .expect("connect");
             server.join().expect("server thread");
 
             // BT-3608/BT-4058: `handshake_port` is free again here, and
@@ -816,7 +797,7 @@ mod tests {
             // ephemeral port before `reconnect()` below runs. Point the
             // client at `closed_port()` (a port no test can be listening
             // on — see its doc comment) instead of reusing `handshake_port`.
-            client.port = closed_port();
+            client.link.set_port(closed_port());
             let err = client
                 .reconnect()
                 .expect_err("reconnect against a closed port should fail");
@@ -840,7 +821,9 @@ mod tests {
                     answer_describe(&mut ws, &req, Some(&stale_versions()));
                 }
             });
-            let Err(err) = ProtocolClient::connect("127.0.0.1", port, "cookie", None) else {
+            let Err(err) =
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+            else {
                 panic!("connect against a stale node should fail");
             };
             let msg = err.to_string();
@@ -859,7 +842,8 @@ mod tests {
                 }
             });
             let mut client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                    .expect("connect");
             let resp: serde_json::Value = client
                 .send_request(&serde_json::json!({"op": "ping"}))
                 .expect("send_request should succeed");
@@ -909,7 +893,8 @@ mod tests {
                 }
             });
             let mut client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                    .expect("connect");
             let resp: serde_json::Value = client
                 .send_request(&serde_json::json!({"op": "health"}))
                 .expect("send_request should transparently reconnect and retry");
@@ -961,7 +946,8 @@ mod tests {
         fn a_mutating_request_is_sent_once_and_reports_an_unknown_outcome() {
             let (port, seen) = spawn_node_that_drops_first_request();
             let mut client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                    .expect("connect");
             let err = client
                 .send_request::<serde_json::Value>(&beamtalk_repl_protocol::RequestBuilder::eval(
                     "Transcript show: 'x'",
@@ -1019,7 +1005,8 @@ mod tests {
                 }
             });
             let mut client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                    .expect("connect");
             let Err(err) = client.send_request::<serde_json::Value>(&serde_json::json!({
                 "op": "health"
             })) else {
@@ -1047,7 +1034,9 @@ mod tests {
                     answer_describe(&mut ws, &req, None);
                 }
             });
-            let Err(err) = ProtocolClient::connect("127.0.0.1", port, "cookie", None) else {
+            let Err(err) =
+                ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+            else {
                 panic!("connect against a version-less node should fail");
             };
             let msg = err.to_string();
@@ -1058,8 +1047,8 @@ mod tests {
         #[test]
         fn set_read_timeout_applies_to_underlying_socket() {
             let port = spawn_auth_ok_server(|_req, _ws| {});
-            let client =
-                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+            let client = ProtocolClient::connect(&empty_root(), "127.0.0.1", port, "cookie", None)
+                .expect("connect");
             // No direct getter exists; success (no error) is the assertion —
             // this exercises the pass-through to the underlying TcpStream.
             client
@@ -1157,7 +1146,7 @@ mod tests {
                 Some("the-nonce"),
             );
             let Err(err) =
-                ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-impostor", None)
+                ProtocolClient::connect(&root, "127.0.0.1", port, "cookie-impostor", None)
             else {
                 panic!("an impostor must fail the identity check");
             };
@@ -1166,7 +1155,7 @@ mod tests {
 
             let (port, seen) = spawn_identity_server("the-nonce");
             seed_workspace(&root, "ws-real", "cookie-real", port, Some("the-nonce"));
-            ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-real", None)
+            ProtocolClient::connect(&root, "127.0.0.1", port, "cookie-real", None)
                 .expect("the real workspace authenticates");
             let frames = seen.lock().unwrap().clone();
             assert_eq!(frames[0]["type"], "identify", "{frames:?}");
@@ -1185,8 +1174,7 @@ mod tests {
 
             let (port, seen) = spawn_identity_server("unused");
             seed_workspace(&root, "ws-legacy", "cookie-legacy", port, None);
-            let Err(err) =
-                ProtocolClient::connect_in(&root, "127.0.0.1", port, "cookie-legacy", None)
+            let Err(err) = ProtocolClient::connect(&root, "127.0.0.1", port, "cookie-legacy", None)
             else {
                 panic!("a nonce-less port file must fail closed");
             };
@@ -1206,7 +1194,7 @@ mod tests {
             assert!(sent_cookie(&seen));
 
             let (port, seen) = spawn_identity_server("unused");
-            ProtocolClient::connect_in(&root, "127.0.0.1", port, "explicit-cookie", None)
+            ProtocolClient::connect(&root, "127.0.0.1", port, "explicit-cookie", None)
                 .expect("an explicit cookie is not verified");
             assert_eq!(seen.lock().unwrap()[0]["type"], "auth");
         }

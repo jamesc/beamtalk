@@ -77,7 +77,7 @@ pub type RawReply = Result<serde_json::Value, String>;
 ///
 /// # Errors
 /// `Failed to deserialize response: …` when `frame` is not a [`ReplResponse`].
-pub fn decode_reply(frame: serde_json::Value) -> Reply {
+pub fn decode_reply(frame: &serde_json::Value) -> Reply {
     serde_json::from_value(frame.clone())
         .map_err(|e| format!("Failed to deserialize response: {e}\nRaw: {frame}"))
 }
@@ -99,6 +99,11 @@ pub struct StartOptions {
     /// an answer (`stdin`, see [`Connection::write`]). A client that cannot
     /// answer leaves it `false`, and the prompt ends the request as its reply.
     pub prompts_to_sink: Arc<std::sync::atomic::AtomicBool>,
+    /// On a connection that did not opt in to `request_jobs`, take a frame
+    /// with no `status` that is not an `out` chunk or a push as the reply of
+    /// the one request in flight, as clients did before replies were matched
+    /// by `id`. Only the blocking client sets it.
+    pub untagged_replies: bool,
 }
 
 /// A sink that drops every push, for a client that renders none.
@@ -166,6 +171,7 @@ impl Connection {
                 request_jobs,
                 sink,
                 prompts_to_sink: Arc::default(),
+                untagged_replies: false,
             },
         )
     }
@@ -339,7 +345,7 @@ impl Submitted {
     /// The reason there is no reply: the connection ended, the reply did not
     /// decode, or it was already taken.
     pub async fn wait(&mut self) -> Reply {
-        self.wait_raw().await.and_then(decode_reply)
+        self.wait_raw().await.and_then(|frame| decode_reply(&frame))
     }
 
     /// [`Self::wait`] for the reply frame itself, undecoded.
@@ -401,11 +407,16 @@ impl Drop for Submitted {
 }
 
 /// The socket task: write what callers submit, route what the server sends.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one select loop over the socket and the commands it serves"
+)]
 async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, options: StartOptions) {
     let StartOptions {
         request_jobs,
         sink,
         prompts_to_sink,
+        untagged_replies,
     } = options;
     let mut pending: HashMap<String, oneshot::Sender<RawReply>> = HashMap::new();
     let ended: String = loop {
@@ -517,7 +528,12 @@ async fn run(mut ws: Ws, mut inbox: mpsc::UnboundedReceiver<Command>, options: S
                 }
             }
             frame = ws_client::read_text(&mut ws) => match frame {
-                Ok(text) => route(&mut pending, request_jobs, (&sink, &prompts_to_sink), &text),
+                Ok(text) => route(
+                    &mut pending,
+                    request_jobs,
+                    (&sink, &prompts_to_sink, untagged_replies),
+                    &text,
+                ),
                 Err(e) => break read_error_message(e),
             },
         }
@@ -557,7 +573,7 @@ fn is_prompt(frame: &serde_json::Value) -> bool {
 fn route(
     pending: &mut HashMap<String, oneshot::Sender<RawReply>>,
     request_jobs: bool,
-    (sink, prompts_to_sink): (&PushSink, &std::sync::atomic::AtomicBool),
+    (sink, prompts_to_sink, untagged_replies): (&PushSink, &std::sync::atomic::AtomicBool, bool),
     text: &str,
 ) {
     let parsed: serde_json::Value = match serde_json::from_str(text) {
@@ -578,7 +594,13 @@ fn route(
     };
     // Replies carry a `status`; `out` chunks and pushes do not: those go to
     // the sink, never to a waiting request.
-    if parsed.get("status").is_none() {
+    let untagged_reply = untagged_replies
+        && !request_jobs
+        && pending.len() == 1
+        && parsed.get("out").is_none()
+        && parsed.get("push").is_none()
+        && parsed.get("type").and_then(serde_json::Value::as_str) != Some("push");
+    if parsed.get("status").is_none() && !untagged_reply {
         sink(parsed);
         return;
     }
@@ -630,6 +652,7 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"id":"b","status":["done"],"value":"B"}"#,
         );
@@ -639,11 +662,12 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"id":"a","status":["done"],"value":"A"}"#,
         );
-        let b = decode_reply(rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
-        let a = decode_reply(rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
+        let b = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
+        let a = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
         assert_eq!(a.value_string(), "A");
         assert_eq!(b.value_string(), "B");
         assert!(pending.is_empty());
@@ -658,6 +682,7 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"id":"a","out":"chunk"}"#,
         );
@@ -667,6 +692,7 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"push":"actors","id":"a"}"#,
         );
@@ -685,6 +711,7 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"id":"zzz","status":["done"]}"#,
         );
@@ -694,6 +721,7 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"status":["done"]}"#,
         );
@@ -710,10 +738,11 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"status":["done"],"value":"1"}"#,
         );
-        let reply = decode_reply(rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
+        let reply = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap();
         assert_eq!(reply.value_string(), "1");
     }
 
@@ -726,10 +755,11 @@ mod tests {
             (
                 &discard_pushes(),
                 &std::sync::atomic::AtomicBool::new(false),
+                false,
             ),
             r#"{"id":"a","status":"not-a-list"}"#,
         );
-        let err = decode_reply(rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap_err();
+        let err = decode_reply(&rxs.pop().unwrap().try_recv().unwrap().unwrap()).unwrap_err();
         assert!(err.starts_with("Failed to deserialize"), "{err}");
     }
 

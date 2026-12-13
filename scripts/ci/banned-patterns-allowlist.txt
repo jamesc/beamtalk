@@ -21,7 +21,3 @@ author-pdict-read	runtime/apps/beamtalk_runtime/src/beamtalk_refactor_support.er
 author-pdict-read	runtime/apps/beamtalk_workspace/src/beamtalk_workspace_install_job.erl	the job-side copy of the caller's eval-warnings queue that comes back with the reply (ADR 0157, BT-5923)
 bare-git-command	crates/beamtalk-cli/src/commands/git_exec.rs	the wrapper itself: the one Command::new("git") (BT-6039)
 bare-erl-command	crates/beamtalk-process/src/erl/mod.rs	the builder itself: the one Command::new("erl") (ErlCommand::probe, BT-6055)
-env-read-in-commands	crates/beamtalk-cli/src/commands/protocol.rs	the identity check falls back to the environment-resolved workspaces dir when a caller passes none (callers that hold BeamtalkPaths use connect_in) (BT-6056 follow-up batch)
-env-read-in-commands	crates/beamtalk-cli/src/commands/git_exec.rs	git network timeout override; git wrapper not yet on Env (BT-6056 follow-up batch)
-env-read-in-commands	crates/beamtalk-cli/src/commands/dir_lock.rs	BEAMTALK_NO_BUILD_LOCK switch; build locking not yet on Env (BT-6056 follow-up batch)
-env-read-in-commands	crates/beamtalk-cli/src/commands/deps/registry.rs	registry URL and cache-dir overrides plus the root dir; deps group not yet on Env (BT-6056 follow-up batch)

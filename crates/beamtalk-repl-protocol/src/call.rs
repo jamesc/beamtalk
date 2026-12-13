@@ -191,7 +191,7 @@ pub async fn call_with<L: Link>(
     retry: Retry,
 ) -> Result<ReplResponse, CallError> {
     let frame = call_raw(link, request, timeouts, retry).await?;
-    decode_reply(frame).map_err(CallError::Fatal)
+    decode_reply(&frame).map_err(CallError::Fatal)
 }
 
 /// [`call_with`] returning the reply frame as the server sent it, for a
@@ -430,6 +430,8 @@ mod tests {
         conn: Mutex<Arc<Connection>>,
         gate: Arc<tokio::sync::Mutex<()>>,
         reconnects: Mutex<usize>,
+        /// Hand back a fresh connection that is already closed.
+        close_fresh: std::sync::atomic::AtomicBool,
     }
 
     impl TestLink {
@@ -448,6 +450,7 @@ mod tests {
                 conn: Mutex::new(conn),
                 gate: Arc::default(),
                 reconnects: Mutex::new(0),
+                close_fresh: std::sync::atomic::AtomicBool::default(),
             }
         }
 
@@ -474,6 +477,9 @@ mod tests {
                 self.jobs,
                 Arc::clone(&self.sink),
             );
+            if self.close_fresh.load(std::sync::atomic::Ordering::Relaxed) {
+                fresh.close().await;
+            }
             *self.conn.lock().unwrap() = fresh;
             *self.reconnects.lock().unwrap() += 1;
             Ok(false)
@@ -623,6 +629,27 @@ mod tests {
         assert_eq!(resp.value_string(), "ok");
         assert_eq!(seen.count("eval"), 1);
         assert_eq!(*link.reconnects.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn closed_again_after_a_reconnect_is_not_sent_not_unknown() {
+        // Never written, so the outcome is known: not "result is unknown".
+        let seen = Seen::default();
+        let url = serve(seen.clone(), |_, mut ws, seen| async move {
+            while let Some(req) = next_request(&mut ws, &seen).await {
+                reply(&mut ws, &req["id"], "ok").await;
+            }
+        })
+        .await;
+        let link = TestLink::new(url, true, discard_pushes()).await;
+        link.close_fresh
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        link.conn().close().await;
+        let err = call(&link, &RequestBuilder::eval("1"), TIMEOUTS)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CallError::NotSent(_)), "{err:?}");
+        assert_eq!(seen.count("eval"), 0, "the server never saw it");
     }
 
     #[tokio::test]

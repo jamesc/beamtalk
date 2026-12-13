@@ -1,5 +1,7 @@
 # Class-Keyed ETS Table Topology — Consolidation Investigation
 
+> **Historical.** A record of the BT-2222 survey of the six class-keyed ETS tables. Superseded by [ADR 0158](../ADR/0158-class-row-as-single-store-for-class-facts.md): the ETS class row is the single store for class facts.
+
 **Issue:** [BT-2222](https://linear.app/beamtalk/issue/BT-2222)
 **Status:** Implemented — cold pair + `pids` left as-is; the hot trio was merged into one `beamtalk_class_metadata` table in this change.
 

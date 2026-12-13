@@ -466,6 +466,7 @@ fn compile_dependency_with_context(
             pre_loaded_protocol_defs: dep_metadata.protocol_defs,
             pre_loaded_protocol_sources: dep_metadata.protocol_sources,
             pre_loaded_aliases: dep_metadata.alias_infos,
+            ..crate::beam_compiler::ClassHierarchyContext::default()
         },
         dep_registry: None, // No collision detection within dependency compilation
         strict_deps: false, // Dependencies use their own strict-deps setting, not root's

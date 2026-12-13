@@ -17,6 +17,18 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% Per-test timeout, ms (BT-6080). Far above the slowest BUnit test; see
+%% docs/development/testing-strategy.md § Test timeouts.
+-define(DEFAULT_TEST_TIMEOUT_MS, 30000).
+
+-type test_outcome() ::
+    {pass, atom()}
+    | {fail, atom(), binary()}
+    | {fail, atom(), binary(), [map()]}
+    | {skip, atom(), binary()}.
+%% A test outcome with the milliseconds it took.
+-type timed_result() :: {test_outcome(), non_neg_integer()}.
+
 -export([
     should_raise/2,
     fail/1,
@@ -33,11 +45,16 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     %% Exported for beamtalk_test_runner
     run_test_method/4,
     run_test_method/5,
+    kill_with_runner/2,
+    run_test_method_timed/5,
+    structure_timed_results/3,
     run_suite_lifecycle/5,
     structure_results/3,
     resolve_module/1,
     %% Exported for testing
-    is_valid_setUp_result/2
+    is_valid_setUp_result/2,
+    resolve_timeout/2,
+    timeout_message/3
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
@@ -168,7 +185,7 @@ bytes_text(Bin) ->
 -doc """
 Signal that the current test should be skipped.
 
-Throws {bunit_skip, Reason}, caught by run_test_method/4 as a {skip, ...}
+Throws {bunit_skip, Reason}, caught by run_test_method_body/4 as a {skip, ...}
 result. A skipped test is neither a pass nor a failure.
 
 Example:
@@ -197,21 +214,21 @@ execute_tests(runAll, _Args, ClassName, Module, FlatMethods) ->
             );
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        run_test_method(ClassName, Module, Method, FlatMethods, SuiteFixture)
+                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
                      || Method <- TestMethods
                     ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            format_results(Results, Duration)
+            format_results(untimed(Timed), Duration)
     end;
 execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
     case maps:is_key(TestMethodName, FlatMethods) of
@@ -223,18 +240,22 @@ execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
             );
         true ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 [TestMethodName],
                 fun(SuiteFixture) ->
-                    [run_test_method(ClassName, Module, TestMethodName, FlatMethods, SuiteFixture)]
+                    [
+                        run_test_method_timed(
+                            ClassName, Module, TestMethodName, FlatMethods, SuiteFixture
+                        )
+                    ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
             Duration = (EndTime - StartTime) / 1000.0,
-            format_results(Results, Duration)
+            format_results(untimed(Timed), Duration)
     end.
 
 -doc """
@@ -254,8 +275,8 @@ run_all(ClassName) ->
                     "No test methods found in ~ts", [ClassName]
                 )
             );
-        {Results, Duration} ->
-            format_results(Results, Duration)
+        {Timed, Duration} ->
+            format_results(untimed(Timed), Duration)
     end.
 
 -doc """
@@ -265,8 +286,8 @@ WARNING: May deadlock if called from within a class gen_server handle_call.
 """.
 -spec run_single(atom(), atom()) -> binary().
 run_single(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Results, Duration} = run_class_tests(ClassName, TestMethodName),
-    format_results(Results, Duration).
+    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
+    format_results(untimed(Timed), Duration).
 
 -doc """
 Run all tests for a class and return structured results.
@@ -298,8 +319,8 @@ run_all_structured(ClassName) ->
     case run_class_tests(ClassName, all) of
         no_tests ->
             structure_results(ClassName, [], 0.0);
-        {Results, Duration} ->
-            structure_results(ClassName, Results, Duration)
+        {Timed, Duration} ->
+            structure_timed_results(ClassName, Timed, Duration)
     end.
 
 -doc "Run a single test method and return structured results.".
@@ -323,25 +344,15 @@ run_all_structured(ClassName) ->
         ]
     }.
 run_single_structured(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Results, Duration} = run_class_tests(ClassName, TestMethodName),
-    structure_results(ClassName, Results, Duration).
+    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
+    structure_timed_results(ClassName, Timed, Duration).
 
 -doc """
 Shared body of the BIF-fallback entry points: run every test of the class
 (`all`) or one named method, with the suite and per-test lifecycle, and time
 it. Returns `no_tests` when `all` finds no test methods.
 """.
--spec run_class_tests(atom(), all | atom()) ->
-    no_tests
-    | {
-        [
-            {pass, atom()}
-            | {fail, atom(), binary()}
-            | {fail, atom(), binary(), [map()]}
-            | {skip, atom(), binary()}
-        ],
-        float()
-    }.
+-spec run_class_tests(atom(), all | atom()) -> no_tests | {[timed_result()], float()}.
 run_class_tests(ClassName, Which) ->
     {AllTests, FlatMethods, Module} = class_test_plan(ClassName),
     TestMethods =
@@ -354,20 +365,20 @@ run_class_tests(ClassName, Which) ->
             no_tests;
         _ ->
             StartTime = erlang:monotonic_time(millisecond),
-            Results = run_suite_lifecycle(
+            Timed = run_suite_lifecycle(
                 ClassName,
                 Module,
                 FlatMethods,
                 TestMethods,
                 fun(SuiteFixture) ->
                     [
-                        run_test_method(ClassName, Module, Method, FlatMethods, SuiteFixture)
+                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
                      || Method <- TestMethods
                     ]
                 end
             ),
             EndTime = erlang:monotonic_time(millisecond),
-            {Results, (EndTime - StartTime) / 1000.0}
+            {Timed, (EndTime - StartTime) / 1000.0}
     end.
 
 -doc """
@@ -1077,7 +1088,8 @@ Run a single test method with setUp/tearDown lifecycle.
 FlatMethods maps the class's own and inherited selectors (see
 `class_test_plan/1`); it is used to check for setUp/tearDown.
 Creates fresh instance, runs lifecycle, returns pass/fail.
-tearDown always runs, even if the test fails.
+tearDown always runs, even if the test fails, except when the test is
+stopped by its timeout (the process is killed).
 """.
 -spec run_test_method(atom(), atom(), atom(), map()) ->
     {pass, atom()}
@@ -1086,6 +1098,22 @@ tearDown always runs, even if the test fails.
     | {skip, atom(), binary()}.
 run_test_method(ClassName, Module, MethodName, FlatMethods) ->
     run_test_method(ClassName, Module, MethodName, FlatMethods, nil).
+
+-doc """
+Like run_test_method/5, with the time the test took in milliseconds (BT-6080).
+
+The time is what the slowest-test summary reports. It includes setUp and
+tearDown, and for a test past its timeout it is the time to the kill.
+""".
+-spec run_test_method_timed(atom(), atom(), atom(), map(), term()) -> timed_result().
+run_test_method_timed(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+    T0 = erlang:monotonic_time(millisecond),
+    Result = run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture),
+    {Result, erlang:monotonic_time(millisecond) - T0}.
+
+-doc "Drop the times from a run's results.".
+-spec untimed([timed_result()]) -> [test_outcome()].
+untimed(Timed) -> [R || {R, _Ms} <- Timed].
 
 -doc """
 Run a single test method with setUp/tearDown lifecycle and suite fixture.
@@ -1098,7 +1126,120 @@ instance map after setUp, so test methods can access `self.suiteFixture`.
     | {fail, atom(), binary()}
     | {fail, atom(), binary(), [map()]}
     | {skip, atom(), binary()}.
-run_test_method(_ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
+    LimitMs = test_timeout_ms(ClassName, MethodName),
+    Parent = self(),
+    ResultRef = make_ref(),
+    %% The test process starts its own watcher before any user code, so there
+    %% is no gap in which a killed caller leaves the test running (BT-5189).
+    {Pid, MonRef} = spawn_monitor(fun() ->
+        Self = self(),
+        _ = spawn(fun() -> kill_with_runner(Parent, Self) end),
+        Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
+    end),
+    receive
+        {ResultRef, Result} ->
+            erlang:demonitor(MonRef, [flush]),
+            Result;
+        {'DOWN', MonRef, process, Pid, Reason} ->
+            {fail, MethodName, <<"test process exited: ", (error_head(exit, Reason))/binary>>}
+    after LimitMs ->
+        %% Kill, then wait for the DOWN so the test process is gone before the
+        %% next test starts (processes linked to it get the exit signal
+        %% asynchronously). A result sent as the limit expired is kept: a real
+        %% pass or failure beats a timeout message, and the mailbox stays clean.
+        exit(Pid, kill),
+        receive
+            {'DOWN', MonRef, process, Pid, _} -> ok
+        end,
+        receive
+            {ResultRef, Late} -> Late
+        after 0 -> {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
+        end
+    end.
+
+-doc """
+Kill `Worker` if `Runner` dies before it; return once either is gone. A
+process already gone when monitored yields an immediate `noproc` `DOWN`, so
+neither ordering race leaves the worker running or this watcher waiting.
+
+The one watcher for the runner's class workers and for each test process
+(BT-5189, BT-6080): a runner or class worker killed mid-test must not leave
+the test running.
+""".
+-spec kill_with_runner(pid(), pid()) -> ok.
+kill_with_runner(Runner, Worker) ->
+    RunnerRef = erlang:monitor(process, Runner),
+    WorkerRef = erlang:monitor(process, Worker),
+    receive
+        {'DOWN', WorkerRef, process, Worker, _} ->
+            erlang:demonitor(RunnerRef, [flush]),
+            ok;
+        {'DOWN', RunnerRef, process, Runner, _} ->
+            exit(Worker, kill),
+            erlang:demonitor(WorkerRef, [flush]),
+            ok
+    end.
+
+-doc """
+The per-test timeout, in milliseconds (BT-6080, ADR 0159 decision 4).
+
+`?DEFAULT_TEST_TIMEOUT_MS` unless the class's `testTimeouts` class method
+maps this selector to a positive integer.
+""".
+-spec test_timeout_ms(atom(), atom()) -> pos_integer().
+test_timeout_ms(ClassName, MethodName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        undefined ->
+            ?DEFAULT_TEST_TIMEOUT_MS;
+        ClassPid ->
+            try beamtalk_object_class:class_send(ClassPid, testTimeouts, []) of
+                Raised -> resolve_timeout(Raised, MethodName)
+            catch
+                Class:Reason ->
+                    ?LOG_WARNING(
+                        "~p testTimeouts raised ~p:~p; using the default test timeout",
+                        [ClassName, Class, Reason],
+                        #{domain => [beamtalk, stdlib]}
+                    ),
+                    ?DEFAULT_TEST_TIMEOUT_MS
+            end
+    end.
+
+-doc """
+Resolve one selector against a class's `testTimeouts` value: the raised limit
+when it is a positive integer, the default for anything else.
+""".
+-spec resolve_timeout(term(), atom()) -> pos_integer().
+resolve_timeout(#{} = Raised, MethodName) ->
+    case maps:get(MethodName, Raised, undefined) of
+        %% `receive ... after` takes at most 16#FFFFFFFF ms; clamp rather than crash.
+        N when is_integer(N), N > 0 -> min(N, 16#FFFFFFFF);
+        _ -> ?DEFAULT_TEST_TIMEOUT_MS
+    end;
+resolve_timeout(_, _MethodName) ->
+    ?DEFAULT_TEST_TIMEOUT_MS.
+
+-doc "The failure message for a test past its timeout: class, selector, limit.".
+-spec timeout_message(atom(), atom(), pos_integer()) -> binary().
+timeout_message(ClassName, MethodName, LimitMs) ->
+    Err0 = beamtalk_error:new(test_timeout, ClassName, MethodName),
+    Msg = beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "~ts>>~ts exceeded the ~b ms test timeout and was stopped "
+            "(override `class testTimeouts` to raise it for one test)",
+            [ClassName, MethodName, LimitMs]
+        )
+    ),
+    #beamtalk_error{message = Message} = beamtalk_error:with_message(Err0, Msg),
+    beamtalk_text:to_binary(Message).
+
+-spec run_test_method_body(atom(), atom(), map(), term()) ->
+    {pass, atom()}
+    | {fail, atom(), binary()}
+    | {fail, atom(), binary(), [map()]}
+    | {skip, atom(), binary()}.
+run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
     try
         Instance = Module:new(),
         {HasSetUp, HasTearDown} = check_lifecycle_methods(Module, FlatMethods),
@@ -1254,21 +1395,8 @@ If setUpOnce fails, all test methods are failed with "setUpOnce failed: ..." mes
     atom(),
     map(),
     [atom()],
-    fun(
-        (term()) -> [
-            {pass, atom()}
-            | {fail, atom(), binary()}
-            | {fail, atom(), binary(), [map()]}
-            | {skip, atom(), binary()}
-        ]
-    )
-) ->
-    [
-        {pass, atom()}
-        | {fail, atom(), binary()}
-        | {fail, atom(), binary(), [map()]}
-        | {skip, atom(), binary()}
-    ].
+    fun((term()) -> [timed_result()])
+) -> [timed_result()].
 run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
     {HasSetUpOnce, HasTearDownOnce} = check_suite_lifecycle_methods(Module, FlatMethods),
     case HasSetUpOnce orelse HasTearDownOnce of
@@ -1295,7 +1423,7 @@ run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
                     %% setUpOnce failed — fail ALL tests in this class
                     ErrorMsg =
                         <<"setUpOnce failed: ", (format_test_error(Class, Reason, ST))/binary>>,
-                    [{fail, M, ErrorMsg} || M <- TestMethods]
+                    [{{fail, M, ErrorMsg}, 0} || M <- TestMethods]
             end
     end.
 
@@ -1378,6 +1506,21 @@ failures(Results) ->
         end,
         Results
     ).
+
+-doc """
+Like structure_results/3 for timed results: each test entry also carries
+`duration`, in seconds (BT-6080), which the slowest-test summary reads.
+""".
+-spec structure_timed_results(atom(), [timed_result()], float()) -> map().
+structure_timed_results(ClassName, Timed, Duration) ->
+    #{tests := Tests} = Structured = structure_results(ClassName, untimed(Timed), Duration),
+    Durations = [Ms / 1000.0 || {_Result, Ms} <- Timed],
+    Structured#{
+        tests := [
+            Test#{duration => Seconds}
+         || {Test, Seconds} <- lists:zip(Tests, Durations)
+        ]
+    }.
 
 -doc "Convert raw test results to structured map.".
 -spec structure_results(

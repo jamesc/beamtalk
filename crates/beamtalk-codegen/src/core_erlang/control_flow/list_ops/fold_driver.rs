@@ -27,10 +27,10 @@ use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
-use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
+use beamtalk_cerl_doc::{Document, join};
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
 
@@ -552,11 +552,11 @@ fn tuple_init_doc(
     tail: Document<'static>,
 ) -> Document<'static> {
     let mut docs = vec![Document::Str(if pad { "{ " } else { "{" })];
-    for seed in seeds {
-        docs.push(seed.clone());
-        docs.push(Document::Str(", "));
+    let mut items: Vec<Document<'static>> = seeds.to_vec();
+    if tail != Document::Nil {
+        items.push(tail);
     }
-    docs.push(tail);
+    docs.push(join(items, &Document::Str(", ")));
     docs.push(Document::Str("}"));
     Document::Vec(docs)
 }
@@ -882,6 +882,14 @@ impl CoreErlangGenerator {
         if plan.use_tuple_acc {
             let vars_doc = plan.current_vars_doc(self); // Before push_scope.
             let init_tuple_doc = tuple_init_doc(op.pads_tuple_init(), &slot_inits, vars_doc);
+            // BT-6096: a value-type body that writes a field carries `Self` in
+            // a `{Acc, Self}` wrapper around the tuple accumulator (only the
+            // ops `SELF_THREADING_FOLDS` names; the rest have no slots).
+            let slots = plan.fold_family_slots(self);
+            let init_tuple_doc = match &slots {
+                Some(s) => s.wrap_init(init_tuple_doc, self),
+                None => init_tuple_doc,
+            };
 
             let mut docs: Vec<Document<'static>> = vec![safe_list];
             docs.push(docvec![
@@ -891,8 +899,16 @@ impl CoreErlangGenerator {
                 " = fun (",
                 leaf::var(item_var.clone()),
                 ", ",
-                leaf::var(acc_state_var.clone()),
+                leaf::var(
+                    slots
+                        .as_ref()
+                        .map_or(acc_state_var.as_str(), FoldFamilySlots::lambda_param)
+                        .to_string()
+                ),
                 ") -> ",
+                slots
+                    .as_ref()
+                    .map_or(Document::Nil, |s| s.lambda_prologue(&acc_state_var)),
                 slot_bindings,
             ]);
             let lowered = self.lower_tuple_fold_body(
@@ -913,9 +929,23 @@ impl CoreErlangGenerator {
                 plan.generate_tuple_extract_suffix_doc(&fold_result, slot_count + 1, self);
             // Re-pack into StateAcc for outer method-body `maps:get` extraction.
             let (repack_doc, stateacc) = plan.append_repack_stateacc_doc(self);
-            let tail = self.fold_tail_doc(epilogue.tail, epilogue.result, &stateacc, None)?;
+            let tail =
+                self.fold_tail_doc(epilogue.tail, epilogue.result, &stateacc, slots.as_ref())?;
+            let fold_pair = slots
+                .as_ref()
+                .map_or(fold_result.as_str(), FoldFamilySlots::result_var);
+            let unwrap = slots
+                .as_ref()
+                .map_or(Document::Nil, |s| s.unwrap_result(&fold_result));
             docs.push(docvec![
-                keyed_fold_call(self, &lambda_var, init_tuple_doc, false, &fold_result),
+                keyed_fold_call(
+                    self,
+                    &lambda_var,
+                    init_tuple_doc,
+                    slots.is_some(),
+                    fold_pair
+                ),
+                unwrap,
                 epilogue.bindings,
                 extract_doc,
                 repack_doc,
@@ -1164,7 +1194,7 @@ impl CoreErlangGenerator {
                 self.loop_mode.direct_params_do_open_chain = true;
                 extract_doc
             } else {
-                plan.closed_fold_tail_doc(self, extract_doc, discard)
+                plan.closed_fold_tail_doc(self, extract_doc, discard, None)
             };
             docs.push(docvec![
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),

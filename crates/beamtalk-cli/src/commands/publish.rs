@@ -26,6 +26,7 @@
 //! see `deps::registry::resolve_registry_location`), so publishing and
 //! consuming a package always agree on which index is authoritative.
 
+use beamtalk_cli::env::Env;
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 
@@ -42,7 +43,7 @@ use beamtalk_package::manifest::{self, validate_exact_version};
 /// Returns an error if any preflight fails (dirty working tree, missing
 /// `origin` remote, the tag or version already exists), or if creating the
 /// tag, pushing it, or updating the registry index fails.
-pub fn run(dry_run: bool) -> Result<()> {
+pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     let project_root = find_project_root()?;
     let manifest_path = project_root.join("beamtalk.toml");
     let manifest = manifest::parse_manifest_full(&manifest_path)?;
@@ -82,7 +83,8 @@ pub fn run(dry_run: bool) -> Result<()> {
     // manually, see docs/beamtalk-packages.md, "If step 3 fails"). Knowing
     // the index state up front is what lets the tag-absence check tell those
     // two cases apart instead of always blaming the version.
-    let location = registry::resolve_registry_location(&project_root, manifest.registry.as_ref());
+    let location =
+        registry::resolve_registry_location(env, &project_root, manifest.registry.as_ref());
     // The index entry's `git` URL is read back by every consumer under the
     // registry rules (https/ssh; file:// only for a local registry): refuse to
     // publish an entry nobody could resolve.
@@ -91,11 +93,11 @@ pub fn run(dry_run: bool) -> Result<()> {
         &origin_url,
         registry::is_local_registry(&location),
     )?;
-    let index_root = registry::ensure_index(&location, &project_root, true)?;
+    let index_root = registry::ensure_index(env, &location, &project_root, true)?;
     // A corrupt cached entry is re-cloned like any other registry read
     // (BT-5730); the entry is then written into the fresh clone.
     let (index_root, existing_entry) =
-        registry::read_entry_recovering(&location, &project_root, index_root, name)?;
+        registry::read_entry_recovering(env, &location, &project_root, index_root, name)?;
     let version_recorded = existing_entry
         .as_ref()
         .is_some_and(|entry| entry.find_version(version).is_some());
@@ -113,6 +115,7 @@ pub fn run(dry_run: bool) -> Result<()> {
     // origin — unless the tag is on origin and `version_published` is
     // false, which is the partial-failure case described above.
     ensure_tag_absent(
+        env,
         &project_root,
         &tag,
         name,
@@ -175,14 +178,14 @@ pub fn run(dry_run: bool) -> Result<()> {
         return Ok(());
     }
 
-    create_and_push_tag(&project_root, &tag, version)?;
+    create_and_push_tag(env, &project_root, &tag, version)?;
 
     write_index_entry(&entry_path, &new_entry_content)?;
     match &location {
         RegistryLocation::Git(_) => {
             let (author_name, author_email) =
                 git_identity.expect("resolved for RegistryLocation::Git in preflight above");
-            commit_and_push_index(&index_root, name, version, &author_name, &author_email)?;
+            commit_and_push_index(env, &index_root, name, version, &author_name, &author_email)?;
         }
         RegistryLocation::LocalDir(dir) => {
             println!(
@@ -399,7 +402,12 @@ fn is_entry_committed(
 /// manual recovery steps instead of suggesting a version bump), or if the
 /// underlying `git` commands fail and there's no local tag to fall back to
 /// reporting instead.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolved environment plus the preflight inputs; a struct would only rename them"
+)]
 fn ensure_tag_absent(
+    env: &Env,
     project_root: &Utf8Path,
     tag: &str,
     name: &str,
@@ -427,7 +435,7 @@ fn ensure_tag_absent(
     let remote_exists = match git_exec::run_unchecked(
         &["ls-remote", "--tags", "origin", tag],
         project_root.as_std_path(),
-        git_exec::probe_timeout(),
+        git_exec::probe_timeout(env),
     ) {
         Ok(output) if output.success => !output.stdout_trimmed().is_empty(),
         Ok(output) if !local_exists => {
@@ -497,7 +505,7 @@ fn ensure_tag_absent(
 // ---------------------------------------------------------------------------
 
 /// Create an annotated tag `tag` and push it to `origin`.
-fn create_and_push_tag(project_root: &Utf8Path, tag: &str, version: &str) -> Result<()> {
+fn create_and_push_tag(env: &Env, project_root: &Utf8Path, tag: &str, version: &str) -> Result<()> {
     let create = git_exec::run_local_unchecked(
         &["tag", "-a", tag, "-m", &format!("Release {version}")],
         project_root.as_std_path(),
@@ -512,7 +520,8 @@ fn create_and_push_tag(project_root: &Utf8Path, tag: &str, version: &str) -> Res
     let push_args = ["push", "origin", tag];
     // A timeout or a failure to start git leaves the tag in the same state as a
     // rejected push, so all three get the same recovery guidance.
-    let failure = match git_exec::run_network_unchecked(&push_args, project_root.as_std_path()) {
+    let failure = match git_exec::run_network_unchecked(env, &push_args, project_root.as_std_path())
+    {
         Ok(push) if push.success => return Ok(()),
         Ok(push) => git_exec::failed(&push_args, &push),
         Err(e) => e,
@@ -655,6 +664,7 @@ fn write_index_entry(entry_path: &Utf8Path, content: &str) -> Result<()> {
 
 /// Commit this package's index entry (only that file) and push it upstream.
 fn commit_and_push_index(
+    env: &Env,
     index_root: &Utf8Path,
     name: &str,
     version: &str,
@@ -702,7 +712,7 @@ fn commit_and_push_index(
     }
 
     // As for the tag push: a timeout leaves the same state as a rejected push.
-    let failure = match git_exec::run_network_unchecked(&["push"], index_root.as_std_path()) {
+    let failure = match git_exec::run_network_unchecked(env, &["push"], index_root.as_std_path()) {
         Ok(push) if push.success => return Ok(()),
         Ok(push) => git_exec::failed(&["push"], &push),
         Err(e) => e,
@@ -777,8 +787,9 @@ mod tests {
         /// is safe here: every caller only inspects this after a `run()`
         /// that already cloned it.
         fn index_dir(&self) -> Utf8PathBuf {
+            let env = &beamtalk_cli::env::Env::from_process();
             let location = RegistryLocation::Git(file_url(self.index_bare.path()));
-            registry::ensure_index(&location, &utf8(&self.library), false).unwrap()
+            registry::ensure_index(env, &location, &utf8(&self.library), false).unwrap()
         }
     }
 
@@ -915,6 +926,7 @@ mod tests {
 
     #[test]
     fn test_ensure_tag_absent_rejects_local_tag() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -934,6 +946,7 @@ mod tests {
         );
 
         let err = ensure_tag_absent(
+            env,
             &utf8(&dir),
             "v1.0.0",
             "pkg",
@@ -952,6 +965,7 @@ mod tests {
     /// network failure — the local answer is already actionable on its own.
     #[test]
     fn test_ensure_tag_absent_local_tag_survives_unreachable_origin() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -974,6 +988,7 @@ mod tests {
         );
 
         let err = ensure_tag_absent(
+            env,
             &utf8(&dir),
             "v1.0.0",
             "pkg",
@@ -988,6 +1003,7 @@ mod tests {
 
     #[test]
     fn test_ensure_tag_absent_rejects_remote_tag_when_version_published() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -1008,6 +1024,7 @@ mod tests {
         // is already recorded in the index — the original message is
         // correct here.
         let err = ensure_tag_absent(
+            env,
             &utf8(&dir),
             "v1.0.0",
             "pkg",
@@ -1024,6 +1041,7 @@ mod tests {
 
     #[test]
     fn test_ensure_tag_absent_reports_partial_failure_when_version_not_published() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -1046,6 +1064,7 @@ mod tests {
         // be actively harmful here: it abandons the release just tagged.
         let index_root = utf8(&dir).join("_build/registry/index");
         let err = ensure_tag_absent(
+            env,
             &utf8(&dir),
             "v1.0.0",
             "pkg",
@@ -1213,7 +1232,7 @@ mod tests {
     fn test_publish_pushes_tag_and_index_entry() {
         let fixture = setup("yaml", "0.1.0", Some("YAML parsing for Beamtalk"));
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         // The tag was pushed to origin.
@@ -1267,7 +1286,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         add_package_key(&fixture, "min-beamtalk = \"0.7.0\"");
 
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         let content =
             std::fs::read_to_string(fixture.index_dir().join("packages/yaml.toml")).unwrap();
@@ -1296,7 +1315,7 @@ mod tests {
         std::fs::write(&path, manifest).unwrap();
         run_git(fixture.library.path(), &["commit", "-am", "local registry"]);
 
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         let content =
             std::fs::read_to_string(local_registry.path().join("packages/yaml.toml")).unwrap();
@@ -1307,7 +1326,7 @@ mod tests {
     #[serial(cwd)]
     fn test_publish_without_min_beamtalk_omits_key() {
         let fixture = setup("yaml", "0.1.0", None);
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
         let content =
             std::fs::read_to_string(fixture.index_dir().join("packages/yaml.toml")).unwrap();
         assert!(!content.contains("min-beamtalk"), "{content}");
@@ -1319,7 +1338,8 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         add_package_key(&fixture, "min-beamtalk = \">=0.7\"");
 
-        let err = with_cwd(utf8(&fixture.library), || run(false)).unwrap_err();
+        let err =
+            with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("min-beamtalk"), "{msg}");
         assert!(msg.contains(">=0.7"), "{msg}");
@@ -1336,7 +1356,7 @@ mod tests {
     #[serial(cwd)]
     fn test_republish_same_version_errors() {
         let fixture = setup("yaml", "0.1.0", None);
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         // Re-running against the same (already-tagged, already-published)
         // version must fail — a real republish attempt, so the original
@@ -1345,7 +1365,7 @@ mod tests {
         // remote-tag check reports in preference to the local one — it's
         // the stronger signal that this version really was published, not
         // just tagged locally and abandoned mid-publish.
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
         assert!(
@@ -1365,7 +1385,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         run_git(fixture.library.path(), &["config", "user.name", ""]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("configured but empty"));
 
@@ -1390,7 +1410,7 @@ mod tests {
         let fixture = setup("yaml", "0.1.0", None);
         std::fs::write(fixture.library.path().join("dirty.txt"), "oops").unwrap();
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("uncommitted changes"));
     }
@@ -1400,7 +1420,7 @@ mod tests {
     fn test_publish_dry_run_changes_nothing() {
         let fixture = setup("yaml", "0.1.0", None);
 
-        let result = with_cwd(utf8(&fixture.library), || run(true));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), true));
         assert!(result.is_ok(), "{:?}", result.err());
 
         // No local tag was created.
@@ -1421,7 +1441,7 @@ mod tests {
     #[serial(cwd)]
     fn test_publish_second_release_appends_to_existing_entry() {
         let fixture = setup("yaml", "0.1.0", Some("YAML parsing"));
-        with_cwd(utf8(&fixture.library), || run(false)).unwrap();
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
 
         // Bump and republish.
         let manifest_path = fixture.library.path().join("beamtalk.toml");
@@ -1430,7 +1450,7 @@ mod tests {
         std::fs::write(&manifest_path, bumped).unwrap();
         run_git(fixture.library.path(), &["commit", "-am", "release 0.2.0"]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let index_dir = fixture.index_dir();
@@ -1466,7 +1486,7 @@ mod tests {
         // A retry (`beamtalk publish` run again) must recognize the version
         // is not actually published yet and report the partial-failure
         // recovery, not the "already published" message.
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1509,7 +1529,7 @@ mod tests {
         run_git(temp.path(), &["add", "."]);
         run_git(temp.path(), &["commit", "-m", "initial"]);
 
-        let result = with_cwd(utf8(&temp), || run(false));
+        let result = with_cwd(utf8(&temp), || run(&Env::from_process(), false));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("No 'origin' remote"));
     }
@@ -1555,7 +1575,7 @@ mod tests {
         .unwrap();
         run_git(index_dir.as_std_path(), &["add", "."]);
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1596,7 +1616,7 @@ mod tests {
         .unwrap();
         // Deliberately no `git add` — the file is fully untracked.
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_err());
         let msg = flat_err(&result.unwrap_err());
 
@@ -1635,7 +1655,7 @@ mod tests {
             &["commit", "-am", "add description"],
         );
 
-        let result = with_cwd(utf8(&fixture.library), || run(false));
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let index_dir = fixture.index_dir();
@@ -1658,6 +1678,7 @@ mod tests {
     /// rejection.
     #[test]
     fn test_commit_and_push_index_commit_failure_says_stage_and_commit_not_push() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -1670,7 +1691,7 @@ mod tests {
         run_git(dir.path(), &["commit", "-m", "seed"]);
 
         let index_root = utf8(&dir);
-        let err = commit_and_push_index(&index_root, "yaml", "0.1.0", "Test", "test@test.com")
+        let err = commit_and_push_index(env, &index_root, "yaml", "0.1.0", "Test", "test@test.com")
             .unwrap_err();
         let msg = flat_err(&err);
 
@@ -1701,7 +1722,8 @@ mod tests {
             ("1.0.0-rc1", "not publishable"),
         ] {
             let fixture = setup("yaml", version, None);
-            let err = with_cwd(utf8(&fixture.library), || run(true)).unwrap_err();
+            let err =
+                with_cwd(utf8(&fixture.library), || run(&Env::from_process(), true)).unwrap_err();
             assert!(flat_err(&err).contains(expected), "{version}: {err:?}");
         }
     }
@@ -1749,6 +1771,7 @@ mod tests {
 
     #[test]
     fn test_commit_and_push_index_stages_only_the_entry() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
         configure_git_identity(dir.path());
@@ -1765,7 +1788,7 @@ mod tests {
 
         let index_root = utf8(&dir);
         // The push may fail (no upstream branch); only the commit contents matter.
-        let _ = commit_and_push_index(&index_root, "yaml", "0.1.0", "Test", "test@test.com");
+        let _ = commit_and_push_index(env, &index_root, "yaml", "0.1.0", "Test", "test@test.com");
 
         let shown = Command::new("git")
             .args(["show", "--name-only", "--format=", "HEAD"])

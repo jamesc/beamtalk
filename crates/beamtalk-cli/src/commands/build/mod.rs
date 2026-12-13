@@ -133,7 +133,7 @@ pub fn build(
     // the lock. Taken *before* the manifest and source list are read (BT-5133),
     // so a build that waited on `deps add` sees the manifest it left behind.
     // Held to the end of `build`; released on every exit path.
-    let _project_lock = environment::lock_package_build(path)?;
+    let _project_lock = environment::lock_package_build(env, path)?;
 
     let build_env = setup_build_environment(path)?;
     crate::diagnostic::collect_fact("output_dir", build_env.build_dir.as_str().into());
@@ -335,6 +335,7 @@ pub(crate) fn new_compile_context<'a>(
             pre_loaded_protocol_defs: index.all_protocol_defs.clone(),
             pre_loaded_protocol_sources: index.all_protocol_sources.clone(),
             pre_loaded_aliases: index.all_alias_infos.clone(),
+            ..ClassHierarchyContext::default()
         },
         dep_registry: if index.dep_registry.is_empty() {
             None

@@ -942,7 +942,13 @@ mod tests {
         use tungstenite::Message;
 
         fn connect_to(port: u16) -> ReplClient {
-            ReplClient::connect("127.0.0.1", port, "cookie").expect("connect")
+            ReplClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect")
         }
 
         #[test]

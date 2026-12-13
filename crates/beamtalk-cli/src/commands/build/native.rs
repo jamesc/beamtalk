@@ -1171,6 +1171,7 @@ fn compile_with_rebar3(
     // Serialise native builds of this project: preparing the lock deletes
     // checkouts another build (CLI alongside the LSP, say) may be compiling.
     let _native_build_lock = crate::commands::dir_lock::lock_dir(
+        env,
         &BuildLayout::new(project_root).native_dir(),
         "native build",
     )?;

@@ -258,7 +258,7 @@ pub(crate) fn codegen_checked(src: &str, module_name: &str) -> String {
     code
 }
 
-/// `analyse_full` + `CodegenOptions::with_analysis` over an already parsed
+/// `analyse_full` + `generate_analysed_module` over an already parsed
 /// `module`: the only path that sees protocols/aliases declared in the same
 /// module (the self-sufficient path has no such registry).
 fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> String {
@@ -266,9 +266,9 @@ fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> Str
         module,
         beamtalk_core::semantic_analysis::AnalysisContext::default(),
     );
-    crate::core_erlang::generate_module(
-        module,
-        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
+    crate::core_erlang::generate_analysed_module(
+        analysis,
+        crate::core_erlang::CodegenOptions::new("test"),
     )
     .expect("codegen should succeed")
 }
@@ -458,7 +458,6 @@ mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
 mod cascade_operand_state_corpus;
-mod cell_loop_guard_lift_corpus;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
@@ -511,6 +510,7 @@ mod nested_counted_loop_lift_corpus;
 mod nlr;
 mod nlr_closure_call_corpus;
 mod nlr_in_field_writing_loop_corpus;
+mod no_state_acc_corpus;
 mod number_comparison_right_operand;
 mod number_comparison_right_operand_corpus;
 mod on_do_emission;
@@ -546,7 +546,8 @@ mod value_inherited_target;
 mod value_position_assignment_agreement;
 mod value_type_conditional_family_verifier_corpus;
 mod value_type_fold_family_corpus;
-mod value_type_loop_guard_lift_corpus;
+mod value_type_letrec_self_corpus;
+mod value_type_self_only_corpus;
 mod verifier_surfacing;
 mod while_condition_binding_corpus;
 mod while_condition_carrier_corpus;

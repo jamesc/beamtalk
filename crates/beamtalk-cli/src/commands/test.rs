@@ -34,6 +34,7 @@ use beamtalk_package::lint_pipeline::find_package_root;
 use beamtalk_package::manifest;
 
 mod execution;
+mod junit;
 use execution::{TestResults, execute_tests};
 
 /// Per-package class module indexes: package root → (`class_module_index`, `class_superclass_index`).
@@ -768,6 +769,9 @@ struct TestPipeline {
     /// (`beamtalk_test_runner:profile_run/1`) and the report is printed, or
     /// carried in the JSON document.
     profile: bool,
+    /// BT-6080: `beamtalk test --junit PATH`: the `BUnit` run is also written
+    /// there as `JUnit` XML, for the CI slowest-test summary.
+    junit: Option<Utf8PathBuf>,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -855,6 +859,7 @@ pub fn run_tests(
     quiet: bool,
     raw_mfa: bool,
     profile: bool,
+    junit: Option<Utf8PathBuf>,
     format: super::OutputFormat,
 ) -> Result<()> {
     info!("Starting BUnit test run");
@@ -879,6 +884,7 @@ pub fn run_tests(
     let (build_dir, core_output_dir_guard) = util::core_output_dir(env)?;
 
     let mut pipeline = initialize_pipeline(
+        env,
         test_path,
         test_files,
         build_dir,
@@ -889,6 +895,7 @@ pub fn run_tests(
     pipeline.optimize_beam = optimize.optimize;
     pipeline.raw_mfa = raw_mfa;
     pipeline.profile = profile;
+    pipeline.junit = junit;
     pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
@@ -904,7 +911,7 @@ pub fn run_tests(
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
         build_packages(env, &mut pipeline)?;
-        refresh_native_analysis_inputs(&mut pipeline);
+        refresh_native_analysis_inputs(env, &mut pipeline);
     }
 
     compile_fixtures(&mut pipeline)?;
@@ -1006,6 +1013,7 @@ fn discover_packages_with_manifests(
 /// does (BT-4446).
 #[allow(clippy::too_many_lines)] // linear merge pipeline (per package: src + deps), as `build_class_index`
 fn build_merged_class_indexes(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
 ) -> MergedClassIndexes {
     let mut pkg_class_indexes: PkgClassIndexes = HashMap::new();
@@ -1063,7 +1071,7 @@ fn build_merged_class_indexes(
         // can resolve cross-package class references in test files.
         let dep_options = beamtalk_core::CompilerOptions::default();
         let mut dep_protocol_defs = Vec::new();
-        match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(resolved_deps) => {
                 for dep in &resolved_deps {
                     dep_protocol_defs.extend(dep.protocol_defs.iter().cloned());
@@ -1151,6 +1159,7 @@ fn build_merged_class_indexes(
 /// `.bt` files with no `beamtalk.toml` and no `stdlib/` ancestry), matching
 /// this function's pre-existing (implicit) behaviour.
 fn compute_native_type_registry(
+    env: &Env,
     discovered_packages: &[(Utf8PathBuf, manifest::PackageManifest)],
     test_files: &[Utf8PathBuf],
 ) -> Option<std::sync::Arc<NativeTypeRegistry>> {
@@ -1181,7 +1190,7 @@ fn compute_native_type_registry(
         // a dependency's native FFI calls on a fresh checkout/CI runner —
         // exactly the `build`/`test` drift this function exists to close.
         let dep_options = beamtalk_core::CompilerOptions::default();
-        let resolved_deps = match super::deps::ensure_deps_resolved(pkg_root, &dep_options) {
+        let resolved_deps = match super::deps::ensure_deps_resolved(env, pkg_root, &dep_options) {
             Ok(deps) => deps,
             Err(e) => {
                 warn!(
@@ -1238,14 +1247,15 @@ fn collect_known_erlang_modules_for(
 /// Recompute the analysis inputs that read compiled native/hex-dep output
 /// (known Erlang modules, FFI type registry) after `build_packages` has
 /// produced it (BT-4809).
-fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) {
+fn refresh_native_analysis_inputs(env: &Env, pipeline: &mut TestPipeline) {
     pipeline.known_erlang_modules = collect_known_erlang_modules_for(&pipeline.discovered_packages);
     pipeline.native_type_registry =
-        compute_native_type_registry(&pipeline.discovered_packages, &pipeline.test_files);
+        compute_native_type_registry(env, &pipeline.discovered_packages, &pipeline.test_files);
 }
 
 /// Initialize the test pipeline: discover packages and build class indexes.
 fn initialize_pipeline(
+    env: &Env,
     test_path: Utf8PathBuf,
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
@@ -1271,7 +1281,7 @@ fn initialize_pipeline(
         all_class_infos,
         mut all_alias_infos,
         package_protocol_infos,
-    ) = build_merged_class_indexes(&discovered_packages);
+    ) = build_merged_class_indexes(env, &discovered_packages);
 
     // See `collect_sibling_src_alias_infos`'s doc: only engages when
     // manifest-based discovery found nothing at all, so a real manifest'd
@@ -1283,7 +1293,7 @@ fn initialize_pipeline(
             super::build::collect_all_alias_infos(&[&all_alias_infos, &extra_aliases]);
     }
 
-    let native_type_registry = compute_native_type_registry(&discovered_packages, &test_files);
+    let native_type_registry = compute_native_type_registry(env, &discovered_packages, &test_files);
 
     // BT-4022: project-known Erlang modules for the `unresolved_ffi` check.
     // This is the pre-build view (whatever a previous build left on disk plus
@@ -1321,6 +1331,7 @@ fn initialize_pipeline(
         jobs,
         raw_mfa: false,
         profile: false,
+        junit: None,
         format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
@@ -1421,6 +1432,7 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
         pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
         pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
         pre_loaded_aliases: pipeline.all_alias_infos.clone(),
+        ..ClassHierarchyContext::default()
     };
     let fixtures_package = pipeline.current_package_for(&fixtures_dir);
     let precompiled = compile_fixtures_directory(
@@ -1612,6 +1624,7 @@ fn compile_single_test_file(
         pre_loaded_protocol_defs: pipeline.fixture_protocol_defs.defs.clone(),
         pre_loaded_protocol_sources: pipeline.fixture_protocol_defs.sources.clone(),
         pre_loaded_aliases: pipeline.all_alias_infos.clone(),
+        ..ClassHierarchyContext::default()
     };
 
     // Handle deprecated @load directives as fallback.
@@ -1764,10 +1777,13 @@ fn resolve_load_directives(
 /// runtime class registry is keyed by bare name, so it would replace the
 /// dependency's class for the whole run (ADR 0070 §3). `build` has already
 /// checked the package's `src/` classes.
-fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
-    let deps =
-        super::deps::ensure_deps_resolved(pkg_root, &beamtalk_core::CompilerOptions::default())
-            .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
+fn reject_test_class_clashes(env: &Env, pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
+    let deps = super::deps::ensure_deps_resolved(
+        env,
+        pkg_root,
+        &beamtalk_core::CompilerOptions::default(),
+    )
+    .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
     let test_files =
         super::build::collect_source_files_from_dir(&pkg_root.join("test")).unwrap_or_default();
     super::build::reject_test_class_clashes(&test_files, pkg_root, &deps)
@@ -1799,7 +1815,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 pkg.name
             )
         })?;
-        reject_test_class_clashes(pkg_root, &pkg.name)?;
+        reject_test_class_clashes(env, pkg_root, &pkg.name)?;
         let modules = collect_beam_module_names(&ebin_dir)?;
         debug!(count = modules.len(), "Discovered package modules");
         pipeline.package_modules.extend(modules);
@@ -1834,7 +1850,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
         if native_test_dir.exists() && native_test_dir.is_dir() {
             // `build()` has released the project lock; re-take it while
             // writing `_build/` so two `beamtalk test` runs do not interleave.
-            let project_lock = super::dir_lock::lock_project_build(pkg_root)?;
+            let project_lock = super::dir_lock::lock_project_build(env, pkg_root)?;
             let helper_ebin = compile_native_test_erlang(
                 pkg_root,
                 &native_test_dir,
@@ -1869,7 +1885,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
             // known modules, `project_test_helper_ebin_dir`).
             let helper_ebin = pkg_layout.native_test_ebin_dir();
             if helper_ebin.is_dir() {
-                let _project_lock = super::dir_lock::lock_project_build(pkg_root)?;
+                let _project_lock = super::dir_lock::lock_project_build(env, pkg_root)?;
                 fs::remove_dir_all(&helper_ebin)
                     .into_diagnostic()
                     .wrap_err_with(|| format!("Failed to remove stale '{helper_ebin}'"))?;
@@ -2079,6 +2095,13 @@ fn report_results(
     start_time: Instant,
     quiet: bool,
 ) -> Result<()> {
+    // BT-6080: written before any failure bails, so a failed run still reports.
+    if let (Some(path), Some(bunit)) = (&pipeline.junit, &results.bunit) {
+        // A report that cannot be written must not hide the test outcome.
+        if let Err(e) = fs::write(path, junit::render(bunit)) {
+            eprintln!("warning: could not write JUnit report '{path}': {e}");
+        }
+    }
     let mut failed_details = Vec::new();
     let mut total_tests: usize = 0;
     let mut total_passed: usize = 0;

@@ -50,12 +50,13 @@ pub(super) struct DirectParamsLoopOutcome<B> {
 impl CoreErlangGenerator {
     /// Runs `lower` (the condition + body) inside the shared direct-params
     /// loop bracket described in the [module docs](self), then builds
-    /// the exit `StateAcc` with `exit_stateacc` before popping the scope.
+    /// the exit `StateAcc` with `exit_stateacc` (which sees what `lower`
+    /// answered, e.g. the loop's frame) before popping the scope.
     pub(super) fn with_direct_params_loop_scope<B>(
         &mut self,
         scope: &DirectParamsLoopScope<'_>,
         lower: impl FnOnce(&mut Self) -> Result<B>,
-        exit_stateacc: impl FnOnce(&mut Self) -> Document<'static>,
+        exit_stateacc: impl FnOnce(&mut Self, &B) -> Document<'static>,
     ) -> Result<DirectParamsLoopOutcome<B>> {
         // (1) Capture the pre-loop `State` name.
         let prev_outer_state = self.loop_mode.direct_params_outer_state_var.take();
@@ -77,7 +78,7 @@ impl CoreErlangGenerator {
         let lowered = lower(self)?;
         self.loop_mode.direct_params_outer_state_var = prev_outer_state;
 
-        let exit_stateacc = exit_stateacc(self);
+        let exit_stateacc = exit_stateacc(self, &lowered);
         self.pop_scope();
         Ok(DirectParamsLoopOutcome {
             lowered,

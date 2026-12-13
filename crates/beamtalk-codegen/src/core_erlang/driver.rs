@@ -19,6 +19,9 @@ use crate::core_erlang::{
 };
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Module, normalize};
+use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
+use beamtalk_core::semantic_analysis::trait_expansion::stdlib_uses_of;
+use beamtalk_core::semantic_analysis::{AnalysedModule, AnalysisResult};
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
 use std::borrow::Cow;
@@ -93,17 +96,94 @@ pub fn generate_module_with_warnings(
     module: &Module,
     options: CodegenOptions,
 ) -> Result<GeneratedModule> {
-    let mut options = options;
     let (canonical, peeled_parens) = canonical_module(module)?;
-    let module: &Module = &canonical;
-    let mut generator = configured_generator(module, &mut options, peeled_parens);
+    generate_prepared(canonical, peeled_parens, None, options)
+}
+
+/// Generates Core Erlang for the module a driver's
+/// [`analyse_full`](beamtalk_core::semantic_analysis::analyse_full) prepared
+/// (BT-6043), consuming its hierarchy, semantic facts, type map and inferred
+/// return types instead of re-deriving them.
+///
+/// **Hand-off contract:** the caller has already run
+/// [`lower_analysed_module_for_codegen`](beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen)
+/// on `analysed`. Its tree is already folded, flattened and peeled, so this
+/// does none of that again (only the duplicate-method and foreign-extension
+/// checks, which are about the tree's content, not its preparation). See
+/// [`lower_for_generation`] for the one case that still re-prepares it.
+///
+/// # Errors
+///
+/// Same as [`generate_module_with_warnings`].
+pub fn generate_analysed_module_with_warnings(
+    analysed: AnalysedModule,
+    options: CodegenOptions,
+) -> Result<GeneratedModule> {
+    let AnalysedModule {
+        module,
+        peeled_parens,
+        stdlib_protocol_uses,
+        result,
+    } = analysed;
+    check_no_foreign_standalone_methods(&module)?;
+    check_no_duplicate_methods(&module)?;
+    generate_prepared(
+        Cow::Owned(module),
+        peeled_parens,
+        Some((stdlib_protocol_uses, result)),
+        options,
+    )
+}
+
+/// [`generate_analysed_module_with_warnings`], returning the code only.
+///
+/// # Errors
+///
+/// Same as [`generate_module_with_warnings`].
+pub fn generate_analysed_module(
+    analysed: AnalysedModule,
+    options: CodegenOptions,
+) -> Result<String> {
+    generate_analysed_module_with_warnings(analysed, options).map(|m| m.code)
+}
+
+/// [`generate_module_surfacing_verifier`] for an analysed module.
+///
+/// # Errors
+///
+/// Same as [`generate_module_with_warnings`].
+pub fn generate_analysed_module_surfacing_verifier(
+    analysed: AnalysedModule,
+    options: CodegenOptions,
+) -> Result<(String, Vec<beamtalk_core::source_analysis::Diagnostic>)> {
+    generate_analysed_module_with_warnings(analysed, options)
+        .map(GeneratedModule::into_code_and_verifier_diagnostics)
+}
+
+/// What a driver's analysis hands codegen besides the prepared tree.
+type AnalysisHandOff = (
+    beamtalk_core::semantic_analysis::trait_expansion::StdlibUses,
+    AnalysisResult,
+);
+
+/// Generation proper, over a canonical (folded, flattened-or-about-to-be,
+/// peeled) module and the analysis handed off with it, if any.
+fn generate_prepared(
+    canonical: Cow<'_, Module>,
+    peeled_parens: normalize::PeeledParens,
+    analysis: Option<AnalysisHandOff>,
+    options: CodegenOptions,
+) -> Result<GeneratedModule> {
+    let mut options = options;
+    let mut generator = configured_generator(&canonical, &mut options, peeled_parens);
     let AnalysisBasis {
         mut hierarchy,
         analysis_handed_off,
         mut driver_method_return_types,
         protocol_registry,
         mut self_flattened,
-    } = derive_analysis_basis(module, options.analysis.take(), &mut generator);
+    } = derive_analysis_basis(&canonical, analysis, &mut generator);
+    let module: &Module = &canonical;
 
     // BT-4151: before the pre-loaded entries are folded into `hierarchy`
     // (which keeps one entry per name), record which class names more than
@@ -121,7 +201,7 @@ pub fn generate_module_with_warnings(
     // answer through `ShadowedClassNames::is_shadowed`.
     let own_package = generator.own_package_id();
     let shadowed = beamtalk_core::semantic_analysis::shadowed_class_names_in_scope(
-        &options.pre_class_hierarchy,
+        options.package.classes().iter().map(|ci| &**ci),
         module,
         own_package.declaring_package(),
         &hierarchy,
@@ -135,36 +215,35 @@ pub fn generate_module_with_warnings(
     // classes the handed-off analysis hierarchy already carries (both calls
     // insert only into vacant entries) — the common case, since a driver that
     // hands off analysis typically fed the same cross-file class metadata to
-    // `AnalysisContext::with_pre_loaded_classes`. `class_superclass_index`
+    // `AnalysisContext::with_package`. `class_superclass_index`
     // is codegen-only and has no `AnalysisContext` counterpart, so it
     // can still add genuinely new stub entries analysis never saw; both calls
     // report whether they did so the lowering step below knows whether the
     // handed-off AST preparation is still trustworthy.
-    let added_beam_meta = hierarchy.add_from_beam_meta(options.pre_class_hierarchy);
+    let added_beam_meta = hierarchy.add_shared_classes(options.package.classes());
 
     // Backfill missing cross-file superclass stubs (only for classes not
     // already present from build() or BEAM metadata).
     let added_superclasses = hierarchy.add_external_superclasses(&options.class_superclass_index);
 
-    // The hand-off contract: a driver that handed off `AnalysisResult` is
-    // expected to have already called
-    // `semantic_analysis::lower_module_for_codegen` on its own module — using
-    // the very same `class_hierarchy`/`method_return_types` — *before*
-    // invoking `generate_module`, per `CodegenOptions::with_analysis`'s
-    // contract. When that hand-off is still trustworthy (no cross-file
-    // enrichment above added anything the driver's own hierarchy didn't have),
-    // codegen no longer schedules the writeback trio itself: it trusts the
-    // already-prepared `module` it was given and skips the clone entirely.
+    // The hand-off contract: a driver that handed off an `AnalysedModule` has
+    // already called `semantic_analysis::lower_analysed_module_for_codegen` on
+    // it, so its prepared tree carries the writebacks for the very
+    // `class_hierarchy`/`method_return_types` handed off with it. While that
+    // hand-off is trustworthy (no cross-file enrichment above added anything
+    // analysis's hierarchy didn't have), codegen compiles the tree as it is.
     //
-    // Two cases still require preparing the AST here, exactly as if the
-    // hand-off contract didn't apply: no analysis was handed off at all
-    // (self-sufficient codegen —
-    // unit tests, ad-hoc codegen, REPL trace mode), or this generation's own
-    // cross-file enrichment (above) added stub classes the driver's
-    // `lower_module_for_codegen` call never saw, making its writeback
-    // possibly incomplete for this generation's fuller view of the hierarchy.
+    // What remains of the stale-hand-off branch (BT-6043): the enrichment
+    // above adds stub classes (`CodegenOptions::package`, `class_superclass_index`)
+    // that exist only in codegen's inputs, never in `AnalysisContext`, so
+    // analysis inferred return types against a narrower hierarchy than
+    // generation sees. In that case `lower_for_generation` re-infers over the
+    // owned prepared tree and rewrites the driver's writebacks. Making
+    // those stubs an analysis input would change what analysis infers, and so
+    // its diagnostics, on every surface; this issue only moves tree ownership.
+    // The self-sufficient path (no analysis at all) takes the same branch.
     let lowered = lower_for_generation(
-        module,
+        canonical,
         &mut generator,
         &hierarchy,
         analysis_handed_off && !added_beam_meta && !added_superclasses,
@@ -182,7 +261,7 @@ pub fn generate_module_with_warnings(
     generator.alias_registry =
         beamtalk_core::semantic_analysis::alias_registry::AliasRegistry::from_module_declarations_with_pre_loaded(
             module,
-            &options.pre_loaded_aliases,
+            options.package.aliases(),
         );
 
     // ADR 0065: Set Server subclass flag for handle_info codegen dispatch.
@@ -246,16 +325,19 @@ pub fn generate_module_with_warnings(
     )
 }
 
-/// Canonicalises the module codegen compiles (borrowing it when nothing
-/// needs changing) and answers the operand parentheses it peeled.
+/// Canonicalises the module the self-sufficient path compiles (borrowing it
+/// when nothing needs changing) and answers the operand parentheses it peeled.
 ///
 /// BT-4059: codegen compiles the canonical tree, with redundant
 /// send-operand parentheses stripped (`ast::normalize`), so `(e) foo`
-/// compiles exactly like `e foo`. This is the one place codegen's tree is
-/// peeled (lowering leaves the driver's module as written): on a clone,
-/// before semantic facts and the hierarchy are derived from it, and only
-/// when there is something to strip. The removed wrappers are recorded on
-/// the generator, so reflected method source keeps them as written.
+/// compiles exactly like `e foo`. A driver that hands off an
+/// [`AnalysedModule`] never reaches this function: `analyse_full` already
+/// folded, flattened and peeled its tree and recorded what it removed
+/// (BT-6043). Here the tree is peeled on a clone, before semantic facts and
+/// the hierarchy are derived from it, and only when there is something to
+/// strip. The removed wrappers are recorded on the generator, so reflected
+/// method source keeps them as written.
+///
 /// BT-4721: a file is one compilation unit for its class. Front-end drivers
 /// fold same-file extensions before analysis; this keeps ad-hoc callers
 /// (unit tests, tools that parse and generate directly) on the same single
@@ -281,13 +363,16 @@ fn canonical_module(module: &Module) -> Result<(Cow<'_, Module>, normalize::Peel
     }
     check_no_foreign_standalone_methods(&canonical)?;
     check_no_duplicate_methods(&canonical)?;
-    let mut peeled_parens = normalize::PeeledParens::default();
-    if normalize::needs_normalising(&canonical) {
-        let mut owned = canonical.into_owned();
-        peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
-        canonical = Cow::Owned(owned);
-    }
-    Ok((canonical, peeled_parens))
+    Ok(match canonical {
+        Cow::Borrowed(module) => {
+            let (normalised, peeled_parens) = normalize::NormalisedModule::recording(module);
+            (normalised.into_cow(), peeled_parens)
+        }
+        Cow::Owned(mut owned) => {
+            let peeled_parens = normalize::peel_operand_parens_recording(&mut owned);
+            (Cow::Owned(owned), peeled_parens)
+        }
+    })
 }
 
 /// A generator carrying every option [`generate_module_with_warnings`]
@@ -309,7 +394,9 @@ fn configured_generator(
     generator.current_literal_comments = module.literal_comments.clone();
     generator.source_text = options.source_text.take();
     generator.set_stdlib_mode(options.stdlib_mode);
-    generator.protocol_sources = std::mem::take(&mut options.protocol_sources);
+    generator
+        .protocol_sources
+        .clone_from(options.package.protocol_sources());
     generator.local_protocol_names = module
         .protocols
         .iter()
@@ -358,11 +445,11 @@ struct AnalysisBasis {
 /// facts and class hierarchy here (self-sufficient codegen).
 fn derive_analysis_basis(
     module: &Module,
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
+    analysis: Option<AnalysisHandOff>,
     generator: &mut CoreErlangGenerator,
 ) -> AnalysisBasis {
     // Consume the driver's already-computed analysis when supplied
-    // (`CodegenOptions::with_analysis`) instead of re-deriving semantic facts,
+    // (`generate_analysed_module`) instead of re-deriving semantic facts,
     // the class hierarchy, and inferred method return types from scratch —
     // eliminating a second full type-checking pass per compiled module. `None`
     // preserves the previous self-sufficient behaviour for callers that don't
@@ -370,12 +457,11 @@ fn derive_analysis_basis(
     // Self-sufficient path only: the `uses:`-flattened clone of `module` (so
     // return-type inference below sees flattened provisions) and its origins.
     let mut self_flattened: Option<Module> = None;
-    let self_flattened_origins;
     let mut protocol_registry = None;
     let (hierarchy, analysis_handed_off, driver_method_return_types) =
-        if let Some(analysis) = analysis {
+        if let Some((stdlib_protocol_uses, analysis)) = analysis {
             protocol_registry = Some(analysis.protocol_registry);
-            generator.set_stdlib_protocol_uses(analysis.stdlib_protocol_uses);
+            generator.set_stdlib_protocol_uses(stdlib_protocol_uses);
             generator.semantic_facts = analysis.semantic_facts;
             // Carry the driver's already-computed `TypeMap` through
             // for `recv_type` projection. May be superseded below if this
@@ -406,15 +492,32 @@ fn derive_analysis_basis(
             // a block, loop, or self-send needing state-threading — not
             // just make `hierarchy` blind to it, which is the narrower
             // failure a hierarchy-only fix would have left in place.
-            // Diagnostics are *not* discarded here, unlike
-            // `lower_module_for_codegen`'s own `expand_module` call: this
+            // Diagnostics are surfaced here: this
             // branch only runs when `analyse_full` never ran, so there is no
             // other pipeline to surface an unknown-protocol / provision-
             // conflict error (BT-3626). They are returned as warnings.
-            let (flattened, origins, diags) = flatten_uses_self_sufficient(module, generator);
-            generator.codegen_warnings.extend(diags);
-            self_flattened_origins = origins;
-            let flattened_module: &Module = match flattened {
+            let (flattened, flattened_module) = flattened_hierarchy_of(
+                module,
+                FlattenSpec {
+                    external_protocols: &std::collections::HashMap::new(),
+                    package: self_sufficient_package(generator),
+                    stdlib_mode: false,
+                    peel: true,
+                },
+            );
+            generator
+                .codegen_warnings
+                .extend(flattened.expansion_diagnostics);
+            // BT-3915: which `uses:` lines resolved to the stdlib's own protocols.
+            let stdlib_uses = stdlib_uses_of(&flattened.resolved_uses);
+            if !stdlib_uses.is_empty() {
+                generator.set_stdlib_protocol_uses(stdlib_uses);
+            }
+            // BT-4059: `module` was peeled at codegen's entry, but the
+            // provisions just spliced in were not; what peeling them removed
+            // joins the generator's record.
+            generator.peeled_parens.extend(flattened.peeled_parens);
+            let flattened_module: &Module = match flattened_module {
                 Some(owned) => self_flattened.insert(owned),
                 None => module,
             };
@@ -423,17 +526,10 @@ fn derive_analysis_basis(
             generator.semantic_facts =
                 beamtalk_core::semantic_analysis::compute_semantic_facts(flattened_module);
 
-            // Build hierarchy once for the entire generation (ADR 0006)
-            let (mut hierarchy, _) =
-                beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build(
-                    flattened_module,
-                );
-            // Stamp `MethodInfo::origin` for flattened provisions, exactly as
-            // `analyse_full` does for the driver-handoff path (BT-3626).
-            beamtalk_core::semantic_analysis::trait_expansion::apply_origins(
-                &mut hierarchy,
-                &self_flattened_origins,
-            );
+            // The hierarchy is built once for the entire generation (ADR 0006),
+            // with `MethodInfo::origin` stamped for flattened provisions
+            // exactly as `analyse_full` does (BT-3626).
+            let hierarchy = flattened.hierarchy;
             (hierarchy, false, None)
         };
     AnalysisBasis {
@@ -449,7 +545,7 @@ fn derive_analysis_basis(
 /// is still `trusted_hand_off`, otherwise a clone re-inferred against the
 /// (fuller) `hierarchy` with the codegen writebacks applied.
 fn lower_for_generation<'m>(
-    module: &'m Module,
+    module: Cow<'m, Module>,
     generator: &mut CoreErlangGenerator,
     hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
     trusted_hand_off: bool,
@@ -474,7 +570,7 @@ fn lower_for_generation<'m>(
         // again in the `else` arm below, which this branch never executes.
         generator.method_return_types_written_back =
             driver_method_return_types.take().unwrap_or_default();
-        Cow::Borrowed(module)
+        module
     } else {
         // Either way `module_owned` is already flattened: on the
         // self-sufficient path it starts from the flattened clone, so
@@ -485,7 +581,7 @@ fn lower_for_generation<'m>(
         // protocols and package, would re-resolve its still-present `uses:`
         // lines differently (a package's own `Comparable` falling back to the
         // stdlib's) and splice in provisions analysis never saw (BT-3915).
-        let mut module_owned = self_flattened.take().unwrap_or_else(|| module.clone());
+        let mut module_owned = self_flattened.take().unwrap_or_else(|| module.into_owned());
         // A driver that handed off `AnalysisResult` already wrote its
         // (narrower-hierarchy) inference into `module_owned` before we got
         // here — but `added_beam_meta`/`added_superclasses` just proved that
@@ -582,45 +678,6 @@ fn finish_generation(
         code,
         warnings: generator.codegen_warnings,
     })
-}
-
-/// Flattens `uses:` on a clone of `module` for the self-sufficient path
-/// (no `AnalysisResult` handed off), returning `None` for the clone when no
-/// class has a `uses:` line. Cross-file protocols are unavailable here, so
-/// `uses:` only resolves same-module. Spliced-in provisions have their
-/// redundant operand parentheses peeled, like the rest of codegen's tree.
-///
-/// Also records on `generator` which `uses:` lines resolved to the stdlib's
-/// own protocols (BT-3915), from the same flattening — what `analyse_full`
-/// hands off as `AnalysisResult::stdlib_protocol_uses` on the driver path.
-/// Resolves as [`self_sufficient_package`].
-fn flatten_uses_self_sufficient(
-    module: &Module,
-    generator: &mut CoreErlangGenerator,
-) -> (
-    Option<Module>,
-    beamtalk_core::semantic_analysis::trait_expansion::OriginMap,
-    Vec<beamtalk_core::source_analysis::Diagnostic>,
-) {
-    if !module.classes.iter().any(|c| !c.uses.is_empty()) {
-        return (None, std::collections::HashMap::new(), Vec::new());
-    }
-    let mut owned = module.clone();
-    let (diagnostics, origins, stdlib_uses) =
-        beamtalk_core::semantic_analysis::trait_expansion::expand_module_with_stdlib_uses(
-            &mut owned,
-            &std::collections::HashMap::new(),
-            self_sufficient_package(generator),
-        );
-    generator.set_stdlib_protocol_uses(stdlib_uses);
-    // BT-4059: `module` was peeled at codegen's entry, but the provisions just
-    // spliced in were not; peel them too, adding what is removed to the
-    // generator's record.
-    if normalize::needs_normalising(&owned) {
-        let spliced = normalize::peel_operand_parens_recording(&mut owned);
-        generator.peeled_parens.extend(spliced);
-    }
-    (Some(owned), origins, diagnostics)
 }
 
 /// The package codegen's own flattening resolves `uses:` as when no

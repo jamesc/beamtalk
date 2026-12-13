@@ -24,6 +24,7 @@
 
 use crate::commands::OutputFormat;
 use crate::diagnostic::CompileDiagnostic;
+use beamtalk_cli::env::Env;
 #[cfg(test)]
 use beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext;
 #[cfg(test)]
@@ -47,7 +48,12 @@ use tracing::warn;
 /// The analysis is [`beamtalk_package::lint_pipeline`], shared with the MCP
 /// `lint` tool (BT-4585); this function supplies the CLI's dependency
 /// resolution and FFI type registry and prints the results.
-pub fn run_lint(path: &str, format: OutputFormat, warnings_as_errors: bool) -> Result<()> {
+pub fn run_lint(
+    env: &Env,
+    path: &str,
+    format: OutputFormat,
+    warnings_as_errors: bool,
+) -> Result<()> {
     let source_path = Utf8PathBuf::from(path);
     let (source_files, erl_files) = lint_pipeline::collect_lint_files(&source_path, path)?;
 
@@ -69,7 +75,7 @@ pub fn run_lint(path: &str, format: OutputFormat, warnings_as_errors: bool) -> R
     // cross-package picture as build. The resolved deps are also needed
     // below for their `stubs_dir`s (ADR 0075 layer 2).
     let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
-        Some(project_root) => merge_dependency_infos(project_root),
+        Some(project_root) => merge_dependency_infos(env, project_root),
         None => (Vec::new(), DependencyMetadata::default()),
     };
 
@@ -268,13 +274,14 @@ fn lint_erl_files(erl_files: &[Utf8PathBuf], format: OutputFormat) -> Result<usi
 /// — rather than failing, or dropping every dependency's classes and stubs,
 /// so both surfaces see the same dependencies whenever resolution fails.
 pub(crate) fn merge_dependency_infos(
+    env: &Env,
     project_root: &Utf8Path,
 ) -> (
     Vec<beamtalk_package::ffi_type_registry::DependencyStubsDir>,
     DependencyMetadata,
 ) {
     let options = beamtalk_core::CompilerOptions::default();
-    match super::deps::ensure_deps_resolved(project_root, &options) {
+    match super::deps::ensure_deps_resolved(env, project_root, &options) {
         Ok(resolved_deps) => {
             let mut metadata = DependencyMetadata::default();
             for dep in &resolved_deps {
@@ -639,8 +646,9 @@ mod tests {
         let actor_source = "Actor subclass: MyActor\n  run => 42\n";
         let actor_tokens = lex_with_eof(actor_source);
         let (actor_module, _) = parse(actor_tokens);
-        let cross_file_classes =
-            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&actor_module);
+        let package = beamtalk_core::semantic_analysis::PackageContext::new().with_classes(
+            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&actor_module),
+        );
 
         let test_source = r"Object subclass: TestFile
 
@@ -655,7 +663,7 @@ mod tests {
             test_source,
             parse_diags,
             ProjectDiagnosticContext {
-                cross_file_classes,
+                package: Some(&package),
                 ..Default::default()
             },
         )
@@ -833,17 +841,15 @@ mod tests {
         let test_source = std::fs::read_to_string(test.join("foo_test.bt")).unwrap();
         let tokens = lex_with_eof(&test_source);
         let (module, parse_diags) = parse(tokens);
-        let cross_file_classes =
-            beamtalk_core::semantic_analysis::ClassHierarchy::cross_file_class_infos(
-                &all_class_infos,
-                &module,
-            );
+        let package =
+            beamtalk_core::semantic_analysis::PackageContext::new().with_classes(all_class_infos);
         let diags = analyse_file(
             &module,
             &test_source,
             parse_diags,
             ProjectDiagnosticContext {
-                cross_file_classes,
+                package: Some(&package),
+                exclude_own_classes: true,
                 ..Default::default()
             },
         )
@@ -881,6 +887,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)] // Two-package fixture setup + assertions; splitting would obscure the flow
     fn lint_resolves_dependency_protocol_and_public_alias_but_not_internal_alias() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path();
 
@@ -946,7 +953,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_file, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(&consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
         let mut all_protocol_infos = sources.protocol_infos;
         all_protocol_infos.extend(dependencies.protocol_infos);
         let mut all_protocol_defs = sources.protocol_defs;
@@ -1047,14 +1054,16 @@ mod tests {
             })
             .expect("consumer.bt should be among the parsed files");
 
+        let package = beamtalk_core::semantic_analysis::PackageContext::new()
+            .with_protocols(all_protocol_infos)
+            .with_protocol_defs(all_protocol_defs)
+            .with_aliases(all_alias_infos);
         let diags = analyse_file(
             &module,
             &source,
             parse_diags,
             ProjectDiagnosticContext {
-                pre_loaded_protocols: all_protocol_infos,
-                pre_loaded_protocol_defs: all_protocol_defs,
-                pre_loaded_aliases: all_alias_infos,
+                package: Some(&package),
                 options: beamtalk_core::CompilerOptions {
                     knowledge_scope:
                         beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete,
@@ -1198,6 +1207,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)] // end-to-end pipeline fixture
     fn lint_across_many_files_does_not_flag_a_singly_declared_dependency_alias_as_colliding() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path();
 
@@ -1250,7 +1260,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_root, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(&consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
         let all_alias_infos: Vec<_> = sources
             .alias_infos
             .iter()
@@ -1290,6 +1300,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn lint_across_many_files_reports_a_genuine_cross_package_alias_collision_exactly_once() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path();
 
@@ -1343,7 +1354,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_root, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(&consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
         let all_alias_infos: Vec<_> = sources
             .alias_infos
             .iter()
@@ -2022,9 +2033,10 @@ mod tests {
     /// clean in the REPL, so the gate must pass the same source.
     #[test]
     fn lint_warnings_as_errors_applies_diagnostics_table() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let source = "Value subclass: RecheckProbe\n\n  probe => 42 foo\n";
         let (_temp, path) = write_probe_package("\n[diagnostics]\ndnu = \"off\"\n", source);
-        let strict = run_lint(&path, OutputFormat::Text, true);
+        let strict = run_lint(env, &path, OutputFormat::Text, true);
         assert!(
             strict.is_ok(),
             "`dnu = \"off\"` must silence the DNU under the gate: {strict:?}"
@@ -2032,16 +2044,17 @@ mod tests {
 
         // Control: without the table entry the same source fails the gate.
         let (_temp, path) = write_probe_package("", source);
-        assert!(run_lint(&path, OutputFormat::Text, true).is_err());
+        assert!(run_lint(env, &path, OutputFormat::Text, true).is_err());
     }
 
     /// BT-4377: a syntax error fails `build` and a REPL load, so it must
     /// fail the gate too (it used to be dropped as a non-lint parse diag).
     #[test]
     fn lint_warnings_as_errors_fails_on_syntax_error() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let (_temp, path) =
             write_probe_package("", "Value subclass: RecheckProbe\n\n  probe => 42 +\n");
-        let strict = run_lint(&path, OutputFormat::Text, true);
+        let strict = run_lint(env, &path, OutputFormat::Text, true);
         assert!(
             strict.is_err(),
             "lint --warnings-as-errors must fail on a syntax error"
@@ -2059,6 +2072,7 @@ mod tests {
     /// REPL `load-project` verdict.
     #[test]
     fn lint_warnings_as_errors_fails_on_repl_only_dnu() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path();
         std::fs::write(
@@ -2077,13 +2091,13 @@ mod tests {
         let path = root.to_str().unwrap().to_string();
         // Plain lint is the lint-severity gate: the DNU hint is displayed
         // but does not fail the command.
-        let plain = run_lint(&path, OutputFormat::Text, false);
+        let plain = run_lint(env, &path, OutputFormat::Text, false);
         assert!(
             plain.is_ok(),
             "plain lint must stay green on a DNU hint: {plain:?}"
         );
         // The parity gate fails on the same source, like REPL load-project.
-        let strict = run_lint(&path, OutputFormat::Text, true);
+        let strict = run_lint(env, &path, OutputFormat::Text, true);
         assert!(
             strict.is_err(),
             "lint --warnings-as-errors must fail on the REPL-only DNU hint"

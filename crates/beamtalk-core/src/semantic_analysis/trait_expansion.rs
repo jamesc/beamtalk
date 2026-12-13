@@ -13,16 +13,12 @@
 //! conformance — sees an ordinary class with ordinary methods and never
 //! needs to know `uses:` exists.
 //!
-//! **Codegen does not see this module yet.** `expand_module` is wired into
-//! `analyse_full` (below), which only ever receives `&Module` and flattens
-//! a *clone* for its own internal use — the diagnostics, `ClassHierarchy`
-//! and `ProtocolRegistry` this pass feeds are correct, but the caller's own
-//! `Module` (the one every driver later hands to
-//! `lower_module_for_codegen`/`generate_module`, e.g.
-//! `beam_compiler.rs`'s `compile_module`) is never mutated, so a class's
-//! flattened provisions do not yet reach compiled output. Wiring the
-//! flattened module through to codegen is BT-3590's job ("Codegen for
-//! flattened classes…"), not this pass's.
+//! **Codegen sees the flattened tree.** `expand_module` is wired into
+//! `analyse_full` (below), which flattens a *clone* of the module it is given
+//! and returns that clone as `AnalysedModule::module` (BT-3590, BT-6043).
+//! Lowering and codegen compile that tree, so a class's flattened provisions
+//! reach compiled output without any second flattening; the caller's own
+//! `Module` stays as written.
 //!
 //! This file holds both halves of ADR 0127 §3's two-part pass:
 //!
@@ -846,12 +842,13 @@ fn stamp_origin(class_info: &mut ClassInfo, selector: &EcoString, protocol_name:
 ///
 /// [`ProtocolSource::package`]: crate::semantic_analysis::ProtocolSource::package
 #[allow(clippy::implicit_hasher)] // concrete HashMap, like `expand_module`'s `external_protocols`
-pub fn resolve_provision_names(
+pub fn resolve_provision_names<'c>(
     protocols: &mut HashMap<EcoString, ProtocolDefinition>,
     sources: &ProtocolSourceMap,
-    classes: &[ClassInfo],
+    classes: impl IntoIterator<Item = &'c ClassInfo, IntoIter: Clone>,
     current_package: Option<&str>,
 ) {
+    let classes = classes.into_iter();
     for protocol in protocols.values_mut() {
         // The stamp on the definition is authoritative: `sources` is keyed by
         // bare name, so it cannot tell two same-named protocols apart.
@@ -866,7 +863,7 @@ pub fn resolve_provision_names(
             continue;
         }
         let in_package: HashSet<&EcoString> = classes
-            .iter()
+            .clone()
             .filter(|c| c.package.as_ref() == Some(&package))
             .map(|c| &c.name)
             .collect();

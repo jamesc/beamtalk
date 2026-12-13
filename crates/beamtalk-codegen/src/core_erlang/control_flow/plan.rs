@@ -10,13 +10,13 @@
 //! split out of `control_flow/mod.rs`, no logic changes.
 
 use super::super::threaded_ir::{
-    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind,
+    ClassMethodDefect, FoldAccShape, FoldCarry, FrameId, RebindFrame, RebindFrameKind, RenderCtx,
     StateAccFallbackReason, ThreadingMode, VerifyError, VersionPrefix, VersionedVar,
 };
 use super::super::threaded_rebind::RebindNaming;
-use super::super::{CodeGenContext, CoreErlangGenerator, block_analysis};
+use super::super::{CodeGenContext, CoreErlangGenerator};
 use super::analysis::ThreadedFamilies;
-use super::family_slots::FoldFamilySlots;
+use super::family_slots::{FoldFamilySlots, append_family_slots};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
@@ -97,15 +97,17 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     pub span: Span,
     /// When `true`, thread locals as direct fun parameters instead of a `StateAcc` map.
     ///
-    /// Set when the loop body has no field mutations or self-sends.
-    /// Eliminates per-iteration `maps:get` / `maps:put` overhead; the `StateAcc`
+    /// Set by [`ModeChoice::select`] for a letrec loop outside the REPL whose condition
+    /// has no state effects (BT-6097): the body is not read, a field write rebinds
+    /// `Self` as a carried family. Eliminates per-iteration `maps:get` / `maps:put` overhead; the `StateAcc`
     /// map is only rebuilt once at loop exit (in the false arm).
     pub use_direct_params: bool,
     /// When `true`, use a flat tuple as the foldl accumulator instead of a `StateAcc` map.
     ///
-    /// Set for `do:`, `collect:`, `select:`/`reject:`, `inject:into:` (Group B — foldl-based)
-    /// when the body has only local variable mutations (no field writes, no self-sends,
-    /// no complex control flow that generates `StateAcc`-dependent code).
+    /// Set by [`ModeChoice::select`] for a foldl list op (`do:`, `collect:`,
+    /// `select:`/`reject:`, `inject:into:`, ...) outside the REPL (BT-6097): the body is
+    /// not read. A value-type field write rides the `{Acc, Self}` wrapper
+    /// (`FoldFamilySlots`); `Fault::ForceStateAccFold` is the oracle build that turns it off.
     ///
     /// Eliminates per-iteration `maps:get` / `maps:put` for locally-threaded vars.
     /// The accumulator becomes `{Var1, Var2, ..., VarN}` (for `do:`; the bare
@@ -194,139 +196,98 @@ impl LoopFamilyParam {
     }
 }
 
-/// BT-6013: which loop-body effects force the `StateAcc` shape in this scope.
+/// BT-6097: the one place the threading mode of a loop or fold is decided.
 ///
-/// In a *cell scope* (`threads_no_actor_state`: an actor instance method, an
-/// actor closure, a class method) a self-send, a field write or a
-/// control-flow mutation in a loop body needs no threaded `State`:
+/// **Invariant.** No scope but the REPL sends a loop or fold to `StateAcc`, except
+/// for a `whileTrue:`/`whileFalse:` whose *condition* has state effects
+/// (`ConditionStateEffects`, BT-6035). In every other scope the loop carries
+/// exactly the families its condition and body produce:
 ///
-/// - **Actor method (cell mode, ADR 0156).** Fields live in the cell, not in a
-///   threaded `State`: a read is a cell get, a write a cell put, both in place.
-///   A self-send is bracketed with a cell store/reload by the call itself
-///   (ADR 0137), so it neither reads nor rebinds anything the loop carries. A
-///   loop therefore carries exactly its threaded locals.
-/// - **Actor closure (ADR 0137 §3).** The closure reaches the same cell through
-///   its capture variable; the argument above applies unchanged.
-/// - **Class method (ADR 0153, ADR 0142).** A class has no state of its own,
-///   and a self-send rebinds nothing, so there is no family to thread.
+/// - **Actor method / closure (cell mode, ADR 0156, ADR 0137 §3).** Fields live in
+///   the cell and a self-send brackets itself with a cell store/reload, so a loop
+///   carries only its threaded locals.
+/// - **Class method (ADR 0153, ADR 0142).** A class has no state of its own.
+/// - **Value type.** Its only family is the immutable `Self` (`SelfVt`), and a field
+///   write rebinds it. A letrec loop carries it as a trailing fun parameter, a
+///   fold in the `{Acc, Self}` wrapper (`FoldFamilySlots`), a zero-local loop or
+///   fold carries `Self` alone.
 ///
-/// BT-6015: in a *value-type* method a loop body's self-send, control-flow
-/// mutation and conditional threaded-local write are lifted too (the nested
-/// counted-loop guard is not; see below). The invariant, for a value type:
+/// The verifier backs it: `check_class_method_mode` rejects a `StateAcc` node in any
+/// scope but the REPL whose reason is not `ConditionStateEffects`
+/// (`StateAccLoopForUnexpectedReason`), `DirectParamsFamilyNotCarried` (letrec),
+/// `FoldFamilyNotCarried` and `TupleAccWithFamily` check the families a loop carries.
 ///
-/// - A value type has no actor `State`. Its only family is `SelfVt`, the
-///   immutable `Self` map, and only a *field write* rebinds it (the field-write
-///   guard stays, below). A self-send passes `Self` by value and returns a
-///   value (a value-type method cannot mutate its receiver in place), so it
-///   reads nothing the loop carries and rebinds nothing.
-/// - A control-flow mutation (`c ifTrue: [x := ...]`) and a conditional write
-///   of a threaded local rebind *locals*, which a direct-params or tuple-acc
-///   loop carries as parameters or accumulator elements. Any *field* write
-///   inside them is still caught by the field-write guard.
-/// - A nested counted loop that mutates an outer threaded local is NOT lifted:
-///   its inner loop returns a `{value, StateAcc}` tuple that the outer loop
-///   unpacks through its own `StateAcc` (an existing test pins this).
-///
-/// BT-6031: the inline conditional write of a threaded local
-/// (`x > m ifTrue: [m := x]`) is lifted in a cell scope on the same argument:
-/// it rebinds a local, never a field or the cell, so the loop carries exactly
-/// its threaded locals.
-///
-/// BT-6033: nor does a nested list op whose block mutates an outer local (in a
-/// cell scope or a value type it is a tuple-acc fold; its locals
-/// are rebound through this loop's frame; a REPL loop is never direct-params),
-/// nor a
-/// fold body ending in a destructure (its locals ride the tuple accumulator
-/// like a trailing `name := value`). The verifier rejects a `StateAcc` loop
-/// labelled `NestedListOpCrossScope` / `DestructureAsLastExpr` in any scope.
-///
-/// So a value-type loop whose body writes no field carries exactly its
-/// threaded locals; one that writes a field carries `SelfVt` and stays on
-/// `StateAcc` (lifting it fails the verifier with `TupleAccWithFamily`).
-///
-/// A value type's `Self` is an immutable value that a field write *rebinds*,
-/// so the field-write guard stays. So does the condition guard
-/// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
-/// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
-///
-/// This is the one place these predicates are decided; every selector and
-/// fallback-reason diagnosis below goes through it. The verifier backs it:
-/// `ClassMethodDefect::StateAccLoopForLiftedGuard` rejects a cell-scope or
-/// value-type `StateAcc` loop labelled with a lifted guard's reason, and
-/// `ActorStateInClassMethod`'s family checks reject a lifted loop that still
-/// threads a `State` family.
+/// The REPL keeps the map lowering: a REPL loop's threaded set is empty and the
+/// bindings map is the state (`KeyStyle::ReplPlain`, ADR 0131).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModeChoice {
+    use_direct_params: bool,
+    use_tuple_acc: bool,
+    fallback_reason: ModeFallback,
+}
+
+/// Why [`ModeChoice`] is the `StateAcc` map, when it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModeFallback {
+    /// An optimized convention was selected.
+    None,
+    /// The condition has state effects (BT-6035).
+    ConditionStateEffects,
+    /// The REPL: its bindings map is the state.
+    Repl,
+    /// `Fault::ForceStateAccFold`: the agreement corpus's oracle build.
+    ForcedFold,
+}
+
+/// What [`ModeChoice::select`] reads: nothing about the loop body.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts about the caller and the condition, named so the one \
+              call site cannot transpose them; not a state machine"
+)]
 #[derive(Debug, Clone, Copy)]
-struct LoopGuards {
-    /// The scope threads no actor `State` (`threads_no_actor_state`).
-    cell_scope: bool,
-    /// BT-6015: a value-type method (`CodeGenContext::ValueType`, not a cell
-    /// scope). Its field-write guard is the only one that stays.
-    value_type: bool,
-}
-
-impl LoopGuards {
-    /// A self-send in the body forces `StateAcc` (only outside a cell scope
-    /// and a value-type method).
-    fn self_sends_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
-        !self.cell_scope && !self.value_type && body.has_self_sends
-    }
-
-    /// A field write in the body forces `StateAcc` (only outside a cell scope).
-    fn field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
-        !self.cell_scope && !body.field_writes.is_empty()
-    }
-
-    /// Self-sends or field writes: the body touches the `State` family.
-    fn body_needs_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
-        self.self_sends_need_state(body) || self.field_writes_need_state(body)
-    }
-
-    /// Control flow with field mutations forces `StateAcc` (only outside a
-    /// cell scope and a value-type method; a field write itself is still
-    /// [`Self::field_writes_need_state`] in a value type).
-    fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
-        !self.cell_scope && !self.value_type && effects.has_cf_mutations
-    }
-
-    /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
-    /// `StateAcc` (only outside a cell scope and a value-type method). The
-    /// write rebinds a *local*, which a tuple accumulator carries; any field
-    /// write inside the conditional is still [`Self::field_writes_need_state`].
-    fn conditional_writes_need_state(self, effects: &BodyEffects) -> bool {
-        !self.cell_scope && !self.value_type && effects.has_conditional_threaded_writes
-    }
-}
-
-/// Pre-computed body-effect predicates for threading strategy selection.
-///
-/// Analyzing the loop body for various effects (control-flow mutations,
-/// conditional writes, etc.) requires iterating over all body statements. This struct
-/// computes each predicate once and reuses the results across strategy selection and
-/// fallback-reason diagnosis.
-#[allow(clippy::struct_excessive_bools)]
-struct BodyEffects {
-    /// Condition block has state effects (field writes or self-sends).
+struct ModeInputs {
+    /// The caller is a letrec loop (`while`, `timesRepeat:`, `to:do:`).
+    allow_direct_params: bool,
+    /// The caller is a foldl list op.
+    allow_tuple_acc: bool,
+    /// The REPL keeps the bindings map for every loop.
+    is_repl: bool,
+    /// A `whileTrue:`/`whileFalse:` condition with state effects (BT-6035).
     cond_has_state_effects: bool,
-    /// ADR 0137: the body (or condition) holds a call bracketed with a
-    /// `State` store/reload (actor instance method), as the block analysis
-    /// or codegen's own classifier sees it (BT-4255).
-    /// BT-6033, `Fault::KeepListOpFallbackMirror` only: the pre-BT-6033
-    /// guard the body would still trip (a nested list op with a cross-scope
-    /// mutation, or a destructure as the last expression). Always `None`
-    /// outside that fault: both shapes lower in tuple-acc / direct-params.
-    kept_mirror: Option<StateAccFallbackReason>,
-    /// Body has control-flow sub-expressions with field mutations.
-    has_cf_mutations: bool,
-    /// Body has inline conditionals writing to threaded locals.
-    has_conditional_threaded_writes: bool,
-    /// BT-4523: the body or condition holds a `^` (nested blocks included,
-    /// `facts::block_has_nlr`).
-    has_nlr: bool,
+}
+
+impl ModeChoice {
+    fn select(inputs: ModeInputs) -> Self {
+        let ModeInputs {
+            allow_direct_params,
+            allow_tuple_acc,
+            is_repl,
+            cond_has_state_effects,
+        } = inputs;
+        let forced_fold = allow_tuple_acc && fault!(ForceStateAccFold);
+        let use_direct_params = allow_direct_params && !is_repl && !cond_has_state_effects;
+        let use_tuple_acc = allow_tuple_acc && !is_repl && !forced_fold;
+        let fallback_reason = if use_direct_params || use_tuple_acc {
+            ModeFallback::None
+        } else if cond_has_state_effects {
+            ModeFallback::ConditionStateEffects
+        } else if forced_fold {
+            ModeFallback::ForcedFold
+        } else {
+            ModeFallback::Repl
+        };
+        Self {
+            use_direct_params,
+            use_tuple_acc,
+            fallback_reason,
+        }
+    }
 }
 
 /// Whether a `whileTrue:`/`whileFalse:` `condition` expression has state
 /// effects (a field write or self-send) that need to thread through the
-/// loop. Factored out of [`BodyEffects::analyze`]'s own `cond_has_state_effects`
+/// loop. Read by [`ModeChoice::select`]'s `cond_has_state_effects` input
 /// so `while_loops.rs`'s mode-SELECTION check (ADR 0118 phase 3:
 /// a condition-only mutation must route a trivially-pure body to the
 /// mutation-threading path too — see `generate_while_true`/
@@ -369,109 +330,12 @@ pub(in crate::core_erlang) fn condition_has_state_effects(
     generator.while_condition_has_carried_effects(condition, body)
 }
 
-impl BodyEffects {
-    /// `stmt` and the sub-expressions of it where a loop body lowers a
-    /// local-threading producer (`loop_body_producer_sites`, the one rule the
-    /// Phase 0 check and the body lowerings read), with the actor loops and
-    /// folds threading only `State` at its other operands (BT-4310,
-    /// `family_only_operand_site_exprs`).
-    fn statement_and_producer_sites<'a>(
-        generator: &CoreErlangGenerator,
-        stmt: &'a Expression,
-    ) -> Vec<&'a Expression> {
-        let mut out = vec![stmt];
-        out.extend(beamtalk_core::semantic_analysis::block_facts::loop_body_producer_sites(stmt));
-        out.extend(generator.family_only_operand_site_exprs(stmt));
-        out
-    }
-
-    /// Analyze the loop body and condition to compute all effect predicates.
-    fn analyze(
-        generator: &CoreErlangGenerator,
-        body: &beamtalk_core::ast::Block,
-        condition: Option<&Expression>,
-        threaded_locals: &[String],
-    ) -> Self {
-        let cond_has_state_effects =
-            condition.is_some_and(|c| condition_has_state_effects(generator, c, Some(body)));
-
-        // Guard: control-flow sub-expressions with field mutations (e.g.
-        // `flag ifTrue: [self.n := ...]`). These generate `StateAcc`-dependent code.
-        //
-        // A producer at one of the statement's `loop_body_producer_sites` is
-        // control flow with mutations like the statement itself: its carrier
-        // threads the `State`.
-        let has_cf_mutations = body.body.iter().any(|s| {
-            Self::statement_and_producer_sites(generator, &s.expression)
-                .into_iter()
-                .any(|e| generator.control_flow_has_mutations(e))
-        });
-
-        // Guard: inline conditionals that write threaded locals (e.g.
-        // `each > max ifTrue: [max := each]`). `control_flow_has_mutations` only
-        // catches field writes; this catches the pure-overwrite-local pattern.
-        let has_conditional_threaded_writes = body.body.iter().any(|s| {
-            CoreErlangGenerator::inline_conditional_writes_threaded(
-                &s.expression,
-                threaded_locals,
-                &generator.semantic_facts,
-            )
-        });
-
-        // BT-6033: a nested list op with a cross-scope mutation and a
-        // destructure as the last expression both lower in direct-params /
-        // tuple-acc (the inner fold carries its locals in a tuple), so
-        // neither guards. The fault puts the old mirror back.
-        let kept_mirror =
-            if fault!(KeepListOpFallbackMirror) {
-                if body.body.iter().any(|s| {
-                    Self::statement_and_producer_sites(generator, &s.expression)
-                        .into_iter()
-                        .any(|e| {
-                            CoreErlangGenerator::fault_nested_list_op_cross_scope(
-                                e,
-                                &generator.semantic_facts,
-                            )
-                        })
-                }) {
-                    Some(StateAccFallbackReason::NestedListOpCrossScope)
-                } else if body.body.last().is_some_and(|s| {
-                    matches!(s.expression, Expression::DestructureAssignment { .. })
-                }) {
-                    Some(StateAccFallbackReason::DestructureAsLastExpr)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-        // BT-4255: with the sends only codegen classifies (a loop or
-        // evaluated block that carries nothing is a runtime call with its
-        // blocks as closures): a loop that drops its `State` has nothing to
-        // bracket them with.
-
-        let has_nlr = beamtalk_core::semantic_analysis::facts::block_has_nlr(body)
-            || condition.is_some_and(|c| {
-                matches!(c, Expression::Block(cond)
-                    if beamtalk_core::semantic_analysis::facts::block_has_nlr(cond))
-            });
-
-        Self {
-            cond_has_state_effects,
-            kept_mirror,
-            has_cf_mutations,
-            has_conditional_threaded_writes,
-            has_nlr,
-        }
-    }
-}
-
 impl ThreadingPlan {
     /// Creates a `ThreadingPlan` for a letrec-based loop body (whileTrue:, timesRepeat:, etc.).
     ///
-    /// Sets `use_direct_params = true` when the body has no field mutations or
-    /// self-sends, eliminating per-iteration `maps:get`/`maps:put` overhead.
+    /// Sets `use_direct_params = true` outside the REPL unless the condition has state
+    /// effects ([`ModeChoice::select`]), eliminating per-iteration `maps:get`/`maps:put`
+    /// overhead.
     ///
     /// Only valid for letrec loops where each variable can be passed as a fun parameter.
     pub fn new_for_letrec(
@@ -485,9 +349,9 @@ impl ThreadingPlan {
     /// Creates a `ThreadingPlan` for a foldl list-op body with tuple accumulator
     /// optimization (`do:`, `collect:`, `select:`/`reject:`, `inject:into:`).
     ///
-    /// Sets `use_tuple_acc = true` when eligible: body has only simple local variable
-    /// mutations (no field writes, no self-sends, no complex control flow). Replaces per-iteration `StateAcc` map operations
-    /// with a flat tuple accumulator.
+    /// Sets `use_tuple_acc = true` outside the REPL ([`ModeChoice::select`]), whatever
+    /// the body does. Replaces per-iteration `StateAcc` map operations with a flat tuple
+    /// accumulator.
     ///
     /// `kind` declares this call site's canonical `TupleAcc` gate-slot
     /// count ([`ListOpKind::gate_slots`]) at construction time — independent
@@ -539,16 +403,6 @@ impl ThreadingPlan {
             KeyStyle::LocalPrefixed
         };
         let context = generator.context;
-        // BT-6013: a cell scope threads no actor `State` (see
-        // `LoopGuards::cell_scope`), so a self-send, a field write or a
-        // control-flow mutation in the loop body does not force `StateAcc`.
-        let guards = LoopGuards {
-            cell_scope: generator.threads_no_actor_state() && !fault!(KeepCellLoopGuards),
-            // BT-6015: a value-type method (a class method is a cell scope).
-            value_type: matches!(context, CodeGenContext::ValueType)
-                && !generator.threads_no_actor_state()
-                && !fault!(KeepValueTypeLoopGuards),
-        };
         let threaded_locals = generator.loop_threaded_locals_with_handler(body, condition, handler);
         // BT-3562 follow-up: `current_field_read_state_var()`, not the raw
         // `current_state_var()` — when this plan is built for a loop nested
@@ -562,61 +416,24 @@ impl ThreadingPlan {
         // through to the exact same value as before outside that one case.
         let initial_state_var = generator.state_var_to_store();
 
-        // Pre-analyze body once — reused across all strategy decisions.
-        let body_analysis = block_analysis::analyze_block(body);
-
-        // Pre-compute all body-effect predicates once to avoid repeated iteration.
-        let effects = BodyEffects::analyze(generator, body, condition, &threaded_locals);
-
-        // Direct fun parameters for letrec loops.
-        let use_direct_params = Self::select_direct_params(
+        let cond_has_state_effects =
+            condition.is_some_and(|c| condition_has_state_effects(generator, c, Some(body)));
+        let ModeChoice {
+            use_direct_params,
+            use_tuple_acc,
+            fallback_reason,
+        } = ModeChoice::select(ModeInputs {
             allow_direct_params,
-            &threaded_locals,
-            guards,
-            &body_analysis,
-            &effects,
-        );
-
-        // Tuple accumulator for foldl list-ops.
-        let use_tuple_acc = Self::select_tuple_acc(
             allow_tuple_acc,
-            &threaded_locals,
-            context,
-            guards,
-            &body_analysis,
-            &effects,
-        );
-
-        // BT-4116: `select_tuple_acc` no longer excludes `ValueType` (a value
-        // type's fold bodies read fields from `Self`, not an actor `State`).
-        // What it still guarantees is checked by the verifier: a tuple-acc
-        // plan threads no family (`TupleAccWithFamily`) and its accumulator
-        // statement has its mode's shape (`FoldAccShapeMismatch`).
-
-        // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
-        // In a cell scope or a value type an inner fold that mutates an outer
-        // local is tuple-acc (BT-6098: no scope-independent guard is left); a REPL loop
-        // never threads locals, so is never direct-params. The one scope left
-        // is a non-cell, non-value-type, non-REPL `Actor` context (no method
-        // selector, e.g. a `state:` default): no loop compiles there at all
-        // today, which `loops_do_not_compile_in_a_state_default_...` pins as
-        // a tripwire. The census assertions in the loop-guard corpora prove no
-        // generated method pairs `StateAcc` under `DirectParams`;
-        // `VerifyError::NestedStateAccFallbackUnderDirectParams` pins it over
-        // hand-built IR.
-
-        // Determine fallback reason when no optimized convention was selected.
-        let optimized_selected = use_direct_params || use_tuple_acc;
-        let any_optimization_allowed = allow_direct_params || allow_tuple_acc;
-        let fallback_reason = Self::determine_fallback_reason(
-            optimized_selected,
-            any_optimization_allowed,
-            &threaded_locals,
-            context,
-            guards,
-            &body_analysis,
-            &effects,
-        );
+            is_repl: generator.is_repl_mode(),
+            cond_has_state_effects,
+        });
+        let fallback_reason = match fallback_reason {
+            ModeFallback::None => StateAccFallbackReason::None,
+            ModeFallback::ConditionStateEffects => StateAccFallbackReason::ConditionStateEffects,
+            ModeFallback::Repl => StateAccFallbackReason::NoThreadedLocals,
+            ModeFallback::ForcedFold => StateAccFallbackReason::Other("forced StateAcc fold"),
+        };
 
         // the mode's canonical gate-slot count, declared here at
         // lowering time from the caller's `ListOpKind` — independent of
@@ -857,140 +674,6 @@ impl ThreadingPlan {
         });
     }
 
-    /// Select direct fun parameters for letrec loops when the body has no
-    /// field mutations, self-sends, or nested list ops
-    /// incompatible with direct-params mode.
-    fn select_direct_params(
-        allow_direct_params: bool,
-        threaded_locals: &[String],
-        guards: LoopGuards,
-        body_analysis: &block_analysis::BlockMutationAnalysis,
-        effects: &BodyEffects,
-    ) -> bool {
-        if !allow_direct_params || threaded_locals.is_empty() {
-            return false;
-        }
-        // BT-6032, BT-6095, BT-6098: a nested counted loop writing a
-        // threaded outer local does not force `StateAcc`. In a cell scope and
-        // a value type every inner loop is `DirectParams` or `TupleAcc` and
-        // returns its locals as a tuple that this loop rebinds. The other
-        // scopes cannot put this loop over a `StateAcc` one: a REPL input
-        // never lowers a loop as `DirectParams`
-        // (`nested_counted_loop_lift_corpus` proof 5), and a `state:` default
-        // compiles no loop
-        // (`loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none`).
-        !guards.body_needs_state(body_analysis)
-            && !effects.cond_has_state_effects
-            && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
-    }
-
-    /// Select tuple accumulator for foldl list-ops when eligible: body has
-    /// only simple local var mutations — no field writes, self-sends,
-    /// complex control flow, or conditional threaded writes (outside a cell scope).
-    ///
-    /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
-    /// field (its `Self` rides the `{Acc, Self}` map path, BT-3827).
-    fn select_tuple_acc(
-        allow_tuple_acc: bool,
-        threaded_locals: &[String],
-        context: CodeGenContext,
-        guards: LoopGuards,
-        body_analysis: &block_analysis::BlockMutationAnalysis,
-        effects: &BodyEffects,
-    ) -> bool {
-        // BT-3827: a value-type body that writes a field carries `Self` in a
-        // `{Acc, Self}` wrapper (the map path); the tuple accumulator carries
-        // locals only.
-        if !allow_tuple_acc
-            || fault!(ForceStateAccFold)
-            || threaded_locals.is_empty()
-            || (matches!(context, CodeGenContext::ValueType)
-                && !body_analysis.field_writes.is_empty())
-        {
-            return false;
-        }
-        !guards.body_needs_state(body_analysis)
-            && !guards.cf_mutations_need_state(effects)
-            && !guards.conditional_writes_need_state(effects)
-            && effects.kept_mirror != Some(StateAccFallbackReason::DestructureAsLastExpr)
-    }
-
-    /// Determine why `StateAcc` fallback was chosen (if no optimized mode was selected).
-    ///
-    /// `optimized_selected` is true when any optimized convention was chosen.
-    /// `any_optimization_allowed` is true when the caller allows direct-params or tuple-acc.
-    fn determine_fallback_reason(
-        optimized_selected: bool,
-        any_optimization_allowed: bool,
-        threaded_locals: &[String],
-        context: CodeGenContext,
-        guards: LoopGuards,
-        body_analysis: &block_analysis::BlockMutationAnalysis,
-        effects: &BodyEffects,
-    ) -> StateAccFallbackReason {
-        if optimized_selected {
-            return StateAccFallbackReason::None;
-        }
-        if threaded_locals.is_empty() {
-            return StateAccFallbackReason::NoThreadedLocals;
-        }
-        if !any_optimization_allowed {
-            return StateAccFallbackReason::Other("not a letrec loop");
-        }
-        if guards.self_sends_need_state(body_analysis) {
-            return StateAccFallbackReason::SelfSendInBody;
-        }
-        if guards.field_writes_need_state(body_analysis) {
-            // Field writes present (self-sends already excluded above) — check
-            // the specific guards.
-            return Self::diagnose_guard_failure(guards, body_analysis, effects);
-        }
-        if matches!(context, CodeGenContext::ValueType) {
-            // BT-6032: this mask hid the nested-counted-loop guard (a class
-            // method's context is `ValueType`); name it when it is the cause.
-            let diagnosed = Self::diagnose_guard_failure(guards, body_analysis, effects);
-            if matches!(
-                diagnosed,
-                StateAccFallbackReason::ConditionStateEffects
-                    | StateAccFallbackReason::NestedListOpCrossScope
-                    | StateAccFallbackReason::DestructureAsLastExpr
-            ) {
-                return diagnosed;
-            }
-            return StateAccFallbackReason::Other("ValueType context");
-        }
-        // No field writes, not ValueType — check the specific guards that prevented optimization.
-        Self::diagnose_guard_failure(guards, body_analysis, effects)
-    }
-
-    /// Identify the specific guard that prevented an optimized threading convention.
-    ///
-    /// Kept (rather than deleted) because the verifier's lifted-guard check
-    /// (`StateAccLoopForLiftedGuard`) reads the `SelfSendInBody` /
-    /// `InlineConditionalThreadedWrite` labels this produces, and the
-    /// loop-guard-lift corpora read `ControlFlowMutations` / `ConditionStateEffects`.
-    fn diagnose_guard_failure(
-        guards: LoopGuards,
-        body_analysis: &block_analysis::BlockMutationAnalysis,
-        effects: &BodyEffects,
-    ) -> StateAccFallbackReason {
-        if let Some(reason) = &effects.kept_mirror {
-            reason.clone()
-        } else if effects.cond_has_state_effects {
-            StateAccFallbackReason::ConditionStateEffects
-        } else if guards.cf_mutations_need_state(effects) {
-            StateAccFallbackReason::ControlFlowMutations
-        } else if guards.conditional_writes_need_state(effects) {
-            StateAccFallbackReason::InlineConditionalThreadedWrite
-        } else if effects.has_nlr && guards.field_writes_need_state(body_analysis) {
-            StateAccFallbackReason::Other("`^` in a field-writing loop body or condition")
-        } else if guards.self_sends_need_state(body_analysis) {
-            StateAccFallbackReason::SelfSendInBody
-        } else {
-            StateAccFallbackReason::ControlFlowMutations
-        }
-    }
-
     /// Returns a human-readable label for the selected calling convention.
     pub fn convention_label(&self) -> &'static str {
         if self.use_direct_params {
@@ -1229,14 +912,40 @@ impl ThreadingPlan {
     /// path's own `StateAcc` rebuild, and class methods have no `State` to
     /// rebuild from here either.
     ///
+    /// BT-6096: a loop that also carries a storage family (`Self` of a value
+    /// type) hands it back as a trailing slot, `{'nil', StateAcc, Self}`: the
+    /// family is the loop's own `Gensym`-seeded fun parameter
+    /// (`family_params`, in `frame`), which its consumer reads with
+    /// `extract_vt_loop_family_slot`. The same tuple the `StateAcc` letrec
+    /// builds (`append_family_slots`).
     pub fn generate_exit_stateacc(
         &self,
         param_names: &[String],
+        family_params: &[LoopFamilyParam],
+        frame: FrameId,
         generator: &mut CoreErlangGenerator,
     ) -> Document<'static> {
         let starts_from_fresh_map = self.packs_from_fresh_map(generator);
+        let with_families = |base: Document<'static>, generator: &mut CoreErlangGenerator| {
+            let ctx = RenderCtx::new(generator);
+            append_family_slots(
+                base,
+                &self.threaded_families,
+                |prefix| {
+                    family_params
+                        .iter()
+                        .find(|p| &p.prefix == prefix)
+                        .expect("a plan's threaded family has a captured loop parameter")
+                        .gensym_seed(frame)
+                },
+                &ctx,
+            )
+        };
         if self.threaded_locals.is_empty() && !starts_from_fresh_map {
-            return docvec!["{'nil', ", leaf::var(self.initial_state_var.clone()), "}",];
+            return with_families(
+                docvec!["{'nil', ", leaf::var(self.initial_state_var.clone())],
+                generator,
+            );
         }
         let mut docs: Vec<Document<'static>> = Vec::new();
         // Value-type methods and class methods have no actor State
@@ -1268,7 +977,10 @@ impl ThreadingPlan {
             ]);
             current = next_var;
         }
-        docs.push(docvec!["{'nil', ", leaf::var(current), "}",]);
+        docs.push(with_families(
+            docvec!["{'nil', ", leaf::var(current)],
+            generator,
+        ));
         Document::Vec(docs)
     }
 
@@ -1461,23 +1173,28 @@ impl ThreadingPlan {
     /// locals are repacked into the `{'nil', Map}` carrier the producer site
     /// unpacks. BT-4629: when `discard` (the producer's locals are never read
     /// again, `LoopMode::discarded_fold_block`) nothing reads the map, so the carrier is just `{'nil'}`.
+    ///
+    /// BT-6096: a fold that carries `Self` in the `{Acc, Self}` wrapper
+    /// (`slots`) closes the carrier with `Self` as its trailing slot,
+    /// `{'nil', StateAcc, Self}`, where its consumer reads it; the carrier is
+    /// never discarded then (the consumer reads `Self` from it).
     pub fn closed_fold_tail_doc(
         &self,
         generator: &mut CoreErlangGenerator,
         extract_doc: Document<'static>,
         discard: bool,
+        slots: Option<&FoldFamilySlots>,
     ) -> Document<'static> {
-        if discard {
+        if discard && slots.is_none() {
             return docvec!["{'nil'}"];
         }
         let (repack_doc, stateacc) = self.append_repack_stateacc_doc(generator);
-        docvec![
-            extract_doc,
-            repack_doc,
-            "{'nil', ",
-            leaf::var(stateacc),
-            "}"
-        ]
+        let open = docvec!["{'nil', ", leaf::var(stateacc)];
+        let close = match slots {
+            Some(s) => s.close_tuple(open, generator),
+            None => docvec![open, "}"],
+        };
+        docvec![extract_doc, repack_doc, close]
     }
 }
 

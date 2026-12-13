@@ -418,6 +418,7 @@ const MORE_NESTED: &[&str] = &[
 fn rejection(src: &str) -> Option<String> {
     let (module, _) = parse(lex_with_eof(src));
     beamtalk_core::semantic_analysis::analyse(&module)
+        .result
         .diagnostics
         .into_iter()
         .find(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)

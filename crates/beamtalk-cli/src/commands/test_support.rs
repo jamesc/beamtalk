@@ -37,6 +37,13 @@ use super::workspace::storage::{NodeInfo, WorkspaceMetadata};
 /// [`beamtalk_repl_protocol::test_ports::closed_port`].
 pub(crate) use beamtalk_repl_protocol::test_ports::closed_port;
 
+/// A workspaces root with no workspaces under it: the node-identity check
+/// finds no owner for the test cookie and sends the cookie as before
+/// (BT-6056: connections take the root explicitly instead of reading `~/.beamtalk`).
+pub(crate) fn empty_workspaces_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("beamtalk-test-no-workspaces")
+}
+
 /// Run `git args` in `dir` and panic with git's stderr if it fails: the one
 /// shared test helper for building git fixtures (BT-6039). Test setup only;
 /// production code goes through [`super::git_exec`].

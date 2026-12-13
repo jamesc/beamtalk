@@ -24,11 +24,10 @@ const BAD_TRAIT: &str = "Protocol define: Broken
 
 fn analyse_user(user: &str, defs: &[ProtocolDefinition]) -> Vec<Diagnostic> {
     let module = parse_clean(user);
-    analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_protocol_defs(defs.to_vec()),
-    )
-    .diagnostics
+    let package = crate::semantic_analysis::PackageContext::new().with_protocol_defs(defs.to_vec());
+    analyse_full(&module, AnalysisContext::default().with_package(&package))
+        .result
+        .diagnostics
 }
 
 fn provision_diagnostics(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
@@ -151,14 +150,17 @@ fn analyse_in_app(
         current_package: Some("app".into()),
         ..Default::default()
     };
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_classes(classes)
+        .with_protocol_defs(defs.to_vec())
+        .with_protocol_sources(sources);
     analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
-            .with_pre_loaded_classes(classes)
-            .with_pre_loaded_protocol_defs(defs.to_vec())
-            .with_protocol_sources(sources),
+            .with_package(&package),
     )
+    .result
     .diagnostics
 }
 
@@ -344,14 +346,13 @@ const WIDGET_CALLER: &str = "Object subclass: Caller
 
 fn dnu_diagnostics(widget_infos: Vec<ClassInfo>) -> Vec<Diagnostic> {
     let module = parse_clean(WIDGET_CALLER);
-    analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_classes(widget_infos),
-    )
-    .diagnostics
-    .into_iter()
-    .filter(|d| d.message.contains("does not understand"))
-    .collect()
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(widget_infos);
+    analyse_full(&module, AnalysisContext::default().with_package(&package))
+        .result
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.message.contains("does not understand"))
+        .collect()
 }
 
 fn tagged_defs() -> HashMap<ecow::EcoString, ProtocolDefinition> {
@@ -434,6 +435,7 @@ fn unknown_qualifier_in_provision_is_reported_once_with_a_user_in_the_same_file(
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -450,6 +452,7 @@ fn unknown_qualifier_in_provision_is_reported_once_across_two_users_in_the_same_
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -461,12 +464,14 @@ fn unknown_qualifier_in_provision_is_reported_once_across_two_users_in_the_same_
 fn unknown_qualifier_in_a_carried_provision_is_not_reported_against_the_user() {
     let defs = protocol_defs(QUALIFIED_TRAIT);
     let module = parse_clean("Object subclass: W\n  uses: Greets\n  name -> String => \"w\"\n");
+    let package = crate::semantic_analysis::PackageContext::new().with_protocol_defs(defs);
     let diagnostics = analyse_full(
         &module,
         AnalysisContext::default()
-            .with_pre_loaded_protocol_defs(defs)
+            .with_package(&package)
             .with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert!(errors.is_empty(), "{errors:?}");
@@ -480,6 +485,7 @@ fn unknown_qualifier_in_a_provision_is_reported_in_the_protocols_own_file() {
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");

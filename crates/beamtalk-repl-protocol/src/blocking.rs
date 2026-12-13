@@ -170,6 +170,7 @@ async fn establish(
             request_jobs: false,
             sink,
             prompts_to_sink: Arc::clone(prompts),
+            untagged_replies: true,
         },
     );
     // Client side of the version lock (BT-4327): a node predating the server
@@ -227,7 +228,7 @@ async fn verify_versions(conn: &Arc<Connection>, deadline: Duration) -> Result<(
     )
     .await
     .map_err(|e| e.to_string())?;
-    let response: ReplResponse = decode_reply(raw)?;
+    let response: ReplResponse = decode_reply(&raw)?;
     handshake::verify_server_versions(
         response.versions.as_ref(),
         handshake::beamtalk_version(),
@@ -240,6 +241,8 @@ struct Shared {
     conn: Mutex<Arc<Connection>>,
     session: Mutex<Option<String>>,
     spec: ConnectSpec,
+    /// The port reconnects dial (it starts as `spec.port`).
+    port: std::sync::atomic::AtomicU16,
     frames: mpsc::UnboundedSender<serde_json::Value>,
     prompts: Arc<AtomicBool>,
     /// How many times, `delay` apart, a reconnect is tried.
@@ -299,6 +302,7 @@ impl Shared {
     fn spec_for_reconnect(&self) -> ConnectSpec {
         ConnectSpec {
             join: false,
+            port: self.port.load(Ordering::Relaxed),
             ..self.spec.clone()
         }
     }
@@ -335,13 +339,22 @@ impl Link for Shared {
     }
 }
 
+/// `request`, given an `id` if the builder did not (replies are matched by it).
+fn with_id(request: &serde_json::Value) -> serde_json::Value {
+    let mut request = request.clone();
+    if request.get("id").is_none_or(serde_json::Value::is_null) {
+        request["id"] = serde_json::Value::String(crate::next_msg_id());
+    }
+    request
+}
+
 /// A blocking REPL connection. See the module docs for how pushes are
 /// delivered.
 #[allow(missing_debug_implementations, reason = "owns a runtime")]
 pub struct Blocking {
     rt: tokio::runtime::Runtime,
     shared: Arc<Shared>,
-    timeouts: CallTimeouts,
+    timeouts: Mutex<CallTimeouts>,
 }
 
 impl Blocking {
@@ -361,6 +374,7 @@ impl Blocking {
         let shared = Arc::new(Shared {
             conn: Mutex::new(first.conn),
             session: Mutex::new(first.session),
+            port: std::sync::atomic::AtomicU16::new(spec.port),
             spec,
             frames,
             prompts,
@@ -371,11 +385,11 @@ impl Blocking {
         Ok(Self {
             rt,
             shared,
-            timeouts: CallTimeouts {
+            timeouts: Mutex::new(CallTimeouts {
                 write: Duration::from_secs(30),
                 reply: Duration::MAX,
                 abandon_grace: ABANDON_GRACE,
-            },
+            }),
         })
     }
 
@@ -396,8 +410,20 @@ impl Blocking {
     }
 
     /// Bound how long a call waits for its reply (`None`: no bound).
-    pub fn set_reply_timeout(&mut self, timeout: Option<Duration>) {
-        self.timeouts.reply = timeout.unwrap_or(Duration::MAX);
+    pub fn set_reply_timeout(&self, timeout: Option<Duration>) {
+        self.timeouts().reply = timeout.unwrap_or(Duration::MAX);
+    }
+
+    /// Point later reconnects at `port`: the workspace came back on another
+    /// one.
+    pub fn set_port(&self, port: u16) {
+        self.shared.port.store(port, Ordering::Relaxed);
+    }
+
+    fn timeouts(&self) -> std::sync::MutexGuard<'_, CallTimeouts> {
+        self.timeouts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Replace the connection now, resuming the session. `true` when the
@@ -418,13 +444,17 @@ impl Blocking {
         fut: impl Future<Output = R>,
         on_frame: &mut dyn FnMut(serde_json::Value),
     ) -> R {
-        let mut queue = self
+        let taken = self
             .shared
             .pending_frames
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .expect("one call at a time");
+            .take();
+        // `&self` calls are one at a time (the CLI is one thread); a nested
+        // one has no queue to read and just runs.
+        let Some(mut queue) = taken else {
+            return self.rt.block_on(fut);
+        };
         let result = self.rt.block_on(async {
             let mut fut = std::pin::pin!(fut);
             loop {
@@ -456,8 +486,9 @@ impl Blocking {
         retry: Retry,
         on_frame: &mut dyn FnMut(serde_json::Value),
     ) -> Result<serde_json::Value, CallError> {
+        let request = &with_id(request);
         self.drive(
-            call_raw(&*self.shared, request, self.timeouts, retry),
+            call_raw(&*self.shared, request, *self.timeouts(), retry),
             on_frame,
         )
     }
@@ -468,12 +499,11 @@ impl Blocking {
     /// # Errors
     /// The send failure.
     pub fn submit(&self, request: &serde_json::Value) -> Result<Submitted, String> {
+        let request = &with_id(request);
         let conn = self.shared.conn();
+        let write = self.timeouts().write;
         self.rt
-            .block_on(tokio::time::timeout(
-                self.timeouts.write,
-                conn.submit(request),
-            ))
+            .block_on(async { tokio::time::timeout(write, conn.submit(request)).await })
             .map_err(|_| "REPL write timed out".to_string())?
             .map_err(|f| f.message().to_string())
     }
@@ -508,5 +538,166 @@ impl Blocking {
     /// ending the request that is waiting for input.
     pub fn set_prompts_to_frames(&self, on: bool) {
         self.shared.prompts.store(on, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The blocking client against a fake workspace served from its own
+    //! runtime, so the calls under test really block this thread.
+
+    use serde_json::{Value, json};
+    use tokio_tungstenite::tungstenite::Message;
+
+    use super::*;
+    use crate::test_support::{HandshakeMode, Responder, spawn_sequence, text};
+
+    fn spec(port: u16) -> ConnectSpec {
+        ConnectSpec {
+            host: "127.0.0.1".to_string(),
+            port,
+            cookie: "cookie".to_string(),
+            client: "test",
+            verify_versions: false,
+            join: false,
+            handshake_timeout: Duration::from_secs(5),
+            identity: Arc::new(|| Ok(None)),
+        }
+    }
+
+    fn reply(req: &Value, value: &str) -> Message {
+        text(&json!({"id": req["id"], "status": ["done"], "value": value}))
+    }
+
+    fn serve(
+        connections: Vec<Responder>,
+    ) -> (
+        tokio::runtime::Runtime,
+        u16,
+        Vec<crate::test_support::FakeWsServer>,
+    ) {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let server = rt.block_on(spawn_sequence(
+            "sess-1",
+            connections
+                .into_iter()
+                .map(|r| (HandshakeMode::Ok, r))
+                .collect(),
+        ));
+        let port = server.port;
+        (rt, port, vec![server])
+    }
+
+    #[test]
+    fn frames_before_the_reply_reach_the_callback_in_order() {
+        let (_rt, port, _server) = serve(vec![Box::new(|req| {
+            vec![
+                text(&json!({"push": "transcript", "text": "hello"})),
+                text(&json!({"id": req["id"], "out": "chunk"})),
+                reply(req, "done"),
+            ]
+        })]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        assert_eq!(client.session_id().as_deref(), Some("sess-1"));
+        let mut frames = Vec::new();
+        let frame = client
+            .call(&RequestBuilder::describe(), Retry::ByAccess, &mut |f| {
+                frames.push(f);
+            })
+            .expect("reply");
+        assert_eq!(frame["value"], "done");
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        assert_eq!(frames[0]["push"], "transcript");
+        assert_eq!(frames[1]["out"], "chunk");
+    }
+
+    fn prompting() -> Responder {
+        Box::new(|req| {
+            vec![
+                text(&json!({"id": req["id"], "status": ["need-input"], "prompt": "name? "})),
+                reply(req, "done"),
+            ]
+        })
+    }
+
+    #[test]
+    fn a_prompt_ends_the_request_for_a_client_that_cannot_answer() {
+        let (_rt, port, _server) = serve(vec![prompting()]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        let frame = client
+            .call(&RequestBuilder::eval("x"), Retry::Never, &mut |_| {})
+            .expect("reply");
+        assert_eq!(frame["status"], json!(["need-input"]));
+    }
+
+    #[test]
+    fn a_prompt_goes_to_the_callback_while_prompts_are_on() {
+        let (_rt, port, _server) = serve(vec![prompting()]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        client.set_prompts_to_frames(true);
+        let mut submitted = client.submit(&RequestBuilder::eval("y")).expect("submit");
+        let mut prompts = Vec::new();
+        let reply = loop {
+            if let Some(r) =
+                client.wait_tick(&mut submitted, Duration::from_millis(100), &mut |f| {
+                    prompts.push(f);
+                })
+            {
+                break r.expect("reply");
+            }
+        };
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["prompt"], "name? ");
+        assert_eq!(reply["value"], "done");
+    }
+
+    #[test]
+    fn a_read_only_op_is_resent_after_a_drop_and_a_mutating_one_is_not() {
+        let drop_then_answer = |first: bool| -> Responder {
+            Box::new(move |req| {
+                if first {
+                    vec![Message::Close(None)]
+                } else {
+                    vec![reply(req, "ok")]
+                }
+            })
+        };
+        let (rt, port, server) = serve(vec![drop_then_answer(true), drop_then_answer(false)]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        let frame = client
+            .call(&RequestBuilder::describe(), Retry::ByAccess, &mut |_| {})
+            .expect("a read is resent on the fresh connection");
+        assert_eq!(frame["value"], "ok");
+        let ops = |i: usize| {
+            rt.block_on(server[0].seen_per_connection[i].lock())
+                .iter()
+                .filter_map(|v| v["op"].as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        };
+        assert!(ops(0).contains(&"describe".to_string()));
+        assert!(ops(1).contains(&"describe".to_string()));
+    }
+
+    #[test]
+    fn a_mutating_op_reports_an_unknown_outcome_and_is_not_resent() {
+        let (rt, port, server) = serve(vec![
+            Box::new(|_| vec![Message::Close(None)]),
+            Box::new(|req| vec![reply(req, "ok")]),
+        ]);
+        let client = Blocking::connect(spec(port), None).expect("connect");
+        let err = client
+            .call(
+                &RequestBuilder::eval("x := 1"),
+                Retry::ByAccess,
+                &mut |_| {},
+            )
+            .expect_err("not resent");
+        assert!(matches!(err, CallError::ConnectionLost { .. }), "{err:?}");
+        let evals = rt
+            .block_on(server[0].seen.lock())
+            .iter()
+            .filter(|v| v["op"] == "eval")
+            .count();
+        assert_eq!(evals, 1, "the node saw it exactly once");
     }
 }

@@ -31,6 +31,7 @@ mod walker_differential_tests;
 // Re-export commonly used items
 pub use path::collect_dep_ebin_paths;
 
+use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::collections::BTreeMap;
@@ -58,6 +59,7 @@ use beamtalk_package::manifest;
 /// Always returns `ResolvedDependency` structs with class module indexes
 /// so that the caller can merge them for cross-package class resolution.
 pub fn ensure_deps_resolved(
+    env: &Env,
     project_root: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<Vec<path::ResolvedDependency>> {
@@ -68,7 +70,7 @@ pub fn ensure_deps_resolved(
 
     // Resolution clones into `_build/deps/` and rewrites `beamtalk.lock`; hold
     // the project build lock (re-entrant under `build`) and read state under it.
-    let _project_lock = crate::commands::dir_lock::lock_project_build(project_root)?;
+    let _project_lock = crate::commands::dir_lock::lock_project_build(env, project_root)?;
 
     let parsed = manifest::parse_manifest_full(&manifest_path)?;
     if parsed.dependencies.is_empty() {
@@ -76,12 +78,12 @@ pub fn ensure_deps_resolved(
         return Ok(Vec::new());
     }
 
-    let resolved = if deps_are_fresh(project_root, &parsed, &dep_stamp_flags(options)) {
+    let resolved = if deps_are_fresh(env, project_root, &parsed, &dep_stamp_flags(options)) {
         info!("Dependencies are fresh, skipping compilation");
         collect_fresh_deps(project_root, &parsed)?
     } else {
         info!("Dependencies need resolution, resolving...");
-        let resolved = graph::resolve_dependency_graph(project_root, options)?;
+        let resolved = graph::resolve_dependency_graph(env, project_root, options)?;
         // Record the graph we just resolved as the baseline the next build's
         // structural freshness check compares against. Discovery is
         // re-run *after* resolution so every git/registry checkout and every
@@ -395,6 +397,7 @@ fn collect_fresh_deps(
 /// lockfile instead — the same technique used for registry switches,
 /// generalized to the whole transitive graph and to plain git deps too.
 fn locked_deps_match(
+    env: &Env,
     project_root: &Utf8Path,
     all_deps: &[DiscoveredDep],
     root_manifest: &manifest::ParsedManifest,
@@ -433,7 +436,7 @@ fn locked_deps_match(
     // resolution to a registry of its own (see graph.rs's
     // `DiscoveryContext::registry_location`). So it's resolved once here
     // rather than per dependency.
-    let current_registry = registry::registry_identity(root_manifest.registry.as_ref());
+    let current_registry = registry::registry_identity(env, root_manifest.registry.as_ref());
 
     let layout = BuildLayout::new(project_root);
 
@@ -514,6 +517,7 @@ fn locked_deps_match(
 ///    sources) still matches the snapshot recorded by the last successful
 ///    resolve — see [`snapshot`]
 fn deps_are_fresh(
+    env: &Env,
     project_root: &Utf8Path,
     manifest: &manifest::ParsedManifest,
     flags: &str,
@@ -585,7 +589,7 @@ fn deps_are_fresh(
         // granularity — so compare every discovered git/registry dep's
         // declared version or reference against what is actually locked,
         // wherever in the transitive graph it was declared.
-        if !locked_deps_match(project_root, &all_deps, manifest) {
+        if !locked_deps_match(env, project_root, &all_deps, manifest) {
             return false;
         }
     }
@@ -832,11 +836,12 @@ mod tests {
     /// assertions testing what they name rather than passing vacuously on a
     /// missing snapshot.
     fn deps_are_fresh_with_snapshot(
+        env: &Env,
         root: &camino::Utf8Path,
         parsed: &manifest::ParsedManifest,
     ) -> bool {
         record_dep_graph_snapshot(root, parsed);
-        deps_are_fresh(root, parsed, "")
+        deps_are_fresh(env, root, parsed, "")
     }
 
     fn create_dep_ebin_with_beam(project_root: &std::path::Path, dep_name: &str) {
@@ -893,27 +898,30 @@ mod tests {
 
     #[test]
     fn test_ensure_deps_no_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = ensure_deps_resolved(&root, &options).unwrap();
+        let result = ensure_deps_resolved(env, &root, &options).unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_ensure_deps_no_dependencies() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         write_manifest(temp.path(), "my_app", "0.1.0", "");
         let options = beamtalk_core::CompilerOptions::default();
 
-        let result = ensure_deps_resolved(&root, &options).unwrap();
+        let result = ensure_deps_resolved(env, &root, &options).unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_deps_fresh_with_compiled_path_dep() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -942,11 +950,12 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
         // Path deps with compiled ebin should be fresh
-        assert!(deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(deps_are_fresh_with_snapshot(env, &root, &parsed));
     }
 
     #[test]
     fn test_deps_stale_when_build_flags_differ_from_dep_stamp() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // BT-5133: flags reach dependency compiles, so a dependency built
         // without `--allow-primitives` is stale for a build that passes it.
         let temp = TempDir::new().unwrap();
@@ -968,12 +977,13 @@ mod tests {
         );
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         record_dep_graph_snapshot(&root, &parsed);
-        assert!(deps_are_fresh(&root, &parsed, ""));
-        assert!(!deps_are_fresh(&root, &parsed, "allow-primitives"));
+        assert!(deps_are_fresh(env, &root, &parsed, ""));
+        assert!(!deps_are_fresh(env, &root, &parsed, "allow-primitives"));
     }
 
     #[test]
     fn test_deps_stale_when_dep_stamp_version_mismatch() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // ADR 0098 Phase 2: a dep compiled by a different toolchain (here, a
         // forged older `beamtalk_version` in the stamp) must be treated as stale
         // even though its ebin/.beam and mtimes look fine — the beamtalk-http fix.
@@ -1002,7 +1012,7 @@ mod tests {
         let manifest_path = root.join("beamtalk.toml");
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "should start fresh"
         );
 
@@ -1016,13 +1026,14 @@ mod tests {
         .unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "dep with a mismatched-version stamp should be stale (rebuild, not reuse)"
         );
     }
 
     #[test]
     fn test_deps_stale_missing_ebin() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1042,11 +1053,12 @@ mod tests {
         let manifest_path = root.join("beamtalk.toml");
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
-        assert!(!deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(!deps_are_fresh_with_snapshot(env, &root, &parsed));
     }
 
     #[test]
     fn test_deps_stale_empty_ebin() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1070,11 +1082,12 @@ mod tests {
         let manifest_path = root.join("beamtalk.toml");
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
-        assert!(!deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(!deps_are_fresh_with_snapshot(env, &root, &parsed));
     }
 
     #[test]
     fn test_deps_stale_git_no_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1092,11 +1105,12 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
         // Git deps without lockfile should be stale
-        assert!(!deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(!deps_are_fresh_with_snapshot(env, &root, &parsed));
     }
 
     #[test]
     fn test_deps_stale_path_source_newer_than_ebin() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1129,7 +1143,7 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
         // Source is newer than beam → stale
-        assert!(!deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(!deps_are_fresh_with_snapshot(env, &root, &parsed));
     }
 
     #[test]
@@ -1229,6 +1243,7 @@ mod tests {
 
     #[test]
     fn test_deps_stale_transitive_ebin_missing() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // my_app -> utils -> shared
         // utils ebin exists, shared ebin is missing → should be stale
         let temp = TempDir::new().unwrap();
@@ -1265,7 +1280,7 @@ mod tests {
 
         // Should be stale because transitive dep "shared" has no ebin
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Should detect missing transitive dep ebin as stale"
         );
     }
@@ -1387,6 +1402,7 @@ mod tests {
 
     #[test]
     fn test_deps_fresh_with_git_dep_and_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1433,7 +1449,7 @@ mod tests {
 
         // Git dep with lockfile + compiled ebin should be fresh
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Git dep with lockfile and ebin should be fresh"
         );
     }
@@ -1442,6 +1458,7 @@ mod tests {
     /// text) must invalidate the existing checkout.
     #[test]
     fn test_deps_stale_when_only_locked_sha_changes() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         create_dep_ebin_with_beam(temp.path(), "json");
@@ -1465,17 +1482,18 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         write_lock("e6be664b5599c7ac5f3c0e5dbbafac018b6c760c");
-        assert!(deps_are_fresh_with_snapshot(&root, &parsed));
+        assert!(deps_are_fresh_with_snapshot(env, &root, &parsed));
 
         write_lock("0123456789abcdef0123456789abcdef01234567");
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "a new locked sha with unchanged url/reference must be stale"
         );
     }
 
     #[test]
     fn test_deps_are_fresh_false_when_manifest_newer_than_lock() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1519,13 +1537,14 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Should be stale when manifest is newer than lockfile"
         );
     }
 
     #[test]
     fn test_deps_stale_transitive_manifest_changed() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // root -> middle(path) -> leaf(path)
         // All ebin compiled, but then middle's beamtalk.toml is modified
         // (e.g. changing leaf's path). Should detect as stale.
@@ -1572,7 +1591,7 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&manifest_path).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Should detect transitive manifest change as stale"
         );
     }
@@ -1741,44 +1760,48 @@ mod tests {
 
     #[test]
     fn test_registry_dep_fresh_when_locked_version_matches() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_registry_project(&temp, "0.2.1", "0.2.1");
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Registry dep locked at the requested version should be fresh"
         );
     }
 
     #[test]
     fn test_registry_dep_stale_when_manifest_version_differs() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         // Manifest asks for 0.3.0 but the lockfile pins 0.2.1.
         let root = setup_registry_project(&temp, "0.3.0", "0.2.1");
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A version bump in beamtalk.toml must force re-resolution"
         );
     }
 
     #[test]
     fn test_registry_dep_stale_without_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_registry_project(&temp, "0.2.1", "0.2.1");
         fs::remove_file(temp.path().join("beamtalk.lock")).unwrap();
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "Registry deps require a lockfile, like git deps"
         );
     }
 
     #[test]
     fn test_registry_dep_stale_when_lock_entry_has_no_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_registry_project(&temp, "0.2.1", "0.2.1");
 
@@ -1796,7 +1819,7 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "An unversioned lock entry should force re-resolution"
         );
     }
@@ -1809,6 +1832,7 @@ mod tests {
     /// from a different absolute path — e.g. a dev machine vs. CI.
     #[test]
     fn test_registry_dep_fresh_with_relative_local_registry_path() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -1852,7 +1876,7 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "a relative [registry] url must stay fresh regardless of the \
              project's absolute checkout path"
         );
@@ -1863,6 +1887,7 @@ mod tests {
     /// matches the manifest.
     #[test]
     fn test_registry_dep_stale_when_registry_differs() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_registry_project(&temp, "0.2.1", "0.2.1");
 
@@ -1884,7 +1909,7 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A lock entry from a different registry must force re-resolution"
         );
     }
@@ -1986,18 +2011,20 @@ mod tests {
 
     #[test]
     fn test_transitive_registry_dep_fresh_when_locked_version_matches() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_transitive_registry_project(&temp, "0.2.1", "0.2.1");
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A transitive registry dep locked at the requested version should be fresh"
         );
     }
 
     #[test]
     fn test_transitive_registry_dep_requires_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The root manifest itself declares only a path dep, so
         // `has_locked_deps` must still come out true because `utils`
         // transitively declares a registry dep.
@@ -2007,13 +2034,14 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A registry dep declared by a transitive path dependency must still require a lockfile"
         );
     }
 
     #[test]
     fn test_transitive_registry_dep_stale_when_manifest_version_bumped() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // utils/beamtalk.toml asks for 0.3.0 but the lockfile pins 0.2.1 —
         // this is the exact monorepo scenario above: the root declares no
         // registry dependency of its own at all.
@@ -2022,7 +2050,7 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A version bump in a transitive dependency's manifest must force re-resolution"
         );
     }
@@ -2093,18 +2121,20 @@ mod tests {
 
     #[test]
     fn test_transitive_git_dep_fresh_when_locked_tag_matches() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = setup_transitive_git_project(&temp, "v1.0", "v1.0");
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A transitive git dep locked at the requested tag should be fresh"
         );
     }
 
     #[test]
     fn test_transitive_git_dep_requires_lockfile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The root manifest itself declares only a path dep, so
         // `has_locked_deps` must still come out true because `middle`
         // transitively declares a git dep.
@@ -2114,13 +2144,14 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A git dep declared by a transitive path dependency must still require a lockfile"
         );
     }
 
     #[test]
     fn test_transitive_git_dep_stale_when_tag_bumped() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // middle/beamtalk.toml asks for tag v2.0 but the lockfile pins v1.0 —
         // the git-dep analogue of the monorepo scenario above: the root
         // declares no git dependency of its own at all.
@@ -2129,7 +2160,7 @@ mod tests {
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh_with_snapshot(&root, &parsed),
+            !deps_are_fresh_with_snapshot(env, &root, &parsed),
             "A tag bump in a transitive git dependency's manifest must force re-resolution"
         );
     }
@@ -2154,6 +2185,7 @@ mod tests {
 
     #[test]
     fn test_intermediate_git_to_path_swap_is_stale() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // root -> middle (path) -> leaf, where middle's manifest swaps leaf
         // from a git dep to a path dep. The root manifest is never touched.
         let temp = TempDir::new().unwrap();
@@ -2162,7 +2194,10 @@ mod tests {
 
         // Baseline: the graph as it stands is what the last resolve produced.
         record_dep_graph_snapshot(&root, &parsed);
-        assert!(deps_are_fresh(&root, &parsed, ""), "should start fresh");
+        assert!(
+            deps_are_fresh(env, &root, &parsed, ""),
+            "should start fresh"
+        );
 
         // The swap: leaf becomes a local path dependency of middle. Its stale
         // `_build/deps/leaf/ebin/` from the git checkout stays exactly where
@@ -2180,7 +2215,7 @@ mod tests {
         recompile_dep(&temp, "leaf");
 
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "A git-to-path swap in an intermediate manifest must be detected as stale"
         );
 
@@ -2188,13 +2223,14 @@ mod tests {
         // swapped graph, every other freshness check is satisfied — nothing
         // else in `deps_are_fresh` can see the swap at all.
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "no non-structural check should be able to detect the swap"
         );
     }
 
     #[test]
     fn test_intermediate_path_to_git_swap_is_stale() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The reverse direction: middle declares leaf as a path dep, then
         // swaps it to a git dep at the same name. There is no lockfile at all
         // in the starting state, because the graph is pure-path.
@@ -2225,7 +2261,10 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         record_dep_graph_snapshot(&root, &parsed);
-        assert!(deps_are_fresh(&root, &parsed, ""), "should start fresh");
+        assert!(
+            deps_are_fresh(env, &root, &parsed, ""),
+            "should start fresh"
+        );
 
         // The swap. A git dep with no lock entry is already caught by
         // `locked_deps_match`, so this asserts the structural check agrees
@@ -2239,13 +2278,14 @@ mod tests {
         recompile_dep(&temp, "middle");
 
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "A path-to-git swap in an intermediate manifest must be detected as stale"
         );
     }
 
     #[test]
     fn test_intermediate_path_dep_moved_is_stale() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A path dependency's declared *path* moving is the same class of
         // structural change: same name, different source, artifacts left
         // behind at `_build/deps/leaf/ebin/`.
@@ -2267,7 +2307,10 @@ mod tests {
         );
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         record_dep_graph_snapshot(&root, &parsed);
-        assert!(deps_are_fresh(&root, &parsed, ""), "should start fresh");
+        assert!(
+            deps_are_fresh(env, &root, &parsed, ""),
+            "should start fresh"
+        );
 
         write_manifest(
             temp.path(),
@@ -2278,13 +2321,14 @@ mod tests {
         let moved = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
 
         assert!(
-            !deps_are_fresh(&root, &moved, ""),
+            !deps_are_fresh(env, &root, &moved, ""),
             "A path dependency pointed at a different directory must be stale"
         );
     }
 
     #[test]
     fn test_deps_stale_when_no_graph_snapshot_recorded() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // "Fail toward rebuild", matching ADR 0098's stance on a missing
         // provenance stamp: with no record of what the last resolve produced,
         // there is nothing to compare the current graph against.
@@ -2304,19 +2348,20 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "An otherwise-fresh project with no graph snapshot must re-resolve once"
         );
 
         record_dep_graph_snapshot(&root, &parsed);
         assert!(
-            deps_are_fresh(&root, &parsed, ""),
+            deps_are_fresh(env, &root, &parsed, ""),
             "and be fresh once the snapshot has been recorded"
         );
     }
 
     #[test]
     fn test_deps_stale_when_graph_snapshot_corrupt() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -2333,19 +2378,20 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "should start fresh"
         );
 
         fs::write(BuildLayout::new(&root).dep_graph_path(), "{not json").unwrap();
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "A corrupt graph snapshot must force re-resolution"
         );
     }
 
     #[test]
     fn test_deps_stale_when_graph_snapshot_has_old_schema() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // A schema-1 snapshot (before BT-4394 recorded each dependency's
         // own edges) is unusable, so the next build re-resolves and
         // rewrites it.
@@ -2365,7 +2411,7 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            deps_are_fresh_with_snapshot(&root, &parsed),
+            deps_are_fresh_with_snapshot(env, &root, &parsed),
             "should start fresh"
         );
 
@@ -2375,7 +2421,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            !deps_are_fresh(&root, &parsed, ""),
+            !deps_are_fresh(env, &root, &parsed, ""),
             "An old-schema graph snapshot must force re-resolution"
         );
     }
@@ -2426,6 +2472,7 @@ mod tests {
 
     #[test]
     fn test_ensure_deps_resolved_records_a_snapshot_that_reads_back_fresh() {
+        let env = &beamtalk_cli::env::Env::from_process();
         // The round trip that matters for build times: the snapshot a real
         // resolve records must satisfy the *next* freshness check. If the
         // graph recorded after resolution ever disagreed with the graph
@@ -2449,7 +2496,7 @@ mod tests {
         );
 
         let options = beamtalk_core::CompilerOptions::default();
-        let resolved = ensure_deps_resolved(&root, &options).unwrap();
+        let resolved = ensure_deps_resolved(env, &root, &options).unwrap();
         assert_eq!(resolved.len(), 1, "utils should have resolved");
 
         assert!(
@@ -2459,7 +2506,7 @@ mod tests {
 
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         assert!(
-            deps_are_fresh(&root, &parsed, ""),
+            deps_are_fresh(env, &root, &parsed, ""),
             "the recorded snapshot must read back as fresh — otherwise every \
              build re-resolves"
         );
@@ -2470,6 +2517,7 @@ mod tests {
     /// rewrite it, so both lines agree with where the dependency is now.
     #[test]
     fn test_fresh_path_dependency_build_rewrites_a_stale_source_root_marker() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let consumer = consumer_with_fresh_path_dependency(
@@ -2487,7 +2535,7 @@ mod tests {
         record_dep_graph_snapshot(&consumer, &parsed);
 
         let options = beamtalk_core::CompilerOptions::default();
-        let resolved = ensure_deps_resolved(&consumer, &options).unwrap();
+        let resolved = ensure_deps_resolved(env, &consumer, &options).unwrap();
         assert_eq!(resolved.len(), 1);
 
         let producer =
@@ -2608,11 +2656,12 @@ mod tests {
     /// graph compile …
     #[test]
     fn test_overlapping_dependency_protocols_cold_graph_compile() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = overlapping_protocol_project(&temp);
         let options = beamtalk_core::CompilerOptions::default();
 
-        let cold = graph::resolve_dependency_graph(&root, &options).unwrap_or_else(|e| {
+        let cold = graph::resolve_dependency_graph(env, &root, &options).unwrap_or_else(|e| {
             panic!("every dependency must compile against its own protocols: {e:?}")
         });
 
@@ -2625,13 +2674,14 @@ mod tests {
     /// … in the fresh-deps fast path, whose exports equal a cold build's …
     #[test]
     fn test_overlapping_dependency_protocols_fresh_deps_match_cold_build() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let root = overlapping_protocol_project(&temp);
         let parsed = manifest::parse_manifest_full(&root.join("beamtalk.toml")).unwrap();
         let options = beamtalk_core::CompilerOptions::default();
 
         let fresh = collect_fresh_deps(&root, &parsed).unwrap();
-        let cold = graph::resolve_dependency_graph(&root, &options).unwrap();
+        let cold = graph::resolve_dependency_graph(env, &root, &options).unwrap();
 
         assert_eq!(
             provided_surface(fresh.iter().flat_map(|d| &d.class_infos)),

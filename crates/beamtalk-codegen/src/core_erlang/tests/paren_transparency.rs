@@ -47,7 +47,9 @@
 //! (`beamtalk_core::ast::normalize`), 261 of 604 template rows differed.
 
 use super::generated_sources::{construct_sources, generated_sources_of, statement_sources};
-use crate::core_erlang::{CodegenOptions, generate_module_with_warnings};
+use crate::core_erlang::{
+    CodegenOptions, generate_analysed_module_with_warnings, generate_module_with_warnings,
+};
 use beamtalk_core::ast::{
     BinarySegment, ClassKind, Expression, ExpressionStatement, MessageSelector, Module,
 };
@@ -319,19 +321,15 @@ fn outcome(module: &Module) -> String {
 }
 
 /// [`outcome`] through the driver path every real compile takes: `analyse_full`
-/// on the module, `lower_analysed_module_for_codegen` on the driver's own copy,
-/// then codegen with the analysis handed off. Analysis keys its facts and
+/// on the module, `lower_analysed_module_for_codegen` on the analysed (prepared)
+/// tree, then codegen of that tree. Analysis keys its facts and
 /// types by span, so this is where a wrapper the analysis saw but codegen did
 /// not (or the reverse) would show.
 fn outcome_analysed(module: &Module) -> String {
     outcome_of(|| {
-        let analysis = analyse_full(module, AnalysisContext::default());
-        let mut lowered = module.clone();
-        lower_analysed_module_for_codegen(&mut lowered, &analysis);
-        generate_module_with_warnings(
-            &lowered,
-            CodegenOptions::new("paren_probe").with_analysis(analysis),
-        )
+        let mut analysis = analyse_full(module, AnalysisContext::default());
+        lower_analysed_module_for_codegen(&mut analysis);
+        generate_analysed_module_with_warnings(analysis, CodegenOptions::new("paren_probe"))
     })
 }
 
@@ -746,7 +744,7 @@ fn compile_accepted(src: &str) -> Option<Result<(), String>> {
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Some(Err(format!("PARSE {src}")));
     }
-    let analysis = analyse_full(&module, AnalysisContext::default());
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
     if analysis
         .diagnostics
         .iter()
@@ -754,15 +752,12 @@ fn compile_accepted(src: &str) -> Option<Result<(), String>> {
     {
         return None;
     }
-    let mut lowered = module.clone();
-    lower_analysed_module_for_codegen(&mut lowered, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let code = generate_module_with_warnings(
-            &lowered,
-            CodegenOptions::new("needed_paren").with_analysis(analysis),
-        )
-        .map_err(|e| e.to_string())?
-        .code;
+        let code =
+            generate_analysed_module_with_warnings(analysis, CodegenOptions::new("needed_paren"))
+                .map_err(|e| e.to_string())?
+                .code;
         super::assert_compiles_through_erlc("needed_paren", &code);
         Ok::<(), String>(())
     }));
@@ -866,19 +861,23 @@ fn reflected_method_source_keeps_operand_parens_as_written() {
     let self_sufficient = generate_module_with_warnings(&module, CodegenOptions::new("summer"))
         .expect("compiles")
         .code;
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    let mut lowered = module.clone();
-    lower_analysed_module_for_codegen(&mut lowered, &analysis);
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
+    lower_analysed_module_for_codegen(&mut analysis);
+    // BT-6043: the analysed tree is already canonical (analysis peeled it once),
+    // and the peeled-paren record is what keeps reflected source as written.
+    // (Before BT-6043 lowering left the parentheses in the driver's module and
+    // codegen peeled its own clone; there is no such second tree now.)
     assert!(
-        beamtalk_core::ast::normalize::has_parenthesised_operand(&lowered),
-        "lowering must leave the written parentheses for codegen"
+        !beamtalk_core::ast::normalize::has_parenthesised_operand(&analysis.module),
+        "the analysed module must be canonical for codegen"
     );
-    let analysed = generate_module_with_warnings(
-        &lowered,
-        CodegenOptions::new("summer").with_analysis(analysis),
-    )
-    .expect("compiles")
-    .code;
+    assert!(
+        !analysis.peeled_parens.is_empty(),
+        "the peeled parentheses must be recorded so reflected source stays as written"
+    );
+    let analysed = generate_analysed_module_with_warnings(analysis, CodegenOptions::new("summer"))
+        .expect("compiles")
+        .code;
 
     for (path, code) in [
         ("self-sufficient", &self_sufficient),
@@ -938,11 +937,10 @@ fn a_cross_file_provision_and_a_class_method_with_colliding_operand_spans_reflec
         let (module, _) = parse(lex_with_eof(&protocol_src));
         module.protocols.into_iter().next().expect("a protocol")
     };
-    let (mut module, _) = parse(lex_with_eof(&class_src));
-    let analysis = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol]),
-    );
+    let (module, _) = parse(lex_with_eof(&class_src));
+    let package =
+        beamtalk_core::semantic_analysis::PackageContext::new().with_protocol_defs(vec![protocol]);
+    let mut analysis = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         !analysis
             .diagnostics
@@ -951,18 +949,17 @@ fn a_cross_file_provision_and_a_class_method_with_colliding_operand_spans_reflec
         "{:?}",
         analysis.diagnostics
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
     assert!(
-        module.classes[0]
+        analysis.module.classes[0]
             .methods
             .iter()
             .any(|m| m.selector.name() == "pro:"),
         "the provision is flattened into C"
     );
-    let code =
-        generate_module_with_warnings(&module, CodegenOptions::new("c").with_analysis(analysis))
-            .expect("compiles")
-            .code;
+    let code = generate_analysed_module_with_warnings(analysis, CodegenOptions::new("c"))
+        .expect("compiles")
+        .code;
     for (selector, source) in [("foo:", "foo: x => x + 1"), ("pro:", "pro: x => (x) + 1")] {
         assert!(
             code.contains(&source_entry(selector, source)),

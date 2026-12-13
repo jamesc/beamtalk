@@ -20,10 +20,8 @@ fn analyse_with_known_vars_and_classes_injects_user_class_into_hierarchy() {
     let src = "42.";
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _parse_diags) = crate::source_analysis::parse(tokens);
-    let result = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_classes(vec![pre_class]),
-    );
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(vec![pre_class]);
+    let result = analyse_full(&module, AnalysisContext::default().with_package(&package));
     assert!(
         result.class_hierarchy.has_class("UserClass"),
         "UserClass should be visible in the hierarchy after injection"
@@ -36,10 +34,8 @@ fn analyse_with_known_vars_and_classes_empty_is_equivalent_to_base() {
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _parse_diags) = crate::source_analysis::parse(tokens);
     let result_base = analyse(&module);
-    let result_new = analyse_full(
-        &module,
-        AnalysisContext::default().with_pre_loaded_classes(vec![]),
-    );
+    let package = crate::semantic_analysis::PackageContext::new().with_classes(vec![]);
+    let result_new = analyse_full(&module, AnalysisContext::default().with_package(&package));
     // Same number of diagnostics (both should be empty for valid source)
     assert_eq!(result_base.diagnostics.len(), result_new.diagnostics.len());
 }

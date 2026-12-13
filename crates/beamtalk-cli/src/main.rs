@@ -399,6 +399,11 @@ enum Command {
         #[arg(long)]
         profile: bool,
 
+        /// Also write the `BUnit` run to this file as `JUnit` XML (one suite per
+        /// class, one case per test with its time), for CI's slowest-test summary
+        #[arg(long, value_name = "PATH")]
+        junit: Option<camino::Utf8PathBuf>,
+
         /// Output format: `json` prints one JSON document (per-test results
         /// and a summary) on stdout; the human report moves to stderr
         #[arg(long, default_value = "text")]
@@ -814,7 +819,7 @@ fn dispatch_command(
             optimize,
         ),
         Command::New { name, app } => commands::new::new_project(&name, app),
-        Command::Clean { deps, all, dry_run } => commands::clean::run(deps, all, dry_run),
+        Command::Clean { deps, all, dry_run } => commands::clean::run(env, deps, all, dry_run),
         Command::Repl {
             port,
             node,
@@ -860,7 +865,7 @@ fn dispatch_command(
             path,
             format,
             warnings_as_errors,
-        } => commands::lint::run_lint(&path, format, warnings_as_errors),
+        } => commands::lint::run_lint(env, &path, format, warnings_as_errors),
         Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
         Command::TestScript { path, flags } => {
             commands::test_stdlib::run_tests(env, &path, &flags.into())
@@ -879,15 +884,16 @@ fn dispatch_command(
             quiet,
             raw_mfa,
             profile,
+            junit,
             format,
         } => commands::test::run_tests(
-            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, format,
+            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format,
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
-        Command::Deps { action } => commands::deps::cli::run(action),
-        Command::Version { args } => commands::version::run(&args),
-        Command::Publish { dry_run } => commands::publish::run(dry_run),
-        Command::Registry { action } => commands::registry::cli::run(action),
+        Command::Deps { action } => commands::deps::cli::run(env, action),
+        Command::Version { args } => commands::version::run(env, &args),
+        Command::Publish { dry_run } => commands::publish::run(env, dry_run),
+        Command::Registry { action } => commands::registry::cli::run(env, action),
         Command::Doctor { dev } => commands::doctor::run(env, dev),
         Command::Agents { action } => commands::agents::run(&action),
         Command::Doc {
@@ -908,7 +914,14 @@ fn dispatch_command(
             format,
             at_least,
             class_filter,
-        } => commands::type_coverage::run(&path, detail, format, at_least, class_filter.as_deref()),
+        } => commands::type_coverage::run(
+            env,
+            &path,
+            detail,
+            format,
+            at_least,
+            class_filter.as_deref(),
+        ),
         Command::WarmOtpCache => commands::warm_otp_cache::run(),
         Command::SpawnOrphan { argv } => commands::workspace::run_spawn_orphan(&argv),
         Command::OtpMatrix => {
