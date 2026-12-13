@@ -141,6 +141,7 @@ expect_received() ->
 
 %% Assert that NO `{received, ...}` arrives within a short window.
 refute_received() ->
+    %% sleep: proves no event is delivered
     receive
         {received, _Pid, _SubRef, _EventClass, _Handler, _Event} ->
             ?assert(false)
@@ -672,6 +673,7 @@ announce_and_wait_handler_crash_isolated_test_() ->
                     %% sleep: asserts nothing arrives within a window (class 4)
                     timer:sleep(300),
                     %% No stale ack message of any shape lingers in this mailbox.
+                    %% sleep: proves no stale ack lingers; the sleep above outlasts the lagging handler
                     receive
                         {handler_ack, _} -> ?assert(false)
                     after 50 -> ok
@@ -806,6 +808,7 @@ announce_and_wait_handler_crash_isolated_test_() ->
                 ?assertNot(beamtalk_announcements:is_active(SubRef)),
                 %% A second sync announce delivers nothing (no handler runs).
                 ok = beamtalk_announcements:announceAndWait('OnceSyncEvent', b),
+                %% sleep: proves the consumed subscription delivers nothing
                 receive
                     {once_sync, _} -> ?assert(false)
                 after 200 -> ok
@@ -1360,24 +1363,16 @@ run_handler_arity0_test_() ->
         %% (async: line 603; sync: line 504).
         %% Async path: announce/2 → deliver/3 → subscriber_alive false → ok
         ?_test(begin
-            {DeadPid, Mon} = spawn_monitor(fun() -> ok end),
-            receive
-                {'DOWN', Mon, process, DeadPid, _} -> ok
-            after 1000 ->
-                ok
-            end,
+            DeadPid = spawn(fun() -> ok end),
+            ok = beamtalk_test_wait:dead(DeadPid, 1000),
             ?assert(not is_process_alive(DeadPid)),
             _SubRef = insert_subscription_row('StaleDeadAsyncEvent', DeadPid, h, false),
             ok = beamtalk_announcements:announce('StaleDeadAsyncEvent', payload)
         end),
         %% Sync path: announceAndWait/2 → do_announce_and_wait → subscriber_alive false → skip
         ?_test(begin
-            {DeadPid2, Mon2} = spawn_monitor(fun() -> ok end),
-            receive
-                {'DOWN', Mon2, process, DeadPid2, _} -> ok
-            after 1000 ->
-                ok
-            end,
+            DeadPid2 = spawn(fun() -> ok end),
+            ok = beamtalk_test_wait:dead(DeadPid2, 1000),
             ?assert(not is_process_alive(DeadPid2)),
             _SubRef2 = insert_subscription_row('StaleDeadSyncEvent', DeadPid2, h, false),
             ok = beamtalk_announcements:announceAndWait('StaleDeadSyncEvent', payload)
@@ -1518,12 +1513,8 @@ ensure_heir_process() ->
 stop_heir_process(existing) ->
     ok;
 stop_heir_process({started, Pid}) ->
-    Mon = erlang:monitor(process, Pid),
     exit(Pid, kill),
-    receive
-        {'DOWN', Mon, process, Pid, _} -> ok
-    after 1000 -> ok
-    end,
+    ok = beamtalk_test_wait:dead(Pid, 1000),
     %% The heir *owned* the ETS tables (they were transferred to it when the bus
     %% was killed in the crash-survival test), so killing it dropped them —
     %% leaving the last restarted bus alive but tableless. Stop the stale bus and

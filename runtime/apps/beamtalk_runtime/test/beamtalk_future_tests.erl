@@ -221,6 +221,7 @@ callback_wrong_state_test() ->
     beamtalk_future:resolve(Future, success),
 
     %% The rejected callback should NOT be called
+    %% sleep: proves the rejected callback is not called
     receive
         % Should not happen
         {error_callback_called, _} -> ?assert(false)
@@ -556,6 +557,7 @@ rejected_callback_on_resolved_future_test() ->
     ok = beamtalk_test_wait:idle(beamtalk_future:pid(Future)),
 
     %% Callback should NOT fire
+    %% sleep: proves the ignored callback never fires
     receive
         {unexpected_callback, _} -> ?assert(false)
     after 100 ->
@@ -577,6 +579,7 @@ resolved_callback_on_rejected_future_test() ->
     ok = beamtalk_test_wait:idle(beamtalk_future:pid(Future)),
 
     %% Callback should NOT fire
+    %% sleep: proves the ignored callback never fires
     receive
         {unexpected_callback, _} -> ?assert(false)
     after 100 ->

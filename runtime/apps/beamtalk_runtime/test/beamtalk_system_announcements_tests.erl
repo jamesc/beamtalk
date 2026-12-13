@@ -132,6 +132,7 @@ system_announce_is_type_targeted_test_() ->
         ?_test(begin
             _SubRef = subscribe_self('ClassRemoved'),
             ok = beamtalk_announcements:system_announce('ClassLoaded', #{className => 'Counter'}),
+            %% sleep: proves the other event class is not delivered
             receive
                 {got, 'ClassRemoved', _} -> ?assert(false)
             after 200 ->
@@ -189,6 +190,7 @@ unrelated_subscriber_no_walk_test_() ->
                     ['Announcement', 'ClassLoaded' | [C || {C, _} <- Events]]
                 )
             end,
+            %% sleep: proves no ClassLoaded event is delivered
             receive
                 {got, 'ClassLoaded', _} -> ?assert(false)
             after 100 -> ok
@@ -291,6 +293,7 @@ class_removed_not_fired_on_callback_crash_test_() ->
             ?assertExit(_, gen_server:call(Pid, bt4622_no_such_call)),
             ?awaitMessage({'DOWN', MRef, process, Pid, _}),
             try
+                %% sleep: proves no ClassRemoved is announced for a crashed class
                 receive
                     {got, 'ClassRemoved', _} -> ?assert(false)
                 after 300 -> ok

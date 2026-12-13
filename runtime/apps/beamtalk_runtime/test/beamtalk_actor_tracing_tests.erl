@@ -386,6 +386,7 @@ sync_send_emits_stop_event_test_() ->
                     erlang:demonitor(Ref, [flush]),
 
                     %% None of the above should have emitted telemetry events
+                    %% sleep: proves lifecycle methods emit no dispatch telemetry
                     receive
                         {telemetry_event, [beamtalk, actor, dispatch, stop], _, _} ->
                             %% Got an unexpected event — fail
@@ -423,6 +424,7 @@ sync_send_emits_stop_event_test_() ->
                         end,
 
                     %% Verify exception event was emitted
+                    %% sleep: the exception event is optional here (see the clause below), so its absence is accepted
                     receive
                         {telemetry_event, [beamtalk, actor, dispatch, exception], Measurements,
                             Metadata} ->
@@ -602,7 +604,7 @@ sync_send_emits_stop_event_test_() ->
                 %% Flush the EXIT message from the linked actor
                 receive
                     {'EXIT', Pid, _} -> ok
-                after 100 -> ok
+                after 5000 -> error(actor_exit_not_received)
                 end,
                 %% Verify lifecycle kill event was emitted
                 begin
@@ -699,12 +701,13 @@ sync_send_emits_stop_event_test_() ->
                 %% Flush the EXIT message from the linked actor
                 receive
                     {'EXIT', Pid, _} -> ok
-                after 100 -> ok
+                after 5000 -> error(actor_exit_not_received)
                 end,
                 ok = beamtalk_test_wait:dead(Pid),
                 %% Verify lifecycle stop event from terminate/2 has non-normal reason
                 %% Note: when killed, terminate/2 may or may not be called
                 %% depending on trap_exit. Check for any stop event.
+                %% sleep: terminate/2 may not run on kill, so the stop event is optional
                 receive
                     {telemetry_event, [beamtalk, actor, lifecycle, stop], _Measurements, Metadata} ->
                         %% Just verify it has reason and class metadata
@@ -756,7 +759,7 @@ sync_send_emits_stop_event_test_() ->
                 %% Flush the EXIT message from the linked actor
                 receive
                     {'EXIT', Pid, _} -> ok
-                after 100 -> ok
+                after 5000 -> error(actor_exit_not_received)
                 end,
                 %% Verify lifecycle kill event was emitted
                 begin
