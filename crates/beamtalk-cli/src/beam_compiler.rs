@@ -39,7 +39,7 @@ use tracing::{debug, info, instrument, warn};
 
 mod compile_source;
 pub use compile_source::{
-    ClassHierarchyContext, CompileContext, ProvisionSink, compile_source,
+    ClassHierarchyContext, CompileContext, CoreErlangInput, ProvisionSink, compile_source,
     write_core_erlang_with_bindings,
 };
 pub(crate) use compile_source::{

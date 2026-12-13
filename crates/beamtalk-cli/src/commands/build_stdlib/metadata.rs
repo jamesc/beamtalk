@@ -625,12 +625,19 @@ pub(super) fn extract_class_metadata(
     // — `compile_stdlib_file`'s own real compile of this same file already
     // reports them once; this pass exists purely to keep this metadata
     // snapshot in sync with what that compile actually produces.
-    if module.classes.iter().any(|c| !c.uses.is_empty()) {
-        let _ = beamtalk_core::semantic_analysis::trait_expansion::expand_module(
+    // The same flatten → build → stamp sequence `analyse_full` runs; the
+    // hierarchy is only read for `in_caller_new1` below (BT-4501).
+    let flattened =
+        beamtalk_core::semantic_analysis::flattened_hierarchy::flatten_and_build_hierarchy(
             &mut module,
-            external_protocols,
+            beamtalk_core::semantic_analysis::flattened_hierarchy::FlattenSpec {
+                external_protocols,
+                package: None,
+                stdlib_mode: true,
+                peel: false,
+            },
         );
-    }
+    let hierarchy = flattened.hierarchy;
 
     let class = module
         .classes
@@ -750,15 +757,9 @@ pub(super) fn extract_class_metadata(
     // BT-4501: the explicit-`new:` verdict needs the AST, so it is decided
     // here and persisted (the same rule codegen publishes in
     // `process_bound_class_selectors`).
-    let in_caller_new1 = {
-        let (hierarchy, _) =
-            beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build_with_options(
-                &module, true,
-            );
-        hierarchy
-            .get_class(&class_name)
-            .is_some_and(|c| c.in_caller_new1)
-    };
+    let in_caller_new1 = hierarchy
+        .get_class(&class_name)
+        .is_some_and(|c| c.in_caller_new1);
 
     Ok(ClassMeta {
         module_name: module_name.to_string(),

@@ -1,417 +1,164 @@
 # Semantic Analysis
 
-This document describes the design for semantic analysis in the beamtalk compiler.
+How `beamtalk-core`'s semantic analysis is organised today: the entry point,
+its phases in the order they run, what it hands to lowering and codegen, and
+the invariants that keep those hand-offs honest.
 
-**Status**: ✅ Implemented (Phase 1 & 2 complete; Phase 3 future work)  
-**Epic**: [BT-140](https://linear.app/beamtalk/issue/BT-140) (Full Semantic Analysis Framework)  
-**Related Issues**: [BT-90](https://linear.app/beamtalk/issue/BT-90) (block-local variable mutation)
+Code: `crates/beamtalk-core/src/semantic_analysis/`. Entry point:
+`analyse_full` in `mod.rs` (`analyse` is `analyse_full` with a default
+`AnalysisContext`).
 
-## Overview
+For the language rules the analysis enforces see
+`docs/beamtalk-language-features.md`; for the type system see
+`docs/internal/type-system-design.md`. This page is about structure.
 
-Semantic analysis validates the AST after parsing, checking for errors that can't be detected syntactically. This includes:
-
-- **Block context analysis** - Distinguishing literal blocks in control flow from stored/passed closures
-- **Name resolution** - Resolving identifiers to definitions, detecting undefined variables
-- **Type checking** - Validating type annotations and inferring types (future)
-
-## Current State
-
-| Phase | Status |
-|-------|--------|
-| Lexer | ✅ Complete |
-| Parser | ✅ Complete |
-| AST | ✅ Rich, with spans and error recovery |
-| **Semantic Analysis** | ✅ **Phase 1 & 2 implemented, integrated into pipeline** |
-| Code Generation | ✅ Works for supported constructs |
-
-### Implemented Modules
-
-- **Module**: `crates/beamtalk-core/src/semantic_analysis/mod.rs`
-  - `AnalysisResult` - Container for diagnostics, block metadata, and class hierarchy
-  - `BlockInfo` - Block context, captures, and mutations
-  - `analyse()` / `analyse_full()` with `AnalysisContext` - Public API (fully functional)
-  - Pattern binding extraction with duplicate detection
-  - AST traversal for scope population and block analysis
-  - **48 tests**
-
-- **Scope tracking**: `crates/beamtalk-core/src/semantic_analysis/scope.rs`
-  - `Scope` - Hierarchical scope tracker with push/pop
-  - `Binding` - Value object with name, span, depth, kind, and optional type annotation
-  - `BindingKind` - Enum distinguishing Local, Parameter, InstanceField, ClassField
-  - Variable lookup and capture detection
-  - Depth tracking (module, class, method, block)
-  - **17 tests**
-
-- **Block context**: `crates/beamtalk-core/src/semantic_analysis/block_context.rs`
-  - Block context classification (ControlFlow, Stored, Passed, Other, Unknown)
-  - Control flow selector detection (30+ selectors)
-  - Literal vs variable block distinction
-  - **22 tests**
-
-- **Name resolution**: `crates/beamtalk-core/src/semantic_analysis/name_resolver.rs`
-  - Scope management during AST traversal
-  - Undefined variable detection
-  - `self` recognition in method bodies
-
-- **Class hierarchy**: `crates/beamtalk-core/src/semantic_analysis/class_hierarchy/mod.rs`
-  - Static class hierarchy for built-in + user-defined classes
-  - Method resolution and sealed class enforcement
-  - **36 tests**
-
-- **Primitive validator**: `crates/beamtalk-core/src/semantic_analysis/primitive_validator.rs`
-  - Validates primitive constraints on classes
-  - **10 tests**
-
-- **Type checker**: `crates/beamtalk-core/src/semantic_analysis/type_checker.rs`
-  - Stub for future gradual typing (Phase 3)
-
-- **Integration**: `crates/beamtalk-core/src/queries/diagnostic_provider.rs`
-  - `compute_diagnostics()` calls `analyse_full()` with an `AnalysisContext::default().with_known_vars(...)`
-  - Merges parse + semantic diagnostics
-  - REPL-aware variable handling
-
-### Implementation Summary
-
-All planned Phase 1 and Phase 2 work is complete:
-
-1. ✅ AST traversal to populate scope and detect blocks — **DONE**
-2. ✅ Block context classification (control flow vs stored vs passed) — **DONE (BT-148)**
-3. ✅ Capture and mutation detection — **DONE**
-4. ✅ Diagnostic generation from analysis errors — **DONE**
-5. ✅ Integration with `compute_diagnostics()` — **DONE (BT-149)**
-6. ✅ Pattern variable binding with duplicate detection — **DONE (BT-174, BT-183)**
-7. ✅ Class hierarchy with sealed enforcement — **DONE (BT-284)**
-8. ✅ Symbol literal validation — **DONE (BT-244)**
-
-**Total: 124+ unit tests across all modules.**
-
-## Motivation: BT-90
-
-BT-90 introduces context-sensitive rules for block mutations:
-
-| Block Context | Local Vars | Field Assignment |
-|---------------|-----------|------------------|
-| **Control flow** (literal, immediate) | ✅ Allowed | ✅ Allowed |
-| **Stored closure** (`myBlock := [...]`) | ⚠️ Warning | ❌ Error |
-| **Passed closure** (block variable in control position) | ❌ No effect | ❌ Error |
-
-Without semantic analysis, we cannot:
-1. Distinguish literal blocks from block variables
-2. Detect which variables a block mutates
-3. Emit appropriate errors/warnings
-
-## Architecture
-
-```
-                    ┌─────────────────────────────────────────┐
-                    │            Semantic Analysis            │
-                    │                                         │
-   AST ────────────►│  1. Name Resolution (build symbol table)│
-                    │  2. Block Analysis (context, mutations) │
-                    │  3. Validation (emit diagnostics)       │
-                    │                                         │
-                    └────────────────┬────────────────────────┘
-                                     │
-                         ┌───────────┼───────────┐
-                         ▼           ▼           ▼
-                    Diagnostics  Analysis    Symbol
-                    (errors,     Result      Table
-                     warnings)   (for        (for IDE)
-                                 codegen)
-```
-
-### Module Structure
-
-```
-crates/beamtalk-core/src/semantic_analysis/
-├── mod.rs                 # ✅ Public API, AST traversal, pattern binding extraction
-├── scope.rs               # ✅ Hierarchical scope tracking
-├── block_context.rs       # ✅ Block context classification
-├── name_resolver.rs       # ✅ Name resolution and undefined variable detection
-├── class_hierarchy/       # ✅ Static class hierarchy and method resolution
-│   ├── mod.rs             # ✅ Module root
-│   └── builtins.rs        # ✅ Built-in classes and protocols
-├── primitive_validator.rs # ✅ Primitive constraint validation
-├── method_validators.rs   # ✅ Selector-specific argument validation
-└── type_checker.rs        # ⏳ Stub for future gradual typing (Phase 3)
-```
-
-## Key Types
-
-Current implementation in `crates/beamtalk-core/src/semantic_analysis/mod.rs`:
+## The entry point and what it returns
 
 ```rust
-/// Result of semantic analysis
-pub struct AnalysisResult {
-    /// Semantic diagnostics (errors + warnings)
-    pub diagnostics: Vec<Diagnostic>,
-    /// Block annotations for codegen
-    pub block_info: HashMap<Span, BlockInfo>,
-}
-
-/// Information about a block's context
-pub struct BlockInfo {
-    /// Context in which the block is used
-    pub context: BlockContext,
-    /// Variables captured from outer scope
-    pub captures: Vec<CapturedVar>,
-    /// Mutations that occur within the block
-    pub mutations: Vec<Mutation>,
-}
-
-/// Context in which a block is used
-pub enum BlockContext {
-    ControlFlow,  // Block used as control flow (if/while condition)
-    Stored,       // Block stored in a variable or field
-    Passed,       // Block passed as argument to a message send
-    Other,        // Other known context (e.g., immediate evaluation)
-    Unknown,      // Context could not be determined
-}
-
-/// A variable captured from an outer scope
-pub struct CapturedVar {
-    pub name: EcoString,
-    pub defined_at: Span,
-}
-
-/// A mutation that occurs within a block
-pub struct Mutation {
-    pub kind: MutationKind,
-    pub span: Span,
-}
-
-pub enum MutationKind {
-    LocalVariable { name: EcoString },
-    CapturedVariable { name: EcoString },
-    Field { name: EcoString },
-}
+pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
 ```
 
-**Note**: The current implementation uses `BlockContext` enum instead of a boolean `is_control_flow` flag. This provides more granular information for better diagnostics and codegen optimization.
-
-## Implementation Phases
-
-### Phase 1: Block Context Analysis (Required for BT-90)
-
-Minimum viable analysis to support BT-90:
-
-1. **Scope tracking** - Track variable definitions as we walk the AST
-2. **Block context detection** - Identify if a block is:
-   - A literal block argument to a control flow message
-   - Being assigned to a variable (stored closure)
-   - A block variable being passed
-3. **Mutation detection** - Find assignments inside blocks
-4. **Diagnostic emission** - Error/warning for invalid patterns
-
-#### Control Flow Detection
+`module` is the tree as written. Analysis does not read it directly: it builds
+a **prepared tree** on an owned clone (phase −1 below) and runs every later
+phase on that. The prepared tree is part of the answer, because every
+span-keyed table analysis produces describes it:
 
 ```rust
-fn is_control_flow_position(receiver: &Expr, selector: &str, arg_index: usize) -> bool {
-    match selector {
-        "whileTrue:" | "whileFalse:" => 
-            // Receiver must be literal block, arg must be literal block
-            arg_index == 0,
-        "timesRepeat:" | "do:" | "collect:" | "select:" | "reject:" => 
-            arg_index == 0,
-        "to:do:" => 
-            arg_index == 1,  // Second arg is the block
-        "inject:into:" => 
-            arg_index == 1,
-        "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:" | "ifNil:" | "ifNotNil:" =>
-            true,  // All block args are control flow
-        _ => false
-    }
+pub struct AnalysedModule {
+    pub module: Module,                    // the prepared tree, owned
+    pub peeled_parens: PeeledParens,       // what peeling removed from it
+    pub stdlib_protocol_uses: StdlibUses,  // (class, protocol) resolved to the stdlib's protocol
+    pub result: AnalysisResult,            // side tables (Deref target)
 }
 ```
 
-#### Block Classification
+`AnalysisResult` holds the diagnostics, `class_hierarchy`, `protocol_registry`,
+`alias_registry`, `semantic_facts`, `type_map`, `method_return_types`,
+`block_info` and `referenced_aliases`. `AnalysedModule` derefs to it, so
+`analysed.class_hierarchy` works.
 
-**Status: ✅ IMPLEMENTED (BT-148)**
+The caller keeps the module as written. Reflected method source, `@expect`
+spans and the package-qualifier check read *that*, never the prepared tree;
+`peeled_parens` is what lets reflected source put removed parentheses back.
 
-The `classify_block()` function in `block_context.rs` classifies blocks based on their AST position:
+## Phases
 
-```rust
-enum BlockContext {
-    /// Literal block in control flow: `10 timesRepeat: [x := x + 1]`
-    ControlFlow,
-    /// Stored in variable: `myBlock := [x := x + 1]`
-    Stored,
-    /// Block variable in call: `items do: myBlock`
-    Passed,
-    /// Other contexts (return value, etc.)
-    Other,
-    /// Could not determine context (error recovery)
-    Unknown,
-}
-```
+In the order `analyse_full` runs them. Diagnostics are appended in this order,
+so reordering a phase reorders output.
 
-**Key Implementation Details:**
+| Phase | What | Where |
+|---|---|---|
+| −1 | **Prepare the tree.** Fold same-file extensions into their class (BT-4721), flatten every `uses:` line into its class's body (ADR 0127 §3), peel redundant send-operand parentheses and canonicalise unary loops (BT-4059, `ast::normalize`). | `prepare_module`, `trait_expansion`, `ast/normalize.rs` |
+| 0 | **Class hierarchy**, built from the flattened tree and stamped with trait provenance (`MethodInfo::origin`). Phases −1 and 0 are one function shared by every caller of that sequence: see below. | `flattened_hierarchy.rs`, `class_hierarchy/` |
+| 0 (cont.) | Record how complete the cross-file knowledge is (ADR 0100), stamp the package (ADR 0071), inject pre-loaded cross-file classes (ADR 0050). | `install_class_hierarchy`, `inject_pre_loaded_classes` |
+| 0.5 | **Protocol registration** (ADR 0068): seed with pre-loaded protocols, register the module's own. | `protocol_registry.rs` |
+| 0.55 | **Trait semantic checks** (ADR 0127 §3 step 5, §3a, §5, §7): requirements, `excluding:`/`overriding:`, self-send bound. Needs the hierarchy *and* the registry. | `trait_expansion::check_after_hierarchy` |
+| 0.6 | **Type aliases** (ADR 0108): baked stdlib, pre-loaded, then the module's own. | `alias_registry.rs` |
+| 1 | **Name resolution**: scopes, undefined variables, REPL known vars. | `name_resolver.rs`, `scope.rs` |
+| 2 | **Type checking** (ADR 0025): per-expression inference into `type_map`, method return types, narrowing, protocol conformance, alias dependencies. Reads the prepared tree as a `NormalisedModule`. | `type_checker/` |
+| 3 | **Block contexts**: control flow vs stored vs passed, captures, mutations (ADR 0041), block-capture sendability (ADR 0103). | `analyser.rs`, `block_context.rs`, `block_analyzer.rs` |
+| 4–8 | **Validators**, in order: 4 abstract instantiation; 5 class-aware, native/match/late-slot and structural checks; 6 module-level; 7 package qualifiers (reads the module *as written*); 8 visibility (ADR 0071). | `validators/`, `run_validators` |
+| end | Stamp the declaring package on provision diagnostics. | `stdlib_protocols::stamp_provision_packages` |
 
-1. **Literal vs Variable Distinction**: Only literal blocks (`[...]`) in control flow positions are `ControlFlow`. Block variables in any position are always `Passed`.
+`semantic_facts` (state-effect, block non-local-return and dispatch
+classification) is computed once on the prepared tree right after phase −1,
+before the hierarchy is installed; it has no hierarchy dependency.
 
-2. **Control Flow Selectors**: Implemented via `is_control_flow_selector()`:
-   - Loops: `whileTrue:`, `whileFalse:`, `timesRepeat:`, `do:`, `collect:`, `select:`, `reject:` (arg 0)
-   - Range iteration: `to:do:`, `inject:into:` (arg 1)
-   - Conditionals: `ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:`, `ifTrue:ifFalse:`, `ifNil:ifNotNil:` (all args)
+The type checker is a full pass, not a stub. `analyse_full` calls it once per
+module; the call counters in `class_hierarchy` and `type_checker`
+(`BUILD_CALL_COUNT`, `CHECK_MODULE_CALL_COUNT`) and
+`compute_semantic_facts` let `codegen/.../tests/analysis_handoff.rs` prove a
+driver that hands analysis to codegen does not repeat any of them.
 
-3. **Special Cases**:
-   - `whileTrue:`/`whileFalse:` receiver must also be a literal block for `ControlFlow`
-   - Block variables in control flow positions are classified as `Passed`, not `ControlFlow`
+## Two shared pieces
 
-4. **Test Coverage**: 22 tests covering all context types and edge cases
+### `flatten_and_build_hierarchy`
 
-**All Phase 1 work is complete.** Mutation detection, capture tracking, and diagnostic emission are fully implemented and integrated.
+ADR 0127 §3 splits trait expansion around `ClassHierarchy::build`: provisions
+are spliced in *before* the hierarchy exists so it sees them, and provenance is
+stamped *after*. That sequence lives in one function,
+`flattened_hierarchy::flatten_and_build_hierarchy`, parameterised by a
+`FlattenSpec` (carried protocols, package, stdlib mode, whether to peel). Its
+four callers differ only in the spec:
 
-### Phase 2: Name Resolution ✅ IMPLEMENTED
+| Caller | `peel` | `stdlib_mode` |
+|---|---|---|
+| `analyse_full` (`prepare_module`) | yes | the context's |
+| codegen's self-sufficient path (no analysis handed in) | yes (spliced provisions only) | no |
+| language service `ProjectIndex` (hover and other hierarchy queries) | no | no |
+| stdlib metadata generator (`build_stdlib/metadata.rs`) | no | yes |
 
-Full symbol table with:
-- ✅ Variable definitions and references
-- ✅ Field declarations and accesses
-- ✅ Undefined identifier detection
-- ✅ `self` recognition in method bodies (BT-189)
-- ✅ REPL-aware known variable handling
+`flattened_hierarchy_of` is the same for a caller that keeps its module: it
+clones only when a class has a `uses:` line.
 
-### Phase 3: Type Checking (Future)
+### `NormalisedModule`
 
-- ❌ Type inference
-- ❌ Type annotation validation
-- ❌ Message signature checking
+"Operand parentheses are peeled" is an invariant many consumers need. A
+consumer that needs it takes `&NormalisedModule` (in `ast::normalize`) instead
+of re-running a `needs_normalising` scan and clone:
 
-**Note:** Phase 3 is tracked separately as future work. The `type_checker.rs` module exists as a stub.
+- `NormalisedModule::new(&Module)`: one scan, a peeled clone only if needed.
+- `NormalisedModule::recording(&Module)`: the same, also returning the
+  `PeeledParens`.
+- `NormalisedModule::prepared(&Module)`: adopt a tree something upstream
+  already normalised (analysis's prepared tree), no scan; debug builds check it.
 
-## Design Decisions
+The type checker's `check_normalised_with_protocols_and_aliases` takes it, so
+`analyse_full` no longer scans its own freshly peeled tree.
 
-### Decision 1: Side Tables vs. Annotated AST
-
-**Chosen: Side Tables** ✅
-
-Keep the AST immutable. Analysis returns a separate `AnalysisResult` with information keyed by `Span`.
-
-Rationale:
-- Matches query-based architecture from AGENTS.md
-- Allows multiple analysis passes without AST mutation
-- Cleaner separation of concerns
-- Easier to cache/invalidate
-
-### Decision 2: When to Run Analysis
-
-**Chosen: On Demand** ✅
-
-Analysis runs when:
-- Diagnostics are requested (`compute_diagnostics`)
-- Code generation is invoked
-- IDE features need semantic info (hover, completions)
-
-Rationale:
-- IDE-first architecture prioritizes responsiveness
-- Not all operations need full analysis
-- Can cache results and invalidate on edit (future optimization)
-
-### Decision 3: Block Identification
-
-**Chosen: By Span** ✅
-
-Use source spans to identify blocks in side tables.
-
-Rationale:
-- Spans are already unique per block
-- No parser changes needed
-- Simple to implement
-- Can add synthetic IDs later if incremental analysis needs them
-
-### Decision 4: Control Flow Detection Location
-
-**Chosen: Analysis Phase** ✅
-
-Control flow detection happens in analysis, not codegen.
-
-Rationale:
-- Single source of truth
-- Better error messages (analysis knows context)
-- Codegen just reads `BlockInfo.is_control_flow`
-- Easier to test in isolation
-
-### Decision 5: Error Recovery Strategy
-
-**Chosen: Continue & Collect with Conservative Fallback** ✅
-
-When analysis encounters errors:
-1. Record the error, continue analyzing the rest of the AST
-2. For blocks where context can't be determined, mark as `BlockContext::Unknown`
-3. Skip mutation validation for unknown blocks (no false positives)
-4. Codegen treats unknown blocks conservatively (no special optimization)
-
-Rationale:
-- Users see all errors at once (better DX)
-- No false positives from cascading errors
-- Matches parser's error recovery approach
-
-## Resolved Design Questions
-
-### Q1: How much name resolution for BT-90?
-
-**Resolved**: Used minimal approach — scope depth tracking distinguishes local, captured, and field variables. Extended as needed for pattern binding (BT-174) and `self` recognition (BT-189).
-
-### Q2: How to handle analysis errors in codegen?
-
-**Resolved**: Codegen works for valid parts. Unanalyzed blocks treated conservatively. Errors already reported by analysis via the diagnostics pipeline.
-
-### Q3: Should analysis be incremental?
-
-**Current**: Full analysis on each request. Performance is acceptable for current codebase sizes. Incremental analysis remains a future optimization opportunity.
-
-## Error Messages
-
-### Field Assignment in Closure
+## From analysis to codegen
 
 ```
-Error: Cannot assign to field 'sum' inside a stored closure.
-
-  12 │ myBlock := [:item | self.sum := self.sum + item].
-     │                     ^^^^^^^^^^^^^^^^^^^^^^^^
-                           
-Field assignments require immediate execution context for state threading.
-
-Fix: Extract the mutation into a method:
-
-  // Instead of:
-  myBlock := [:item | self.sum := self.sum + item].
-  items do: myBlock.
-  
-  // Use a method:
-  addToSum: item => self.sum := self.sum + item
-  items do: [:item | self addToSum: item].
+parse ─► fold ─► analyse_full ─► AnalysedModule
+                                   │ lower_analysed_module_for_codegen   (writebacks, in place)
+                                   ▼
+                       generate_analysed_module*(analysed, options)
 ```
 
-Only the `addTo{Field}:` method extraction is offered: this diagnostic is
-shared by the Actor and ValueType producers of the "field
-assignment in an unsupported block" error, and the inline
-`items do: [:item | self.sum := ...]` rewrite is only valid for the Actor
-case — in ValueType context it reproduces the same error
-(BT-3491).
+1. **Lowering** (`lowering.rs`) is only the three writeback passes applied to
+   `AnalysedModule::module`: inferred return types, `supervisor_kind`, and the
+   indirect Value/Actor `class_kind`. It does not flatten, fold or peel; it
+   cannot disagree with analysis about the tree because there is only one.
+   `apply_codegen_writebacks` is the same trio for a tree the caller owns
+   (codegen's self-sufficient path).
+2. **Codegen** takes the lowered `AnalysedModule` through
+   `generate_analysed_module`, `…_with_warnings` or `…_surfacing_verifier`
+   (`beamtalk-codegen/src/core_erlang/driver.rs`). It consumes the hierarchy,
+   semantic facts, type map, protocol registry and return types, and compiles
+   the prepared tree with no second fold, flatten or peel. The
+   `generate_module*(&Module, …)` entries are the *self-sufficient* path (unit
+   tests, ad-hoc codegen, REPL trace mode): `canonical_module` folds and peels a
+   clone, flattens with `flattened_hierarchy_of`, and derives the rest itself.
 
-### Local Mutation in Closure
+The hand-off is a contract, not enforced by the type system: a driver must
+lower before handing off, or the output silently lacks the writebacks
+(`analysed_module_without_driver_lowering_omits_writeback` pins this).
 
-```
-Warning: Assignment to 'count' inside stored closure has no effect on outer scope.
+### What remains of the stale-hand-off branch
 
-  8 │ myBlock := [count := count + 1].
-    │             ^^^^^^^^^^^^^^^^^
-                  
-Stored closures do not get state threading. The outer 'count' won't change.
+Codegen is also given `pre_class_hierarchy` and `class_superclass_index`.
+They are normally the same cross-file classes the driver passed to
+`AnalysisContext::with_pre_loaded_classes`, so folding them in changes nothing.
+If they add a class analysis never saw, analysis inferred return types against a
+narrower hierarchy than generation uses. `lower_for_generation` then drops the
+driver's writebacks, re-infers over the wider hierarchy and writes back again,
+in place on the owned tree (`infer_types_and_returns` takes no protocol or
+alias registries).
 
-Fix: Use control flow directly:
+It stays because moving those stubs into `AnalysisContext` would change what
+analysis infers, and with it diagnostics on every surface. The CLI build and the
+compiler port do not trigger it; the `stale_hand_off_*` tests do.
 
-  // Instead of:
-  myBlock := [count := count + 1].
-  10 timesRepeat: myBlock.
-  
-  // Write:
-  10 timesRepeat: [count := count + 1].
-```
+## Adding a phase
 
-## References
-
-- [BT-90: Block-local variable mutation](https://linear.app/beamtalk/issue/BT-90)
-- [TypeScript Compiler Architecture](https://github.com/microsoft/TypeScript/wiki/Architectural-Overview) - query-based design inspiration
-- [Rust Analyzer Architecture](https://github.com/rust-lang/rust-analyzer/blob/master/docs/dev/architecture.md) - incremental analysis patterns
+- Put it where its inputs exist: anything reading `class_hierarchy` runs after
+  phase 0, anything reading `protocol_registry` after 0.5, anything reading
+  types after 2.
+- Read the prepared tree. Read the module as written only for a check that is
+  about what the author wrote (package qualifiers, `@expect`).
+- Keep span-keyed output on the prepared tree's spans; they equal the written
+  tree's spans for every surviving node.
+- A table that later passes need goes on `AnalysisResult`; one that only codegen
+  needs, and that is about the tree itself, goes on `AnalysedModule`.
+- Add the diagnostic category to `docs/development/surface-parity.md` if a
+  surface can see it.
