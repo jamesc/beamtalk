@@ -27,6 +27,7 @@ timeout_leaves_nothing_behind_test() ->
     Result = beamtalk_bounded:run(
         fun() ->
             Caller ! {helper, self()},
+            %% sleep: blocks forever on purpose; the helper is ended by the bound or the killer
             receive
             after infinity -> ok
             end
@@ -53,6 +54,7 @@ down_test() ->
     Result = beamtalk_bounded:run(
         fun() ->
             Killer ! {helper, self()},
+            %% sleep: blocks forever on purpose; the helper is ended by the bound or the killer
             receive
             after infinity -> ok
             end

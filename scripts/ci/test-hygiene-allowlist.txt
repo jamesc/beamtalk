@@ -35,7 +35,5 @@ replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	white
 replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	3	white-box on purpose: clear_xref, inject_shell_worker and backdate_workspace_activity pin the state they edit (BT-6066)
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_session_primitives_tests.erl	1	white-box on purpose: sets session locals on the shell state tuple; no public setter (BT-6066 batch 5)
 replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_revert_tests.erl	1	white-box on purpose: replace_state runs the fun inside the class process (BT-6066 batch 5)
-# Existing sleeps with no `%% sleep: <why>` note (BT-6081): a `timer:sleep/1` or a `receive ... after N -> ok` that is not a bounded
-# wait for a message. Each is reviewed in a later batch: replace it with beamtalk_test_wait, or keep it and add the note.
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_bounded_tests.erl	2	unreviewed; BT-6081 later batch
-sleep	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	1	unreviewed; BT-6081 later batch
+# `sleep` entries (BT-6081): none left; BT-6142 reviewed every one. A `timer:sleep/1` or a `receive ... after N -> ok` that is not a
+# bounded wait for a message needs a `%% sleep: <why>` note, or use beamtalk_test_wait; a new un-noted site fails the lint.
