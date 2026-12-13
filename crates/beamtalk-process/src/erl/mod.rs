@@ -14,6 +14,7 @@
 //! |---|---|
 //! | [`ErlCommand::probe`] | a short-lived `erl` run (`PATH`'s `erl`), epmd pinned |
 //! | [`ErlCommand::eval_probe`] | a probe that evaluates one expression and halts |
+//! | [`ErlCommand::program`] | a short-lived `erl` that runs the user's own code (`run`, `test`), with the install's `beamtalk-exec` pinned |
 //! | [`ErlCommand::node`] | a node booted with a private cookie home (the real `erl`) |
 //! | [`ErlCommand::detached_workspace_node`] | the detached workspace node |
 //! | [`ErlCommand::build_worker`] | the `beamtalk_build_worker` node |
@@ -85,6 +86,17 @@ impl ErlCommand {
         let mut cmd = Command::new("erl");
         pin_epmd_loopback(&mut cmd, env);
         Self { cmd }
+    }
+
+    /// A [`probe`](Self::probe) that runs the user's own Beamtalk code
+    /// (`beamtalk run` script mode, `beamtalk test`): the same command, plus
+    /// the install's `beamtalk-exec` ([`pin_exec_helper`], BT-6159), without
+    /// which `Subprocess open:` cannot start a program.
+    #[must_use]
+    pub fn program(env: &Env) -> Self {
+        let mut erl = Self::probe(env);
+        pin_exec_helper(&mut erl.cmd, env);
+        erl
     }
 
     /// A [`probe`](Self::probe) that evaluates `eval` and exits:

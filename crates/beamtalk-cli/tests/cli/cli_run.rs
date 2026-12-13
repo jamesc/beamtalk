@@ -909,16 +909,28 @@ fn run_subprocess_open_finds_the_installed_helper_without_path_bt_6159() {
              \n\
              \x20\x20class go =>\n\
              \x20\x20\x20\x20agent := (Subprocess open: \"{program}\" args: #(\"--version\")) unwrap.\n\
-             \x20\x20\x20\x20Console printLine: \"spawned: \" ++ agent readLine\n"
+             \x20\x20\x20\x20line := agent readLine.\n\
+             \x20\x20\x20\x20Console printLine: \"spawned: \" ++ (line ifNil: [\"\"])\n"
         ),
     )
     .unwrap();
 
     // `PATH` without any directory that holds the helper.
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let kept: Vec<_> = std::env::split_paths(&path)
-        .filter(|dir| !dir.join(helper.file_name().unwrap()).is_file())
-        .collect();
+    let (hidden, mut kept): (Vec<_>, Vec<_>) = std::env::split_paths(&path)
+        .partition(|dir| dir.join(helper.file_name().unwrap()).is_file());
+    // A machine that installed beamtalk into a shared bin (`/usr/local/bin`)
+    // keeps `erl` there too, and the node needs it: link the Erlang tools
+    // into a shim directory that holds no helper.
+    let shim = tempfile::tempdir().expect("shim dir");
+    #[cfg(unix)]
+    for tool in ["erl", "erlc", "escript", "epmd"] {
+        if let Some(found) = hidden.iter().map(|d| d.join(tool)).find(|p| p.exists()) {
+            std::os::unix::fs::symlink(found, shim.path().join(tool)).expect("link tool");
+        }
+    }
+    let _ = &hidden;
+    kept.push(shim.path().to_path_buf());
     let path = std::env::join_paths(kept).expect("join PATH");
 
     // The dev build runs with the usual pins; a bundle with none of them.
