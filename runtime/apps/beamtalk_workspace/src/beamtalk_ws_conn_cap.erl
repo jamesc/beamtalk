@@ -38,14 +38,15 @@ The handler takes a pre-auth slot in `websocket_init/1` and gives back
 whatever it holds in `terminate/3` (both run in the process that owns the
 socket). A pre-auth slot *is* its row (keyed by pid), and the pre-auth count
 is the number of those rows, so the count and the rows cannot disagree: a
-socket is counted from the instant its row is in, and a handler killed
-without running `terminate/3` leaves a dead row; it is dropped when a
-newcomer finds the budget over (`prune_dead/0`). A socket inserts its row first and only then checks the budget;
-if it is over, it evicts the oldest *other* unauthenticated rows, recounting
-after each, until the budget holds again. Concurrent newcomers share the
-excess between them and each recount sees the others' work, so no newcomer is
-left with a victim list a rival has already emptied: a socket is never
-refused for want of a victim (BT-6133). The authenticated budget is a counter
+socket is counted from the instant its row is in, and a handler killed without
+running `terminate/3` leaves a dead row; it is dropped when a newcomer finds
+the budget over (`prune_dead/0`). A socket inserts its row first and only then
+checks the budget; if it is over, it evicts the oldest *other* unauthenticated
+rows, recounting after each, until the budget holds again. Concurrent
+newcomers share the excess between them and each recount sees the others'
+work, so no newcomer is left with a victim list a rival has already emptied: a
+socket is never refused for want of a victim (BT-6133). Evictors take turns,
+so the excess is evicted exactly once. The authenticated budget is a counter
 reserved by an atomic compare-and-set (`ets:select_replace/2`), so two sockets
 racing for the last slot cannot both lose (or both win), and a refusal never
 overshoots the limit.
@@ -277,17 +278,43 @@ stamp() ->
     erlang:unique_integer([monotonic]).
 
 %% The pre-auth budget is over: evict the oldest *other* unauthenticated row,
-%% and recount, until it holds. The count is taken afresh after every
-%% eviction, so concurrent newcomers evict the excess between them and no
-%% victim list goes stale: a lost race (the conditional delete matches
-%% nothing) is another evictor's win, and the next pass sees its result. The
+%% and recount, until it holds. Evictors take turns (`lock_evictions/0`) and
+%% the count is taken afresh after every eviction, so the excess is evicted
+%% exactly once and no victim list goes stale. The
 %% delete only matches a row still in `pre_auth`, so a holder that has just
 %% authenticated is never evicted, and two evictors never take the same row.
 %% The caller's own row is never a victim, and an over-budget table holds at
 %% least `limit` rows besides it, so there is always one to take.
 trim_preauth(Limit) ->
-    prune_dead(),
-    evict_until(Limit).
+    lock_evictions(),
+    try
+        prune_dead(),
+        evict_until(Limit)
+    after
+        ets:delete_object(?TABLE, {evict_lock, self()})
+    end.
+
+%% One evictor at a time. Without this, two evictors that both saw the same
+%% excess each took a victim and the budget ended one short (found by running
+%% the flood test 50 times under load). The section holds a few ETS calls and
+%% never blocks, so a waiter only yields until the holder is done; a holder
+%% that died inside it is dropped by the next waiter.
+lock_evictions() ->
+    case ets:insert_new(?TABLE, {evict_lock, self()}) of
+        true ->
+            ok;
+        false ->
+            case ets:lookup(?TABLE, evict_lock) of
+                [{evict_lock, Holder}] ->
+                    case is_process_alive(Holder) of
+                        true -> erlang:yield();
+                        false -> ets:delete_object(?TABLE, {evict_lock, Holder})
+                    end;
+                [] ->
+                    ok
+            end,
+            lock_evictions()
+    end.
 
 evict_until(Limit) ->
     case count(pre_auth) > Limit of
