@@ -93,6 +93,20 @@ impl CoreErlangGenerator {
         // in apply '_LoopN'/0 ()
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
+        // BT-6136: a body that runs in place is a plain expression in the loop
+        // function, not a per-iteration fun.
+        if let Some(body_expr) = self.inlined_block_expr_doc(body)? {
+            return Ok(docvec![
+                "letrec ",
+                leaf::fname(loop_fn.clone(), 0),
+                " = fun () -> let _ = ",
+                body_expr,
+                " in apply ",
+                leaf::fname(loop_fn.clone(), 0),
+                " () in ",
+                self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
+            ]);
+        }
         let body_var = self.fresh_temp_var("BodyFun");
         let body_code = self.inlined_block_doc(body, "repeat", "body")?;
         Ok(docvec![

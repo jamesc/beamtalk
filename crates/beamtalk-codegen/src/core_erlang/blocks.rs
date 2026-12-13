@@ -203,6 +203,42 @@ impl CoreErlangGenerator {
         Ok(doc)
     }
 
+    /// BT-6136: the condition or body of a plain loop as a bare expression
+    /// (the block's body, no `fun () ->` wrapper), for the loop's own function
+    /// to bind with `let`. `Some` only for a parameterless block literal in a
+    /// cell-mode method body that writes no captured local; everything else
+    /// keeps the [`Self::inlined_block_doc`] fun. Core Erlang cannot `apply`
+    /// a literal `fun`, so the caller binds the expression
+    /// (`let _C = <expr> in case _C of ...`). A per-iteration fun that erlc
+    /// keeps as a local function (a condition with two exits) cost a call per
+    /// iteration. Scope, `state_version` and block depth are handled as for
+    /// the fun, so a `^` inside still lowers as a non-local return.
+    pub(in crate::core_erlang) fn inlined_block_expr_doc(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<Option<Document<'static>>> {
+        use crate::core_erlang::block_analysis::analyze_block;
+        let Expression::Block(block) = expr else {
+            return Ok(None);
+        };
+        if !self.in_method_cell_mode() || !block.parameters.is_empty() {
+            return Ok(None);
+        }
+        let analysis = analyze_block(block);
+        self.check_closure_field_writes(block, &analysis)?;
+        if !Self::captured_mutations_from_analysis(&analysis).is_empty() {
+            return Ok(None);
+        }
+        let body = self.with_closed_fun_scope(|this| {
+            this.block_depth += 1;
+            let body = this.generate_block_body(block);
+            this.block_depth -= 1;
+            body
+        });
+        self.loop_mode.direct_params_do_open_chain = false;
+        body.map(Some)
+    }
+
     /// The `fun` of [`Self::generate_block`], a plain `fun` or the unrun closure of a writing block.
     fn generate_block_fun(&mut self, block: &Block) -> Result<Document<'static>> {
         use crate::core_erlang::block_analysis::analyze_block;
