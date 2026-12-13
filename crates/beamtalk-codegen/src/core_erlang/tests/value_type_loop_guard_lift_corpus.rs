@@ -222,10 +222,13 @@ fn pre_fix_value_type_guards_are_rejected_by_the_verifier() {
     );
 }
 
-/// Proof 4: the guards that stay, stay (a field write, a condition with state
-/// effects); the nested counted-loop guard is gone (BT-6095).
+/// Proof 4: the condition guard stays (a condition with state effects); the
+/// nested counted-loop guard is gone (BT-6095) and so is the field-write guard
+/// (BT-6096: a fold carries `Self` in the `{Acc, Self}` wrapper, a letrec loop as
+/// a trailing parameter; `value_type_fold_family_corpus.rs` and
+/// `value_type_letrec_self_corpus.rs` prove them over grids).
 #[test]
-fn value_type_field_write_and_condition_guards_stay_nested_loop_lifted() {
+fn value_type_condition_guard_stays_field_write_and_nested_loop_lifted() {
     let stays = |methods: &str| {
         let src = module(methods);
         super::assert_parses(&src);
@@ -236,10 +239,16 @@ fn value_type_field_write_and_condition_guards_stay_nested_loop_lifted() {
             "{found:?}\n{methods}"
         );
     };
-    // A field write in a loop body.
-    stays(
+    // BT-6096: a field write in a fold body (with an outer local) is a tuple-accumulator
+    // fold, no longer `StateAcc`.
+    let src = module(
         "  run =>\n    acc := 0\n    #(1, 2, 3) do: [:x | acc := acc + x. self.total := self.total + x]\n    acc\n",
     );
+    super::assert_parses(&src);
+    assert_eq!(verifier_report(&src, None), None);
+    let found = modes(&src, None);
+    assert!(!found.is_empty(), "{found:?}");
+    assert!(found.iter().all(|(_, m)| m == "TupleAcc"), "{found:?}");
     // BT-6095: a nested counted loop mutating an outer local is lifted (was
     // bt2363): no loop of it is `StateAcc`
     // (`nested_counted_loop_lift_corpus.rs` proves it over a grid).

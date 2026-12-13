@@ -297,7 +297,7 @@ fn nested_counted_loop_is_not_a_guard_in_any_scope() {
 }
 
 #[test]
-fn value_type_keeps_the_fold_field_write_and_condition_guards() {
+fn value_type_lifts_the_field_write_guard_and_keeps_the_condition_guard() {
     let threaded = vec!["x".to_string()];
     // BT-6096: a letrec loop carries `Self` as a family parameter, so a field
     // write no longer sends it to `StateAcc` ...
@@ -316,11 +316,11 @@ fn value_type_keeps_the_fold_field_write_and_condition_guards() {
         &clean_effects()
     ));
     // ... (the line above: outside a cell scope and a value type it still does), and a
-    // fold (a tuple accumulator carries no family yet) keeps the guard.
-    assert!(!ThreadingPlan::select_tuple_acc(
+    // fold carries `Self` in the `{Acc, Self}` wrapper around its tuple accumulator
+    // (BT-6096), so a field write no longer sends it to `StateAcc` either.
+    assert!(ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
-        CodeGenContext::ValueType,
         VALUE_TYPE,
         &body_with_field_writes(&["n"]),
         &clean_effects()
@@ -345,7 +345,6 @@ fn value_type_lifts_cf_mutations_and_conditional_writes_for_tuple_acc() {
     assert!(ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
-        CodeGenContext::ValueType,
         VALUE_TYPE,
         &body_with_self_sends(),
         &effects
@@ -353,7 +352,6 @@ fn value_type_lifts_cf_mutations_and_conditional_writes_for_tuple_acc() {
     assert!(!ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
-        CodeGenContext::Actor,
         NOT_CELL,
         &clean_body_analysis(),
         &effects
@@ -368,12 +366,7 @@ fn select_tuple_acc_eligible() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -383,12 +376,7 @@ fn select_tuple_acc_not_allowed() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_tuple_acc(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        false, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -399,7 +387,6 @@ fn select_tuple_acc_empty_threaded() {
     assert!(!ThreadingPlan::select_tuple_acc(
         true,
         &[],
-        CodeGenContext::Actor,
         NOT_CELL,
         &analysis,
         &effects
@@ -412,12 +399,7 @@ fn select_tuple_acc_allowed_in_value_type_context() {
     let analysis = clean_body_analysis();
     let effects = clean_effects();
     assert!(ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::ValueType,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -427,12 +409,7 @@ fn select_tuple_acc_blocked_by_state_effects() {
     let analysis = body_with_field_writes(&["n"]);
     let effects = clean_effects();
     assert!(!ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -447,12 +424,7 @@ fn select_tuple_acc_cell_scope_lifts_self_sends_field_writes_and_cf_mutations() 
         (clean_body_analysis(), cf),
     ] {
         assert!(ThreadingPlan::select_tuple_acc(
-            true,
-            &threaded,
-            CodeGenContext::Actor,
-            CELL,
-            &analysis,
-            &effects
+            true, &threaded, CELL, &analysis, &effects
         ));
     }
 }
@@ -466,7 +438,6 @@ fn select_tuple_acc_cell_scope_lifts_conditional_threaded_writes() {
     assert!(ThreadingPlan::select_tuple_acc(
         true,
         &threaded,
-        CodeGenContext::Actor,
         CELL,
         &clean_body_analysis(),
         &effects
@@ -480,12 +451,7 @@ fn select_tuple_acc_blocked_by_cf_mutations() {
     let mut effects = clean_effects();
     effects.has_cf_mutations = true;
     assert!(!ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -496,12 +462,7 @@ fn select_tuple_acc_blocked_by_conditional_threaded_writes() {
     let mut effects = clean_effects();
     effects.has_conditional_threaded_writes = true;
     assert!(!ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -512,12 +473,7 @@ fn select_tuple_acc_blocked_by_destructure() {
     let mut effects = clean_effects();
     effects.kept_mirror = Some(StateAccFallbackReason::DestructureAsLastExpr);
     assert!(!ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects
+        true, &threaded, NOT_CELL, &analysis, &effects
     ));
 }
 
@@ -738,14 +694,7 @@ fn letrec_pure_locals_selects_direct_params() {
 
     let direct =
         ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects,
-    );
+    let tuple = ThreadingPlan::select_tuple_acc(false, &threaded, NOT_CELL, &analysis, &effects);
 
     assert!(direct);
     assert!(!tuple);
@@ -760,14 +709,7 @@ fn foldl_pure_locals_selects_tuple_acc() {
 
     let direct =
         ThreadingPlan::select_direct_params(false, &threaded, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(
-        true,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects,
-    );
+    let tuple = ThreadingPlan::select_tuple_acc(true, &threaded, NOT_CELL, &analysis, &effects);
 
     assert!(!direct);
     assert!(tuple);
@@ -796,14 +738,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 
     let direct =
         ThreadingPlan::select_direct_params(true, &threaded, NOT_CELL, &analysis, &effects);
-    let tuple = ThreadingPlan::select_tuple_acc(
-        false,
-        &threaded,
-        CodeGenContext::Actor,
-        NOT_CELL,
-        &analysis,
-        &effects,
-    );
+    let tuple = ThreadingPlan::select_tuple_acc(false, &threaded, NOT_CELL, &analysis, &effects);
 
     assert!(!direct);
     assert!(!tuple);
@@ -825,7 +760,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 fn closed_tail(discard: bool) -> String {
     let mut generator = plain_generator();
     let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
-    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard)
+    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard, None)
         .to_pretty_string()
 }
 
