@@ -405,6 +405,7 @@ await_done(Caller) ->
 interrupt_while_the_job_is_starting_cancels_it(_) ->
     fun() ->
         Caller = self(),
+        %% White-box on purpose: plants the `starting` commit row the job holds before it runs, to test an interrupt that arrives early.
         true = ets:insert(beamtalk_install_job_commits, {Caller, starting, pending}),
         ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Caller)),
         true = ets:delete(beamtalk_install_job_commits, Caller)

@@ -52,6 +52,7 @@ lost_table_is_an_error_test() ->
     end),
     beamtalk_test_wait:until(fun() -> lists:member(Waiter, beamtalk_fifo_lock:queue(Key)) end),
     try
+        %% White-box on purpose: drops the lock table under a queued waiter to pin the `{error, lost}` outcome.
         ets:delete(beamtalk_fifo_locks),
         ?awaitMessage({waiter, R}, 2000),
         ?assertEqual({error, lost}, R),

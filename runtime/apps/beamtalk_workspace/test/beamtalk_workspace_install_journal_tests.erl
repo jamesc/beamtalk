@@ -16,6 +16,7 @@ rule per marker, run against a real install, is in
 journal_test_() ->
     {setup, fun() -> ok = beamtalk_workspace_install_journal:ensure_table(undefined) end,
         fun(_) ->
+            %% White-box on purpose: this module tests the journal table; drops the table the setup created.
             _ = ets:delete(beamtalk_workspace_install_journal),
             ok
         end,
@@ -97,5 +98,6 @@ step(Module) ->
 %% Insert as `Owner` would have (`open/1` only journals inside a job).
 insert_as(Owner, Marker, Step) ->
     Id = make_ref(),
+    %% White-box on purpose: `open/1` journals only inside an install job, so a row owned by another process is written directly.
     true = ets:insert(beamtalk_workspace_install_journal, {Id, Owner, Marker, Step}),
     Id.

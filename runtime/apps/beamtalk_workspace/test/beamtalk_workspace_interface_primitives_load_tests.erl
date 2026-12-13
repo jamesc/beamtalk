@@ -435,12 +435,14 @@ resolve_name_order_locals_bind_class(#{tmp := Tmp, unique := U}) ->
     {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
     Name = binary_to_atom(ClassName, utf8),
     ok = beamtalk_workspace_interface_primitives:create_bindings_table(),
+    %% White-box on purpose: `bind:as:` refuses a name that is a loaded class, so the direct row is the only way to make one name visible at the bind tier and the class tier.
     true = ets:insert(beamtalk_wi_user_bindings, {Name, bound_value}),
     try
         AllTiers = beamtalk_workspace_interface_primitives:resolve_name(
             #{Name => local_value}, Name
         ),
         BindOverClass = beamtalk_workspace_interface_primitives:resolve_name(#{}, Name),
+        %% White-box on purpose: peels the bind tier off again; `unbind:` raises when the name is not registered.
         true = ets:delete(beamtalk_wi_user_bindings, Name),
         ClassOnly = beamtalk_workspace_interface_primitives:resolve_name(#{}, Name),
         [
@@ -449,6 +451,7 @@ resolve_name_order_locals_bind_class(#{tmp := Tmp, unique := U}) ->
             ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassOnly)
         ]
     after
+        %% White-box: removes the direct row if the test failed before peeling it off.
         ets:delete(beamtalk_wi_user_bindings, Name)
     end.
 

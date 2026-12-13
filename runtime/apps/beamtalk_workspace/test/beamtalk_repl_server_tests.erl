@@ -1550,6 +1550,7 @@ session_table_undefined_returns_default_test() ->
 session_table_no_ets_table_returns_default_test() ->
     %% Ensure the named table does not exist for this test
     (try
+        %% White-box on purpose: drops the session table to reach the no-table branch of `resolve_pid/2`.
         ets:delete(beamtalk_sessions)
     catch
         _:_ -> ok

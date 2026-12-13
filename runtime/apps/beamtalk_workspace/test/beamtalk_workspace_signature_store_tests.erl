@@ -288,7 +288,7 @@ seed_degrades_to_undefined_when_no_meta_exported_test() ->
             cleanup(Pid)
         end
     after
-        ets:delete(?TABLE, 'NoMetaClass')
+        beamtalk_class_metadata:delete('NoMetaClass')
     end.
 
 %% A registered class whose module exports a realistic __beamtalk_meta/0 (via
@@ -313,7 +313,7 @@ seed_reads_original_signature_from_meta_test() ->
             cleanup(Pid)
         end
     after
-        ets:delete(?TABLE, 'FixtureClass')
+        beamtalk_class_metadata:delete('FixtureClass')
     end.
 
 %% An unannotated (return_type = none) never-patched method seeds as the
@@ -339,7 +339,7 @@ seed_reads_dynamic_for_unannotated_meta_entry_test() ->
             cleanup(Pid)
         end
     after
-        ets:delete(?TABLE, 'FixtureClass')
+        beamtalk_class_metadata:delete('FixtureClass')
     end.
 
 %% Class-side selectors seed from `class_method_info`, not `method_info`.
@@ -362,7 +362,7 @@ seed_reads_class_side_from_class_method_info_test() ->
             cleanup(Pid)
         end
     after
-        ets:delete(?TABLE, 'FixtureClass')
+        beamtalk_class_metadata:delete('FixtureClass')
     end.
 
 %%====================================================================

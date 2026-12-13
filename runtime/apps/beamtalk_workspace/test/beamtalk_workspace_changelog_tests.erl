@@ -802,7 +802,8 @@ unknown_info_is_ignored(#{pid := Pid}) ->
 
 %% code_change/3 returns the state unchanged.
 code_change_returns_state(#{pid := Pid}) ->
-    Result = sys:replace_state(Pid, fun(S) -> S end),
+    %% White-box: `code_change/3` takes the raw gen_server state, which only `sys` returns.
+    Result = sys:get_state(Pid),
     %% Drive code_change directly via the module export with a synthetic state.
     {ok, _} = beamtalk_workspace_changelog:code_change(old_vsn, Result, extra),
     [?_assert(is_process_alive(Pid))].

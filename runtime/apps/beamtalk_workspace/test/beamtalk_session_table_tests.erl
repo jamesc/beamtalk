@@ -33,6 +33,7 @@ session_table_test_() ->
 setup() ->
     case ets:whereis(beamtalk_sessions) of
         undefined -> ok;
+        %% White-box on purpose: this module tests the session table, so each test starts from a fresh one.
         _Tid -> ets:delete(beamtalk_sessions)
     end,
     beamtalk_session_table:new(),
@@ -41,6 +42,7 @@ setup() ->
 cleanup(_) ->
     case ets:whereis(beamtalk_sessions) of
         undefined -> ok;
+        %% White-box on purpose: this module tests the session table, so each test starts from a fresh one.
         _Tid -> ets:delete(beamtalk_sessions)
     end.
 

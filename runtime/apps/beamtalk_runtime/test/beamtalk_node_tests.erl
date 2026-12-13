@@ -572,12 +572,7 @@ local_supervisors_without_workspace_sup_lists_only_root_test() ->
     end.
 
 clear_root_supervisor() ->
-    (try
-        ets:delete(beamtalk_root_supervisor)
-    catch
-        _:_ -> ok
-    end),
-    ok.
+    ok = beamtalk_supervisor:clear_root().
 
 %% Run Fun with a minimal childless supervisor registered as
 %% beamtalk_workspace_sup; skips (runs Fun anyway) if a real one is running.

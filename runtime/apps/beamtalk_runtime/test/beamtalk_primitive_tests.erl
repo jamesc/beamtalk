@@ -854,7 +854,7 @@ class_of_object_by_name_test_() ->
                 ok = beamtalk_class_metadata:delete('Bt4117Killed'),
                 _ =
                     (try
-                        ets:delete(beamtalk_class_pids, Pid)
+                        ok = beamtalk_class_registry:forget_class_pids(Pid, 'Bt4117Killed')
                     catch
                         _:_ -> ok
                     end),

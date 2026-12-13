@@ -179,11 +179,11 @@ hot_reload_scan_test_() ->
                                     {dictionary, D} = erlang:process_info(Native, dictionary),
                                     lists:keymember('$initial_call', 1, D)
                                 end),
-                                ets:insert(beamtalk_backing_module_index, {
-                                    ?MODULE,
+                                ok = beamtalk_class_registry:record_backing_module_entry(
                                     'HotScanParent',
+                                    #{backing_module => ?MODULE},
                                     beamtalk_runtime_api:whereis_class('HotScanParent')
-                                }),
+                                ),
                                 ?assert(
                                     lists:member(
                                         Native, beamtalk_runtime_api:all_instances('HotScanParent')
