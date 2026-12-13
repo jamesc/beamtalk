@@ -1746,10 +1746,9 @@ fn fail_detail_line(display_name: &str, error: &str) -> String {
 
 /// Format the final one-line run summary.
 ///
-/// `.github/workflows/cross-repo.yml` no longer parses the failure count
-/// out of this line — that once let it tell a known `beamtalk-http` network
-/// flake from a real regression, but the flaky test is now hermetic by
-/// default, and nothing else parses this output. `summary_line_format` and
+/// Nothing parses the failure count out of this line (a CI workflow once did,
+/// to tell a known `beamtalk-http` network flake from a real regression, but
+/// that test is now hermetic by default). `summary_line_format` and
 /// `fail_detail_line_format` keep pinning both formats anyway, since they're
 /// still user-facing display text worth a regression test.
 fn summary_line(

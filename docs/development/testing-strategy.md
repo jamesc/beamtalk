@@ -1884,17 +1884,9 @@ name in `slow_cli_test_names` in the Justfile; the fast tier excludes that set,
 the macOS and Windows legs (`ci:all-platforms`, nightly) still run it. A name that matches
 no test fails `just check-slow-cli-tier`.
 
-#### `cross-repo.yml` (until J9 retires it)
+#### Package suites owned by other repos
 
-The [cross-repo workflow](../../.github/workflows/cross-repo.yml) still builds the
-compiler from source on every push to main and daily at 7am UTC, then builds and tests
-[`beamtalk-http`](https://github.com/jamesc/beamtalk-http)'s default branch with it.
-J9 covers the same package from the latest published edge bundle, hourly (so one run
-can span several merges), and ADR 0154 retires this workflow once J9 has covered
-beamtalk-http in the hourly edge run for a week with no gaps (BT-5312). Don't add new packages to it: publish them to the registry, and J9
-picks them up with no edit.
-
-**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary (and J9) on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); neither the cross-repo job nor J9 sets it.
+**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds J9 on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); J9 does not set it. (The from-source `cross-repo.yml` that once built beamtalk-http on every push to main was retired in favour of J9, BT-5312.)
 
 ---
 

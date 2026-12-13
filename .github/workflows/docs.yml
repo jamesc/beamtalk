@@ -20,9 +20,8 @@ on:
   schedule:
     # BT-2990: 8am UTC daily — picks up packages published to the separate
     # jamesc/beamtalk-registry repo since the last run (that repo's own
-    # pushes don't trigger this workflow). Offset from nightly.yml (6am) and
-    # cross-repo.yml (7am) to avoid resource contention, same reasoning as
-    # cross-repo.yml's own offset from nightly.yml.
+    # pushes don't trigger this workflow). Offset from nightly.yml (6am) to
+    # avoid resource contention.
     - cron: '0 8 * * *'
   workflow_dispatch:
 
