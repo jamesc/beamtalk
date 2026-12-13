@@ -10,9 +10,9 @@ BT-6058: `beamtalk_class_instantiation:class_self_new_declared/3` and
 `new_declared/4`, the call a compiled `self new: #{#a => ..}` (and a
 sub-subclass keyword constructor) makes when every init key is an atom literal.
 
-The fixture module counts its `new_unchecked/1` and validating `new/1` calls in
+The fixture module counts its `__new_unchecked/1` and validating `new/1` calls in
 the process dictionary, so a case can say which path ran: the fast path calls
-`new_unchecked/1` once and never `new/1`.
+`__new_unchecked/1` once and never `new/1`.
 
 Each case warms the fast path, changes the class, and checks that the stale
 call site falls back to the checked path and raises the error the checked path
@@ -36,7 +36,7 @@ cleanup(_) ->
 
 declared_new_test_() ->
     {setup, fun setup/0, fun cleanup/1, [
-        {"fast path taken: new_unchecked/1 runs, the validating new/1 does not",
+        {"fast path taken: __new_unchecked/1 runs, the validating new/1 does not",
             fun fast_path_taken/0},
         {"a redefinition that removes a field makes a stale caller fall back and raise",
             fun redefinition_removing_field_falls_back/0},
@@ -46,7 +46,7 @@ declared_new_test_() ->
             fun undeclared_keys_same_error/0},
         {"dynamic keys (a map that is not a literal) still go through the check",
             fun dynamic_keys_checked/0},
-        {"a module without new_unchecked/1 (stale code) takes the checked path",
+        {"a module without __new_unchecked/1 (stale code) takes the checked path",
             fun module_without_unchecked_falls_back/0},
         {"the keyword-constructor entry takes the fast path and falls back the same way",
             fun new_declared_fast_and_fallback/0},
@@ -136,7 +136,7 @@ dynamic_keys_checked() ->
 module_without_unchecked_falls_back() ->
     with_class(#{a => 1}, fun() ->
         ?assertMatch(#{a := 2}, declared([a], #{a => 2})),
-        %% Reload the module without `new_unchecked/1`, as an older build of the
+        %% Reload the module without `__new_unchecked/1`, as an older build of the
         %% class would have it; the class metadata (so the verdict) is unchanged.
         load_fixture(#{a => 1}, without_unchecked),
         ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a])),
@@ -174,7 +174,7 @@ slow_class_never_fast() ->
             ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a]))
         end)
     after
-        gen_server:stop(ParentPid, normal, 5000)
+        beamtalk_test_class:stop(ParentPid)
     end.
 
 %%====================================================================
@@ -195,7 +195,7 @@ catch_error(Fun) ->
         Fun(),
         no_error
     catch
-        error:#{error := Error} -> #{error => Error};
+        error:Wrapped when is_map(Wrapped) -> #{error => maps:get(error, Wrapped)};
         error:Other -> Other
     end.
 
@@ -230,10 +230,7 @@ register_class(Class, Parent, Defaults) ->
     Pid.
 
 stop_class(Class) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        undefined -> ok;
-        Existing -> gen_server:stop(Existing, normal, 5000)
-    end.
+    beamtalk_test_class:stop(Class).
 
 %% Redefine the class (fields and compiled module together, as a reload does).
 redefine(Defaults) ->
@@ -247,7 +244,7 @@ redefine_without_b(Args) ->
     catch_error(fun() -> self_new(Args) end).
 
 %% A compiled-shaped value class: `new/0`, a validating `new/1` through the
-%% shared `check_init_args/5` (counted), and `new_unchecked/1` (counted).
+%% shared `check_init_args/5` (counted), and `__new_unchecked/1` (counted).
 load_fixture(Defaults, Shape) ->
     Forms = [
         {attribute, 1, module, ?CLASS},
@@ -259,7 +256,7 @@ load_fixture(Defaults, Shape) ->
     {module, ?CLASS} = code:load_binary(?CLASS, "declared_new_fx.beam", Bin),
     ok = beamtalk_class_derived_cache:invalidate().
 
-fixture_exports(with_unchecked) -> [{new, 0}, {new, 1}, {new_unchecked, 1}];
+fixture_exports(with_unchecked) -> [{new, 0}, {new, 1}, {'__new_unchecked', 1}];
 fixture_exports(without_unchecked) -> [{new, 0}, {new, 1}].
 
 fixture_src(Defaults, Shape) ->
@@ -277,7 +274,7 @@ fixture_src(Defaults, Shape) ->
             with_unchecked ->
                 lists:flatten(
                     io_lib:format(
-                        "new_unchecked(M) -> bump(~w), maps:merge(~w, M).\n",
+                        "'__new_unchecked'(M) -> bump(~w), maps:merge(~w, M).\n",
                         [?UNCHECKED, Defaults]
                     )
                 );

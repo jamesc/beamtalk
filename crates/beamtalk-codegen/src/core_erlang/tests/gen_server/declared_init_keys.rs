@@ -6,7 +6,7 @@
 //! generation and which skips `check_init_args/5` when every key is declared.
 //! Any other `new:` shape (a variable, a computed key, an empty literal) keeps
 //! the validating `class_self_new/3` call. Value classes emit the unvalidated
-//! `new_unchecked/1` twin of `new/1` and export it; a class with no checked
+//! `__new_unchecked/1` twin of `new/1` and export it; a class with no checked
 //! `new/1` emits neither. A sub-subclass keyword constructor routes through
 //! `new_declared/4`.
 
@@ -80,22 +80,22 @@ fn dynamic_keys_keep_the_checked_call() {
 fn value_new_emits_and_exports_the_unchecked_twin() {
     let code = codegen_named(LITERAL_KEYS, "circle");
     let unchecked =
-        extract_core_fn(&code, "'new_unchecked'/1 = fun").expect("new_unchecked/1 generated");
+        extract_core_fn(&code, "'__new_unchecked'/1 = fun").expect("__new_unchecked/1 generated");
     assert!(
         unchecked.contains("call 'maps':'merge'(DefaultState, InitArgs)"),
-        "new_unchecked/1 merges without validating. Got:\n{unchecked}"
+        "__new_unchecked/1 merges without validating. Got:\n{unchecked}"
     );
     assert!(
         !unchecked.contains("check_init_args"),
-        "new_unchecked/1 must not validate. Got:\n{unchecked}"
+        "__new_unchecked/1 must not validate. Got:\n{unchecked}"
     );
     let header = code
         .lines()
         .take_while(|l| !l.contains("attributes"))
         .collect::<String>();
     assert!(
-        header.contains("'new_unchecked'/1"),
-        "new_unchecked/1 is exported. Got:\n{header}"
+        header.contains("'__new_unchecked'/1"),
+        "__new_unchecked/1 is exported. Got:\n{header}"
     );
     // The validating `new/1` is unchanged.
     let new = extract_core_fn(&code, "'new'/1 = fun").expect("new/1 generated");
@@ -105,7 +105,7 @@ fn value_new_emits_and_exports_the_unchecked_twin() {
     );
 }
 
-/// The export list and the body agree: `new_unchecked/1` exists exactly when
+/// The export list and the body agree: `__new_unchecked/1` exists exactly when
 /// `new/1` is the validating one.
 #[test]
 fn unchecked_twin_exists_exactly_when_new_validates() {
@@ -118,14 +118,14 @@ fn unchecked_twin_exists_exactly_when_new_validates() {
     ] {
         let code = codegen_named(src, "m");
         let new = extract_core_fn(&code, "'new'/1 = fun");
-        let has_twin = extract_core_fn(&code, "'new_unchecked'/1 = fun").is_some();
+        let has_twin = extract_core_fn(&code, "'__new_unchecked'/1 = fun").is_some();
         let validates = new.is_some_and(|b| b.contains("check_init_args"));
         assert_eq!(
             has_twin, validates,
             "{name}: twin iff new/1 validates:\n{code}"
         );
         assert_eq!(
-            code.contains("'new_unchecked'/1,") || code.contains("'new_unchecked'/1]"),
+            code.contains("'__new_unchecked'/1,") || code.contains("'__new_unchecked'/1]"),
             has_twin,
             "{name}: exported iff emitted:\n{code}"
         );
@@ -151,4 +151,32 @@ fn sub_subclass_keyword_constructor_uses_new_declared() {
         ctor.contains("['radius'], ~{'radius' => SlotArg0}~)"),
         "keys and the literal map agree. Got:\n{ctor}"
     );
+}
+
+/// The special `new/1` shapes (a primitive, `Dictionary`, `List`/`Tuple`) have
+/// no validating `new/1`, so they neither define nor export the twin; the
+/// export list and the body share one decision (`new_with_args_shape`).
+#[test]
+fn special_new_shapes_have_no_unchecked_twin() {
+    let sources = [
+        ("Integer", "Value subclass: Integer\n"),
+        ("Dictionary", "Value subclass: Dictionary\n"),
+        ("List", "Value subclass: List\n"),
+        ("Tuple", "Value subclass: Tuple\n"),
+        (
+            "opaque native",
+            "Object subclass: Blob native: beamtalk_blob\n",
+        ),
+    ];
+    for (class, src) in sources {
+        let code = codegen_named(src, "m");
+        assert!(
+            code.contains("'new'/1 = fun"),
+            "{class}: new/1 is generated:\n{code}"
+        );
+        assert!(
+            !code.contains("__new_unchecked"),
+            "{class}: no unchecked twin is emitted or exported:\n{code}"
+        );
+    }
 }

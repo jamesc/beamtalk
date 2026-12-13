@@ -243,6 +243,22 @@ fn type_mentions_class(annotation: &TypeAnnotation, class_name: &str) -> bool {
     }
 }
 
+/// The shape of a value class's `new/1` (see
+/// [`CoreErlangGenerator::new_with_args_shape`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewWithArgsShape {
+    /// A primitive that cannot be instantiated: `new/1` raises.
+    PrimitiveError,
+    /// `Dictionary`: `new/1` answers its argument.
+    Dictionary,
+    /// `List`/`Tuple`: `new/1` raises.
+    EmptyCollectionError,
+    /// An opaque `native:` representation: `new/1` raises.
+    OpaqueNativeError,
+    /// The validating `new/1` (and its `new_unchecked/1` twin).
+    Checked,
+}
+
 impl CoreErlangGenerator {
     /// Generates a value type module.
     ///
@@ -452,8 +468,8 @@ impl CoreErlangGenerator {
         if !has_explicit_new_with && !has_explicit_new {
             parts.push(Document::Str("'new'/1"));
             // BT-6058: the unvalidated twin, emitted with the validating one.
-            if Self::new_with_args_is_checked(class) {
-                parts.push(Document::Str("'new_unchecked'/1"));
+            if Self::new_with_args_shape(class) == NewWithArgsShape::Checked {
+                parts.push(Document::Str("'__new_unchecked'/1"));
             }
         }
 
@@ -758,21 +774,18 @@ impl CoreErlangGenerator {
     ///   declared fields (BT-4030 `#unknown_field`), then merges
     fn generate_value_type_new_with_args(&mut self, class: &ClassDefinition) -> Document<'static> {
         let class_name = self.class_name().clone();
-        if Self::is_non_instantiable_primitive(class_name.as_str()) {
-            return self.generate_primitive_new_error(class_name.as_str(), "new:", 1);
-        }
-        // Dictionary new: #{key => val} returns the map directly
-        if class_name == "Dictionary" {
-            return Self::generate_collection_new_with_args();
-        }
-        // List and Tuple have no meaningful init-from-map pattern
-        if Self::collection_empty_value(class_name.as_str()).is_some() {
-            return self.generate_primitive_new_error(class_name.as_str(), "new:", 1);
-        }
-        // `new:` merges over what `new` builds, so an opaque native
-        // representation leaves it just as hollow — same error, same guidance.
-        if has_opaque_native_representation(class) {
-            return Self::generate_native_new_error(class, "new:", 1);
+        match Self::new_with_args_shape(class) {
+            NewWithArgsShape::PrimitiveError | NewWithArgsShape::EmptyCollectionError => {
+                return self.generate_primitive_new_error(class_name.as_str(), "new:", 1);
+            }
+            // Dictionary new: #{key => val} returns the map directly
+            NewWithArgsShape::Dictionary => return Self::generate_collection_new_with_args(),
+            // `new:` merges over what `new` builds, so an opaque native
+            // representation leaves it just as hollow — same error, same guidance.
+            NewWithArgsShape::OpaqueNativeError => {
+                return Self::generate_native_new_error(class, "new:", 1);
+            }
+            NewWithArgsShape::Checked => {}
         }
 
         let module_name = self.module_name.clone();
@@ -796,7 +809,7 @@ impl CoreErlangGenerator {
             "\n",
             // BT-6058: the same merge without the validation, for call sites
             // whose keys `beamtalk_class_instantiation` has proven declared.
-            "'new_unchecked'/1 = fun (InitArgs) ->\n",
+            "'__new_unchecked'/1 = fun (InitArgs) ->\n",
             "    let DefaultState = call '",
             leaf::var(module_name.clone()),
             "':'new'() in\n",
@@ -933,17 +946,24 @@ impl CoreErlangGenerator {
         docvec!["'new'/1 = fun (InitArgs) ->\n", "    InitArgs\n", "\n",]
     }
 
-    /// BT-6058: whether `generate_value_type_new_with_args` emits the
-    /// validating `new/1` (and so its `new_unchecked/1` twin) rather than one
-    /// of its special shapes (primitive error, `Dictionary`, empty collection,
-    /// opaque `native:`). One predicate for the body and the export list; a
-    /// test pins that it agrees with what the body emits.
-    fn new_with_args_is_checked(class: &ClassDefinition) -> bool {
+    /// Which `new/1` a value class gets. The single decision behind both the
+    /// body (`generate_value_type_new_with_args`) and the export list, so
+    /// `new_unchecked/1` is exported exactly when the validating `new/1` it
+    /// twins is emitted (BT-6058).
+    fn new_with_args_shape(class: &ClassDefinition) -> NewWithArgsShape {
         let name = class.name.name.as_str();
-        !Self::is_non_instantiable_primitive(name)
-            && name != "Dictionary"
-            && Self::collection_empty_value(name).is_none()
-            && !has_opaque_native_representation(class)
+        if Self::is_non_instantiable_primitive(name) {
+            NewWithArgsShape::PrimitiveError
+        } else if name == "Dictionary" {
+            NewWithArgsShape::Dictionary
+        } else if Self::collection_empty_value(name).is_some() {
+            // List and Tuple have no meaningful init-from-map pattern
+            NewWithArgsShape::EmptyCollectionError
+        } else if has_opaque_native_representation(class) {
+            NewWithArgsShape::OpaqueNativeError
+        } else {
+            NewWithArgsShape::Checked
+        }
     }
 
     /// Returns true if the class is a non-instantiable primitive type.
