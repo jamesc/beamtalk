@@ -105,8 +105,16 @@ Cost model for the rewrite: `invalidate/0` writes **no** `persistent_term`
 (it only bumps the counter), so class writes and hot reload cost what they did
 before. A stale warm entry is replaced lazily, by the first fetch of that key
 after the write that found it in ETS again. Replacing a `persistent_term`
-value triggers a global GC (about 0.1 to 0.3 ms on an idle node,
-see `beamtalk_class_shadow_flags`), so the number of rewrites after one class
+value triggers a global GC: about 0.1 to 0.3 ms on an idle node (see
+`beamtalk_class_shadow_flags`), but the writer waits until every process has
+been scanned, so on a busy node with many processes it is milliseconds to
+hundreds of them, and puts are serialised, so even a put of a new key can wait
+behind a GC in flight (BT-6104). The fetcher is a dispatch path, so it never
+writes the entry itself: it is served from ETS, and one short-lived process at
+a time writes the promotion (`promote_off_caller/4`). A promotion is therefore
+visible shortly after the fetch that earned it, not at once. The one write a
+fetcher still makes is the rare same-generation repair after a failed `Valid`
+check. The number of rewrites after one class
 write is the number of *distinct hot keys* the program touches next, each
 paid once (concurrent fetchers of one key do not rewrite an entry that already
 holds the current generation): a key fetched only once per generation is never
@@ -187,6 +195,8 @@ so they share an owner and heir and are lost together.
 %% keys promoted into `persistent_term` (the warm tier, see the moduledoc).
 -define(GEN_SLOT, ?DERIVED_CACHE_GEN_SLOT).
 -define(PROMOTED_SLOT, 2).
+%% 1 while a promotion is in flight, else 0 (`promote_off_caller/4`).
+-define(PROMOTING_SLOT, 3).
 %% Upper bound on warm-tier keys. A key is only ever replaced, never erased
 %% (an erase is a global GC too), so this bounds the literal area a node that
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
@@ -352,7 +362,56 @@ promote(cold, _Key, _Gen, _Ref, _Value) ->
 promote(warm, Key, Gen, Ref, Value) ->
     case persistent_term:get(?PT_KEY(Key), undefined) of
         {Gen, _} -> ok;
-        _ -> store_warm(Key, Gen, Ref, Value)
+        _ -> promote_off_caller(Key, Gen, Ref, Value)
+    end.
+
+%% Make the promotion in another process, never in the caller (BT-6104).
+%%
+%% The caller is a dispatch path, and `persistent_term:put/2` can block it:
+%% replacing or erasing a term is a global GC that returns only once every
+%% process has been scanned (milliseconds to hundreds of them on a busy node),
+%% and puts are serialised, so even a put of a *new* key waits behind a GC
+%% still in flight. A connection handler stalled over 100 ms in its first send
+%% after a class load, long enough for a test that waits 100 ms for it to stop
+%% to fail. The caller already has its answer from ETS; the entry is a
+%% speed-up it can do without.
+%%
+%% One promotion is in flight at a time (`?PROMOTING_SLOT`): a hot key is
+%% fetched thousands of times while its entry is being written, and each of
+%% those fetches must not spawn a process and copy `Value` into it. A caller
+%% that loses the claim does nothing; its key is promoted by a later fetch.
+-spec promote_off_caller(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+promote_off_caller(Key, Gen, Ref, Value) ->
+    case atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
+        ok ->
+            _ = spawn(fun() ->
+                try
+                    promote_current(Key, Gen, Ref, Value)
+                after
+                    atomics:put(Ref, ?PROMOTING_SLOT, 0)
+                end
+            end),
+            ok;
+        _Claimed ->
+            ok
+    end.
+
+%% The off-caller half of `promote/5`. The caller read `Gen` before it read
+%% `Value`, and the spawn made the write later still, so check again what the
+%% synchronous path checked: the entry must not already hold this generation
+%% (a rewrite is only another global GC), must not hold a newer one (an
+%% older-generation process must never overwrite a newer entry), and `Gen` must
+%% still be current (a class write since then makes the entry stale on arrival).
+-spec promote_current(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+promote_current(Key, Gen, Ref, Value) ->
+    case atomics:get(Ref, ?GEN_SLOT) of
+        Gen ->
+            case persistent_term:get(?PT_KEY(Key), undefined) of
+                {Held, _} when Held >= Gen -> ok;
+                _ -> store_warm(Key, Gen, Ref, Value)
+            end;
+        _Newer ->
+            ok
     end.
 
 %% Put `{Gen, Value}` in the warm tier, replacing whatever is there (a repair
@@ -448,7 +507,7 @@ compute_and_store(Key, Gen, Compute) ->
 ensure_generation() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined ->
-            Ref = atomics:new(2, [{signed, false}]),
+            Ref = atomics:new(3, [{signed, false}]),
             %% Masked so the shifted value always fits the unsigned 64-bit cell.
             atomics:put(
                 Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32
