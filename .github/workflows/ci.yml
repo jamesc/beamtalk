@@ -279,8 +279,10 @@ jobs:
           # that only reaches them need not pay for the other one). The harness
           # (escript, recipe, action, test_support, rebar config) runs both.
           erlang_order=none
-          if matches 'scripts/ci/eunit-isolation.escript' .github/actions/beam-suite-order/action.yml \
-              'runtime/rebar.config*' 'runtime/apps/beamtalk_test_support/*' Justfile; then
+          o_harness=$(flag matches scripts/ci/eunit-isolation.escript \
+              .github/actions/beam-suite-order/action.yml \
+              'runtime/rebar.config*' 'runtime/apps/beamtalk_test_support/*' Justfile)
+          if [ "$o_harness" = true ]; then
             erlang_order=both
           else
             o_runtime=$(flag matches 'runtime/apps/beamtalk_runtime/*' \
