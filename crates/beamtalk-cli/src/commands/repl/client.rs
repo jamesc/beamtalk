@@ -267,7 +267,20 @@ impl ReplClient {
         request: &serde_json::Value,
         interrupted: &Arc<AtomicBool>,
     ) -> Result<ReplResponse> {
+        #[cfg(windows)]
+        {
+            // TEMP BT-5971: the console mode the eval runs in.
+            use windows_sys::Win32::System::Console::{
+                GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
+            };
+            let mut mode = 0u32;
+            // SAFETY: plain Win32 calls on this process's own stdin handle.
+            let ok = unsafe { GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &raw mut mode) };
+            eprintln!("[bt-5971] eval starts; stdin console mode ok={ok} mode={mode:#x}");
+        }
         let mut submitted = self.inner.submit(request)?;
+        eprintln!("[bt-5971] eval submitted"); // TEMP BT-5971
+        let mut ticks = 0u32; // TEMP BT-5971
         self.last_eval_id = request.get("id").and_then(|v| v.as_str()).map(String::from);
 
         // `need-input` prompts come to this loop while the eval runs.
@@ -314,6 +327,10 @@ impl ReplClient {
                 }
                 Some(Err(e)) => break Err(miette!("Communication error: {e}")),
                 None => {
+                    ticks += 1; // TEMP BT-5971
+                    if ticks.is_multiple_of(25) {
+                        eprintln!("[bt-5971] still waiting, tick {ticks}"); // TEMP BT-5971
+                    }
                     // Timeout — check if interrupted
                     if interrupted.swap(false, Ordering::SeqCst) {
                         eprintln!("[bt-5971] SIGINT flag seen; sending interrupt"); // TEMP BT-5971
