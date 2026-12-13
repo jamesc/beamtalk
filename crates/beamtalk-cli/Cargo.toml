@@ -39,7 +39,9 @@ beamtalk-project.workspace = true
 # why: BT-4689 — offline package-analysis pipeline shared with beamtalk-mcp.
 beamtalk-package.workspace = true
 beamtalk-repl.workspace = true
-beamtalk-repl-protocol.workspace = true
+# why: BT-6057 — the blocking connection core (`blocking`, `call`) the REPL
+# client runs on, shared with the MCP and LSP clients.
+beamtalk-repl-protocol = { workspace = true, features = ["ws-client"] }
 # why: shared leaf for deriving the installation sysroot from the running
 # executable path (see docs/development/architecture-principles.md §6) —
 # used by `--print-sysroot` and distribution FFI stub discovery (ADR 0075).

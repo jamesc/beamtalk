@@ -9,16 +9,16 @@
 //! BEAM node using JSON messages over WebSocket (ADR 0020). This module
 //! provides the shared transport layer with cookie-based authentication.
 
-use std::net::TcpStream;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, frame_limit, handshake};
+use beamtalk_repl_protocol::blocking::{Blocking, ConnectSpec, IdentityCheck};
+use beamtalk_repl_protocol::call::{CallError, Retry};
+use beamtalk_repl_protocol::connection::Submitted;
+use beamtalk_repl_protocol::{frame_limit, handshake};
 use miette::{IntoDiagnostic, Result, miette};
-use tungstenite::{Error as WsError, Message, WebSocket};
-
-/// Default connection timeout in milliseconds.
-const CONNECT_TIMEOUT_MS: u64 = 5000;
 
 /// Default deadline for the WebSocket upgrade, auth and `describe` exchange
 /// that follows a successful TCP connect (BT-5029).
@@ -28,19 +28,6 @@ const CONNECT_TIMEOUT_MS: u64 = 5000;
 /// only to the handshake; the caller's `read_timeout` governs the connection
 /// afterwards, so long-running evals are unaffected.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Check if a tungstenite error is a transport-level failure worth retrying.
-/// Protocol, UTF-8, and capacity errors indicate a message-level problem
-/// that reconnecting won't fix.
-fn is_transport_error(e: &WsError) -> bool {
-    matches!(
-        e,
-        WsError::ConnectionClosed
-            | WsError::AlreadyClosed
-            | WsError::Io(_)
-            | WsError::WriteBufferFull(_)
-    )
-}
 
 /// The port-file nonce the node on `port` must prove before it gets
 /// `cookie` (BT-5731): that of the workspace whose cookie file holds
@@ -110,77 +97,34 @@ struct HandshakeOpts {
     workspaces_root: Option<PathBuf>,
 }
 
-/// Whether a handshake failure was the read deadline expiring.
-fn handshake_timed_out(
-    e: &tungstenite::HandshakeError<tungstenite::ClientHandshake<TcpStream>>,
-) -> bool {
-    match e {
-        tungstenite::HandshakeError::Interrupted(_) => true,
-        tungstenite::HandshakeError::Failure(WsError::Io(io)) => is_timeout_kind(io.kind()),
-        tungstenite::HandshakeError::Failure(_) => false,
-    }
-}
-
-fn is_timeout_kind(kind: std::io::ErrorKind) -> bool {
-    matches!(
-        kind,
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-    )
-}
-
-/// Auth-phase reads surface the deadline as a formatted `WebSocket read error`.
-fn is_timeout_message(e: &miette::Report) -> bool {
-    e.to_string().contains(READ_TIMED_OUT)
-}
-
-/// Marker text for a read that hit the socket's read deadline.
-const READ_TIMED_OUT: &str = "read timed out";
-
 /// Low-level JSON-over-WebSocket protocol client (ADR 0020).
 ///
 /// Handles connection, cookie authentication, and JSON message framing
-/// over WebSocket. Higher-level clients wrap this to add typed response
-/// parsing and domain-specific methods.
+/// over WebSocket. The connection itself (handshake, reply matching, the
+/// retry rule) is the shared core in `beamtalk_repl_protocol::blocking`; what
+/// stays here is what is specific to the CLI: the workspace identity check,
+/// and how pushes are rendered. Higher-level clients wrap this to add typed
+/// response parsing and domain-specific methods.
 pub struct ProtocolClient {
-    /// The underlying WebSocket connection.
-    ws: WebSocket<TcpStream>,
+    /// The shared connection core.
+    link: Blocking,
     /// Session ID from the server welcome message.
     session_id: Option<String>,
-    /// Connection parameters for reconnects.
-    host: String,
-    port: u16,
-    cookie: String,
-    /// Read timeout to reapply on reconnect.
-    read_timeout: Option<Duration>,
-    /// Whether to verify the node's `describe` versions after auth.
-    /// `false` only for the shutdown admin surface (which the server also
-    /// exempts from its auth gate and restricts to the `shutdown` op):
-    /// killing a stale node must work precisely when versions mismatch.
-    verify_versions: bool,
-    /// Where the identity check reads port files (see [`HandshakeOpts`]).
-    workspaces_root: Option<PathBuf>,
-    /// Client surface tag sent in the `auth` frame (`"repl"` everywhere,
-    /// except `"shutdown"` for the version-exempt admin surface).
-    client_surface: &'static str,
     /// Whether the transcript output cursor is at the beginning of a line.
     /// Used to insert the `│ ` gutter prefix only at line starts.
-    transcript_bol: bool,
+    transcript_bol: Cell<bool>,
     /// When `false`, transcript push messages are silently discarded instead of
     /// being printed. Set to `false` for completion-only connections that must
     /// not re-print transcript output already shown on the main connection.
-    print_transcript: bool,
-    /// How many times, and how far apart, `send_request` retries the reconnect
-    /// it makes after a transport failure (default: one attempt). A REPL sets
-    /// more so a short node restart is ridden out.
-    reconnect_attempts: u32,
-    reconnect_delay: Duration,
+    print_transcript: Cell<bool>,
 }
 
 impl ProtocolClient {
     /// Connect to a workspace backend at `ws://{host}:{port}/ws` and
     /// authenticate with the given cookie.
     ///
-    /// `read_timeout` sets the TCP read timeout (None for blocking reads).
+    /// `read_timeout` bounds how long a request waits for its reply (None to
+    /// wait indefinitely).
     pub fn connect(
         host: &str,
         port: u16,
@@ -336,233 +280,65 @@ impl ProtocolClient {
         let HandshakeOpts {
             verify_versions,
             client_surface,
-            timeout: handshake_timeout,
+            timeout,
             join,
             workspaces_root,
         } = opts;
-        let addr = format!("{host}:{port}");
-        let tcp_stream = TcpStream::connect_timeout(
-            &addr.parse().into_diagnostic()?,
-            Duration::from_millis(CONNECT_TIMEOUT_MS),
-        )
-        .map_err(|e| miette!("Failed to connect to workspace at {addr}: {e}"))?;
-
-        // The handshake deadline replaces the caller's read timeout until the
-        // auth exchange completes, then the caller's setting is restored.
-        tcp_stream
-            .set_read_timeout(Some(handshake_timeout))
-            .into_diagnostic()?;
-
-        let url = format!("ws://{addr}/ws");
-        let (ws, _response) = tungstenite::client(url, tcp_stream).map_err(|e| {
-            if handshake_timed_out(&e) {
-                miette!(
-                    "Timed out after {}s waiting for the workspace at {addr} to answer the WebSocket upgrade",
-                    handshake_timeout.as_secs_f64()
-                )
-            } else {
-                miette!("WebSocket handshake failed: {e}")
-            }
-        })?;
-
-        let mut client = Self {
-            ws,
-            session_id: None,
+        // BT-5731: the node must prove it is the workspace this cookie
+        // belongs to before the cookie is sent. The version-exempt shutdown
+        // surface also accepts a port file without any nonce.
+        let identity: IdentityCheck = {
+            let cookie = cookie.to_string();
+            Arc::new(move || {
+                expected_identity(workspaces_root.as_deref(), port, &cookie, !verify_versions)
+                    .map_err(|e| e.to_string())
+            })
+        };
+        let spec = ConnectSpec {
             host: host.to_string(),
             port,
             cookie: cookie.to_string(),
-            read_timeout,
+            client: client_surface,
             verify_versions,
-            workspaces_root,
-            client_surface,
-            transcript_bol: true,
-            print_transcript: true,
-            reconnect_attempts: 1,
-            reconnect_delay: Duration::ZERO,
+            join,
+            handshake_timeout: timeout,
+            identity,
         };
-
-        client.perform_auth_handshake(resume, join).map_err(|e| {
-            if is_timeout_message(&e) {
-                miette!(
-                    "Timed out after {}s waiting for the workspace at {addr} to finish authenticating: {e}",
-                    handshake_timeout.as_secs_f64()
-                )
-            } else {
-                e
-            }
-        })?;
-        client.set_read_timeout(read_timeout)?;
-        Ok(client)
-    }
-
-    /// Exchange the WebSocket auth handshake with the server.
-    ///
-    /// Performs the four-message sequence required before the connection is
-    /// ready for use:
-    ///
-    /// 1. Receive `auth-required` from the server.
-    /// 2. Send `auth` with the cookie and an optional session-resume token.
-    /// 3. Receive `auth_ok` (or `auth_error` on bad credentials).
-    /// 4. Receive `session-started`; populate `self.session_id`.
-    ///
-    /// Frame building/recognition is shared with the MCP client
-    /// (`beamtalk-mcp/src/client.rs: perform_auth_handshake`) and the other
-    /// Rust surfaces via `beamtalk_repl_protocol::handshake` — only
-    /// the I/O below (sync `tungstenite` reads/writes) is specific to this
-    /// client.
-    fn perform_auth_handshake(&mut self, resume: Option<&str>, join: bool) -> Result<()> {
-        // The step sequence is shared (BT-4682); `client` records the
-        // originating surface so `Workspace sessions` can show where a session
-        // came from (`repl` for repl/transcript/completion probe, `shutdown`
-        // for the version-exempt admin surface).
-        let mut auth =
-            handshake::AuthHandshake::new(self.cookie.as_str(), self.client_surface, resume);
-        if join {
-            auth = auth.with_join();
-        }
-        // BT-5731: the node must prove it is the workspace this cookie
-        // belongs to before the cookie is sent — a dead workspace's reused
-        // port must not get it. The version-exempt shutdown surface also
-        // accepts a port file without any nonce (a node too old to write
-        // one); a node that writes a nonce but predates `identify` is
-        // refused, and `workspace stop` falls back to its pid-verified kill.
-        if let Some(nonce) = expected_identity(
-            self.workspaces_root.as_deref(),
-            self.port,
-            &self.cookie,
-            !self.verify_versions,
-        )? {
-            auth = auth.with_identity_check(&nonce, &handshake::fresh_challenge());
-        }
-        self.session_id = loop {
-            let frame = self.read_response()?;
-            match auth.on_value(&frame).map_err(|e| miette!("{e}"))? {
-                handshake::AuthStep::Send(text) => self.send_text(text)?,
-                handshake::AuthStep::Continue => {}
-                handshake::AuthStep::Done(session) => break session,
-            }
-        };
-        // A node that predates `join` ignores the field and starts a fresh
-        // session: refuse that rather than leave the user in a session that
-        // shares nothing with the one they named.
-        if join && resume != self.session_id.as_deref() {
-            // Close the fresh session that node made, so it is not left
-            // resumable until the idle bound.
-            let _ = self.send_raw(&RequestBuilder::close());
-            return Err(miette!(
-                "The workspace did not join session '{}': it may be running an older beamtalk. \
-                 Restart it with `beamtalk workspace stop`.",
-                resume.unwrap_or_default()
-            ));
-        }
-
-        // Client side of the version lock (BT-4327): a node predating the
-        // server gate ignores the new `auth` fields, so verify its `describe`
-        // versions against our own before issuing any work. Skipped only for
-        // administrative connections (shutdown) that compile nothing.
-        if self.verify_versions {
-            self.verify_server_versions()?;
-        }
-
-        Ok(())
-    }
-
-    /// Ask the node for its `describe` versions and refuse a stale node.
-    ///
-    /// Mirrors the server's `auth` gate for nodes that predate it: an old
-    /// node accepts any `auth` frame, so without this check a new CLI would
-    /// silently compile against a stale toolchain.
-    fn verify_server_versions(&mut self) -> Result<()> {
-        // `send_raw`, not `send_request`: the latter reconnects (hence
-        // re-runs this handshake) on transport failure, which would recurse
-        // here. A failed describe during connect is a hard error.
-        //
-        // No `id` correlation (unlike the MCP/LSP clients): this runs on a
-        // fresh socket with no pipelining, and `read_response` already skips
-        // push frames — the first non-push frame can only be our describe
-        // reply. Pre-auth pushes are impossible: unauthenticated sockets only
-        // run `handle_auth`.
-        let raw = self.send_raw(&RequestBuilder::describe())?;
-        let response: ReplResponse = serde_json::from_value(raw).into_diagnostic()?;
-        handshake::verify_server_versions(
-            response.versions.as_ref(),
-            handshake::beamtalk_version(),
-            handshake::PROTOCOL_VERSION,
-        )
-        .map_err(|e| miette!("{e}"))
+        let mut link = Blocking::connect(spec, resume).map_err(|e| miette!("{e}"))?;
+        link.set_reply_timeout(read_timeout);
+        let session_id = link.session_id();
+        Ok(Self {
+            link,
+            session_id,
+            transcript_bol: Cell::new(true),
+            print_transcript: Cell::new(true),
+        })
     }
 
     /// Let `send_request`'s reconnect after a transport failure make up to
     /// `attempts` tries, `delay` apart, so a short node restart is ridden out.
     pub fn set_reconnect_policy(&mut self, attempts: u32, delay: Duration) {
-        self.reconnect_attempts = attempts.max(1);
-        self.reconnect_delay = delay;
-    }
-
-    /// [`reconnect`](Self::reconnect), retried per the reconnect policy.
-    fn reconnect_with_policy(&mut self) -> Result<bool> {
-        let mut attempt = 1;
-        loop {
-            match self.reconnect() {
-                Err(_) if attempt < self.reconnect_attempts => {
-                    attempt += 1;
-                    std::thread::sleep(self.reconnect_delay);
-                }
-                other => return other,
-            }
-        }
+        self.link.set_reconnect_policy(attempts, delay);
     }
 
     /// Attempt to reconnect the underlying WebSocket and resume the session
     /// using the last-known session id if present.
     ///
     /// Returns `true` if the previous session was successfully resumed,
-    /// `false` if a fresh session was established instead.
+    /// `false` if a fresh session was established instead. Only tests call it
+    /// directly: `send_request` reconnects through the core's retry rule.
+    #[cfg(test)]
     pub fn reconnect(&mut self) -> Result<bool> {
-        let requested_session = self.session_id.clone();
-        tracing::debug!(
-            host = %self.host,
-            port = self.port,
-            has_session = requested_session.is_some(),
-            "Attempting WebSocket reconnect"
-        );
-        // Preserve this connection's version policy and surface across the
-        // reconnect: a shutdown connection stays exempt, everything else
-        // re-verifies.
-        let new_client = match Self::connect_impl(
-            &self.host,
-            self.port,
-            &self.cookie,
-            self.read_timeout,
-            requested_session.as_deref(),
-            HandshakeOpts {
-                verify_versions: self.verify_versions,
-                client_surface: self.client_surface,
-                timeout: HANDSHAKE_TIMEOUT,
-                join: false,
-                workspaces_root: None,
-            },
-        ) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(error = %e, "Reconnect failed");
-                return Err(e);
-            }
-        };
-        // Swap in websocket and session id.
+        tracing::debug!("Attempting WebSocket reconnect");
         // Reset transcript_bol: the display context is fresh regardless of
         // whether the session was resumed, so the next chunk always gets a prefix.
-        // Preserve print_transcript: the caller's intent doesn't change on reconnect.
-        self.ws = new_client.ws;
-        self.session_id.clone_from(&new_client.session_id);
-        self.transcript_bol = true;
-        let resumed = requested_session.is_some()
-            && requested_session.as_deref() == new_client.session_id.as_deref();
-        tracing::debug!(
-            session_id = ?self.session_id,
-            resumed,
-            "Reconnect successful"
-        );
+        // print_transcript is kept: the caller's intent doesn't change on reconnect.
+        let resumed = self.link.reconnect().map_err(|e| {
+            tracing::warn!(error = %e, "Reconnect failed");
+            miette!("{e}")
+        })?;
+        self.transcript_bol.set(true);
+        self.session_id = self.link.session_id();
         Ok(resumed)
     }
 
@@ -571,12 +347,10 @@ impl ProtocolClient {
         self.session_id.as_deref()
     }
 
-    /// Set the read timeout on the underlying TCP stream.
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<()> {
-        self.ws
-            .get_ref()
-            .set_read_timeout(timeout)
-            .into_diagnostic()
+    /// Bound how long a request waits for its reply (`None`: no bound).
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<()> {
+        self.link.set_reply_timeout(timeout);
+        Ok(())
     }
 
     /// Control whether transcript push messages are printed to stdout.
@@ -584,7 +358,7 @@ impl ProtocolClient {
     /// Set to `false` for connections that must not re-display transcript output
     /// already shown on the main REPL connection (e.g. the completion client).
     pub fn set_print_transcript(&mut self, val: bool) {
-        self.print_transcript = val;
+        self.print_transcript.set(val);
     }
 
     /// Handle a server-initiated push message (ADR 0017).
@@ -602,20 +376,26 @@ impl ProtocolClient {
     /// output should also print reload-check notices, or they double-print.
     /// Other push types (actor lifecycle, etc.) are silently ignored.
     ///
+    /// Runs on the calling thread, as the core hands each queued frame over
+    /// while a call waits (pushes are drained on read).
+    ///
     /// Returns `true` if the message was a push and should be skipped for
     /// response parsing.
-    fn handle_push(&mut self, parsed: &serde_json::Value) -> bool {
+    fn handle_push(&self, parsed: &serde_json::Value) -> bool {
         let is_push = parsed.get("push").is_some()
             || parsed.get("type").and_then(|v| v.as_str()) == Some("push");
         if !is_push {
             return false;
         }
-        if self.print_transcript
+        let print = self.print_transcript.get();
+        if print
             && parsed.get("push").and_then(|v| v.as_str()) == Some("transcript")
             && let Some(text) = parsed.get("text").and_then(|v| v.as_str())
         {
             use std::io::Write;
-            let formatted = format_transcript_chunk(text, &mut self.transcript_bol);
+            let mut bol = self.transcript_bol.get();
+            let formatted = format_transcript_chunk(text, &mut bol);
+            self.transcript_bol.set(bol);
             let mut out = std::io::stdout().lock();
             if let Err(err) = out
                 .write_all(formatted.as_bytes())
@@ -624,7 +404,7 @@ impl ProtocolClient {
                 eprintln!("warning: failed to write transcript output: {err}");
             }
         }
-        if self.print_transcript
+        if print
             && parsed.get("channel").and_then(|v| v.as_str()) == Some("session")
             && parsed.get("event").and_then(|v| v.as_str()) == Some("peer-left")
         {
@@ -639,9 +419,9 @@ impl ProtocolClient {
             if let Err(err) = writeln!(out, "{notice}").and_then(|()| out.flush()) {
                 eprintln!("warning: failed to write peer-left notice: {err}");
             }
-            self.transcript_bol = true;
+            self.transcript_bol.set(true);
         }
-        if self.print_transcript
+        if print
             && parsed.get("channel").and_then(|v| v.as_str()) == Some("reload_check")
             && parsed.get("event").and_then(|v| v.as_str()) == Some("completed")
             && let Some(data) = parsed.get("data")
@@ -655,105 +435,67 @@ impl ProtocolClient {
             // A fresh notice always starts at its own line start; the
             // next transcript chunk (if any) should get the gutter
             // prefix rather than gluing onto this notice's last line.
-            self.transcript_bol = true;
+            self.transcript_bol.set(true);
         }
         true
     }
 
-    /// Read a single JSON response from the WebSocket, printing any transcript
-    /// push messages inline and skipping other push messages.
-    fn read_response(&mut self) -> Result<serde_json::Value> {
-        loop {
-            let msg = self.ws.read().map_err(|e| match &e {
-                WsError::Io(io) if is_timeout_kind(io.kind()) => {
-                    miette!("WebSocket {READ_TIMED_OUT}")
-                }
-                _ => miette!("WebSocket read error: {e}"),
-            })?;
-            match msg {
-                Message::Text(text) => {
-                    let parsed: serde_json::Value = serde_json::from_str(&text)
-                        .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {text}"))?;
-                    if self.handle_push(&parsed) {
-                        continue;
-                    }
-                    return Ok(parsed);
-                }
-                Message::Close(frame) => {
-                    return Err(miette!("{}", close_message(frame.as_ref())));
-                }
-                // Skip ping/pong/binary frames
-                _ => {}
-            }
-        }
-    }
-
-    /// Read a single response line from the connection (WebSocket text frame).
-    /// Prints transcript push messages inline; skips other push messages.
-    /// Returns `Ok(line)` on success, or an error.
-    /// When a read timeout is set and expires, returns `Err` with `WouldBlock` kind.
-    pub fn read_response_line(&mut self) -> std::io::Result<String> {
-        loop {
-            match self.ws.read() {
-                Ok(Message::Text(text)) => {
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
-                        && self.handle_push(&parsed)
-                    {
-                        continue;
-                    }
-                    return Ok(text.to_string());
-                }
-                Ok(Message::Close(frame)) => {
-                    let message = if is_too_big_close(frame.as_ref()) {
-                        frame_limit::request_too_large_message(None)
-                    } else {
-                        "WebSocket closed".to_string()
-                    };
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::ConnectionAborted,
-                        message,
-                    ));
-                }
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(io_err)) => return Err(io_err),
-                Err(e) => {
-                    return Err(std::io::Error::other(e.to_string()));
-                }
-            }
-        }
-    }
-
     /// Send a JSON request without reading the response.
-    pub fn send_only(&mut self, request: &serde_json::Value) -> Result<()> {
-        let request_str = serialize_request(request)?;
-        self.send_text(request_str)
+    pub fn send_only(&self, request: &serde_json::Value) -> Result<()> {
+        serialize_request(request)?;
+        self.link.write(request).map_err(|e| miette!("{e}"))
     }
 
-    /// Send an already-serialised text frame.
-    fn send_text(&mut self, text: String) -> Result<()> {
-        self.ws
-            .send(Message::Text(text.into()))
+    /// Write `request` and return the handle for its reply, for a request
+    /// that streams: wait for it with [`wait_tick`](Self::wait_tick).
+    pub fn submit(&self, request: &serde_json::Value) -> Result<Submitted> {
+        serialize_request(request)?;
+        self.link
+            .submit(request)
             .map_err(|e| miette!("WebSocket send error: {e}"))
     }
 
-    /// Send a JSON request and receive a raw JSON response.
+    /// Wait up to `tick` for `submitted`'s reply. Pushes are printed as they
+    /// arrive; every other frame that is not the reply (`out` chunks, and
+    /// `need-input` prompts once [`set_prompts`](Self::set_prompts) is on) goes to
+    /// `on_frame`. `None` when the tick elapsed first.
+    pub fn wait_tick(
+        &self,
+        submitted: &mut Submitted,
+        tick: Duration,
+        on_frame: &mut dyn FnMut(serde_json::Value),
+    ) -> Option<std::result::Result<serde_json::Value, String>> {
+        self.link.wait_tick(submitted, tick, &mut |frame| {
+            if !self.handle_push(&frame) {
+                on_frame(frame);
+            }
+        })
+    }
+
+    /// While `true`, a `need-input` frame is handed to the `on_frame` of
+    /// [`wait_tick`](Self::wait_tick) instead of ending the request.
+    pub fn set_prompts(&self, on: bool) {
+        self.link.set_prompts_to_frames(on);
+    }
+
+    /// Send a JSON request and receive a raw JSON response, **once**: this
+    /// never reconnects or resends, whatever the op.
     pub fn send_raw(&mut self, request: &serde_json::Value) -> Result<serde_json::Value> {
-        self.send_only(request)?;
-        self.read_response()
+        serialize_request(request)?;
+        self.exchange(request, Retry::Never)
+            .map_err(|e| miette!("{e}"))
     }
 
     /// Send a JSON request and deserialize the response into a typed struct.
     ///
-    /// This is the only retry layer. The policy comes from the op's access
-    /// class ([`beamtalk_repl_protocol::is_resend_safe`]), not from the caller
-    /// (BT-5907):
+    /// The policy comes from the op's access class, decided by the shared
+    /// connection core (BT-5907, BT-6057), not from the caller:
     ///
     /// * a `read` op that hits a transport failure reconnects (resuming the
     ///   session) and is sent once more;
     /// * any other op is sent **at most once**. The server may already have run
-    ///   it, so after a transport failure the connection is re-established for
-    ///   the next command (best effort) and this returns an error saying the
-    ///   outcome is unknown.
+    ///   it, so after a transport failure this returns an error saying the
+    ///   outcome is unknown; the next command finds a fresh connection.
     ///
     /// A response that does not parse, a protocol error, and a request over the
     /// frame limit are never retried.
@@ -763,94 +505,32 @@ impl ProtocolClient {
     ) -> Result<T> {
         // Refused before any send: a request over the frame limit would fail
         // the same way after a reconnect.
-        let request_str = serialize_request(request)?;
-        let failure = match self.exchange::<T>(&request_str) {
-            Ok(value) => return Ok(value),
-            Err(Failure::Fatal(e)) => return Err(e),
-            Err(Failure::Transport(e)) => e,
-        };
-        if beamtalk_repl_protocol::is_resend_safe(request) {
-            tracing::debug!("Read request failed, reconnecting to resend once: {failure}");
-            self.reconnect_with_policy()?;
-            return self
-                .exchange::<T>(&request_str)
-                .map_err(Failure::into_report);
-        }
-        // Best effort: a failed reconnect is reported by the next command's
-        // own send.
-        let _ = self.reconnect_with_policy();
-        let op = request
-            .get("op")
-            .and_then(|v| v.as_str())
-            .unwrap_or("request");
-        Err(miette!(
-            "Connection lost while running `{op}` ({failure}). The result is unknown: \
-             the node may or may not have processed it. It was not resent; check the \
-             workspace state before running it again."
-        ))
+        serialize_request(request)?;
+        let frame = self
+            .exchange(request, Retry::ByAccess)
+            .map_err(|e| miette!("{e}"))?;
+        serde_json::from_value(frame.clone())
+            .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {frame}"))
     }
 
-    /// One send and read of `request_str`, no retry.
-    fn exchange<T: serde::de::DeserializeOwned>(
+    /// One call on the core, then adopt whatever session it ended on (a
+    /// reconnect inside it may have started a fresh one).
+    fn exchange(
         &mut self,
-        request_str: &str,
-    ) -> std::result::Result<T, Failure> {
-        self.send_text(request_str.to_owned())
-            .map_err(Failure::Transport)?;
-        loop {
-            match self.ws.read() {
-                Ok(Message::Text(text)) => {
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
-                        && self.handle_push(&parsed)
-                    {
-                        continue;
-                    }
-                    return serde_json::from_str(&text).map_err(|e| {
-                        Failure::Fatal(miette!("Failed to parse response: {e}\nRaw: {text}"))
-                    });
-                }
-                Ok(Message::Close(frame)) => {
-                    let message = miette!("{}", close_message(frame.as_ref()));
-                    // A 1009 would refuse the same request again: no retry.
-                    return Err(if is_too_big_close(frame.as_ref()) {
-                        Failure::Fatal(message)
-                    } else {
-                        Failure::Transport(message)
-                    });
-                }
-                Ok(_) => {}
-                Err(e) if is_transport_error(&e) => {
-                    return Err(Failure::Transport(miette!(
-                        "WebSocket transport error: {e}"
-                    )));
-                }
-                // Non-transport error (protocol, UTF-8, etc.): no retry.
-                Err(e) => return Err(Failure::Fatal(miette!("WebSocket error: {e}"))),
-            }
+        request: &serde_json::Value,
+        retry: Retry,
+    ) -> std::result::Result<serde_json::Value, CallError> {
+        let result = self.link.call(request, retry, &mut |frame| {
+            self.handle_push(&frame);
+        });
+        let session = self.link.session_id();
+        if session != self.session_id {
+            // A new connection: its display context is fresh.
+            self.transcript_bol.set(true);
+            self.session_id = session;
         }
+        result
     }
-}
-
-/// Why one [`ProtocolClient::exchange`] failed.
-enum Failure {
-    /// The connection broke; whether the server ran the request is unknown.
-    Transport(miette::Report),
-    /// Resending cannot help: a bad response, protocol error or oversized frame.
-    Fatal(miette::Report),
-}
-
-impl Failure {
-    fn into_report(self) -> miette::Report {
-        match self {
-            Self::Transport(e) | Self::Fatal(e) => e,
-        }
-    }
-}
-
-/// Whether the workspace closed with 1009: the request was over its frame
-/// limit (BT-5780).
-fn is_too_big_close(frame: Option<&tungstenite::protocol::CloseFrame>) -> bool {
-    frame_limit::is_message_too_big(frame.map(|f| u16::from(f.code)))
 }
 
 /// The one-line notice a shell prints when another shell leaves its session
@@ -860,15 +540,6 @@ fn format_peer_left_notice(connections: Option<u64>) -> String {
         Some(1) => "[beamtalk] a peer left this session (you are the only shell connected)".into(),
         Some(n) => format!("[beamtalk] a peer left this session ({n} shells still connected)"),
         None => "[beamtalk] a peer left this session".into(),
-    }
-}
-
-/// The error for a close from the workspace: a 1009 names the frame limit.
-fn close_message(frame: Option<&tungstenite::protocol::CloseFrame>) -> String {
-    if is_too_big_close(frame) {
-        frame_limit::request_too_large_message(None)
-    } else {
-        "WebSocket connection closed by server".to_string()
     }
 }
 

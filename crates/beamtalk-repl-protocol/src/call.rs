@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
 
-use crate::connection::{Connection, SendFailure};
+use crate::connection::{Connection, SendFailure, decode_reply};
 use crate::{ReplResponse, frame_limit, is_resend_safe};
 
 /// How a client reaches its live connection and replaces a dead one.
@@ -101,6 +101,9 @@ pub enum CallError {
         /// Why the reconnect failed.
         reconnect: String,
     },
+    /// The request was never written (the socket was already closed, again
+    /// after a reconnect, or retrying was off), so it did not run.
+    NotSent(String),
     /// The connection was replaced and the resent request failed again.
     ///
     /// Also used for a failure that no policy retries.
@@ -110,7 +113,7 @@ pub enum CallError {
 impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Fatal(m) | Self::Failed(m) => f.write_str(m),
+            Self::Fatal(m) | Self::Failed(m) | Self::NotSent(m) => f.write_str(m),
             Self::Timeout { secs } => write!(
                 f,
                 "REPL I/O timed out after {secs}s — the REPL may be unresponsive"
@@ -118,7 +121,7 @@ impl fmt::Display for CallError {
             Self::ConnectionLost { op, cause } => write!(
                 f,
                 "Connection lost while running `{op}` ({cause}). The result is unknown: \
-                 the workspace may or may not have processed it. It was not resent; check \
+                 the node may or may not have processed it. It was not resent; check \
                  the workspace state before running it again."
             ),
             Self::ReconnectFailed {
@@ -154,6 +157,16 @@ fn lost(op: &str, cause: &str) -> CallError {
     }
 }
 
+/// Whether [`call_with`] may replace the connection and send again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retry {
+    /// The access-class rule in the module docs.
+    ByAccess,
+    /// Send once on the current connection, whatever the op: a request for
+    /// which a reconnect is wrong (the handshake's own `describe`, a `close`).
+    Never,
+}
+
 /// Send `request` (which must carry an `id`) and return its reply, applying
 /// the access-class retry rule described in the module docs.
 ///
@@ -164,12 +177,41 @@ pub async fn call<L: Link>(
     request: &serde_json::Value,
     timeouts: CallTimeouts,
 ) -> Result<ReplResponse, CallError> {
+    call_with(link, request, timeouts, Retry::ByAccess).await
+}
+
+/// [`call`] with an explicit [`Retry`] rule.
+///
+/// # Errors
+/// A [`CallError`]; see its variants.
+pub async fn call_with<L: Link>(
+    link: &L,
+    request: &serde_json::Value,
+    timeouts: CallTimeouts,
+    retry: Retry,
+) -> Result<ReplResponse, CallError> {
+    let frame = call_raw(link, request, timeouts, retry).await?;
+    decode_reply(frame).map_err(CallError::Fatal)
+}
+
+/// [`call_with`] returning the reply frame as the server sent it, for a
+/// client that reads fields [`ReplResponse`] does not model.
+///
+/// # Errors
+/// A [`CallError`]; see its variants.
+pub async fn call_raw<L: Link>(
+    link: &L,
+    request: &serde_json::Value,
+    timeouts: CallTimeouts,
+    retry: Retry,
+) -> Result<serde_json::Value, CallError> {
     let op = request
         .get("op")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    let resend_safe = is_resend_safe(request);
-    let mut reconnected = false;
+    let may_reconnect = retry == Retry::ByAccess;
+    let resend_safe = may_reconnect && is_resend_safe(request);
+    let mut reconnected = !may_reconnect;
 
     loop {
         let (gate, conn) = link.begin(op).await;
@@ -186,6 +228,9 @@ pub async fn call<L: Link>(
                 reconnected = true;
                 continue;
             }
+            // Closed again after a reconnect (or reconnecting is off): it
+            // was still never written, so the outcome is known.
+            Ok(Err(SendFailure::Closed(e))) => return Err(CallError::NotSent(e)),
             Ok(Err(failure)) => {
                 // Part of the request may have gone out. Close the socket so
                 // the next call is forced onto a fresh connection.
@@ -221,7 +266,7 @@ pub async fn call<L: Link>(
         };
 
         // Receive phase: the request is in flight.
-        match tokio::time::timeout(timeouts.reply, submitted.wait()).await {
+        match tokio::time::timeout(timeouts.reply, submitted.wait_raw()).await {
             Ok(Ok(resp)) => return Ok(resp),
             Ok(Err(e)) if is_never_retried(&e) => return Err(CallError::Fatal(e)),
             Ok(Err(e)) => {
@@ -257,7 +302,7 @@ pub async fn call<L: Link>(
                 // answered (or the grace expires) so the next one finds the
                 // session free.
                 submitted.cancel();
-                let _ = tokio::time::timeout(timeouts.abandon_grace, submitted.wait()).await;
+                let _ = tokio::time::timeout(timeouts.abandon_grace, submitted.wait_raw()).await;
                 drop(gate);
                 if !conn.request_jobs() {
                     conn.close().await;
