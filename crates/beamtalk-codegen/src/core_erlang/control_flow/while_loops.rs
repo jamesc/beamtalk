@@ -1475,7 +1475,9 @@ mod tests {
             "whileTrue: should bind the condition expression and case on it. Got:\n{code}"
         );
         assert!(
-            !code.contains("case apply") && !code.contains("_CondFun") && !code.contains("_BodyFun"),
+            !code.contains("case apply")
+                && !code.contains("_CondFun")
+                && !code.contains("_BodyFun"),
             "whileTrue: must not apply a per-iteration condition or body fun. Got:\n{code}"
         );
         assert!(
