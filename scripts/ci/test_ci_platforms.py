@@ -175,11 +175,12 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
     def test_the_doctests_run_in_shard_one(self):
-        # The Unix `_test-rust` runs them only when the partition spec starts `x:1/`
-        # (the Linux shards are Unix-only, so the Windows copy is not pinned here); the
-        # shard recipe (pinned above) passes `slice:SHARD/N`, so shard 1 alone gets them.
-        recipe = JUSTFILE.read_text()
-        self.assertIn("[[ \"{{ PARTITION }}\" =~ ^[a-z]+:1/ ]] || doc=()", recipe)
+        # `_test-rust` (one body, scripts/ci/just_recipes.py since BT-6048) runs them only
+        # when the partition spec starts `x:1/`; the shard recipe (pinned above) passes
+        # `slice:SHARD/N`, so shard 1 alone gets them. test_just_recipes runs the body
+        # for each shard and checks which one invokes `cargo test --doc`.
+        script = (JUSTFILE.parent / "scripts/ci/just_recipes.py").read_text()
+        self.assertIn('doc = bool(re.match(r"^[a-z]+:1/", part))', script)
 
     def test_the_cli_reference_check_runs_in_one_shard(self):
         self.assertEqual(linux_step("CLI reference is current")["if"], "matrix.shard == 3")

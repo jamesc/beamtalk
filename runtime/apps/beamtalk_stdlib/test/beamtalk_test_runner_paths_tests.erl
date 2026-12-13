@@ -4,6 +4,7 @@
 %%% **DDD Context:** Object System Context
 
 -module(beamtalk_test_runner_paths_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 EUnit tests for how `beamtalk_test_runner:path_suffix_match/2` matches a
