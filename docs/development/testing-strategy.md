@@ -1388,8 +1388,9 @@ runs `cargo build` or `just build`.
 - **Least privilege.** The workflow's `contents: read` is all any of these jobs has. No secret reaches a
   consumer, and checkouts use `persist-credentials: false`. An artifact belongs to its workflow run, so a pull
   request cannot read or replace another run's build, and there is no key to go stale.
-- **Retention is 2 days** (`retention-days: 2`). Storage: see the ADR 0159 measurement; the repository is public,
-  so artifacts are not billed, but the numbers are there.
+- **Retention is 2 days** (`retention-days: 2`). A run uploads 430 MB (rust-tests 351, bins 70, beam 8.6). At about 20
+  merges and 2.7 pull-request runs per merge that is about 32 GB a day and about 64 GB held. The repository is public,
+  so artifacts are not billed.
 - **Re-runs.** "Re-run all jobs" builds and uploads again (a new attempt; the proof step showed the same artifact
   name uploads fine). "Re-run failed jobs" does not re-run `build`, so consumers download the first attempt's
   artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".

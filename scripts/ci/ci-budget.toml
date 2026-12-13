@@ -24,22 +24,29 @@ tolerance_pct = 10
 # A "2x" budget is max(ceil(1.25 x p90), 5) of the job's minutes over the 28 successful
 # first-attempt PR runs of 2026-12-13 that touched code and ran the current job layout
 # (after BT-6076 and BT-6077, before BT-6049's removal of test-install and test-cluster
-# from the pull request). The 1.25 keeps the budget above the busiest day seen, not above
+# from the pull request).
+#
+# BT-6090 (step B): the consumers of the `build` job no longer build, so test-rust, test-runtime,
+# test-beam and test-integration-a/-b are re-budgeted. PROVISIONAL: one pull-request run of the new
+# layout existed when this was written, so each is ceil(1.5 x that run's slowest leg), not 1.25 x a p90;
+# they are wider than the formula and are to be re-measured with `just ci-budget` once a sample of runs
+# exists (ADR 0159 decision 9). test-dialyzer was path-gated and not in that run: unchanged.
+# The 1.25 keeps the budget above the busiest day seen, not above
 # the median. Re-measure and edit after build-once lands (ADR 0159 step B).
-[jobs.test-rust]          # p90 12.8, max 16.2 (112 legs)
-budget = 16
+[jobs.test-rust]          # was p90 12.8 with a build per shard; BT-6090 one run: legs 2.7 to 6.3
+budget = 10
 timeout = "2x"
 
-[jobs.test-runtime]       # p90 17.2, max 17.6
-budget = 22
+[jobs.test-runtime]       # was p90 17.2; BT-6090 one run: 11.2 (33 s test-profile compile, 551 s of tests)
+budget = 17
 timeout = "2x"
 
 [jobs.test-runtime-order] # p90 15.4, max 15.4 (8 runs: path-gated)
 budget = 20
 timeout = "2x"
 
-[jobs.test-beam]          # p90 10.9, max 11.0
-budget = 14
+[jobs.test-beam]          # was p90 10.9; BT-6090 one run: 4.3
+budget = 7
 timeout = "2x"
 
 [jobs.test-dialyzer] # p90 6.5, max 6.5 (5 runs: path-gated)
@@ -47,12 +54,12 @@ budget = 9
 timeout = "generous"  # kept at 20
 reason = "no cold-cache run in the sample: a cold PLT (an OTP bump) can take far longer than these warm runs"
 
-[jobs.test-integration-a] # p90 11.4, max 11.8
-budget = 15
+[jobs.test-integration-a] # was p90 11.4; BT-6090 one run: 5.0
+budget = 8
 timeout = "2x"
 
-[jobs.test-integration-b] # p90 12.6, max 12.8
-budget = 16
+[jobs.test-integration-b] # was p90 12.6; BT-6090 one run: 2.4
+budget = 5
 timeout = "2x"
 
 [jobs.test-desktop] # p90 4.3, max 4.3 (8 runs: path-gated)
