@@ -924,7 +924,11 @@ fn extract_dep_protocol_alias_metadata(
         }
         // Shared with the offline scan MCP lint uses (BT-4585).
         let (module_protocols, module_aliases) =
-            beamtalk_package::dependency_classes::dependency_protocol_alias_infos(module, dep_name);
+            beamtalk_package::dependency_classes::dependency_protocol_alias_infos(
+                module,
+                dep_name,
+                Some(file.as_str()),
+            );
         protocol_infos.extend(module_protocols);
         alias_infos.extend(module_aliases);
         // Full ASTs of every protocol (ADR 0127 §10a;

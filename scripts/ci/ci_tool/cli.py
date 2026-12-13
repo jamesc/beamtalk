@@ -6,14 +6,20 @@ import argparse
 from types import ModuleType
 from typing import Sequence
 
-from . import cache_keys, ci_ok, ci_table, code_filter, core, promote_verify, workflow_paths
+from . import (cache_keys, ci_ok, ci_recipes, ci_table, code_filter, core, dependabot, nextest_partition, otp_window_green,
+               promote_verify, version_ahead, workflow_paths)
 
 SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "cache-keys": (cache_keys, "every cache restore-keys entry is a prefix of its key"),
     "ci-ok": (ci_ok, "ci.yml's ci-ok verdict (from $NEEDS) and structural check"),
+    "ci-recipes": (ci_recipes, "just ci runs what ci.yml runs (ci-recipes.toml)"),
     "ci-table": (ci_table, "the one table of what CI runs: shards, path gates, check against ci.yml"),
     "code-filter": (code_filter, "print true when a changed path (stdin) is code for ci.yml"),
+    "dependabot": (dependabot, "every composite action directory is listed in dependabot.yml"),
+    "nextest-partition": (nextest_partition, "nextest shards cover every test exactly once"),
+    "otp-window-green": (otp_window_green, "has a commit passed the BEAM suites on every OTP in the window"),
     "promote-verify": (promote_verify, "verify a release candidate before promote.yml promotes it"),
+    "version-ahead": (version_ahead, "main's VERSION is ahead of every published release"),
     "workflow-paths": (workflow_paths, "every workflow path gate names something in the repo"),
 }
 

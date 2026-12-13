@@ -336,6 +336,8 @@ pub(crate) fn new_compile_context<'a>(
                 .with_protocol_defs(index.all_protocol_defs.clone())
                 .with_protocol_sources(index.all_protocol_sources.clone())
                 .with_aliases(index.all_alias_infos.clone())
+                // Reported once by the build, in the declaring file.
+                .with_alias_collisions_reported_by_caller()
                 .into_shared(),
         },
         dep_registry: if index.dep_registry.is_empty() {
@@ -443,6 +445,18 @@ fn execute_build_passes(
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
     let compile_ctx = new_compile_context(build_env, &index, native_type_registry);
     fail_on_broken_stubs(&stub_diagnostics, options, &compile_ctx)?;
+    // BT-6135: the package's alias collisions, once, in the declaring file;
+    // like a broken stub they fail the build before any file compiles.
+    let alias_collisions = crate::beam_compiler::report_alias_collisions(&compile_ctx, options);
+    if crate::beam_compiler::diagnostics_are_errors(
+        &alias_collisions,
+        options,
+        &compile_ctx.diagnostics_overrides,
+    ) {
+        error!("Build failed for type alias collisions");
+        miette::bail!("build failed: type alias collisions");
+    }
+    let stub_diagnostics = [stub_diagnostics, alias_collisions].concat();
 
     // Collect ALL module names for .app generation (both changed and unchanged),
     // but only compile changed files.

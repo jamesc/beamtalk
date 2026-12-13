@@ -368,7 +368,7 @@ fn extract_aliases(files: &[Utf8PathBuf], package: &str) -> Vec<ProjectAlias> {
         let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
         let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
         aliases.extend(
-            AliasRegistry::extract_package_alias_infos(&module, Some(package))
+            AliasRegistry::extract_package_alias_infos(&module, Some(package), Some(file.as_str()))
                 .into_iter()
                 .map(|info| ProjectAlias {
                     file: file.as_std_path().to_path_buf(),

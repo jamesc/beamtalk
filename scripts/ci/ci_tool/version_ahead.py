@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Check that main's VERSION is ahead of every published release (BT-5767).
+"""`bt-ci version-ahead`: check that main's VERSION is ahead of every published release (BT-5767).
 
 Nightly and edge builds report `<VERSION>-<channel>+<sha>`, a semver
 pre-release of VERSION. If VERSION is not bumped after a release is promoted,
@@ -28,20 +27,24 @@ release at all passes. A `gh api` failure (a 404 for a wrong repo included)
 fails: an unreadable release list is not evidence that VERSION is ahead.
 
 Usage:
-    check_version_ahead.py --repo OWNER/NAME [--version-file VERSION]
-    check_version_ahead.py --highest-tag v0.7.0 [--version-file VERSION]
+    bt-ci version-ahead --repo OWNER/NAME [--version-file VERSION]
+    bt-ci version-ahead --highest-tag v0.7.0 [--version-file VERSION]
 """
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any, Callable, Sequence
 
-from ci_tool.core import gh_http_status
+from . import core
+from .core import gh_http_status
 
 PER_PAGE = 100
+
+Runner = Callable[..., Any]  # subprocess.run, or a stand-in for it
 
 FIX = ("bump main to the next development version: "
        "docs/development/releasing.md, \"Cutting a release\" step 6")
@@ -56,7 +59,7 @@ class CheckError(Exception):
     """The check cannot run (bad input, unreadable release)."""
 
 
-def semver_key(text):
+def semver_key(text: str) -> tuple[Any, ...]:
     """A sort key with semver 2.0.0 precedence for `text` (`v` prefix allowed).
 
     Build metadata is ignored; a version without a pre-release sorts after every
@@ -74,7 +77,7 @@ def semver_key(text):
     return core, (0, idents)
 
 
-def highest_release_tag(repo, run=subprocess.run):
+def highest_release_tag(repo: str, run: Runner = subprocess.run) -> str | None:
     """The highest version tag among `repo`'s published releases, or None when it has none."""
     tags = []
     page = 1
@@ -97,7 +100,7 @@ def highest_release_tag(repo, run=subprocess.run):
     return max(tags, key=semver_key, default=None)
 
 
-def check(version, highest_tag):
+def check(version: str, highest_tag: str | None) -> tuple[bool, str]:
     """(ok, message) for VERSION `version` against the highest published release `highest_tag` (None: no release)."""
     if highest_tag is None:
         semver_key(version)
@@ -110,14 +113,14 @@ def check(version, highest_tag):
         f"({version}-nightly+<sha>) sort before the release they follow. Fix: {FIX}.")
 
 
-def main(argv=None, run=subprocess.run):
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--repo", help="OWNER/NAME whose releases to read with `gh api`")
     source.add_argument("--highest-tag", help="the highest release tag, instead of asking GitHub")
-    parser.add_argument("--version-file", default=os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "..", "VERSION"))
-    args = parser.parse_args(argv)
+    parser.add_argument("--version-file", default=str(core.REPO_ROOT / "VERSION"))
+
+
+def _execute(args: argparse.Namespace, run: Runner) -> int:
     try:
         with open(args.version_file, encoding="utf-8") as f:
             version = f.read().strip()
@@ -125,13 +128,20 @@ def main(argv=None, run=subprocess.run):
         ok, message = check(version, highest)
     except (CheckError, OSError) as e:
         print(f"::error::version check could not run: {e}", file=sys.stderr)
-        return 1
+        return core.EXIT_FAIL
     if ok:
         print(message)
-        return 0
+        return core.EXIT_OK
     print(f"::error::{message}", file=sys.stderr)
-    return 1
+    return core.EXIT_FAIL
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def run(args: argparse.Namespace) -> int:
+    return _execute(args, subprocess.run)
+
+
+def main(argv: Sequence[str] | None = None, run: Runner = subprocess.run) -> int:
+    """Parse and run on their own, with `gh` injectable (the tests drive this)."""
+    parser = argparse.ArgumentParser(prog="bt-ci version-ahead", description=__doc__.split("\n\n", 1)[0])
+    add_arguments(parser)
+    return _execute(parser.parse_args(argv), run)

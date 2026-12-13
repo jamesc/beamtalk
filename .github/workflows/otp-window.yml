@@ -9,7 +9,7 @@
 #   * nightly.yml calls it every night, and publish-nightly waits for it, so a
 #     nightly build has passed the full window for its commit;
 #   * release.yml calls it before it creates the release, when the release
-#     commit has no green full-window run yet (scripts/ci/otp_window_green.py),
+#     commit has no green full-window run yet (`bt-ci otp-window-green` (scripts/ci/ci_tool/otp_window_green.py)),
 #     so a release is cut only from a commit that has passed the window
 #     (ADR 0125 §3.3: Dialyzer on every supported major before a release);
 #   * a manual dispatch runs it for a branch or a commit.

@@ -37,7 +37,6 @@
 //!   same metadata.
 //! - **The FFI type registry**: passed in by the caller.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use beamtalk_core::ast::{Module, ProtocolDefinition};
@@ -57,9 +56,7 @@ use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use beamtalk_core::semantic_analysis::{
     ClassHierarchy, KnowledgeScope, PackageContext, ProtocolSourceMap, TypeMap,
 };
-use beamtalk_core::source_analysis::{
-    Diagnostic, DiagnosticSubject, Severity, Span, lex_with_eof, parse,
-};
+use beamtalk_core::source_analysis::{Diagnostic, Severity, lex_with_eof, parse};
 use beamtalk_project::package;
 use camino::{Utf8Path, Utf8PathBuf};
 use tracing::warn;
@@ -308,6 +305,7 @@ pub fn parse_package_sources(
         alias_infos.extend(AliasRegistry::extract_package_alias_infos(
             &module,
             current_package,
+            Some(file.as_str()),
         ));
 
         if is_target {
@@ -401,26 +399,20 @@ pub fn analyse_file_with_types(
     )
 }
 
-/// Decides whether a diagnostic should be kept, deduplicating repeat
-/// sightings of a pre-loaded alias collision across a whole lint run.
-///
-/// Each file's analysis seeds a fresh `AliasRegistry` from the same
-/// package-wide alias list, so a genuine collision between two of its
-/// entries is rediscovered — with byte-identical message and span, since
-/// neither depends on the file being analysed — once per file. `seen` keeps
-/// only the first sighting. The
-/// [`DiagnosticSubject::PreLoadedAliasCollision`] subject is carried by
-/// `AliasRegistry::add_pre_loaded`'s collision diagnostics and no other, so
-/// every other (file-specific) diagnostic passes
-/// through unfiltered.
-pub fn dedup_pre_loaded_alias_collision<S: std::hash::BuildHasher>(
-    diag: &Diagnostic,
-    seen: &mut HashSet<(String, Span), S>,
-) -> bool {
-    if diag.subject == Some(DiagnosticSubject::PreLoadedAliasCollision) {
-        seen.insert((diag.message.to_string(), diag.span))
-    } else {
-        true
+/// The file an alias collision is reported against and that file's text (the
+/// collision's span is an offset into it): the declaring file, read from disk,
+/// or `<type alias>` with no text when the declaring file is unknown or
+/// unreadable. The one place every surface that prints collisions resolves it.
+#[must_use]
+pub fn alias_collision_report_target(
+    collision: &beamtalk_core::semantic_analysis::AliasCollision,
+) -> (String, String) {
+    match collision.file.as_deref() {
+        Some(file) => (
+            file.to_string(),
+            std::fs::read_to_string(file).unwrap_or_default(),
+        ),
+        None => ("<type alias>".to_string(), String::new()),
     }
 }
 
@@ -442,14 +434,16 @@ pub struct FileLint<'a> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// A diagnostic raised inside a flattened trait provision, routed to the
-/// protocol's file (ADR 0127 §3, BT-3665).
+/// A diagnostic reported against a file other than the one being analysed:
+/// one raised inside a flattened trait provision, routed to the protocol's
+/// file (ADR 0127 §3, BT-3665), or a package alias collision whose declaring
+/// file is not a lint target (BT-6135).
 #[derive(Debug)]
 pub struct ProvisionDiagnostic {
-    /// The protocol's file.
+    /// The file the diagnostic belongs to.
     pub path: String,
-    /// The protocol's source text; the diagnostic's span is an offset into
-    /// it. Empty when the protocol's text is not known.
+    /// That file's source text; the diagnostic's span is an offset into it.
+    /// Empty when the text is not known.
     pub source: String,
     /// The diagnostic, merged across the classes that use the protocol.
     pub diagnostic: Diagnostic,
@@ -519,7 +513,6 @@ pub fn analyse_package(
             diagnostics_policy::load_diagnostics_table_for_root(root.as_std_path())
         });
 
-    let mut seen_alias_collisions = HashSet::new();
     let mut provision_diags = Vec::new();
 
     // Built once, shared by every target below.
@@ -528,7 +521,10 @@ pub fn analyse_package(
         .with_protocols(protocol_infos)
         .with_protocol_defs(protocol_defs)
         .with_protocol_sources(protocol_sources)
-        .with_aliases(alias_infos);
+        .with_aliases(alias_infos)
+        // Reported here, once, in the declaring file — not by each file's analysis.
+        .with_alias_collisions_reported_by_caller();
+    let mut alias_collisions = package.alias_collisions(current_package);
 
     for target in targets {
         // `collect_lint_files`'s `stubs/` exclusion only covers its
@@ -568,19 +564,22 @@ pub fn analyse_package(
             },
         );
 
-        let mut diags: Vec<_> = diags
-            .into_iter()
-            .filter(|d| dedup_pre_loaded_alias_collision(d, &mut seen_alias_collisions))
-            .collect();
+        let mut diags = diags;
 
         // ADR 0127 §3 / BT-3665: a diagnostic in a flattened trait provision
         // has a span in the *protocol's* file, so it is held back and
         // published once, in that file, after the loop. An `@expect` in the
         // protocol's provided method suppresses it.
         diagnostics_policy::apply_protocol_expect_directives(package.protocol_defs(), &mut diags);
-        let (provisions, own): (Vec<_>, Vec<_>) =
+        let (provisions, mut own): (Vec<_>, Vec<_>) =
             diags.into_iter().partition(|d| d.provision.is_some());
         provision_diags.extend(provisions);
+        // The package's alias collisions declared in this file, each reported once.
+        let (declared_here, elsewhere): (Vec<_>, Vec<_>) = alias_collisions
+            .into_iter()
+            .partition(|c| c.file.as_deref() == Some(target.path.as_str()));
+        alias_collisions = elsewhere;
+        own.extend(declared_here.into_iter().map(|c| c.diagnostic));
 
         on_file(FileLint {
             path: &target.path,
@@ -592,7 +591,7 @@ pub fn analyse_package(
         });
     }
 
-    dedupe_provision_diagnostics(provision_diags)
+    let mut routed: Vec<ProvisionDiagnostic> = dedupe_provision_diagnostics(provision_diags)
         .into_iter()
         .filter_map(|diagnostic| {
             let (path, source) = provision_report_target(&diagnostic, package.protocol_sources())?;
@@ -602,7 +601,18 @@ pub fn analyse_package(
                 diagnostic,
             })
         })
-        .collect()
+        .collect();
+    // A collision declared in a file that is not a lint target (a
+    // dependency's) is reported against that file, read from disk.
+    routed.extend(alias_collisions.into_iter().map(|collision| {
+        let (path, source) = alias_collision_report_target(&collision);
+        ProvisionDiagnostic {
+            path,
+            source,
+            diagnostic: collision.diagnostic,
+        }
+    }));
+    routed
 }
 
 /// The `beamtalk lint` verdict, tallied over every reported diagnostic.

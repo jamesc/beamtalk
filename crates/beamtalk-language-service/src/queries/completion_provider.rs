@@ -3482,6 +3482,8 @@ mod tests {
             is_internal: true,
             package: Some("other_pkg".into()),
             span: Span::new(0, 1),
+
+            file: None,
         });
         alias_registry.register_test_alias(AliasInfo {
             name: "LocalKey".into(),
@@ -3494,6 +3496,8 @@ mod tests {
             is_internal: true,
             package: Some("my_pkg".into()),
             span: Span::new(0, 1),
+
+            file: None,
         });
 
         let source = "Object subclass: Supervisor\n  restart: policy :: \n";

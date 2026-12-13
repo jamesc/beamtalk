@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""BT-6047: `just ci` runs what CI runs.
+"""`bt-ci ci-recipes` (BT-6047): `just ci` runs what CI runs.
 
 scripts/ci/ci-table.toml (BT-6086) maps each ci.yml job to the `just` recipes it runs
 (and holds its shards, `needs` and path gates, which `bt-ci ci-table check` checks);
@@ -25,26 +24,27 @@ This check fails when:
     orchestration recipes are exempt, and so is anything under
     [ci_changed_skips] with a reason.
 
-Run as `python3 scripts/ci/check_ci_recipes.py`; `just check-ci-recipes` does.
+Run as `python3 scripts/ci/bt-ci ci-recipes`; `just check-ci-recipes` does.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
-import yaml
+from . import core
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = core.REPO_ROOT
 TABLE = ROOT / "scripts/ci/ci-recipes.toml"
 # BT-6086: the job rows (recipes per ci.yml job, with shards, needs and gates) are the shard
 # table's; this file keeps the CI-only list and the skips.
 JOB_TABLE = ROOT / "scripts/ci/ci-table.toml"
-WORKFLOW = ROOT / ".github/workflows/ci.yml"
+WORKFLOW = ROOT / core.CI_WORKFLOW
 
 _JUST_CALL = re.compile(r"(?<![\w./-])(?:just|ci_group)\s+(?:--[\w-]+\s+)*((?:[A-Za-z][\w-]*[ \t]*)+)")
 
@@ -66,7 +66,7 @@ def recipes_called(text: str, known: set[str]) -> set[str]:
     return found
 
 
-def load_recipes() -> dict:
+def load_recipes() -> dict[str, Any]:
     out = subprocess.run(
         ["just", "--dump", "--dump-format", "json"],
         cwd=ROOT,
@@ -74,17 +74,18 @@ def load_recipes() -> dict:
         capture_output=True,
         text=True,
     ).stdout
-    return json.loads(out)["recipes"]
+    recipes: dict[str, Any] = json.loads(out)["recipes"]
+    return recipes
 
 
-def body_text(recipe: dict) -> str:
+def body_text(recipe: dict[str, Any]) -> str:
     lines = []
     for line in recipe["body"]:
         lines.append("".join(p for p in line if isinstance(p, str)))
     return "\n".join(lines)
 
 
-def reachable(recipes: dict, root: str) -> set[str]:
+def reachable(recipes: dict[str, Any], root: str) -> set[str]:
     """Recipes `root` runs: its dependencies and the `just X` calls in bodies."""
     known = set(recipes)
     seen: set[str] = set()
@@ -100,7 +101,7 @@ def reachable(recipes: dict, root: str) -> set[str]:
     return seen - {root}
 
 
-def covered(recipes: dict, root: str) -> set[str]:
+def covered(recipes: dict[str, Any], root: str) -> set[str]:
     """`reachable`, plus the pure aggregates whose every dependency is reachable.
 
     `fmt-check` is `fmt-check-rust fmt-check-erlang ...` with no body of its own;
@@ -119,7 +120,7 @@ def covered(recipes: dict, root: str) -> set[str]:
     return reach
 
 
-def job_recipes(workflow: dict, known: set[str]) -> dict[str, set[str]]:
+def job_recipes(workflow: dict[str, Any], known: set[str]) -> dict[str, set[str]]:
     jobs: dict[str, set[str]] = {}
     for job, spec in workflow["jobs"].items():
         found: set[str] = set()
@@ -128,9 +129,7 @@ def job_recipes(workflow: dict, known: set[str]) -> dict[str, set[str]]:
                 found |= recipes_called(step["run"], known)
             uses = step.get("uses", "")
             if uses.startswith("./.github/actions/"):
-                action = yaml.safe_load(
-                    (ROOT / uses[2:] / "action.yml").read_text(encoding="utf-8")
-                )
+                action = core.load_yaml(ROOT / uses[2:] / "action.yml")
                 for sub in action.get("runs", {}).get("steps", []):
                     if "run" in sub:
                         found |= recipes_called(sub["run"], known)
@@ -145,7 +144,7 @@ def windows_ci_roots(justfile_text: str) -> list[str]:
     return m.group(1).split() if m else []
 
 
-def windows_ci_errors(recipes: dict, roots: list[str], table: dict, unix_reach: set[str]) -> list[str]:
+def windows_ci_errors(recipes: dict[str, Any], roots: list[str], table: dict[str, Any], unix_reach: set[str]) -> list[str]:
     """Differences between the Unix and Windows `ci` that nobody wrote down (BT-6048)."""
     errors: list[str] = []
     if not roots:
@@ -184,9 +183,9 @@ def windows_ci_errors(recipes: dict, roots: list[str], table: dict, unix_reach: 
 
 
 def check(
-    recipes: dict,
-    workflow: dict,
-    table: dict,
+    recipes: dict[str, Any],
+    workflow: dict[str, Any],
+    table: dict[str, Any],
     ci_changed_text: str | None = None,
     windows_roots: list[str] | None = None,
 ) -> list[str]:
@@ -253,9 +252,13 @@ def check(
     return errors
 
 
-def main() -> int:
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """No arguments: the repository's Justfile, ci.yml and table are read."""
+
+
+def run(args: argparse.Namespace) -> int:
     recipes = load_recipes()
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = core.load_workflow(WORKFLOW)
     table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
     # A job with no recipe (check-exec-windows) has a row in the shard table but nothing to check here.
     table["jobs"] = {
@@ -266,12 +269,8 @@ def main() -> int:
     justfile = (ROOT / "Justfile").read_text(encoding="utf-8")
     errors = check(recipes, workflow, table, windows_roots=windows_ci_roots(justfile))
     for e in errors:
-        print(f"❌ {e}", file=sys.stderr)
+        core.err(f"❌ {e}")
     if errors:
-        return 1
-    print("✅ ci-recipes: every recipe ci.yml calls is reachable from `just ci` or listed CI-only")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        return core.EXIT_FAIL
+    core.out("✅ ci-recipes: every recipe ci.yml calls is reachable from `just ci` or listed CI-only")
+    return core.EXIT_OK

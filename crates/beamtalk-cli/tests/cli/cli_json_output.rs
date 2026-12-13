@@ -347,6 +347,50 @@ fn check_json_reports_compile_error_with_location_and_exit_1() {
     }
 }
 
+/// BT-6135: two files declare `type Shared` differently and four more files
+/// declare no `Shared`. The collision is a fact about the package, so `check`
+/// reports it once — not once per file that lacks `Shared` — and against the
+/// file that declares the colliding alias, at that alias's own line.
+#[test]
+fn check_json_reports_an_alias_collision_once_in_the_declaring_file() {
+    let project = cli_common::fixture_project();
+    let src = project.path().join("src");
+    std::fs::write(src.join("AliasA.bt"), "type Shared = Integer\n").unwrap();
+    // The colliding declaration sits on line 3, so a diagnostic attributed to
+    // `AliasA.bt` (whose only line is line 1) would be at the wrong place.
+    std::fs::write(
+        src.join("AliasB.bt"),
+        "// the second Shared\n\ntype Shared = String\n",
+    )
+    .unwrap();
+    for i in 0..4 {
+        std::fs::write(
+            src.join(format!("Plain{i}.bt")),
+            format!("Object subclass: Plain{i}\n  foo => {i}\n"),
+        )
+        .unwrap();
+    }
+    let (code, json, _) = run_json(project.path(), &["check", "--format", "json"]);
+    assert_eq!(code, 1, "{json}");
+    let collisions: Vec<&Value> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("collides with another type alias"))
+        })
+        .collect();
+    assert_eq!(collisions.len(), 1, "reported once: {json}");
+    let file = collisions[0]["file"].as_str().unwrap();
+    let line = collisions[0]["line"].as_u64().unwrap();
+    assert!(
+        (file.ends_with("AliasA.bt") && line == 1) || (file.ends_with("AliasB.bt") && line == 3),
+        "the file named is the one declaring the alias the span points at: {file}:{line}"
+    );
+}
+
 #[test]
 fn check_rejects_unknown_format() {
     let project = cli_common::fixture_project();

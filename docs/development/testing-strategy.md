@@ -1232,7 +1232,7 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 
 The rule that keeps ADR 0125 §3.3 true (Dialyzer on every supported major before a
 release claims both): a release is cut only from a commit whose full-window run is
-green. `window-gate` in `release.yml` runs `scripts/ci/otp_window_green.py`, which
+green. `window-gate` in `release.yml` runs `bt-ci otp-window-green` (`scripts/ci/ci_tool/otp_window_green.py`), which
 reads the commit's `ci.yml`, `nightly.yml` and `otp-window.yml` runs (never a pull
 request's) and needs a successful job for each suite on each OTP in the window. If
 any is missing, or the runs cannot be read, `otp-window` runs the window, and
@@ -1374,6 +1374,11 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
+| `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
+| `bt-ci ci-recipes` | `just ci` runs what `ci.yml` runs (`ci-recipes.toml`; `just check-ci-recipes`) | `check_ci_recipes.py` |
+| `bt-ci dependabot` | every composite action directory is listed in `dependabot.yml` | `check_dependabot.py` |
+| `bt-ci nextest-partition FULL SHARD...` | sharded nextest runs cover every test exactly once (`just check-rust-platform-partition`) | `check_nextest_partition.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
 | `bt-ci ci-table shards\|count\|gates\|match\|check` | the reader of `scripts/ci/ci-table.toml` (BT-6086): shard matrices, path gates, and the check that the table agrees with the workflows | the `matches` shell in `changes`, `ci-changed`'s pattern arrays, `linux_rust_shards` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
@@ -1382,12 +1387,37 @@ Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the `gh
 (`EXIT_OK` 0, `EXIT_FAIL` 1, `EXIT_USAGE` 2), `out`/`err`, workflow discovery and YAML
 loading, the tracked-file list and the changed-file list. A new gating check is a module
 with `add_arguments` and `run` registered in `ci_tool/cli.py`; do not add a standalone script.
+A job that runs `bt-ci` after a sparse checkout must list `scripts/ci/bt-ci` and `scripts/ci/ci_tool/`, and importing
+`ci_tool` must read nothing outside the package and need no third-party module (PyYAML loads on first use);
+`ci_tool/tests/test_sparse_checkout.py` enforces both.
 
 Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py`,
-`test_golden_ci_ok.py` and `test_golden_promote_verify.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
-compare exit code, stdout and stderr with `golden.json`, `golden_ci_ok.json` and `golden_promote_verify.json` in that
+`test_golden_ci_ok.py`, `test_golden_promote_verify.py` and `test_golden_gates.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
+compare exit code, stdout and stderr with `golden.json`, `golden_ci_ok.json`, `golden_promote_verify.json` and `golden_gates.json` in that
 directory. Both were recorded from the scripts the tool replaced, so a port is checked to be
 byte-identical.
+
+### What stays in `scripts/ci`
+
+`ci_tool` hosts the gating logic that is Python. Everything else in `scripts/ci` stays, for the
+reason in its row. `ci_tool/tests/test_inventory.py` fails when an entry is not named here, so this
+list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80 after its last batch.
+
+| Entry | Why it stays |
+|---|---|
+| `bt-ci`, `ci_tool` | the tool |
+| `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
+| `just_recipes.py`, `test_just_recipes.py` | the Justfile's recipe bodies (BT-6048), called by recipes; they run commands and decide nothing |
+| `nextest_slowest.py`, `test_nextest_slowest.py`, `threading-mode-histogram.py`, `test_threading_mode_histogram.py`, `vs_elixir_nightly.py`, `test_vs_elixir_nightly.py` | reports for a job summary (a budget is reported, not enforced); no verdict |
+| `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
+| `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py` | lints of repository content (lint levels, tool pins, doc references, environment variables). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
+| `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
+| `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
+| `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
+| `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
+| `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
+| `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
+| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `fixtures` | data the scripts above read |
 
 ### Opt-in CI checks
 

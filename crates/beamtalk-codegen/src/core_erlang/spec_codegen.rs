@@ -1504,6 +1504,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry
     }
@@ -1678,6 +1680,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
@@ -1685,6 +1689,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let result = render(&generate_alias_type_attr(
@@ -1712,6 +1718,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "Alpha".into(),
@@ -1719,6 +1727,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         // Both names must be marked referenced for this test —
@@ -1759,6 +1769,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "Unused".into(),
@@ -1766,6 +1778,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         let referenced = RefCell::new(HashSet::from(["Used".into()]));
@@ -1804,6 +1818,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
@@ -1817,6 +1833,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "Unrelated".into(),
@@ -1824,6 +1842,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         // Only B is directly referenced by the module's own specs.
@@ -1860,6 +1880,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "C".into(),
@@ -1873,6 +1895,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
         registry.register_test_alias(AliasInfo {
             name: "D".into(),
@@ -1886,6 +1910,8 @@ mod tests {
             is_internal: false,
             package: None,
             span: span(),
+
+            file: None,
         });
 
         // Both C and D are directly referenced by the module's own specs.

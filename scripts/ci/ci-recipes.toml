@@ -4,7 +4,7 @@
 # BT-6047: which of the `just` recipes ci.yml runs `just ci` deliberately does not. The job
 # rows (which recipes each ci.yml job runs) moved to scripts/ci/ci-table.toml (BT-6086).
 #
-# `scripts/ci/check_ci_recipes.py` (`just check-ci-recipes`, part of `lint`) fails
+# `bt-ci ci-recipes` (`scripts/ci/ci_tool/ci_recipes.py`, `just check-ci-recipes`, part of `lint`) fails
 # when
 #   * a job row of ci-table.toml differs from what ci.yml (plus the composite actions
 #     it uses) actually calls;

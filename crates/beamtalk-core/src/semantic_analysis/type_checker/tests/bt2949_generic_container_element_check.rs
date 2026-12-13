@@ -315,6 +315,8 @@ fn dictionary_at_put_alias_element_type_expands_and_warns() {
         is_internal: false,
         package: None,
         span: span(),
+
+        file: None,
     });
 
     let mut checker = TypeChecker::new();

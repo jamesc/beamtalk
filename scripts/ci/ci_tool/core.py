@@ -52,12 +52,17 @@ def workflow_files(root: Path) -> list[Path]:
     return sorted((github_dir(root) / "workflows").glob("*.y*ml"))
 
 
-def load_workflow(path: Path) -> dict[Any, Any]:
-    """Parse a workflow with PyYAML (imported here so text-only checks need none)."""
+def load_yaml(path: Path | str) -> dict[Any, Any]:
+    """Parse a YAML file with PyYAML (imported here so text-only checks need none)."""
     import yaml  # type: ignore[import-untyped]  # no stubs on CI runners
 
-    doc: dict[Any, Any] = yaml.safe_load(Path(path).read_text())
+    doc: dict[Any, Any] = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     return doc
+
+
+def load_workflow(path: Path | str) -> dict[Any, Any]:
+    """Parse a workflow file."""
+    return load_yaml(path)
 
 
 def load_jobs(path: Path | str) -> dict[str, Any]:

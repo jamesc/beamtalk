@@ -86,6 +86,8 @@ fn compile_files(
                 .with_protocol_defs(index.all_protocol_defs.clone())
                 .with_protocol_sources(index.all_protocol_sources.clone())
                 .with_aliases(index.all_alias_infos.clone())
+                // As the build does: the collision is reported once, not per file.
+                .with_alias_collisions_reported_by_caller()
                 .into_shared(),
         },
         ..CompileContext::default()
@@ -551,20 +553,17 @@ fn an_alias_edit_rebuilds_only_the_files_that_use_the_alias() {
     );
 }
 
-/// An alias that collides with a class, repeats another alias, or closes a
-/// cycle is reported by every file's alias seeding, so each file must rebuild
-/// to show it (such packages fail to build, so this checks the plan only).
+/// An alias that closes a cycle is reported by every file's alias seeding, so
+/// each file must rebuild to show it (such packages fail to build, so this
+/// checks the plan only).
+///
+/// A name collision (an alias named like a class, or declared twice) is not
+/// here any more: the build reports it once for the package, in the declaring
+/// file (BT-6135), so only the files that name it rebuild. See
+/// `an_alias_collision_rebuilds_only_the_files_that_name_it`.
 #[test]
-fn an_alias_problem_rebuilds_every_file() {
+fn an_alias_cycle_rebuilds_every_file() {
     let problems: &[(&str, Edit)] = &[
-        (
-            "collides with a class",
-            &[("clash.bt", Some("type Leaf = #a | #b\n"))],
-        ),
-        (
-            "duplicate alias",
-            &[("dup.bt", Some("type Direction = #up\n"))],
-        ),
         (
             "self-referential alias",
             &[("cycle.bt", Some("type Loop = Loop | #a\n"))],
@@ -587,5 +586,35 @@ fn an_alias_problem_rebuilds_every_file() {
                 "{label}: {file} reports the problem, so it must rebuild: {rebuilt:?}"
             );
         }
+    }
+}
+
+/// An alias that collides with a class, or repeats another alias, is a
+/// package-level problem reported once in the declaring file (BT-6135), so no
+/// file's cached result carries it: only the files that name the colliding name
+/// rebuild — the package-level report itself is recomputed by every build.
+#[test]
+fn an_alias_collision_rebuilds_only_the_files_that_name_it() {
+    let collisions: &[(&str, Edit, &[&str])] = &[
+        (
+            "collides with a class",
+            &[("clash.bt", Some("type Leaf = #a | #b\n"))],
+            &["clash.bt", "leaf.bt", "user_leaf.bt"],
+        ),
+        (
+            "duplicate alias",
+            &[("dup.bt", Some("type Direction = #up\n"))],
+            &["compass.bt", "dup.bt", "user_alias.bt"],
+        ),
+    ];
+    for (label, edit, expected) in collisions {
+        let pkg = Pkg::new(FIXTURE);
+        build(&pkg);
+        let rebuilt = rebuilt_by(&pkg, edit);
+        assert_eq!(
+            rebuilt,
+            expected.iter().map(|f| (*f).to_string()).collect(),
+            "{label}: only the declaring files and the files naming the colliding name rebuild"
+        );
     }
 }
