@@ -1568,7 +1568,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
     for ((pkg_root, pkg), inputs) in pipeline
         .discovered_packages
         .iter()
-        .zip(&pipeline.package_inputs)
+        .zip(&mut pipeline.package_inputs)
     {
         let pkg_layout = BuildLayout::new(pkg_root);
         let ebin_dir = pkg_layout.ebin_dir();
@@ -1591,6 +1591,13 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 pkg.name
             )
         })?;
+        // A dependency resolve that failed at the start of the run is retried
+        // here and fails hard, as the clash check always did.
+        inputs
+            .resolve_again_if_failed(env, &build_options)
+            .wrap_err_with(|| {
+                format!("Failed to resolve dependencies of package '{}'", pkg.name)
+            })?;
         reject_test_class_clashes(pkg_root, &inputs.resolved_deps).wrap_err_with(|| {
             format!(
                 "Test classes of package '{}' clash with its dependencies",

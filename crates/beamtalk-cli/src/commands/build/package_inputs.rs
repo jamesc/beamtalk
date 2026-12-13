@@ -158,6 +158,9 @@ pub(crate) struct PackageCompileInputs {
     /// later steps (the post-build native refresh, the test-class clash check)
     /// do not resolve them again.
     pub(crate) resolved_deps: Vec<ResolvedDependency>,
+    /// Resolving `resolved_deps` failed in [`Self::for_package`], so it is empty
+    /// for that reason; [`Self::resolve_again_if_failed`] retries it.
+    resolve_failed: bool,
     /// The `src/` class → module and class → superclass indexes; `None` when
     /// `src/` could not be scanned.
     pub(crate) source_index: Option<ClassIndexPair>,
@@ -185,9 +188,11 @@ impl PackageCompileInputs {
         options: &beamtalk_core::CompilerOptions,
         scope: NativeScope,
     ) -> Self {
+        let mut resolve_failed = false;
         let resolved_deps = match crate::commands::deps::ensure_deps_resolved(env, root, options) {
             Ok(deps) => deps,
             Err(e) => {
+                resolve_failed = true;
                 warn!(
                     error = %e,
                     "Failed to resolve dependencies for the package compile inputs; \
@@ -233,6 +238,7 @@ impl PackageCompileInputs {
         let mut inputs = Self {
             root: root.to_owned(),
             resolved_deps,
+            resolve_failed,
             source_index,
             source_class_infos,
             source_alias_infos,
@@ -243,6 +249,23 @@ impl PackageCompileInputs {
         };
         inputs.refresh_native(scope);
         inputs
+    }
+
+    /// Resolves the dependencies again when the first attempt in
+    /// [`Self::for_package`] failed, returning the error if it fails again, so
+    /// a failure that start-of-run warned about is still reported hard where a
+    /// check needs the dependencies (the test-class clash check, BT-5800).
+    pub(crate) fn resolve_again_if_failed(
+        &mut self,
+        env: &Env,
+        options: &beamtalk_core::CompilerOptions,
+    ) -> miette::Result<()> {
+        if self.resolve_failed {
+            self.resolved_deps =
+                crate::commands::deps::ensure_deps_resolved(env, &self.root, options)?;
+            self.resolve_failed = false;
+        }
+        Ok(())
     }
 
     /// Recomputes the inputs that read compiled native and dependency output
