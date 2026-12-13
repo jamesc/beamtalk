@@ -156,6 +156,53 @@ impl CoreErlangGenerator {
         self.with_actor_closure(|this| this.generate_block_fun(block))
     }
 
+    /// BT-6094: lowers `expr`, the condition or body of a loop the method runs
+    /// in place (`whileTrue:`, `repeat`, ...). Such a block never leaves the
+    /// method, so in a cell-mode method body it is not an actor closure: its
+    /// field accesses use the inline cell form of straight-line method code
+    /// (ADR 0156), with no creation-time capture and no per-iteration
+    /// `get/3` / `put/3` through the runtime API. Anywhere else (a closure in
+    /// a method, a class method, a non-literal block) it lowers as
+    /// [`Self::expression_doc`] does. The in-place path calls `generate_block_fun`
+    /// directly, so it skips `lower_expression`'s `current_send_span` swap
+    /// (BT-4366) and precompiled-subexpression lookup: a block literal is never
+    /// precompiled and each statement sets its own span, so only the
+    /// annotations at the block-fun level carry the loop send's line.
+    ///
+    /// `construct` and `block` name the loop and the slot (`"condition"` or
+    /// `"body"`) for the verifier: a block that is lowered here in a cell-mode
+    /// method body and still carries a closure capture is reported as
+    /// [`VerifyError::InlinedLoopBlockOnApiPath`].
+    pub(in crate::core_erlang) fn inlined_block_doc(
+        &mut self,
+        expr: &Expression,
+        construct: &'static str,
+        block_slot: &'static str,
+    ) -> Result<Document<'static>> {
+        let Expression::Block(block) = expr else {
+            return self.expression_doc(expr);
+        };
+        if !self.in_method_cell_mode() {
+            return self.expression_doc(expr);
+        }
+        let doc = if fault!(InlinedLoopBlockAsClosure) {
+            self.generate_block(block)?
+        } else {
+            self.generate_block_fun(block)?
+        };
+        let errors: Vec<_> = crate::core_erlang::threaded_ir::verify_inlined_loop_block(
+            &doc, construct, block_slot, block.span,
+        )
+        .into_iter()
+        .collect();
+        self.report_threaded_ir_verify_errors(
+            &errors,
+            "inlined loop block lowered on the actor-closure API path",
+            block.span,
+        );
+        Ok(doc)
+    }
+
     /// The `fun` of [`Self::generate_block`], a plain `fun` or the unrun closure of a writing block.
     fn generate_block_fun(&mut self, block: &Block) -> Result<Document<'static>> {
         use crate::core_erlang::block_analysis::analyze_block;

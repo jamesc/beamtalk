@@ -1,0 +1,18 @@
+on:
+  push:
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'crates/x/src/build_stdlib/mod.rs'
+      - docs/a.md   # trailing comment
+    branches: [main]
+jobs:
+  changes:
+    steps:
+      - run: |
+          core=$(flag matches \
+            'crates/x/src/build_stdlib/*' \
+            Justfile)
+          matches() {
+            local path
+          }

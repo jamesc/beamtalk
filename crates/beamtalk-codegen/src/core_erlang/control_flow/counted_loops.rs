@@ -94,7 +94,7 @@ impl CoreErlangGenerator {
 
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
         let body_var = self.fresh_temp_var("BodyFun");
-        let body_code = self.expression_doc(body)?;
+        let body_code = self.inlined_block_doc(body, "repeat", "body")?;
         Ok(docvec![
             "letrec ",
             leaf::fname(loop_fn.clone(), 0),

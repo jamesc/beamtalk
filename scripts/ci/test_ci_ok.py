@@ -155,5 +155,38 @@ class Structure(unittest.TestCase):
         self.assertEqual(c.verdict(docs_only, jobs), ["docs-checks: skipped"])
 
 
+ROOT = Path(c.__file__).resolve().parents[2]
+FULL_ENV_JOBS = ("test-install", "test-cluster", "test-cli-slow")
+
+
+class FullEnvironmentJobs(unittest.TestCase):
+    """BT-6049: the full-environment jobs are not per-PR jobs and not required checks."""
+
+    def setUp(self):
+        self.ci = c.load_jobs(ROOT / ".github/workflows/ci.yml")
+        self.full = c.load_jobs(ROOT / ".github/workflows/full-env.yml")
+
+    def test_ci_yml_has_none_of_them_so_ci_ok_cannot_require_them(self):
+        needed = set(c.needs_of(self.ci[c.JOB]))
+        for name in FULL_ENV_JOBS:
+            self.assertNotIn(name, self.ci, f"{name} is a per-PR job in ci.yml again")
+            self.assertNotIn(name, needed, f"ci-ok requires {name}")
+
+    def test_full_env_workflow_has_them_gated_on_the_ci_uat_label_for_a_pr(self):
+        self.assertEqual(sorted(self.full), sorted(FULL_ENV_JOBS))
+        for name, job in self.full.items():
+            cond = str(job.get("if", ""))
+            self.assertIn("github.event_name != 'pull_request'", cond, name)
+            self.assertIn("'ci:uat'", cond, name)
+
+    def test_nightly_runs_the_workflow_without_a_second_install_run(self):
+        nightly = c.load_jobs(ROOT / ".github/workflows/nightly.yml")
+        job = nightly["full-env"]
+        self.assertEqual(job["uses"], "./.github/workflows/full-env.yml")
+        self.assertIs(job["with"]["skip_install"], True)
+        self.assertIn("'ci:uat'", str(self.full["test-install"]["if"]))
+        self.assertIn("skip_install", str(self.full["test-install"]["if"]))
+
+
 if __name__ == "__main__":
     unittest.main()

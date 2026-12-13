@@ -20,10 +20,10 @@ name: CI
 # (BT-5086): `ci-ok`, the one check branch protection should require, must exist
 # on every PR, and GitHub documents a required check from a workflow skipped by
 # path filtering as stuck "Pending". The `changes` job applies the SAME list to
-# the PR's changed files (scripts/ci/ci_code_filter.py reads it from here; it
+# the PR's changed files (`bt-ci code-filter` (scripts/ci/ci_tool) reads it from here; it
 # yields the `code` output) and every code job is gated on `code`, so a PR that
 # the filter would have skipped runs only `changes` and `ci-ok`.
-# test_ci_code_filter.py pins that list to the former pull_request list.
+# ci_tool/tests/test_code_filter.py pins that list to the former pull_request list.
 on:
   push:
     branches: [main]
@@ -133,8 +133,10 @@ jobs:
       # test-rust runs the corpus-tier fixture readers (BT-5033).
       fixture_readers: ${{ steps.filter.outputs.fixture_readers }}
       # examples/cluster, the distribution runtime modules or the actor send
-      # path changed: test-cluster runs the three-node end-to-end scenario
-      # (BT-5143). Always true on a push to main.
+      # path changed (BT-5143). No job reads it since BT-6049 moved test-cluster
+      # to full-env.yml, which runs it on the `ci:uat` label whatever the diff
+      # is; `just lint-cluster-gate` still checks the filter's patterns. Always
+      # true on a push to main.
       cluster: ${{ steps.filter.outputs.cluster }}
       # scripts/ci/corpus-gate.sh matches the combined change of a merge-queue
       # entry (BT-5915): test-corpus runs. Computed only for merge_group; fails
@@ -224,7 +226,7 @@ jobs:
           changed="$(git diff --name-only --no-renames "$base" HEAD)" || fail_safe "cannot diff against $base"
 
           # Docs-only PRs (every changed path excluded by the `push` list) skip the code jobs.
-          code=$(printf '%s\n' "$changed" | python3 scripts/ci/ci_code_filter.py .github/workflows/ci.yml)
+          code=$(printf '%s\n' "$changed" | python3 scripts/ci/bt-ci code-filter .github/workflows/ci.yml)
 
           # matches PATTERN...: true when any changed path matches a shell glob
           # (`*` crosses `/`, so `dir/*` is a prefix match).
@@ -596,6 +598,14 @@ jobs:
       - name: Shards cover every test once (BT-6076)
         if: matrix.shard == 2
         run: just check-rust-linux-partition
+
+      # BT-6049: the fast tier leaves out the slow `beamtalk-cli` end-to-end tests
+      # by name (`slow_cli_test_names`, run by full-env.yml). A renamed test would
+      # drop back into the fast tier unnoticed; this fails on a name that matches
+      # no test.
+      - name: Slow CLI tier names match tests (BT-6049)
+        if: matrix.shard == 2
+        run: just check-slow-cli-tier
 
       # BT-5033: the corpus tier is corpus.yml's and runs on a PR only with the
       # `ci:corpus` label, but its tests that read the runtime's shared
@@ -1034,66 +1044,13 @@ jobs:
             cat "$f"
           done
 
-  # ─── Multi-node example, end to end (BT-5143) ──────────────────────────
-  # examples/cluster runs on three release nodes on this runner: remote spawn,
-  # sync sends and casts, Values on the wire, a cluster-wide name, NodeUp /
-  # NodeDown, and a worker node halted mid-call with its job reassigned. The
-  # script removes every node it starts and fails if one is left running or
-  # registered with epmd. `timeout` bounds the whole job; the scenario itself
-  # is bounded to 120 s inside the script.
-  test-cluster:
-    needs: changes
-    if: needs.changes.outputs.cluster == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
-
-      - name: Build
-        run: just build
-
-      - name: Three-node cluster scenario
-        run: just test-cluster
-
-      - name: Dump epmd state on failure
-        if: failure()
-        run: epmd -names || true
-
-  # ─── Installed-layout smoke test from a clean checkout (BT-4119) ───────
-  # `just install` once shipped no stdlib class beams (bt@stdlib@*) from a
-  # fresh checkout, and nothing caught it: `just test-install` only ran in
-  # edge/nightly/release. This job runs it on every PR from the fresh actions
-  # checkout. It deliberately restores no runtime/_build cache, so the build is
-  # a clean-checkout build (an old _build could hide exactly this class of
-  # bug). Cost: a release build plus the debug build `build-stdlib` uses
-  # (~15-20 min cold, less with the Rust cache), in parallel with the other
-  # jobs, so it adds runner time but little wall-clock. Linux only;
-  # ci-platforms.yml and release/nightly cover the other OSes.
-  test-install:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache-key-prefix: install
-
-      - name: Smoke test install (clean checkout)
-        run: just test-install
+  # ─── Full-environment jobs: not here (BT-6049) ─────────────────────────
+  # `test-cluster` (the three-node examples/cluster run, BT-5143) and
+  # `test-install` (the installed-layout smoke test from a clean checkout,
+  # BT-4119) need a full environment, and beamtalk-uat's J5 and J1/J2 assert
+  # most of what they do against the published bundle. They are no longer
+  # per-PR jobs and not required checks: `full-env.yml` runs them on a push to
+  # main, in the nightly and on a PR that carries `ci:uat`.
 
   # ─── Single required check (BT-5086) ───────────────────────────────────
   # Branch protection should require this one job. `if: always()` makes it run
@@ -1108,7 +1065,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b, test-cluster, test-install]
+    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

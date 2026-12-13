@@ -36,16 +36,20 @@ new sockets outright.
 
 The handler takes a pre-auth slot in `websocket_init/1` and gives back
 whatever it holds in `terminate/3` (both run in the process that owns the
-socket). A count is reserved by an atomic compare-and-set on its counter
-(`ets:select_replace/2`), so two sockets racing for the last slot cannot both
-lose (or both win), and a refusal never overshoots the limit. Rows are keyed by
-pid; a handler killed without running `terminate/3` would leak its row, so a
-full budget first prunes rows whose pid is dead. A handler killed from
-outside in the instant between reserving its count and inserting its row
-leaves one count with no row, which pruning cannot see; the budget is then one
-slot smaller until the table's owner restarts. That needs an external
-`exit(Pid, kill)` landing between two consecutive ETS calls, and costs one
-slot, so it is accepted rather than reconciled under concurrent reservations.
+socket). A pre-auth slot *is* its row (keyed by pid), and the pre-auth count
+is the number of those rows, so the count and the rows cannot disagree: a
+socket is counted from the instant its row is in, and a handler killed without
+running `terminate/3` leaves a dead row; it is dropped when a newcomer finds
+the budget over (`prune_dead/0`). A socket inserts its row first and only then
+checks the budget; if it is over, it evicts the oldest *other* unauthenticated
+rows, recounting after each, until the budget holds again. Concurrent
+newcomers share the excess between them and each recount sees the others'
+work, so no newcomer is left with a victim list a rival has already emptied: a
+socket is never refused for want of a victim (BT-6133). Evictors take turns,
+so the excess is evicted exactly once. The authenticated budget is a counter
+reserved by an atomic compare-and-set (`ets:select_replace/2`), so two sockets
+racing for the last slot cannot both lose (or both win), and a refusal never
+overshoots the limit.
 
 The table is owned by `beamtalk_repl_server` (`new/0`). If that process
 restarts, the table is recreated empty while old handlers may live on, so a
@@ -77,7 +81,7 @@ new() ->
     case ets:whereis(?TABLE) of
         undefined ->
             ?TABLE = ets:new(?TABLE, [named_table, public, set, {write_concurrency, true}]),
-            true = ets:insert(?TABLE, [{{count, pre_auth}, 0}, {{count, authenticated}, 0}]),
+            true = ets:insert(?TABLE, {{count, authenticated}, 0}),
             ok;
         _ ->
             ok
@@ -106,18 +110,23 @@ count() ->
 
 -doc "Live WebSocket connections holding a slot in one budget.".
 -spec count(class()) -> non_neg_integer().
-count(Class) ->
+count(pre_auth) ->
     case ets:whereis(?TABLE) of
         undefined -> 0;
-        _ -> ets:lookup_element(?TABLE, {count, Class}, 2, 0)
+        _ -> ets:select_count(?TABLE, [{{'$1', pre_auth, '_'}, [{is_pid, '$1'}], [true]}])
+    end;
+count(authenticated) ->
+    case ets:whereis(?TABLE) of
+        undefined -> 0;
+        _ -> ets:lookup_element(?TABLE, {count, authenticated}, 2, 0)
     end.
 
 -doc """
 Take a pre-auth slot for the calling process. When the pre-auth budget is
-full this evicts the oldest unauthenticated holder; it is
-`{error, at_capacity}` only when there is none to evict.
+full this evicts the oldest other unauthenticated holder, so it always
+succeeds: a pre-auth socket is never refused (BT-6133).
 """.
--spec acquire() -> ok | {error, at_capacity}.
+-spec acquire() -> ok.
 acquire() ->
     case ets:whereis(?TABLE) of
         undefined ->
@@ -125,9 +134,11 @@ acquire() ->
             %% nothing to count against.
             ok;
         _ ->
-            case take_slot(pre_auth, preauth_limit()) of
-                ok -> ok;
-                {error, at_capacity} -> evict_oldest_preauth()
+            true = ets:insert(?TABLE, {self(), pre_auth, stamp()}),
+            Limit = preauth_limit(),
+            case count(pre_auth) > Limit of
+                true -> trim_preauth(Limit);
+                false -> ok
             end
     end.
 
@@ -136,8 +147,8 @@ Move the calling process from the pre-auth budget to the authenticated one,
 after a successful auth. `{error, at_capacity}` when the authenticated budget
 is full; the caller then keeps nothing it must release beyond `release/0`.
 A caller whose pre-auth slot was taken by an eviction while its auth was in
-flight is still admitted (BT-5744): the evictor keeps the pre-auth count, and
-the caller gets an authenticated row of its own.
+flight is still admitted (BT-5744): the caller gets an authenticated row of
+its own.
 """.
 -spec promote() -> ok | {error, at_capacity}.
 promote() ->
@@ -150,7 +161,7 @@ promote() ->
                     {error, at_capacity};
                 ok ->
                     %% Only a pre-auth row moves. An evictor may have taken it
-                    %% (and its count) while this auth was in flight: the
+                    %% while this auth was in flight: the
                     %% socket authenticated all the same, so it gets a fresh
                     %% authenticated row for the count just reserved.
                     Self = self(),
@@ -160,7 +171,6 @@ promote() ->
                         ])
                     of
                         1 ->
-                            _ = ets:update_counter(?TABLE, {count, pre_auth}, -1),
                             ok;
                         0 ->
                             Row = {Self, authenticated, stamp()},
@@ -205,17 +215,7 @@ monitor_owner() ->
 
 %%% Internal
 
-%% Reserve a count in `Class` and record the caller's row.
-take_slot(Class, Limit) ->
-    case reserve(Class, Limit) of
-        ok ->
-            true = ets:insert(?TABLE, {self(), Class, stamp()}),
-            ok;
-        Error ->
-            Error
-    end.
-
-%% Atomic: the counter is the only arbiter, so two callers racing for the
+%% Authenticated budget only. Atomic: the counter is the only arbiter, so two callers racing for the
 %% last slot get exactly one `ok`. Over the limit, prune dead holders once
 %% and try again.
 reserve(Class, Limit) ->
@@ -241,12 +241,15 @@ try_reserve(Class, Limit) ->
         0 -> full
     end.
 
-%% Remove `Pid`'s row and give its count back. `ets:take/2` is atomic, so a
+%% Remove `Pid`'s row and give its authenticated count back (a pre-auth slot
+%% is only its row). `ets:take/2` is atomic, so a
 %% row is counted down exactly once whoever removes it.
 drop_row(Pid) ->
     case ets:take(?TABLE, Pid) of
-        [{Pid, Class, _Stamp}] ->
-            _ = ets:update_counter(?TABLE, {count, Class}, -1),
+        [{Pid, authenticated, _Stamp}] ->
+            _ = ets:update_counter(?TABLE, {count, authenticated}, -1),
+            ok;
+        [{Pid, pre_auth, _Stamp}] ->
             ok;
         [] ->
             ok
@@ -273,27 +276,70 @@ prune_dead() ->
 stamp() ->
     erlang:unique_integer([monotonic]).
 
-%% The pre-auth budget is full: hand the oldest unauthenticated holder's slot
-%% to the caller. The conditional delete only matches a row still in
-%% `pre_auth`, so a holder that has just authenticated is never evicted, and
-%% two evictors never take the same row.
-evict_oldest_preauth() ->
+%% The pre-auth budget is over: evict the oldest *other* unauthenticated row,
+%% and recount, until it holds. Evictors take turns (`lock_evictions/0`) and
+%% the count is taken afresh after every eviction, so the excess is evicted
+%% exactly once and no victim list goes stale. The
+%% delete only matches a row still in `pre_auth`, so a holder that has just
+%% authenticated is never evicted, and two evictors never take the same row.
+%% The caller's own row is never a victim, and an over-budget table holds at
+%% least `limit` rows besides it, so there is always one to take.
+trim_preauth(Limit) ->
+    lock_evictions(),
+    try
+        prune_dead(),
+        evict_until(Limit)
+    after
+        ets:delete_object(?TABLE, {evict_lock, self()})
+    end.
+
+%% One evictor at a time. Without this, two evictors that both saw the same
+%% excess each took a victim and the budget ended one short (found by running
+%% the flood test 50 times under load). The section holds a few ETS calls and
+%% never blocks, so a waiter only yields until the holder is done; a holder
+%% that died inside it is dropped by the next waiter.
+lock_evictions() ->
+    case ets:insert_new(?TABLE, {evict_lock, self()}) of
+        true ->
+            ok;
+        false ->
+            case ets:lookup(?TABLE, evict_lock) of
+                [{evict_lock, Holder}] ->
+                    case is_process_alive(Holder) of
+                        true -> erlang:yield();
+                        false -> ets:delete_object(?TABLE, {evict_lock, Holder})
+                    end;
+                [] ->
+                    ok
+            end,
+            lock_evictions()
+    end.
+
+evict_until(Limit) ->
+    case count(pre_auth) > Limit of
+        false ->
+            ok;
+        true ->
+            _ = evict_oldest_other(),
+            evict_until(Limit)
+    end.
+
+evict_oldest_other() ->
+    Self = self(),
     Candidates = lists:sort(
-        ets:select(?TABLE, [{{'$1', pre_auth, '$2'}, [{is_pid, '$1'}], [{{'$2', '$1'}}]}])
+        ets:select(?TABLE, [
+            {{'$1', pre_auth, '$2'}, [{is_pid, '$1'}, {'=/=', '$1', Self}], [{{'$2', '$1'}}]}
+        ])
     ),
     evict_first(Candidates).
 
 evict_first([]) ->
-    {error, at_capacity};
-evict_first([{_Stamp, Victim} | Rest]) when Victim =:= self() ->
-    evict_first(Rest);
+    none;
 evict_first([{_Stamp, Victim} | Rest]) ->
     case ets:select_delete(?TABLE, [{{Victim, pre_auth, '_'}, [], [true]}]) of
         1 ->
-            %% The count is unchanged: the slot passes from Victim to us.
-            true = ets:insert(?TABLE, {self(), pre_auth, stamp()}),
             Victim ! {?MODULE, evicted},
-            ok;
+            Victim;
         0 ->
             evict_first(Rest)
     end.

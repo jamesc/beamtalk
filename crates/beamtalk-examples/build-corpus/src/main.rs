@@ -580,7 +580,7 @@ mod tests {
     /// source must be re-included after `!docs/**` in `ci.yml`'s one `paths:`
     /// list (the `push` trigger's). A `pull_request` always starts `ci.yml`
     /// (BT-5086) and its `changes` job applies that same list to the PR's
-    /// files (`scripts/ci/ci_code_filter.py`), so the `pull_request` trigger
+    /// files (`bt-ci code-filter`, `scripts/ci/ci_tool`), so the `pull_request` trigger
     /// must not carry a second, diverging `paths:` list.
     #[test]
     fn docs_corpus_sources_trigger_full_ci() {

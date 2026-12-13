@@ -92,5 +92,47 @@ class CheckCiRecipes(unittest.TestCase):
         self.assertTrue(any("named by `ci-changed`" in e for e in c.check(recipes, WF, table)))
 
 
+class WindowsCi(unittest.TestCase):
+    """BT-6048: the Windows `ci` list and the Unix one cannot drift silently."""
+
+    def table(self, groups):
+        return dict(TABLE, windows_ci_skips=groups)
+
+    def errors(self, roots, groups):
+        return c.check(RECIPES, WF, self.table(groups), windows_roots=roots)
+
+    def test_roots_are_read_from_the_windows_ci_recipe(self):
+        text = "[unix]\nci: build\n\n[windows]\nci: build lint test-a\n\n[windows]\nci-changed: ci\n"
+        self.assertEqual(c.windows_ci_roots(text), ["build", "lint", "test-a"])
+        self.assertEqual(c.windows_ci_roots("[unix]\nci: build\n"), [])
+
+    def test_a_skip_group_with_a_reason_covers_what_windows_leaves_out(self):
+        groups = [{"reason": "Linux only", "recipes": ["test-b"]}]
+        self.assertEqual(self.errors(["build", "lint", "test-a", "fmt"], groups), [])
+
+    def test_an_unlisted_difference_fails(self):
+        errs = self.errors(["build", "lint", "test-a", "fmt"], [])
+        self.assertTrue(any("`test-b`" in e and "Windows" in e for e in errs))
+
+    def test_a_skip_needs_a_reason(self):
+        errs = self.errors(["build", "lint", "test-a", "fmt"], [{"reason": " ", "recipes": ["test-b"]}])
+        self.assertTrue(any("no reason" in e for e in errs))
+
+    def test_a_stale_skip_fails(self):
+        base = ["build", "lint", "test-a", "test-b", "fmt"]
+        errs = self.errors(base, [{"reason": "r", "recipes": ["test-b", "nope"]}])
+        self.assertTrue(any("`test-b` is reached by the Windows" in e for e in errs))
+        self.assertTrue(any("`nope` is not a recipe" in e for e in errs))
+        errs = self.errors(base, [{"reason": "r", "recipes": ["test-extra"]}])
+        self.assertTrue(any("`test-extra` is not reached by the Unix" in e for e in errs))
+
+    def test_windows_may_not_run_what_unix_does_not(self):
+        errs = self.errors(["build", "lint", "test-a", "test-b", "fmt", "test-extra"], [])
+        self.assertTrue(any("`test-extra`" in e and "Unix `ci` does not reach" in e for e in errs))
+
+    def test_a_missing_windows_ci_recipe_fails(self):
+        self.assertTrue(any("no `[windows]`" in e for e in self.errors([], [])))
+
+
 if __name__ == "__main__":
     unittest.main()

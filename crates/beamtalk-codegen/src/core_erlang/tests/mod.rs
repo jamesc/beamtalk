@@ -563,6 +563,7 @@ mod fresh_temp_namespace;
 mod gen_server;
 mod guard_returns;
 mod inline_block_local_in_loop_corpus;
+mod inlined_loop_cell_corpus;
 mod keyed_fold_corpus;
 mod late_field_operand_order;
 mod late_field_operand_order_corpus;

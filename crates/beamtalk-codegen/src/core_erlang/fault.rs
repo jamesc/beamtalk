@@ -205,6 +205,11 @@ mod registry {
         /// parameter), the shape the planner guard used to hide
         /// (`DirectParamsFamilyNotCarried`).
         DropLetrecFamilyParam,
+        /// BT-6094: the condition and body of a loop a cell-mode method runs in
+        /// place lower as actor closures, as before BT-6094 (a `take()` capture
+        /// and the runtime API path on every iteration;
+        /// `InlinedLoopBlockOnApiPath`).
+        InlinedLoopBlockAsClosure,
         /// BT-4116: a gate-slot-free single-local `do:` fold repacks its
         /// accumulator as a one-element tuple while its mode unpacks a bare
         /// value (`FoldAccShapeMismatch`).

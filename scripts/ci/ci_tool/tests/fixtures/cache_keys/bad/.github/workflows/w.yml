@@ -1,0 +1,17 @@
+jobs:
+  a:
+    steps:
+      - uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-erlang-${{ hashFiles('a', 'b') }}-beam-${{ hashFiles('t') }}
+          restore-keys: |
+            ${{ runner.os }}-erlang-${{ hashFiles('a') }}-beam-${{ hashFiles('t') }}
+            ${{ runner.os }}-erlang-beam-${{ hashFiles('t') }}-
+      - uses: actions/cache@v4
+        with:
+          key: a-b-c
+          restore-keys: a-x
+      - uses: actions/cache@v4
+        with:
+          key: a-b-c
+          restore-keys: a-b

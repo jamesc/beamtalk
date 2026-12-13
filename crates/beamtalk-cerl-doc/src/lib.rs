@@ -272,6 +272,49 @@ impl Document<'_> {
         matches!(self, Document::Annotated(_))
     }
 
+    /// The first `want` non-empty text leaves of this document, in order,
+    /// without rendering it (BT-6094). The answer is always a prefix of the
+    /// rendered text: `Nest`, `Group` and `Annotated` render their inner
+    /// document verbatim, so the walk descends through them, while a `Line` or
+    /// a `Break` renders text that depends on the layout, so the walk stops
+    /// there (a shorter answer than `want` means the head ended). A verifier
+    /// that only needs the head of a lowered block reads it here in
+    /// O(`want`) rather than pretty-printing the whole block; it never names
+    /// the `Owned` backing variant.
+    #[must_use]
+    pub fn leading_leaves(&self, want: usize) -> Vec<&str> {
+        /// Pushes leaves of `doc` until `want` are held; `false` once the
+        /// walk must stop (enough leaves, or text it cannot read unrendered).
+        fn walk<'d>(doc: &'d Document<'_>, out: &mut Vec<&'d str>, want: usize) -> bool {
+            if out.len() >= want {
+                return false;
+            }
+            match doc {
+                Document::Str(s) => {
+                    if !s.is_empty() {
+                        out.push(s);
+                    }
+                    out.len() < want
+                }
+                Document::Owned(s) => {
+                    if !s.is_empty() {
+                        out.push(s);
+                    }
+                    out.len() < want
+                }
+                Document::Nest(_, inner) | Document::Group(inner) | Document::Annotated(inner) => {
+                    walk(inner, out, want)
+                }
+                Document::Vec(parts) => parts.iter().all(|part| walk(part, out, want)),
+                Document::Nil => true,
+                Document::Line | Document::Break { .. } => false,
+            }
+        }
+        let mut out = Vec::with_capacity(want);
+        walk(self, &mut out, want);
+        out
+    }
+
     /// Renders the document to a string using the default line width.
     ///
     /// Uses the Wadler-Lindig algorithm: `Group` nodes are rendered flat when
@@ -471,6 +514,42 @@ fn write_indent(output: &mut String, indent: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leading_leaves_is_a_prefix_of_the_rendered_text() {
+        // Transparent wrappers are descended through, in order.
+        let wrapped = Document::Vec(vec![
+            Document::Group(Box::new(Document::Str("let "))),
+            Document::Annotated(Box::new(Document::Nest(
+                2,
+                Box::new(Document::Vec(vec![
+                    Document::Nil,
+                    leaf::var("_ASCapture@1"),
+                ])),
+            ))),
+            Document::Str(" = "),
+        ]);
+        assert_eq!(wrapped.leading_leaves(2), vec!["let ", "_ASCapture@1"]);
+        assert_eq!(
+            wrapped.leading_leaves(5),
+            vec!["let ", "_ASCapture@1", " = "]
+        );
+        // A layout-dependent leaf ends the prefix: nothing after it is returned.
+        let broken = Document::Vec(vec![
+            Document::Str("a"),
+            Document::Break {
+                broken: "\n",
+                unbroken: " ",
+            },
+            Document::Str("b"),
+        ]);
+        assert_eq!(broken.leading_leaves(3), vec!["a"]);
+        let lined = Document::Vec(vec![Document::Line, Document::Str("late")]);
+        assert!(lined.leading_leaves(1).is_empty());
+        // Every answer is a prefix of the rendering.
+        let rendered = wrapped.to_pretty_string();
+        assert!(rendered.starts_with(&wrapped.leading_leaves(2).concat()));
+    }
 
     #[test]
     fn str_document() {

@@ -1,0 +1,6 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'lookupLiteral'/1 = fun (Self) ->
+call 'beamtalk_method_resolver':'resolve'('Counter', 'increment')

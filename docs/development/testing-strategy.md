@@ -9,7 +9,7 @@ Beamtalk uses a multi-layered testing strategy covering the Rust compiler, Erlan
 | Layer | Technology | Location | Purpose |
 |-------|------------|----------|---------|
 | Unit Tests | Rust `#[test]` | `crates/*/src/*.rs` | Test individual functions and modules |
-| Snapshot Tests | insta | `test-package-compiler/` | Validate lexer, parser, and codegen output |
+| Snapshot Tests | insta | `test-package-compiler/` | Validate parser and semantic output, and one function or clause of the generated Core Erlang |
 | Compilation Tests | erlc | `test-package-compiler/` | Verify generated Core Erlang compiles |
 | **Stdlib Tests** | **EUnit (compiled)** | **`stdlib/bootstrap-test/*.btscript`** | **Bootstrap primitive validation (no REPL needed)** |
 | **BUnit Tests** | **EUnit (TestCase)** | **`stdlib/test/*.bt`** | **Language feature tests via TestCase (`beamtalk test`)** |
@@ -293,7 +293,7 @@ fn test_generate_literal_integer() {
 
 ### 2. Compiler Snapshot Tests
 
-Snapshot tests validate the compiler's output at each stage. Changes are reviewed in PRs.
+Snapshot tests validate the compiler's output at the parse and analysis stages, and pin the *one* function or clause of Core Erlang that a case exists to exercise. Changes are reviewed in PRs.
 
 **Location:** `test-package-compiler/`
 
@@ -304,10 +304,22 @@ Snapshot tests validate the compiler's output at each stage. Changes are reviewe
 **Generated tests per case:**
 | Test | Snapshot File | Purpose |
 |------|---------------|---------|
-| `test_{case}_lexer` | `*_lexer.snap` | Token stream from lexer |
-| `test_{case}_parser` | `*_parser.snap` | AST structure from parser |
-| `test_{case}_codegen` | `*_codegen.snap` | Generated Core Erlang |
+| `test_{case}_parser` | none (round trip), `*_parser_diagnostics.snap`, or `*_parser.snap` | Parse → unparse → re-parse round trip; a compact diagnostics snapshot for cases with parse errors; the full AST dump only for the `PARSER_DUMP_CASES` that exercise error recovery |
+| `test_{case}_semantic` | `*_semantic.snap` (only if the case has errors) | Semantic error diagnostics |
+| `test_{case}_codegen` | see below | Generated Core Erlang |
 | `test_{case}_compiles` | (none) | Verifies `erlc +from_core` succeeds |
+
+There is deliberately **no lexer snapshot**: the lexer is covered by unit and property tests in `beamtalk-core`.
+
+**Codegen tests are targeted, not whole-file (BT-6050).** A whole-module Core Erlang snapshot is 20-170 KB, almost all of it runtime boilerplate every module shares. Almost any codegen change rewrote dozens of them, nobody could read the diff, and they were accepted unread. A case therefore does one of:
+
+- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function or `dispatch/4` clause the case exists to pin (`Core::function`, `Core::dispatch_clause`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
+- **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
+- **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
+
+A case that has targeted assertions must not keep a `_codegen.snap`; `test_{case}_codegen` fails if one is left behind. A case not yet converted still has its whole-file snapshot (the conversion is landing in batches).
+
+**Whole-output regression is `just core-diff`'s job**, not a snapshot's: it compares the generated `.core` for the whole corpus between a base and a branch (see [§7b Corpus `.core` diff harness](#7b-corpus-core-diff-harness-bt-3509)). Reach for a targeted assertion when a behaviour needs a *named* guard, and for `core-diff` when you want to know what a refactor changed.
 
 **Adding a new test case:**
 ```bash
@@ -359,7 +371,7 @@ These tests verify that generated Core Erlang actually compiles with `erlc`.
 `erlc`/`erl` calls one of those; it never prints "skipping" on its own. CI sets
 `BEAMTALK_REQUIRE_ERLANG: "1"` in `ci.yml` and `corpus.yml`.
 
-**Why this matters:** Snapshots can drift from actual erlc requirements. These tests catch syntax errors that snapshots miss.
+**Why this matters:** Assertions on one function cannot see an `erlc` rejection elsewhere in the module. These tests catch syntax errors that targeted assertions miss.
 
 ---
 
@@ -1120,7 +1132,7 @@ in `target/ci-logs/<group>.log`. Recipes inside a group run one after another.
 
 | Group | Recipes | Why it is a group |
 |-------|---------|-------------------|
-| `ci-group-rust` | `test-rust`, `test-corpus`, `test-hermetic-home` | No BEAM node at test time |
+| `ci-group-rust` | `test-rust`, `test-corpus`, `test-cli-slow`, `test-hermetic-home` | No BEAM node at test time |
 | `ci-group-release` | `check-release-build`, `core-diff-modes` | A release build in its own target dir, and `.core` snapshots |
 | `ci-group-relocation` | `core-diff-relocation` | Runs alone, after the others: it builds a worktree at another path into this checkout's `target/`, overwriting the binaries and test executables the other groups use |
 | `ci-group-static` | `check-cli-reference`, `verify-generated-builtins`, `check-codegen-boundary`, `check-surface-drift`, `test-grammar`, `test-github-extension`, `test-vscode` | Source and generated-file checks |
@@ -1289,6 +1301,30 @@ To see the same report locally: `just test-bunit --junit bunit.xml`, then
 For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
 `just test-ci-ok` runs the script's own tests.
 
+### The CI tool (`bt-ci`)
+
+The logic that decides which jobs run and whether a workflow is consistent lives in one
+Python package, `scripts/ci/ci_tool`, run as `python3 scripts/ci/bt-ci <subcommand>`
+(BT-6054). It is Python rather than a Rust `xtask` because Python is already a hard CI
+dependency (the `changes` job and `ci-ok` run before any Rust build, and most of
+`scripts/ci` is Python), so a gating check needs no compile and no cache. The package is
+fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`).
+
+| Subcommand | What it does | Replaced |
+|---|---|---|
+| `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
+| `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
+| `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
+
+Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the exit codes
+(`EXIT_OK` 0, `EXIT_FAIL` 1, `EXIT_USAGE` 2), `out`/`err`, workflow discovery and YAML
+loading, the tracked-file list and the changed-file list. A new gating check is a module
+with `add_arguments` and `run` registered in `ci_tool/cli.py`; do not add a standalone script.
+
+Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py` replays the inputs under
+`scripts/ci/ci_tool/tests/fixtures/` and compares exit code, stdout and stderr with `scripts/ci/ci_tool/tests/golden.json`, which
+was recorded from the scripts the tool replaced, so a port is checked to be byte-identical.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so
@@ -1305,7 +1341,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before merging: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
-| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
+| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
 | `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
@@ -1538,6 +1574,39 @@ user: packaging and `install.sh`, the archive layout, the user's own OTP, releas
 settings, the registry index, the separately released IDE and editor extension, and
 the satellite packages' own builds. A uat red that an in-repo test could have caught
 should come with that in-repo test in the fix.
+
+#### What belongs in-repo and what belongs in uat (BT-6049)
+
+An in-repo end-to-end test (one that builds a release, installs a bundle, boots a
+node or a cluster, or drives a browser) is a second copy of a uat journey unless it
+earns its place. The rule for where a check lives:
+
+| | In-repo (per PR) | uat |
+|---|---|---|
+| **Runs on** | The PR's own commit, a dev build, before merge | The published bytes (bundle, archive, image), after a publish |
+| **Is** | Fast (seconds), and internal: a compiler or runtime invariant only the source tree can see; argument parsing and exit codes; a precise regression repro of a bug uat found | A full environment: the installer, the user's own OTP, several hosts or nodes, a browser, Docker |
+| **Examples** | ThreadedIr, codegen shape, corpus, snapshot, metamorphic, fuzz, proptest and EUnit suites; `crates/beamtalk-cli/tests/cli/` checks that fail before any build | J1 install, J2 library, J4 release, J5 cluster, J7 LiveView, J8 upgrade, the CLI contracts |
+
+Applying it to an in-repo end-to-end test:
+
+1. **Delete** it only when a named uat test asserts the same behaviour, assertion for
+   assertion, and the in-repo test is not cheap. Cite that uat test in the PR.
+2. **Demote** it when uat asserts only part of it, or you are unsure. The test and
+   every assertion stay unchanged; it moves out of the per-PR fast tier to a tier that
+   runs on `main`, nightly or with a label. A demoted test is never weakened.
+3. **Keep** it when it is cheap (argument parsing, exit codes, a refusal message,
+   anything that runs in seconds), or when uat has no test of that behaviour.
+4. A kept or demoted assertion that uat lacks but should have is a gap. File it
+   against beamtalk-uat; do not drop it silently, and do not delete the in-repo test
+   until the uat test exists.
+
+A job that needs a full environment (`test-install`, `test-cluster`) follows the
+same rule: it runs on `main`, nightly, or on a PR that carries `ci:uat` (`full-env.yml`),
+not on every PR, and is not a required check. A demoted `beamtalk-cli` test is listed by
+name in `slow_cli_test_names` in the Justfile; the fast tier excludes that set,
+`just test-cli-slow` runs it, `full-env.yml` runs it on `main`, nightly and `ci:uat`, and
+the macOS and Windows legs (`ci:all-platforms`, nightly) still run it. A name that matches
+no test fails `just check-slow-cli-tier`.
 
 #### `cross-repo.yml` (until J9 retires it)
 

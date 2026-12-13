@@ -1,0 +1,7 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: function
+---
+'compute:'/2 = fun (Self, _seq0@1) ->
+    let _seq@2 = let _BinLeft@3 = _seq0@1 in let _BinRight@4 = 1 in case call 'erlang':'is_number'(_BinLeft@3) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@3, _BinRight@4) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@3, '+', [_BinRight@4]) end in
+    let _BinLeft@5 = _seq0@1 in let _BinRight@6 = 2 in case call 'erlang':'is_number'(_BinLeft@5) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@5, _BinRight@6) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@5, '*', [_BinRight@6]) end

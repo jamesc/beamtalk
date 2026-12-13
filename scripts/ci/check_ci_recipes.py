@@ -13,6 +13,12 @@ This check fails when:
   * ci.yml calls a recipe that is neither reachable from `ci` nor CI-only;
   * a CI-only entry has no reason, names a recipe ci.yml no longer calls, or
     is in fact reachable from `ci` (a stale entry);
+  * (BT-6048) the Windows `ci` (the `[windows] ci:` dependency list in the Justfile)
+    and the Unix `ci` differ without saying so: every recipe the Unix `ci` reaches
+    must be reached by the Windows one or sit in a [[windows_ci_skips]] group with a
+    reason; a skip entry that Windows runs after all, that Unix `ci` no longer reaches
+    or that is not a recipe is stale; and the Windows `ci` may not run anything the
+    Unix one does not;
   * `ci-changed` does not name every recipe `ci` reaches (it may skip some by
     path, but a recipe added to `ci` has to be added there too). The `ci-*`
     orchestration recipes are exempt, and so is anything under
@@ -129,8 +135,56 @@ def job_recipes(workflow: dict, known: set[str]) -> dict[str, set[str]]:
     return jobs
 
 
+def windows_ci_roots(justfile_text: str) -> list[str]:
+    """The dependencies of the `[windows]` `ci` recipe, read from the Justfile text."""
+    m = re.search(r"^\[windows\]\n(?:\[[^\n]*\]\n)*ci:([^\n]*)$", justfile_text, re.MULTILINE)
+    return m.group(1).split() if m else []
+
+
+def windows_ci_errors(recipes: dict, roots: list[str], table: dict, unix_reach: set[str]) -> list[str]:
+    """Differences between the Unix and Windows `ci` that nobody wrote down (BT-6048)."""
+    errors: list[str] = []
+    if not roots:
+        return ["no `[windows]` `ci:` recipe found in the Justfile (the Windows `ci` list)"]
+    win_reach = set(roots)
+    for root in roots:
+        if root not in recipes:
+            errors.append(f"the Windows `ci` depends on `{root}`, which is not a recipe")
+        win_reach |= reachable(recipes, root)
+    skipped: dict[str, str] = {}
+    for group in table.get("windows_ci_skips", []):
+        reason = str(group.get("reason", "")).strip()
+        if not reason:
+            errors.append(f"[[windows_ci_skips]] group {sorted(group.get('recipes', []))[:3]} has no reason")
+        for name in group.get("recipes", []):
+            if name in skipped:
+                errors.append(f"[[windows_ci_skips]] lists `{name}` twice")
+            skipped[name] = reason
+    for name in sorted(skipped):
+        if name not in recipes:
+            errors.append(f"[[windows_ci_skips]] `{name}` is not a recipe")
+        elif name not in unix_reach:
+            errors.append(f"[[windows_ci_skips]] `{name}` is not reached by the Unix `ci`; remove the entry")
+        if name in win_reach:
+            errors.append(f"[[windows_ci_skips]] `{name}` is reached by the Windows `ci`; remove the entry")
+    for name in sorted(n for n in unix_reach - win_reach - set(skipped) if not n.startswith("ci-")):
+        errors.append(
+            f"the Unix `ci` reaches `{name}` but the Windows `ci` neither runs it nor lists it "
+            f"under [[windows_ci_skips]] with a reason"
+        )
+    # An aggregate with no body of its own (`test`) counts when everything it depends on is reached.
+    unix_covered = covered(recipes, "ci")
+    for name in sorted(win_reach - unix_covered):
+        errors.append(f"the Windows `ci` runs `{name}`, which the Unix `ci` does not reach")
+    return errors
+
+
 def check(
-    recipes: dict, workflow: dict, table: dict, ci_changed_text: str | None = None
+    recipes: dict,
+    workflow: dict,
+    table: dict,
+    ci_changed_text: str | None = None,
+    windows_roots: list[str] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     known = set(recipes)
@@ -166,6 +220,9 @@ def check(
         if name in reach:
             errors.append(f"[ci_only] `{name}` is reachable from `just ci`; remove the entry")
 
+    if windows_roots is not None:
+        errors += windows_ci_errors(recipes, windows_roots, table, reachable(recipes, "ci"))
+
     if "ci-changed" in recipes:
         text = ci_changed_text if ci_changed_text is not None else body_text(recipes["ci-changed"])
         named = recipes_called(text, known) | {
@@ -196,7 +253,8 @@ def main() -> int:
     recipes = load_recipes()
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
-    errors = check(recipes, workflow, table)
+    justfile = (ROOT / "Justfile").read_text(encoding="utf-8")
+    errors = check(recipes, workflow, table, windows_roots=windows_ci_roots(justfile))
     for e in errors:
         print(f"❌ {e}", file=sys.stderr)
     if errors:

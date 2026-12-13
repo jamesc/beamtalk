@@ -316,6 +316,158 @@ class BuildAndClean(unittest.TestCase):
                 self.assertTrue((root / "editors/vscode/bin" / name).is_file())
 
 
+class DistRecipes(unittest.TestCase):
+    def tree(self, root, windows=False):
+        exe = ".exe" if windows else ""
+        (root / "target/release").mkdir(parents=True)
+        for name, _ in j.RELEASE_BINARIES:
+            (root / "target/release" / (name + exe)).write_bytes(b"bin")
+        (root / "runtime/apps/beamtalk_runtime/include").mkdir(parents=True)
+        (root / "runtime/apps/beamtalk_runtime/include/beamtalk.hrl").write_text("-define(X, 1).")
+        (root / "runtime/tools").mkdir(parents=True)
+        (root / "runtime/tools/rebar3").write_text("#!escript")
+
+    def install(self, root, windows, prefix, scripts_rc=0):
+        calls = []
+        with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "windows_git_bash", return_value="C:/Git/bin/bash.exe"), \
+                mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or scripts_rc), \
+                mock.patch.object(j, "out") as out:
+            rc = j.install_layout(prefix)
+        return rc, calls, [c.args[0] for c in out.call_args_list]
+
+    def test_install_layout_copies_binaries_headers_and_rebar3(self):
+        for windows in (False, True):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                self.tree(root, windows)
+                prefix = root / "out"
+                rc, calls, _ = self.install(root, windows, prefix)
+                exe = ".exe" if windows else ""
+                self.assertEqual(rc, 0)
+                for name, _ in j.RELEASE_BINARIES:
+                    self.assertTrue((prefix / "bin" / (name + exe)).is_file(), name)
+                self.assertTrue((prefix / "lib/beamtalk/lib/beamtalk_runtime/include/beamtalk.hrl").is_file())
+                self.assertTrue((prefix / "lib/beamtalk/tools/rebar3").is_file())
+                # the two shared bash scripts, Git Bash on Windows
+                scripts = [next(a for a in c if a.endswith(".sh")).split("/")[-1] for c in calls]
+                self.assertEqual(scripts, ["install-otp-apps.sh", "install-share.sh"])
+                self.assertEqual(calls[0][0] == "C:/Git/bin/bash.exe", windows)
+
+    def test_install_layout_names_the_missing_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.tree(root)
+            (root / "target/release/beamtalk-mcp").unlink()
+            rc, calls, lines = self.install(root, False, root / "out")
+        self.assertEqual((rc, calls), (1, []))
+        self.assertEqual(lines, ["❌ MCP server binary not found. Run 'just build-release' first."])
+
+    def test_install_layout_needs_headers_and_rebar3(self):
+        for missing, text in (("runtime/apps/beamtalk_runtime/include/beamtalk.hrl", "No .hrl headers"),
+                              ("runtime/tools/rebar3", "Bundled rebar3 not found")):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                self.tree(root)
+                (root / missing).unlink()
+                rc, _, lines = self.install(root, False, root / "out")
+            self.assertEqual(rc, 1)
+            self.assertIn(text, lines[-1])
+
+    def test_a_failing_script_stops_the_install_with_its_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.tree(root)
+            rc, calls, lines = self.install(root, False, root / "out", scripts_rc=4)
+        self.assertEqual((rc, len(calls)), (4, 1))
+        self.assertIn("Installing OTP apps", lines[-1])
+
+    def test_install_file_replaces_atomically_and_sets_the_mode(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "s", Path(d) / "d"
+            src.write_text("new")
+            dst.write_text("old")
+            j.install_file(src, dst, 0o755)
+            self.assertEqual((dst.read_text(), dst.stat().st_mode & 0o777), ("new", 0o755))
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["d", "s"])
+
+    def run_dist_desktop(self, windows, launcher_exists=True, tauri=True):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "VERSION").write_text("1.2.3\n")
+            if launcher_exists:
+                name = "bt_attach.bat" if windows else "server"
+                (root / "dist-liveview/bin").mkdir(parents=True)
+                (root / "dist-liveview/bin" / name).write_text("x")
+                (root / "dist-liveview/bin" / name).chmod(0o755)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", windows), \
+                    mock.patch.object(j, "have", return_value=tauri), mock.patch.object(j, "out") as out, \
+                    mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or 0):
+                rc = j.cmd_dist_desktop_platform(j.argparse.Namespace(bundles="msi,nsis"))
+            lines = [c.args[0] for c in out.call_args_list]
+            cfg = calls[0][-1] if calls else None
+            cfg_text = Path(cfg).read_text() if windows and cfg and Path(cfg).exists() else None
+        return rc, calls, lines, cfg_text
+
+    def test_dist_desktop_platform_passes_the_version_inline_on_unix(self):
+        rc, calls, lines, _ = self.run_dist_desktop(False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[0], ["cargo", "tauri", "build", "--bundles", "msi,nsis",
+                                    "--config", '{"version":"1.2.3"}'])
+        self.assertEqual(lines[0], "📦 Building desktop app v1.2.3 (msi,nsis)...")
+
+    def test_dist_desktop_platform_passes_a_config_file_on_windows(self):
+        rc, calls, _, _ = self.run_dist_desktop(True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[0][:6], ["cargo", "tauri", "build", "--bundles", "msi,nsis", "--config"])
+        self.assertTrue(calls[0][6].endswith(".json"))
+        self.assertFalse(Path(calls[0][6]).exists())  # cleaned up afterwards
+
+    def test_dist_desktop_platform_needs_the_liveview_launcher_and_tauri(self):
+        rc, calls, lines, _ = self.run_dist_desktop(False, launcher_exists=False)
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("dist-liveview/bin/server not found", lines[0])
+        rc, _, lines, _ = self.run_dist_desktop(True, launcher_exists=False)
+        self.assertIn("bt_attach.bat not found", lines[0])
+        rc, calls, lines, _ = self.run_dist_desktop(False, tauri=False)
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("cargo-tauri not found", lines[0])
+
+    def test_dist_liveview_sets_the_utf8_flag_on_unix_only(self):
+        for windows in (False, True):
+            envs = []
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(j, "ROOT", Path(d)), mock.patch.object(j, "IS_WINDOWS", windows), \
+                    mock.patch.dict(j.os.environ, {}, clear=False), mock.patch.object(j, "out"), \
+                    mock.patch.object(j, "run", side_effect=lambda c, cwd=None, env=None: envs.append((c, env)) or 0):
+                j.os.environ.pop("ELIXIR_ERL_OPTIONS", None)
+                self.assertEqual(j.cmd_dist_liveview(None), 0)
+            self.assertEqual([c[0][1] for c in envs],
+                             ["deps.get", "assets.setup", "assets.deploy", "release", "phx.digest.clean"])
+            self.assertTrue(all(e["MIX_ENV"] == "prod" for _, e in envs))
+            self.assertEqual("ELIXIR_ERL_OPTIONS" in envs[0][1], not windows)
+
+    def test_dist_vscode_platform_builds_the_vsix(self):
+        calls = []
+        with mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out") as out, \
+                mock.patch.object(j, "run", side_effect=lambda c, **k: calls.append(c) or 0):
+            rc = j.cmd_dist_vscode_platform(j.argparse.Namespace(target="linux-x64"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [["npm", "ci", "--quiet"],
+                                 ["npx", "--no-install", "vsce", "package", "--target", "linux-x64",
+                                  "--out", "../../beamtalk-linux-x64.vsix"]])
+        self.assertEqual(out.call_args.args[0], "✅ VS Code extension: beamtalk-linux-x64.vsix")
+
+    def test_test_desktop_runs_clippy_tests_and_the_node_tests_in_order(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "ROOT", Path(d)), \
+                mock.patch.object(j, "run", side_effect=lambda c, cwd=None, env=None: calls.append((c[:2], cwd)) or 0):
+            self.assertEqual(j.cmd_test_desktop(None), 0)
+            self.assertTrue((Path(d) / "dist-liveview").is_dir())
+        self.assertEqual([c for c, _ in calls], [["cargo", "clippy"], ["cargo", "test"], ["node", "--test"]])
+
+
 class Resolve(unittest.TestCase):
     def test_program_resolved_through_which(self):
         with mock.patch.object(j.shutil, "which", return_value="C:/x/rebar3.CMD"):
