@@ -567,14 +567,10 @@ fn relay_beamtalk() -> (std::path::PathBuf, bool) {
 }
 
 /// `lib/env.ts` `childEnv`: an isolated home and a private epmd. A bundle gets no
-/// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does.
-fn apply_uat_env(
-    cmd: &mut std::process::Command,
-    home: &std::path::Path,
-    epmd: &cli_common::PrivateEpmd,
-    bundle: bool,
-) {
-    if !bundle {
+/// dev-tree pins (compiler port, runtime dir): it must find its own, as uat's does,
+/// unless `BEAMTALK_BUNDLE_DEV_PINS` asks for them.
+fn apply_uat_env(cmd: &mut std::process::Command, home: &std::path::Path, epmd: u16, bundle: bool) {
+    if !bundle || std::env::var_os("BEAMTALK_BUNDLE_DEV_PINS").is_some() {
         cmd.envs(cli_common::test_env());
     }
     cmd.env_remove("RUST_LOG")
@@ -589,7 +585,7 @@ fn apply_uat_env(
         .env("TEMP", home)
         .env("TMP", home)
         .env("NO_COLOR", "1")
-        .env("ERL_EPMD_PORT", epmd.0.to_string());
+        .env("ERL_EPMD_PORT", epmd.to_string());
 }
 
 /// Stops the project's workspace in the same home and epmd the REPL used.
@@ -604,12 +600,7 @@ struct RelayWorkspaceStop {
 impl Drop for RelayWorkspaceStop {
     fn drop(&mut self) {
         let mut cmd = std::process::Command::new(&self.bin);
-        apply_uat_env(
-            &mut cmd,
-            &self.home,
-            &cli_common::PrivateEpmd(self.epmd),
-            self.bundle,
-        );
+        apply_uat_env(&mut cmd, &self.home, self.epmd, self.bundle);
         let _ = cmd
             .args(["workspace", "stop"])
             .current_dir(&self.project)
@@ -640,7 +631,7 @@ impl RelayRepl {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        apply_uat_env(&mut cmd, home, epmd, bundle);
+        apply_uat_env(&mut cmd, home, epmd.0, bundle);
         #[cfg(windows)]
         {
             // Node's `windowsHide: true`: the relay has no console of its own.
