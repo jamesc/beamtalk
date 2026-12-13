@@ -1935,14 +1935,25 @@ impl VerifyWalk<'_> {
     fn check_class_method_mode(
         &mut self,
         mode: &ThreadingMode,
+        threads: &[String],
         produces: &[VersionedVar],
         body: &[ThreadedStmt],
         at: Span,
     ) {
+        // BT-6097: in a class method the node's empty `threads` decides, whatever
+        // the label: a class method has no condition-effects loop
+        // (`condition_has_state_effects` answers false there) and no ambient map,
+        // so a `StateAcc` node that threads nothing has no seed. A `None` reason
+        // is a hand-built frame, not a loop's fallback.
         let locals_less = matches!(
             mode,
             ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals)
-        );
+        ) || (self.scope == ScopeKind::ClassMethod
+            && threads.is_empty()
+            && matches!(
+                mode,
+                ThreadingMode::StateAcc(reason) if *reason != StateAccFallbackReason::None
+            ));
         let no_carrier = match self.scope {
             ScopeKind::ClassMethod => true,
             ScopeKind::ValueType => !carries_family(produces, body),
@@ -2087,10 +2098,11 @@ impl VerifyWalk<'_> {
                 frame,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
+                self.check_class_method_mode(mode, threads, produces, body, *span);
                 self.check_nested_state_acc_under_direct_params(mode, *span);
                 self.frame_stack.push(*frame);
                 self.mode_stack.push(mode.clone());
@@ -2110,10 +2122,11 @@ impl VerifyWalk<'_> {
                 condition_value,
                 body,
                 produces,
+                threads,
                 span,
                 ..
             } => {
-                self.check_class_method_mode(mode, produces, body, *span);
+                self.check_class_method_mode(mode, threads, produces, body, *span);
                 self.errors.extend(direct_params_family_not_carried(
                     mode, condition, body, produces, *frame, *span,
                 ));

@@ -35,6 +35,34 @@ fn locals_less_state_acc_loop(reason: StateAccFallbackReason) -> Vec<ThreadedStm
     }]
 }
 
+/// [`locals_less_state_acc_loop`] with a threaded local (`x`): the loop of a
+/// verifier check that is about the *reason*, not about a missing seed.
+/// BT-6097: in a class method "locals-less" is the node's empty `threads`.
+fn state_acc_loop_threading_a_local(reason: StateAccFallbackReason) -> Vec<ThreadedStmt> {
+    let mut ir = locals_less_state_acc_loop(reason);
+    let ThreadedStmt::ConditionalLoop { threads, .. } = &mut ir[0] else {
+        unreachable!("the fixture is one ConditionalLoop");
+    };
+    threads.push("x".to_string());
+    ir
+}
+
+/// BT-6097: in a class method a `StateAcc` node that threads nothing has no seed
+/// whatever its label (`ConditionStateEffects` included): the verifier decides it
+/// from the node, so it does not depend on `condition_has_state_effects`
+/// answering false there.
+#[test]
+fn class_method_rejects_a_locals_less_condition_effects_loop() {
+    let ir = locals_less_state_acc_loop(StateAccFallbackReason::ConditionStateEffects);
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ClassMethod),
+        vec![VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopWithoutLocals,
+            at: span(),
+        }]
+    );
+}
+
 #[test]
 fn class_method_rejects_locals_less_state_acc_loop() {
     let ir = locals_less_state_acc_loop(StateAccFallbackReason::NoThreadedLocals);
@@ -53,7 +81,7 @@ fn class_method_rejects_locals_less_state_acc_loop() {
 /// both labels are rejected there as well.
 #[test]
 fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
-    let ir = locals_less_state_acc_loop(StateAccFallbackReason::SelfSendInBody);
+    let ir = state_acc_loop_threading_a_local(StateAccFallbackReason::SelfSendInBody);
     assert_eq!(
         verify_in_scope(&ir, ScopeKind::ClassMethod),
         vec![VerifyError::ActorStateInClassMethod {
@@ -68,7 +96,7 @@ fn class_method_rejects_state_acc_loop_for_a_lifted_guard() {
             StateAccFallbackReason::InlineConditionalThreadedWrite,
         ] {
             assert!(
-                verify_in_scope(&locals_less_state_acc_loop(reason.clone()), scope).contains(
+                verify_in_scope(&state_acc_loop_threading_a_local(reason.clone()), scope).contains(
                     &VerifyError::ActorStateInClassMethod {
                         defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
                         at: span(),
@@ -95,7 +123,7 @@ fn class_method_rejects_state_acc_loop_for_an_unexpected_reason() {
     for reason in unexpected {
         assert_eq!(
             verify_in_scope(
-                &locals_less_state_acc_loop(reason.clone()),
+                &state_acc_loop_threading_a_local(reason.clone()),
                 ScopeKind::ClassMethod
             ),
             vec![VerifyError::ActorStateInClassMethod {
@@ -114,7 +142,7 @@ fn class_method_accepts_the_state_acc_reasons_that_stay() {
     let reason = StateAccFallbackReason::ConditionStateEffects;
     assert_eq!(
         verify_in_scope(
-            &locals_less_state_acc_loop(reason.clone()),
+            &state_acc_loop_threading_a_local(reason.clone()),
             ScopeKind::ClassMethod
         ),
         Vec::new(),
@@ -122,7 +150,7 @@ fn class_method_accepts_the_state_acc_reasons_that_stay() {
     );
     assert_eq!(
         verify_in_scope(
-            &locals_less_state_acc_loop(StateAccFallbackReason::Other("ValueType context")),
+            &state_acc_loop_threading_a_local(StateAccFallbackReason::Other("ValueType context")),
             ScopeKind::ValueType
         ),
         Vec::new()
@@ -135,7 +163,7 @@ fn class_method_accepts_state_acc_loop_carrying_locals() {
     // from a fresh `maps:new()` — legitimate, and its reason is never
     // `NoThreadedLocals`. (BT-6013: not `SelfSendInBody`, which a cell scope
     // never has; `ConditionStateEffects` is a reason that stays.)
-    let ir = locals_less_state_acc_loop(StateAccFallbackReason::ConditionStateEffects);
+    let ir = state_acc_loop_threading_a_local(StateAccFallbackReason::ConditionStateEffects);
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod), Vec::new());
 }
 
@@ -284,7 +312,8 @@ fn class_method_accepts_state_acc_map_versions_inside_a_threading_frame() {
     let ir = vec![ThreadedStmt::Threaded {
         mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
-        threads: Vec::new(),
+        // BT-6097: it carries a threaded local, as the comment above says.
+        threads: vec!["x".to_string()],
         body: vec![ThreadedStmt::Bind {
             target: VersionedVar::new(VersionPrefix::Bindings, 1, frame),
             source: VersionedVar::new(VersionPrefix::Bindings, 0, frame),

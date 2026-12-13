@@ -229,3 +229,46 @@ fn a_condition_that_writes_a_field_is_labelled_condition_state_effects() {
         "{found:?}"
     );
 }
+
+/// Proof 5, nested: a locals-less loop whose condition writes a field (`ConditionStateEffects`)
+/// inside a loop or fold of every form. A field write inside a nested loop is the structured
+/// `ValueSelfMutationLostAcrossNestedLoop` rejection, so no such cell reaches the verifier's
+/// nested-`StateAcc`-under-`DirectParams` check; what must hold is that no cell panics the
+/// verifier (a debug-build internal compiler error): each is a clean compile or that rejection.
+#[test]
+fn a_condition_that_writes_a_field_nested_in_every_loop_form_never_trips_the_verifier() {
+    const INNER: &str = "[self.n := self.n + 1. self.n < 3] whileTrue: [nil]";
+    let mut cells = 0;
+    let mut rejected = 0;
+    for (f, (_, form)) in SELF_THREADING.iter().enumerate() {
+        for (b, outer_body) in [
+            format!("self.m := self.m + 1. {INNER}"),
+            format!("t := t + 1. self.m := self.m + 1. {INNER}"),
+            INNER.to_string(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let with_local = outer_body.contains("t := t");
+            let name = format!("nest{f}x{b}");
+            let m = method(&name, form, outer_body, with_local);
+            let src = module(&m);
+            super::assert_parses(&src);
+            let outcome = std::panic::catch_unwind(|| compile(&src))
+                .unwrap_or_else(|_| panic!("the verifier panicked on\n{m}"));
+            cells += 1;
+            if let Err(message) = outcome {
+                assert!(
+                    message.contains("field") || message.contains("nested"),
+                    "{message}\n{m}"
+                );
+                rejected += 1;
+            }
+        }
+    }
+    assert!(cells >= 24, "{cells} cells: the grid is vacuous");
+    assert!(
+        rejected > 0,
+        "no cell was rejected: the nested shape changed"
+    );
+}
