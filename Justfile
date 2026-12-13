@@ -616,62 +616,8 @@ web-remote name:
 # separate from the core `just dist` bundle (BT-2512), which is why it does
 # not share the dist/ directory (`just dist` wipes it).
 #   just dist-liveview
-[unix]
-[working-directory: 'editors/liveview']
 dist-liveview:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
-    export MIX_ENV=prod
-    echo "📦 Building LiveView IDE release (bt_attach)..."
-    mix deps.get --only prod
-    mix assets.setup
-    mix assets.deploy
-    rm -rf ../../dist-liveview
-    mix release --overwrite --path ../../dist-liveview
-    # phx.digest (part of assets.deploy) writes digested copies and
-    # cache_manifest.json into priv/static/ alongside the tracked originals.
-    # The release embeds its own copies, so restore the source tree.
-    mix phx.digest.clean --all
-    echo "✅ LiveView IDE release ready in dist-liveview/"
-    echo "   Run: dist-liveview/bin/server <workspace-id>   (resolves node+cookie like 'just web')"
-    echo "   Or:  PHX_SERVER=true SECRET_KEY_BASE=... dist-liveview/bin/bt_attach start"
-
-# Windows counterpart of dist-liveview above (BT-2988) — same build, via
-# PowerShell (a shebang recipe, like the bash version above, so each step
-# shares one process/cwd — `just`'s non-shebang Windows recipes start a fresh
-# shell per line, which would silently drop MIX_ENV between steps here).
-#
-# No `ELIXIR_ERL_OPTIONS=+fnu`: that flag tells Erlang to interpret filenames
-# as UTF-8 on filesystems that don't tag an encoding (Linux); Windows
-# filenames are always native UTF-16, so the flag is a Unix-only concern —
-# not verified against a real Windows `mix release` boot (no Windows sandbox
-# was available to develop this against), flagged per BT-2988's "document
-# Windows-specific gaps" acceptance criterion rather than guessed at silently.
-[windows]
-[working-directory: 'editors/liveview']
-dist-liveview:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    $env:MIX_ENV = "prod"
-    Write-Output "📦 Building LiveView IDE release (bt_attach)..."
-    mix deps.get --only prod
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    mix assets.setup
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    mix assets.deploy
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if (Test-Path ../../dist-liveview) { Remove-Item -Recurse -Force ../../dist-liveview }
-    mix release --overwrite --path ../../dist-liveview
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    # phx.digest (part of assets.deploy) writes digested copies and
-    # cache_manifest.json into priv/static/ alongside the tracked originals.
-    # The release embeds its own copies, so restore the source tree.
-    mix phx.digest.clean --all
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
-    Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
+    @{{py}} -I scripts/ci/just_recipes.py dist-liveview
 
 # Usage: just dist-desktop-platform appimage,deb
 # Build the desktop app (Tauri shell, ADR 0097) bundle(s) for specific Tauri
@@ -686,86 +632,14 @@ dist-liveview:
 # (a merge patch, not an in-place edit of tauri.conf.json — its own committed
 # "0.1.0" is just a fallback for `cargo tauri dev`) so shipped .deb/.dmg/.app
 # metadata never drifts from the version every other release artifact uses.
-[unix]
 dist-desktop-platform bundles:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ ! -x dist-liveview/bin/server ]; then
-        echo "❌ dist-liveview/bin/server not found. Run 'just dist-liveview' first."
-        exit 1
-    fi
-    if ! command -v cargo-tauri >/dev/null 2>&1; then
-        echo "❌ cargo-tauri not found. Install: cargo install tauri-cli --version \"^2.0.0\""
-        exit 1
-    fi
-    VERSION="$(tr -d '[:space:]' < VERSION)"
-    echo "📦 Building desktop app v${VERSION} ({{bundles}})..."
-    cd desktop
-    cargo tauri build --bundles "{{bundles}}" --config "{\"version\":\"${VERSION}\"}"
-    echo "✅ Desktop app bundle(s) in desktop/src-tauri/target/release/bundle/"
-
-# Usage: just dist-desktop-platform msi,nsis
-# Windows counterpart of dist-desktop-platform above (BT-2988) — same recipe,
-# via PowerShell. Tauri's Windows bundle targets are `msi` (WiX) and `nsis`
-# (NSIS installer .exe); see desktop-release.yml's Windows leg for which of
-# these actually ship. Checks for `dist-liveview\bin\bt_attach.bat` (the
-# Windows entry point — no `bin\server`, BT-2988) rather than `bin/server`.
-#
-# Passes `--config` a temp *file path*, not an inline JSON string
-# (adversarial-review follow-up): Windows PowerShell 5.1 (what
-# `powershell.exe` is — not PowerShell 7's `pwsh`) does not re-escape
-# embedded double quotes when building a native command's argv
-# (`PSNativeCommandArgumentPassing` didn't exist before 7.2), so the
-# bash sibling recipe's inline-JSON trick
-# (`--config "{\"version\":\"$VERSION\"}"`) reaches `cargo-tauri.exe` here
-# as literal `{version:0.4.0}` — invalid JSON, breaking the whole Windows
-# build with a confusing serde error. Writing the JSON to a file with a
-# PowerShell cmdlet (`Set-Content`, not a native exe) sidesteps that argv
-# escaping entirely; `--config <path>` is Tauri CLI's documented alternate
-# form for exactly this.
-[windows]
-dist-desktop-platform bundles:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    if (!(Test-Path dist-liveview/bin/bt_attach.bat)) {
-        Write-Output "❌ dist-liveview/bin/bt_attach.bat not found. Run 'just dist-liveview' first."
-        exit 1
-    }
-    if (!(Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
-        Write-Output '❌ cargo-tauri not found. Install: cargo install tauri-cli --version "^2.0.0"'
-        exit 1
-    }
-    $version = (Get-Content VERSION -Raw).Trim()
-    Write-Output "📦 Building desktop app v$version ({{bundles}})..."
-    Set-Location desktop
-    $configPath = Join-Path $env:TEMP "beamtalk-tauri-config-$PID.json"
-    Set-Content -Path $configPath -Value "{`"version`":`"$version`"}" -NoNewline
-    try {
-        cargo tauri build --bundles "{{bundles}}" --config $configPath
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        Remove-Item -Path $configPath -ErrorAction SilentlyContinue
-    }
-    Write-Output "✅ Desktop app bundle(s) in desktop/src-tauri/target/release/bundle/"
+    @{{py}} -I scripts/ci/just_recipes.py dist-desktop-platform '{{ bundles }}'
 
 # Build the desktop app bundle for the host platform (BT-2987), auto-picking
 # the bundle targets Tauri supports there (.AppImage/.deb on Linux, .app/.dmg
 # on macOS — Windows is BT-2988).
-[unix]
 dist-desktop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "$(uname -s)" in
-        Linux)  just dist-desktop-platform appimage,deb ;;
-        Darwin) just dist-desktop-platform app,dmg ;;
-        *)      echo "❌ Unsupported platform: $(uname -s)"; exit 1 ;;
-    esac
-
-# Build the desktop app bundle for Windows (BT-2988), auto-picking Tauri's
-# Windows bundle targets (msi + nsis — see dist-desktop-platform above).
-[windows]
-dist-desktop:
-    just dist-desktop-platform msi,nsis
+    @just dist-desktop-platform {{ if os() == "windows" { "msi,nsis" } else if os() == "macos" { "app,dmg" } else if os() == "linux" { "appimage,deb" } else { error("Unsupported platform: " + os()) } }}
 
 # Run beamtalk-desktop's (desktop/src-tauri, the Tauri app crate) own
 # `#[cfg(test)]` unit tests (BT-3061). NOT part of `just test`/`just ci` —
@@ -786,30 +660,8 @@ dist-desktop:
 # which would make this recipe as slow as `just dist-desktop-platform` for
 # no test-coverage benefit. Verified locally: an empty dist-liveview/ is
 # sufficient for `cargo test` to build and run this crate's unit tests.
-[unix]
 test-desktop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mkdir -p dist-liveview
-    cd desktop/src-tauri
-    # desktop/src-tauri is outside the workspace, so `just clippy` skips it (BT-5087).
-    cargo clippy --locked --all-targets -- -D warnings
-    cargo test --locked
-    # The picker frontend's IPC bridge (BT-5194); node expands the glob itself.
-    node --test '../ui/test/*.test.mjs'
-
-[windows]
-test-desktop:
-    #!powershell.exe
-    $ErrorActionPreference = "Stop"
-    New-Item -ItemType Directory -Force -Path dist-liveview | Out-Null
-    Set-Location desktop/src-tauri
-    cargo clippy --locked --all-targets -- -D warnings
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    cargo test --locked
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    node --test '../ui/test/*.test.mjs'
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    @{{py}} -I scripts/ci/just_recipes.py test-desktop
 
 # Ensure the loopback hex-bridge proxy is up before any rebar3/mix dep fetch.
 # Cloud containers only (gated on CLAUDE_CODE_REMOTE): a session can outlive the
@@ -3028,79 +2880,11 @@ check-tools:
 # Release & Installation
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Unix-only: uses Unix install command with -d/-m flags
+# Unix-only (no Windows `install`; `dist` is the cross-platform equivalent)
 # Install beamtalk to PREFIX (default: /usr/local)
 [unix]
 install PREFIX="/usr/local": build-release build-stdlib build-corpus
-    #!/usr/bin/env bash
-    set -euo pipefail
-    PREFIX="{{PREFIX}}"
-    echo "📦 Installing beamtalk to ${PREFIX}..."
-
-    # Validate build artifacts exist
-    if [ ! -f target/release/beamtalk ]; then
-        echo "❌ Release binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-compiler-port ]; then
-        echo "❌ Compiler port binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-lsp ]; then
-        echo "❌ LSP server binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-mcp ]; then
-        echo "❌ MCP server binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-    if [ ! -f target/release/beamtalk-exec ]; then
-        echo "❌ beamtalk-exec binary not found. Run 'just build-release' first."
-        exit 1
-    fi
-
-    # Binaries
-    install -d "${PREFIX}/bin"
-    install -m 755 target/release/beamtalk "${PREFIX}/bin/beamtalk"
-    install -m 755 target/release/beamtalk-compiler-port "${PREFIX}/bin/beamtalk-compiler-port"
-    install -m 755 target/release/beamtalk-lsp "${PREFIX}/bin/beamtalk-lsp"
-    install -m 755 target/release/beamtalk-mcp "${PREFIX}/bin/beamtalk-mcp"
-    install -m 755 target/release/beamtalk-exec "${PREFIX}/bin/beamtalk-exec"
-
-    # OTP application directories (rebar3 build output, plus the stdlib class
-    # beams from `build-stdlib`'s own output dir — see the script's header)
-    scripts/install-otp-apps.sh "${PREFIX}/lib/beamtalk/lib"
-
-    # OTP application include directories (for native Erlang compilation)
-    for app in beamtalk_runtime; do
-        INC_SRC="runtime/apps/${app}/include"
-        if [ ! -d "${INC_SRC}" ] || ! ls "${INC_SRC}"/*.hrl 1>/dev/null 2>&1; then
-            echo "❌ No .hrl headers found in ${INC_SRC}. Run 'just build-erlang' first."
-            exit 1
-        fi
-        install -d "${PREFIX}/lib/beamtalk/lib/${app}/include"
-        install -m 644 "${INC_SRC}"/*.hrl "${PREFIX}/lib/beamtalk/lib/${app}/include/"
-    done
-
-    # Bundled rebar3 escript (ADR 0072 — needed for `beamtalk build` hex deps)
-    if [ ! -f "runtime/tools/rebar3" ]; then
-        echo "❌ Bundled rebar3 not found at runtime/tools/rebar3."
-        exit 1
-    fi
-    install -d "${PREFIX}/lib/beamtalk/tools"
-    install -m 755 "runtime/tools/rebar3" "${PREFIX}/lib/beamtalk/tools/rebar3"
-
-    # share/ data: stdlib sources (LSP navigation), curated FFI stubs
-    # (ADR 0075 layer 3) and the generated MCP example corpus (BT-4614) —
-    # scripts/install-share.sh, the one shared copy of that rule (BT-5077).
-    scripts/install-share.sh "${PREFIX}/share"
-
-    echo "✅ Installed beamtalk to ${PREFIX}"
-    echo "   Binary:  ${PREFIX}/bin/beamtalk"
-    echo "   LSP:     ${PREFIX}/bin/beamtalk-lsp"
-    echo "   MCP:     ${PREFIX}/bin/beamtalk-mcp"
-    echo "   Runtime: ${PREFIX}/lib/beamtalk/lib/"
-    echo "   Sources: ${PREFIX}/share/beamtalk/stdlib/src/"
+    @{{py}} -I scripts/ci/just_recipes.py install '{{ PREFIX }}'
 
 # Unix-only: uses rm -f/-rf
 # Uninstall beamtalk from PREFIX (default: /usr/local)
@@ -3117,87 +2901,21 @@ uninstall PREFIX="/usr/local":
 
 # Unix-only: uses uname for platform detection
 # Build VS Code extension (.vsix)
-[unix]
 dist-vscode:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Auto-detect host platform for vsce --target
-    ARCH="$(uname -m)"
-    OS="$(uname -s)"
-    case "${OS}-${ARCH}" in
-        Linux-x86_64)   TARGET="linux-x64" ;;
-        Linux-aarch64)  TARGET="linux-arm64" ;;
-        Darwin-x86_64)  TARGET="darwin-x64" ;;
-        Darwin-arm64)   TARGET="darwin-arm64" ;;
-        *)              echo "❌ Unsupported platform: ${OS}-${ARCH}"; exit 1 ;;
-    esac
-    just dist-vscode-platform "${TARGET}"
-
-# Build VS Code extension (.vsix)
-[windows]
-dist-vscode:
-    just dist-vscode-platform win32-x64
+    @just dist-vscode-platform {{ if os() == "windows" { "win32-x64" } else if os() == "linux" { if arch() == "x86_64" { "linux-x64" } else if arch() == "aarch64" { "linux-arm64" } else { error("Unsupported platform: linux-" + arch()) } } else if os() == "macos" { if arch() == "x86_64" { "darwin-x64" } else if arch() == "aarch64" { "darwin-arm64" } else { error("Unsupported platform: macos-" + arch()) } } else { error("Unsupported platform: " + os()) } }}
 
 # Usage: just dist-vscode-platform linux-x64
 # Build VS Code extension for a specific platform target
-[unix]
 dist-vscode-platform target:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "📦 Building VS Code extension for {{target}}..."
-    if ! command -v npm >/dev/null 2>&1; then
-        echo "❌ npm not found (needed for VS Code extension)"
-        exit 1
-    fi
-    cd editors/vscode
-    npm ci --quiet
-    npx --no-install vsce package --target "{{target}}" --out "../../beamtalk-{{target}}.vsix"
-    echo "✅ VS Code extension: beamtalk-{{target}}.vsix"
-
-# Usage: just dist-vscode-platform win32-x64
-# Build VS Code extension for a specific platform target
-[windows]
-dist-vscode-platform target:
-    @echo "📦 Building VS Code extension for {{target}}..."
-    if (!(Get-Command npm -ErrorAction SilentlyContinue)) { Write-Error "npm not found"; exit 1 }
-    Push-Location editors\vscode; try { npm ci --quiet; if ($LASTEXITCODE -ne 0) { throw "npm ci failed" } } finally { Pop-Location }
-    Push-Location editors\vscode; try { npx --no-install vsce package --target "{{target}}" --out "..\..\beamtalk-{{target}}.vsix"; if ($LASTEXITCODE -ne 0) { throw "vsce package failed" } } finally { Pop-Location }
-    @echo "✅ VS Code extension: beamtalk-{{target}}.vsix"
+    @{{py}} -I scripts/ci/just_recipes.py dist-vscode-platform '{{ target }}'
 
 # Unix-only: depends on the Unix-only install recipe
 # Create a distributable install in dist/. It does not build the VS Code
 # extension: nothing consumed the platform .vsix it produced, and the published
 # one is the universal package from release-vscode.yml (BT-5094). Run
 # `just dist-vscode` for a local .vsix.
-[unix]
-dist: build-release build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "📦 Creating distribution in dist/..."
-    rm -rf dist
-    just install dist
-    echo "✅ Distribution ready in dist/"
-    echo "   Run: dist/bin/beamtalk repl"
-
-# Create a distributable install in dist/ (Windows)
-# Needs Git for Windows' `bash` on PATH (as the Windows release job has) for
-# scripts/install-otp-apps.sh and scripts/install-share.sh, the one shared copy
-# of each install rule.
-[windows]
 dist: build-release build-stdlib build-corpus
-    @echo "📦 Creating distribution in dist/..."
-    if (Test-Path dist) { Remove-Item -Recurse -Force dist }
-    New-Item -ItemType Directory -Force -Path dist/bin | Out-Null
-    Copy-Item target/release/beamtalk.exe dist/bin/
-    Copy-Item target/release/beamtalk-compiler-port.exe dist/bin/
-    Copy-Item target/release/beamtalk-lsp.exe dist/bin/
-    Copy-Item target/release/beamtalk-mcp.exe dist/bin/
-    Copy-Item target/release/beamtalk-exec.exe dist/bin/
-    bash scripts/install-otp-apps.sh dist/lib/beamtalk/lib; if ($LASTEXITCODE -ne 0) { Write-Error "Installing OTP apps into dist/ failed."; exit 1 }
-    if (!(Test-Path "runtime/tools/rebar3")) { Write-Error "Bundled rebar3 not found at runtime/tools/rebar3."; exit 1 }; New-Item -ItemType Directory -Force -Path "dist/lib/beamtalk/tools" | Out-Null; Copy-Item "runtime/tools/rebar3" "dist/lib/beamtalk/tools/rebar3"
-    bash scripts/install-share.sh dist/share; if ($LASTEXITCODE -ne 0) { Write-Error "Installing share/ into dist/ failed."; exit 1 }
-    @echo "✅ Distribution ready in dist/"
-    @echo "   Run: dist\bin\beamtalk.exe repl"
+    @{{py}} -I scripts/ci/just_recipes.py dist
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Documentation
