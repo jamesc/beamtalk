@@ -31,6 +31,14 @@ at_first_test() ->
 at_last_test() ->
     ?assertEqual(3, beamtalk_list:at([1, 2, 3], 3)).
 
+%% BT-6072: `lists:nth/2` raises `function_clause` (not `badarg`) when it runs
+%% off the end of an improper list, so the `error:function_clause` clause in
+%% `at/2` is reachable and must still report an out-of-bounds index.
+at_improper_list_out_of_bounds_test() ->
+    ?assertBtErrorTagged(
+        'RuntimeError', index_out_of_bounds, 'List', 'at:', beamtalk_list:at([1 | 2], 3)
+    ).
+
 at_out_of_bounds_test() ->
     ?assertBtErrorTagged(
         'RuntimeError', index_out_of_bounds, 'List', 'at:', beamtalk_list:at([1, 2, 3], 10)
@@ -443,6 +451,56 @@ from_to_non_integer_start_test() ->
 from_to_non_integer_end_test() ->
     ?assertBtErrorTagged(
         'TypeError', type_error, 'List', 'from:to:', beamtalk_list:from_to([1, 2, 3], 1, foo)
+    ).
+
+%% BT-6072: an End below Start is an empty range when Start >= 1, including
+%% Start = 1 (the boundary of the `Start >= 1` guard).
+from_to_empty_range_from_one_test() ->
+    ?assertEqual([], beamtalk_list:from_to([1, 2, 3], 1, 0)).
+
+from_to_empty_range_from_one_negative_end_test() ->
+    ?assertEqual([], beamtalk_list:from_to([1, 2, 3], 1, -5)).
+
+from_to_empty_range_on_empty_list_test() ->
+    ?assertEqual([], beamtalk_list:from_to([], 1, 0)).
+
+%% BT-6072: describe_value/1 text, seen through the hints of public raisers.
+%% A block argument is described by its arity ...
+describe_value_block_hint_test() ->
+    ?assertBtErrorHint(
+        type_error,
+        'List',
+        'sort:',
+        {beamtalk_string, <<"sort: expects a 2-argument block, got a 1-argument block">>},
+        beamtalk_list:sort_with([2, 1], fun(X) -> X end)
+    ).
+
+describe_value_block_hint_other_arity_test() ->
+    ?assertBtErrorHint(
+        type_error,
+        'List',
+        'sort:',
+        {beamtalk_string, <<"sort: expects a 2-argument block, got a 3-argument block">>},
+        beamtalk_list:sort_with([2, 1], fun(A, B, _C) -> A < B end)
+    ).
+
+%% ... and any other value by its Beamtalk class name.
+describe_value_non_block_hint_test() ->
+    ?assertBtErrorHint(
+        type_error,
+        'List',
+        'from:to:',
+        {beamtalk_string, <<"Start index must be a positive integer, got Symbol">>},
+        beamtalk_list:from_to([1, 2, 3], foo, 2)
+    ).
+
+describe_value_non_block_class_name_test() ->
+    ?assertBtErrorHint(
+        type_error,
+        'List',
+        'from:to:',
+        {beamtalk_string, <<"End index must be a positive integer, got Float">>},
+        beamtalk_list:from_to([1, 2, 3], 1, 1.5)
     ).
 
 %% A sub-1 start index is `index_out_of_bounds`, matching `at:` —
