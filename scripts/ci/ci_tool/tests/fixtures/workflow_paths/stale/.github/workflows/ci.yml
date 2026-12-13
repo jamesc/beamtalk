@@ -1,0 +1,22 @@
+on:
+  push:
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'crates/x/src/build_stdlib/mod.rs'
+      - docs/a.md   # trailing comment
+      - gone/thing.txt
+      - '!never/**'
+    branches: [main]
+jobs:
+  changes:
+    steps:
+      - run: |
+          core=$(flag matches \
+            'crates/x/src/build_stdlib/*' \
+            Justfile)
+          matches() {
+            local path
+          }
+      - run: |
+          x=$(matches crates/x/src/build_stdlib.rs "$VAR" gone/**)

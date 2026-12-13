@@ -1,0 +1,67 @@
+{
+  "cache-keys/bad": {
+    "exit": 1,
+    "stderr": "check_cache_keys: 3 restore-key(s) can never match\n",
+    "stdout": ".github/workflows/w.yml:8: restore-key is not a prefix of the key\n    restore-key: ${{ runner.os }}-erlang-${{ hashFiles('a') }}-beam-${{ hashFiles('t') }}\n    key:         ${{ runner.os }}-erlang-${{ hashFiles('a', 'b') }}-beam-${{ hashFiles('t') }}\n.github/workflows/w.yml:9: restore-key is not a prefix of the key\n    restore-key: ${{ runner.os }}-erlang-beam-${{ hashFiles('t') }}-\n    key:         ${{ runner.os }}-erlang-${{ hashFiles('a', 'b') }}-beam-${{ hashFiles('t') }}\n.github/workflows/w.yml:13: restore-key is not a prefix of the key\n    restore-key: a-x\n    key:         a-b-c\n"
+  },
+  "cache-keys/good": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  "code-filter/blank-line": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "false\n"
+  },
+  "code-filter/default-workflow": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "true\n"
+  },
+  "code-filter/docs-only": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "false\n"
+  },
+  "code-filter/empty": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "false\n"
+  },
+  "code-filter/learning": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "true\n"
+  },
+  "code-filter/nested-md": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "true\n"
+  },
+  "code-filter/one-code": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "true\n"
+  },
+  "code-filter/root-md": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "false\n"
+  },
+  "code-filter/workflow": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "true\n"
+  },
+  "workflow-paths/clean": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "\u2705 every workflow path gate matches something in the repo\n"
+  },
+  "workflow-paths/stale": {
+    "exit": 1,
+    "stderr": "\u274c workflow path gates naming nothing (renamed or deleted?):\n  .github/workflows/ci.yml:8: 'gone/thing.txt' matches nothing in the repo\n  .github/workflows/ci.yml:22: 'crates/x/src/build_stdlib.rs' matches nothing in the repo\n  .github/workflows/ci.yml:22: 'gone/**' matches nothing in the repo\n",
+    "stdout": ""
+  }
+}

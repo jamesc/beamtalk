@@ -1,16 +1,16 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for ci_code_filter.py and path_filter.py (BT-5086)."""
+"""Tests for ci_tool.code_filter and ci_tool.path_filter (ported from test_ci_code_filter.py, BT-5086)."""
 
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-import ci_code_filter as f
-from path_filter import included
+from ci_tool import code_filter as f
+from ci_tool.path_filter import included
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 CI_YML = ROOT / ".github/workflows/ci.yml"
 
 # The workflow-level `pull_request: paths:` list ci.yml had before it ran on every

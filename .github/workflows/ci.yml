@@ -20,10 +20,10 @@ name: CI
 # (BT-5086): `ci-ok`, the one check branch protection should require, must exist
 # on every PR, and GitHub documents a required check from a workflow skipped by
 # path filtering as stuck "Pending". The `changes` job applies the SAME list to
-# the PR's changed files (scripts/ci/ci_code_filter.py reads it from here; it
+# the PR's changed files (`bt-ci code-filter` (scripts/ci/ci_tool) reads it from here; it
 # yields the `code` output) and every code job is gated on `code`, so a PR that
 # the filter would have skipped runs only `changes` and `ci-ok`.
-# test_ci_code_filter.py pins that list to the former pull_request list.
+# ci_tool/tests/test_code_filter.py pins that list to the former pull_request list.
 on:
   push:
     branches: [main]
@@ -226,7 +226,7 @@ jobs:
           changed="$(git diff --name-only --no-renames "$base" HEAD)" || fail_safe "cannot diff against $base"
 
           # Docs-only PRs (every changed path excluded by the `push` list) skip the code jobs.
-          code=$(printf '%s\n' "$changed" | python3 scripts/ci/ci_code_filter.py .github/workflows/ci.yml)
+          code=$(printf '%s\n' "$changed" | python3 scripts/ci/bt-ci code-filter .github/workflows/ci.yml)
 
           # matches PATTERN...: true when any changed path matches a shell glob
           # (`*` crosses `/`, so `dir/*` is a prefix match).

@@ -1301,6 +1301,30 @@ To see the same report locally: `just test-bunit --junit bunit.xml`, then
 For EUnit, set `BEAMTALK_EUNIT_SUREFIRE_DIR` for `rebar3 eunit` and pass the directory instead.
 `just test-ci-ok` runs the script's own tests.
 
+### The CI tool (`bt-ci`)
+
+The logic that decides which jobs run and whether a workflow is consistent lives in one
+Python package, `scripts/ci/ci_tool`, run as `python3 scripts/ci/bt-ci <subcommand>`
+(BT-6054). It is Python rather than a Rust `xtask` because Python is already a hard CI
+dependency (the `changes` job and `ci-ok` run before any Rust build, and most of
+`scripts/ci` is Python), so a gating check needs no compile and no cache. The package is
+fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`).
+
+| Subcommand | What it does | Replaced |
+|---|---|---|
+| `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
+| `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
+| `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
+
+Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the exit codes
+(`EXIT_OK` 0, `EXIT_FAIL` 1, `EXIT_USAGE` 2), `out`/`err`, workflow discovery and YAML
+loading, the tracked-file list and the changed-file list. A new gating check is a module
+with `add_arguments` and `run` registered in `ci_tool/cli.py`; do not add a standalone script.
+
+Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py` replays the inputs under
+`scripts/ci/ci_tool/tests/fixtures/` and compares exit code, stdout and stderr with `scripts/ci/ci_tool/tests/golden.json`, which
+was recorded from the scripts the tool replaced, so a port is checked to be byte-identical.
+
 ### Opt-in CI checks
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so
