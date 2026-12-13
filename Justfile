@@ -1975,7 +1975,7 @@ test-corpus PARTITION="":
     set -o pipefail
     echo "🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)..."
     if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }} || exit $?
+        cargo nextest run --lib --bins --tests --examples --no-fail-fast --status-level slow --final-status-level slow -E '{{ corpus_tests }}' {{ if PARTITION == "" { "" } else { "--partition " + PARTITION } }} || exit $?
     else
         echo "⏭️  cargo-nextest not found: the corpus tier already ran inside test-rust's cargo test fallback (no tiering without nextest)"
     fi
