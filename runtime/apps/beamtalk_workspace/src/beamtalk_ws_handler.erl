@@ -183,21 +183,14 @@ websocket_init(State) ->
     %% BT-5127: count this connection (ranch stops counting it at upgrade). This
     %% must run here, not in `init/2`: `init/2` runs in cowboy's short-lived
     %% request process, while this and `terminate/3` run in the process that
-    %% owns the socket. Over the cap: close with 1013 (try again later).
+    %% owns the socket.
     %% Monitor the cap table's owner first, so an owner restart between the
     %% two calls still reaches this handler (BT-5185).
     OwnerMon = beamtalk_ws_conn_cap:monitor_owner(),
-    case beamtalk_ws_conn_cap:acquire() of
-        ok ->
-            websocket_init_accepted(State#ws_state{cap_owner_mon = OwnerMon});
-        {error, at_capacity} ->
-            ?LOG_WARNING("WebSocket refused: unauthenticated connection budget full", #{
-                peer => State#ws_state.peer,
-                limit => beamtalk_ws_conn_cap:preauth_limit(),
-                domain => [beamtalk, runtime]
-            }),
-            {[{close, 1013, <<"Too many connections">>}], State}
-    end.
+    %% A full pre-auth budget evicts the oldest unauthenticated socket instead
+    %% of refusing this one (BT-6133), so `acquire/0` always admits.
+    ok = beamtalk_ws_conn_cap:acquire(),
+    websocket_init_accepted(State#ws_state{cap_owner_mon = OwnerMon}).
 
 websocket_init_accepted(State) ->
     %% Send a minimal welcome so clients know the connection is alive.

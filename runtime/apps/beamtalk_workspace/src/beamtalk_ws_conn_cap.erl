@@ -124,10 +124,9 @@ count(authenticated) ->
 -doc """
 Take a pre-auth slot for the calling process. When the pre-auth budget is
 full this evicts the oldest other unauthenticated holder, so it always
-succeeds (`{error, at_capacity}` stays in the type for callers, but a
-pre-auth socket is never refused, BT-6133).
+succeeds: a pre-auth socket is never refused (BT-6133).
 """.
--spec acquire() -> ok | {error, at_capacity}.
+-spec acquire() -> ok.
 acquire() ->
     case ets:whereis(?TABLE) of
         undefined ->
