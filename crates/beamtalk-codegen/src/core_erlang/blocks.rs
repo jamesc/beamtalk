@@ -221,7 +221,11 @@ impl CoreErlangGenerator {
         let Expression::Block(block) = expr else {
             return Ok(None);
         };
-        if !self.in_method_cell_mode() || !block.parameters.is_empty() {
+        // The pre-BT-6094 fault lowers the block as a closure: take the fun path.
+        if !self.in_method_cell_mode()
+            || !block.parameters.is_empty()
+            || fault!(InlinedLoopBlockAsClosure)
+        {
             return Ok(None);
         }
         let analysis = analyze_block(block);
