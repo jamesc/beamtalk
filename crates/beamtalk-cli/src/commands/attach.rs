@@ -148,14 +148,14 @@ fn connect_and_run(
     join: Join<'_>,
 ) -> Result<()> {
     let mut client = match join {
-        Join::Own => ReplClient::connect(host, port, cookie).map_err(|e| {
+        Join::Own => ReplClient::connect(&paths.workspaces_base_dir()?, host, port, cookie).map_err(|e| {
             miette!(
                 "Failed to connect to {host}:{port}: {e}\nHint: is a workspace running on that port?"
             )
         })?,
         // A refused join (unknown, ended or malformed id) is the node's own
         // structured error, naming the id and pointing at `workspace status`.
-        Join::Session(id) => ReplClient::connect_joined(host, port, cookie, id)?,
+        Join::Session(id) => ReplClient::connect_joined(&paths.workspaces_base_dir()?, host, port, cookie, id)?,
     };
 
     println!("Connected to REPL backend on port {port}.");

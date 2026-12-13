@@ -90,7 +90,7 @@ pub(super) fn build_detached_node_command(
     // BT-5756: the node is spawned outside the project and moves into it
     // first thing, so an epmd it starts does not hold the project directory
     // open on Windows (`ErlSpawnDir`).
-    let spawn_dir = ErlSpawnDir::for_project(project_root);
+    let spawn_dir = ErlSpawnDir::for_project(env, project_root);
     cmd.arg("-eval").arg(cookie_env::restore_then(&format!(
         "{}{eval_cmd}",
         spawn_dir.enter_fragment()
@@ -238,7 +238,10 @@ mod tests {
             .expect("an -eval argument")
             .to_string_lossy()
             .into_owned();
-        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(project.path());
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(
+            &beamtalk_cli::env::Env::from_process(),
+            project.path(),
+        );
         assert!(
             !enter.enter_fragment().is_empty()
                 && eval.contains(&format!("{}ok.", enter.enter_fragment())),
@@ -355,7 +358,10 @@ mod tests {
         );
         // The home restore, then the move into the project (BT-5756), then
         // the eval command.
-        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(&std::env::temp_dir());
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(
+            &beamtalk_cli::env::Env::from_process(),
+            &std::env::temp_dir(),
+        );
         let expected = format!(
             "beamtalk_cookie_home:restore(), {}ok.",
             enter.enter_fragment()

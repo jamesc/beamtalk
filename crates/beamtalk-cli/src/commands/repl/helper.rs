@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rustyline::completion::{Completer, Pair};
@@ -41,6 +42,9 @@ const COMPLETION_TIMEOUT: Duration = Duration::from_millis(500);
 pub(crate) struct ReplHelper {
     /// Separate protocol client for completion requests (with short timeout).
     completion_client: RefCell<Option<ProtocolClient>>,
+    /// The `workspaces/` directory the node-identity check reads port files
+    /// from, for reconnection.
+    workspaces_root: PathBuf,
     /// Host address for reconnection.
     host: String,
     /// Port for reconnection if the completion client disconnects.
@@ -61,18 +65,31 @@ impl ReplHelper {
     ///
     /// `session_id` is the ID of the main REPL session whose variable bindings
     /// should be used for context-aware completions.
-    pub(crate) fn new(host: &str, port: u16, cookie: &str, session_id: Option<&str>) -> Self {
-        let client = ProtocolClient::connect(host, port, cookie, Some(COMPLETION_TIMEOUT))
-            .ok()
-            .map(|mut c| {
-                // Suppress transcript printing: the completion client receives the same
-                // transcript push messages as the main REPL connection (both subscribe on
-                // connect), but must not re-print them when reading completion responses.
-                c.set_print_transcript(false);
-                c
-            });
+    pub(crate) fn new(
+        workspaces_root: &Path,
+        host: &str,
+        port: u16,
+        cookie: &str,
+        session_id: Option<&str>,
+    ) -> Self {
+        let client = ProtocolClient::connect(
+            workspaces_root,
+            host,
+            port,
+            cookie,
+            Some(COMPLETION_TIMEOUT),
+        )
+        .ok()
+        .map(|mut c| {
+            // Suppress transcript printing: the completion client receives the same
+            // transcript push messages as the main REPL connection (both subscribe on
+            // connect), but must not re-print them when reading completion responses.
+            c.set_print_transcript(false);
+            c
+        });
         Self {
             completion_client: RefCell::new(client),
+            workspaces_root: workspaces_root.to_path_buf(),
             host: host.to_string(),
             port,
             cookie: cookie.to_string(),
@@ -95,6 +112,7 @@ impl ReplHelper {
         // Try to reconnect if we don't have a client
         if client_ref.is_none() {
             *client_ref = ProtocolClient::connect(
+                &self.workspaces_root,
                 &self.host,
                 self.port,
                 &self.cookie,
@@ -767,7 +785,13 @@ mod tests {
     // for exercising the pure `Highlighter` methods below.
 
     fn test_helper() -> ReplHelper {
-        ReplHelper::new("127.0.0.1", 0, "cookie", None)
+        ReplHelper::new(
+            &crate::commands::test_support::empty_workspaces_root(),
+            "127.0.0.1",
+            0,
+            "cookie",
+            None,
+        )
     }
 
     #[test]

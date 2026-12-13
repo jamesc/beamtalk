@@ -130,7 +130,7 @@ pub(crate) fn start_beam_node(
 
     // BT-5756: spawned outside the project, moving into it first thing (the
     // prelude reads the cwd as the project path); see `ErlSpawnDir`.
-    let spawn_dir = repl_startup::ErlSpawnDir::for_project(project_root);
+    let spawn_dir = repl_startup::ErlSpawnDir::for_project(env, project_root);
     args.push(OsString::from("-eval"));
     args.push(OsString::from(cookie_env::restore_then(&format!(
         "{}{eval_cmd}",
@@ -233,8 +233,20 @@ fn node_name_args(env: &Env, name: &str) -> Result<Vec<OsString>> {
 }
 
 /// Connect to REPL backend with retries.
-pub(crate) fn connect_with_retries(host: &str, port: u16, cookie: &str) -> Result<ReplClient> {
-    connect_with_retries_and_delay(host, port, cookie, MAX_CONNECT_RETRIES, RETRY_DELAY_MS)
+pub(crate) fn connect_with_retries(
+    workspaces_root: &Path,
+    host: &str,
+    port: u16,
+    cookie: &str,
+) -> Result<ReplClient> {
+    connect_with_retries_and_delay(
+        workspaces_root,
+        host,
+        port,
+        cookie,
+        MAX_CONNECT_RETRIES,
+        RETRY_DELAY_MS,
+    )
 }
 
 /// [`connect_with_retries`]'s retry loop, parameterized on attempt count/delay
@@ -242,6 +254,7 @@ pub(crate) fn connect_with_retries(host: &str, port: u16, cookie: &str) -> Resul
 /// paying `MAX_CONNECT_RETRIES * RETRY_DELAY_MS` of real wall-clock time
 /// (mirrors `client.rs`'s `reconnect_with_retries`).
 fn connect_with_retries_and_delay(
+    workspaces_root: &Path,
     host: &str,
     port: u16,
     cookie: &str,
@@ -249,7 +262,7 @@ fn connect_with_retries_and_delay(
     retry_delay_ms: u64,
 ) -> Result<ReplClient> {
     for attempt in 1..=max_retries {
-        match ReplClient::connect(host, port, cookie) {
+        match ReplClient::connect(workspaces_root, host, port, cookie) {
             Ok(client) => return Ok(client),
             Err(e) => {
                 if attempt == max_retries {
@@ -670,6 +683,7 @@ mod tests {
         // of real wall-clock time (mirrors client.rs's
         // reconnect_with_retries_exhausts_* tests).
         let result = connect_with_retries_and_delay(
+            &crate::commands::test_support::empty_workspaces_root(),
             "127.0.0.1",
             crate::commands::test_support::closed_port(),
             "cookie",

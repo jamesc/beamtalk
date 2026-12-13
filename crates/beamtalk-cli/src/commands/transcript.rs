@@ -11,6 +11,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -64,7 +65,12 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
     let cookie = workspace::read_workspace_cookie(paths, &workspace_id)?;
 
     // Connect to workspace REPL backend
-    let mut client = TranscriptClient::connect(node_info.connect_host(), node_info.port, &cookie)?;
+    let mut client = TranscriptClient::connect(
+        &paths.workspaces_base_dir()?,
+        node_info.connect_host(),
+        node_info.port,
+        &cookie,
+    )?;
 
     // Set up Ctrl-C handler.
     //
@@ -141,8 +147,9 @@ struct TranscriptClient {
 
 impl TranscriptClient {
     /// Connect to the workspace backend at the given host and port.
-    fn connect(host: &str, port: u16, cookie: &str) -> Result<Self> {
+    fn connect(workspaces_root: &Path, host: &str, port: u16, cookie: &str) -> Result<Self> {
         let inner = ProtocolClient::connect(
+            workspaces_root,
             host,
             port,
             cookie,
@@ -337,7 +344,12 @@ mod tests {
         fn connect_fails_against_unbound_port() {
             // `closed_port` never has a listener (BT-4058): no bind/drop
             // window for a parallel test to steal the port through.
-            let Err(err) = TranscriptClient::connect("127.0.0.1", closed_port(), "cookie") else {
+            let Err(err) = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                closed_port(),
+                "cookie",
+            ) else {
                 panic!("expected connect to fail against an unbound port");
             };
             assert!(err.to_string().contains("Failed to connect"));
@@ -346,7 +358,12 @@ mod tests {
         #[test]
         fn connect_fails_on_auth_error() {
             let port = spawn_auth_error_server("bad cookie");
-            let Err(err) = TranscriptClient::connect("127.0.0.1", port, "wrong") else {
+            let Err(err) = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "wrong",
+            ) else {
                 panic!("expected connect to fail on auth_error");
             };
             assert!(err.to_string().contains("bad cookie"));
@@ -363,8 +380,13 @@ mod tests {
                     ));
                 }
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert_eq!(entries, vec!["hello\n", "world\n"]);
         }
@@ -378,8 +400,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert!(entries.is_empty());
         }
@@ -393,8 +420,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert_eq!(entries, vec!["solo"]);
         }
@@ -406,8 +438,13 @@ mod tests {
                     serde_json::json!({"status": ["done"]}).to_string().into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let entries = client.fetch_recent().expect("fetch_recent");
             assert!(entries.is_empty());
         }
@@ -421,8 +458,13 @@ mod tests {
                         .into(),
                 ));
             });
-            let mut client =
-                TranscriptClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let mut client = TranscriptClient::connect(
+                &crate::commands::test_support::empty_workspaces_root(),
+                "127.0.0.1",
+                port,
+                "cookie",
+            )
+            .expect("connect");
             let err = client.fetch_recent().unwrap_err();
             assert!(err.to_string().contains("eval failed"));
         }

@@ -53,12 +53,12 @@ pub struct ErlSpawnDir {
 
 impl ErlSpawnDir {
     /// The spawn location for a node whose working directory is `project_root`.
-    pub fn for_project(project_root: &std::path::Path) -> Self {
+    pub fn for_project(env: &crate::env::Env, project_root: &std::path::Path) -> Self {
         let absolute =
             std::path::absolute(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         match absolute.to_str() {
             Some(dir) if absolute.is_dir() => Self {
-                cwd: neutral_spawn_dir(),
+                cwd: neutral_spawn_dir(env),
                 enter_fragment: format!(
                     "ok = file:set_cwd(\"{}\"), ",
                     beamtalk_codegen::core_erlang::escape_erlang_string(dir)
@@ -87,9 +87,9 @@ impl ErlSpawnDir {
 /// A directory that is nobody's project and is never removed or unmounted
 /// while the machine runs: the root of the drive Windows is on (not the
 /// project's drive, which may be removable), or `/`.
-fn neutral_spawn_dir() -> std::path::PathBuf {
+fn neutral_spawn_dir(env: &crate::env::Env) -> std::path::PathBuf {
     let system_root = if cfg!(windows) {
-        std::env::var_os("SystemRoot").map(std::path::PathBuf::from)
+        env.var_os("SystemRoot").map(std::path::PathBuf::from)
     } else {
         Some(std::path::PathBuf::from("/"))
     };
@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn erl_spawn_dir_enters_an_existing_project_from_outside_it() {
         let project = tempfile::TempDir::new().unwrap();
-        let spawn = ErlSpawnDir::for_project(project.path());
+        let spawn = ErlSpawnDir::for_project(&crate::env::Env::from_process(), project.path());
         assert!(!spawn.cwd().starts_with(project.path()), "{spawn:?}");
         assert!(
             spawn.cwd().has_root() && spawn.cwd().parent().is_none(),
@@ -435,7 +435,7 @@ mod tests {
         );
 
         let missing = project.path().join("gone");
-        let fallback = ErlSpawnDir::for_project(&missing);
+        let fallback = ErlSpawnDir::for_project(&crate::env::Env::from_process(), &missing);
         assert_eq!(fallback.cwd(), missing.as_path());
         assert_eq!(fallback.enter_fragment(), "");
     }
