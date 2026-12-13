@@ -277,23 +277,43 @@ stamp() ->
 %% to the caller. The conditional delete only matches a row still in
 %% `pre_auth`, so a holder that has just authenticated is never evicted, and
 %% two evictors never take the same row.
+%%
+%% `{error, at_capacity}` only when a fresh look finds no victim (BT-6133). A
+%% pass walks a snapshot, and under a flood the other evictors take every row
+%% in it; running off the end of such a list says nothing about the table,
+%% where the winners have already put their own rows. A pass that lost a race
+%% therefore looks again: each loss is another evictor's win, so this ends.
 evict_oldest_preauth() ->
+    evict_pass(stamp()).
+
+evict_pass(Stamp) ->
     Candidates = lists:sort(
         ets:select(?TABLE, [{{'$1', pre_auth, '$2'}, [{is_pid, '$1'}], [{{'$2', '$1'}}]}])
     ),
-    evict_first(Candidates).
+    evict_first(Candidates, Stamp, false).
 
-evict_first([]) ->
+evict_first([], _Stamp, false) ->
     {error, at_capacity};
-evict_first([{_Stamp, Victim} | Rest]) when Victim =:= self() ->
-    evict_first(Rest);
-evict_first([{_Stamp, Victim} | Rest]) ->
+evict_first([], Stamp, true) ->
+    evict_pass(Stamp);
+evict_first([{_Stamp, Victim} | Rest], Stamp, Lost) when Victim =:= self() ->
+    evict_first(Rest, Stamp, Lost);
+evict_first([{_, Victim} | Rest], Stamp, Lost) ->
+    %% Our row goes in before the victim's comes out, so the table never
+    %% holds fewer rows than the count: another evictor looking now finds a
+    %% victim instead of an empty table. The count is unchanged either way:
+    %% the slot passes from Victim to us.
+    true = ets:insert(?TABLE, {self(), pre_auth, Stamp}),
     case ets:select_delete(?TABLE, [{{Victim, pre_auth, '_'}, [], [true]}]) of
         1 ->
-            %% The count is unchanged: the slot passes from Victim to us.
-            true = ets:insert(?TABLE, {self(), pre_auth, stamp()}),
             Victim ! {?MODULE, evicted},
             ok;
         0 ->
-            evict_first(Rest)
+            %% Lost the race for Victim. If a newer evictor has meanwhile taken
+            %% our provisional row, we have been evicted ourselves and it holds
+            %% the slot; keeping ours as well would leave a row over the count.
+            case ets:take(?TABLE, self()) of
+                [_] -> evict_first(Rest, Stamp, true);
+                [] -> ok
+            end
     end.
