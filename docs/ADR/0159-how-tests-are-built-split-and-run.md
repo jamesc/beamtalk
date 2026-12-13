@@ -113,9 +113,9 @@ Both steps are done, in this order: split first, then the proof step, then build
 
 | Artifact | Contents | Size | Used by |
 |---|---|---|---|
-| `rust-tests` | The nextest archive: every test binary, and the binaries the integration tests run | 357 MB (Evidence 2.4) | Rust shards, integration jobs |
-| `bins` | `beamtalk`, `beamtalk-compiler-port`, `beamtalk-exec`, `beamtalk-lsp`, `beamtalk-mcp` from a plain `cargo build --bins` | about 270 MB before compression | EUnit, BUnit, examples, cluster |
-| `beam` | `runtime/_build`, the stdlib `ebin`, the example corpus | 29 MB | Every job that starts a BEAM node |
+| `rust-tests` | The nextest archive: every test binary, and the binaries the integration tests run | 357 MB (Evidence 2.4); 349 MB measured, uploaded with `compression-level: 0` (BT-6085) | Rust shards, integration jobs |
+| `bins` | `beamtalk`, `beamtalk-compiler-port`, `beamtalk-exec`, `beamtalk-lsp`, `beamtalk-mcp` from a plain `cargo build --bins` | 261 MB tar, 68 MB uploaded (BT-6085) | **Every job that runs a test**: EUnit, BUnit, examples, cluster, **and the Rust shards and integration jobs**, which need the helper binaries in `target/debug` (proof step) |
+| `beam` | `runtime/_build`, the stdlib `ebin`, `runtime/.rebar3-compile.lock` | 19 MB tar, 8.6 MB uploaded (BT-6085; the 29 MB figure was an estimate; no example corpus lives outside `target/`) | Every job that starts a BEAM node, **and the Rust shards** (the CLI subprocess tests read the stdlib `ebin`) |
 
 `bins` is separate from `rust-tests` for a reason. The archive's binaries are built the way `--all-targets` builds them, with the dev-dependency `test` features on (the leak BT-4749 guards against). `just test-bunit` and `just build-stdlib` use `cargo run --bin beamtalk` today, which builds without those features. BUnit must keep testing the binary that ships.
 
@@ -643,7 +643,7 @@ High-level order.
 | 11 | **Turn on the merge queue.** Enable it for `main` with `ci-ok` and `Claude BeamTalk Review` as its checks; corpus tier to four shards; record the first ten queue runs (wall-clock, runner-minutes, batch size) and correct the table in this ADR; make the docs of phase 10 say the queue is on | M | The organization move (BT-6069) | Yes: a merge must also pass the queue |
 | 12 | Update `docs/development/testing-strategy.md` and `AGENTS.md` § CI Commands for each phase. Its test-order isolation section has also drifted: `random` is blocking in `nightly.yml` | S | Each phase | No |
 
-Phase 3 exists because step B rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, or that the saving is small, the design stops at step A and phases 4 and 5 are dropped.
+Phase 3 exists because step B rests on one assumption: that the test jobs can run from a downloaded tree. If the proof step finds they cannot, or that the saving is small, the design stops at step A and phases 4 and 5 are dropped. **Phase 3 is done (BT-6085): the assumption holds, with the changes listed in [Proof step result](#proof-step-result-bt-6085); phases 4 and 5 go ahead.**
 
 Phases 1 and 2 do not depend on each other. Phase 2 can land first.
 
@@ -659,10 +659,10 @@ Settled by measurement:
 
 1. **Is the Rust run limited by CPU?** One run with `--test-threads 8` (phase 1) settles the shard count.
 2. **How fast is EUnit in node groups on a CI runner?** One local run of the per-module form took 238 seconds against 681. The node-group form has not been run, and nothing was run on a CI runner. The shadow runs (phase 2) give the number.
-3. **Can every suite run from a downloaded tree, and what does that save?** The proof step (phase 3).
-4. **How long do upload and download of about 650 MB take on a runner?** Estimated at about two minutes in total across the build job and a consumer. Phase 3 measures it.
-5. **Does a re-run of all jobs need `overwrite: true` on the uploads?** Phase 3 checks.
-6. **Can the corpus tier use the archive?** In the queue, yes: `test-corpus` is a job of `ci.yml`. `corpus.yml` is a separate workflow and would need its own build job.
+3. **Can every suite run from a downloaded tree, and what does that save?** *Answered by the proof step (BT-6085): yes, with five changes; it saves about 40 to 43 runner-minutes on the five job families. See [Proof step result](#proof-step-result-bt-6085).*
+4. **How long do upload and download of about 650 MB take on a runner?** *Answered: about 19 s to upload all three artifacts and 2 to 5 s to download each. See the table below.*
+5. **Does a re-run of all jobs need `overwrite: true` on the uploads?** *Answered: no.*
+6. **Can the corpus tier use the archive?** *Answered: yes, from `rust-tests` plus `beam`; `corpus.yml` still needs its own build job.*
 
 Not decided by this ADR, because each changes what "green" means (see decision 10):
 
@@ -673,6 +673,64 @@ Not decided by this ADR, because each changes what "green" means (see decision 1
 Outside the scope of this ADR:
 
 10. **Does BUnit's compile time (224 of 245 seconds) deserve its own issue?** It is the largest part of `test-beam`.
+
+### Proof step result (BT-6085)
+
+**Verdict: go ahead with step B, with the changes listed below.** The assumption holds: every suite ran from a downloaded tree with no `cargo build` and no compile of `rebar3`'s default profile. The scratch workflow was `.github/workflows/scratch-build-once-proof.yml` on branch `claude/bt-6085-build-once-proof`, not merged. Runs: [1](https://github.com/jamesc/beamtalk/actions/runs/49069719675) (first try; found the gaps below), [3](https://github.com/jamesc/beamtalk/actions/runs/49071287026) (all numbers below unless noted), and the [overwrite probe](https://github.com/jamesc/beamtalk/actions/runs/49071292192). A `cargo` shim on `PATH` failed any job that called cargo, so "no cargo" is enforced, not assumed.
+
+**Checks, as the issue lists them.**
+
+| Check | Answer |
+|---|---|
+| nextest runs from the archive on a different runner, workspace remapped | **Yes.** `cargo nextest run --archive-file … --extract-to . --extract-overwrite --workspace-remap .`, `slice:1/4` of the fast tier: 3,551 tests, all passed, 271 s of tests (run 3, `rust (same)`). It needs `bins` and `beam` unpacked first: the 70 failures of run 1 were all the missing `beamtalk-compiler-port` and stdlib `ebin` |
+| BUnit uses the `bins` binary, built without test features | **Yes.** Leak check with `nm` for the BT-4749 symbols (`fault::registry`, `dropped_assignment_probe`): the archive's `beamtalk` and the `beamtalk-compiler-port` that `just build` leaves **both carry 4 test symbols**; the `cargo build --bins` binaries carry 0. The BUnit job ran `beamtalk` `868d92b8…` (0 symbols): 10,890 of 10,890 tests passed. **`bins` must stay separate from `rust-tests`.** It ran on OTP 28 and 29, with a `beam` built on 28 |
+| Integration suites by running the archived test binary directly | **Yes.** `cargo nextest list --archive-file … --message-format json` gives each suite's `binary-path` and `cwd`; the binary runs there with the same libtest flags. REPL protocol, MCP, workspace integration and parity all passed. **Gap:** `cargo test -p <pkg>` also runs that package's doctests; running a binary directly does not, so the build job's `cargo test --doc` must cover every package, not only the Rust shards' |
+| EUnit from the downloaded `runtime/_build` | **Yes, on OTP 29 over a build made on 28**: 12,103 and 2,307 tests, 0 failures. **A test-profile compile is still needed:** `rebar3 as test compile` took 33 s (it compiles the deps and 5 apps into `_build/test`). One more thing needs a change: `rebar3 eunit` runs a pre-hook (`compile_fixtures.escript`) that calls `cargo build --bin beamtalk`, which in a downloaded tree is a full cold build. The proof let that one call through a shim; the run-only recipe needs a way to skip it when the binary is already there |
+| Symlinks and file modes survive the tar round trip | **Yes.** `beam.tar` held 15 symlinks; `rebar3 as test compile` and the EUnit run passed over the unpacked tree. The five binaries came back `-rwxr-xr-x` |
+| Absolute paths baked into the build | **They break a run at another workspace path; they do not break a run on another runner.** At the same path (`/home/runner/work/beamtalk/beamtalk`, which every GitHub-hosted runner uses) nothing failed. With the tree copied to another path, 37 of 3,551 tests failed: `env!("CARGO_BIN_EXE_…")` and `env!("CARGO_MANIFEST_DIR")` are baked into the test binaries, and nextest's remap changes only the runtime environment. Step B must keep the same path, and the consumer should fail early if `$PWD` differs from the path the build job recorded |
+
+**Timings** (run 3 unless noted; `ubuntu-latest`, 4 cores).
+
+| Artifact | Size | Pack | Upload | Download |
+|---|---|---|---|---|
+| `rust-tests` | 349 MB | 42 s (`cargo nextest archive`, of which 3.3 s is archiving and the rest a re-link with test features) | 6 s, `compression-level: 0` | 3 to 4 s (15 s once, run 1) |
+| `bins` | 261 MB tar, 68 MB uploaded | under 1 s, after a 22 s `cargo build --bins` | 8 s | 2 to 4 s |
+| `bins` as `.tar.zst`, no recompression | 64 MB | about 1 s | 3 s | 3 s, unpack 0.2 s |
+| `beam` | 19 MB tar, 8.6 MB uploaded | under 1 s | 2 s | 2 to 3 s |
+
+Unpacking takes 3 s for the nextest archive and under 1 s for each tar. So the transfer is about 20 s on the build job and about 10 s on a consumer, well under the two minutes the ADR estimated. Pre-compressing `bins` with zstd saves 5 s of upload and nothing more; not worth a change.
+
+**Runner-minutes saved per job.** Step A is the `main` run [49064992676](https://github.com/jamesc/beamtalk/actions/runs/49064992676). Step B is the proof job's total, with the consumer's toolchain setup and downloads included.
+
+| Job | Step A | Step B, measured | Saved |
+|---|---|---|---|
+| `test-rust (1)` | 16.8 min | 5.0 min (tests only; the hermetic-home check and the doctests were not run from the archive) | 11.8 |
+| `test-rust (2)`, `(3)`, `(4)` | 8.1, 6.8, 6.7 | not run; about 4.7, 3.3, 3.0 from the nextest times of BT-6076 plus 0.5 of overhead | about 10 together |
+| `test-runtime` | 16.4 | 10.1 (33 s test-profile compile, 551 s of tests) | 6.3 |
+| `test-beam` | 10.0 | 4.0 for stdlib and BUnit (OTP 29); metamorphic, examples and `build-examples` not run | about 5 |
+| `test-integration-a` | 11.3 | 4.4; the learning guide step was not run | 6.9 |
+| `test-integration-b` | 12.1 | 2.2 | 9.9 |
+| **The five families** | **88.2** | **about 38, plus 7 to 10 for the build job: about 45 to 48** | **50 before the build job; about 40 to 43 after it** |
+
+The step A `Build` step was 322 to 325 s in the integration jobs of that run; that is what each consumer no longer pays.
+
+**The build job.** The proof's `just build` took 524 s because its rust-cache found nothing (`No cache found`; the branch did not save one), so it is a cold-build figure. With the warm cache of `main`, the build step is the 325 s above, and the job is about **7.3 minutes**: 0.5 setup, 5.4 `just build`, 0.7 `nextest archive`, 0.4 `cargo build --bins`, 0.3 uploads. The checks the ADR moves into it (doctests, `verify-generated-builtins`, `check-cli-reference`) were not run in the proof; allow 2 to 3 minutes more, so 7 to 10 in all.
+
+**Wall-clock estimate for step B.** Build job 7.3 minutes (up to 10 with the moved checks), then the longest consumer. Today that is EUnit at 10.1 minutes, so **about 17.4 minutes: no better than step A's longest job, `test-rust (1)` at 16.8**. With EUnit in node groups (decision 3, 4 to 6 minutes of tests) the longest consumer is about 7 minutes and the total about **14.3 minutes**, in line with the 13.5 estimated above. So step B pays off in wall-clock only after phase 2; it pays off in runner-minutes at once.
+
+**Changes the verdict requires of phases 4 and 5.**
+
+1. Every test consumer unpacks `bins` and `beam`, the Rust shards and integration jobs included (the artifact table above is corrected).
+2. The `rebar3 eunit` pre-hook `compile_fixtures.escript` must not call cargo when the binary is already built. The run-only EUnit recipe sets a switch it reads; it is a change to a runtime test fixture script.
+3. Same workspace path, checked: the build job records `$PWD` and each consumer fails if its own differs.
+4. The build job runs the doctests of every package whose integration suite runs as a bare test binary.
+5. Land phase 2 (EUnit node groups) before or with phase 5, or step B makes the longest job longer.
+
+**Not measured.** The hermetic-home check from the archive (it needs `cargo test`-style `HOME` handling around a nextest run); the three Rust shards 2 to 4; `test-metamorphic`, `test-examples`, `build-examples`; `test-learn`; the doctests and `verify-generated-builtins` in the build job. The 10-run measurement of phase 5 covers them.
+
+**Open question 5: no.** A re-run of all jobs (attempt 2 of the probe run) uploaded an artifact of the same name with `overwrite: false` and passed; one artifact is listed for the run. A re-run of only the failed jobs does not re-run `build`, so it does not upload; it downloads, which fails once the artifacts expire (retention is 3 days). Two uploads of one name inside a single attempt would still need `overwrite: true`; step B has none.
+
+**Open question 6: yes.** One corpus partition (`slice:1/6`, 73 tests) ran from `rust-tests` with `beam` and the `BEAMTALK_REQUIRE_*` variables: 72 passed. The one failure is a test over the 120 s nextest limit that BT-6079 added, which also fails `corpus.yml` on `main` itself (runs 49068604199 and before). It is not a build-once finding; it is fixed by #6354 (5-minute limit for the corpus filterset) and BT-6111 (split those tests). `corpus.yml` is a separate workflow, so it would need its own build job or the `build` job's artifacts through `workflow_run`; until the merge queue is on, leave it building for itself.
 
 ## Implementation Tracking
 
