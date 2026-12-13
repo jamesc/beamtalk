@@ -93,6 +93,14 @@ impl CoreErlangGenerator {
             // that cannot shadow an enclosing `StateAcc` map the body reads.
             let acc_var = self.fresh_temp_var("AccSt");
 
+            // BT-6096: a value-type body that writes a field carries `Self`
+            // in a `{Acc, Self}` wrapper around the tuple accumulator.
+            let slots = plan.fold_family_slots(self);
+            let init_tuple_doc = match &slots {
+                Some(s) => s.wrap_init(init_tuple_doc, self),
+                None => init_tuple_doc,
+            };
+
             let mut docs: Vec<Document<'static>> = Vec::new();
             docs.push(super::list_recv_to_safe_list_doc(
                 recv_code,
@@ -106,8 +114,16 @@ impl CoreErlangGenerator {
                 " = fun (",
                 leaf::var(item_var.clone()),
                 ", ",
-                leaf::var(acc_var.clone()),
+                leaf::var(
+                    slots
+                        .as_ref()
+                        .map_or(acc_var.as_str(), FoldFamilySlots::lambda_param)
+                        .to_string()
+                ),
                 ") -> ",
+                slots
+                    .as_ref()
+                    .map_or(Document::Nil, |s| s.lambda_prologue(&acc_var)),
             ]);
 
             // Unpack vars from the tuple accumulator (element(1..N, AccSt))
@@ -124,6 +140,13 @@ impl CoreErlangGenerator {
 
             // After foldl: extract vars from result tuple, repack into StateAcc.
             let fold_result = self.fresh_temp_var("FoldResult");
+            let fold_out = slots
+                .as_ref()
+                .map_or(fold_result.as_str(), FoldFamilySlots::result_var)
+                .to_string();
+            let unwrap = slots
+                .as_ref()
+                .map_or(Document::Nil, |s| s.unwrap_result(&fold_result));
             let extract_doc = plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self);
             let result_doc = if self.loop_mode.in_direct_params_loop {
                 // In direct-params loop context, skip StateAcc repack and omit
@@ -142,21 +165,23 @@ impl CoreErlangGenerator {
                         &lambda_var,
                         init_tuple_doc,
                         &safe_list_var,
-                        &fold_result
+                        &fold_out
                     ),
+                    unwrap,
                     extract_doc,
                 ]
             } else {
                 // Re-pack updated locals into StateAcc so the outer method-body
                 // threading (`maps:get`) can extract them.
-                let tail = plan.closed_fold_tail_doc(self, extract_doc, discard);
+                let tail = plan.closed_fold_tail_doc(self, extract_doc, discard, slots.as_ref());
                 docvec![
                     ThreadingPlan::foldl_call_doc(
                         &lambda_var,
                         init_tuple_doc,
                         &safe_list_var,
-                        &fold_result
+                        &fold_out
                     ),
+                    unwrap,
                     tail,
                 ]
             };

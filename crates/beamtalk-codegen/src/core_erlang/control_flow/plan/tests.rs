@@ -825,7 +825,7 @@ fn letrec_self_sends_falls_back_to_stateacc() {
 fn closed_tail(discard: bool) -> String {
     let mut generator = plain_generator();
     let plan = make_plan(vec!["x".into()], KeyStyle::LocalPrefixed, false, true);
-    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard)
+    plan.closed_fold_tail_doc(&mut generator, Document::Str("EXTRACT "), discard, None)
         .to_pretty_string()
 }
 

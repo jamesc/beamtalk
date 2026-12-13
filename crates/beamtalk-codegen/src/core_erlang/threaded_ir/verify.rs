@@ -106,9 +106,11 @@ pub(in crate::core_erlang) enum VerifyError {
     },
 
     /// BT-4116 (replaces the retired `ValueType`-context rule, invariant
-    /// class 2): a tuple-accumulator fold whose plan also threads a family
-    /// (`Self`, ...). The tuple accumulator carries locals only; a family
-    /// rides the map path (`select_tuple_acc`'s `field_writes` guard).
+    /// class 2): a tuple-accumulator fold whose plan threads a family the
+    /// accumulator wrapper cannot carry. BT-6096: the `{Acc, Family}` wrapper
+    /// (`FoldFamilySlots`) carries a value type's `SelfVt` around a tuple
+    /// accumulator as it does around the `StateAcc` map; any other family
+    /// (`State`, ...) has no slot, and the call site passes only those.
     TupleAccWithFamily { at: Span },
 
     /// BT-4116: a `TupleAccUnpack` node's `shape` disagrees with its
@@ -1071,7 +1073,9 @@ pub(in crate::core_erlang) fn verify_fold_family_carried(
 }
 
 /// BT-4116: [`VerifyError::TupleAccWithFamily`] — a tuple-accumulator fold
-/// must thread no family.
+/// must thread no family the accumulator wrapper cannot carry. Callers pass
+/// whether the plan's families, less the `SelfVt` the `{Acc, Self}` wrapper
+/// carries (BT-6096), are empty.
 pub(in crate::core_erlang) fn verify_tuple_acc_no_family(
     mode: &ThreadingMode,
     families_empty: bool,
