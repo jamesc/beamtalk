@@ -479,8 +479,8 @@ fn test_character_literals_bare_equals_is_a_parse_error() {
         .lines()
         .position(|l| l.starts_with("isEqual := $A = $A"))
         .expect("case keeps the malformed line");
-    let start = u32::try_from(diagnostics[0].span.start()).expect("span fits");
-    let line_of_error = source[..start as usize].matches('\n').count();
+    let start = diagnostics[0].span.start() as usize;
+    let line_of_error = source[..start].matches('\n').count();
     assert_eq!(
         line_of_error, error_line,
         "the error is on the `isEqual` line"
