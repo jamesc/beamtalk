@@ -9,7 +9,7 @@ unnoticed. The Justfile keeps a one-line dispatch:
     python scripts/ci/just_recipes.py <command> [args...]
 
 Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules, unix-only.
+check-path-modules, list-path-modules, unix-only, stamp, git-bash.
 
 Each recipe behaves the same on every platform. Where the old Unix and Windows
 bodies had drifted, one side was chosen (see "Behaviour changes" in the BT-6048
@@ -324,7 +324,7 @@ def cmd_unix_only(args):
     `[windows]` twins printed.
     """
     if IS_WINDOWS:
-        out(f"{args.name}: skipped on Windows (covered by Linux CI)")
+        out(args.message or f"{args.name}: skipped on Windows (covered by Linux CI)")
         return 0
     commands, current = [], []
     for token in args.command:
@@ -339,6 +339,47 @@ def cmd_unix_only(args):
         if rc != 0:
             return rc
     return 0
+
+
+def cmd_stamp(args):
+    """`lint-<lang>`'s last step: record the lint stamp the pre-push hook checks.
+
+    The stamps (scripts/lint-stamp.sh) are a Unix feature of the hook, so on
+    Windows this does nothing, as the `[windows]` twins of those recipes did.
+    """
+    if IS_WINDOWS:
+        return 0
+    return run([str(ROOT / "scripts/lint-stamp.sh"), "write", args.lang])
+
+
+def program_files():
+    return os.environ.get("ProgramFiles", "C:\\Program Files")
+
+
+def windows_git_bash():
+    """Git for Windows' bash.exe, named explicitly so a WSL `bash.exe` on PATH is never picked (BT-5549)."""
+    git = shutil.which("git")
+    candidates = []
+    if git:
+        candidates.append(Path(git).resolve().parent.parent / "bin" / "bash.exe")
+    candidates.append(Path(program_files()) / "Git" / "bin" / "bash.exe")
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def cmd_git_bash(args):
+    """Run a bash script: `bash` on Unix, Git Bash on Windows."""
+    if IS_WINDOWS:
+        bash = windows_git_bash()
+        if not bash:
+            out(f"{args.name}: Git Bash not found (looked beside git.exe and in "
+                f"{program_files()}\\Git)")
+            return 1
+    else:
+        bash = "bash"
+    return run([bash, args.script, *args.script_args])
 
 
 def main(argv=None):
@@ -365,7 +406,16 @@ def main(argv=None):
     s.add_argument("done")
     s.add_argument("cargo_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_cargo_summary)
+    s = sub.add_parser("stamp")
+    s.add_argument("lang")
+    s.set_defaults(fn=cmd_stamp)
+    s = sub.add_parser("git-bash")
+    s.add_argument("name")
+    s.add_argument("script")
+    s.add_argument("script_args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_git_bash)
     s = sub.add_parser("unix-only")
+    s.add_argument("--message", default="")
     s.add_argument("name")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_unix_only)

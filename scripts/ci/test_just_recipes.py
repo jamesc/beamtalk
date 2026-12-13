@@ -158,7 +158,7 @@ class ProgressSwitch(unittest.TestCase):
 
 class UnixOnly(unittest.TestCase):
     def run_cmd(self, windows, command):
-        args = j.argparse.Namespace(name="lint-x", command=command)
+        args = j.argparse.Namespace(name="lint-x", message="", command=command)
         calls = []
         with mock.patch.object(j, "IS_WINDOWS", windows), \
                 mock.patch.object(j, "run", side_effect=lambda c: calls.append(c) or (3 if c == ["bad"] else 0)), \
@@ -177,6 +177,43 @@ class UnixOnly(unittest.TestCase):
     def test_unix_stops_at_the_first_failure(self):
         rc, calls, _ = self.run_cmd(False, ["bad", "--and", "bash", "never"])
         self.assertEqual((rc, calls), (3, [["bad"]]))
+
+
+class StampAndGitBash(unittest.TestCase):
+    def test_stamp_writes_on_unix_only(self):
+        args = j.argparse.Namespace(lang="rust")
+        with mock.patch.object(j, "IS_WINDOWS", False), mock.patch.object(j, "run", return_value=0) as run:
+            self.assertEqual(j.cmd_stamp(args), 0)
+        self.assertEqual(run.call_args.args[0][1:], ["write", "rust"])
+        with mock.patch.object(j, "IS_WINDOWS", True), mock.patch.object(j, "run") as run:
+            self.assertEqual(j.cmd_stamp(args), 0)
+        run.assert_not_called()
+
+    def git_bash(self, windows, found):
+        args = j.argparse.Namespace(name="t", script="s.sh", script_args=["a"])
+        with mock.patch.object(j, "IS_WINDOWS", windows), \
+                mock.patch.object(j, "windows_git_bash", return_value=found), \
+                mock.patch.object(j, "run", return_value=0) as run, \
+                mock.patch.object(j, "out") as out:
+            rc = j.cmd_git_bash(args)
+        return rc, run.call_args.args[0] if run.called else None, [c.args[0] for c in out.call_args_list]
+
+    def test_unix_uses_bash(self):
+        self.assertEqual(self.git_bash(False, None), (0, ["bash", "s.sh", "a"], []))
+
+    def test_windows_uses_the_git_bash_found(self):
+        self.assertEqual(self.git_bash(True, "C:/Git/bin/bash.exe")[1], ["C:/Git/bin/bash.exe", "s.sh", "a"])
+
+    def test_windows_without_git_bash_fails_with_a_message(self):
+        rc, cmd, lines = self.git_bash(True, None)
+        self.assertEqual((rc, cmd), (1, None))
+        self.assertIn("Git Bash not found", lines[0])
+
+    def test_unix_only_message_can_be_overridden(self):
+        args = j.argparse.Namespace(name="n", message="custom", command=["x"])
+        with mock.patch.object(j, "IS_WINDOWS", True), mock.patch.object(j, "out") as out:
+            j.cmd_unix_only(args)
+        out.assert_called_once_with("custom")
 
 
 class Resolve(unittest.TestCase):

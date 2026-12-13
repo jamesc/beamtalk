@@ -1194,12 +1194,8 @@ bench-vs-elixir-benchee:
 
 # Lint Elixir: format check. On success the stamp scripts/lint-stamp.sh keeps
 # for the pre-push hook is written, so `git push` does not run it again.
-[unix]
 lint-elixir: fmt-check-elixir
-    @scripts/lint-stamp.sh write elixir
-
-[windows]
-lint-elixir: fmt-check-elixir
+    @{{py}} -I scripts/ci/just_recipes.py stamp elixir
 
 # Run all linting and formatting checks
 lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-env-docs
@@ -1369,13 +1365,8 @@ test-uat-dispatch-payload:
 # On Windows (Git Bash, named explicitly so a WSL `bash.exe` on PATH is never
 # picked, BT-5549) only the unwritable-prefix cases run: the fixture-release
 # cases need a tar.gz target.
-[unix]
 test-install-script:
-    @bash scripts/ci/test-install.sh
-
-[windows]
-test-install-script:
-    $git = Get-Command git -ErrorAction SilentlyContinue; $bash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' } else { '' }; if (-not $bash -or -not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe' }; if (-not (Test-Path $bash)) { Write-Error "test-install-script: Git Bash not found (looked beside git.exe and in $env:ProgramFiles\Git)"; exit 1 }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
+    @{{py}} -I scripts/ci/just_recipes.py git-bash test-install-script scripts/ci/test-install.sh
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
@@ -1524,12 +1515,8 @@ lint-workaround-comments:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-workaround-comments bash scripts/ci/lint-workaround-comments.sh
 
 # Lint Beamtalk: formatting check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-beamtalk: fmt-check-beamtalk
-    @scripts/lint-stamp.sh write beamtalk
-
-[windows]
-lint-beamtalk: fmt-check-beamtalk
+    @{{py}} -I scripts/ci/just_recipes.py stamp beamtalk
 
 # `beamtalk lint` on the stdlib sources and tests (BT-4955). Both must stay clean:
 # stdlib/test is read as example Beamtalk code. Its deliberately non-idiomatic
@@ -1542,37 +1529,21 @@ lint-beamtalk-stdlib:
     @echo "✅ Beamtalk stdlib lint passed"
 
 # Lint Rust: clippy + formatting check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-rust: clippy fmt-check-rust
-    @scripts/lint-stamp.sh write rust
-
-[windows]
-lint-rust: clippy fmt-check-rust
+    @{{py}} -I scripts/ci/just_recipes.py stamp rust
 
 # Lint Erlang: Dialyzer type checking + format check + generated spec validation
 # (stamped for the pre-push hook, see lint-elixir)
-[unix]
 lint-erlang: dialyzer dialyzer-specs fmt-check-erlang
-    @scripts/lint-stamp.sh write erlang
-
-[windows]
-lint-erlang: dialyzer dialyzer-specs fmt-check-erlang
+    @{{py}} -I scripts/ci/just_recipes.py stamp erlang
 
 # Lint JS/TS: Biome lint + format check (stamped for the pre-push hook, see lint-elixir)
-[unix]
 [working-directory: 'editors/vscode']
 lint-js: fmt-check-js
     @echo "🔍 Running Biome lint..."
     npm run lint
     @echo "✅ Biome lint passed"
-    @../../scripts/lint-stamp.sh write js
-
-[windows]
-[working-directory: 'editors/vscode']
-lint-js: fmt-check-js
-    @echo "🔍 Running Biome lint..."
-    npm run lint
-    @echo "✅ Biome lint passed"
+    @{{py}} -I ../../scripts/ci/just_recipes.py stamp js
 
 # BT-3261: TextMate section-divider grammar vs. parse_divider_name conformance.
 # Runs the comment.line.double-slash.section-divider.beamtalk regex (parsed
@@ -1583,17 +1554,9 @@ lint-js: fmt-check-js
 # checks against parse_divider_name directly, so the two recognizers can't
 # silently drift apart again. Also runs the pipeline-operator `|>` scope test
 # (BT-4517, pipelineGrammar.test.ts) over the same grammar file.
-[unix]
 [working-directory: 'editors/vscode']
 test-grammar:
-    @echo "🔍 Running TextMate grammar tests (section divider, pipeline operator)..."
-    npm ci --quiet
-    npm run test:grammar
-    @echo "✅ TextMate grammar tests passed"
-
-[windows]
-test-grammar:
-    @echo "test-grammar: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-grammar echo "🔍 Running TextMate grammar tests (section divider, pipeline operator)..." --and npm ci --quiet --and npm run test:grammar --and echo "✅ TextMate grammar tests passed"
 
 # BT-5033: the whole VS Code extension check CI runs: type-check (`tsc`), Biome
 # lint and the vitest suite. `npm test` is every file under src/__tests__,
@@ -1601,19 +1564,9 @@ test-grammar:
 # runtime's ?PROTOCOL_VERSION) and opPayloads.test.ts (the TypeScript reader of
 # the per-op wire payload fixture, below). `test-grammar` stays a separate,
 # cheaper recipe for the lint job: it is a subset of this one.
-[unix]
 [working-directory: 'editors/vscode']
 test-vscode:
-    @echo "🔍 Type-checking, linting and testing the VS Code extension..."
-    npm ci --quiet
-    npm run compile
-    npm run lint
-    npm test
-    @echo "✅ VS Code extension checks passed"
-
-[windows]
-test-vscode:
-    @echo "test-vscode: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-vscode echo "🔍 Type-checking, linting and testing the VS Code extension..." --and npm ci --quiet --and npm run compile --and npm run lint --and npm test --and echo "✅ VS Code extension checks passed"
 
 # BT-5049: the per-op wire payload fixture, checked from all three sides.
 # `runtime/apps/beamtalk_workspace/test/fixtures/repl_op_payloads.json` holds one
@@ -1632,18 +1585,9 @@ test-vscode:
 # Run the per-op wire payload fixture checks (Rust, Erlang and TypeScript)
 [unix]
 test-wire-payloads: build-stdlib
-    #!/usr/bin/env bash
-    set -eo pipefail
-    echo "🔍 Rust: op payloads decode into the client types..."
-    cargo test -p beamtalk-repl-protocol --test op_payloads
-    echo "🔍 Erlang: encoders and handlers match the payload fixture..."
-    (cd runtime && BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 \
-        rebar3 eunit --cover=false \
-        --module=beamtalk_repl_op_table_tests,beamtalk_repl_ops_dev_tests,beamtalk_repl_ops_browse_tests)
-    echo "🔍 TypeScript: WorkspaceClient reads the payloads..."
-    (cd editors/vscode && npm ci --quiet && npx vitest run src/__tests__/opPayloads.test.ts)
-    echo "✅ Wire payload fixture checks passed"
+    @bash scripts/ci/test-wire-payloads.sh
 
+# Stays a twin (BT-6048): the Unix recipe depends on build-stdlib, which Windows must not build just to skip.
 [windows]
 test-wire-payloads:
     @echo "test-wire-payloads: skipped on Windows (covered by Linux CI)"
@@ -1655,17 +1599,9 @@ build-github-extension:
     npm run build
 
 # Tokenizer tests for the Chrome extension, run against the VS Code grammar
-[unix]
 [working-directory: 'editors/github-chrome']
 test-github-extension:
-    @echo "🔍 Running GitHub Chrome extension tokenizer tests..."
-    npm ci --quiet
-    npm test
-    @echo "✅ GitHub Chrome extension tokenizer tests passed"
-
-[windows]
-test-github-extension:
-    @echo "test-github-extension: skipped on Windows (covered by Linux CI)"
+    @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-github-extension echo "🔍 Running GitHub Chrome extension tokenizer tests..." --and npm ci --quiet --and npm test --and echo "✅ GitHub Chrome extension tokenizer tests passed"
 
 # Run clippy (Rust linter) - warnings are errors
 clippy:
@@ -1792,23 +1728,10 @@ dialyzer:
 # BEAM stubs with those specs embedded, and runs Dialyzer to verify well-formedness.
 [unix]
 dialyzer-specs: coverage-build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔬 Validating generated -spec attributes..."
-    # Compile stdlib to Core Erlang (preserves .core files)
-    CORE_DIR=$(mktemp -d)
-    trap 'rm -rf "$CORE_DIR"' EXIT
-    # Copy .bt sources and build in temp dir to get .core files.
-    # Flattened on purpose: stdlib module names come from the file stem, so any
-    # stdlib/src/ subdirectories are irrelevant here (and unique stems are
-    # enforced by build-stdlib's duplicate-stem check).
-    find stdlib/src -type f -name '*.bt' -exec cp {} "$CORE_DIR/" \;
-    cargo run --bin beamtalk --quiet -- build --stdlib-mode "$CORE_DIR/"
-    # Run spec validation on the generated .core files
-    escript scripts/validate_specs.escript "$CORE_DIR/build/"
-    echo "✅ All generated specs are valid"
+    @bash scripts/ci/dialyzer-specs.sh
 
 # Dialyzer spec validation (no-op on Windows — escript / bash not available)
+# Stays a twin (BT-6048): the Unix recipe depends on coverage-build, which Windows must not build just to skip.
 [windows]
 dialyzer-specs:
     @echo "⏭️  Skipping spec validation on Windows"
@@ -1947,23 +1870,8 @@ test-rust-shard SHARD: (_test-rust "" fast_filterset "" "slice:" + SHARD + "/" +
 # any filterset and partition mode by BT-6076). MODE is the nextest partition
 # mode (`count` or `slice`); the shards are `MODE:i/N`. Needs nextest; lists (and
 # so builds) the test binaries but runs no test.
-[unix]
 check-rust-partition FILTERSET MODE N:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    filter='{{ FILTERSET }}'
-    # stdout is the JSON listing; build errors and warnings stay on stderr.
-    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
-    list > "$tmp/full.json"
-    shards=()
-    for i in $(seq 1 {{ N }}); do list --partition "{{ MODE }}:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
-    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
-
-[windows]
-check-rust-partition FILTERSET MODE N:
-    @echo "check-rust-partition: Unix-only (the Linux and macOS legs run it)"
+    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "check-rust-partition: Unix-only (the Linux and macOS legs run it)" check-rust-partition bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
 
 # The macOS legs' proof: the N `count:i/N` shards of `test-rust-platform` cover it.
 check-rust-platform-partition N: (check-rust-partition platform_filterset "count" N)
@@ -2014,22 +1922,9 @@ test-benches-smoke:
 # Nightly only (nightly.yml, macOS job), like `test-benches-smoke`.
 [unix]
 test-perf-smoke: build-stdlib
-    #!/usr/bin/env bash
-    set -euo pipefail
-    root="{{justfile_directory()}}"
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
-    echo "🧪 Perf-script smoke (tiny iteration counts)..."
-    cp -R "$root/runtime/perf/self_send_bench" "$tmp/bench"
-    (cd "$tmp/bench" && "$root/target/debug/beamtalk" build >/dev/null)
-    export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin -pa $root/runtime/apps/beamtalk_stdlib/ebin"
-    TMPDIR="$tmp" escript "$root/runtime/perf/bench_adr0137_gates.escript" "$tmp/bench" 3 200 >/dev/null
-    escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
-    escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
-    erlc -I "$root/runtime/apps" -o "$tmp" "$root/runtime/perf/bench_block_threading.erl"
-    escript "$root/runtime/perf/bench_loop_modes.escript" "$tmp" 1 >/dev/null
-    echo "✅ Perf-script smoke complete"
+    @bash scripts/ci/test-perf-smoke.sh
 
+# Stays a twin (BT-6048): the Unix recipe depends on build-stdlib, which Windows must not build just to skip.
 [windows]
 test-perf-smoke:
     @echo "test-perf-smoke: skipped on Windows (escript + generated-Core hand-lowering; covered by the unix nightly jobs)"
