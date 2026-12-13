@@ -12,9 +12,10 @@
 //!   parse errors; `{case}_parser` (full AST dump) only for the cases in
 //!   `PARSER_DUMP_CASES`, which exercise error recovery
 //! - `{case}_semantic` - Semantic error diagnostics
-//! - `{case}_codegen` - Generated Core Erlang code, for the cases not yet
-//!   converted; a converted case (BT-6050) runs the targeted assertions in
-//!   `targeted.rs` instead and has no whole-file snapshot
+//! - codegen - targeted assertions on the Core Erlang function or clause the
+//!   case exists to pin (`targeted.rs`), with a snapshot of just those methods
+//!   where the exact text is the point. There is no whole-file Core Erlang
+//!   snapshot (BT-6050); `just core-diff` is the whole-output regression check
 //!
 //! There is deliberately no lexer snapshot: the lexer is covered by unit and
 //! property tests in `beamtalk-core`.
@@ -219,7 +220,12 @@ fn test_codegen_snapshot(case_name: &str) {
         );
         return;
     }
-    insta::assert_snapshot!(format!("{}_codegen", case_name), core_erlang);
+    panic!(
+        "'{case_name}' has no targeted codegen assertions: add a check for it in \
+         tests/compiler_tests/targeted.rs, or list it in `ERLC_ONLY` with the snapshot \
+         that pins it. Whole-file Core Erlang snapshots are not used (BT-6050); \
+         `just core-diff` is the whole-output regression check."
+    );
 }
 
 /// Snapshot of exactly one function (option (b) of BT-6050), named

@@ -325,7 +325,7 @@ There is deliberately **no lexer snapshot**: the lexer is covered by unit and pr
 - **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
 - **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
 
-A case that has targeted assertions must not keep a `_codegen.snap`; `test_{case}_codegen` fails if one is left behind. A case not yet converted still has its whole-file snapshot (the conversion is landing in batches).
+No case keeps a whole-file `_codegen.snap`, and `test_{case}_codegen` fails if one reappears or if a new case has neither a check in `targeted.rs` nor an `ERLC_ONLY` entry naming the snapshot that pins it. The threading-matrix cases (`foldl_*`, `letrec_*`, `while_true_simple`, ...) assert each user method's *threading features* (fold, `letrec`, bare `_AccSt` accumulator, map-shaped `StateAcc`, actor cell write, NLR throw) and snapshot only those methods as `{case}_codegen_methods.snap`.
 
 **Whole-output regression is `just core-diff`'s job**, not a snapshot's: it compares the generated `.core` for the whole corpus between a base and a branch (see [§7b Corpus `.core` diff harness](#7b-corpus-core-diff-harness-bt-3509)). Reach for a targeted assertion when a behaviour needs a *named* guard, and for `core-diff` when you want to know what a refactor changed.
 
