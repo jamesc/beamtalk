@@ -1493,31 +1493,7 @@ pub(in crate::core_erlang) fn verify_inlined_loop_block(
     block: &'static str,
     at: Span,
 ) -> Option<VerifyError> {
-    use beamtalk_cerl_doc::Document;
-
-    /// The first `want` text leaves of `doc`, in order (empty documents skipped).
-    fn leading_leaves<'d>(doc: &'d Document<'static>, out: &mut Vec<&'d str>, want: usize) {
-        if out.len() >= want {
-            return;
-        }
-        match doc {
-            Document::Str(s) if !s.is_empty() => out.push(s),
-            Document::Owned(s) if !s.is_empty() => out.push(s),
-            Document::Vec(parts) => {
-                for part in parts {
-                    leading_leaves(part, out, want);
-                    if out.len() >= want {
-                        break;
-                    }
-                }
-            }
-            Document::Nest(_, inner) => leading_leaves(inner, out, want),
-            _ => {}
-        }
-    }
-
-    let mut head = Vec::with_capacity(2);
-    leading_leaves(lowered, &mut head, 2);
+    let head = lowered.leading_leaves(2);
     (head.len() == 2 && head[0] == "let " && head[1].starts_with("_ASCapture")).then_some(
         VerifyError::InlinedLoopBlockOnApiPath {
             construct,

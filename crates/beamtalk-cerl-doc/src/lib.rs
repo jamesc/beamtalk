@@ -272,6 +272,36 @@ impl Document<'_> {
         matches!(self, Document::Annotated(_))
     }
 
+    /// The first `want` non-empty text leaves of this document, in order,
+    /// without rendering it (BT-6094). A verifier that only needs the head of
+    /// a lowered block reads it here in O(`want`) rather than pretty-printing
+    /// the whole block; it never names the `Owned` backing variant.
+    #[must_use]
+    pub fn leading_leaves(&self, want: usize) -> Vec<&str> {
+        fn walk<'d>(doc: &'d Document<'_>, out: &mut Vec<&'d str>, want: usize) {
+            if out.len() >= want {
+                return;
+            }
+            match doc {
+                Document::Str(s) if !s.is_empty() => out.push(s),
+                Document::Owned(s) if !s.is_empty() => out.push(s),
+                Document::Vec(parts) => {
+                    for part in parts {
+                        walk(part, out, want);
+                        if out.len() >= want {
+                            break;
+                        }
+                    }
+                }
+                Document::Nest(_, inner) => walk(inner, out, want),
+                _ => {}
+            }
+        }
+        let mut out = Vec::with_capacity(want);
+        walk(self, &mut out, want);
+        out
+    }
+
     /// Renders the document to a string using the default line width.
     ///
     /// Uses the Wadler-Lindig algorithm: `Group` nodes are rendered flat when
