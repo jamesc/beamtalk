@@ -154,19 +154,28 @@ fn value_type_rejects_locals_less_state_acc_loop() {
     let ir = locals_less_state_acc_loop(StateAccFallbackReason::NoThreadedLocals);
     assert_eq!(
         verify_in_scope(&ir, ScopeKind::ValueType),
-        vec![VerifyError::ActorStateInClassMethod {
-            defect: ClassMethodDefect::StateAccLoopWithoutLocals,
-            at: span(),
-        }]
+        vec![
+            VerifyError::ActorStateInClassMethod {
+                defect: ClassMethodDefect::StateAccLoopWithoutLocals,
+                at: span(),
+            },
+            // BT-6097: and the label itself is retired in a value type.
+            VerifyError::ActorStateInClassMethod {
+                defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+                at: span(),
+            },
+        ]
     );
 }
 
-/// A value-type loop that threads no local but carries the method's own
+/// BT-6097: a value-type loop that threads no local but carries the method's own
 /// `SelfVt` family packs a fresh `maps:new()`: it has a seed. A `Letrec` loop
 /// carries the family as a trailing (`Gensym`-seeded) loop parameter.
 #[test]
 fn value_type_accepts_locals_less_state_acc_loop_carrying_self() {
-    let mut ir = locals_less_state_acc_loop(StateAccFallbackReason::NoThreadedLocals);
+    // BT-6097: the one reason a value-type loop is still `StateAcc` with no
+    // local to carry: its condition has state effects.
+    let mut ir = locals_less_state_acc_loop(StateAccFallbackReason::ConditionStateEffects);
     let ThreadedStmt::ConditionalLoop {
         produces, frame, ..
     } = &mut ir[0]
@@ -180,8 +189,40 @@ fn value_type_accepts_locals_less_state_acc_loop_carrying_self() {
         frame,
     ));
     assert_eq!(verify_in_scope(&ir, ScopeKind::ValueType), Vec::new());
-    // A class method threads no family: the loop is still rejected there.
+    // A class method threads no family: a locals-less loop is still rejected there.
+    let ThreadedStmt::ConditionalLoop { mode, .. } = &mut ir[0] else {
+        unreachable!("the fixture is one ConditionalLoop");
+    };
+    *mode = ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals);
     assert_eq!(verify_in_scope(&ir, ScopeKind::ClassMethod).len(), 1);
+}
+
+/// BT-6097: `NoThreadedLocals` is never a value-type loop's or fold's label:
+/// a body that threads no local carries `Self` alone (`DirectParams` /
+/// `TupleAcc`), so the verifier rejects the `StateAcc` node even when it
+/// carries `Self`.
+#[test]
+fn value_type_rejects_no_threaded_locals_state_acc_even_carrying_self() {
+    let mut ir = locals_less_state_acc_loop(StateAccFallbackReason::NoThreadedLocals);
+    let ThreadedStmt::ConditionalLoop {
+        produces, frame, ..
+    } = &mut ir[0]
+    else {
+        unreachable!("the fixture is one ConditionalLoop");
+    };
+    let frame = *frame;
+    produces.push(VersionedVar::new(
+        VersionPrefix::Gensym("SelfLoop".to_string()),
+        0,
+        frame,
+    ));
+    assert_eq!(
+        verify_in_scope(&ir, ScopeKind::ValueType),
+        vec![VerifyError::ActorStateInClassMethod {
+            defect: ClassMethodDefect::StateAccLoopForLiftedGuard,
+            at: span(),
+        }]
+    );
 }
 
 /// A fold carries `SelfVt` through its accumulator; its body binds `Self`.
@@ -189,7 +230,7 @@ fn value_type_accepts_locals_less_state_acc_loop_carrying_self() {
 fn value_type_accepts_locals_less_state_acc_fold_binding_self() {
     let frame = FrameId::new(1);
     let ir = vec![ThreadedStmt::Threaded {
-        mode: ThreadingMode::StateAcc(StateAccFallbackReason::NoThreadedLocals),
+        mode: ThreadingMode::StateAcc(StateAccFallbackReason::ConditionStateEffects),
         frame,
         threads: Vec::new(),
         body: vec![ThreadedStmt::Bind {
