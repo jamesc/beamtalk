@@ -7,6 +7,7 @@
 //!
 //! **DDD Context:** Build System
 
+use beamtalk_cli::env::Env;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -38,12 +39,12 @@ pub(crate) struct DirLock {
 ///
 /// Returns an error if `dir` cannot be created, or the lock file cannot be
 /// opened or locked.
-pub(crate) fn lock_dir(dir: &Utf8Path, what: &str) -> Result<DirLock> {
+pub(crate) fn lock_dir(env: &Env, dir: &Utf8Path, what: &str) -> Result<DirLock> {
     std::fs::create_dir_all(dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to create {what} directory '{dir}'"))?;
 
-    lock_file(dir.join(".lock").as_std_path(), what)
+    lock_file(env, dir.join(".lock").as_std_path(), what)
 }
 
 /// Open (creating if needed) `lock_path` and take an exclusive advisory lock
@@ -60,12 +61,12 @@ pub(crate) fn lock_dir(dir: &Utf8Path, what: &str) -> Result<DirLock> {
 /// # Errors
 ///
 /// Returns an error if the lock file cannot be opened or locked.
-pub(crate) fn lock_file(lock_path: &std::path::Path, what: &str) -> Result<DirLock> {
+pub(crate) fn lock_file(env: &Env, lock_path: &std::path::Path, what: &str) -> Result<DirLock> {
     // A blocking `lock_exclusive()` gives no indication *why* the process
     // appears to hang if another beamtalk process is stuck holding the lock
     // (e.g. a `git clone` against an unreachable host, or a workspace still
     // starting up, which can take over two minutes), so say so once.
-    lock_file_announcing(lock_path, what, || {
+    lock_file_announcing(env, lock_path, what, || {
         warn!(
             "Waiting for {what} lock '{}' held by another beamtalk process...",
             lock_path.display()
@@ -81,11 +82,12 @@ pub(crate) fn lock_file(lock_path: &std::path::Path, what: &str) -> Result<DirLo
 ///
 /// Returns an error if the lock file cannot be opened or locked.
 pub(crate) fn lock_file_announcing(
+    env: &Env,
     lock_path: &std::path::Path,
     what: &str,
     announce: impl FnOnce(),
 ) -> Result<DirLock> {
-    if locking_disabled() {
+    if locking_disabled(env) {
         debug!(
             "not taking the {what} lock ({NO_BUILD_LOCK_ENV} is on): {}",
             lock_path.display()
@@ -152,8 +154,9 @@ impl Drop for ProjectBuildLock {
 /// beamtalk processes are not serialised.
 pub(crate) const NO_BUILD_LOCK_ENV: &str = "BEAMTALK_NO_BUILD_LOCK";
 
-fn locking_disabled() -> bool {
-    std::env::var_os(NO_BUILD_LOCK_ENV).is_some_and(|v| !v.is_empty() && v != "0")
+fn locking_disabled(env: &Env) -> bool {
+    env.var_os(NO_BUILD_LOCK_ENV)
+        .is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Whether a `try_lock_exclusive` failure means another holder has the lock
@@ -189,8 +192,8 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 /// # Errors
 ///
 /// Returns an error if `_build/` cannot be created or the lock cannot be taken.
-pub(crate) fn lock_project_build(project_root: &Utf8Path) -> Result<ProjectBuildLock> {
-    if locking_disabled() {
+pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<ProjectBuildLock> {
+    if locking_disabled(env) {
         debug!("not taking the project build lock ({NO_BUILD_LOCK_ENV} is on)");
         return Ok(ProjectBuildLock {
             file: None,
@@ -455,11 +458,12 @@ mod tests {
 
     #[test]
     fn nested_acquire_on_one_thread_does_not_block() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().unwrap();
         let root = root(&dir);
-        let outer = lock_project_build(&root).unwrap();
+        let outer = lock_project_build(env, &root).unwrap();
         // `.` / non-canonical spellings of the same project are the same hold.
-        let inner = lock_project_build(&root.join(".")).unwrap();
+        let inner = lock_project_build(env, &root.join(".")).unwrap();
         drop(inner);
         // Dropping the nested guard must not release the outer hold.
         let other = std::thread::spawn({
@@ -489,14 +493,16 @@ mod tests {
 
     #[test]
     fn second_holder_waits_until_first_releases() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().unwrap();
         let root = root(&dir);
-        let first = lock_project_build(&root).unwrap();
+        let first = lock_project_build(env, &root).unwrap();
         let (tx, rx) = mpsc::channel();
         let waiter = std::thread::spawn({
+            let env = env.clone();
             let root = root.clone();
             move || {
-                let _g = lock_project_build(&root).unwrap();
+                let _g = lock_project_build(&env, &root).unwrap();
                 tx.send(()).unwrap();
             }
         });
@@ -513,14 +519,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn waiter_blocked_on_an_unlinked_lock_file_retries_on_the_new_one() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().unwrap();
         let root = root(&dir);
-        let first = lock_project_build(&root).unwrap();
+        let first = lock_project_build(env, &root).unwrap();
         let (tx, rx) = mpsc::channel();
         let waiter = std::thread::spawn({
+            let env = env.clone();
             let root = root.clone();
             move || {
-                let g = lock_project_build(&root).unwrap();
+                let g = lock_project_build(&env, &root).unwrap();
                 tx.send(()).unwrap();
                 g
             }
@@ -551,12 +559,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn waiter_survives_clean_all_removing_the_build_directory() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().unwrap();
         let root = root(&dir);
-        let first = lock_project_build(&root).unwrap();
+        let first = lock_project_build(env, &root).unwrap();
         let waiter = std::thread::spawn({
+            let env = env.clone();
             let root = root.clone();
-            move || lock_project_build(&root).map(drop)
+            move || lock_project_build(&env, &root).map(drop)
         });
         // sleep: let the waiter block on the old inode before `_build/` goes
         std::thread::sleep(Duration::from_millis(300));
@@ -573,63 +583,47 @@ mod tests {
     }
 
     /// BT-5186: `BEAMTALK_NO_BUILD_LOCK` turns off every `dir_lock` lock, not
-    /// only the project build lock. Runs in a child copy of this test binary so
-    /// setting the variable cannot leak into tests running in parallel.
+    /// only the project build lock. The switch comes in through the `Env`
+    /// passed to the lock functions (BT-6056), so no child process is needed
+    /// to keep it from leaking into tests running in parallel.
     #[test]
     fn opt_out_env_turns_off_directory_and_file_locks() {
-        const CHILD: &str = "BEAMTALK_TEST_DIR_LOCK_CHILD";
-        if let Some(dir) = std::env::var_os(CHILD) {
-            let dir = camino::Utf8PathBuf::from_path_buf(PathBuf::from(dir)).unwrap();
-            // Another holder has the lock, as a concurrent native build would.
-            std::fs::create_dir_all(&dir).unwrap();
-            let held = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(dir.join(".lock"))
-                .unwrap();
-            held.lock_exclusive().unwrap();
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let dir_lock = lock_dir(&dir, "native build").map(drop);
-                let file_lock = lock_file(dir.join("ws.lock").as_std_path(), "workspace").map(drop);
-                tx.send((dir_lock, file_lock)).unwrap();
-            });
-            let (dir_lock, file_lock) = rx
-                .recv_timeout(Duration::from_secs(10))
-                .expect("lock_dir must not wait with the opt-out set");
-            dir_lock.unwrap();
-            file_lock.unwrap();
-            return;
-        }
+        let env = Env::from_pairs([(NO_BUILD_LOCK_ENV, "1")]);
         let dir = tempfile::tempdir().unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "commands::dir_lock::tests::opt_out_env_turns_off_directory_and_file_locks",
-                "--exact",
-                "--nocapture",
-            ])
-            .env(CHILD, dir.path().join("native"))
-            .env(NO_BUILD_LOCK_ENV, "1")
-            .output()
+        let dir = root(&dir).join("native");
+        // Another holder has the lock, as a concurrent native build would.
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join(".lock"))
             .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "child test failed:\n{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        held.lock_exclusive().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let dir_lock = lock_dir(&env, &dir, "native build").map(drop);
+            let file_lock =
+                lock_file(&env, dir.join("ws.lock").as_std_path(), "workspace").map(drop);
+            tx.send((dir_lock, file_lock)).unwrap();
+        });
+        let (dir_lock, file_lock) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("lock_dir must not wait with the opt-out set");
+        dir_lock.unwrap();
+        file_lock.unwrap();
     }
 
     /// A lock file left behind by a crashed process holds nothing: the OS
     /// lock, not the file's existence, is the lock.
     #[test]
     fn leftover_lock_file_does_not_block() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let dir = tempfile::tempdir().unwrap();
         let root = root(&dir);
         let path = project_build_lock_path(&root);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"stale").unwrap();
-        let _g = lock_project_build(&root).unwrap();
+        let _g = lock_project_build(env, &root).unwrap();
     }
 }

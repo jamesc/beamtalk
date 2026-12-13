@@ -482,12 +482,13 @@ mod tests {
 
     #[test]
     fn test_create_workspace_creates_files() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let ws = TestWorkspace::new(paths, "create_test");
         let project_path = crate::commands::test_support::stable_project_dir();
 
-        let metadata = create_workspace(paths, &project_path, Some(&ws.id)).unwrap();
+        let metadata = create_workspace(env, paths, &project_path, Some(&ws.id)).unwrap();
         assert_eq!(metadata.workspace_id, ws.id);
         assert!(ws.dir().join("metadata.json").exists());
         assert!(ws.dir().join("cookie").exists());
@@ -495,13 +496,14 @@ mod tests {
 
     #[test]
     fn test_create_workspace_idempotent() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let ws = TestWorkspace::new(paths, "create_idem");
         let project_path = crate::commands::test_support::stable_project_dir();
 
-        let m1 = create_workspace(paths, &project_path, Some(&ws.id)).unwrap();
-        let m2 = create_workspace(paths, &project_path, Some(&ws.id)).unwrap();
+        let m1 = create_workspace(env, paths, &project_path, Some(&ws.id)).unwrap();
+        let m2 = create_workspace(env, paths, &project_path, Some(&ws.id)).unwrap();
         assert_eq!(m1.workspace_id, m2.workspace_id);
         assert_eq!(m1.created_at, m2.created_at);
     }
@@ -791,15 +793,17 @@ mod tests {
 
     #[test]
     fn test_stop_workspace_fails_for_nonexistent() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // Takes a lockfile under the workspaces dir: keep it off the real home.
-        let result = stop_workspace(paths, Some("nonexistent_stop_test_ws"), false);
+        let result = stop_workspace(env, paths, Some("nonexistent_stop_test_ws"), false);
         assert!(result.is_err());
     }
 
     #[test]
     fn test_stop_workspace_fails_when_not_running() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let ws = TestWorkspace::new(paths, "stop_not_running");
@@ -811,7 +815,7 @@ mod tests {
         };
         save_workspace_metadata(paths, &metadata).unwrap();
 
-        let result = stop_workspace(paths, Some(&ws.id), false);
+        let result = stop_workspace(env, paths, Some(&ws.id), false);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("is not running"), "Error: {err}");
@@ -933,6 +937,8 @@ mod tests {
     fn test_concurrent_create_workspace_produces_consistent_cookie() {
         use std::sync::{Arc, Barrier};
         use std::thread;
+
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
 
@@ -947,10 +953,12 @@ mod tests {
                 let ws_id = ws_id.clone();
                 let project_path = project_path.clone();
                 let paths = paths.clone();
+                let env = env.clone();
                 thread::spawn(move || {
                     // All threads wait here, then race to create the workspace
                     barrier.wait();
-                    let metadata = create_workspace(&paths, &project_path, Some(&ws_id)).unwrap();
+                    let metadata =
+                        create_workspace(&env, &paths, &project_path, Some(&ws_id)).unwrap();
                     // Each worker captures the cookie value it observes immediately
                     let cookie = read_workspace_cookie(&paths, &ws_id).unwrap();
                     (metadata, cookie)
@@ -1231,7 +1239,7 @@ mod tests {
                 format!("_r{attempt}")
             };
             let tw = TestWorkspace::new(paths, &format!("{prefix}{attempt_suffix}"));
-            let _ = create_workspace(paths, &project_path, Some(&tw.id)).unwrap();
+            let _ = create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
 
             match start_detached_node(env, paths, &tw.id, &beam_paths, &[], &config) {
                 Ok(node_info) => {
@@ -1405,7 +1413,7 @@ mod tests {
             "node must write its port file under $BEAMTALK_HOME/workspaces/<id>"
         );
 
-        stop_workspace(paths, Some(&id), true).expect("force stop should succeed");
+        stop_workspace(env, paths, Some(&id), true).expect("force stop should succeed");
         assert_node_stopped(paths, &info, "node should not be running after stop");
     }
 
@@ -1608,7 +1616,7 @@ mod tests {
         let cookie_before_restart = read_workspace_cookie(paths, &tw.id).unwrap();
 
         // Step 3: Graceful stop via TCP shutdown
-        stop_workspace(paths, Some(&tw.id), false).expect("graceful stop should succeed");
+        stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop should succeed");
         assert_node_stopped(
             paths,
             &info1,
@@ -1652,7 +1660,7 @@ mod tests {
         );
 
         // Step 5: Force stop (SIGKILL via stop_workspace API)
-        stop_workspace(paths, Some(&tw.id), true).expect("force stop should succeed");
+        stop_workspace(env, paths, Some(&tw.id), true).expect("force stop should succeed");
         assert_node_stopped(paths, &info3, "node should not be running after force stop");
     }
 
@@ -1781,7 +1789,7 @@ mod tests {
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_stale_port");
         let project_path = crate::commands::test_support::stable_project_dir();
-        let _ = create_workspace(paths, &project_path, Some(&tw.id)).unwrap();
+        let _ = create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
 
         let beam_paths = beam_dirs_for_tests();
         let config = test_workspace_config();
@@ -1855,7 +1863,7 @@ mod tests {
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_tombstone");
         let project_path = crate::commands::test_support::stable_project_dir();
-        let _ = create_workspace(paths, &project_path, Some(&tw.id)).unwrap();
+        let _ = create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
 
         let beam_paths = beam_dirs_for_tests();
         let config = test_workspace_config();
@@ -1953,7 +1961,7 @@ mod tests {
             WorkspaceStatus::Stale
         );
 
-        let report = prune_workspaces(paths, false, Some(&tw.id), false).expect("prune");
+        let report = prune_workspaces(env, paths, false, Some(&tw.id), false).expect("prune");
         assert_eq!(
             report.removed,
             vec![tw.id.clone()],
@@ -1995,7 +2003,7 @@ mod tests {
         );
         let _first_guard = NodeGuard::new(&first);
 
-        stop_workspace(paths, Some(&tw.id), false).expect("graceful stop");
+        stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop");
         assert!(
             !(beamtalk_workspace::pid_liveness::is_process_alive(first.pid)
                 && beamtalk_workspace::pid_liveness::still_same_process(
@@ -2127,7 +2135,7 @@ mod tests {
                 names.contains(&format!("name {short} ")),
                 "node must register with the epmd on ERL_EPMD_PORT={port}; it lists: {names}"
             );
-            stop_workspace(paths, Some(&tw.id), false).expect("graceful stop");
+            stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop");
         });
     }
 
@@ -2190,14 +2198,15 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_stop_workspace_not_running_integration() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_stop_notrun");
         let project_path = crate::commands::test_support::stable_project_dir();
-        let _ = create_workspace(paths, &project_path, Some(&tw.id)).unwrap();
+        let _ = create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
 
         // Workspace exists but no node is running
-        let result = stop_workspace(paths, Some(&tw.id), false);
+        let result = stop_workspace(env, paths, Some(&tw.id), false);
         assert!(
             result.is_err(),
             "Stopping non-running workspace should fail"

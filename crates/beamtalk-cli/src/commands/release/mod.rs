@@ -76,7 +76,7 @@ pub fn build_release(
 ) -> Result<()> {
     // The release stages artifacts from `_build/`; keep a concurrent build from
     // rewriting them mid-assembly (BT-5075). `build` below re-enters this lock.
-    let _project_lock = crate::commands::dir_lock::lock_project_build(project_root)?;
+    let _project_lock = crate::commands::dir_lock::lock_project_build(env, project_root)?;
 
     let parsed = load_release_manifest(project_root)?;
 
@@ -158,6 +158,7 @@ pub fn build_release(
         ensure_clean_release_dir(paths, &release_dir, true, force_output, &layout)?;
     }
     let _output_lock = crate::commands::dir_lock::lock_file_announcing(
+        env,
         output_lock_path(&release_dir).as_std_path(),
         "release output",
         || eprintln!("waiting for another beamtalk release to finish writing '{release_dir}'…"),

@@ -604,6 +604,7 @@ fn discover_deps(
                 }
                 let lock_entry = ctx.lockfile.get(dep_name);
                 let resolved = super::git::resolve_git_dep(
+                    env,
                     dep_name,
                     url,
                     reference,
@@ -732,14 +733,20 @@ fn resolve_registry_dep(
         }
     };
 
-    let resolved =
-        super::git::resolve_git_dep(dep_name, &url, &reference, ctx.project_root, lock_entry)
-            .wrap_err_with(|| {
-                format!(
-                    "Failed to fetch registry dependency '{dep_name}' {version} \
+    let resolved = super::git::resolve_git_dep(
+        env,
+        dep_name,
+        &url,
+        &reference,
+        ctx.project_root,
+        lock_entry,
+    )
+    .wrap_err_with(|| {
+        format!(
+            "Failed to fetch registry dependency '{dep_name}' {version} \
              (required by '{parent_name}')"
-                )
-            })?;
+        )
+    })?;
 
     validate_checkout_version(dep_name, version, &resolved.checkout_path, &url, &reference)?;
 

@@ -16,6 +16,7 @@
 //! `deps::cli::append_dependency_to_manifest`) — comments, key order, and
 //! unrelated whitespace elsewhere in `beamtalk.toml` are left untouched.
 
+use beamtalk_cli::env::Env;
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::cmp::Ordering;
@@ -46,7 +47,7 @@ enum BumpPart {
 /// the arguments don't match a supported form, the requested version is
 /// malformed or not greater than the current one, or the manifest can't be
 /// read or written.
-pub fn run(args: &[String]) -> Result<()> {
+pub fn run(env: &Env, args: &[String]) -> Result<()> {
     let project_root = find_project_root()?;
     let manifest_path = project_root.join("beamtalk.toml");
 
@@ -54,9 +55,9 @@ pub fn run(args: &[String]) -> Result<()> {
         [] => run_show(&manifest_path),
         [bump, part] if bump == "bump" => {
             let part = parse_bump_part(part)?;
-            run_bump(&manifest_path, part)
+            run_bump(env, &manifest_path, part)
         }
-        [version] => run_set(&manifest_path, version),
+        [version] => run_set(env, &manifest_path, version),
         _ => miette::bail!(
             "Usage: beamtalk version [X.Y.Z | bump patch|minor|major]\n\n  \
              Got: beamtalk version {}",
@@ -80,13 +81,14 @@ fn parse_bump_part(s: &str) -> Result<BumpPart> {
 /// it cannot interleave with a build or `deps add` editing the same file
 /// (BT-5133).
 fn lock_manifest_edit(
+    env: &Env,
     manifest_path: &Utf8Path,
 ) -> Result<crate::commands::dir_lock::ProjectBuildLock> {
     let root = manifest_path
         .parent()
         .filter(|p| !p.as_str().is_empty())
         .unwrap_or_else(|| Utf8Path::new("."));
-    crate::commands::dir_lock::lock_project_build(root)
+    crate::commands::dir_lock::lock_project_build(env, root)
 }
 
 /// Print the package's current version.
@@ -98,8 +100,8 @@ fn run_show(manifest_path: &Utf8Path) -> Result<()> {
 
 /// Set the version to an exact value, validated and required to be greater
 /// than the current version.
-fn run_set(manifest_path: &Utf8Path, new_version: &str) -> Result<()> {
-    let _lock = lock_manifest_edit(manifest_path)?;
+fn run_set(env: &Env, manifest_path: &Utf8Path, new_version: &str) -> Result<()> {
+    let _lock = lock_manifest_edit(env, manifest_path)?;
     let manifest = manifest::parse_manifest(manifest_path)?;
     let current = &manifest.version;
 
@@ -124,8 +126,8 @@ fn run_set(manifest_path: &Utf8Path, new_version: &str) -> Result<()> {
 
 /// Bump the given segment of the current version, resetting lower segments
 /// to zero (standard semver bump semantics).
-fn run_bump(manifest_path: &Utf8Path, part: BumpPart) -> Result<()> {
-    let _lock = lock_manifest_edit(manifest_path)?;
+fn run_bump(env: &Env, manifest_path: &Utf8Path, part: BumpPart) -> Result<()> {
+    let _lock = lock_manifest_edit(env, manifest_path)?;
     let manifest = manifest::parse_manifest(manifest_path)?;
     let current = &manifest.version;
     let (major, minor, patch) = parse_semver(current, manifest_path)?;
@@ -296,7 +298,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let manifest = "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n";
         write_manifest(&temp, manifest);
-        let result = with_cwd(temp.path(), || run(&[]));
+        let result = with_cwd(temp.path(), || run(&Env::from_process(), &[]));
         assert!(result.is_ok(), "{:?}", result.err());
         // Showing the version is read-only: the manifest is untouched.
         let on_disk = std::fs::read_to_string(temp.path().join("beamtalk.toml")).unwrap();
@@ -309,7 +311,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n");
         let args = ["0.2.0".to_string()];
-        let result = with_cwd(temp.path(), || run(&args));
+        let result = with_cwd(temp.path(), || run(&Env::from_process(), &args));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let manifest_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf())
@@ -325,7 +327,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"1.2.3\"\n");
         let args = ["bump".to_string(), "minor".to_string()];
-        let result = with_cwd(temp.path(), || run(&args));
+        let result = with_cwd(temp.path(), || run(&Env::from_process(), &args));
         assert!(result.is_ok(), "{:?}", result.err());
 
         let manifest_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf())
@@ -341,7 +343,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n");
         let args = ["bump".to_string(), "patch".to_string(), "extra".to_string()];
-        let result = with_cwd(temp.path(), || run(&args));
+        let result = with_cwd(temp.path(), || run(&Env::from_process(), &args));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("Usage"));
     }
@@ -350,7 +352,7 @@ mod tests {
     #[serial(cwd)]
     fn test_run_no_manifest_errors() {
         let temp = TempDir::new().unwrap();
-        let result = with_cwd(temp.path(), || run(&[]));
+        let result = with_cwd(temp.path(), || run(&Env::from_process(), &[]));
         assert!(result.is_err());
         assert!(flat_err(&result.unwrap_err()).contains("No beamtalk.toml"));
     }
@@ -361,11 +363,12 @@ mod tests {
 
     #[test]
     fn test_set_updates_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.1.0\"\n");
 
-        run_set(&manifest_path, "0.2.0").unwrap();
+        run_set(env, &manifest_path, "0.2.0").unwrap();
 
         let manifest = manifest::parse_manifest(&manifest_path).unwrap();
         assert_eq!(manifest.version, "0.2.0");
@@ -373,41 +376,45 @@ mod tests {
 
     #[test]
     fn test_set_rejects_downgrade() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.5.0\"\n");
 
-        let err = run_set(&manifest_path, "0.4.0").unwrap_err();
+        let err = run_set(env, &manifest_path, "0.4.0").unwrap_err();
         assert!(flat_err(&err).contains("must be greater"), "{err:?}");
     }
 
     #[test]
     fn test_set_rejects_equal_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.5.0\"\n");
 
-        let err = run_set(&manifest_path, "0.5.0").unwrap_err();
+        let err = run_set(env, &manifest_path, "0.5.0").unwrap_err();
         assert!(flat_err(&err).contains("must be greater"), "{err:?}");
     }
 
     #[test]
     fn test_set_rejects_malformed_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.5.0\"\n");
 
-        let err = run_set(&manifest_path, "not-a-version").unwrap_err();
+        let err = run_set(env, &manifest_path, "not-a-version").unwrap_err();
         assert!(flat_err(&err).contains("Invalid version"), "{err:?}");
     }
 
     #[test]
     fn test_set_rejects_version_range() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"0.5.0\"\n");
 
-        let err = run_set(&manifest_path, "~> 1.0").unwrap_err();
+        let err = run_set(env, &manifest_path, "~> 1.0").unwrap_err();
         assert!(
             flat_err(&err).contains("version ranges are not supported"),
             "{err:?}"
@@ -420,11 +427,12 @@ mod tests {
 
     #[test]
     fn test_bump_patch() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"1.2.3\"\n");
 
-        run_bump(&manifest_path, BumpPart::Patch).unwrap();
+        run_bump(env, &manifest_path, BumpPart::Patch).unwrap();
 
         let manifest = manifest::parse_manifest(&manifest_path).unwrap();
         assert_eq!(manifest.version, "1.2.4");
@@ -432,11 +440,12 @@ mod tests {
 
     #[test]
     fn test_bump_minor_resets_patch() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"1.2.3\"\n");
 
-        run_bump(&manifest_path, BumpPart::Minor).unwrap();
+        run_bump(env, &manifest_path, BumpPart::Minor).unwrap();
 
         let manifest = manifest::parse_manifest(&manifest_path).unwrap();
         assert_eq!(manifest.version, "1.3.0");
@@ -444,11 +453,12 @@ mod tests {
 
     #[test]
     fn test_bump_major_resets_minor_and_patch() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"1.2.3\"\n");
 
-        run_bump(&manifest_path, BumpPart::Major).unwrap();
+        run_bump(env, &manifest_path, BumpPart::Major).unwrap();
 
         let manifest = manifest::parse_manifest(&manifest_path).unwrap();
         assert_eq!(manifest.version, "2.0.0");
@@ -456,11 +466,12 @@ mod tests {
 
     #[test]
     fn test_bump_rejects_malformed_current_version() {
+        let env = &beamtalk_cli::env::Env::from_process();
         let temp = TempDir::new().unwrap();
         let manifest_path =
             write_manifest(&temp, "[package]\nname = \"my_app\"\nversion = \"1.2\"\n");
 
-        let err = run_bump(&manifest_path, BumpPart::Patch).unwrap_err();
+        let err = run_bump(env, &manifest_path, BumpPart::Patch).unwrap_err();
         // The manifest parser now rejects a non-semver version up front
         // (BT-5076), before the bump logic sees it.
         assert!(flat_err(&err).contains("not a valid version"), "{err:?}");

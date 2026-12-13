@@ -569,7 +569,7 @@ pub fn run(
     if should_stop_workspace(ephemeral, beam_guard_opt.is_some(), is_new_workspace)
         && let Some(workspace_id) = workspace_id_opt
         && let Err(e) =
-            crate::commands::workspace::stop_workspace(paths, Some(&workspace_id), false)
+            crate::commands::workspace::stop_workspace(env, paths, Some(&workspace_id), false)
     {
         eprintln!("Warning: failed to stop workspace {workspace_id}: {e}");
     }

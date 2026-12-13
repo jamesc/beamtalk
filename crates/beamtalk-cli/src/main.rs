@@ -814,7 +814,7 @@ fn dispatch_command(
             optimize,
         ),
         Command::New { name, app } => commands::new::new_project(&name, app),
-        Command::Clean { deps, all, dry_run } => commands::clean::run(deps, all, dry_run),
+        Command::Clean { deps, all, dry_run } => commands::clean::run(env, deps, all, dry_run),
         Command::Repl {
             port,
             node,
@@ -885,7 +885,7 @@ fn dispatch_command(
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),
-        Command::Version { args } => commands::version::run(&args),
+        Command::Version { args } => commands::version::run(env, &args),
         Command::Publish { dry_run } => commands::publish::run(env, dry_run),
         Command::Registry { action } => commands::registry::cli::run(env, action),
         Command::Doctor { dev } => commands::doctor::run(env, dev),

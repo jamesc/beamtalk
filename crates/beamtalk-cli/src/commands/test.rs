@@ -1841,7 +1841,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
         if native_test_dir.exists() && native_test_dir.is_dir() {
             // `build()` has released the project lock; re-take it while
             // writing `_build/` so two `beamtalk test` runs do not interleave.
-            let project_lock = super::dir_lock::lock_project_build(pkg_root)?;
+            let project_lock = super::dir_lock::lock_project_build(env, pkg_root)?;
             let helper_ebin = compile_native_test_erlang(
                 pkg_root,
                 &native_test_dir,
@@ -1876,7 +1876,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
             // known modules, `project_test_helper_ebin_dir`).
             let helper_ebin = pkg_layout.native_test_ebin_dir();
             if helper_ebin.is_dir() {
-                let _project_lock = super::dir_lock::lock_project_build(pkg_root)?;
+                let _project_lock = super::dir_lock::lock_project_build(env, pkg_root)?;
                 fs::remove_dir_all(&helper_ebin)
                     .into_diagnostic()
                     .wrap_err_with(|| format!("Failed to remove stale '{helper_ebin}'"))?;

@@ -454,8 +454,11 @@ fn cache_key(url: &str) -> String {
 
 /// Acquire the exclusive advisory lock covering `cache_root`'s clone,
 /// refresh, and swap. Hold it for no longer than that sequence.
-fn lock_registry_cache(cache_root: &Utf8Path) -> Result<crate::commands::dir_lock::DirLock> {
-    crate::commands::dir_lock::lock_dir(cache_root, "registry cache")
+fn lock_registry_cache(
+    env: &Env,
+    cache_root: &Utf8Path,
+) -> Result<crate::commands::dir_lock::DirLock> {
+    crate::commands::dir_lock::lock_dir(env, cache_root, "registry cache")
 }
 
 /// Clone or refresh the git registry index into its cache directory
@@ -490,7 +493,7 @@ fn ensure_git_index(
     // That race only produces a spurious `Ok(None)` miss (the directory is
     // momentarily absent mid-rename), which the miss-path retry — itself
     // lock-protected — recovers from transparently.
-    let _lock = lock_registry_cache(&cache_root)?;
+    let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
     // into place. If a previous run was killed between those two renames, the
@@ -507,13 +510,13 @@ fn ensure_git_index(
         }
 
         info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
-        if fast_forward_index(&index_dir) {
+        if fast_forward_index(env, &index_dir) {
             return Ok(index_dir);
         }
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
 
-    match clone_and_swap_index(url, &cache_root, &index_dir) {
+    match clone_and_swap_index(env, url, &cache_root, &index_dir) {
         Ok(()) => Ok(index_dir),
         Err(e) => {
             if has_index {
@@ -533,9 +536,14 @@ fn ensure_git_index(
 /// complete. A clone that fails (offline, VPN down, transient DNS) leaves the
 /// index already on disk exactly where it was, rather than deleting it up
 /// front and then failing to replace it. The caller holds the cache lock.
-fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+fn clone_and_swap_index(
+    env: &Env,
+    url: &str,
+    cache_root: &Utf8Path,
+    index_dir: &Utf8Path,
+) -> Result<()> {
     let staging_dir = cache_root.join("index.staging");
-    if let Err(e) = clone_index(url, &staging_dir) {
+    if let Err(e) = clone_index(env, url, &staging_dir) {
         let _ = std::fs::remove_dir_all(&staging_dir);
         return Err(e);
     }
@@ -548,8 +556,8 @@ fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) 
 fn reclone_git_index(env: &Env, url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
     let cache_root = registry_cache_root(env, url, project_root);
     let index_dir = cache_root.join("index");
-    let _lock = lock_registry_cache(&cache_root)?;
-    clone_and_swap_index(url, &cache_root, &index_dir)?;
+    let _lock = lock_registry_cache(env, &cache_root)?;
+    clone_and_swap_index(env, url, &cache_root, &index_dir)?;
     Ok(index_dir)
 }
 
@@ -737,8 +745,13 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
 
 /// Try to fast-forward an existing index clone. Returns `false` when the
 /// caller should fall back to a fresh clone.
-fn fast_forward_index(index_dir: &Utf8Path) -> bool {
-    git_exec::run_network(&["pull", "--quiet", "--ff-only"], index_dir.as_std_path()).is_ok()
+fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> bool {
+    git_exec::run_network(
+        env,
+        &["pull", "--quiet", "--ff-only"],
+        index_dir.as_std_path(),
+    )
+    .is_ok()
 }
 
 /// Clone the registry index into `target`, replacing anything already there.
@@ -754,7 +767,7 @@ fn fast_forward_index(index_dir: &Utf8Path) -> bool {
 /// this is not reachable in practice today — but a registry `file://` URL
 /// is expected to always be absolute; this isn't enforced beyond
 /// convention.
-fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
+fn clone_index(env: &Env, url: &str, target: &Utf8Path) -> Result<()> {
     // The registry URL can come from the environment or the manifest; screen it
     // with the same rules as a dependency URL so `ext::` and option-lookalikes
     // can't reach `git clone`.
@@ -799,7 +812,7 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
         url,
         target.as_std_path(),
         Some(1),
-        git_exec::network_timeout(),
+        git_exec::network_timeout(env),
     )
     .map_err(|e| {
         miette::miette!(
