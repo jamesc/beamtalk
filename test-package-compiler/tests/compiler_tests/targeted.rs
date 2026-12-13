@@ -264,6 +264,7 @@ fn check_clauses(case: &str, core: &Core) -> bool {
         "value_enumeration_ops" => value_enumeration_ops(core),
         "actor_enumeration_ops" => actor_enumeration_ops(core),
         "foldl_value_type_and_class_method" => foldl_value_type_and_class_method(case, core),
+        "foldl_class_method" => foldl_class_method(case, core),
         "character_literals" => character_literals(core),
         "unicode_string_literals" => unicode_string_literals(core),
         // Batch 3 (BT-6050).
@@ -1171,9 +1172,8 @@ fn actor_enumeration_ops(core: &Core) {
 
 /// ADR 0111 A3, byte-level shape of the `ValueType` fold cell: a `do:` over one
 /// local folds a bare accumulator (no tuple, no map); `inject:into:` threads
-/// its own accumulator. Only the first class in `main.bt` (`FoldValueCtr`) is
-/// generated; the `FoldClassMethodCtr` half of the case never reached the old
-/// snapshot either, so the `ClassMethod` cell is not covered here (see the PR).
+/// its own accumulator. The `ClassMethod` cell is `foldl_class_method`: only
+/// the first class in a `main.bt` is generated, so it needs its own case.
 fn foldl_value_type_and_class_method(case: &str, core: &Core) {
     for (head, label) in [
         ("'sumDo:'/2", "sum_do"),
@@ -1199,6 +1199,34 @@ fn foldl_value_type_and_class_method(case: &str, core: &Core) {
     );
 }
 
+/// ADR 0111 A3, byte-level shape of the `ClassMethod` fold cell (BT-6138: split
+/// out of `foldl_value_type_and_class_method`, whose second class was never
+/// generated). Same convention as the value type: a bare accumulator for `do:`.
+fn foldl_class_method(case: &str, core: &Core) {
+    for (head, label) in [
+        ("'class_sumDo:'/2", "sum_do"),
+        ("'class_totalInject:'/2", "total_inject"),
+    ] {
+        let method = core.function(head);
+        assert_lacks(
+            method,
+            "call 'maps':'put'('__local__",
+            "the fold takes the bare/tuple convention, never the map-shaped StateAcc",
+        );
+        snapshot_function(case, label, method);
+    }
+    assert_in_order(
+        core.function("'class_sumDo:'/2"),
+        &[
+            "fun (Each@, _AccSt@",
+            "let Sum@ = _AccSt@",
+            "call 'lists':'foldl'(_temp@",
+            ", Sum@, _temp@",
+        ],
+        "`do:` over one captured local folds that local as a bare accumulator",
+    );
+}
+
 /// `$A`, `$z`, `$0` compile to their codepoints in the actor's default state.
 fn character_literals(core: &Core) {
     let init = core.function("'init'/1");
@@ -1209,6 +1237,14 @@ fn character_literals(core: &Core) {
             "a character literal is its integer codepoint",
         );
     }
+    // BT-6138: `isEqual := $A = $A` is malformed (bare `=` is not an operator,
+    // see `character_literals_bare_equals_is_a_parse_error`), so only the
+    // `isEqual := $A` half reaches codegen and the field defaults to 65.
+    assert_has(
+        init,
+        "'isEqual' => 65\n",
+        "`isEqual := $A = $A` keeps only the assignment `isEqual := $A`",
+    );
 }
 
 /// Non-ASCII string literals are UTF-8 byte sequences in a `beamtalk_string`.

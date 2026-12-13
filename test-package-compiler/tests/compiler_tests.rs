@@ -468,6 +468,31 @@ include!(concat!(env!("OUT_DIR"), "/generated_tests.rs"));
 /// BT-490 / ADR 0019 Phase 3: Workspace bindings compile as normal class references.
 /// Transcript, Beamtalk, Workspace are no longer special-cased — they go through
 /// standard class dispatch (`class_send`) like any other class.
+/// BT-6138: bare `=` is not a Beamtalk operator, so `isEqual := $A = $A` in the
+/// `character_literals` case is `isEqual := $A` plus one stray-`=` parse error
+/// (and nothing else). Equality is `=:=`/`==`; see the language features doc.
+#[test]
+fn test_character_literals_bare_equals_is_a_parse_error() {
+    let source = read_test_case("character_literals");
+    let (_module, diagnostics) = parse(lex_with_eof(&source));
+    let messages: Vec<String> = diagnostics.iter().map(|d| d.message.to_string()).collect();
+    assert_eq!(
+        messages,
+        vec!["Unexpected token: expected expression, found =".to_string()],
+        "only the bare `=` in `isEqual := $A = $A` is a parse error"
+    );
+    let error_line = source
+        .lines()
+        .position(|l| l.starts_with("isEqual := $A = $A"))
+        .expect("case keeps the malformed line");
+    let start = diagnostics[0].span.start() as usize;
+    let line_of_error = source[..start].matches('\n').count();
+    assert_eq!(
+        line_of_error, error_line,
+        "the error is on the `isEqual` line"
+    );
+}
+
 #[test]
 fn test_workspace_binding_compiles_as_normal_class() {
     let source = "Actor subclass: Greeter\n  greet => Transcript show: \"Hello\"";

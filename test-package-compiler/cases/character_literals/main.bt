@@ -9,6 +9,11 @@ letterZ := $z
 digit := $0
 
 // ===== Character Comparison =====
+// BT-6138: bare `=` is NOT a Beamtalk operator (language-features.md, Equality),
+// so this line is deliberately malformed: `isEqual := $A` parses as an
+// assignment (the field defaults to 65) and the stray `= $A` is a parse error
+// ("expected expression, found ="). It is kept to pin that behaviour; the
+// valid equality spelling is `=:=`, below.
 isEqual := $A = $A
 isLess := $A < $Z
 
