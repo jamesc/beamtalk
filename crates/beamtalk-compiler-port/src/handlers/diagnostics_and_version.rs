@@ -104,7 +104,7 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
                 &beamtalk_core::CompilerOptions::default(),
                 beamtalk_core::compilation::diagnostics_policy::PreChecks::default(),
             );
-        (diagnostics, analysis.referenced_aliases)
+        (diagnostics, analysis.result.referenced_aliases)
     };
 
     let all_diags: Vec<DiagInfo> = diagnostics.iter().map(diag_info).collect();

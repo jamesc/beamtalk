@@ -83,11 +83,11 @@ pub fn compute_diagnostics_with_native_types(
             .with_native_type_registry(native_types);
         let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
         unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
-        all_diagnostics.extend(analysis_result.diagnostics);
+        all_diagnostics.extend(analysis_result.result.diagnostics);
     } else {
         let analysis_result = beamtalk_core::semantic_analysis::analyse(module);
         unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
-        all_diagnostics.extend(analysis_result.diagnostics);
+        all_diagnostics.extend(analysis_result.result.diagnostics);
     }
 
     // No `[diagnostics]` table here: opt-in lints stay off.
@@ -155,9 +155,9 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
     let ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_known_vars(known_vars)
         .with_pre_loaded_classes(pre_loaded_classes);
-    let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
+    let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
     let mut diagnostics = parse_diagnostics;
-    diagnostics.extend(analysis_result.diagnostics);
+    diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
     finalize_repl_diagnostics(
         module,
         diagnostics,
@@ -189,9 +189,9 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
         .with_known_vars(known_vars)
         .with_pre_loaded_classes(pre_loaded_classes)
         .with_pre_loaded_aliases(pre_loaded_aliases);
-    let analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
+    let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
     let mut diagnostics = parse_diagnostics;
-    diagnostics.extend(analysis_result.diagnostics);
+    diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
     finalize_repl_diagnostics(
         module,
         diagnostics,
@@ -203,7 +203,7 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
 }
 
 /// [`compute_diagnostics_with_known_vars_classes_and_aliases`], additionally
-/// returning the full [`AnalysisResult`](semantic_analysis::AnalysisResult) —
+/// returning the full [`AnalysedModule`](semantic_analysis::AnalysedModule) —
 /// class hierarchy, semantic facts, inferred method return types, and the
 /// `referenced_aliases` the compiler port ships back to populate the
 /// Erlang-side alias-name → dependent-class index (`beamtalk_alias_xref`,
@@ -213,7 +213,7 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
 /// Used by every compiler-port handler (`compile`, `compile_method`,
 /// `diagnostics`, and `compile_expression`'s class/protocol-defining paths)
 /// so they analyse a file under one scope; the ones that go on to run
-/// codegen thread the analysis through `CodegenOptions::with_analysis`
+/// codegen hand the analysis to `generate_analysed_module`
 /// instead of re-deriving it from scratch.
 ///
 /// `pre_loaded_protocol_defs` (ADR 0127 §10a, BT-3593) carries the full AST
@@ -241,7 +241,7 @@ pub fn compute_diagnostics_and_analysis(
     project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
     options: &beamtalk_core::CompilerOptions,
     pre_checks: PreChecks<'_>,
-) -> (Vec<Diagnostic>, semantic_analysis::AnalysisResult) {
+) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
     let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_options(options)
         .with_known_vars(known_vars)

@@ -38,7 +38,7 @@
 //! escript scripts/compile-pipeline-corpus-lint.escript <output_dir>
 //! ```
 
-use beamtalk_codegen::core_erlang::{CodegenOptions, generate_module};
+use beamtalk_codegen::core_erlang::{CodegenOptions, generate_analysed_module};
 use beamtalk_core::compilation::fold_same_file_extensions;
 use beamtalk_core::semantic_analysis::{analyse, lower_analysed_module_for_codegen};
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
@@ -106,7 +106,7 @@ fn main() {
             // Same pre-analysis step `beamtalk build` runs
             // (`analyse_source_with_bindings`): one compilation unit per class.
             diagnostics.extend(fold_same_file_extensions(&mut module));
-            let analysis = analyse(&module);
+            let mut analysis = analyse(&module);
             diagnostics.extend(analysis.diagnostics.iter().cloned());
             // The real pipeline refuses to compile an input that reports an
             // error, so it never reaches codegen there; skip it here too.
@@ -115,10 +115,10 @@ fn main() {
                 skipped_invalid += 1;
                 continue;
             }
-            lower_analysed_module_for_codegen(&mut module, &analysis);
-            let options = CodegenOptions::new(&module_name).with_analysis(analysis);
+            lower_analysed_module_for_codegen(&mut analysis);
+            let options = CodegenOptions::new(&module_name);
 
-            match generate_module(&module, options) {
+            match generate_analysed_module(analysis, options) {
                 Ok(core_erlang) => {
                     let out_file = out_dir.join(format!("{module_name}.core"));
                     fs::write(&out_file, core_erlang).expect("write .core file");

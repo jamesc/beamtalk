@@ -5,14 +5,12 @@
 //! actually reach compiled Core Erlang output — through *both* codegen
 //! entry points:
 //!
-//! - the self-sufficient path (`generate_module` with no `AnalysisResult`
+//! - the self-sufficient path (`generate_module` with no `AnalysedModule`
 //!   handed off — unit tests, ad-hoc codegen, REPL trace mode), which now
 //!   flattens its own from-scratch hierarchy (`driver.rs`'s `else` arm);
-//! - the driver-handoff path (`analyse_full` → `lower_module_for_codegen`
-//!   → `generate_module().with_analysis(..)` — the CLI build pipeline),
-//!   which now flattens the driver's own module inside
-//!   `lower_module_for_codegen` (see that function's module doc, "Closing
-//!   the flattening/codegen boundary").
+//! - the driver-handoff path (`analyse_full` → `lower_analysed_module_for_codegen`
+//!   → `generate_analysed_module(..)` — the CLI build pipeline), which
+//!   compiles the tree `analyse_full` flattened (BT-6043).
 //!
 //! Before BT-3590, a `uses:` class type-checked correctly (`analyse_full`
 //! flattened its own internal clone) but its provisions never reached
@@ -21,6 +19,7 @@
 //! never saw them.
 
 use super::*;
+use crate::core_erlang::generate_analysed_module;
 use beamtalk_core::semantic_analysis::{
     AnalysisContext, analyse_full, lower_analysed_module_for_codegen,
 };
@@ -123,7 +122,7 @@ const REPORT_FILE: &str = concat!("Value subclass: Report\n", "  uses: Describab
 
 /// Runs the CLI build pipeline for `user_src` against one cross-file
 /// protocol: `analyse_full` (protocol carried as `pre_loaded_protocol_defs`)
-/// → `lower_module_for_codegen` → `generate_module(..).with_analysis(..)`.
+/// → `lower_analysed_module_for_codegen` → `generate_analysed_module(..)`.
 fn generate_cross_file(
     user_src: &str,
     protocol_src: &str,
@@ -147,8 +146,8 @@ fn generate_cross_file_at(
     with_protocol_source: bool,
 ) -> String {
     let protocol = parse_protocol_file(protocol_src);
-    let mut module = parse_ok(user_src);
-    let analysis = analyse_full(
+    let module = parse_ok(user_src);
+    let mut analysis = analyse_full(
         &module,
         AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol.clone()]),
     );
@@ -161,11 +160,10 @@ fn generate_cross_file_at(
         errors.is_empty(),
         "a cross-file `uses:` is legal — no analysis errors expected: {errors:?}"
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
     let mut options = CodegenOptions::new("report")
         .with_source(user_src)
-        .with_source_path_opt(Some("report.bt"))
-        .with_analysis(analysis);
+        .with_source_path_opt(Some("report.bt"));
     if with_protocol_source {
         options = options.with_protocol_sources(
             [(
@@ -180,19 +178,19 @@ fn generate_cross_file_at(
             .collect(),
         );
     }
-    generate_module(&module, options).expect("codegen should succeed")
+    generate_analysed_module(analysis, options).expect("codegen should succeed")
 }
 
 /// The canonical CLI build pipeline over a *legal* cross-file layout (ADR
 /// 0127: protocol and user in separate files): `analyse_full` →
-/// `lower_module_for_codegen` → `generate_module(..).with_analysis(..)`.
+/// `lower_analysed_module_for_codegen` → `generate_analysed_module(..)`.
 /// The user's own module must carry the flattened method before codegen
 /// runs, and codegen must emit it.
 #[test]
 fn handed_off_analysis_pipeline_emits_a_flattened_cross_file_provision() {
     let protocol = parse_protocol_file(DESCRIBABLE_FILE);
-    let mut module = parse_ok(REPORT_FILE);
-    let analysis = analyse_full(
+    let module = parse_ok(REPORT_FILE);
+    let mut analysis = analyse_full(
         &module,
         AnalysisContext::default().with_pre_loaded_protocol_defs(vec![protocol]),
     );
@@ -201,20 +199,17 @@ fn handed_off_analysis_pipeline_emits_a_flattened_cross_file_provision() {
         "unexpected analysis diagnostics: {:?}",
         analysis.diagnostics
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
+    lower_analysed_module_for_codegen(&mut analysis);
     assert!(
-        module.classes[0]
+        analysis.module.classes[0]
             .methods
             .iter()
             .any(|m| m.selector.name() == "describe"),
-        "expected lower_module_for_codegen to splice the flattened `describe` \
-         provision into the driver's own module"
+        "expected analysis to splice the flattened `describe` \
+         provision into the analysed module"
     );
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("report").with_analysis(analysis),
-    )
-    .expect("codegen should succeed");
+    let code = generate_analysed_module(analysis, CodegenOptions::new("report"))
+        .expect("codegen should succeed");
     assert!(
         code.contains("describe"),
         "expected the flattened `describe` provision in the generated code, got:\n{code}"
@@ -388,8 +383,8 @@ fn stdlib_resolved_provision_maps_through_the_stdlib_file() {
         "  field: level :: Integer = 0\n",
         "  < other :: Rank -> Boolean => self.level < other level\n",
     );
-    let mut module = parse_ok(RANK);
-    let analysis = analyse_full(&module, AnalysisContext::default());
+    let module = parse_ok(RANK);
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
     assert!(
         analysis
             .stdlib_protocol_uses
@@ -397,13 +392,12 @@ fn stdlib_resolved_provision_maps_through_the_stdlib_file() {
         "{:?}",
         analysis.stdlib_protocol_uses
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
-    let code = generate_module(
-        &module,
+    lower_analysed_module_for_codegen(&mut analysis);
+    let code = generate_analysed_module(
+        analysis,
         CodegenOptions::new("rank")
             .with_source(RANK)
-            .with_source_path_opt(Some("rank.bt"))
-            .with_analysis(analysis),
+            .with_source_path_opt(Some("rank.bt")),
     )
     .expect("codegen should succeed");
     // Intentional (BT-3944): codegen annotations carry the real source path, which
@@ -455,12 +449,12 @@ fn dependency_package_provision_maps_to_its_file_and_compiles_beside_a_same_name
     .collect();
 
     let user_src = "Object subclass: Job\n  uses: Runs\n";
-    let mut module = parse_ok(user_src);
+    let module = parse_ok(user_src);
     let options = beamtalk_core::CompilerOptions {
         current_package: Some("app".into()),
         ..Default::default()
     };
-    let analysis = analyse_full(
+    let mut analysis = analyse_full(
         &module,
         AnalysisContext::default()
             .with_options(&options)
@@ -468,14 +462,13 @@ fn dependency_package_provision_maps_to_its_file_and_compiles_beside_a_same_name
             .with_pre_loaded_protocol_defs(vec![protocol])
             .with_protocol_sources(sources.clone()),
     );
-    lower_analysed_module_for_codegen(&mut module, &analysis);
-    let code = generate_module(
-        &module,
+    lower_analysed_module_for_codegen(&mut analysis);
+    let code = generate_analysed_module(
+        analysis,
         CodegenOptions::new("job")
             .with_source(user_src)
             .with_source_path_opt(Some("src/job.bt"))
-            .with_protocol_sources(sources)
-            .with_analysis(analysis),
+            .with_protocol_sources(sources),
     )
     .expect("codegen should succeed");
 
@@ -624,15 +617,14 @@ fn stdlib_protocol_provisions_are_recorded_in_the_class_meta() {
         "  elements -> List(Integer) => self.items\n",
         "  isEmpty -> Boolean => true\n",
     );
-    let mut module = parse_ok(BAG);
-    let analysis = analyse_full(&module, AnalysisContext::default());
-    lower_analysed_module_for_codegen(&mut module, &analysis);
-    let code = generate_module(
-        &module,
+    let module = parse_ok(BAG);
+    let mut analysis = analyse_full(&module, AnalysisContext::default());
+    lower_analysed_module_for_codegen(&mut analysis);
+    let code = generate_analysed_module(
+        analysis,
         CodegenOptions::new("bag")
             .with_source(BAG)
-            .with_source_path_opt(Some("bag.bt"))
-            .with_analysis(analysis),
+            .with_source_path_opt(Some("bag.bt")),
     )
     .expect("codegen should succeed");
     let entry = code
@@ -699,15 +691,14 @@ fn defining_any_overridable_collection_selector_sets_the_override_flag() {
             selector.to_string()
         };
         let src = format!("Value subclass: Bag\n  field: n :: Integer = 0\n  {signature} => nil\n");
-        let mut module = parse_ok(&src);
-        let analysis = analyse_full(&module, AnalysisContext::default());
-        lower_analysed_module_for_codegen(&mut module, &analysis);
-        let code = generate_module(
-            &module,
+        let module = parse_ok(&src);
+        let mut analysis = analyse_full(&module, AnalysisContext::default());
+        lower_analysed_module_for_codegen(&mut analysis);
+        let code = generate_analysed_module(
+            analysis,
             CodegenOptions::new("bag")
                 .with_source(&src)
-                .with_source_path_opt(Some("bag.bt"))
-                .with_analysis(analysis),
+                .with_source_path_opt(Some("bag.bt")),
         )
         .expect("codegen should succeed");
         assert!(
@@ -736,15 +727,14 @@ fn defining_a_species_construction_message_sets_only_the_species_flag() {
     }));
     assert!(sources.len() >= 2);
     for src in sources {
-        let mut module = parse_ok(&src);
-        let analysis = analyse_full(&module, AnalysisContext::default());
-        lower_analysed_module_for_codegen(&mut module, &analysis);
-        let code = generate_module(
-            &module,
+        let module = parse_ok(&src);
+        let mut analysis = analyse_full(&module, AnalysisContext::default());
+        lower_analysed_module_for_codegen(&mut analysis);
+        let code = generate_analysed_module(
+            analysis,
             CodegenOptions::new("bag")
                 .with_source(&src)
-                .with_source_path_opt(Some("bag.bt"))
-                .with_analysis(analysis),
+                .with_source_path_opt(Some("bag.bt")),
         )
         .expect("codegen should succeed");
         assert!(
@@ -772,15 +762,14 @@ fn do_other_methods_and_stdlib_provisions_do_not_set_the_override_flag() {
             "  elements -> List(Integer) => self.items\n",
         ),
     ] {
-        let mut module = parse_ok(src);
-        let analysis = analyse_full(&module, AnalysisContext::default());
-        lower_analysed_module_for_codegen(&mut module, &analysis);
-        let code = generate_module(
-            &module,
+        let module = parse_ok(src);
+        let mut analysis = analyse_full(&module, AnalysisContext::default());
+        lower_analysed_module_for_codegen(&mut analysis);
+        let code = generate_analysed_module(
+            analysis,
             CodegenOptions::new("bag")
                 .with_source(src)
-                .with_source_path_opt(Some("bag.bt"))
-                .with_analysis(analysis),
+                .with_source_path_opt(Some("bag.bt")),
         )
         .expect("codegen should succeed");
         assert!(

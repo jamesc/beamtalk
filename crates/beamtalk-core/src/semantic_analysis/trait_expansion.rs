@@ -13,16 +13,12 @@
 //! conformance — sees an ordinary class with ordinary methods and never
 //! needs to know `uses:` exists.
 //!
-//! **Codegen does not see this module yet.** `expand_module` is wired into
-//! `analyse_full` (below), which only ever receives `&Module` and flattens
-//! a *clone* for its own internal use — the diagnostics, `ClassHierarchy`
-//! and `ProtocolRegistry` this pass feeds are correct, but the caller's own
-//! `Module` (the one every driver later hands to
-//! `lower_module_for_codegen`/`generate_module`, e.g.
-//! `beam_compiler.rs`'s `compile_module`) is never mutated, so a class's
-//! flattened provisions do not yet reach compiled output. Wiring the
-//! flattened module through to codegen is BT-3590's job ("Codegen for
-//! flattened classes…"), not this pass's.
+//! **Codegen sees the flattened tree.** `expand_module` is wired into
+//! `analyse_full` (below), which flattens a *clone* of the module it is given
+//! and returns that clone as `AnalysedModule::module` (BT-3590, BT-6043).
+//! Lowering and codegen compile that tree, so a class's flattened provisions
+//! reach compiled output without any second flattening; the caller's own
+//! `Module` stays as written.
 //!
 //! This file holds both halves of ADR 0127 §3's two-part pass:
 //!

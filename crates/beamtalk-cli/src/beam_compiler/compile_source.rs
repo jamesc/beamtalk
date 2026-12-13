@@ -201,7 +201,7 @@ pub fn write_core_erlang_with_bindings(
     hierarchy: &ClassHierarchyContext,
     source: Option<(&str, Option<&str>)>,
     native_type_registry: Option<std::sync::Arc<NativeTypeRegistry>>,
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
+    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
     validate_module_name(module_name)?;
 
@@ -209,7 +209,7 @@ pub fn write_core_erlang_with_bindings(
         Some((text, path)) => (Some(text), path),
         None => (None, None),
     };
-    let mut codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
         .with_bindings(bindings.clone())
         .with_source_opt(source_text)
         .with_stdlib_mode(options.stdlib_mode)
@@ -231,15 +231,12 @@ pub fn write_core_erlang_with_bindings(
             env!("BEAMTALK_VERSION"),
             crate::commands::build_stamp::current_otp_version(),
         );
-    // Thread the driver's already-computed semantic analysis (class
-    // hierarchy, semantic facts, inferred method return types) into codegen
-    // when the caller ran `analyse_full` itself (via
-    // `compute_project_diagnostics_with_analysis`) — avoids codegen re-deriving
-    // all three from scratch, including a second full type-checking pass.
-    if let Some(analysis) = analysis {
-        codegen_options = codegen_options.with_analysis(analysis);
-    }
-    write_core_erlang_with_options(module, codegen_options, output_path)
+    // When the caller ran `analyse_full` itself (via
+    // `compute_project_diagnostics_with_analysis`), codegen compiles the
+    // analysed module's prepared tree and consumes its class hierarchy,
+    // semantic facts and inferred method return types instead of re-deriving
+    // all of them, including a second full type-checking pass.
+    write_core_erlang_with_options(module, codegen_options, analysis, output_path)
 }
 
 /// Generates Core Erlang with fully prepared `codegen_options` and writes it,
@@ -251,12 +248,24 @@ pub fn write_core_erlang_with_bindings(
 fn write_core_erlang_with_options(
     module: &beamtalk_core::ast::Module,
     codegen_options: beamtalk_codegen::core_erlang::CodegenOptions,
+    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
     output_path: &Utf8Path,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    let (core_erlang, verifier_diagnostics) =
-        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
-            .into_diagnostic()
-            .wrap_err("Failed to generate Core Erlang")?;
+    let generated = match analysis {
+        Some(analysed) => {
+            beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+                analysed,
+                codegen_options,
+            )
+        }
+        None => beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
+            module,
+            codegen_options,
+        ),
+    };
+    let (core_erlang, verifier_diagnostics) = generated
+        .into_diagnostic()
+        .wrap_err("Failed to generate Core Erlang")?;
 
     write_core_erlang_bytes(&core_erlang, output_path)?;
     Ok(verifier_diagnostics)
@@ -348,7 +357,7 @@ pub(crate) fn diagnostics_are_errors(
 /// This is the analysis front-half of [`compile_source_with_bindings`],
 /// extracted so `beamtalk check` runs byte-identical checker diagnostics
 /// without emitting bytecode: `build` feeds the returned `Module` +
-/// `AnalysisResult` into Core Erlang codegen, while `check` stops here.
+/// `AnalysedModule` into Core Erlang codegen, while `check` stops here.
 /// `cached_ast` reuses Pass 1's pre-parsed source + `Module` when available,
 /// exactly as the build path does.
 pub(crate) fn analyse_source_with_bindings(
@@ -360,7 +369,7 @@ pub(crate) fn analyse_source_with_bindings(
     String,
     beamtalk_core::ast::Module,
     Vec<beamtalk_core::source_analysis::Diagnostic>,
-    beamtalk_core::semantic_analysis::AnalysisResult,
+    beamtalk_core::semantic_analysis::AnalysedModule,
 )> {
     // Reuse pre-parsed source + AST from Pass 1 when available,
     // otherwise read and parse from disk (single-file mode, REPL, etc.).
@@ -504,7 +513,7 @@ pub(crate) fn compile_source_with_bindings(
     // Analysis (lex/parse, `@primitive` validation, semantic analysis +
     // post-analysis passes, `@expect` suppression, diagnostic printing) is
     // shared with `beamtalk check` — see [`analyse_source_with_bindings`].
-    let (source, mut module, diagnostics, analysis_result) =
+    let (source, module, diagnostics, mut analysis_result) =
         analyse_source_with_bindings(source_path, options, ctx, cached_ast)?;
 
     // Fail on the same diagnostics `beamtalk check` fails on — see
@@ -549,18 +558,10 @@ pub(crate) fn compile_source_with_bindings(
         pre_loaded_protocol_sources: ctx.hierarchy.pre_loaded_protocol_sources.clone(),
         ..ClassHierarchyContext::default()
     };
-    // Prepare the AST (inferred return types, supervisor_kind,
-    // class_kind) at the driver boundary, using the same `AnalysisResult`
-    // handed off to codegen below via `Some(analysis_result)` — nothing
-    // mutates `module` between `compute_project_diagnostics_with_analysis`
-    // above and here, so `analysis_result` is always trustworthy (mirrors
-    // the "guaranteed no-op" reasoning in the `with_analysis` comment below).
-    // Codegen no longer schedules this writeback itself for a handed-off,
-    // still-trustworthy analysis — see `generate_module_with_warnings`.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(
-        &mut module,
-        &analysis_result,
-    );
+    // Lower the analysed (prepared) tree at the driver boundary: inferred
+    // return types, supervisor_kind, class_kind. Nothing mutates it between
+    // `compute_project_diagnostics_with_analysis` above and here.
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis_result);
     let verifier_diagnostics = write_core_erlang_with_bindings(
         &module,
         module_name,
@@ -621,7 +622,8 @@ mod tests {
         let (module, _) = beamtalk_core::source_analysis::parse(tokens);
 
         let options = beamtalk_codegen::core_erlang::CodegenOptions::new("probe");
-        let clean = write_core_erlang_with_options(&module, options.clone(), &output_path).unwrap();
+        let clean =
+            write_core_erlang_with_options(&module, options.clone(), None, &output_path).unwrap();
         assert!(
             clean.is_empty(),
             "valid program emits no new diagnostics: {clean:?}"
@@ -630,6 +632,7 @@ mod tests {
         let diags = write_core_erlang_with_options(
             &module,
             options.with_injected_verifier_violation(),
+            None,
             &output_path,
         )
         .expect("a verifier finding must not fail the build");

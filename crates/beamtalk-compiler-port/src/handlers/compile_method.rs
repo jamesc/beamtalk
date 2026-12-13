@@ -278,8 +278,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // routing. `unparse_module` round-trips a valid module, so the re-parse is
     // clean; a non-empty diag list here means an unparser regression.
     let merged_tokens = beamtalk_core::source_analysis::lex_with_eof(&merged_class_source);
-    let (mut merged_module, merged_parse_diags) =
-        beamtalk_core::source_analysis::parse(merged_tokens);
+    let (merged_module, merged_parse_diags) = beamtalk_core::source_analysis::parse(merged_tokens);
     // `unparse_module` round-trips a valid module, so a non-empty diag list here is
     // an unparser regression, not user error. Fail loudly in debug (CI/tests); in
     // release, surface an internal error rather than leaking parse diagnostics —
@@ -330,9 +329,8 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    line) while rarer class-context errors keep their merged-source line — all
     //    accurate and in-range.
     // `compute_diagnostics_and_analysis` additionally returns the
-    // full `AnalysisResult` for the already-merged `merged_module` — no
-    // further mutation happens before the codegen call below, so it's always
-    // safe to thread through via `CodegenOptions::with_analysis`.
+    // full `AnalysedModule` for the already-merged `merged_module`: its prepared
+    // tree is what codegen compiles below.
     let (all_diagnostics, analysis) = analyse_module(
         &merged_module,
         merged_parse_diags,
@@ -378,26 +376,19 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let classes = class_name_pairs(&merged_module);
     let warning_msgs = warnings_from_diag_infos(&warnings);
 
-    // Prepare the AST at the driver boundary using the same
-    // still-trustworthy analysis (computed on `merged_module` with no
-    // mutation since) handed off to codegen just below — codegen no longer
-    // schedules this writeback itself in that case.
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(
-        &mut merged_module,
-        &analysis,
-    );
+    // Lower the analysed (prepared) tree at the driver boundary; codegen
+    // compiles it as is.
+    let mut analysis = analysis;
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
     let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&merged_class_source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
         .with_class_hierarchy(pre_class_hierarchy)
         .with_pre_loaded_aliases(pre_loaded_aliases)
-        .with_source_path_opt(embedded_path.as_deref())
-        // `analysis` was computed on `merged_module` with no
-        // mutation since — always safe to hand off.
-        .with_analysis(analysis);
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-        &merged_module,
+        .with_source_path_opt(embedded_path.as_deref());
+    match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+        analysis,
         codegen_options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_method_ok_response(

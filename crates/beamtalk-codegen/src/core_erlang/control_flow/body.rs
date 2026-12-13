@@ -220,9 +220,14 @@ impl CoreErlangGenerator {
                 kind.result_item(),
                 span,
             ));
+            // BT-6096: `SelfVt` rides the `{Acc, Self}` wrapper
+            // (`FoldFamilySlots`); any other family has no slot.
             locals_errors.extend(threaded_ir::verify_tuple_acc_no_family(
                 &mode,
-                plan.threaded_families().as_slice().is_empty(),
+                plan.threaded_families()
+                    .as_slice()
+                    .iter()
+                    .all(|family| *family == VersionPrefix::SelfVt),
                 span,
             ));
             Self::carry_fold_families(&mut stmts, family_params, frame)?;
@@ -1221,6 +1226,7 @@ impl CoreErlangGenerator {
             is_last,
             span,
             frame,
+            plan,
             kind,
             pred_var,
             ..
@@ -1235,7 +1241,7 @@ impl CoreErlangGenerator {
         // `thread_ahead` step).
         let field_val_var = self.lower_field_assignment_bind(expr, frame, span, stmts)?;
         if is_last {
-            self.lower_field_assign_last_expr(stmts, kind, pred_var, &field_val_var, span);
+            self.lower_field_assign_last_expr(stmts, kind, pred_var, plan, &field_val_var, span);
         }
         Ok(())
     }
@@ -1275,9 +1281,19 @@ impl CoreErlangGenerator {
         stmts: &mut Vec<ThreadedStmt>,
         kind: &BodyKind,
         pred_var: Option<&String>,
+        plan: &ThreadingPlan,
         last_val: &str,
         span: Span,
     ) {
+        if plan.use_tuple_acc {
+            // BT-6096: a tuple-acc fold whose last statement writes a field
+            // (its `Self` rides the `{Acc, Self}` wrapper, not the
+            // accumulator): the accumulator is the locals' repack, exactly as
+            // after a trailing `name := value`. The written value is the
+            // statement's value (`last_val`).
+            self.lower_local_assign_last_expr(stmts, kind, pred_var, plan, Some(last_val), span);
+            return;
+        }
         match kind {
             BodyKind::FoldlDo => {
                 stmts.push(Self::fold_accumulator(

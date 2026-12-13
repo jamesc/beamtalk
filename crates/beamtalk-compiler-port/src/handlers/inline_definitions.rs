@@ -63,8 +63,8 @@ pub(crate) fn derive_class_module_name(
 /// dependency edges a file-defining compile gets. Mirrors
 /// `handle_inline_protocol_definition`'s identical parameter.
 /// Accepts `analysis` — the caller's already-computed
-/// [`AnalysisResult`](beamtalk_core::semantic_analysis::AnalysisResult),
-/// threaded into codegen via `CodegenOptions::with_analysis` so it doesn't
+/// [`AnalysedModule`](beamtalk_core::semantic_analysis::AnalysedModule),
+/// threaded into codegen so it doesn't
 /// re-derive the class hierarchy, semantic facts, and inferred method return
 /// types from scratch. `None` when the caller has no analysis to hand off
 /// (or, per `handle_compile_expression`'s call site, when a standalone
@@ -72,7 +72,7 @@ pub(crate) fn derive_class_module_name(
 /// codegen falls back to computing its own.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_inline_class_definition(
-    module: beamtalk_core::ast::Module,
+    module: &beamtalk_core::ast::Module,
     source: &str,
     expr_module_name: &str,
     warnings: &[Warning],
@@ -82,10 +82,9 @@ pub(crate) fn handle_inline_class_definition(
     pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
     module_name_override: Option<&str>,
     referenced_aliases: &[ecow::EcoString],
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
+    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
     inject_verifier_violation: bool,
 ) -> Term {
-    let mut module = module;
     let warnings = warnings.to_vec();
     // Same-file extensions were folded before analysis (BT-4721) and a standalone
     // method whose target is not defined here was rejected with the parse
@@ -106,7 +105,6 @@ pub(crate) fn handle_inline_class_definition(
     // The trailing statements' facts, as a plain expression compile reports
     // them (BT-5833, BT-5834): what each assigns and its value's class. Read
     // before `analysis` is handed to codegen; no classes when it is stale.
-    // Owned: `module` is lowered in place before the response is built.
     let trailing_assignments: Vec<Option<String>> = module
         .expressions
         .iter()
@@ -121,9 +119,9 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_classes = analysis.as_ref().map(|a| {
         super::expression::statement_classes_before_early_return(
-            &module,
+            module,
             beamtalk_language_service::queries::completion_provider::statement_classes(
-                &module,
+                module,
                 &a.type_map,
             ),
         )
@@ -160,24 +158,24 @@ pub(crate) fn handle_inline_class_definition(
         }
     };
 
-    let mut codegen_options =
-        beamtalk_codegen::core_erlang::CodegenOptions::new(&class_module_name)
-            .with_source(source)
-            .with_class_superclass_index(class_superclass_index.clone())
-            .with_class_module_index(class_module_index)
-            .with_class_hierarchy(pre_class_hierarchy)
-            .with_pre_loaded_aliases(pre_loaded_aliases);
-    if let Some(analysis) = analysis {
-        // Prepare the AST at the driver boundary using the same
-        // analysis handed off to codegen just below — codegen no longer
-        // schedules this writeback itself for a trustworthy hand-off.
-        beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut module, &analysis);
-        codegen_options = codegen_options.with_analysis(analysis);
-    }
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(
-        &module,
-        codegen_options,
-    ) {
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&class_module_name)
+        .with_source(source)
+        .with_class_superclass_index(class_superclass_index.clone())
+        .with_class_module_index(class_module_index)
+        .with_class_hierarchy(pre_class_hierarchy)
+        .with_pre_loaded_aliases(pre_loaded_aliases);
+    let generated = if let Some(mut analysis) = analysis {
+        // Lower the analysed (prepared) tree at the driver boundary; codegen
+        // compiles it as is.
+        beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
+        beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+            analysis,
+            codegen_options,
+        )
+    } else {
+        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
+    };
+    match generated {
         Ok((code, verifier_diagnostics)) => {
             // Class-module findings first, then the trailing expressions'
             // (BT-3778).
@@ -224,7 +222,7 @@ pub(crate) fn handle_inline_class_definition(
 /// `-type` attributes instead of silently dropping the alias (empty registry).
 /// Accepts `analysis` — mirrors `handle_inline_class_definition`'s
 /// identical parameter; both callers pass their own already-computed
-/// [`AnalysisResult`](beamtalk_core::semantic_analysis::AnalysisResult)
+/// [`AnalysedModule`](beamtalk_core::semantic_analysis::AnalysedModule)
 /// unconditionally since, unlike the class path, nothing mutates `module`
 /// between computing it and this call.
 #[allow(clippy::too_many_arguments)]
@@ -239,7 +237,7 @@ pub(crate) fn handle_inline_protocol_definition(
     module_name_override: Option<&str>,
     stdlib_mode: bool,
     referenced_aliases: &[ecow::EcoString],
-    analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
+    analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
 ) -> Term {
     let first_protocol_name = &module.protocols[0].name.name;
     let protocol_module_name =
@@ -251,22 +249,25 @@ pub(crate) fn handle_inline_protocol_definition(
         .map(|p| p.name.name.to_string())
         .collect();
 
-    let mut codegen_options =
-        beamtalk_codegen::core_erlang::CodegenOptions::new(&protocol_module_name)
-            .with_source(source)
-            .with_class_superclass_index(class_superclass_index.clone())
-            .with_class_module_index(class_module_index)
-            .with_class_hierarchy(pre_class_hierarchy)
-            .with_pre_loaded_aliases(pre_loaded_aliases);
-    // No `lower_module_for_codegen` call needed here — both callers
-    // only reach this function once `module.classes` is confirmed empty (a
-    // protocol-only compile), and the writeback trio only ever touches
-    // `module.classes`/`module.method_definitions`, so it would be a no-op.
-    if let Some(analysis) = analysis {
-        codegen_options = codegen_options.with_analysis(analysis);
-    }
-    match beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
-    {
+    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&protocol_module_name)
+        .with_source(source)
+        .with_class_superclass_index(class_superclass_index.clone())
+        .with_class_module_index(class_module_index)
+        .with_class_hierarchy(pre_class_hierarchy)
+        .with_pre_loaded_aliases(pre_loaded_aliases);
+    // No lowering needed here — both callers only reach this function once
+    // `module.classes` is confirmed empty (a protocol-only compile), and the
+    // writeback trio only ever touches `module.classes`, so it would be a
+    // no-op.
+    let generated = if let Some(analysis) = analysis {
+        beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+            analysis,
+            codegen_options,
+        )
+    } else {
+        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
+    };
+    match generated {
         Ok((code, verifier_diagnostics)) => protocol_definition_ok_response(
             &code,
             &protocol_module_name,

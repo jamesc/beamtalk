@@ -17,7 +17,9 @@ const NATIVE_ACTOR: &str = "Actor subclass: Counter native: counter_backing\n  \
                             get -> Integer => self delegate\n";
 
 fn same_package(src: &str) -> Vec<Diagnostic> {
-    analyse_full(&parse_bt(src), AnalysisContext::default()).diagnostics
+    analyse_full(&parse_bt(src), AnalysisContext::default())
+        .result
+        .diagnostics
 }
 
 /// `parent_src` is a dependency's class, `src` the module under analysis.
@@ -25,7 +27,7 @@ fn from_dependency(parent_src: &str, src: &str) -> Vec<Diagnostic> {
     let ctx = AnalysisContext::default()
         .with_current_package("app")
         .with_pre_loaded_classes(declared_by("dep", parent_src));
-    analyse_full(&parse_bt(src), ctx).diagnostics
+    analyse_full(&parse_bt(src), ctx).result.diagnostics
 }
 
 fn missing_native(d: &[Diagnostic]) -> Vec<&Diagnostic> {
@@ -206,7 +208,7 @@ fn stdlib_mode(src: &str) -> Vec<Diagnostic> {
         stdlib_mode: true,
         ..AnalysisContext::default()
     };
-    analyse_full(&parse_bt(src), ctx).diagnostics
+    analyse_full(&parse_bt(src), ctx).result.diagnostics
 }
 
 #[test]
@@ -283,6 +285,8 @@ fn dependency_class_without_the_native_flag_is_not_checked() {
     let ctx = AnalysisContext::default()
         .with_current_package("app")
         .with_pre_loaded_classes(infos);
-    let d = analyse_full(&parse_bt("Counter subclass: Sub\n  extra => 1\n"), ctx).diagnostics;
+    let d = analyse_full(&parse_bt("Counter subclass: Sub\n  extra => 1\n"), ctx)
+        .result
+        .diagnostics;
     assert!(missing_native(&d).is_empty(), "{d:?}");
 }

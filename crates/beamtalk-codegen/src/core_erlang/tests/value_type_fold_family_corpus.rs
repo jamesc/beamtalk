@@ -113,7 +113,7 @@ fn a_fold_lambda_that_drops_its_self_return_is_reported_for_every_program() {
 // ── Execution against an oracle ─────────────────────────────────────────────────────────────
 
 /// One statement of a generated fold body.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stmt {
     /// `self.m := self.m + e`
     AddToM,
@@ -125,6 +125,10 @@ enum Stmt {
     AddToT,
     /// `self.m + e` (a plain expression, no write)
     ReadM,
+    /// `e >= 2 ifTrue: [^self.m + e]`: the method answers early from inside the fold
+    /// (BT-6096: the `do:` + local + field write + `^` shape). Not in [`POOL`]: the
+    /// early-return programs ([`early_return_programs`]) add it.
+    EarlyReturn,
 }
 
 const POOL: [Stmt; 5] = [
@@ -143,6 +147,7 @@ impl Stmt {
             Self::SetMFromN => "self.m := self.n + e",
             Self::AddToT => "t := t + e",
             Self::ReadM => "self.m + e",
+            Self::EarlyReturn => "e >= 2 ifTrue: [^self.m + e]",
         }
     }
 
@@ -150,9 +155,10 @@ impl Stmt {
         matches!(self, Self::AddToM | Self::SetNToE | Self::SetMFromN)
     }
 
-    /// Runs the statement on `state`, answering the statement's value.
-    fn run(self, e: i64, state: &mut State) -> i64 {
-        match self {
+    /// Runs the statement on `state`: its value, or `Err(answer)` for a `^` that ends the
+    /// method.
+    fn run(self, e: i64, state: &mut State) -> Result<i64, i64> {
+        Ok(match self {
             Self::AddToM => {
                 state.m += e;
                 state.m
@@ -170,7 +176,13 @@ impl Stmt {
                 state.t
             }
             Self::ReadM => state.m + e,
-        }
+            Self::EarlyReturn => {
+                if e >= 2 {
+                    return Err(state.m + e);
+                }
+                0
+            }
+        })
     }
 }
 
@@ -207,14 +219,14 @@ impl Kind {
     }
 
     /// The Erlang term the fold answers, as `~w` prints it, and the final state.
-    fn oracle(self, body: &[Stmt]) -> (String, State) {
-        let mut state = START;
+    fn oracle(self, from: State, body: &[Stmt]) -> Result<(String, State), i64> {
+        let mut state = from;
         let mut collected: Vec<i64> = Vec::new();
         let mut acc = 0;
         for e in ELEMENTS {
             let mut last = 0;
             for stmt in body {
-                last = stmt.run(e, &mut state);
+                last = stmt.run(e, &mut state)?;
             }
             match self {
                 Self::Do => {}
@@ -227,7 +239,7 @@ impl Kind {
             Self::Collect => format!("{collected:?}").replace(' ', ""),
             Self::Inject => acc.to_string(),
         };
-        (value, state)
+        Ok((value, state))
     }
 }
 
@@ -296,7 +308,9 @@ fn oracle_programs() -> Vec<(String, String, String)> {
                     "  {name} =>\n    t := 0\n    {}\n    #(self.m, self.n, t, r)\n",
                     position.wrap(&fold)
                 );
-                let (value, end) = kind.oracle(&body);
+                let (value, end) = kind
+                    .oracle(START, &body)
+                    .expect("pool bodies hold no early return");
                 let expected =
                     format!("[{},{},{},{}]", end.m, end.n, end.t, position.value(&value));
                 out.push((name, method, expected));
@@ -304,6 +318,259 @@ fn oracle_programs() -> Vec<(String, String, String)> {
         }
     }
     out
+}
+
+// ── Tuple-accumulator folds carrying `Self` (BT-6096) ───────────────────────────────────────
+
+/// What runs before the fold (as in `value_type_letrec_self_corpus.rs`): a fold that does not
+/// start from the method's first `Self` version, and one that follows another fold.
+#[derive(Clone, Copy, Debug)]
+enum Before {
+    Nothing,
+    FieldWrite,
+    SameFoldTwice,
+}
+
+impl Before {
+    const ALL: [Self; 3] = [Self::Nothing, Self::FieldWrite, Self::SameFoldTwice];
+
+    fn setup(self, fold: &str) -> String {
+        match self {
+            Self::Nothing => fold.to_string(),
+            Self::FieldWrite => format!("self.m := self.m + 1\n    {fold}"),
+            Self::SameFoldTwice => format!("{fold}\n    {fold}"),
+        }
+    }
+
+    /// The final state, or the early `^` answer.
+    fn oracle(self, kind: Kind, body: &[Stmt]) -> Result<State, i64> {
+        let run = |from| kind.oracle(from, body).map(|(_, end)| end);
+        match self {
+            Self::Nothing => run(START),
+            Self::FieldWrite => run(State {
+                m: START.m + 1,
+                ..START
+            }),
+            Self::SameFoldTwice => run(run(START)?),
+        }
+    }
+}
+
+/// Bodies of one or two pool statements, or an early return, that write a field, plus longer
+/// hand-picked ones with an outer local and a `^`: every shape the fold carries `Self` through
+/// the tuple accumulator.
+fn early_return_bodies() -> Vec<Vec<Stmt>> {
+    let mut out: Vec<Vec<Stmt>> = Vec::new();
+    for a in POOL.into_iter().chain([Stmt::EarlyReturn]) {
+        for b in POOL.into_iter().chain([Stmt::EarlyReturn]) {
+            out.push(vec![a, b]);
+        }
+    }
+    out.push(vec![Stmt::AddToT, Stmt::AddToM, Stmt::EarlyReturn]);
+    out.push(vec![
+        Stmt::AddToM,
+        Stmt::AddToT,
+        Stmt::EarlyReturn,
+        Stmt::SetNToE,
+    ]);
+    out.retain(|body| body.iter().any(|s| s.writes_a_field()));
+    out.retain(|body| body.contains(&Stmt::EarlyReturn) || body.contains(&Stmt::AddToT));
+    out
+}
+
+struct TupleAccProgram {
+    name: String,
+    method: String,
+    expected: String,
+    /// The fold writes an outer local, so it is a tuple-accumulator fold.
+    has_local: bool,
+}
+
+fn tuple_acc_programs() -> Vec<TupleAccProgram> {
+    let mut out = Vec::new();
+    for kind in [Kind::Do, Kind::Collect, Kind::Inject] {
+        for body in early_return_bodies() {
+            for before in Before::ALL {
+                let name = format!("probe{}", out.len());
+                let fold = before.setup(&kind.source(&body));
+                let method = format!(
+                    "  {name} =>\n    t := 0\n    {fold}\n    r := nil\n    #(self.m, self.n, t, r)\n"
+                );
+                let expected = match before.oracle(kind, &body) {
+                    Ok(end) => format!("[{},{},{},nil]", end.m, end.n, end.t),
+                    Err(answer) => answer.to_string(),
+                };
+                out.push(TupleAccProgram {
+                    name,
+                    method,
+                    expected,
+                    has_local: body.contains(&Stmt::AddToT),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn tuple_acc_module(programs: &[TupleAccProgram]) -> String {
+    let methods: Vec<&str> = programs.iter().map(|p| p.method.as_str()).collect();
+    format!("{VT_HEADER}\n{}", methods.join("\n"))
+}
+
+/// A value-type fold that writes an outer local and a field is a `TupleAcc` fold carrying
+/// `Self` in the `{Acc, Self}` wrapper, whatever else its body does (an early `^`
+/// included, the shape that used to keep a `do:` on `StateAcc`), starting from any `Self`
+/// version; run on a BEAM it agrees with the oracle.
+#[test]
+fn field_writing_folds_with_an_outer_local_are_tuple_acc_and_agree_with_the_oracle() {
+    let programs = tuple_acc_programs();
+    assert!(
+        programs.len() >= 100,
+        "only {} generated programs: the corpus has thinned out",
+        programs.len()
+    );
+    // The census, one program at a time: a fold with a local is `TupleAcc`, the rest keep the
+    // `NoThreadedLocals` shape (a later step).
+    let mut tuple_acc = 0;
+    for p in &programs {
+        let found = super::value_type_loop_guard_lift_corpus::modes(
+            &tuple_acc_module(std::slice::from_ref(p)),
+            None,
+        );
+        assert!(!found.is_empty(), "no fold seen in\n{}", p.method);
+        for (meth, mode) in &found {
+            if p.has_local {
+                assert_eq!(mode, "TupleAcc", "{meth}\n{}", p.method);
+                tuple_acc += 1;
+            } else {
+                assert_eq!(mode, "StateAcc:NoThreadedLocals", "{meth}\n{}", p.method);
+            }
+        }
+    }
+    assert!(
+        tuple_acc > 60,
+        "{tuple_acc} tuple-acc folds: the grid is vacuous"
+    );
+
+    let src = tuple_acc_module(&programs);
+    super::assert_parses(&src);
+    // Debug codegen: the `ThreadedIr` verifier is on and panics on any finding.
+    let core = codegen(&src);
+    let names: Vec<String> = programs.iter().map(|p| p.name.clone()).collect();
+    let self_map = format!("#{{m => {}, n => {}}}", START.m, START.n);
+    let Some(observed) = run_probes(&core, &names, &self_map) else {
+        return;
+    };
+    let mismatches: Vec<String> = programs
+        .iter()
+        .filter(|p| observed.get(&p.name) != Some(&p.expected))
+        .map(|p| {
+            format!(
+                "{}: expected {}, ran to {:?}\n{}",
+                p.name,
+                p.expected,
+                observed.get(&p.name),
+                p.method
+            )
+        })
+        .collect();
+    assert!(
+        mismatches.is_empty(),
+        "{} of {} tuple-acc fold programs disagree with the oracle:\n\n{}",
+        mismatches.len(),
+        programs.len(),
+        mismatches.join("\n")
+    );
+}
+
+/// A field write the fold cannot carry is refused at compile time, never dropped: a keyed
+/// dictionary fold (`doWithKey:`: no `Self` slot, `SELF_THREADING_FOLDS` names only the list
+/// folds) and a field-writing fold nested in a loop (nothing unpacks the inner fold's `Self`).
+/// Both carry an outer local, so lifting the field-write guard moved their plan to
+/// `TupleAcc`; this pins that they still get the structured rejection (the same one as with
+/// the guards put back), not a silent drop. A dictionary `do:` is the list fold over
+/// `to_list`, so it *does* carry `Self`, in the wrapper.
+#[test]
+fn field_writes_a_fold_cannot_carry_are_refused_not_dropped() {
+    use crate::core_erlang::CodeGenError;
+    let refused = [
+        // a keyed dictionary fold with an outer local and a field write
+        "  run =>\n    t := 0\n    d := #{#a => 1}\n    d doWithKey: [:k :v | self.m := self.m + v. t := t + v]\n    t\n",
+        // a field-writing fold nested in a counted loop, with an outer local
+        "  run =>\n    t := 0\n    1 to: 3 do: [:i | #(1, 2) do: [:x | t := t + x. self.m := t]]\n    t\n",
+        // the same nested in a `while` loop
+        "  run =>\n    t := 0\n    i := 0\n    [i < 3] whileTrue: [i := i + 1. #(1, 2) do: [:x | t := t + x. self.m := t]]\n    t\n",
+    ];
+    for method in refused {
+        let src = format!("{VT_HEADER}\n{method}");
+        for fault in [None, Some(Fault::KeepValueTypeLoopGuards)] {
+            let error = match fault {
+                Some(f) => crate::core_erlang::fault::with(f, || super::codegen_error(&src)),
+                None => super::codegen_error(&src),
+            };
+            assert!(
+                matches!(
+                    error,
+                    Some(
+                        CodeGenError::FieldAssignmentInUnsupportedBlock { .. }
+                            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { .. }
+                    )
+                ),
+                "expected a structured rejection (fault {fault:?}), got {error:?}\n{method}"
+            );
+        }
+    }
+
+    // A dictionary `do:` is the list fold over `to_list`: it carries `Self` in the wrapper.
+    let carried = format!(
+        "{VT_HEADER}\n  run =>\n    t := 0\n    d := #{{#a => 1}}\n    d do: [:v | self.m := self.m + v. t := t + v]\n    t\n"
+    );
+    let core = codegen(&carried);
+    assert!(
+        core.contains("call 'erlang':'element'(2, _FoldAcc"),
+        "the dictionary do: must carry Self in the accumulator wrapper:\n{core}"
+    );
+}
+
+/// With the guards put back (`KeepValueTypeLoopGuards`, the pre-BT-6096 behaviour) every
+/// such fold is `StateAcc` again: the lift is what moved them to `TupleAcc`.
+#[test]
+fn pre_fix_guards_send_every_tuple_acc_fold_with_a_field_write_to_state_acc() {
+    let mut regressed = 0;
+    for p in tuple_acc_programs().iter().filter(|p| p.has_local) {
+        let found = super::value_type_loop_guard_lift_corpus::modes(
+            &tuple_acc_module(std::slice::from_ref(p)),
+            Some(Fault::KeepValueTypeLoopGuards),
+        );
+        assert!(
+            found.iter().all(|(_, m)| m.starts_with("StateAcc")),
+            "{found:?}\n{}",
+            p.method
+        );
+        regressed += 1;
+    }
+    assert!(regressed > 60, "{regressed} cells: the grid is vacuous");
+}
+
+/// Dropping the lambda's `Self` return (`DropFoldFamilySlot`) is the verifier's catch in a
+/// `TupleAcc` fold too, not only a `StateAcc` one.
+#[test]
+fn a_tuple_acc_fold_that_drops_its_self_return_is_reported() {
+    let mut reported = 0;
+    for p in tuple_acc_programs().iter().filter(|p| p.has_local) {
+        let report = verifier_report(
+            &tuple_acc_module(std::slice::from_ref(p)),
+            Some(Fault::DropFoldFamilySlot),
+        );
+        let report = report.unwrap_or_else(|| panic!("not reported:\n{}", p.method));
+        assert!(
+            report.contains("FoldFamilyNotCarried"),
+            "{report}\n{}",
+            p.method
+        );
+        reported += 1;
+    }
+    assert!(reported > 60, "{reported} cells: the grid is vacuous");
 }
 
 /// Compiles `core` with `erlc`, runs every probe of `probes` against the `Self` map
@@ -543,7 +810,9 @@ fn arm_programs() -> Vec<(String, String)> {
 /// `state` and the outer local `x`, answering the arm's value. The arm runs at most once, from
 /// [`START`]: the receiver `c` is read before it and nothing else writes first.
 fn run_arm(kind: Kind, body: &[Stmt], form: usize, x: &mut String, state: &mut State) -> String {
-    let (value, end) = kind.oracle(body);
+    let (value, end) = kind
+        .oracle(START, body)
+        .expect("arm bodies hold no early return");
     match form {
         // the fold alone, as the arm's value
         0 => {

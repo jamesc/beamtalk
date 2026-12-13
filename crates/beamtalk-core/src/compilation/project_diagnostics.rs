@@ -16,7 +16,7 @@
 
 use crate::ast::Module;
 use crate::compilation::diagnostics_policy::{FinalizeOptions, PreChecks, finalize_diagnostics};
-use crate::semantic_analysis::{AnalysisContext, AnalysisResult, analyse_full};
+use crate::semantic_analysis::{AnalysedModule, AnalysisContext, analyse_full};
 use crate::source_analysis::Diagnostic;
 
 /// Project-level context for the unified diagnostic pipeline.
@@ -94,11 +94,11 @@ pub struct ProjectDiagnosticContext<'a> {
 
 /// Runs semantic analysis for `module` against `ctx`'s cross-file context.
 ///
-/// The returned [`AnalysisResult`] still holds its own diagnostics; the caller
+/// The returned [`AnalysedModule`] still holds its own diagnostics; the caller
 /// takes them (and may run further passes against its class hierarchy) before
 /// calling [`finalize_with_context`].
 #[must_use]
-pub fn analyse_with_context(module: &Module, ctx: &ProjectDiagnosticContext<'_>) -> AnalysisResult {
+pub fn analyse_with_context(module: &Module, ctx: &ProjectDiagnosticContext<'_>) -> AnalysedModule {
     // `pre_loaded_aliases` is threaded through so a cross-file/package type
     // alias resolves the way a cross-file class reference does — see
     // `AnalysisContext::pre_loaded_aliases`'s doc.
@@ -163,16 +163,16 @@ pub fn compute_project_diagnostics(
 }
 
 /// [`compute_project_diagnostics`], additionally returning the
-/// [`AnalysisResult`] its `analyse_full` call produced, so a caller that goes
-/// on to run codegen (the CLI build) can thread it into
-/// `CodegenOptions::with_analysis` instead of re-deriving it.
+/// [`AnalysedModule`] its `analyse_full` call produced, so a caller that goes
+/// on to run codegen (the CLI build) can lower it and hand it to codegen
+/// instead of re-deriving it.
 #[must_use]
 pub fn compute_project_diagnostics_with_analysis(
     module: &Module,
     source: &str,
     initial_diagnostics: Vec<Diagnostic>,
     ctx: &ProjectDiagnosticContext<'_>,
-) -> (Vec<Diagnostic>, AnalysisResult) {
+) -> (Vec<Diagnostic>, AnalysedModule) {
     let mut diagnostics = initial_diagnostics;
     let mut analysis_result = analyse_with_context(module, ctx);
     // Take the diagnostics out so the rest of `AnalysisResult` can be handed

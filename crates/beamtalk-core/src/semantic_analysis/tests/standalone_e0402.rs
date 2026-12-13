@@ -27,7 +27,7 @@ fn analyse_ext(preloaded: &[(&str, &str)], ext_src: &str) -> Vec<Diagnostic> {
     let ctx = AnalysisContext::default()
         .with_current_package("app")
         .with_pre_loaded_classes(classes);
-    analyse_full(&parse_bt(ext_src), ctx).diagnostics
+    analyse_full(&parse_bt(ext_src), ctx).result.diagnostics
 }
 
 fn leaks(d: &[Diagnostic]) -> Vec<&Diagnostic> {
@@ -41,7 +41,7 @@ fn inline_leak_message(class_src: &str) -> String {
     let ctx = AnalysisContext::default()
         .with_current_package("app")
         .with_pre_loaded_classes(declared_by("app", TOKEN_BUFFER));
-    let d = analyse_full(&parse_bt(class_src), ctx).diagnostics;
+    let d = analyse_full(&parse_bt(class_src), ctx).result.diagnostics;
     let hits = leaks(&d);
     assert_eq!(hits.len(), 1, "{d:?}");
     hits[0].message.to_string()
@@ -148,6 +148,6 @@ fn same_file_extension_leak_is_reported_once() {
         .with_pre_loaded_classes(declared_by("app", TOKEN_BUFFER));
     let src = "Object subclass: Parser\n  go => 1\n\
                Parser >> tokenize: s :: String -> TokenBuffer => nil\n";
-    let d = analyse_full(&parse_bt(src), ctx).diagnostics;
+    let d = analyse_full(&parse_bt(src), ctx).result.diagnostics;
     assert_eq!(leaks(&d).len(), 1, "{d:?}");
 }

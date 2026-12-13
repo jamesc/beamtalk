@@ -243,19 +243,20 @@ impl LoopFamilyParam {
 /// So a value-type loop whose body writes no field carries exactly its
 /// threaded locals.
 ///
-/// BT-6096: a value-type *letrec* loop whose body writes a field carries
-/// `SelfVt` as a trailing fun parameter next to its locals, in `DirectParams`
-/// mode (the family-carrying shape of `StateAcc` mode). **Invariant:** a
-/// loop's carried families are those its condition and body produce, in
-/// every threading mode; the verifier backs it for `DirectParams` with
-/// `DirectParamsFamilyNotCarried`. A *fold* whose body writes a field keeps
-/// `StateAcc` for now (a tuple accumulator carries locals only,
-/// `TupleAccWithFamily`).
+/// BT-6096: a value-type loop or fold whose body writes a field carries
+/// `SelfVt` next to its locals: a *letrec* loop as a trailing fun parameter
+/// (`DirectParams` or `StateAcc` mode), a *fold* in the `{Acc, Self}` wrapper
+/// around its accumulator (`FoldFamilySlots`, `TupleAcc` or `StateAcc` mode).
+/// **Invariant (every scope, every threading mode):** a loop's carried
+/// families are those its condition and body produce. The verifier backs it
+/// with `DirectParamsFamilyNotCarried` (letrec), `FoldFamilyNotCarried` (a
+/// fold body that advances `Self` ends in the `Return` carrying it), and
+/// `TupleAccWithFamily` (a tuple accumulator threads no family the wrapper
+/// does not carry: only `SelfVt` is wrapped).
 ///
-/// A value type's `Self` is an immutable value that a field write *rebinds*,
-/// so the field-write guard stays for folds. So does the condition guard
-/// (`cond_has_state_effects`): a `whileTrue:` condition runs in its own
-/// closure frame whose family must be carried (`ConditionFamilyNotCarried`).
+/// The condition guard stays (`cond_has_state_effects`): a `whileTrue:`
+/// condition runs in its own closure frame whose family must be carried
+/// (`ConditionFamilyNotCarried`).
 ///
 /// This is the one place these predicates are decided; every selector and
 /// fallback-reason diagnosis below goes through it. The verifier backs it:
@@ -279,39 +280,36 @@ impl LoopGuards {
         !self.cell_scope && !self.value_type && body.has_self_sends
     }
 
-    /// A field write in a *fold* body forces `StateAcc` (only outside a cell
-    /// scope; a letrec loop reads [`Self::letrec_field_writes_need_state`]).
+    /// A field write in the body forces `StateAcc` (only outside a cell scope).
+    /// A value-type loop or fold no longer asks this: see
+    /// [`Self::carried_family_field_writes_need_state`].
     fn field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
         !self.cell_scope && !body.field_writes.is_empty()
     }
 
-    /// BT-6096: a field write in a *letrec* loop body forces `StateAcc` only
-    /// outside a cell scope and a value-type method. A value-type letrec loop
-    /// carries the rebound `Self` as a trailing fun parameter next to its
-    /// locals (`capture_loop_family_params`), in `DirectParams` mode as in
-    /// `StateAcc` mode; the verifier's `DirectParamsFamilyNotCarried` rejects
-    /// a loop that advances `Self` and does not. A fold's accumulator carries
-    /// no family yet, so a fold keeps [`Self::field_writes_need_state`].
-    fn letrec_field_writes_need_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
+    /// BT-6096: a field write in a loop or fold body forces `StateAcc` only
+    /// outside a cell scope and a value-type method. A value-type body
+    /// carries the rebound `Self` as a family (a letrec loop's trailing fun
+    /// parameter, a fold's accumulator wrapper), in every threading mode.
+    fn carried_family_field_writes_need_state(
+        self,
+        body: &block_analysis::BlockMutationAnalysis,
+    ) -> bool {
         !self.cell_scope && !self.value_type && !body.field_writes.is_empty()
     }
 
-    /// Self-sends or field writes: the body touches the `State` family.
-    fn body_needs_state(self, body: &block_analysis::BlockMutationAnalysis) -> bool {
-        self.self_sends_need_state(body) || self.field_writes_need_state(body)
-    }
-
     /// Control flow with field mutations forces `StateAcc` (only outside a
-    /// cell scope and a value-type method; a field write itself is still
-    /// [`Self::field_writes_need_state`] in a value type).
+    /// cell scope and a value-type method; a field write itself no longer does
+    /// in a value type: [`Self::carried_family_field_writes_need_state`]).
     fn cf_mutations_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_cf_mutations
     }
 
     /// BT-6015, BT-6031: an inline conditional writing a threaded local forces
     /// `StateAcc` (only outside a cell scope and a value-type method). The
-    /// write rebinds a *local*, which a tuple accumulator carries; any field
-    /// write inside the conditional is still [`Self::field_writes_need_state`].
+    /// write rebinds a *local*, which a tuple accumulator carries; a field
+    /// write inside the conditional is the carried family's business
+    /// ([`Self::carried_family_field_writes_need_state`]).
     fn conditional_writes_need_state(self, effects: &BodyEffects) -> bool {
         !self.cell_scope && !self.value_type && effects.has_conditional_threaded_writes
     }
@@ -601,17 +599,18 @@ impl ThreadingPlan {
         let use_tuple_acc = Self::select_tuple_acc(
             allow_tuple_acc,
             &threaded_locals,
-            context,
             guards,
             &body_analysis,
             &effects,
         );
 
-        // BT-4116: `select_tuple_acc` no longer excludes `ValueType` (a value
-        // type's fold bodies read fields from `Self`, not an actor `State`).
-        // What it still guarantees is checked by the verifier: a tuple-acc
-        // plan threads no family (`TupleAccWithFamily`) and its accumulator
-        // statement has its mode's shape (`FoldAccShapeMismatch`).
+        // BT-4116: `select_tuple_acc` does not exclude `ValueType` (a value
+        // type's fold bodies read fields from `Self`, not an actor `State`),
+        // and since BT-6096 not a field write either: `Self` rides the
+        // `{Acc, Self}` wrapper. What the verifier checks: a tuple-acc plan
+        // threads no family the wrapper cannot carry (`TupleAccWithFamily`),
+        // a body that advances `Self` returns it (`FoldFamilyNotCarried`), and
+        // its accumulator statement has its mode's shape (`FoldAccShapeMismatch`).
 
         // ADR 0111 Phase C, invariant class 3: BT-6033 retired the mirror.
         // In a cell scope or a value type an inner fold that mutates an outer
@@ -900,37 +899,30 @@ impl ThreadingPlan {
         // compiles no loop
         // (`loops_do_not_compile_in_a_state_default_so_the_unguarded_scope_has_none`).
         !guards.self_sends_need_state(body_analysis)
-            && !guards.letrec_field_writes_need_state(body_analysis)
+            && !guards.carried_family_field_writes_need_state(body_analysis)
             && !effects.cond_has_state_effects
             && effects.kept_mirror != Some(StateAccFallbackReason::NestedListOpCrossScope)
     }
 
     /// Select tuple accumulator for foldl list-ops when eligible: body has
-    /// only simple local var mutations — no field writes, self-sends,
-    /// complex control flow, or conditional threaded writes (outside a cell scope).
+    /// only simple local var mutations — no self-sends, complex control flow, or
+    /// conditional threaded writes (outside a cell scope).
     ///
-    /// BT-4116: allowed in `ValueType` context too, except for a body that writes a
-    /// field (its `Self` rides the `{Acc, Self}` map path, BT-3827).
+    /// BT-4116: allowed in `ValueType` context too. BT-6096: also for a body that
+    /// writes a field: its `Self` rides the `{Acc, Self}` wrapper around the
+    /// tuple accumulator (`FoldFamilySlots`), as it does around the `StateAcc` map.
     fn select_tuple_acc(
         allow_tuple_acc: bool,
         threaded_locals: &[String],
-        context: CodeGenContext,
         guards: LoopGuards,
         body_analysis: &block_analysis::BlockMutationAnalysis,
         effects: &BodyEffects,
     ) -> bool {
-        // BT-3827: a value-type body that writes a field carries `Self` in a
-        // `{Acc, Self}` wrapper (the map path); the tuple accumulator carries
-        // locals only.
-        if !allow_tuple_acc
-            || fault!(ForceStateAccFold)
-            || threaded_locals.is_empty()
-            || (matches!(context, CodeGenContext::ValueType)
-                && !body_analysis.field_writes.is_empty())
-        {
+        if !allow_tuple_acc || fault!(ForceStateAccFold) || threaded_locals.is_empty() {
             return false;
         }
-        !guards.body_needs_state(body_analysis)
+        !guards.self_sends_need_state(body_analysis)
+            && !guards.carried_family_field_writes_need_state(body_analysis)
             && !guards.cf_mutations_need_state(effects)
             && !guards.conditional_writes_need_state(effects)
             && effects.kept_mirror != Some(StateAccFallbackReason::DestructureAsLastExpr)
@@ -1511,23 +1503,28 @@ impl ThreadingPlan {
     /// locals are repacked into the `{'nil', Map}` carrier the producer site
     /// unpacks. BT-4629: when `discard` (the producer's locals are never read
     /// again, `LoopMode::discarded_fold_block`) nothing reads the map, so the carrier is just `{'nil'}`.
+    ///
+    /// BT-6096: a fold that carries `Self` in the `{Acc, Self}` wrapper
+    /// (`slots`) closes the carrier with `Self` as its trailing slot,
+    /// `{'nil', StateAcc, Self}`, where its consumer reads it; the carrier is
+    /// never discarded then (the consumer reads `Self` from it).
     pub fn closed_fold_tail_doc(
         &self,
         generator: &mut CoreErlangGenerator,
         extract_doc: Document<'static>,
         discard: bool,
+        slots: Option<&FoldFamilySlots>,
     ) -> Document<'static> {
-        if discard {
+        if discard && slots.is_none() {
             return docvec!["{'nil'}"];
         }
         let (repack_doc, stateacc) = self.append_repack_stateacc_doc(generator);
-        docvec![
-            extract_doc,
-            repack_doc,
-            "{'nil', ",
-            leaf::var(stateacc),
-            "}"
-        ]
+        let open = docvec!["{'nil', ", leaf::var(stateacc)];
+        let close = match slots {
+            Some(s) => s.close_tuple(open, generator),
+            None => docvec![open, "}"],
+        };
+        docvec![extract_doc, repack_doc, close]
     }
 }
 

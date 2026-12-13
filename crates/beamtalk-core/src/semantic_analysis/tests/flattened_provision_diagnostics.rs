@@ -28,6 +28,7 @@ fn analyse_user(user: &str, defs: &[ProtocolDefinition]) -> Vec<Diagnostic> {
         &module,
         AnalysisContext::default().with_pre_loaded_protocol_defs(defs.to_vec()),
     )
+    .result
     .diagnostics
 }
 
@@ -159,6 +160,7 @@ fn analyse_in_app(
             .with_pre_loaded_protocol_defs(defs.to_vec())
             .with_protocol_sources(sources),
     )
+    .result
     .diagnostics
 }
 
@@ -348,6 +350,7 @@ fn dnu_diagnostics(widget_infos: Vec<ClassInfo>) -> Vec<Diagnostic> {
         &module,
         AnalysisContext::default().with_pre_loaded_classes(widget_infos),
     )
+    .result
     .diagnostics
     .into_iter()
     .filter(|d| d.message.contains("does not understand"))
@@ -434,6 +437,7 @@ fn unknown_qualifier_in_provision_is_reported_once_with_a_user_in_the_same_file(
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -450,6 +454,7 @@ fn unknown_qualifier_in_provision_is_reported_once_across_two_users_in_the_same_
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -467,6 +472,7 @@ fn unknown_qualifier_in_a_carried_provision_is_not_reported_against_the_user() {
             .with_pre_loaded_protocol_defs(defs)
             .with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert!(errors.is_empty(), "{errors:?}");
@@ -480,6 +486,7 @@ fn unknown_qualifier_in_a_provision_is_reported_in_the_protocols_own_file() {
         &module,
         AnalysisContext::default().with_known_packages(known(&["json"])),
     )
+    .result
     .diagnostics;
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
