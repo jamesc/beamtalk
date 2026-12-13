@@ -88,6 +88,10 @@ jobs:
         run: |
           mkdir -p "$CONTEXT_DIR"
           pr="$(gh pr view "$BRANCH" --repo "$REPO" --json number --jq .number)"
+          if ! gh pr view "$pr" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx 'n8n'; then
+            echo "::error::pull request #$pr is not labelled n8n; the factory only works on labelled PRs"
+            exit 1
+          fi
           trusted='select(.user.login == "jamesc" or .user.login == "github-actions[bot]")'
 
           gh api "repos/$REPO/pulls/$pr/reviews" --paginate \
