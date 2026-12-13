@@ -57,38 +57,6 @@ jobs:
       - name: Build Rust (release)
         run: cargo build --release --locked --quiet
 
-      - name: Build standard library (release)
-        shell: bash
-        run: ./target/release/beamtalk.exe build-stdlib
-
-      - name: Build MCP example corpus
-        shell: bash
-        run: cargo run --release --locked --bin build-corpus --quiet
-
-      - name: Package zip
-        id: package
-        shell: bash
-        run: scripts/ci/package-release.sh nightly windows-x86_64
-
-      - name: Extract the bundle
-        shell: bash
-        run: |
-          rm -rf bundle-under-test
-          mkdir bundle-under-test
-          7z x -obundle-under-test "${{ steps.package.outputs.archive }}" >/dev/null
-          bin="$(pwd)/$(ls -d bundle-under-test/beamtalk-*)/bin/beamtalk.exe"
-          "$bin" --version
-          echo "BEAMTALK_BUNDLE_BIN=$bin" >> "$GITHUB_ENV"
-
-      - name: Ctrl-C through the uat relay, against the bundle
-        id: bundle
-        continue-on-error: true
-        shell: bash
-        run: >-
-          cargo nextest run -p beamtalk-cli --test cli
-          --no-fail-fast --no-capture
-          -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'
-
       # Bisect: the release-profile binary in the checkout, with the checkout's runtime.
       - name: A - release binary, dev runtime
         id: variant_a
@@ -102,20 +70,8 @@ jobs:
           --no-fail-fast --no-capture
           -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'
 
-      # Bisect: the bundle's binary, with the checkout's runtime.
-      - name: B - bundle binary, dev runtime
-        id: variant_b
-        continue-on-error: true
-        shell: bash
-        env:
-          BEAMTALK_BUNDLE_DEV_PINS: "1"
-        run: >-
-          cargo nextest run -p beamtalk-cli --test cli
-          --no-fail-fast --no-capture
-          -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971)'
-
       - name: Result
         shell: bash
         run: |
-          echo "bundle=${{ steps.bundle.outcome }} A(release bin, dev runtime)=${{ steps.variant_a.outcome }} B(bundle bin, dev runtime)=${{ steps.variant_b.outcome }}"
-          [ "${{ steps.bundle.outcome }}" = success ]
+          echo "A(release bin, dev runtime)=${{ steps.variant_a.outcome }}"
+          [ "${{ steps.variant_a.outcome }}" = success ]

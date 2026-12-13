@@ -316,6 +316,7 @@ impl ReplClient {
                 None => {
                     // Timeout — check if interrupted
                     if interrupted.swap(false, Ordering::SeqCst) {
+                        eprintln!("[bt-5971] SIGINT flag seen; sending interrupt"); // TEMP BT-5971
                         // Send interrupt on a separate connection, naming this
                         // eval so a joined session cancels only ours (BT-5768).
                         self.send_interrupt(request.get("id").and_then(|v| v.as_str()));
@@ -407,7 +408,7 @@ impl ReplClient {
     fn send_interrupt(&self, target: Option<&str>) {
         let interrupt_req = self.interrupt_request(target);
         // Open a new connection and send interrupt — best effort
-        if let Ok(mut interrupt_client) = ProtocolClient::connect_with_resume(
+        match ProtocolClient::connect_with_resume(
             &self.workspaces_root,
             &self.host,
             self.port,
@@ -415,8 +416,12 @@ impl ReplClient {
             Some(Duration::from_secs(2)),
             None,
         ) {
-            let _ = interrupt_client.send_request::<serde_json::Value>(&interrupt_req);
-            let _ = interrupt_client.send_raw(&RequestBuilder::close());
+            Ok(mut interrupt_client) => {
+                let r = interrupt_client.send_request::<serde_json::Value>(&interrupt_req);
+                eprintln!("[bt-5971] interrupt reply: {r:?}"); // TEMP BT-5971
+                let _ = interrupt_client.send_raw(&RequestBuilder::close());
+            }
+            Err(e) => eprintln!("[bt-5971] interrupt connect failed: {e}"), // TEMP BT-5971
         }
     }
 

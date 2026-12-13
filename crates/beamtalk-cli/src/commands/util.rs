@@ -725,7 +725,10 @@ pub fn find_files(path: &Utf8Path, extensions: &[&str]) -> Result<Vec<Utf8PathBu
 /// flag to interrupt a running evaluation.
 pub(crate) fn sigint_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, std::sync::Arc::clone(&flag));
+    let r = signal_hook::flag::register(signal_hook::consts::SIGINT, std::sync::Arc::clone(&flag));
+    if r.is_err() {
+        eprintln!("[bt-5971] SIGINT registration failed: {r:?}"); // TEMP BT-5971
+    }
     flag
 }
 
