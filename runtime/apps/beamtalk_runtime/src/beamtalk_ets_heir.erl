@@ -183,17 +183,43 @@ ensure_table(Name, Opts) ->
             _ =
                 case ets:info(Name, owner) =:= self() of
                     true -> ok;
-                    false -> reclaim(Name)
+                    false -> reclaim_awaiting_exit(Name)
                 end,
             %% BT-6131: the heir can exit while the call is in flight (the
             %% runtime supervisor shutting down), and the tables it owned go
-            %% with it. The call is answered `{error, no_heir}` only once the
-            %% heir's tables are already gone, so look again: carrying on
-            %% would leave the caller alive without the table.
+            %% with it. `reclaim_awaiting_exit/1` returns only once such a
+            %% heir is gone, so look again: carrying on would leave the caller
+            %% alive without the table.
             case ets:whereis(Name) of
                 undefined -> create_table(Name, Opts);
                 _Tid2 -> maybe_set_heir(Name)
             end
+    end.
+
+%% `reclaim/1`, and when the heir that owned `Name` fails to answer because it
+%% is exiting, wait for its `'DOWN'`. A process loses its registered name
+%% before ERTS deletes its tables, so `{error, no_heir}` alone does not mean
+%% the tables are already gone; the `'DOWN'` does.
+-spec reclaim_awaiting_exit(atom()) -> ok | {error, not_owner | no_heir}.
+reclaim_awaiting_exit(Name) ->
+    Owner = ets:info(Name, owner),
+    case heir_pid() of
+        Owner when is_pid(Owner) ->
+            MRef = erlang:monitor(process, Owner),
+            Result = reclaim(Name),
+            case Result of
+                {error, no_heir} ->
+                    receive
+                        {'DOWN', MRef, process, Owner, _} -> ok
+                    after 5000 ->
+                        erlang:demonitor(MRef, [flush])
+                    end;
+                _ ->
+                    erlang:demonitor(MRef, [flush])
+            end,
+            Result;
+        _ ->
+            reclaim(Name)
     end.
 
 -spec create_table(atom(), [term()]) -> ok.

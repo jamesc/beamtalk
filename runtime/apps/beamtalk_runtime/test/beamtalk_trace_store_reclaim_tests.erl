@@ -83,9 +83,9 @@ heir_exits_during_reclaim() ->
     receive
         {'DOWN', MRef, process, Heir, _} -> ok
     end,
-    Second =
+    {ok, Second} =
         receive
-            {started, Starter, {ok, Pid}} -> Pid
+            {started, Starter, Result} -> Result
         end,
     try
         ?assertEqual(
