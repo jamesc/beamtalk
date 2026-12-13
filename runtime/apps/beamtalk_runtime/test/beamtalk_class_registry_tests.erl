@@ -156,8 +156,7 @@ ensure_pg_started_test() ->
 
 class_metadata_new_test_() ->
     {setup, fun beamtalk_test_class_row:save_metadata_rows/0,
-        fun beamtalk_test_class_row:restore_metadata_rows/1,
-        fun() ->
+        fun beamtalk_test_class_row:restore_metadata_rows/1, fun() ->
             ?assertEqual(ok, beamtalk_class_metadata:new()),
             ?assertNotEqual(undefined, ets:info(beamtalk_class_metadata)),
             %% Idempotent
@@ -965,8 +964,7 @@ pid_table_survives_owner_death_test_() ->
             end,
             Saved
         end,
-        fun beamtalk_test_class_row:restore_class_pids/1,
-        fun() ->
+        fun beamtalk_test_class_row:restore_class_pids/1, fun() ->
             %% When the ETS heir is alive, heir option is set and the table
             %% should survive the creating process dying.
             case whereis(beamtalk_ets_heir) of
