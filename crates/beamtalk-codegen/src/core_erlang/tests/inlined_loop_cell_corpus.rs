@@ -38,6 +38,8 @@ struct Cell {
     /// capture to see, so the check cannot flag it: a `repeat` has no
     /// condition, so a write-only body has no read to carry one.
     capture_visible: bool,
+    /// The cell belongs to `scope_branch_programs` (the base grid otherwise).
+    scope_branch: bool,
 }
 
 /// `(text, reads_field)`: condition blocks, every shape of field access the
@@ -88,6 +90,7 @@ fn programs() -> Vec<Cell> {
                     selector,
                     holds_closure: false,
                     capture_visible: cond_reads || body_reads,
+                    scope_branch: false,
                 });
             }
         }
@@ -129,6 +132,8 @@ fn scope_branch_programs() -> Vec<Cell> {
             true,
             true,
         ),
+        // a `super` send (its capture is the method's `State`, not `take()`)
+        ("self.m := super printString", false, false),
         // a non-local return directly in the body
         ("self.n := self.n + 1. ^ self.m", false, true),
         // a non-local return from a non-inlined `ifTrue:` (an untyped
@@ -157,6 +162,7 @@ fn scope_branch_programs() -> Vec<Cell> {
                     selector,
                     holds_closure,
                     capture_visible: selector != "repeat" || body_reads,
+                    scope_branch: true,
                 });
             }
         }
@@ -219,7 +225,7 @@ fn inlined_loop_blocks_use_the_inline_cell_form() {
 
 #[test]
 fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
-    let mut rejected = 0;
+    let (mut base_rejected, mut scope_rejected) = (0, 0);
     for cell in programs() {
         let (src, selector) = (&cell.src, cell.selector);
         let out = codegen(src);
@@ -232,14 +238,24 @@ fn the_pre_fix_lowering_is_rejected_over_the_whole_grid() {
         match report(src, Some(Fault::InlinedLoopBlockAsClosure)) {
             Some(r) => {
                 assert!(r.contains("InlinedLoopBlockOnApiPath"), "{r}\n{src}");
-                rejected += 1;
+                if cell.scope_branch {
+                    scope_rejected += 1;
+                } else {
+                    base_rejected += 1;
+                }
             }
             None => panic!("{selector}: not rejected:\n{src}"),
         }
     }
+    // A floor per axis: the base grid alone could otherwise carry the count
+    // while every scope-branch cell stopped reaching `inlined_block_doc`.
     assert!(
-        rejected > 60,
-        "{rejected} cells rejected: the grid is vacuous"
+        base_rejected > 50,
+        "{base_rejected} base-grid cells rejected: the grid is vacuous"
+    );
+    assert!(
+        scope_rejected > 40,
+        "{scope_rejected} scope-branch cells rejected: those axes are vacuous"
     );
 }
 

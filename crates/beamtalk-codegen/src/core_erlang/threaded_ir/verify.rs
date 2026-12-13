@@ -749,6 +749,12 @@ pub(in crate::core_erlang) enum VerifyError {
     /// actor. `erlc`-clean and behaves the same, only slower (~20 reductions
     /// per iteration). `block` is `"condition"` or `"body"`, `construct` the
     /// loop's selector. Checked by [`verify_inlined_loop_block`].
+    ///
+    /// Limit: the check sees the `_ASCapture` a block *reads* a field through.
+    /// A block that only writes fields goes through the API (`put/3` takes
+    /// `Self`, not the capture) with no capture to see, so this is not a full
+    /// "no API path" guarantee; the corpus asserts the absence of the API calls
+    /// themselves.
     InlinedLoopBlockOnApiPath {
         construct: &'static str,
         block: &'static str,
