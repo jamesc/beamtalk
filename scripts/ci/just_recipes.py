@@ -646,6 +646,10 @@ def archived_suites(archive_args):
         sys.exit(proc.returncode)
     meta = json.loads(Path(archive_args[archive_args.index("--cargo-metadata") + 1]).read_text(encoding="utf-8"))
     root = Path(meta["workspace_root"])
+    # `binaries-only` leaves binary-path where the archive was built; the binaries are in the
+    # extraction (`--target-dir-remap`), which a full list used to resolve.
+    built_target = Path(meta["target_directory"])
+    extracted_target = Path(archive_args[archive_args.index("--target-dir-remap") + 1])
     packages = {p["id"]: p for p in meta["packages"]}
     suites = {}
     for bid, b in json.loads(proc.stdout).get("rust-binaries", {}).items():
@@ -655,7 +659,12 @@ def archived_suites(archive_args):
             manifest_dir = ROOT / manifest_dir.relative_to(root)
         except ValueError:
             pass
-        suites[bid] = {"path": b["binary-path"], "cwd": str(manifest_dir), "package": pkg["name"]}
+        path = Path(b["binary-path"])
+        try:
+            path = extracted_target / path.relative_to(built_target)
+        except ValueError:
+            pass
+        suites[bid] = {"path": str(path), "cwd": str(manifest_dir), "package": pkg["name"]}
     return suites
 
 
