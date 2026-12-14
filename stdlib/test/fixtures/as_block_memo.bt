@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6200: a non-block callable (answers `value:`) for asBlock_test.
+
+Value subclass: AsBlockMemo
+  field: table :: Dictionary = #{5 => "five", 6 => "six"}
+
+  value: key => self.table at: key ifAbsent: ["none"]

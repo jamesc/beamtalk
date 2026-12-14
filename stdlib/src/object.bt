@@ -154,6 +154,37 @@ ProtoObject subclass: Object
   /// ```
   then: aBlock => aBlock value: self
 
+  /// Convert the receiver to a one-argument `Block` that sends it `value:`
+  /// (BT-6200, ADR 0160).
+  ///
+  /// A `Block`-typed stdlib parameter accepts a real block only. This is the
+  /// explicit bridge for a non-block callable: `#(5, 5, 6) collect: memo
+  /// asBlock` answers `[:x | memo value: x]`, evaluated per element. For a
+  /// zero- or two-argument callable, wrap it by hand: `[thunk value]`,
+  /// `[:a :b | f value: a value: b]` (there is deliberately no arity variant).
+  ///
+  /// The check happens at conversion time, not at first call: a receiver that
+  /// does not understand `value:` raises `type_error` with
+  /// `Argument 1 of 'asBlock' on Integer expects an object that understands
+  /// 'value:', got Integer`, the ADR 0160 "expects ..., got ..." form, naming the
+  /// receiver's class because the receiver is the argument being converted.
+  /// `Symbol` and `Block` override this method.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #(1, 2) collect: #{1 => 10, 2 => 20} asBlock   // => #(10, 20)
+  /// ```
+  asBlock -> Block =>
+    (self respondsTo: #value:)
+      ifFalse: [
+        ^TypeError
+          signal: "Argument 1 of 'asBlock' on "
+            ++ self class printString
+            ++ " expects an object that understands 'value:', got "
+            ++ self class printString
+      ]
+    [:x | self value: x]
+
   // === Printing and inspecting ===
 
   /// Return the developer-readable (Debug) string representation.

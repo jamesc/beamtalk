@@ -220,6 +220,57 @@ beamtalk deps update json     # Update a single dependency
 
 Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, edit the version string directly in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example a single-version conflict. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
 
+### Checking for Newer Releases
+
+```bash
+beamtalk deps outdated                    # List registry dependencies with a newer release
+beamtalk deps outdated --format json      # The same as one JSON array (docs/cli-json-output.md)
+beamtalk deps outdated --check            # Exit 3 when anything is outdated (for CI)
+```
+
+Registry pins are exact, so a new release is never picked up on its own. `deps outdated` refreshes the registry index and compares each *direct* registry dependency's pinned version with the highest version published for it (the same answer `deps add` gives without `--version`):
+
+```text
+  json   1.0.0  (up to date)
+  utils  not checked (path dependency)
+  yaml   0.2.0 -> 0.10.0  (outdated)
+```
+
+Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written: to take a release, edit the version in `beamtalk.toml` and run `beamtalk deps update <name>`. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index, so an offline machine gets an error rather than a stale "up to date".
+
+### Dependency bump bot
+
+Keeping exact pins current by hand is the cost of reproducible builds, so Beamtalk ships a reusable GitHub Actions workflow that does it for a package repository, like Dependabot. It runs `beamtalk deps outdated --format json` with the latest released toolchain and, for each outdated dependency:
+
+1. edits the exact version in `beamtalk.toml` (pins stay exact; nothing introduces a range),
+2. runs `beamtalk deps update <name>` to refresh `beamtalk.lock`,
+3. opens one pull request on a `deps/<name>-<version>` branch.
+
+It skips a dependency that already has an open bump PR for that version (or a newer one), closes an older open bump PR for the same dependency when it opens a newer one, and never merges anything. A failure for one dependency does not stop the others; the run is then red.
+
+A package repository adds one caller workflow, `.github/workflows/deps-bump.yml`. Replace `<tag>` with a Beamtalk release tag (use the same tag for `uses:` and `tooling-ref`, so the workflow and its script never differ):
+
+```yaml
+name: Dependency bump
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # weekly, Monday 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    uses: jamesc/beamtalk/.github/workflows/package-deps-bump.yml@<tag>
+    with:
+      tooling-ref: <tag>
+```
+
+The caller must grant `contents: write` and `pull-requests: write`. Inputs: `base-branch` (default: the repository's default branch), `project-dir` (default `.`), `otp-version` (default `29`) and `dry-run` (print the PRs that would be opened). GitHub does not start workflows for pull requests opened with the default `GITHUB_TOKEN`, so if the package's CI must run on bump PRs, pass a fine-grained token or GitHub App token as the optional `token` secret (`secrets: { token: ${{ secrets.BUMP_TOKEN }} }`). The logic lives in `scripts/ci/package_deps_bump.py` in the Beamtalk repository.
+
 ### Manual Editing
 
 You can always edit `beamtalk.toml` directly instead of using `beamtalk deps add`. The CLI commands are convenience wrappers — the manifest file is the source of truth.

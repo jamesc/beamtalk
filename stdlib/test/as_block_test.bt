@@ -1,0 +1,54 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6200: asBlock converts a Symbol or callable object to a Block.
+
+TestCase subclass: AsBlockTest
+
+  testSymbolCollect =>
+    self assert: (#(1, 2, 3) collect: #squared asBlock) equals: #(1, 4, 9)
+    self assert: (#("a", "bb") collect: #size asBlock) equals: #(1, 2)
+
+  testSymbolDo =>
+    seen := #(1, 2) do: #squared asBlock
+    self assert: seen equals: nil
+
+  testSymbolSelectDetect =>
+    self assert: (#(1, -2, 3) select: #isPositive asBlock) equals: #(1, 3)
+    self assert: (#(1, -2, 3) detect: #isNegative asBlock) equals: -2
+
+  testSymbolInsideInjectAndSort =>
+    sq := #squared asBlock
+    self assert: (#(1, 2, 3) inject: 0 into: [:acc :x |
+      acc + (sq value: x)
+    ]) equals: 14
+    self assert: (#(-3, 1, -2) sort: [:a :b |
+      (#abs asBlock value: a) < (#abs asBlock value: b)
+    ]) equals: #(1, -2, -3)
+
+  testOneArgBlockForTwoArgParamIsRejected =>
+    self should: [
+      #(1, 2) inject: 0 into: #squared asBlock
+    ] raise: #arity_mismatch
+    self should: [#(2, 1) sort: #squared asBlock] raise: #type_error
+
+  testSymbolNonUnaryRaises =>
+    self should: [#at: asBlock] raise: #type_error
+    self should: [#at:put: asBlock] raise: #type_error
+    self should: [#+ asBlock] raise: #type_error
+
+  testObjectCallable =>
+    memo := AsBlockMemo new
+    self assert: (#(5, 5, 6) collect: memo asBlock) equals: #("five", "five", "six")
+    self assert: (#(7) collect: memo asBlock) equals: #("none")
+
+  testObjectNotCallableRaisesAtConversion =>
+    self should: [42 asBlock] raise: #type_error
+    self should: ["str" asBlock] raise: #type_error
+    // Raised at conversion, before any element is processed.
+    self should: [#() collect: 42 asBlock] raise: #type_error
+
+  testBlockAsBlockIsSelf =>
+    b := [:x | x + 1]
+    self assert: (b asBlock value: 1) equals: 2
+    self assert: (#(1, 2) collect: b asBlock) equals: #(2, 3)

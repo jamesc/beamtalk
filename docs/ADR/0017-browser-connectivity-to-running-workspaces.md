@@ -679,5 +679,5 @@ No migration needed — this is purely additive. The WebSocket REPL transport (A
 
 ## References
 - Related ADRs: [ADR 0004 — Persistent Workspace Management](0004-persistent-workspace-management.md), [ADR 0009 — OTP Application Structure](0009-otp-application-structure.md), [ADR 0010 — Global Objects and Singleton Dispatch](0010-global-objects-and-singleton-dispatch.md), [ADR 0020 — Connection Security](0020-connection-security.md), [ADR 0022 — Embedded Compiler via OTP Port](0022-embedded-compiler-via-otp-port.md), [ADR 0027 — Cross-Platform Support](0027-cross-platform-support.md), [ADR 0093 — Announcements (Typed Event Substrate)](0093-announcements-event-substrate.md) — source of the `actor-spawned`/`actor-stopped` pushes (`SystemAnnouncer`); Transcript line streaming stays on `beamtalk_transcript_stream` per §5
-- Documentation: [REPL Protocol](../repl-protocol.md), [IDE Vision](../beamtalk-ide.md), [Design Principles](../beamtalk-principles.md)
+- Documentation: [REPL Protocol](../repl-protocol.md), [IDE Design](../deployment/remote-liveview-ide.md), [Design Principles](../beamtalk-principles.md)
 - Prior art: [Livebook](https://livebook.dev/), [Jupyter Kernel Gateway](https://jupyter-kernel-gateway.readthedocs.io/), [Cowboy WebSocket](https://ninenines.eu/docs/en/cowboy/2.9/manual/cowboy_websocket/)

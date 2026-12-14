@@ -1,6 +1,6 @@
 # CLI machine-readable output (`--format json`)
 
-`lint`, `type-coverage`, `workspace list`, `workspace start`, `test`, `build`, `check` and `deps list`
+`lint`, `type-coverage`, `workspace list`, `workspace start`, `test`, `build`, `check`, `deps list` and `deps outdated`
 take `--format text|json` (default `text`). The rules are the same for every
 command:
 
@@ -185,6 +185,30 @@ there are none.
 | `tag`, `branch`, `rev` | string \| null | The git reference; at most one is set |
 | `requested_version` | string \| null | `registry` sources: the version requested in the manifest |
 | `locked_sha` | string \| null | The full commit pinned in `beamtalk.lock`; `null` when unlocked (path dependencies are never locked) |
+
+## `beamtalk deps outdated --format json`
+
+One array, one object per direct dependency in manifest order; `[]` when there
+are none. Exit status: `0`, or with `--check` `3` when a registry dependency is
+outdated (the JSON is printed either way); `1` when the registry index cannot be
+read (stdout is then empty).
+
+```json
+[
+  { "name": "utils", "source": "path", "pinned": null, "latest": null,
+    "status": "not_checked" },
+  { "name": "yaml", "source": "registry", "pinned": "0.2.0", "latest": "0.10.0",
+    "status": "outdated" }
+]
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | Dependency name |
+| `source` | `"registry"` \| `"git"` \| `"path"` | |
+| `pinned` | string \| null | `registry` sources: the exact version in `beamtalk.toml` |
+| `latest` | string \| null | `registry` sources: the highest version in the refreshed index |
+| `status` | `"up_to_date"` \| `"outdated"` \| `"not_checked"` | `not_checked` for git and path sources; a pin above the index's latest is `up_to_date` |
 
 ## `beamtalk workspace start --format json`
 

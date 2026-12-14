@@ -5,6 +5,20 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+/// A method of a class: selector, signature and doc comment.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MethodEntry {
+    /// The selector (e.g. `at:put:`).
+    pub selector: String,
+    /// Names-only signature (e.g. `at: index put: value`).
+    pub signature: String,
+    /// The method's doc comment, if any.
+    pub doc: Option<String>,
+    /// Whether this is a class-side method.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub class_side: bool,
+}
+
 /// A single class entry in the class corpus.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ClassEntry {
@@ -14,8 +28,14 @@ pub struct ClassEntry {
     pub superclass: String,
     /// One-line description of the class.
     pub doc: Option<String>,
-    /// Method selectors defined on this class.
+    /// Public method selectors defined on this class (instance side, then
+    /// class side). Package corpora written by `beamtalk build` carry only
+    /// this list.
     pub methods: Vec<String>,
+    /// Each method's selector, signature and doc comment, as `build-corpus`
+    /// generates them from `stdlib/src` (BT-6177). Empty in package corpora.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_details: Vec<MethodEntry>,
     /// Whether the class is sealed (cannot be subclassed).
     pub is_sealed: bool,
     /// Whether the class is abstract (cannot be instantiated directly).
@@ -65,6 +85,7 @@ mod merge_tests {
             superclass: "Object".to_string(),
             doc: None,
             methods: vec![],
+            method_details: vec![],
             is_sealed: false,
             is_abstract: false,
         }

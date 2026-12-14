@@ -51,6 +51,15 @@ sealed typed Object subclass: Block
   value: arg1 :: Object value: arg2 :: Object value: arg3 :: Object =>
     @intrinsic blockValue3
 
+  /// Answer the block itself (BT-6200). Lets `asBlock` be sent to anything
+  /// that may be a block or another callable.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// [:x | x * 2] asBlock value: 4   // => 8
+  /// ```
+  asBlock -> Block => self
+
   // === Control Flow ===
 
   /// Repeatedly evaluate `bodyBlock` while the receiver evaluates to true.
