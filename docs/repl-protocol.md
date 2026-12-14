@@ -939,7 +939,10 @@ Initiates graceful OTP supervisor tree shutdown. Requires cookie authentication.
 Every op the server understands, generated from the one Erlang op table
 (`beamtalk_repl_op_table`, BT-4673) through its pinned JSON snapshot
 `runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json`. The
-`describe` op returns the same `params` / `optional` lists. The sections above
+`describe` op returns the same `params` / `optional` lists. *Required* params are
+the ones `dispatch/4` checks: a request without one is refused with
+`missing_parameter` (see [Missing required parameters](#missing-required-parameters));
+*Optional* params may be left out. The sections above
 give the wire examples for the commonly used ops; this table is the complete
 list. *Capability* is the node class from ADR 0125 §1.5: `compiler` ops need a
 compiler on the node, `workspace` ops need a working tree, and `always` ops run
@@ -957,7 +960,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 `BEAMTALK_BLESS_OP_TABLE_DOC=1 cargo test -p beamtalk-repl-protocol --test op_table_doc`.
 
 <!-- op-table:begin -->
-| Op | Params | Optional | Capability | Access | Handler |
+| Op | Required | Optional | Capability | Access | Handler |
 |----|--------|----------|------------|--------|---------|
 | `eval` | `code` | `trace` | `compiler` | `execute` | `beamtalk_repl_ops_eval` |
 | `stdin` | `value` | — | `always` | `execute` | `beamtalk_ws_handler` |
