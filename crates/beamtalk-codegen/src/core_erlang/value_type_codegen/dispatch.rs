@@ -185,7 +185,8 @@ impl CoreErlangGenerator {
             "    case Selector of\n",
             // class, respondsTo:
             Document::Vec(reflection_head),
-            // fieldNames — delegates to beamtalk_reflection for value objects
+            // fieldNames — the class's own method, beamtalk_reflection (value
+            // objects), `[]`, or omitted when an ancestor declares it (BT-6195)
             field_names_branch,
             // fieldAt: — reads from map for value objects, error for primitives
             field_at_branch,
@@ -342,6 +343,9 @@ impl CoreErlangGenerator {
         if Self::own_field_names_method(class) {
             return FieldNamesSource::Own;
         }
+        // The stdlib build always supplies a hierarchy; without one (a bare
+        // `generate_module` call) there is nothing to inherit from, so the
+        // reflection arm answers, as it did before BT-6195.
         // `find_method` walks the superclass chain, so this sees an ancestor's
         // declaration (`info.methods` holds a class's own methods only).
         let inherited = self
@@ -1086,10 +1090,24 @@ impl CoreErlangGenerator {
             .map(|m| m.selector.name().to_string())
             .collect();
 
+        // BT-6195: `dispatch/3` omits the `fieldNames` arm when an ancestor
+        // declares it, so `has_method/1` must not claim it either (the
+        // superclass delegation below answers it).
+        let class_name = self.class_name().clone();
+        let inherits_field_names = matches!(
+            self.field_names_source(class, &class_name),
+            FieldNamesSource::Inherited
+        );
+        let reflection: Vec<&str> = PRIMITIVE_HAS_METHOD_REFLECTION
+            .iter()
+            .copied()
+            .filter(|s| !(inherits_field_names && *s == "fieldNames"))
+            .collect();
+
         dispatch_spec::generate_has_method_from_spec(
             &own_methods,
             &DispatchSpec {
-                reflection: PRIMITIVE_HAS_METHOD_REFLECTION,
+                reflection: &reflection,
                 superclass: superclass_mod.as_deref().map(SuperclassDelegation::Static),
                 dnu: false,
                 auto_slots: auto_methods,

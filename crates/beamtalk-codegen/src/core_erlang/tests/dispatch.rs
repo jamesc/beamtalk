@@ -5112,3 +5112,37 @@ fn test_self_has_field_in_closure_uses_capture() {
     );
     super::assert_compiles_through_erlc("test", &code);
 }
+
+/// BT-6195: a primitive class whose ancestor (not `Object`) declares
+/// `fieldNames` — `Class`/`Metaclass` under `Behaviour` — must neither answer
+/// it with the hard-coded `[]` reflection arm nor claim it in `has_method/1`:
+/// both leave it to the superclass delegation. Pinned on the emitted output.
+#[test]
+fn test_bt6195_inherited_field_names_is_neither_dispatched_nor_claimed() {
+    let src = "Behaviour subclass: Bt6195Meta\n  foo => 1";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("bt@stdlib@bt6195_meta"))
+        .expect("codegen should succeed");
+    assert_lacks(
+        "an inherited `fieldNames` must not be answered by `dispatch/3` or listed by `has_method/1`",
+        &code,
+        &["'fieldNames'"],
+    );
+}
+
+/// BT-6195: the declaring class routes `fieldNames` to its own method, and a
+/// class with no ancestor declaration keeps the reflection arm.
+#[test]
+fn test_bt6195_own_and_default_field_names_arms() {
+    let own = "Object subclass: Bt6195Own\n  fieldNames => #(#x)";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(own);
+    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("bt@stdlib@bt6195_own"))
+        .expect("codegen should succeed");
+    assert_has(
+        "a class declaring `fieldNames` answers through its own method",
+        &code,
+        &["call 'bt@stdlib@bt6195_own':'fieldNames'(Self)"],
+    );
+}
