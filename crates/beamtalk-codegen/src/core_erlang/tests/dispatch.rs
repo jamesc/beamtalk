@@ -2240,7 +2240,8 @@ fn test_cast_as_last_statement_of_method_answers_nil() {
 #[test]
 fn test_cast_as_last_statement_of_block_answers_nil() {
     // BT-6186: a block ending in a cast answers `nil`, as an empty block does.
-    let src = "Actor subclass: Sender\n  state: target = nil\n\n  fire => [target increment!] value\n";
+    let src =
+        "Actor subclass: Sender\n  state: target = nil\n\n  fire => [target increment!] value\n";
     let code = codegen_named(src, "sender");
     assert_has(
         "Block ending in a cast answers nil.",
