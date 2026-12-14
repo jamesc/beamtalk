@@ -608,11 +608,14 @@ impl ProcessManager {
                 .current_dir(project_dir)
                 // The compiler port binary is normally found relative to the cwd;
                 // this node's cwd is the temp project, so point at it explicitly
-                // (as the `beamtalk repl` launcher does).
+                // (as the `beamtalk repl` launcher does). The file name carries the
+                // platform suffix: on Windows `filelib:is_regular/1` rejects a path
+                // without `.exe`, and the run-only recipes (BT-6089) no longer run the
+                // binary under `cargo test`, whose PATH had hidden that (BT-6156).
                 .env(
                     "BEAMTALK_COMPILER_PORT_BIN",
                     std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
-                        .with_file_name("beamtalk-compiler-port"),
+                        .with_file_name(beamtalk_cli::compiler_port::compiler_port_file_name()),
                 )
                 .env("BEAMTALK_WORKSPACE", "e2e-library-project")
                 .env("BEAMTALK_NO_FILE_LOG", "1")
