@@ -1,6 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+mod classes;
+
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,6 +45,18 @@ fn main() {
         "Wrote {} entries to {}",
         corpus.entries.len(),
         output_path.display()
+    );
+
+    // The class corpus is committed (the library embeds it), so regenerate it
+    // in place; `class_corpus_is_up_to_date` fails if it is stale (BT-6177).
+    let class_corpus = classes::generate_class_corpus(&root);
+    let class_path = root.join(classes::CLASS_CORPUS_RELPATH);
+    fs::write(&class_path, classes::render(&class_corpus))
+        .expect("failed to write class_corpus.json");
+    eprintln!(
+        "Wrote {} classes to {}",
+        class_corpus.entries.len(),
+        class_path.display()
     );
 }
 

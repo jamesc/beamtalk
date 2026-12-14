@@ -526,7 +526,7 @@ This ADR does **not** cover:
 
 ## References
 - Related ADRs: [ADR 0004 — Persistent Workspace Management](0004-persistent-workspace-management.md), [ADR 0009 — OTP Application Structure](0009-otp-application-structure.md)
-- Related docs: [REPL Protocol](../repl-protocol.md), [Beamtalk IDE Design](../beamtalk-ide.md)
+- Related docs: [REPL Protocol](../repl-protocol.md), [Beamtalk IDE Design](../deployment/remote-liveview-ide.md)
 - Erlang `ssl_dist`: https://www.erlang.org/doc/apps/ssl/ssl_distribution.html
 - SPIFFE specification: https://spiffe.io/docs/latest/spiffe-about/overview/
 - Tailscale: https://tailscale.com/kb/

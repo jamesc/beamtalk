@@ -34,6 +34,29 @@ sealed typed Object subclass: Symbol
   /// ```
   asAtom -> Symbol => @primitive
 
+  /// Convert the symbol to a one-argument block that sends it as a unary
+  /// message to its argument: `[:x | x perform: self]` (BT-6200).
+  ///
+  /// Raises `type_error` at conversion time if the symbol is not a unary
+  /// selector (keyword selectors such as `#at:` and binary ones such as `#+`
+  /// are rejected).
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #(1, 2, 3) collect: #squared asBlock   // => #(1, 4, 9)
+  /// ```
+  asBlock -> Block =>
+    name := self asString
+    ((name includesSubstring: ":") or: [
+      (name first isAlpha or: [name first =:= "_"]) not
+    ])
+      ifTrue: [
+        ^TypeError
+          signal: "Argument 1 of 'asBlock' on Symbol expects a unary selector, got "
+            ++ self printString
+      ]
+    [:x :: Object | x perform: self]
+
   // === Printing ===
 
   /// Return a developer-readable string representation (with `#` prefix).

@@ -101,3 +101,37 @@ fn list_classes_tool_registered() {
         "list_classes should be in tool list, found: {tool_names:?}"
     );
 }
+
+// --- search_classes: stdlib classes the corpus once lacked (BT-6177) ---
+
+#[test]
+fn search_classes_finds_server_collection_and_number() {
+    for name in ["Server", "Collection", "Number"] {
+        let results = beamtalk_examples::search_classes(name, Some(5));
+        assert_eq!(
+            results.first().map(|r| r.entry.name.as_str()),
+            Some(name),
+            "searching '{name}' should return its entry first"
+        );
+    }
+}
+
+#[tokio::test]
+async fn search_classes_tool_returns_entries_for_server_collection_and_number() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+    for name in ["Server", "Collection", "Number"] {
+        let result = mcp
+            .search_classes(Parameters(SearchClassesParams {
+                query: name.to_string(),
+                limit: Some(3),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        let text = call_text(&result);
+        assert!(
+            text.contains(&format!("## {name}")),
+            "search_classes '{name}' should list its entry, got: {text}"
+        );
+    }
+}
