@@ -425,6 +425,13 @@ pub struct CoreErlangGenerator {
     /// check to collect inherited typed-no-default fields.
     pub(in crate::core_erlang) class_hierarchy:
         Option<beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy>,
+    /// The hierarchy REPL expression codegen answers `Pattern::Type` class
+    /// queries from (BT-6213). Kept apart from `class_hierarchy` because that
+    /// field also switches class-method sends and other lowering that the REPL
+    /// deliberately lowers differently. Read through
+    /// [`Self::pattern_class_hierarchy`].
+    pub(in crate::core_erlang) repl_pattern_hierarchy:
+        Option<beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy>,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
@@ -688,6 +695,7 @@ impl CoreErlangGenerator {
             in_legacy_clause: false,
             value_type_context: Some(ValueTypeContext::new()),
             class_hierarchy: None,
+            repl_pattern_hierarchy: None,
             protocol_registry: None,
             protocol_conformers_memo: std::cell::RefCell::default(),
             beamtalk_version: None,
