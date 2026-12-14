@@ -142,6 +142,10 @@ eval(Mode, Expression, State, Subscriber) ->
     case maybe_help_for_alias(Expression, State) of
         {ok, HelpText} ->
             as_mode(Mode, Expression, {ok, HelpText, <<>>, [], State});
+        {transcript, HelpText} ->
+            %% BT-6184: the `:help` shape — text goes out as Transcript output
+            %% and the value is `nil`, exactly what evaluating it would give.
+            as_mode(Mode, Expression, {ok, nil, HelpText, [], State});
         not_found ->
             with_changelog_warnings(fun() ->
                 do_eval_expression(Mode, Expression, State, Subscriber)
@@ -270,17 +274,30 @@ alias without reaching the compiler/eval pipeline at all. Anything else — a
 class/protocol name, or the `selector:`/`class` forms `:help` also builds —
 does not match the exact-bare-identifier pattern and falls through to the
 ordinary eval path unchanged.
+
+BT-6184: the REPL's `:help` does not send the bare form — it sends
+`Transcript show: (Beamtalk help: <Name>). nil` (so multi-line text prints
+unquoted, BT-4167) — and the bare-only pattern never matched it, so
+`:help <Alias>` reported "Class not found". Both shapes are accepted; the
+wrapped one answers as Transcript output with value `nil`, like the eval would.
+The shape is pinned on both sides: `help_topic_command_evaluates_beamtalk_help`
+(Rust) asserts the exact string the CLI sends, and the `help_alias`
+repl-protocol case runs `:help <Alias>` through the real CLI path.
 """.
--spec maybe_help_for_alias(string(), beamtalk_repl_state:state()) -> {ok, binary()} | not_found.
+-spec maybe_help_for_alias(string(), beamtalk_repl_state:state()) ->
+    {ok, binary()} | {transcript, binary()} | not_found.
 maybe_help_for_alias(Expression, State) ->
     case
-        re:run(Expression, "^Beamtalk help: ([A-Za-z][A-Za-z0-9_]*)$", [
-            {capture, all_but_first, binary}
-        ])
+        re:run(
+            Expression,
+            "^(?:(Transcript show: \\()?Beamtalk help: ([A-Za-z][A-Za-z0-9_]*)(?(1)\\)\\. nil))$",
+            [{capture, all_but_first, binary}]
+        )
     of
-        {match, [Name]} ->
+        {match, [Wrapper, Name]} ->
             case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
-                {ok, Entry} -> {ok, format_alias_help(Name, Entry)};
+                {ok, Entry} when Wrapper =:= <<>> -> {ok, format_alias_help(Name, Entry)};
+                {ok, Entry} -> {transcript, format_alias_help(Name, Entry)};
                 error -> not_found
             end;
         _ ->

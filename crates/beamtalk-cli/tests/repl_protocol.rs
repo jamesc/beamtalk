@@ -1218,24 +1218,6 @@ impl ReplClient {
         }
     }
 
-    /// Get documentation for a class or method via `Beamtalk help:` evaluation.
-    ///
-    /// Migrated from the deprecated `docs` op to `Beamtalk help:`.
-    /// A leading `#` on the selector is stripped before interpolation so
-    /// callers passing either `foo:` or `#foo:` produce the same expression
-    /// (`Beamtalk help: Class selector: #foo:`) rather than an invalid
-    /// `##foo:`.
-    fn get_docs(&mut self, class: &str, selector: Option<&str>) -> Result<String, String> {
-        let expr = match selector {
-            Some(sel) => {
-                let sel = sel.trim().trim_start_matches('#');
-                format!("Beamtalk help: {class} selector: #{sel}")
-            }
-            None => format!("Beamtalk help: {class}"),
-        };
-        self.eval_to_string(&expr)
-    }
-
     /// Get help for an Erlang module or function via the erlang-help op.
     fn get_erlang_help(&mut self, module: &str, function: Option<&str>) -> Result<String, String> {
         self.send_docs_request(&RequestBuilder::erlang_help(module, function))
@@ -1790,23 +1772,21 @@ fn run_test_file_opts(
         let eval_result = if case.expression.starts_with(":help ")
             || case.expression.starts_with(":h ")
         {
-            let args = if case.expression.starts_with(":help ") {
-                case.expression.strip_prefix(":help ").unwrap().trim()
-            } else {
-                case.expression.strip_prefix(":h ").unwrap().trim()
-            };
-            // Detect "Erlang <module>" pattern for FFI help.
-            let tokens: Vec<&str> = args.split_whitespace().collect();
-            if tokens.first() == Some(&"Erlang") && tokens.len() > 1 {
-                let module = tokens[1];
-                let function = tokens.get(2).copied();
-                client.get_erlang_help(module, function)
-            } else {
-                let (class_name, selector) = match args.split_once(' ') {
-                    Some((cls, sel)) => (cls.trim(), Some(sel.trim())),
-                    None => (args, None),
-                };
-                client.get_docs(class_name, selector)
+            let args = case
+                .expression
+                .strip_prefix(":help ")
+                .or_else(|| case.expression.strip_prefix(":h "))
+                .unwrap()
+                .trim();
+            // BT-6184: the CLI's own parser, so the harness runs exactly the
+            // expression `:help` sends (class side, aliases, Transcript text).
+            match beamtalk_cli::repl_meta_commands::help_request_for(args) {
+                beamtalk_cli::repl_meta_commands::HelpRequest::Erlang { module, function } => {
+                    client.get_erlang_help(&module, function.as_deref())
+                }
+                beamtalk_cli::repl_meta_commands::HelpRequest::Eval(help_expr) => {
+                    client.eval_to_string(&help_expr)
+                }
             }
         } else if case.expression == ":raw-mfa" || case.expression.starts_with(":raw-mfa ") {
             client.set_raw_mfa(case.expression.strip_prefix(":raw-mfa").unwrap())

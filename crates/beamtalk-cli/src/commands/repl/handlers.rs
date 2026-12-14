@@ -516,36 +516,16 @@ fn handle_help_topic(args: &str, client: &mut ReplClient) {
         return;
     }
 
-    // Parse "ClassName", "ClassName selector",
-    // "ClassName class", or "ClassName class selector"
-    let tokens: Vec<&str> = args.split_whitespace().collect();
-
-    // Detect "Erlang <module>" and "Erlang <module> <function>" patterns.
-    // "Erlang" alone shows the Erlang class docs; "Erlang <module>" shows FFI help.
-    if tokens.first() == Some(&"Erlang") && tokens.len() > 1 {
-        handle_erlang_help(&tokens[1..], client);
-        return;
-    }
-
-    // Build the receiver expression: either `ClassName` (instance side) or
-    // `ClassName class` (class side, sends to the metaclass).
-    let (receiver, selector) = match tokens.as_slice() {
-        [cls] => (cls.to_string(), None),
-        [cls, sel] if *sel == "class" => (format!("{cls} class"), None),
-        [cls, mid, sel, ..] if *mid == "class" => (format!("{cls} class"), Some(*sel)),
-        [cls, sel, ..] => (cls.to_string(), Some(*sel)),
-        _ => (args.to_string(), None),
+    // One parser, shared with the repl-protocol harness (BT-6184).
+    let expr = match beamtalk_cli::repl_meta_commands::help_request_for(args) {
+        beamtalk_cli::repl_meta_commands::HelpRequest::Erlang { module, function } => {
+            handle_erlang_help(&module, function.as_deref(), client);
+            return;
+        }
+        beamtalk_cli::repl_meta_commands::HelpRequest::Eval(help_expr) => {
+            beamtalk_cli::repl_meta_commands::print_via_transcript(&help_expr)
+        }
     };
-
-    let help_expr = match selector {
-        Some(sel) => format!("Beamtalk help: {receiver} selector: #{sel}"),
-        None => format!("Beamtalk help: {receiver}"),
-    };
-    // BT-4167: Strings (including help text) display quoted via the eval
-    // value. Help is documentation for human reading, not a value to
-    // inspect as a literal, so route it through Transcript (bare
-    // displayString) and print the captured output instead of the value.
-    let expr = format!("Transcript show: ({help_expr}). nil");
 
     match client.eval(&expr) {
         Ok(response) => {
@@ -554,13 +534,10 @@ fn handle_help_topic(args: &str, client: &mut ReplClient) {
                     eprintln!("{msg}");
                 }
             } else {
-                let output = response.output.clone().unwrap_or_default();
-                let text = if output.is_empty() {
-                    response.value_string()
-                } else {
-                    output
-                };
-                if !text.is_empty() {
+                // The text is the Transcript output (an unstreamed reply carries
+                // it in `output`; a streamed one already printed it and cleared
+                // the field). The value is the trailing `nil`: never print it.
+                if let Some(text) = response.output.as_deref().filter(|t| !t.is_empty()) {
                     println!("{text}");
                 }
             }
@@ -573,15 +550,7 @@ fn handle_help_topic(args: &str, client: &mut ReplClient) {
 ///
 /// Queries the backend for type signatures (from `-spec` attributes) combined
 /// with EEP-48 documentation for the given Erlang module or function.
-fn handle_erlang_help(tokens: &[&str], client: &mut ReplClient) {
-    // Note: callers guarantee tokens is non-empty (only called when tokens.len() > 1
-    // after splitting off the "Erlang" prefix).
-    let (module, function) = match tokens {
-        [module] => (*module, None),
-        [module, function, ..] => (*module, Some(*function)),
-        [] => unreachable!("handle_erlang_help called with empty tokens"),
-    };
-
+fn handle_erlang_help(module: &str, function: Option<&str>, client: &mut ReplClient) {
     match client.get_erlang_help(module, function) {
         Ok(response) => {
             if response.is_error() {
@@ -1137,6 +1106,41 @@ mod tests {
             assert_eq!(
                 handle_repl_command(":help Counter", &mut client),
                 CommandResult::Handled
+            );
+        }
+
+        /// BT-6184: the class-side forms send the metaclass receiver, not a
+        /// selector named `class`.
+        #[test]
+        fn help_class_side_forms_evaluate_metaclass_help() {
+            let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+            let seen_writer = Arc::clone(&seen);
+            let port = spawn_auth_ok_server(move |req, ws| {
+                if req.get("op").and_then(|v| v.as_str()) == Some("eval")
+                    && let Some(code) = req.get("code").and_then(|v| v.as_str())
+                {
+                    seen_writer.lock().unwrap().push(code.to_string());
+                }
+                let _ = ws.send(Message::Text(
+                    serde_json::json!({"status": ["done"], "value": "nil", "output": "docs"})
+                        .to_string()
+                        .into(),
+                ));
+            });
+            let mut client = connect_to(port);
+            for line in [":help Counter class", ":help Counter class spawn"] {
+                assert_eq!(
+                    handle_repl_command(line, &mut client),
+                    CommandResult::Handled
+                );
+            }
+            assert_eq!(
+                *seen.lock().unwrap(),
+                vec![
+                    "Transcript show: (Beamtalk help: Counter class). nil".to_string(),
+                    "Transcript show: (Beamtalk help: Counter class selector: #spawn). nil"
+                        .to_string(),
+                ]
             );
         }
 

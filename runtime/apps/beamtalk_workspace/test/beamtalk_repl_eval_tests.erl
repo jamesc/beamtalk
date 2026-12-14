@@ -1556,6 +1556,37 @@ maybe_help_for_alias_found_test() ->
         {ok, <<"type Direction = #north | #south\n\nDeclared in: REPL">>}, Result
     ).
 
+-doc """
+BT-6184: the REPL's `:help` sends `Transcript show: (Beamtalk help: X). nil`;
+that exact shape answers as Transcript output (value `nil`), and do_eval/2 turns
+it into one.
+""".
+maybe_help_for_alias_transcript_wrapped_test() ->
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    Entry = #{
+        expansion => <<"#north | #south">>, doc_comment => undefined, declared_in => <<"REPL">>
+    },
+    State = beamtalk_repl_state:put_alias(<<"Direction">>, Entry, State0),
+    Wrapped = "Transcript show: (Beamtalk help: Direction). nil",
+    Text = <<"type Direction = #north | #south\n\nDeclared in: REPL">>,
+    ?assertEqual({transcript, Text}, beamtalk_repl_eval:maybe_help_for_alias(Wrapped, State)),
+    ?assertMatch(
+        {ok, nil, Text, [], _}, beamtalk_repl_eval:do_eval(Wrapped, State)
+    ),
+    %% A half-wrapped or non-alias wrapped form still falls through.
+    ?assertEqual(
+        not_found,
+        beamtalk_repl_eval:maybe_help_for_alias(
+            "Transcript show: (Beamtalk help: Direction)", State
+        )
+    ),
+    ?assertEqual(
+        not_found,
+        beamtalk_repl_eval:maybe_help_for_alias(
+            "Transcript show: (Beamtalk help: Integer). nil", State
+        )
+    ).
+
 -doc "maybe_help_for_alias/2 falls through for a name that is not a session alias.".
 maybe_help_for_alias_not_an_alias_test() ->
     State = beamtalk_repl_state:new(undefined, 0),

@@ -368,6 +368,23 @@ live_registry_test_() ->
                     does_not_understand, beamtalk_interface:help('Metaclass', zzzNoSuchMeta)
                 )
             end},
+            {"help: on a metaclass object answers the class-side protocol (BT-6184)", fun() ->
+                Pid = beamtalk_class_registry:whereis_class('Integer'),
+                Meta = beamtalk_class_object:new_meta('Integer', Pid),
+                {beamtalk_string, H} = beamtalk_interface:help(Meta),
+                ?assertMatch(<<"== Integer class ==", _/binary>>, H),
+                ?assertEqual(nomatch, binary:match(H, <<"== Integer < ">>))
+            end},
+            {"help:selector: on a metaclass object looks at the class side only (BT-6184)",
+                fun() ->
+                    Pid = beamtalk_class_registry:whereis_class('Integer'),
+                    Meta = beamtalk_class_object:new_meta('Integer', Pid),
+                    %% `+` is an instance method of Integer, not a class method.
+                    ?assertBtError(does_not_understand, beamtalk_interface:help(Meta, '+')),
+                    %% `name` is in the `Class` protocol every class object answers.
+                    {beamtalk_string, H} = beamtalk_interface:help(Meta, name),
+                    ?assertNotEqual(nomatch, binary:match(H, <<"name">>))
+                end},
             {"dispatch help: routes to handle_help", fun() ->
                 {beamtalk_string, H} = beamtalk_interface:dispatch(
                     'help:', ['Integer'], beamtalk_test_repl:fake_self(beamtalk, self())
