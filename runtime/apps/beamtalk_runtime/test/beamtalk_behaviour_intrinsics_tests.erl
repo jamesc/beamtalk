@@ -105,11 +105,22 @@ register_class_with_super(ClassName, SuperclassRef, FieldSpecs, MethodSpecs) ->
     {ClassObj, Pid}.
 
 %%% ============================================================================
-%%% metaclassNew/0 — always raises user_error
+%%% metaclassNew/0 — always raises instantiation_error
 %%% ============================================================================
 
 metaclass_new_raises_test() ->
-    ?assertBtError(user_error, beamtalk_behaviour_intrinsics:metaclassNew()).
+    ?assertBtError(instantiation_error, beamtalk_behaviour_intrinsics:metaclassNew()).
+
+metaclass_new_message_names_problem_test() ->
+    %% BT-6197: the message says what went wrong (same form as `Integer new`);
+    %% the hint says how to get a metaclass.
+    try beamtalk_behaviour_intrinsics:metaclassNew() of
+        _ -> ?assert(false)
+    catch
+        error:#{error := #beamtalk_error{message = Msg, hint = Hint}} ->
+            ?assertEqual({beamtalk_string, <<"Cannot call 'new' on Metaclass">>}, Msg),
+            ?assertEqual({beamtalk_string, <<"Use x class class to obtain a metaclass">>}, Hint)
+    end.
 
 %%% ============================================================================
 %%% classClass/1 — returns a Metaclass-tagged object

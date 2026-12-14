@@ -1946,14 +1946,17 @@ Guard for direct Metaclass instantiation — backs `class sealed new`.
 
 ADR 0036: Backs `@primitive "metaclassNew"` in metaclass.bt.
 Called from the generated `new/0` constructor of Metaclass.
-Always raises a user_error; metaclasses must be obtained via `x class class`.
+Always raises an instantiation_error (the stdlib's form for a class that
+refuses `new`); metaclasses must be obtained via `x class class`.
 """.
 -spec metaclassNew() -> no_return().
 metaclassNew() ->
     Error = beamtalk_error:new(
-        user_error, 'Metaclass', 'new', <<"Use x class class to obtain a metaclass">>
+        instantiation_error, 'Metaclass', 'new'
     ),
-    beamtalk_error:raise(Error).
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(Error, <<"Use x class class to obtain a metaclass">>)
+    ).
 
 %%% ============================================================================
 %%% Internal Helpers
