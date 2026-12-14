@@ -944,6 +944,14 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Float `raisedTo:`, parameter `exponent` :: `Number`, passed String "bad".
+  testFloatRaisedToP1 =>
+    recv := self id: 2.5
+    x0 := self id: "bad"
+    call := [recv raisedTo: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+
   /// Integer class `parse:radix:`, parameter `text` :: `Binary`, passed Integer 42.
   testIntegerClassParseRadixP1 =>
     recv := self id: Integer
@@ -1176,6 +1184,14 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     self assert: out equals: #type_error
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Integer `raisedTo:`, parameter `exponent` :: `Number`, passed String "bad".
+  testIntegerRaisedToP1 =>
+    recv := self id: 5
+    x0 := self id: "bad"
+    call := [recv raisedTo: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
 
   /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed Integer 42.
   testIntervalDoP1 =>

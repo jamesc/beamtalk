@@ -346,6 +346,10 @@ TestCase subclass: StdlibArgRatchetValidValueTest
                 expected = f"error:{TYPE_ERROR}"
                 label = (f"EXPECTED TO CHANGE (ADR 0160 decision 6): {c['class']} is migrated, so a non-block "
                          f"now raises type_error.")
+            elif pinned(b) == f"error:{TYPE_ERROR}":
+                expected = pinned(b)
+                label = (f"EXPECTED TO CHANGE (ADR 0160 decision 6): {c['class']} is not on the allowlist itself, but it "
+                         f"reaches a guarded method of a migrated class, so a non-block already raises type_error.")
             else:
                 expected = pinned(b)
                 label = (f"EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once {c['class']} is on the "

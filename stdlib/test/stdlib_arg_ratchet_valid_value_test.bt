@@ -31,7 +31,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
 
   valueOf: v => "ok:" ++ v class printString ++ "=" ++ v printString
 
-  /// Array `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Array is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Array `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testArrayDoP1WithUserObjectImpl =>
     recv := self id: (Array withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -40,7 +40,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Array `collect:`, parameter `block` :: `Block(E, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Array is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Array `collect:`, parameter `block` :: `Block(E, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testArrayCollectP1WithUserObjectImpl =>
     recv := self id: (Array withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -49,7 +49,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Array is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testArraySelectP1WithUserObjectImpl =>
     recv := self id: (Array withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -68,7 +68,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#runtime_error"
     self assert: out equals: expected
 
-  /// Array `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Array is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Array `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testArraySortP1WithUserObjectImpl =>
     recv := self id: (Array withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -113,7 +113,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:UndefinedObject=nil"
     self assert: out equals: expected
 
-  /// Binary `do:`, parameter `block` :: `Block`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Binary is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Binary `do:`, parameter `block` :: `Block`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Binary is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testBinaryDoP1WithUserObjectImpl =>
     recv := self id: (Binary fromBytes: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -384,7 +384,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#runtime_error"
     self assert: out equals: expected
 
-  /// Collection `detect:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Collection is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Collection `detect:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Collection is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testCollectionDetectP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -393,7 +393,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Collection `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Collection is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Collection `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Collection is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testCollectionDetectIfNoneP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -908,7 +908,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Interval is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Interval is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testIntervalDoP1WithUserObjectImpl =>
     recv := self id: (1 to: 5)
     x0 := self id: (ArgRatchetThunk new)
@@ -1007,7 +1007,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Set=Set(1, 2)"
     self assert: out equals: expected
 
-  /// List `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once List is on the argument-guard allowlist the regenerated test pins type_error.
+  /// List `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testListSortP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -1025,7 +1025,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:List=#(1, 2, 3)"
     self assert: out equals: expected
 
-  /// List `detect:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once List is on the argument-guard allowlist the regenerated test pins type_error.
+  /// List `detect:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testListDetectP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -1034,7 +1034,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// List `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once List is on the argument-guard allowlist the regenerated test pins type_error.
+  /// List `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testListDetectIfNoneP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -1136,7 +1136,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#internal_error"
     self assert: out equals: expected
 
-  /// List `groupBy:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once List is on the argument-guard allowlist the regenerated test pins type_error.
+  /// List `groupBy:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testListGroupByP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -1145,7 +1145,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// List `partition:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once List is on the argument-guard allowlist the regenerated test pins type_error.
+  /// List `partition:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testListPartitionP1WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
@@ -1275,7 +1275,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result=Result ok: Regex(ab)"
     self assert: out equals: expected
 
-  /// Result class `tryDo:`, parameter `block` :: `Block(T)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result class `tryDo:`, parameter `block` :: `Block(T)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Result is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testResultClassTryDoP1WithUserObjectImpl =>
     recv := self id: Result
     x0 := self id: (ArgRatchetThunk new)
@@ -1349,7 +1349,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// Set `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Set is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Set `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Set is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testSetDoP1WithUserObjectImpl =>
     recv := self id: (Set withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -1403,7 +1403,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:List"
     self assert: out equals: expected
 
-  /// String `do:`, parameter `block` :: `Block(String, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `do:`, parameter `block` :: `Block(String, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testStringDoP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1412,7 +1412,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `collect:`, parameter `block` :: `Block(String, String)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `collect:`, parameter `block` :: `Block(String, String)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testStringCollectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1421,7 +1421,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `select:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `select:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testStringSelectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1430,7 +1430,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `reject:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `reject:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is not on the allowlist itself, but it reaches a guarded method of a migrated class, so a non-block already raises type_error.
   testStringRejectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)

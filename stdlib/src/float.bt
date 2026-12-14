@@ -454,4 +454,5 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 2.0 raisedTo: 10     // => 1024.0
   /// ```
-  raisedTo: exponent :: Number -> Float => @primitive
+  /// unchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  raisedTo: exponent :: Number -> Float @unchecked(exponent) => @primitive

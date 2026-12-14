@@ -27,19 +27,19 @@ Limits: one wrong value per parameter, so a method that checks some wrong types 
 
 ## Counts
 
-Typed parameters probed: **341** (of 1082 typed parameters in `stdlib/src`).
+Typed parameters probed: **343** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
 | Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 19 |
-| Structured error, any other wording | 222 |
-| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 143 |
+| Structured error, any other wording | 224 |
+| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 145 |
 | Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 51 |
 | Silently accepted (a result came back) | 49 |
 | Probe crashed / hung the node | 0 |
-| Skipped (parameters) | 741 |
+| Skipped (parameters) | 739 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 143 of the 241 structured errors; rows in it count as "other wording" until a class PR re-words them.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 145 of the 243 structured errors; rows in it count as "other wording" until a class PR re-words them.
 
 ### Coverage split and exemptions
 
@@ -48,11 +48,11 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
 | correct | 18 | 1 | 0 |
-| inconsistent | 163 | 59 | 38 |
+| inconsistent | 165 | 59 | 40 |
 | raw | 23 | 28 | 1 |
 | accepted | 23 | 26 | 24 |
 | crash | 0 | 0 | 0 |
-| **all** | 227 | 114 | 63 |
+| **all** | 229 | 114 | 65 |
 
 ## Raw Erlang errors a user can reach
 
@@ -206,7 +206,7 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 143 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
+| 145 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
 | 59 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
 | 14 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Float `roundTo:` | Argument 1 of 'roundTo:' on Float expects Number, got String |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
@@ -237,7 +237,7 @@ Raw Erlang errors surface with these messages:
 | 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
 | 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 25 of the 143 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 27 of the 145 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
@@ -255,6 +255,8 @@ In 25 of the 143 `Type error in '…' on …` messages the quoted selector is no
 | DateTime | `sameInstant:` | `=:=` |
 | DateTime | `differentInstant:` | `=:=` |
 | Duration | `<=` | `=<` |
+| Float | `raisedTo:` | `**` |
+| Integer | `raisedTo:` | `**` |
 | Set | `withAll:` | `fromList:` |
 | Set | `new:` | `fromList:` |
 | String | `++` | `string_to_binary` |
@@ -506,6 +508,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Float | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
 | Float | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Float | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
+| Float | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
 | Integer | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
@@ -515,6 +518,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
 | Integer | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Integer | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
+| Integer | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `to:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
 | Integer | `to:by:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
 | Integer | `to:by:` | step | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be an Integer |
@@ -643,9 +647,9 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | 53 | no clearly wrong value (Object / Dynamic / type variable) | Array, Bag, Binary, Block, Collection, DateTime, Dictionary, Duration, Json, List, Object, Queue, Regex, Result, Set, Tuple, Uuid, Value |
 | 34 | class mutation | Behaviour, Protocol |
 | 32 | file system | File, FileHandle |
-| 29 | selector suggests blocking / process / I/O behaviour | AnnouncementNavigation, Block, Collection, Exception, Float, Integer, Number, OS, RetryPolicy, String |
 | 29 | no safe fixture receiver | BindingsView, Bitstring, JsonMapping, ProtoObject, RetryPolicy |
 | 29 | VM-global tables | Ets |
+| 27 | selector suggests blocking / process / I/O behaviour | AnnouncementNavigation, Block, Collection, Exception, Integer, Number, OS, RetryPolicy, String |
 | 26 | defines classes | ClassBuilder |
 | 25 | supervision tree | SupervisionSpec, SupervisionTree |
 | 21 | starts OS processes | ReactiveSubprocess, Subprocess |

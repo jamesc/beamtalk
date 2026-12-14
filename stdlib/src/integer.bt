@@ -659,4 +659,5 @@ sealed typed Number subclass: Integer
   /// 2 raisedTo: 10    // => 1024
   /// 2 raisedTo: -1    // => 0.5
   /// ```
-  raisedTo: exponent :: Number -> Number => @primitive
+  /// unchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  raisedTo: exponent :: Number -> Number @unchecked(exponent) => @primitive

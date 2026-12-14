@@ -4194,7 +4194,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```"
+        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "pi",
@@ -4689,7 +4689,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```"
+        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "parse:radix:",

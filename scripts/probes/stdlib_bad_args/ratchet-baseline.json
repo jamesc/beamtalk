@@ -572,6 +572,11 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Float>>raisedTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Float>>roundTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "arg",
    "kind": "#type_error",
@@ -645,6 +650,11 @@
   "Integer>>>= #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "other",
    "kind": "#does_not_understand",
+   "status": "error"
+  },
+  "Integer>>raisedTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
+   "form": "other",
+   "kind": "#type_error",
    "status": "error"
   },
   "Integer>>roundTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
@@ -2134,6 +2144,11 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Float>>raisedTo: #0 on 2.5": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Float>>roundTo: #0 on 2.5": {
    "form": "arg",
    "kind": "#type_error",
@@ -2251,6 +2266,11 @@
   },
   "Integer>>lcm: #0 on 5": {
    "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Integer>>raisedTo: #0 on 5": {
+   "form": "other",
    "kind": "#type_error",
    "status": "error"
   },
