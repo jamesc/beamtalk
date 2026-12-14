@@ -15,7 +15,7 @@ r isError
 // => true
 
 r error
-// => nope
+// => #nope
 
 n := 42
 // => 42

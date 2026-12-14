@@ -1,8 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0160 §2a: the call-site argument checks of lowered stdlib sends, and
-//! the compiled-in allowlist that switches them on.
+//! ADR 0160 §2a: the call-site argument checks of lowered stdlib sends. The
+//! allowlist that switches them on is `argument_guard.rs`'s
+//! `class_is_guarded`.
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
@@ -13,8 +14,9 @@
 //! raises through the same `beamtalk_error:raise_arg_type/6` as the callee
 //! prologue. (`ensure:`, `on:do:` and `whileTrue:` are lowered for any
 //! receiver expression, with no class test: the class they key on is the one
-//! the construct declares, `Block`, so a non-block receiver given a bad
-//! argument now reports the argument error.) Rule 3 (one wording) is
+//! the construct declares, `Block`, and a non-block receiver given a bad
+//! argument reports the argument error naming `class_of(receiver)`, not
+//! `Block`.) Rule 3 (one wording) is
 //! therefore a property of construction:
 //! both paths take their facts (parameter type, name, `unchecked`) from the
 //! one `MethodInfo`, and the one function here builds the raise.
@@ -46,10 +48,10 @@ fn declared_type_head(ty: &DeclaredType) -> Option<&str> {
 /// parameter order. Empty when nothing is checked.
 type CheckPlan = Vec<(Document<'static>, Document<'static>)>;
 
-/// A class a lowered operator's branch can prove for its receiver. The proof
-/// is the class's own table guard on the bound left operand
-/// ([`argument_check_for_class`]), or the AST (`static_proof`, as for a list
-/// or string literal receiver), which needs no test.
+/// A class a lowered operator's branch can prove for its receiver. With
+/// `static_proof` false, the proof is the class's own table guard on the bound
+/// left operand ([`argument_check_for_class`]); with it true, the AST proves
+/// the class (a list or string literal receiver) and no test is emitted.
 pub(in crate::core_erlang) struct ProvenArm {
     pub(in crate::core_erlang) class: &'static str,
     pub(in crate::core_erlang) static_proof: bool,
@@ -106,7 +108,7 @@ impl CoreErlangGenerator {
             let subject = leaf::var(var.to_string());
             plan.push((
                 argument_guard_test(check, &subject),
-                raise_arg_type_doc(
+                self.annotate_current_send_call(raise_arg_type_doc(
                     receiver.map_or_else(
                         || leaf::atom(proven_class.to_string()),
                         |recv| {
@@ -122,7 +124,7 @@ impl CoreErlangGenerator {
                     name,
                     expected,
                     subject,
-                ),
+                )),
             ));
         }
         plan
@@ -236,6 +238,11 @@ impl CoreErlangGenerator {
         right: Document<'static>,
         build: impl Fn(&mut Self, Document<'static>, Document<'static>) -> Document<'static>,
     ) -> Document<'static> {
+        debug_assert!(
+            arms.split_last()
+                .is_none_or(|(_, rest)| rest.iter().all(|arm| !arm.static_proof)),
+            "a `static_proof` arm replaces the chain after it, so it must be last"
+        );
         // A probe plan decides whether anything is checked; it allocates no
         // names, so a disabled check leaves every gensym unchanged.
         let active = arms.iter().any(|arm| {

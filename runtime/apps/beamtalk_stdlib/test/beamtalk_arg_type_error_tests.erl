@@ -110,22 +110,22 @@ regex_bare_binaries_still_accepted_test() ->
 binary_receiver_test() ->
     R = <<"Receiver must be a Binary">>,
     ?assertEqual(
-        type_error('Binary', at, R), raised(fun() -> beamtalk_binary:at(not_bin, 1) end)
+        type_error('Binary', 'at:', R), raised(fun() -> beamtalk_binary:at(not_bin, 1) end)
     ),
     ?assertEqual(
-        type_error('Binary', byte_at, R), raised(fun() -> beamtalk_binary:byte_at(1, 1) end)
+        type_error('Binary', 'byteAt:', R), raised(fun() -> beamtalk_binary:byte_at(1, 1) end)
     ),
     ?assertEqual(
-        type_error('Binary', part, R), raised(fun() -> beamtalk_binary:part(1, 0, 1) end)
+        type_error('Binary', 'part:size:', R), raised(fun() -> beamtalk_binary:part(1, 0, 1) end)
     ),
     ?assertEqual(
-        type_error('Binary', concat, R), raised(fun() -> beamtalk_binary:concat(1, <<>>) end)
+        type_error('Binary', 'concat:', R), raised(fun() -> beamtalk_binary:concat(1, <<>>) end)
     ),
     ?assertEqual(
         type_error('Binary', bitSize, R), raised(fun() -> beamtalk_binary:bitSize(1) end)
     ),
     ?assertEqual(
-        type_error('Binary', to_bytes, R), raised(fun() -> beamtalk_binary:to_bytes(1) end)
+        type_error('Binary', 'toBytes', R), raised(fun() -> beamtalk_binary:to_bytes(1) end)
     ),
     ?assertEqual(
         type_error('Binary', 'asBase64:', R), raised(fun() -> beamtalk_binary:asBase64(1) end)
@@ -138,32 +138,32 @@ binary_receiver_test() ->
         type_error('Binary', 'asHex:', R), raised(fun() -> beamtalk_binary:asHex(1) end)
     ),
     ?assertEqual(
-        type_error('Binary', print_string, R),
+        type_error('Binary', 'printString', R),
         raised(fun() -> beamtalk_binary:print_string(1) end)
     ),
     ?assertEqual(
-        type_error('Binary', deserialize_with_used, R),
+        type_error('Binary', 'deserializeWithUsed:', R),
         raised(fun() -> beamtalk_binary:deserialize_with_used(1) end)
     ),
     ?assertEqual(
-        type_error('Binary', do, R), raised(fun() -> beamtalk_binary:do(1, fun(_) -> ok end) end)
+        type_error('Binary', 'do:', R), raised(fun() -> beamtalk_binary:do(1, fun(_) -> ok end) end)
     ).
 
 binary_argument_test() ->
     ?assertEqual(
-        type_error('Binary', at, <<"Index must be an Integer">>),
+        type_error('Binary', 'at:', <<"Index must be an Integer">>),
         raised(fun() -> beamtalk_binary:at(<<"a">>, x) end)
     ),
     ?assertEqual(
-        type_error('Binary', byte_at, <<"Index must be an Integer">>),
+        type_error('Binary', 'byteAt:', <<"Index must be an Integer">>),
         raised(fun() -> beamtalk_binary:byte_at(<<"a">>, x) end)
     ),
     ?assertEqual(
-        type_error('Binary', part, <<"Position and length must be Integers">>),
+        type_error('Binary', 'part:size:', <<"Position and length must be Integers">>),
         raised(fun() -> beamtalk_binary:part(<<"a">>, x, 1) end)
     ),
     ?assertEqual(
-        type_error('Binary', do, <<"Argument must be a 1-argument block">>),
+        type_error('Binary', 'do:', <<"Argument must be a 1-argument block">>),
         raised(fun() -> beamtalk_binary:do(<<"a">>, not_a_fun) end)
     ),
     ?assertEqual(
@@ -181,7 +181,7 @@ binary_argument_test() ->
     ?assertEqual(
         type_error(
             'Binary',
-            concat,
+            'concat:',
             <<"Argument must be a Binary; join a Bitstring from the Bitstring side (Bitstring>>concat:)">>
         ),
         raised(fun() -> beamtalk_binary:concat(<<"a">>, <<1:3>>) end)

@@ -34,4 +34,4 @@ now := Erlang erlang system_time: #second
 ts := Erlang calendar system_time_to_rfc3339: now
 // => _
 ts class name
-// => String
+// => #String

@@ -95,7 +95,7 @@ abstract nil subclass: ProtoObject
   /// ```beamtalk
   /// 42 perform: #abs withArguments: #()   // => 42
   /// ```
-  perform: selector :: Symbol withArguments: arguments :: List -> Dynamic =>
+  perform: selector :: Symbol withArguments: args :: List -> Dynamic =>
     @intrinsic "perform:withArguments:"
 
   /// Send a message dynamically with an arguments list and explicit timeout.
@@ -107,5 +107,5 @@ abstract nil subclass: ProtoObject
   /// ```beamtalk
   /// actor perform: #query withArguments: #(sql) timeout: 30000
   /// ```
-  perform: selector :: Symbol withArguments: arguments :: List timeout: timeoutMs :: Timeout -> Dynamic =>
+  perform: selector :: Symbol withArguments: args :: List timeout: timeoutMs :: Timeout -> Dynamic =>
     @intrinsic "perform:withArguments:timeout:"

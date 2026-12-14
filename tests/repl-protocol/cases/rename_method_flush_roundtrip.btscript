@@ -152,7 +152,7 @@ _renameEntry := (Workspace changes select: [:e | e className =:= #Bt3273Counter]
 // => _
 
 _renameEntry kind
-// => rename-method
+// => #rename-method
 
 _renameEntry isFlushable
 // => true
@@ -273,7 +273,7 @@ Bt3273SubCounter new bumpTwice
 // The old selector no longer resolves on the renamed class — a genuine
 // does_not_understand, not a silently-dangling sender.
 [Bt3273Counter new increment] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // The candidate site's own (never-rewritten) send still resolves — it was
 // never broken because it was never touched: `aCounter increment` still
@@ -281,7 +281,7 @@ Bt3273SubCounter new bumpTwice
 // this now-stale candidate call site itself would raise DNU too — exactly
 // the reviewed-follow-up burden ADR 0114 documents `candidate_sites` for.
 [Bt3273Widget new poke: Bt3273Counter new] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // CLEANUP

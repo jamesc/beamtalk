@@ -47,7 +47,7 @@ d triple
 // `on: RuntimeError do:` catches only RuntimeError kinds (does_not_understand
 // is RuntimeError).
 [RemoveMethodDemo spawn triple] on: RuntimeError do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // `increment` (not removed) still works on a fresh instance.
 d2 := RemoveMethodDemo spawn
@@ -78,4 +78,4 @@ RemoveMethodDemo spawn decrement
 // => ERROR: RemoveMethodDemo does not define #increment locally
 
 [RemoveMethodDemo spawn increment] on: RuntimeError do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand

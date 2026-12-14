@@ -340,11 +340,17 @@ impl ReplResponse {
     /// String element becomes the String, a Symbol element its bare name, so
     /// `#("stdlib")` is `["stdlib"]` again. An element that is not printed
     /// (a raw name, a number) is left as it is. Every non-List value answers
-    /// [`value_string`](Self::value_string).
+    /// [`value_string`](Self::value_string); a top-level Symbol (`#foo`,
+    /// BT-6228) answers its raw name.
     #[must_use]
     pub fn value_json_string(&self) -> String {
         match &self.value {
             Some(v @ serde_json::Value::Array(_)) => unprint_elements(v).to_string(),
+            // BT-6228: a top-level Symbol arrives as `#foo`; a JSON-document
+            // tool wants the raw name.
+            Some(serde_json::Value::String(s)) if self.value_type.as_deref() == Some("symbol") => {
+                s.strip_prefix('#').unwrap_or(s).to_string()
+            }
             _ => self.value_string(),
         }
     }
@@ -1060,6 +1066,14 @@ mod tests {
         let json = r#"{"id":"m","value":"hi","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.value_json_string(), "hi");
+    }
+
+    #[test]
+    fn top_level_symbol_displays_with_hash_but_json_string_is_raw_bt_6228() {
+        let json = r##"{"id":"m","value":"#foo","value_type":"symbol","status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#foo");
+        assert_eq!(resp.value_json_string(), "foo");
     }
 
     #[test]

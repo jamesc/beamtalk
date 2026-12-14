@@ -20,7 +20,7 @@ Object subclass: GskCaller
 // => "GskCaller"
 
 GskCaller run
-// => v1
+// => #v1
 
 // ===========================================================================
 // A REDEFINITION THAT CHANGES THE METHOD IS SEEN BY THE WARMED CALL SITE
@@ -31,13 +31,13 @@ Object subclass: GskTarget
 // => "GskTarget"
 
 GskCaller run
-// => v2
+// => #v2
 
 target := GskTarget
 // => GskTarget
 
 target answer
-// => v2
+// => #v2
 
 // ===========================================================================
 // (c) A REDEFINITION WITHOUT THE METHOD: does_not_understand, NOT undef
@@ -48,10 +48,10 @@ Object subclass: GskTarget
 // => "GskTarget"
 
 [GskCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 [target answer] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // And `removeSelector:` of a class-body method, after a fresh warm-up.
 Object subclass: GskTarget
@@ -59,13 +59,13 @@ Object subclass: GskTarget
 // => "GskTarget"
 
 GskCaller run
-// => v3
+// => #v3
 
 GskTarget class removeSelector: #answer
 // => GskTarget class
 
 [GskCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 [target answer] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand

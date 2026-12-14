@@ -113,13 +113,85 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:UndefinedObject=nil"
     self assert: out equals: expected
 
-  /// Binary `do:`, parameter `block` :: `Block`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Binary is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Binary class `withAll:`, parameter `elements` :: `List | Binary`, passed a Binary: must keep returning what it returns today.
+  testBinaryClassWithAllP1WithBinary =>
+    recv := self id: Binary
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv withAll: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Binary class `withAll:`, parameter `elements` :: `List | Binary`, passed a String: must keep returning what it returns today.
+  testBinaryClassWithAllP1WithString =>
+    recv := self id: Binary
+    x0 := self id: "ab"
+    call := [recv withAll: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Binary `do:`, parameter `block` :: `Block`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Binary is migrated, so a non-block now raises type_error.
   testBinaryDoP1WithUserObjectImpl =>
     recv := self id: (Binary fromBytes: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
     call := [recv do: x0]
     out := self describeClass: call
     expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Binary `concat:`, parameter `other` :: `Binary`, passed a Binary: must keep returning what it returns today.
+  testBinaryConcatP1WithBinary =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv concat: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Binary `concat:`, parameter `other` :: `Binary`, passed a String: must keep returning what it returns today.
+  testBinaryConcatP1WithString =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: "ab"
+    call := [recv concat: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Binary `includesSubstring:`, parameter `needle` :: `Binary`, passed a Binary: must keep returning what it returns today.
+  testBinaryIncludesSubstringP1WithBinary =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv includesSubstring: x0]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Binary `includesSubstring:`, parameter `needle` :: `Binary`, passed a String: must keep returning what it returns today.
+  testBinaryIncludesSubstringP1WithString =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: "ab"
+    call := [recv includesSubstring: x0]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Binary `indexOf:`, parameter `needle` :: `Binary`, passed a Binary: must keep returning what it returns today.
+  testBinaryIndexOfP1WithBinary =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv indexOf: x0]
+    out := self describeValue: call
+    expected := "ok:UndefinedObject=nil"
+    self assert: out equals: expected
+
+  /// Binary `indexOf:`, parameter `needle` :: `Binary`, passed a String: must keep returning what it returns today.
+  testBinaryIndexOfP1WithString =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: "ab"
+    call := [recv indexOf: x0]
+    out := self describeValue: call
+    expected := "ok:UndefinedObject=nil"
     self assert: out equals: expected
 
   /// Block `whileTrue:`, parameter `bodyBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Block is on the argument-guard allowlist the regenerated test pins type_error.
@@ -622,7 +694,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#internal_error"
     self assert: out equals: expected
 
-  /// Digest class `sha256:`, parameter `input` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `sha256:`, parameter `input` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassSha256P1WithBinary =>
     recv := self id: Digest
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -631,7 +703,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Binary"
     self assert: out equals: expected
 
-  /// Digest class `sha512:`, parameter `input` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `sha256:`, parameter `input` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassSha256P1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    call := [recv sha256: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `sha512:`, parameter `input` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassSha512P1WithBinary =>
     recv := self id: Digest
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -640,7 +721,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Binary"
     self assert: out equals: expected
 
-  /// Digest class `md5:`, parameter `input` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `sha512:`, parameter `input` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassSha512P1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    call := [recv sha512: x0]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `md5:`, parameter `input` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassMd5P1WithBinary =>
     recv := self id: Digest
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -649,41 +739,90 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Binary=<<18 7E F4 43 61 22 D1 CC 2F 40 DC 2B 92 F0 EB A0>>"
     self assert: out equals: expected
 
-  /// Digest class `hmacSha256:key:`, parameter `input` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `md5:`, parameter `input` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassMd5P1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    call := [recv md5: x0]
+    out := self describeValue: call
+    expected := "ok:Binary=<<18 7E F4 43 61 22 D1 CC 2F 40 DC 2B 92 F0 EB A0>>"
+    self assert: out equals: expected
+
+  /// Digest class `hmacSha256:key:`, parameter `input` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassHmacSha256KeyP1WithBinary =>
     recv := self id: Digest
     x0 := self id: (Binary fromBytes: #(97, 98))
-    x1 := self id: "a"
+    x1 := self id: (Binary fromBytes: #(1))
     call := [recv hmacSha256: x0 key: x1]
     out := self describeClass: call
     expected := "ok:Binary"
     self assert: out equals: expected
 
-  /// Digest class `hmacSha256:key:`, parameter `key` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `hmacSha256:key:`, parameter `input` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassHmacSha256KeyP1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv hmacSha256: x0 key: x1]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `hmacSha256:key:`, parameter `key` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassHmacSha256KeyP2WithBinary =>
     recv := self id: Digest
-    x0 := self id: "a"
+    x0 := self id: (Binary fromBytes: #(1))
     x1 := self id: (Binary fromBytes: #(97, 98))
     call := [recv hmacSha256: x0 key: x1]
     out := self describeClass: call
     expected := "ok:Binary"
     self assert: out equals: expected
 
-  /// Digest class `hmacSha512:key:`, parameter `input` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `hmacSha256:key:`, parameter `key` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassHmacSha256KeyP2WithString =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: "ab"
+    call := [recv hmacSha256: x0 key: x1]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `hmacSha512:key:`, parameter `input` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassHmacSha512KeyP1WithBinary =>
     recv := self id: Digest
     x0 := self id: (Binary fromBytes: #(97, 98))
-    x1 := self id: "a"
+    x1 := self id: (Binary fromBytes: #(1))
     call := [recv hmacSha512: x0 key: x1]
     out := self describeClass: call
     expected := "ok:Binary"
     self assert: out equals: expected
 
-  /// Digest class `hmacSha512:key:`, parameter `key` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  /// Digest class `hmacSha512:key:`, parameter `input` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassHmacSha512KeyP1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv hmacSha512: x0 key: x1]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `hmacSha512:key:`, parameter `key` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testDigestClassHmacSha512KeyP2WithBinary =>
     recv := self id: Digest
-    x0 := self id: "a"
+    x0 := self id: (Binary fromBytes: #(1))
     x1 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv hmacSha512: x0 key: x1]
+    out := self describeClass: call
+    expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `hmacSha512:key:`, parameter `key` :: `Binary`, passed a String: must keep returning what it returns today.
+  testDigestClassHmacSha512KeyP2WithString =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: "ab"
     call := [recv hmacSha512: x0 key: x1]
     out := self describeClass: call
     expected := "ok:Binary"
@@ -808,6 +947,26 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv /= x0]
     out := self describeValue: call
     expected := "ok:True=true"
+    self assert: out equals: expected
+
+  /// Integer class `parse:radix:`, parameter `text` :: `Binary`, passed a Binary: must keep returning what it returns today.
+  testIntegerClassParseRadixP1WithBinary =>
+    recv := self id: Integer
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    x1 := self id: 10
+    call := [recv parse: x0 radix: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// Integer class `parse:radix:`, parameter `text` :: `Binary`, passed a String: must keep returning what it returns today.
+  testIntegerClassParseRadixP1WithString =>
+    recv := self id: Integer
+    x0 := self id: "ab"
+    x1 := self id: 10
+    call := [recv parse: x0 radix: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
     self assert: out equals: expected
 
   /// Integer `+`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116 hooks: must keep returning what it returns today.
@@ -944,10 +1103,19 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#runtime_error"
     self assert: out equals: expected
 
-  /// Json class `parse:`, parameter `jsonString` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// Json class `parse:`, parameter `jsonString` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testJsonClassParseP1WithBinary =>
     recv := self id: Json
     x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv parse: x0]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// Json class `parse:`, parameter `jsonString` :: `Binary`, passed a String: must keep returning what it returns today.
+  testJsonClassParseP1WithString =>
+    recv := self id: Json
+    x0 := self id: "ab"
     call := [recv parse: x0]
     out := self describeClass: call
     expected := "ok:Result"
@@ -1266,10 +1434,19 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=5"
     self assert: out equals: expected
 
-  /// Regex class `from:`, parameter `pattern` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// Regex class `from:`, parameter `pattern` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testRegexClassFromP1WithBinary =>
     recv := self id: Regex
     x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv from: x0]
+    out := self describeValue: call
+    expected := "ok:Result=Result ok: Regex(ab)"
+    self assert: out equals: expected
+
+  /// Regex class `from:`, parameter `pattern` :: `Binary`, passed a String: must keep returning what it returns today.
+  testRegexClassFromP1WithString =>
+    recv := self id: Regex
+    x0 := self id: "ab"
     call := [recv from: x0]
     out := self describeValue: call
     expected := "ok:Result=Result ok: Regex(ab)"
@@ -1358,7 +1535,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `includesSubstring:`, parameter `substring` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// String `includesSubstring:`, parameter `substring` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testStringIncludesSubstringP1WithBinary =>
     recv := self id: "abc"
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1367,7 +1544,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:True=true"
     self assert: out equals: expected
 
-  /// String `endsWith:`, parameter `suffix` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// String `includesSubstring:`, parameter `substring` :: `Binary`, passed a String: must keep returning what it returns today.
+  testStringIncludesSubstringP1WithString =>
+    recv := self id: "abc"
+    x0 := self id: "ab"
+    call := [recv includesSubstring: x0]
+    out := self describeValue: call
+    expected := "ok:True=true"
+    self assert: out equals: expected
+
+  /// String `endsWith:`, parameter `suffix` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testStringEndsWithP1WithBinary =>
     recv := self id: "abc"
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1376,7 +1562,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:False=false"
     self assert: out equals: expected
 
-  /// String `indexOf:`, parameter `substring` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// String `endsWith:`, parameter `suffix` :: `Binary`, passed a String: must keep returning what it returns today.
+  testStringEndsWithP1WithString =>
+    recv := self id: "abc"
+    x0 := self id: "ab"
+    call := [recv endsWith: x0]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// String `indexOf:`, parameter `substring` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testStringIndexOfP1WithBinary =>
     recv := self id: "abc"
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1385,7 +1580,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// String `split:`, parameter `separator` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// String `indexOf:`, parameter `substring` :: `Binary`, passed a String: must keep returning what it returns today.
+  testStringIndexOfP1WithString =>
+    recv := self id: "abc"
+    x0 := self id: "ab"
+    call := [recv indexOf: x0]
+    out := self describeValue: call
+    expected := "ok:Integer=1"
+    self assert: out equals: expected
+
+  /// String `split:`, parameter `separator` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testStringSplitP1WithBinary =>
     recv := self id: "abc"
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1394,7 +1598,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:List"
     self assert: out equals: expected
 
-  /// String `splitOn:`, parameter `pattern` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// String `split:`, parameter `separator` :: `Binary`, passed a String: must keep returning what it returns today.
+  testStringSplitP1WithString =>
+    recv := self id: "abc"
+    x0 := self id: "ab"
+    call := [recv split: x0]
+    out := self describeClass: call
+    expected := "ok:List"
+    self assert: out equals: expected
+
+  /// String `splitOn:`, parameter `pattern` :: `Binary`, passed a Binary: must keep returning what it returns today.
   testStringSplitOnP1WithBinary =>
     recv := self id: "abc"
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1403,7 +1616,16 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:List"
     self assert: out equals: expected
 
-  /// String `do:`, parameter `block` :: `Block(String, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `splitOn:`, parameter `pattern` :: `Binary`, passed a String: must keep returning what it returns today.
+  testStringSplitOnP1WithString =>
+    recv := self id: "abc"
+    x0 := self id: "ab"
+    call := [recv splitOn: x0]
+    out := self describeClass: call
+    expected := "ok:List"
+    self assert: out equals: expected
+
+  /// String `do:`, parameter `block` :: `Block(String, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is migrated, so a non-block now raises type_error.
   testStringDoP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1412,7 +1634,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `collect:`, parameter `block` :: `Block(String, String)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `collect:`, parameter `block` :: `Block(String, String)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is migrated, so a non-block now raises type_error.
   testStringCollectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1421,7 +1643,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `select:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `select:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is migrated, so a non-block now raises type_error.
   testStringSelectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)
@@ -1430,7 +1652,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// String `reject:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once String is on the argument-guard allowlist the regenerated test pins type_error.
+  /// String `reject:`, parameter `block` :: `Block(String, Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): String is migrated, so a non-block now raises type_error.
   testStringRejectP1WithUserObjectImpl =>
     recv := self id: "abc"
     x0 := self id: (ArgRatchetThunk new)

@@ -72,10 +72,10 @@ Object subclass: CckTarget
 // => "CckTarget"
 
 [CckCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 [target answer] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // removeSelector: OF A CLASS-BODY CONSTANT, AFTER A FRESH WARM-UP
@@ -92,10 +92,10 @@ CckTarget class removeSelector: #answer
 // => CckTarget class
 
 [CckCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 [target answer] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // BT-4504: THE SAME ERASERS FOR A STRING BODY
@@ -153,7 +153,7 @@ Object subclass: CckStrTarget
 // => "CckStrTarget"
 
 [CckStrCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // removeSelector: of a class-body string constant, after a fresh warm-up.
 Object subclass: CckStrTarget
@@ -167,7 +167,7 @@ CckStrTarget class removeSelector: #answer
 // => CckStrTarget class
 
 [CckStrCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // BT-4504: THE SAME ERASERS FOR A SYMBOL BODY
@@ -225,7 +225,7 @@ Object subclass: CckSymTarget
 // => "CckSymTarget"
 
 [CckSymCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // removeSelector: of a class-body symbol constant, after a fresh warm-up.
 Object subclass: CckSymTarget
@@ -239,4 +239,4 @@ CckSymTarget class removeSelector: #answer
 // => CckSymTarget class
 
 [CckSymCaller run] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand

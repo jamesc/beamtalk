@@ -52,6 +52,9 @@ ALLOWLIST = ROOT / "crates" / "beamtalk-codegen" / "src" / "core_erlang" / "argu
 # (ADR 0160 decision 6): declared head -> [(label, expression)].
 VALID_ALTERNATIVES = {
     "String": [("Binary", "Binary fromBytes: #(97, 98)")],
+    # BT-6210: a parameter widened from `String` to `Binary` (the guard accepts a bare Binary and a
+    # tagged String alike) must keep taking both.
+    "Binary": [("Binary", "Binary fromBytes: #(97, 98)"), ("String", '"ab"')],
     "List": [("Array", "Array withAll: #(1, 2)"), ("Interval", "1 to: 3"), ("Set", "Set withAll: #(1, 2)")],
     "Number": [("user numeric type with the ADR 0116 hooks", "(ArgRatchetNumber new) withAmount: 3")],
     "Dictionary": [("tagged map (a Value instance)", "ArgRatchetRecord new")],

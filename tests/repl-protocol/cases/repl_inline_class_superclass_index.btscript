@@ -44,7 +44,7 @@ t := Triangle withBase: 6.0
 
 // The result is a map-based value object, not an Actor reference
 t class name
-// => Triangle
+// => #Triangle
 
 // Field access works on the value object
 t base
@@ -65,7 +65,7 @@ rt := RightTriangle new: #{#base => 3.0, #hypotenuse => 5.0}
 // => _
 
 rt class name
-// => RightTriangle
+// => #RightTriangle
 
 rt base
 // => 3.0

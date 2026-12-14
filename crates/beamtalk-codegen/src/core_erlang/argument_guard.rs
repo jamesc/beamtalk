@@ -22,8 +22,8 @@
 //! Core Erlang funs have no head guards, so the test is a `case` in the body.
 //! It is emitted from the method-head emitters with `form::case_of` and the
 //! typed leaves (ADR 0089). It is **not** lowered through `ThreadedIr`, so
-//! ADR 0111's `verify()` does not cover it; `tests::argument_guard_prologue`
-//! holds its own conformance test (a prologue is a chain of `case`s over total
+//! ADR 0111's `verify()` does not cover it; the tests in `argument_guard/tests.rs`
+//! hold its own conformance test (a prologue is a chain of `case`s over total
 //! tests, and a body that passes is unchanged).
 //!
 //! * The check table is [`routing::argument_check_for_param`] (phase 1a): one
@@ -31,7 +31,7 @@
 //!   parameters, `@unchecked` parameters, `Number` parameters carrying the
 //!   ADR 0116 hooks).
 //! * The class switch is `argument_guard_classes.txt`, compiled in and read
-//!   only here ([`class_is_guarded`]). It lists the migrated classes.
+//!   only here ([`class_is_guarded`]). Classes join it one PR at a time.
 //! * The error is `beamtalk_error:raise_arg_type/6` with the class the method
 //!   is defined on (`List`, and `List class` for a class-side method), so the
 //!   wording is the one the call-site emitters (BT-6208) raise.
@@ -66,7 +66,7 @@ fn allowlisted_classes() -> impl Iterator<Item = &'static str> {
 ///
 /// In a test build a list installed by [`fault::with_argument_guard_classes`]
 /// stands in for the file, so the prologue is proved on a test class without
-/// depending on which classes the shipped list names.
+/// touching the shipped list.
 pub(in crate::core_erlang) fn class_is_guarded(name: &str) -> bool {
     #[cfg(any(test, feature = "test"))]
     if let Some(classes) = super::fault::argument_guard_classes_override() {

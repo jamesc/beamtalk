@@ -758,3 +758,81 @@ fn class_side_selector_rename_ignores_uses_clauses() {
     ]);
     assert!(svc.plan_rename(&file, pos, "hello").is_ok());
 }
+
+/// The rename corpus shared with the Erlang runtime (BT-6233): `renameTo:` and
+/// `renameSelector:to:` take their reference positions from the compiler, and
+/// `beamtalk_rename_references_conformance_tests` runs every case of
+/// `rename_references_conformance.json` through those commands. Here the same
+/// cases run through the span functions behind them AND through the LSP
+/// planner, so the three cannot disagree without a test failing. Edit the JSON
+/// only: both sides pick it up.
+#[test]
+fn rename_matches_the_shared_conformance_corpus() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../runtime/apps/beamtalk_runtime/test/fixtures/rename_references_conformance.json",
+    );
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+    let corpus: serde_json::Value =
+        serde_json::from_str(&raw).expect("rename_references_conformance.json is JSON");
+    let cases = corpus.as_array().expect("an array of cases");
+    assert!(cases.len() > 5);
+    for case in cases {
+        let field = |key: &str| {
+            case[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("{key}"))
+                .to_string()
+        };
+        let (name, kind) = (field("name"), field("kind"));
+        let (old, new) = (field("old"), field("new"));
+        let (method, expected) = (field("method"), field("expected"));
+
+        // The span function the runtime calls, on the method's own text.
+        let mut spans: Vec<(u32, u32, String)> = if kind == "class" {
+            crate::queries::references_provider::find_class_reference_spans(&method, &old)
+                .into_iter()
+                .map(|s| (s.start(), s.end(), new.clone()))
+                .collect()
+        } else {
+            beamtalk_core::method_source_walker::find_selector_send_spans(&method, &old, &new)
+                .expect("a valid new selector")
+                .into_iter()
+                .flatten()
+                .map(|s| (s.span.start(), s.span.end(), s.new_text))
+                .collect()
+        };
+        spans.sort_by_key(|s| std::cmp::Reverse(s.0));
+        let mut rewritten = method.clone();
+        for (start, end, text) in &spans {
+            rewritten.replace_range(*start as usize..*end as usize, text);
+        }
+        assert_eq!(rewritten, expected, "span function: {name}");
+
+        // The LSP planner on the same method inside a host class.
+        let mut files = Vec::new();
+        if kind == "class" {
+            files.push((
+                "/p/target.bt",
+                format!("Object subclass: @@{old}\n  inc => 1\n"),
+            ));
+            files.push(("/p/host.bt", format!("Object subclass: Host\n  {method}\n")));
+        } else {
+            let definition = field("definition");
+            let host = format!("Object subclass: Host\n  @@{definition}\n  {method}\n");
+            files.push(("/p/host.bt", host));
+        }
+        let borrowed: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let (svc, file, pos) = setup(&borrowed);
+        let plan = svc.plan_rename(&file, pos, &new).unwrap_or_else(|e| {
+            panic!("LSP plan for {name}: {}", e.message);
+        });
+        let host_after = apply(&svc, "/p/host.bt", &plan.confirmed);
+        // The planner rewrites the method exactly as the span function does;
+        // a selector rename also rewrites the host's own definition above it.
+        assert!(
+            host_after.ends_with(&format!("  {expected}\n")),
+            "LSP planner: {name}\n{host_after}"
+        );
+    }
+}

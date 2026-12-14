@@ -27,7 +27,7 @@ result := Erlang file read_file: _btTmpFile
 // => Result ok: "hello ffi"
 
 result class name
-// => Result
+// => #Result
 
 result ok
 // => true
@@ -37,10 +37,10 @@ result value
 
 // BT-4173: FFI binaries are Binary (bytes are never sniffed as text)
 result value class name
-// => Binary
+// => #Binary
 
 (result value asStringUnchecked) class name
-// => String
+// => #String
 
 (result value asStringUnchecked) equals: "hello ffi"
 // => true
@@ -53,7 +53,7 @@ errResult := Erlang file read_file: (_btTmpDir ++ "/bt_nonexistent_ffi_test_file
 // => Result error: enoent
 
 errResult class name
-// => Result
+// => #Result
 
 errResult isError
 // => true
@@ -103,7 +103,7 @@ ts := Erlang erlang timestamp
 // => _
 
 ts class name
-// => Tuple
+// => #Tuple
 
 // ===========================================================================
 // RESULT fromTuple: — EXPLICIT CONVERSION

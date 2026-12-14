@@ -112,15 +112,29 @@ pub(in crate::core_erlang) fn argument_guard_test(
                 return test;
             }
             match guard {
-                // A bare binary or the `String` tag (BT-4228).
-                Guard::BinaryOrStringTag => form::call(
-                    "erlang",
-                    "or",
+                // A bare binary or the `String` tag (BT-4228). Short-circuits
+                // (BT-6210): `erlang:or/2` evaluates both tests, which
+                // `bench_guard.escript` measures at +1..5 ns against ~0 ns for a
+                // `case`, and a bare binary is the common argument.
+                Guard::BinaryOrStringTag => form::case_of(
+                    form::call("erlang", "is_binary", [subject()]),
                     [
-                        form::call("erlang", "is_binary", [subject()]),
-                        guard_boolean_test(Guard::StringTag, &subject())
-                            .unwrap_or_else(|| unreachable!("StringTag has an expression form")),
+                        form::clause(
+                            [leaf::atom("true")],
+                            None,
+                            leaf::atom("true"),
+                            form::Layout::Flat,
+                        ),
+                        form::clause(
+                            [leaf::atom("false")],
+                            None,
+                            guard_boolean_test(Guard::StringTag, &subject()).unwrap_or_else(|| {
+                                unreachable!("StringTag has an expression form")
+                            }),
+                            form::Layout::Flat,
+                        ),
                     ],
+                    form::Layout::Flat,
                 ),
                 // `is_bitstring` and not `is_binary` (ADR 0141).
                 Guard::UnalignedBitstring => form::call(

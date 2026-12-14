@@ -2,13 +2,25 @@
 # argument type check. One class name per line; `#` starts a comment.
 #
 # A class PR adds its class here once the probe
-# (scripts/probes/stdlib_bad_args) and its valid-value pass cover the class's
+# (`scripts/probes/stdlib_bad_args`) and its valid-value pass cover the class's
 # parameters (decision 8a). The file is compiled in (include_str!), is read in
-# one place (`argument_guard.rs`), and is permanent: classes the probe does not
-# cover stay off it indefinitely.
+# one place (`class_is_guarded` in `argument_guard.rs`, next to this
+# file), and is permanent: classes the probe does not cover stay off it
+# indefinitely.
 #
-# It lists the migrated classes (Integer and Float: BT-6188); a class not
-# listed generates no check, so its `.core` is unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
-# and must not be listed.
+# The migrated classes, one PR each:
+#   BT-6210 (phase 5a): String, Symbol, Binary, Regex, Json, Digest (the probe
+#     covers all six, instance and class side).
+#   BT-6188 (phase 5b): Integer, Float (the `badarith` rows; the rest of their
+#     wording is BT-6212).
+# A class not listed generates no check, so its `.core` is unchanged. `native:`
+# actors (Subprocess, ReactiveSubprocess) are out of v1 and must not be listed.
+
+String
+Symbol
+Binary
+Regex
+Json
+Digest
 Integer
 Float

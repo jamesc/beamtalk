@@ -83,7 +83,7 @@ RemSelClsChild make
 // ===========================================================================
 
 [RemSelParent removeSelector: #thisSelectorWasNeverDefined] on: Error do: [:e | e kind]
-// => selector_not_found
+// => #selector_not_found
 
 [RemSelParent removeSelector: #thisSelectorWasNeverDefined] on: Error do: [:e | e hint]
 // => "Use includesSelector: or whichClassIncludesSelector: to check first, or removeSelector:ifAbsent: to supply a fallback."
@@ -94,7 +94,7 @@ RemSelParent includesSelector: #printString
 // => false
 
 [RemSelParent removeSelector: #printString] on: Error do: [:e | e kind]
-// => selector_not_found
+// => #selector_not_found
 
 // ===========================================================================
 // removeSelector:ifAbsent: — block value on absence, receiver on success
@@ -161,7 +161,7 @@ ext respondsTo: #shout
 // => false
 
 [ext shout] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // STDLIB-CLASS REMOVAL — installs in memory, no receiver-side refusal
@@ -191,10 +191,10 @@ _stdlibRemoveEntry isRemoveMethod
 // => true
 
 _stdlibRemoveEntry selector
-// => probe
+// => #probe
 
 _stdlibRemoveEntry side
-// => class
+// => #class
 
 _stdlibRemoveEntry isDurable
 // => true
@@ -218,7 +218,7 @@ Erlang maps get: #flushed with: _stdlibFlush
 // => false
 
 [RemoveSelectorStdlibFixture probe] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 RemoveSelectorStdlibFixture keep
 // => 1

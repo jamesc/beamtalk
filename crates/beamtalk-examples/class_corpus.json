@@ -888,12 +888,12 @@
       {
         "selector": "name",
         "signature": "name",
-        "doc": "Return the name of the receiver (class or metaclass) as a Symbol.\n\nDeclared on `Behaviour` so registry walks that hold the abstract\n`Behaviour` type (e.g. `SystemNavigation allClasses`, `superclassChain`)\ncan read the name without a dnu suppression. `Class` inherits this\ndirectly; `Metaclass` overrides it to append ` class` (e.g.\n`#'Integer class'`). The `className` primitive resolves the name for\nany class object.\n\n## Examples\n```beamtalk\nCounter name   // => Counter\nInteger name   // => Integer\n```"
+        "doc": "Return the name of the receiver (class or metaclass) as a Symbol.\n\nDeclared on `Behaviour` so registry walks that hold the abstract\n`Behaviour` type (e.g. `SystemNavigation allClasses`, `superclassChain`)\ncan read the name without a dnu suppression. `Class` inherits this\ndirectly; `Metaclass` overrides it to append ` class` (e.g.\n`#'Integer class'`). The `className` primitive resolves the name for\nany class object.\n\n## Examples\n```beamtalk\nCounter name   // => #Counter\nInteger name   // => #Integer\n```"
       },
       {
         "selector": ">>",
         "signature": ">> aSelector",
-        "doc": "Look up a method by selector, returning a CompiledMethod object,\nor nil if the selector is not found in the method dictionary.\n\nFollows Smalltalk-80 convention: `Behaviour >> #selector` returns a\nCompiledMethod with selector, source, and argument count metadata.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector         // => +\n(Integer >> #+) argumentCount    // => 1\nInteger >> #nonExistent          // => nil\n```"
+        "doc": "Look up a method by selector, returning a CompiledMethod object,\nor nil if the selector is not found in the method dictionary.\n\nFollows Smalltalk-80 convention: `Behaviour >> #selector` returns a\nCompiledMethod with selector, source, and argument count metadata.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector         // => #+\n(Integer >> #+) argumentCount    // => 1\nInteger >> #nonExistent          // => nil\n```"
       },
       {
         "selector": "superclass",
@@ -1220,7 +1220,7 @@
       {
         "selector": "serialize:",
         "signature": "serialize: term",
-        "doc": "Serialize any value to a binary (class method).\n\nConverts a Beamtalk value to its binary representation using\nErlang's external term format.\n\n## Examples\n```beamtalk\n(Binary serialize: 42) class name   // => Binary\n```",
+        "doc": "Serialize any value to a binary (class method).\n\nConverts a Beamtalk value to its binary representation using\nErlang's external term format.\n\n## Examples\n```beamtalk\n(Binary serialize: 42) class name   // => #Binary\n```",
         "class_side": true
       },
       {
@@ -1988,7 +1988,7 @@
   {
     "name": "Class",
     "superclass": "Behaviour",
-    "doc": "Class — A concrete class in the Beamtalk system.\n\nAdds name, class identity protocol on top of Behaviour.\nClass is sealed — users cannot subclass it.\n\nEvery class object (Counter, Integer, Actor, etc.) is an instance of Class\nfor dispatch purposes. When a class-side message is not found in user-defined\nclass methods, dispatch walks the Class → Behaviour → Object chain.\n\n## Examples\n```beamtalk\nCounter name         // => Counter\nCounter printString  // => \"Counter\"\nCounter isClass      // => true\n```",
+    "doc": "Class — A concrete class in the Beamtalk system.\n\nAdds name, class identity protocol on top of Behaviour.\nClass is sealed — users cannot subclass it.\n\nEvery class object (Counter, Integer, Actor, etc.) is an instance of Class\nfor dispatch purposes. When a class-side message is not found in user-defined\nclass methods, dispatch walks the Class → Behaviour → Object chain.\n\n## Examples\n```beamtalk\nCounter name         // => #Counter\nCounter printString  // => \"Counter\"\nCounter isClass      // => true\n```",
     "methods": [
       "printString",
       "isClass",
@@ -2410,7 +2410,7 @@
   {
     "name": "CompiledMethod",
     "superclass": "Value",
-    "doc": "CompiledMethod — Method introspection object.\n\nCompiledMethod objects are created by the `>>` operator and enable\nmethod introspection in Beamtalk. CompiledMethod is a value type\n(tagged map) — not instantiable via `new`.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector       // => +\n(Integer >> #+) argumentCount  // => 1\n```",
+    "doc": "CompiledMethod — Method introspection object.\n\nCompiledMethod objects are created by the `>>` operator and enable\nmethod introspection in Beamtalk. CompiledMethod is a value type\n(tagged map) — not instantiable via `new`.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector       // => #+\n(Integer >> #+) argumentCount  // => 1\n```",
     "methods": [
       "selector",
       "source",
@@ -2424,7 +2424,7 @@
       {
         "selector": "selector",
         "signature": "selector",
-        "doc": "Return the method selector as a symbol.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector       // => +\n```"
+        "doc": "Return the method selector as a symbol.\n\n## Examples\n```beamtalk\n(Integer >> #+) selector       // => #+\n```"
       },
       {
         "selector": "source",
@@ -2444,7 +2444,7 @@
       {
         "selector": "origin",
         "signature": "origin",
-        "doc": "Return the protocol this method was flattened from (ADR 0127 §12), or\nnil for a method the class wrote itself.\n\n## Examples\n```beamtalk\n(Integer >> #+) origin        // => nil\n(DateTime >> #between:and:) origin  // => Comparable  // once uses: Comparable is flattened\n```"
+        "doc": "Return the protocol this method was flattened from (ADR 0127 §12), or\nnil for a method the class wrote itself.\n\n## Examples\n```beamtalk\n(Integer >> #+) origin        // => nil\n(DateTime >> #between:and:) origin  // => #Comparable  // once uses: Comparable is flattened\n```"
       },
       {
         "selector": "printString",
@@ -3536,12 +3536,12 @@
       {
         "selector": "errorClass",
         "signature": "errorClass",
-        "doc": "Return the name of the class where the error occurred, as a Symbol\n(like `kind` and `selector`). Send `asString` for a String. Answers\n`nil` when no class was recorded (e.g. a raw Erlang `throw`/`exit`).\n\n## Examples\n```beamtalk\n[42 unknownMsg] on: Exception do: [:e | e errorClass]   // => Integer\n[42 unknownMsg] on: Exception do: [:e | e errorClass asString]   // => \"Integer\"\n```"
+        "doc": "Return the name of the class where the error occurred, as a Symbol\n(like `kind` and `selector`). Send `asString` for a String. Answers\n`nil` when no class was recorded (e.g. a raw Erlang `throw`/`exit`).\n\n## Examples\n```beamtalk\n[42 unknownMsg] on: Exception do: [:e | e errorClass]   // => #Integer\n[42 unknownMsg] on: Exception do: [:e | e errorClass asString]   // => \"Integer\"\n```"
       },
       {
         "selector": "reason",
         "signature": "reason",
-        "doc": "Return the underlying Erlang error term, or nil if none was recorded.\n\nSet when this exception wraps a raw Erlang `error`/`exit`/`throw`\n(e.g. `badarith`, `{badkey, K}`) or the `Reason` of an `{error, Reason}`\nreturned from an FFI call (ADR 0076), so handlers can match on the term\nitself (`#closed` vs `#econnreset`) instead of string-comparing\n`message`. Stdlib natives follow one rule (BT-3970, BT-4236): a\nfailure that comes from Erlang/OTP records its term, and classifying it\ninto a `kind` never drops it, so a missing file is `#file_not_found` and\nits reason is `#enoent`. Failures that start in Beamtalk (`Error signal:`,\n`self error:`, argument validation) record no term and return nil;\n`signal:reason:` records the given term. `Result unwrap` on a plain\nerror value answers that value. FFI results pass through the usual\nboundary coercions first (an Erlang charlist reason arrives as a String,\na bare `error` return as nil). Declared `Object | Nil` because an FFI\n`{error, R}` can carry any term.\n\n## Examples\n```beamtalk\n(Erlang string to_integer: \"abc\") error reason   // => no_integer\n[#(1, \"x\") sum] on: TypeError do: [:e | e reason] // => badarith\n[Error signal: \"boom\"] on: Error do: [:e | e reason] // => nil\n(File readAll: \"missing.txt\") error reason            // => enoent\n```"
+        "doc": "Return the underlying Erlang error term, or nil if none was recorded.\n\nSet when this exception wraps a raw Erlang `error`/`exit`/`throw`\n(e.g. `badarith`, `{badkey, K}`) or the `Reason` of an `{error, Reason}`\nreturned from an FFI call (ADR 0076), so handlers can match on the term\nitself (`#closed` vs `#econnreset`) instead of string-comparing\n`message`. Stdlib natives follow one rule (BT-3970, BT-4236): a\nfailure that comes from Erlang/OTP records its term, and classifying it\ninto a `kind` never drops it, so a missing file is `#file_not_found` and\nits reason is `#enoent`. Failures that start in Beamtalk (`Error signal:`,\n`self error:`, argument validation) record no term and return nil;\n`signal:reason:` records the given term. `Result unwrap` on a plain\nerror value answers that value. FFI results pass through the usual\nboundary coercions first (an Erlang charlist reason arrives as a String,\na bare `error` return as nil). Declared `Object | Nil` because an FFI\n`{error, R}` can carry any term.\n\n## Examples\n```beamtalk\n(Erlang string to_integer: \"abc\") error reason   // => #no_integer\n[#(1, \"x\") sum] on: TypeError do: [:e | e reason] // => #badarith\n[Error signal: \"boom\"] on: Error do: [:e | e reason] // => nil\n(File readAll: \"missing.txt\") error reason            // => #enoent\n```"
       },
       {
         "selector": "details",
@@ -3587,7 +3587,7 @@
       {
         "selector": "signal:reason:",
         "signature": "signal: msg reason: reason",
-        "doc": "Create and raise a new exception with a message and a reason term (BT-4159).\n\n`reason` can be any value (a Symbol, a Tuple, ...). Handlers read it back\nwith `reason`, and it survives propagation across processes. Uncaught\nreports include it. Use it when callers need machine-readable data (an\nOTP-style reason) rather than only a message string. For an `Error`,\n`Error signal: msg reason: term` is the equivalent of `self error:` with a\nreason; there is no separate `error:reason:`.\n\n## Examples\n```beamtalk\n[Error signal: \"closed\" reason: #econnreset] on: Error do: [:e | e reason]   // => econnreset\n```",
+        "doc": "Create and raise a new exception with a message and a reason term (BT-4159).\n\n`reason` can be any value (a Symbol, a Tuple, ...). Handlers read it back\nwith `reason`, and it survives propagation across processes. Uncaught\nreports include it. Use it when callers need machine-readable data (an\nOTP-style reason) rather than only a message string. For an `Error`,\n`Error signal: msg reason: term` is the equivalent of `self error:` with a\nreason; there is no separate `error:reason:`.\n\n## Examples\n```beamtalk\n[Error signal: \"closed\" reason: #econnreset] on: Error do: [:e | e reason]   // => #econnreset\n```",
         "class_side": true
       },
       {
@@ -4229,7 +4229,7 @@
   {
     "name": "Inspector",
     "superclass": "Object",
-    "doc": "Inspector — a live, immutable cursor for navigating into a single object\n(ADR 0095).\n\nWhere the three navigators (`SystemNavigation`, `ProcessNavigation`,\n`AnnouncementNavigation`) each enumerate a *system-wide collection*, an\n`Inspector` is a **cursor over one object** that drills *into* it — the\nBeamtalk equivalent of a Pharo Inspector. `Inspector on: anObject` returns a\ncursor; `fields` lists its drillable `InspectorField` records; `at:` drills\ninto one field, returning a new child cursor; `parent`/`root`/`path` walk the\ndrill chain; `refresh` re-captures a fresh snapshot of the same subject.\n\n`Inspector on: anObject` is the explicit entry point; `anObject inspect` is\nthe shorthand (ADR 0095 Phase 3, BT-2504, repurposed `inspect` from `String`\nto `Inspector`). The MCP/browser surfaces render `asDictionaries` /\n`asDictionary` (the typed wire form); the REPL renders `printString`.\n\n**The cursor is immutable.** Every navigation message returns a *new*\n`Inspector` — `at:` returns a child cursor (with `parent` set), `refresh`\nreturns a cursor on a freshly-captured snapshot. Nothing mutates in place, so\na UI can hold several cursors at once.\n\n**`kind`-polymorphic, one class.** A single `Inspector` carries a `kind` tag\n(`#value` structural, `#actor` snapshot) rather than a subclass per kind —\nthe same fork ADR 0092's `SupervisionNode` settled. v1 covers `#value` (pure\nstructural traversal of a `Value`'s `field:` slots, ADR 0094 sort order) and\n`#actor` (a lazy, timeout-guarded `sys:get_state` snapshot of an `Actor`'s\nstate). A wedged, dead, or non-`sys` actor degrades to a single\n`InspectorField name: #status value: #unavailable` — never a crash.\n(`#collection`/`#foreign` and value `evaluate:` are later phases, ADR 0095\n§6–§7.)\n\n`Inspector` is a `sealed typed Object subclass`: a live cursor handle, like\nthe navigators. Its carried state (subject, kind, snapshot, parent, path)\nlives in a runtime-minted handle — not in declarable `field:` slots (an\nObject subclass has none, ADR 0067) — and is read back through the\n`beamtalk_inspector` shim. The *records* it returns (`InspectorField`) are\nthe `Value`s.\n\n## Examples\n```beamtalk\ni := Inspector on: (Point x: 3 y: 4)\ni kind            // => value\ni fields size     // => 2\n(i at: #x) unwrap subject   // => 3\ni path            // => #()\n```",
+    "doc": "Inspector — a live, immutable cursor for navigating into a single object\n(ADR 0095).\n\nWhere the three navigators (`SystemNavigation`, `ProcessNavigation`,\n`AnnouncementNavigation`) each enumerate a *system-wide collection*, an\n`Inspector` is a **cursor over one object** that drills *into* it — the\nBeamtalk equivalent of a Pharo Inspector. `Inspector on: anObject` returns a\ncursor; `fields` lists its drillable `InspectorField` records; `at:` drills\ninto one field, returning a new child cursor; `parent`/`root`/`path` walk the\ndrill chain; `refresh` re-captures a fresh snapshot of the same subject.\n\n`Inspector on: anObject` is the explicit entry point; `anObject inspect` is\nthe shorthand (ADR 0095 Phase 3, BT-2504, repurposed `inspect` from `String`\nto `Inspector`). The MCP/browser surfaces render `asDictionaries` /\n`asDictionary` (the typed wire form); the REPL renders `printString`.\n\n**The cursor is immutable.** Every navigation message returns a *new*\n`Inspector` — `at:` returns a child cursor (with `parent` set), `refresh`\nreturns a cursor on a freshly-captured snapshot. Nothing mutates in place, so\na UI can hold several cursors at once.\n\n**`kind`-polymorphic, one class.** A single `Inspector` carries a `kind` tag\n(`#value` structural, `#actor` snapshot) rather than a subclass per kind —\nthe same fork ADR 0092's `SupervisionNode` settled. v1 covers `#value` (pure\nstructural traversal of a `Value`'s `field:` slots, ADR 0094 sort order) and\n`#actor` (a lazy, timeout-guarded `sys:get_state` snapshot of an `Actor`'s\nstate). A wedged, dead, or non-`sys` actor degrades to a single\n`InspectorField name: #status value: #unavailable` — never a crash.\n(`#collection`/`#foreign` and value `evaluate:` are later phases, ADR 0095\n§6–§7.)\n\n`Inspector` is a `sealed typed Object subclass`: a live cursor handle, like\nthe navigators. Its carried state (subject, kind, snapshot, parent, path)\nlives in a runtime-minted handle — not in declarable `field:` slots (an\nObject subclass has none, ADR 0067) — and is read back through the\n`beamtalk_inspector` shim. The *records* it returns (`InspectorField`) are\nthe `Value`s.\n\n## Examples\n```beamtalk\ni := Inspector on: (Point x: 3 y: 4)\ni kind            // => #value\ni fields size     // => 2\n(i at: #x) unwrap subject   // => 3\ni path            // => #()\n```",
     "methods": [
       "subject",
       "kind",
@@ -4257,7 +4257,7 @@
       {
         "selector": "kind",
         "signature": "kind",
-        "doc": "The subject kind: `#value` (structural), `#actor` (snapshot),\n`#collection` (windowed elements/associations, ADR 0095 §6), or `#foreign`\n(a non-Beamtalk OTP process, ADR 0095 §3).\n\n## Examples\n```beamtalk\naCounter := Counter spawn\n(Inspector on: (Point x: 3 y: 4)) kind   // => value\n(Inspector on: aCounter) kind            // => actor\n(Inspector on: #(1, 2, 3)) kind          // => collection\n```"
+        "doc": "The subject kind: `#value` (structural), `#actor` (snapshot),\n`#collection` (windowed elements/associations, ADR 0095 §6), or `#foreign`\n(a non-Beamtalk OTP process, ADR 0095 §3).\n\n## Examples\n```beamtalk\naCounter := Counter spawn\n(Inspector on: (Point x: 3 y: 4)) kind   // => #value\n(Inspector on: aCounter) kind            // => #actor\n(Inspector on: #(1, 2, 3)) kind          // => #collection\n```"
       },
       {
         "selector": "fields",
@@ -4287,12 +4287,12 @@
       {
         "selector": "parent",
         "signature": "parent",
-        "doc": "The cursor this one was drilled from, or `nil` at the root.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild parent kind   // => value\n```"
+        "doc": "The cursor this one was drilled from, or `nil` at the root.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild parent kind   // => #value\n```"
       },
       {
         "selector": "root",
         "signature": "root",
-        "doc": "The top of this drill chain — the cursor with no `parent`.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild root kind   // => value\n```"
+        "doc": "The top of this drill chain — the cursor with no `parent`.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild root kind   // => #value\n```"
       },
       {
         "selector": "path",
@@ -4337,7 +4337,7 @@
   {
     "name": "InspectorField",
     "superclass": "Value",
-    "doc": "InspectorField — an immutable record for one drillable field of an inspected\nobject (ADR 0095 §2).\n\nAn `InspectorField` is a frozen, point-in-time fact about a single slot,\nelement, or association of the object an `Inspector` is focused on: its name\n(the navigation key), a display `label`, the field's `value`, the field\n`kind`, and whether the value is itself drillable. Fields are minted by the\nruntime shim (`beamtalk_inspector`) when an `Inspector` derives its fields,\nand never mutate — to observe change, `refresh` the cursor for a new snapshot.\n\nThe **read-vs-mutate rule** (ADR 0092 §3a, applied identically): an\n`InspectorField` is a frozen fact and read-only. To *change* something you\ndiscovered, cross back to the live object and send it a message. This keeps\nthe Object/Value split consistent with the three navigators — cursors\n(`Inspector`, `SystemNavigation`, …) are `Object`; snapshot records\n(`InspectorField`, `SupervisionNode`, `SubscriptionNode`) are `Value`.\n\n## Examples\n```beamtalk\nfield := (Inspector on: (Point x: 3 y: 4)) fields first\nfield name        // => x\nfield label       // => \"x\"\nfield value       // => 3\nfield kind        // => slot\nfield drillable   // => false  // 3 is a leaf scalar\n```",
+    "doc": "InspectorField — an immutable record for one drillable field of an inspected\nobject (ADR 0095 §2).\n\nAn `InspectorField` is a frozen, point-in-time fact about a single slot,\nelement, or association of the object an `Inspector` is focused on: its name\n(the navigation key), a display `label`, the field's `value`, the field\n`kind`, and whether the value is itself drillable. Fields are minted by the\nruntime shim (`beamtalk_inspector`) when an `Inspector` derives its fields,\nand never mutate — to observe change, `refresh` the cursor for a new snapshot.\n\nThe **read-vs-mutate rule** (ADR 0092 §3a, applied identically): an\n`InspectorField` is a frozen fact and read-only. To *change* something you\ndiscovered, cross back to the live object and send it a message. This keeps\nthe Object/Value split consistent with the three navigators — cursors\n(`Inspector`, `SystemNavigation`, …) are `Object`; snapshot records\n(`InspectorField`, `SupervisionNode`, `SubscriptionNode`) are `Value`.\n\n## Examples\n```beamtalk\nfield := (Inspector on: (Point x: 3 y: 4)) fields first\nfield name        // => #x\nfield label       // => \"x\"\nfield value       // => 3\nfield kind        // => #slot\nfield drillable   // => false  // 3 is a leaf scalar\n```",
     "methods": [
       "isLeaf",
       "printString"
@@ -5310,7 +5310,7 @@
   {
     "name": "Metaclass",
     "superclass": "Class",
-    "doc": "Metaclass — The class of all metaclass objects in the Beamtalk system.\n\nImplements the full metaclass protocol (ADR 0036). Every class Foo has\na corresponding metaclass `Foo class`, which is an instance of Metaclass.\nMetaclass is sealed — users cannot subclass it.\n\n## Metaclass Tower\n\n```\nCounter class class        => Metaclass  (instance of Metaclass)\nMetaclass class class      => Metaclass class  (self-grounding fixed point)\nCounter class superclass   => Actor class      (parallel hierarchy)\n```\n\n## Examples\n```beamtalk\n42 class class isMeta           // => true\n42 class class name             // => Integer class\n42 class class thisClass        // => Integer\nMetaclass class class == Metaclass class  // => true\n```",
+    "doc": "Metaclass — The class of all metaclass objects in the Beamtalk system.\n\nImplements the full metaclass protocol (ADR 0036). Every class Foo has\na corresponding metaclass `Foo class`, which is an instance of Metaclass.\nMetaclass is sealed — users cannot subclass it.\n\n## Metaclass Tower\n\n```\nCounter class class        => Metaclass  (instance of Metaclass)\nMetaclass class class      => Metaclass class  (self-grounding fixed point)\nCounter class superclass   => Actor class      (parallel hierarchy)\n```\n\n## Examples\n```beamtalk\n42 class class isMeta           // => true\n42 class class name             // => #Integer class\n42 class class thisClass        // => Integer\nMetaclass class class == Metaclass class  // => true\n```",
     "methods": [
       "isMeta",
       "isClass",
@@ -5351,7 +5351,7 @@
       {
         "selector": "name",
         "signature": "name",
-        "doc": "Return the name of this metaclass as a Symbol (e.g. `#'Integer class'`).\n\nOverrides `Behaviour>>name` to append ` class`, matching the symbol the\nruntime registers the metaclass under. Returns a `Symbol` so the contract\nstays consistent with `Class`/`Behaviour` name (both `Symbol`).\n\n## Examples\n```beamtalk\n42 class class name   // => Integer class\n```"
+        "doc": "Return the name of this metaclass as a Symbol (e.g. `#'Integer class'`).\n\nOverrides `Behaviour>>name` to append ` class`, matching the symbol the\nruntime registers the metaclass under. Returns a `Symbol` so the contract\nstays consistent with `Class`/`Behaviour` name (both `Symbol`).\n\n## Examples\n```beamtalk\n42 class class name   // => #Integer class\n```"
       },
       {
         "selector": "printString",
@@ -5500,7 +5500,7 @@
       {
         "selector": "named:",
         "signature": "named: aName",
-        "doc": "A Node value for `aName`. Pure: validates the `name@host` shape only and\nnever touches the network. A malformed name answers an error Result with\n`kind = invalid_node_name`.\n\n## Examples\n```beamtalk\n(Node named: #'worker@localhost') unwrap name  // => worker@localhost\n(Node named: #nohost) error kind              // => invalid_node_name\n```",
+        "doc": "A Node value for `aName`. Pure: validates the `name@host` shape only and\nnever touches the network. A malformed name answers an error Result with\n`kind = invalid_node_name`.\n\n## Examples\n```beamtalk\n(Node named: #'worker@localhost') unwrap name  // => #worker@localhost\n(Node named: #nohost) error kind              // => #invalid_node_name\n```",
         "class_side": true
       },
       {
@@ -5797,7 +5797,7 @@
       {
         "selector": "inspect",
         "signature": "inspect",
-        "doc": "Open a navigable `Inspector` cursor on the receiver.\n\n**ADR 0095 Phase 3 (BT-2504).** `inspect` is repurposed from `-> String`\n(the ADR-0094 deferral) to the verb that *produces* an `Inspector` — a\nlive, immutable cursor for drilling into the object (`Inspector on: self`).\n`anObject inspect` is the shorthand; `Inspector on: anObject` is the\nexplicit spelling. The cursor exposes `fields`/`at:`/`path`/`refresh`/\n`printString` (an indented text tree) and `asDictionaries` (the MCP/browser\nwire form); see `Inspector`.\n\nThis is a **breaking change**: code that used `inspect` for its old\n`String` result must switch to `printString` (the structural Debug string,\nADR 0094) — a transitional lint flags `inspect` used directly in `++`/\nstring position.\n\n## Examples\n```beamtalk\n42 inspect kind                  // => value\n(Point x: 3 y: 4) inspect fields size   // => 2\n(Point x: 3 y: 4) printString    // => \"Point(x: 3, y: 4)\"  // the old inspect string\n```"
+        "doc": "Open a navigable `Inspector` cursor on the receiver.\n\n**ADR 0095 Phase 3 (BT-2504).** `inspect` is repurposed from `-> String`\n(the ADR-0094 deferral) to the verb that *produces* an `Inspector` — a\nlive, immutable cursor for drilling into the object (`Inspector on: self`).\n`anObject inspect` is the shorthand; `Inspector on: anObject` is the\nexplicit spelling. The cursor exposes `fields`/`at:`/`path`/`refresh`/\n`printString` (an indented text tree) and `asDictionaries` (the MCP/browser\nwire form); see `Inspector`.\n\nThis is a **breaking change**: code that used `inspect` for its old\n`String` result must switch to `printString` (the structural Debug string,\nADR 0094) — a transitional lint flags `inspect` used directly in `++`/\nstring position.\n\n## Examples\n```beamtalk\n42 inspect kind                  // => #value\n(Point x: 3 y: 4) inspect fields size   // => 2\n(Point x: 3 y: 4) printString    // => \"Point(x: 3, y: 4)\"  // the old inspect string\n```"
       },
       {
         "selector": "yourself",
@@ -6387,12 +6387,12 @@
       },
       {
         "selector": "perform:withArguments:",
-        "signature": "perform: selector withArguments: arguments",
+        "signature": "perform: selector withArguments: args",
         "doc": "Send a message dynamically with an arguments list.\n\nSent to a class, the class method runs in the caller's process, exactly\nas the same send written out would, for every selector that is not\nprocess-bound (`new`, `spawn`, `startLink`, ...; ADR 0142, ADR 0153).\n\n## Examples\n```beamtalk\n42 perform: #abs withArguments: #()   // => 42\n```"
       },
       {
         "selector": "perform:withArguments:timeout:",
-        "signature": "perform: selector withArguments: arguments timeout: timeoutMs",
+        "signature": "perform: selector withArguments: args timeout: timeoutMs",
         "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) applies to the gen_server:call\nwhen the receiver is an actor. For value types, timeout is ignored.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
       }
     ],
@@ -6776,7 +6776,7 @@
       {
         "selector": "error",
         "signature": "error",
-        "doc": "The error reason. Raises if this is an ok Result.\n\nPrefer `ifOk:ifError:` or `mapError:` for safe access.\n\n## Examples\n```beamtalk\n(Result error: #x) error  // => x\n(Result ok: 42) error     // => ERROR: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:\n```"
+        "doc": "The error reason. Raises if this is an ok Result.\n\nPrefer `ifOk:ifError:` or `mapError:` for safe access.\n\n## Examples\n```beamtalk\n(Result error: #x) error  // => #x\n(Result ok: 42) error     // => ERROR: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:\n```"
       },
       {
         "selector": "valueOr:",
@@ -6811,7 +6811,7 @@
       {
         "selector": "ifError:",
         "signature": "ifError: block",
-        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```"
+        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => #oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```"
       },
       {
         "selector": "ifOk:ifError:",
@@ -7609,7 +7609,7 @@
       {
         "selector": "asAtom",
         "signature": "asAtom",
-        "doc": "Convert the string to an atom (Symbol).\n\n## Examples\n```beamtalk\n\"hello\" asAtom              // => hello\n```"
+        "doc": "Convert the string to an atom (Symbol).\n\n## Examples\n```beamtalk\n\"hello\" asAtom              // => #hello\n```"
       },
       {
         "selector": "asList",
@@ -8367,7 +8367,7 @@
       {
         "selector": "asAtom",
         "signature": "asAtom",
-        "doc": "Convert the symbol to an atom (returns self).\n\n## Examples\n```beamtalk\n#hello asAtom          // => hello\n```"
+        "doc": "Convert the symbol to an atom (returns self).\n\n## Examples\n```beamtalk\n#hello asAtom          // => #hello\n```"
       },
       {
         "selector": "asBlock",
@@ -8382,37 +8382,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```"
+        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```"
+        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```"
+        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```"
+        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```"
+        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```"
+        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```"
+        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "displayString",

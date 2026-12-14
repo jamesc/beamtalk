@@ -35,14 +35,14 @@ worker onExit: [:reason | infoRecorder record: reason]
 
 // A message the catch-all arm handles is harmless: the server keeps running.
 Erlang erlang send: worker pid msg: #hello
-// => hello
+// => #hello
 
 worker getCount
 // => 1
 
 // A message whose arm raises crashes the server.
 Erlang erlang send: worker pid msg: #crash
-// => crash
+// => #crash
 
 // Poll until the onExit: observer has recorded the reason. Bounded at ~1s
 // (50 iterations x 20ms) to fail fast rather than hang on wall-clock time.
@@ -70,7 +70,7 @@ runner onExit: [:reason | castRecorder record: reason]
 // => _
 
 runner ping
-// => pong
+// => #pong
 
 runner explode!
 // => nil
@@ -98,7 +98,7 @@ firstPid := first pid
 // => _
 
 Erlang erlang send: firstPid msg: #crash
-// => crash
+// => #crash
 
 // Poll until the supervisor has restarted the child under a new pid
 // (`which:` is an error while the child is between incarnations).
@@ -126,7 +126,7 @@ sup stop
 // => nil
 
 infoRecorder stop
-// => ok
+// => #ok
 
 castRecorder stop
-// => ok
+// => #ok

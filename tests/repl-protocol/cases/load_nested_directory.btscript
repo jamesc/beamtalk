@@ -49,4 +49,4 @@ w getCount
 // => 1
 
 w stop
-// => ok
+// => #ok

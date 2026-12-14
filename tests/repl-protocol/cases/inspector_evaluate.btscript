@@ -67,7 +67,7 @@ big fields size
 // `anObject inspect` is the shorthand for `Inspector on: anObject` and returns
 // an Inspector cursor (the breaking repurpose from `-> String`).
 (Point x: 3 y: 4) inspect kind
-// => value
+// => #value
 
 (Point x: 3 y: 4) inspect fields size
 // => 2
@@ -103,7 +103,7 @@ p := (Point x: 3 y: 4) inspect
 // => _
 
 p kind
-// => value
+// => #value
 
 // printString renders the class-headed text tree with immediate fields.
 p printString includesSubstring: "Inspector(Point)"
@@ -135,7 +135,7 @@ ci := c inspect
 // => _
 
 ci kind
-// => actor
+// => #actor
 
 ci printString includesSubstring: "value: 2"
 // => true
@@ -153,4 +153,4 @@ ci refresh printString includesSubstring: "value: 3"
 
 // asDictionary envelope reports the cursor kind for the MCP/browser surfaces.
 (c inspect asDictionary) at: #kind
-// => actor
+// => #actor

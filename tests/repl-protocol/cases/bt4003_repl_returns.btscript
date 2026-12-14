@@ -23,7 +23,7 @@ w
 // => 3
 
 [w < 30] whileTrue: [w := w + 1. w == 7 ifTrue: [^#done]]
-// => done
+// => #done
 
 w
 // => 7
@@ -72,7 +72,7 @@ k
 // => 4
 
 [1 / 0] on: Error do: [:e | ^#caught]. k := 0
-// => caught
+// => #caught
 
 [^55] ensure: [0]. k := 0
 // => 55

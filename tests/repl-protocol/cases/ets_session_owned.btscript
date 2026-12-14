@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6225: a named Ets table made in one REPL evaluation stays usable in the
+// next one (it belongs to the session, not to the short-lived eval worker).
+// Needs the REPL protocol: BUnit runs in one process and cannot see the bug.
+
+t := Ets new: #bt6225Session type: #set
+// => _
+
+t at: #a put: 1
+// => _
+
+t at: #a
+// => 1
+
+(Ets named: #bt6225Session) at: #a
+// => 1
+
+t delete
+// => _

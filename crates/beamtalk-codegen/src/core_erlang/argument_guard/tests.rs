@@ -5,8 +5,8 @@
 //!
 //! The prologue is emitted from the method-head emitters, outside `ThreadedIr`,
 //! so ADR 0111's `verify()` does not see it; this module is its own check. The
-//! shipped allowlist is not a test input: every test puts its own class on the
-//! list with [`fault::with_argument_guard_classes`].
+//! shipped allowlist is not the subject here: the tests do not depend on it, so each installs a
+//! test class with [`fault::with_argument_guard_classes`].
 //!
 //! * `.core` shape: a prologue is a chain of `case`s over total tests, each
 //!   failing arm one `raise_arg_type/6`, and **removing exactly that text gives
@@ -474,4 +474,143 @@ fn bench_modules() {
         std::fs::create_dir_all(&out).unwrap();
         erlc(&out, "bt@stdlib@guard_probe", &core);
     }
+}
+
+/// The `TAG value@@` entry of the actor driver's output, whitespace collapsed.
+/// An entry ends at `@@` because the actor's crash report (a cast) is logged
+/// between entries.
+fn tagged_value(text: &str, tag: &str) -> String {
+    let flat_text = flat(text);
+    let start = flat_text
+        .find(&format!("{tag} "))
+        .unwrap_or_else(|| panic!("no {tag} in\n{text}"))
+        + tag.len()
+        + 1;
+    let rest = &flat_text[start..];
+    let end = rest
+        .find("@@")
+        .unwrap_or_else(|| panic!("{tag} unterminated in\n{text}"));
+    rest[..end].trim().to_string()
+}
+
+/// The Erlang driver of the actor test: one `TAG value@@` line per send.
+const ACTOR_SCRIPT: &str = r#"
+{ok, _} = application:ensure_all_started(beamtalk_stdlib),
+Shape = fun(#{error := E} = Ex) -> {maps:get('$beamtalk_class', Ex), E}; (Other) -> {raw, Other} end,
+Spawn = fun() -> 'bt@stdlib@guard_probe':spawn() end,
+Sync = fun(Obj, Sel, Args) -> try beamtalk_message_dispatch:send(Obj, Sel, Args), none catch error:Ex -> Shape(Ex) end end,
+Cast = fun(Sel) ->
+    {beamtalk_object, _, _, P} = Obj = Spawn(),
+    Mon = erlang:monitor(process, P),
+    ok = beamtalk_message_dispatch:cast(Obj, Sel, [<<"x">>]),
+    receive {'DOWN', Mon, _, _, {Ex, _Stack}} -> Shape(Ex); {'DOWN', Mon, _, _, Why} -> {raw, Why} after 5000 -> {raw, no_exit} end
+end,
+Bad = <<"x">>,
+A = Spawn(),
+io:format("SYNC_PROLOGUE ~0p@@~n", [Sync(A, 'add:', [Bad])]),
+io:format("SYNC_BODY ~0p@@~n", [Sync(A, 'bodyAdd:', [Bad])]),
+%% The actor carries on after a sync error, and the failed call changed nothing.
+io:format("SURVIVES ~0p@@~n", [beamtalk_message_dispatch:send(A, 'add:', [2])]),
+io:format("PERFORM_PROLOGUE ~0p@@~n", [Sync(A, 'perform:withArguments:', ['add:', [Bad]])]),
+io:format("PERFORM_BODY ~0p@@~n", [Sync(A, 'perform:withArguments:', ['bodyAdd:', [Bad]])]),
+io:format("PERFORM_TIMEOUT_PROLOGUE ~0p@@~n", [Sync(A, 'perform:withArguments:timeout:', ['add:', [Bad], 1000])]),
+io:format("PERFORM_TIMEOUT_BODY ~0p@@~n", [Sync(A, 'perform:withArguments:timeout:', ['bodyAdd:', [Bad], 1000])]),
+io:format("PERFORM_OK ~0p@@~n", [beamtalk_message_dispatch:send(A, 'perform:withArguments:', ['add:', [3]])]),
+io:format("CAST_PROLOGUE ~0p@@~n", [Cast('add:')]),
+io:format("CAST_BODY ~0p@@~n", [Cast('bodyAdd:')]),
+io:format("DONE~n"), halt().
+"#;
+
+/// ADR 0160 decision 2, BT-6227: the prologue runs inside the actor process, so
+/// its error must reach the caller in the shape of an error the method body
+/// raises, across every send boundary Beamtalk code has: a sync send (`.`), a
+/// cast (`!`, where the error is the actor's exit reason, ADR 0134) and
+/// `perform:`/`perform:withArguments:`. A future is not a send shape of
+/// Beamtalk code (BT-5909); `beamtalk_actor:async_send/4` is FFI-only and the
+/// generated `handle_cast` never settles a future, with or without a prologue.
+///
+/// The probe is a test-only allowlisted class (`GuardProbe`; the shipped list
+/// stays empty). `add:` is guarded by the prologue; `bodyAdd:` is unguarded and
+/// raises, from its body, the same `raise_arg_type` for selector `add:`, so
+/// the two errors are comparable field by field (class, kind, selector,
+/// wording, hint and details).
+#[test]
+fn an_actor_prologue_error_reaches_the_caller_in_the_shape_of_a_body_raised_one() {
+    let require = std::env::var_os("BEAMTALK_REQUIRE_RUNTIME").is_some();
+    if !erlc_available() {
+        return;
+    }
+    // Every dependency of the started `beamtalk_stdlib` application (telemetry, ...), not
+    // only the runtime: this test boots the application.
+    let ebins: Vec<PathBuf> = runtime_ebins()
+        .first()
+        .and_then(|e| e.parent()?.parent().map(Path::to_path_buf))
+        .map(|lib| {
+            std::fs::read_dir(lib)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path().join("ebin"))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    let stdlib_ebin = repo_root().join("runtime/apps/beamtalk_stdlib/ebin");
+    if ebins.is_empty() || !stdlib_ebin.join("bt@stdlib@actor.beam").is_file() {
+        assert!(
+            !require,
+            "BEAMTALK_REQUIRE_RUNTIME set but the runtime or stdlib ebins are missing"
+        );
+        eprintln!("runtime not built; skipping");
+        return;
+    }
+    let src = "Actor subclass: GuardProbe\n  state: total :: Integer = 0\n  add: n :: Integer -> Integer =>\n    self.total := self.total + n\n    self.total\n  bodyAdd: n -> Integer =>\n    Erlang beamtalk_error raise_arg_type: #GuardProbe sel: #add: n: 1 p: #n e: #Integer v: n\n";
+    let dir = std::env::temp_dir().join(format!("bt6227-actor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    erlc(&dir, "bt@stdlib@guard_probe", &guarded(src));
+    // `Shape` is the part of an error the caller sees, without the stack.
+    let mut cmd = Command::new("erl");
+    cmd.arg("-noshell").arg("-pa").arg(&dir);
+    for e in ebins.iter().chain([&stdlib_ebin]) {
+        cmd.arg("-pa").arg(e);
+    }
+    let out = cmd
+        .arg("-eval")
+        .arg(ACTOR_SCRIPT)
+        .output()
+        .expect("erl runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        text.contains("DONE"),
+        "erl did not finish:\n{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value = |tag: &str| tagged_value(&text, tag);
+    let wording = "Argument 1 of 'add:' on GuardProbe expects Integer, got Binary";
+    let sync = value("SYNC_PROLOGUE");
+    assert!(
+        sync.contains("'TypeError'") && sync.contains("type_error"),
+        "{text}"
+    );
+    assert!(sync.contains(wording), "{text}");
+    assert!(sync.contains("parameter => n"), "{text}");
+    for (prologue, body) in [
+        ("SYNC_PROLOGUE", "SYNC_BODY"),
+        ("PERFORM_PROLOGUE", "PERFORM_BODY"),
+        ("PERFORM_TIMEOUT_PROLOGUE", "PERFORM_TIMEOUT_BODY"),
+        ("CAST_PROLOGUE", "CAST_BODY"),
+    ] {
+        assert_eq!(
+            value(prologue),
+            value(body),
+            "{prologue} and {body} differ:\n{text}"
+        );
+        assert!(value(prologue).contains(wording), "{prologue}: {text}");
+    }
+    // The failed sync call left the state alone (0 + 2), and a right argument
+    // still works through `perform:` (2 + 3).
+    assert_eq!(value("SURVIVES"), "2", "{text}");
+    assert_eq!(value("PERFORM_OK"), "5", "{text}");
 }

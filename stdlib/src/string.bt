@@ -301,7 +301,7 @@ sealed typed Binary subclass: String
   /// "hello world" includesSubstring: "world"  // => true
   /// "hello" includesSubstring: "xyz"          // => false
   /// ```
-  includesSubstring: substring :: String -> Boolean => @primitive "includes:"
+  includesSubstring: substring :: Binary -> Boolean => @primitive "includes:"
 
   /// Test if the receiver starts with the given prefix.
   ///
@@ -317,7 +317,7 @@ sealed typed Binary subclass: String
   /// "hello" startsWith: "hel"   // => true
   /// "hello" startsWith: "xyz"   // => false
   /// ```
-  startsWith: prefix :: String -> Boolean => @primitive
+  startsWith: prefix :: Binary -> Boolean => @primitive
 
   /// Test if the receiver ends with the given suffix.
   ///
@@ -326,7 +326,7 @@ sealed typed Binary subclass: String
   /// "hello" endsWith: "llo"     // => true
   /// "hello" endsWith: "xyz"     // => false
   /// ```
-  endsWith: suffix :: String -> Boolean => @primitive
+  endsWith: suffix :: Binary -> Boolean => @primitive
 
   /// Return the 1-based index of the first occurrence of a substring, or `nil` if not found.
   ///
@@ -335,7 +335,7 @@ sealed typed Binary subclass: String
   /// "hello" indexOf: "ell"      // => 2
   /// "hello" indexOf: "xyz"      // => nil
   /// ```
-  indexOf: substring :: String -> Integer | Nil => @primitive
+  indexOf: substring :: Binary -> Integer | Nil => @primitive
 
   // === Splitting and repeating ===
 
@@ -345,7 +345,7 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// "a,b,c" split: ","          // => #("a", "b", "c")
   /// ```
-  split: separator :: String -> List(String) => @primitive
+  split: separator :: Binary -> List(String) => @primitive
 
   /// Split the string by a pattern.
   ///
@@ -353,7 +353,7 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// "a::b::c" splitOn: "::"     // => #("a", "b", "c")
   /// ```
-  splitOn: pattern :: String -> List(String) => @primitive
+  splitOn: pattern :: Binary -> List(String) => @primitive
 
   /// Repeat the string `n` times.
   ///
@@ -541,7 +541,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "hello" asAtom              // => hello
+  /// "hello" asAtom              // => #hello
   /// ```
   asAtom -> Symbol => @primitive
 
@@ -660,7 +660,7 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// "Hello" matchesRegex: "[a-z]+" options: #(#caseless)  // => true
   /// ```
-  matchesRegex: pattern :: String options: opts :: List(RegexOption) -> Boolean =>
+  matchesRegex: pattern :: Binary options: opts :: List(RegexOption) -> Boolean =>
     @primitive
 
   /// Find the first regex match, returning matched String or nil.

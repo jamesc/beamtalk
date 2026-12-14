@@ -25,4 +25,4 @@ Workspace respondsTo: #sync
 // The try/catch verifies the method dispatches correctly and returns
 // a structured error.
 [Workspace sync] on: Error do: [:e | e kind]
-// => file_not_found
+// => #file_not_found

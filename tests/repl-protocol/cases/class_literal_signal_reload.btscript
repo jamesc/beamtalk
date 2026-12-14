@@ -16,10 +16,10 @@ Object subclass: CsrCaller
 // => "CsrCaller"
 
 CsrCaller run
-// => CsrErr
+// => #CsrErr
 
 CsrCaller run
-// => CsrErr
+// => #CsrErr
 
 // ===========================================================================
 // A RELOAD THAT OVERRIDES `class signal:` IS SEEN BY THE WARMED CALL SITE
@@ -30,7 +30,7 @@ Error subclass: CsrErr
 // => "CsrErr"
 
 CsrCaller run
-// => overridden
+// => #overridden
 
 // ===========================================================================
 // A RELOAD THAT DROPS THE OVERRIDE RAISES AGAIN, AS THE RECEIVING CLASS
@@ -40,7 +40,7 @@ Error subclass: CsrErr
 // => "CsrErr"
 
 CsrCaller run
-// => CsrErr
+// => #CsrErr
 
 [CsrErr signal: "direct"] on: CsrErr do: [:e | e message]
 // => "direct"

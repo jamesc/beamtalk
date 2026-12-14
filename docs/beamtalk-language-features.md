@@ -809,7 +809,7 @@ p withX: 5 |> withY: 10            // => Point(5, 10)  // same as (p withX: 5) w
   |> inject: 0 into: [:sum :x | sum + x]   // => 60
 
 // Mixed unary and keyword stages
-#{#b => 2, #a => 1} |> keys sort |> at: 1   // => a
+#{#b => 2, #a => 1} |> keys sort |> at: 1   // => #a
 ```
 
 A deep chain of functional updates no longer needs nested parentheses:
@@ -1861,22 +1861,22 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 ```beamtalk
 (Erlang string to_integer: "abc") ifError: [:e | e reason]
-// => no_integer
+// => #no_integer
 [Erlang erlang error: #econnreset] on: Exception do: [:e | e reason]
-// => econnreset
+// => #econnreset
 [#(1, "x") sum] on: TypeError do: [:e | e reason]
-// => badarith  // classified as type_error, original term still available
+// => #badarith  // classified as type_error, original term still available
 [Error signal: "boom"] on: Error do: [:e | e reason]
 // => nil
 (File readAll: "missing.txt") error reason
-// => enoent  // classified as file_not_found, posix term still available
+// => #enoent  // classified as file_not_found, posix term still available
 ```
 
 **Carrying a reason: `signal:reason:` (BT-4159).** Beamtalk exceptions have no instance fields, so to attach machine-readable data when signalling, use the class-side `signal: message reason: term`. The term can be any value; `reason` answers it in `on:do:` (type `Object | Nil`, so narrow with `isKindOf:` or match), it survives propagation across processes, and uncaught reports print it as a `Reason:` line. There is no separate `error:reason:`; `Error signal: msg reason: term` is the equivalent.
 
 ```beamtalk
 [Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]
-// => econnreset
+// => #econnreset
 ```
 
 **Structured details (`Exception>>details`, BT-4174).** Natives that know more than the message says record it as structured details: `details` answers a `Dictionary` keyed by Symbol (empty when nothing was recorded), so read the value with `at:` instead of parsing the English `message`. For example, `Binary asString` on invalid UTF-8 answers `Result error:` holding a `parse_error` whose `#offset` is the byte offset of the first invalid sequence. A nested Beamtalk error stored in the details answers as an Exception and an absent (Erlang `undefined`) value as `nil`. Other values are the recorded terms as-is, without the FFI boundary coercions `reason` gets. Natives record text details (a File error's `#path`, `rename:to:`'s `#from`/`#to`) as `String`s, so `(File readAll: "missing.txt") error details at: #path` equals `"missing.txt"` (BT-4229).
@@ -3175,7 +3175,7 @@ DateTime usesProtocol: #Comparable             // => true
 DateTime usesProtocol: #Printable              // => false
 Protocol providedMethods: #Comparable          // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
 Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
-(DateTime >> #between:and:) origin             // => Comparable
+(DateTime >> #between:and:) origin             // => #Comparable
 (DateTime >> #<) origin                        // => nil  // class's own method
 ```
 
@@ -5854,9 +5854,9 @@ A guard cannot send a message, and a guard that cannot be evaluated is false: th
 The type checker warns "this guard never matches" (BT-5362) when an operand's static type can never be a number, `String` or `Symbol` (for example a `Duration` or a `Boolean`), or when the two operands are of different orderable kinds (`Integer < String`). `Dynamic` and wider types such as `Object` stay silent.
 
 ```beamtalk
-nil match: [n when: [n > 5] -> #big; _ -> #other]        // => other
-{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => desc
-{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => other
+nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
+{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
+{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => #other
 ```
 
 ### Destructuring in Match Arms
@@ -5888,7 +5888,7 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 
 ```beamtalk
 [{#ok, _v} := {#error, 42}] on: Error do: [:e | e kind]
-// => pattern_mismatch
+// => #pattern_mismatch
 ```
 
 ### Optional Map Keys (ADR 0155)
@@ -6464,7 +6464,7 @@ and executed; only its argument had nothing to act on):
 
 ```beamtalk
 [Counter removeSelector: #bogus] on: Error do: [:e | e kind]
-// => selector_not_found
+// => #selector_not_found
 
 Counter removeSelector: #bogus ifAbsent: ["not found"]
 // => "not found"
@@ -6494,7 +6494,7 @@ available …") and removes nothing, like `compile:source:` on a stdlib class
 
 ```beamtalk
 [Integer removeSelector: #printString] on: Error do: [:e | e kind]
-// => runtime_error
+// => #runtime_error
 Integer includesSelector: #printString   // => true
 ```
 
@@ -7363,10 +7363,18 @@ parameters like `List(Counter)`), superclass declarations, and same-file `>>`
 declarations (via the union of `referencesTo:` and the class's direct
 subclasses). A class live-patched via `>>` since its last full compile is a
 real, accepted residual-risk gap here (`referencesTo:`'s reference-indexing
-channel is unconditionally empty for live patches), and a plain
-string/comment occurrence of a class's name is never rewritten — the same
-category of accepted risk `removeSelector:`'s dangling senders already carry,
-just concretely named.
+channel is unconditionally empty for live patches), the same category of
+accepted risk `removeSelector:`'s dangling senders already carry, just
+concretely named.
+
+The reference positions come from the compiler's syntax tree, not from a text
+match, so the class's name inside a string literal, a `//` or `///` comment, or
+a `#Counter` symbol is left as written. A symbol is data, and it may name
+anything, so a class rename never rewrites it; the language server's rename
+behaves the same way. `renameSelector:to:` likewise rewrites only the sends the
+compiler finds, never a selector named in a string, comment or symbol. Both
+runtime renames and the language server's rename run the cases in
+`runtime/apps/beamtalk_runtime/test/fixtures/rename_references_conformance.json`.
 
 **`renameSelector:to:` auto-rewrites only structurally-safe `self`/`super`
 sends — not every textual sender `sendersOf:` finds.** `sendersOf: #sel`
@@ -8032,7 +8040,6 @@ Telemetry span: #(#myapp, #query) metadata: #{#table => #users} do: [3 + 4]
 
 ### Attaching handlers
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 seen := Ets new: #seen type: #set
 (Telemetry attach: #auditMisses to: #(#myapp, #cache, #miss) do: [:event :measurements :metadata |
@@ -8043,8 +8050,6 @@ Telemetry execute: #(#myapp, #cache, #miss) measurements: #{#count => 1} metadat
 Telemetry detach: #auditMisses
 // => nil
 ```
-
-At the REPL, run the whole block as one input (or put it in a method): the table `seen` is owned by the short-lived process that evaluated it, so it is deleted when that input finishes.
 
 - `attach:to:do:` answers `Result ok: nil`, or `Result error:` with kind `#handler_exists` when the id is already attached. `attach:toAll:do:` takes a List of event names. Handler ids are Symbols or Strings. `detach:` is idempotent.
 - The handler runs **synchronously in the emitting process**, so keep it short (hand work to an actor if it is slow).
@@ -9186,12 +9191,12 @@ the class — byte-level on Binary, grapheme-aware on String:
 
 ```beamtalk
 bytes := Binary fromBytes: #(255, 254, 253)
-bytes class name    // => Binary
+bytes class name    // => #Binary
 bytes size          // => 3  // bytes, not graphemes
 bytes printString   // => "<<FF FE FD>>"  // hex — never raw invalid UTF-8
 
 text := Binary fromBytes: #(104, 105)
-text class name     // => Binary  // construction type — never sniffed
+text class name     // => #Binary  // construction type — never sniffed
 text size           // => 2
 text at: 1          // => 104  // byte Integer, not "h"
 ```
@@ -9961,7 +9966,6 @@ The structural intrinsics in use: `blockValue`, `blockValue1`–`blockValue3`, `
 
 #### Creating a Table
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Create a named public table
 cache := Ets new: #myCache type: #set
@@ -9980,7 +9984,7 @@ secrets := Ets private: #set      // only this process may use it
 board := Ets protected: #set      // others may read, only this process writes
 ```
 
-A named table's name is global to the node, so a second instance of the same actor cannot create the same name again (`already_exists`). Unnamed tables avoid that: create one per actor in `initialize` and keep it in a field typed `:: Ets`. They have no name, so `Ets named:` cannot find them. Using one from a process its protection forbids, or calling `delete` from any process but the owner, raises `access_denied`, not a raw `badarg`. Each REPL input runs in a short-lived process, so any table created at the REPL, named or not, is deleted when that input finishes; create it in the actor that uses it. Printing or inspecting an `Ets` never shows its entries.
+A named table's name is global to the node, so a second instance of the same actor cannot create the same name again (`already_exists`). Unnamed tables avoid that: create one per actor in `initialize` and keep it in a field typed `:: Ets`. They have no name, so `Ets named:` cannot find them. Using one from a process its protection forbids, or calling `delete` from any process but the owner, raises `access_denied`, not a raw `badarg`. At the REPL, a named table (`new:type:`, `newOrExisting:type:`) belongs to the session, so it stays usable across inputs and is deleted when the session ends (see [Table Lifecycle](#table-lifecycle)); an unnamed table (`private:`, `protected:`) belongs to the short-lived process that evaluated the input and is deleted when that input finishes, so create it in the actor that uses it. Printing or inspecting an `Ets` never shows its entries.
 
 ```beamtalk
 Actor subclass: SessionStore
@@ -9996,71 +10000,67 @@ Actor subclass: SessionStore
 
 #### Reading and Writing
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
-cache at: "key" put: 42         // insert or update
+cache at: "key" put: 42         // => _  // insert or update
 cache at: "key"                 // => 42
-cache at: "missing"             // => nil (not an error)
-cache at: "missing" ifAbsent: [0]  // => 0 (evaluate block when absent)
-cache at: "key" ifPresent: [:v | v + 1]  // => 43 (evaluate block if present; nil if absent)
-cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420 (one lookup; a stored nil is present)
+cache at: "missing"             // => nil  // not an error
+cache at: "missing" ifAbsent: [0]  // => 0  // evaluate block when absent
+cache at: "key" ifPresent: [:v | v + 1]  // => 43  // evaluate block if present; nil if absent
+cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420  // one lookup; a stored nil is present
 cache includesKey: "key"        // => true
 cache includesKey: "other"      // => false
-cache includes: 42              // => true (scan values)
+cache includes: 42              // => true  // scan values
 ```
 
 #### Iteration and Snapshots
 
 `Ets` conforms to `Enumerable(V)`, so collection messages work over a point-in-time snapshot of values:
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
-cache do: [:v | Transcript show: v]
-cache select: [:v | v > 10]     // => List of matching values
-cache collect: [:v | v * 2]     // => List of transformed values
+cache do: [:v | Transcript show: v printString]  // => _
+(cache select: [:v | v > 10]) size  // => 1
+(cache collect: [:v | v * 2]) first  // => 84
 
 // Key/value iteration (doWithKey: is an alias of keysAndValuesDo:)
-cache keysAndValuesDo: [:k :v | Transcript show: k printString ++ " => " ++ v printString]
-cache doWithKey: [:k :v | Transcript show: k]
+cache keysAndValuesDo: [:k :v | Transcript show: k printString ++ " => " ++ v printString]  // => _
+cache doWithKey: [:k :v | Transcript show: k]  // => _
 
 // Snapshot to Dictionary
-d := cache asDictionary          // => Dictionary(K, V)
+d := cache asDictionary          // => #{"key" => 42}
 
 // Snapshot values to List
-vs := cache values               // => List(V)
+vs := cache values               // => _
+vs first                         // => 42
 ```
 
 #### Atomic Operations
 
 For `#set` and `#orderedSet` tables only (raises `unsupported_table_type` on bag tables):
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
-cache at: "hits" increment: 1   // atomic add via ets:update_counter; missing key starts at 0
-cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (CAS loop)
+cache at: "hits" increment: 1   // => _  // atomic add via ets:update_counter; missing key starts at 0
+cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // => _  // atomic read-modify-write (CAS loop)
 ```
 
 `at:update:` runs an optimistic compare-and-swap loop: the block receives the current value (`nil` if missing) and must be side-effect-free, since it may run more than once under contention.
 
 #### Other Operations
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
-cache size                      // => number of entries
-cache isEmpty                   // => true if no entries
-cache isNotEmpty                // => true if at least one entry
-cache keys                      // => List of all keys (order unspecified for #set)
-cache removeKey: "key"          // delete entry; no-op if key is absent
-cache removeKey: "key" ifAbsent: [nil]  // atomically remove and answer the value (ets:take)
-cache removeAll                 // remove all entries, keep the table
-cache delete                    // destroy the table; frees all memory
+cache size                      // => 2  // number of entries
+cache isEmpty                   // => false
+cache isNotEmpty                // => true
+cache keys size                 // => 2  // List of all keys (order unspecified for #set)
+cache removeKey: "key"          // => _  // delete entry; no-op if key is absent
+cache removeKey: "key" ifAbsent: [nil]  // => nil  // atomically remove and answer the value (ets:take)
+cache removeAll                 // => _  // remove all entries, keep the table
+cache delete                    // => _  // destroy the table; frees all memory
 ```
 
 #### Cross-Actor Sharing
 
 Tables made with `new:type:` are process-owned but publicly readable and writable. Create a named table in one actor, then retrieve it from another:
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 // Actor A — create the table
 cache := Ets new: #requestCache type: #set
@@ -10074,6 +10074,8 @@ cache at: "token"               // => "abc123"
 #### Table Lifecycle
 
 The owning process (the one that called `Ets new:type:`, `private:` or `protected:`) holds the table. When that process terminates, the table is automatically deleted by the OTP runtime. Only the owning actor should call `delete` on the table — other actors should request deletion by messaging the owner. A named table is public, so ETS does not stop another process deleting it; a `private:`/`protected:` table raises `access_denied` on a `delete` from any process but the owner. A `delete` of a table that is already gone raises `stale_table`, for named and unnamed tables alike. Call `delete` explicitly in the owner to release memory before the process exits.
+
+At the REPL and through MCP `evaluate`, every input runs in a short-lived worker process, so it would be the owner of a table it creates. A named table is instead inherited by the session when the worker exits (an ETS `heir`, BT-6225): `t := Ets new: #cache type: #set` in one input and `t at: "a" put: 1` in the next work, and the table is deleted when the session ends. A `private:`/`protected:` table is not handed on: its protection ties it to the evaluating process.
 
 ---
 
