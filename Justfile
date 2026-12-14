@@ -241,6 +241,7 @@ ci-group-lang:
     just --no-deps run-test-examples
     just --no-deps run-build-examples
     just --no-deps run-test-learn
+    just --no-deps run-test-stdlib-docs
     just --no-deps verify-threaded-ir
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
@@ -305,6 +306,7 @@ ci-changed:
     just test-examples
     just build-examples
     just test-learn
+    just test-stdlib-docs
 
     merge_base="$(git merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -n "$merge_base" ]]; then
@@ -2370,6 +2372,15 @@ test-learn: build-stdlib build-bins run-test-learn
 # Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.
 run-test-learn:
     @{{py}} -I scripts/ci/just_recipes.py run-lang learn
+
+# Run the stdlib `///` doc-comment examples (BT-6176): every ```beamtalk block with a `// =>` in stdlib/src
+# runs in a session of its own, with the fixtures of stdlib/doc-fixtures loaded. A block is excluded only by
+# `/// <!-- btskip: reason -->` before its fence; the not-run count is a ratchet in scripts/ci/stdlib-doc-skip-budget.txt
+test-stdlib-docs: build-stdlib build-bins run-test-stdlib-docs
+
+# Run-only form of `test-stdlib-docs`: the plain `beamtalk` from `bins`, no cargo.
+run-test-stdlib-docs:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib-docs
 
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every

@@ -67,7 +67,7 @@ sealed typed Value subclass: Regex native: beamtalk_regex
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Regex from: "[0-9]+") source              // => "[0-9]+"
+  /// (Regex from: "[0-9]+") unwrap source       // => "[0-9]+"
   /// ```
   source -> String => self delegate
 
@@ -77,6 +77,6 @@ sealed typed Value subclass: Regex native: beamtalk_regex
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Regex from: "[0-9]+") printString         // => "Regex([0-9]+)"
+  /// (Regex from: "[0-9]+") unwrap printString  // => "Regex([0-9]+)"
   /// ```
   printString -> String => self delegate

@@ -13,6 +13,7 @@
 /// of internal state, reached via FFI.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `announcer` is a placeholder receiver, not bound in the example -->
 /// ```beamtalk
 /// sub := announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
 /// sub isActive     // => true
@@ -25,6 +26,7 @@ sealed typed Object subclass: Subscription
   /// Idempotent — unsubscribing an already-removed subscription is a no-op.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `sub` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// sub unsubscribe   // => nil
   /// ```
@@ -34,6 +36,7 @@ sealed typed Object subclass: Subscription
   /// Returns `false` after `unsubscribe` or after the subscriber process died.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `sub` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// sub isActive   // => true
   /// sub unsubscribe

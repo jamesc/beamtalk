@@ -48,7 +48,7 @@ sealed typed Binary subclass: String
   /// ## Examples
   /// ```beamtalk
   /// String fromCodePoints: #(72, 105)   // => "Hi"
-  /// String fromCodePoints: #(123, 125)  // => "\{\}"
+  /// String fromCodePoints: #(123, 125)  // => "\{}"
   /// ```
   class fromCodePoints: list :: List -> String => @primitive
 
@@ -541,7 +541,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "hello" asAtom              // => #hello
+  /// "hello" asAtom              // => hello
   /// ```
   asAtom -> Symbol => @primitive
 

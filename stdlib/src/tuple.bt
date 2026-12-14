@@ -71,6 +71,7 @@ sealed typed Collection subclass: Tuple
   /// Number of elements in the tuple.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result size   // => 2 (e.g., an {ok, Value} tuple)
   /// ```
@@ -79,6 +80,7 @@ sealed typed Collection subclass: Tuple
   /// Return the element at the given 1-based index.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result at: 2   // => the value from an {ok, Value} tuple
   /// ```
@@ -89,6 +91,7 @@ sealed typed Collection subclass: Tuple
   /// Test if the tuple represents an `{'ok', _}` result.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result isOk       // => true when result is {ok, _}
   /// ```
@@ -97,6 +100,7 @@ sealed typed Collection subclass: Tuple
   /// Test if the tuple represents an `{'error', _}` result.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result isError   // => true when result is {error, _}
   /// ```
@@ -105,6 +109,7 @@ sealed typed Collection subclass: Tuple
   /// Extract the value from an `{'ok', Value}` tuple, or raise on `{'error', Reason}`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result unwrap     // => 42 when result is {ok, 42}
   /// ```
@@ -118,6 +123,7 @@ sealed typed Collection subclass: Tuple
   /// Extract the value from an `{'ok', Value}` tuple, or return `default` on error.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result unwrapOr: 0   // => 0 when result is {error, _}
   /// ```
@@ -130,6 +136,7 @@ sealed typed Collection subclass: Tuple
   /// Extract the value from an `{'ok', Value}` tuple, or evaluate `block` on error.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result unwrapOrElse: [0]   // => 0 when result is {error, _}
   /// ```
@@ -144,6 +151,7 @@ sealed typed Collection subclass: Tuple
   /// Convert the tuple to its string representation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result asString   // => "{#ok, 42}"
   /// ```
@@ -152,6 +160,7 @@ sealed typed Collection subclass: Tuple
   /// Return the human-readable representation of the tuple.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result printString   // => "{#ok, 42}"
   /// ```
@@ -170,6 +179,7 @@ sealed typed Collection subclass: Tuple
   /// Return a random element from the tuple.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result atRandom            // => random element from result tuple
   /// ```

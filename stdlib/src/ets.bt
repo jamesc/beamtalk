@@ -52,6 +52,7 @@ type EtsTableType = #set | #orderedSet | #bag | #duplicateBag
 /// | `#duplicateBag` | Multiple identical entries per key allowed   |
 ///
 /// ## Examples
+/// <!-- btskip: the table is owned by the evaluating process, which ends with each REPL evaluation -->
 /// ```beamtalk
 /// cache := Ets new: #myCache type: #set
 /// cache at: "key" put: 42
@@ -163,6 +164,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Returns `true` if a table with the given name exists, `false` otherwise.
   ///
   /// ## Examples
+  /// <!-- btskip: the table is owned by the evaluating process, which ends with each REPL evaluation -->
   /// ```beamtalk
   /// Ets exists: #myCache    // => false
   /// Ets new: #myCache type: #set
@@ -193,6 +195,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// value per key; bag tables are best suited for single-value-per-key use.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache at: "key"        // => value or nil
   /// ```
@@ -222,6 +225,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// returns the first stored value (same as `at:`); the block is not called.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache at: "missing" ifAbsent: [0]    // => 0
   /// cache at: "key"     ifAbsent: [0]    // => stored value
@@ -239,6 +243,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// receives the first stored value (same as `at:`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache at: "n" put: 2
   /// cache at: "n" ifPresent: [:v | v * 10]    // => 20
@@ -259,6 +264,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// at:ifPresent:ifAbsent:`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache at: "n" put: 2
   /// cache at: "n" ifPresent: [:v | v * 10] ifAbsent: [0]    // => 20
@@ -280,6 +286,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// non-Integer stored value raises `type_error`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counters` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counters at: "hits" increment: 1    // => 1
   /// counters at: "hits" increment: 5    // => 6
@@ -316,6 +323,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Return `true` if the table contains an entry for `key`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache includesKey: "key"    // => true or false
   /// ```
@@ -338,6 +346,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// first stored value is answered.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache at: "token" put: 7
   /// cache removeKey: "token" ifAbsent: [nil]    // => 7
@@ -352,6 +361,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// For `#bag` and `#duplicateBag` tables, each key appears only once.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache keys    // => #("key1", "key2")
   /// ```
@@ -363,6 +373,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// `#orderedSet`. Bag tables yield one value per stored entry.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache values    // => #(1, 2)
   /// ```
@@ -399,6 +410,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// the last one read, whereas `at:` answers the first.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache asDictionary    // => #{"a" => 1}
   /// ```
@@ -407,6 +419,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Return `true` if the table has no entries.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache isEmpty    // => true
   /// ```
@@ -415,6 +428,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Return `true` if the table has at least one entry.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache isNotEmpty    // => false
   /// ```
@@ -424,6 +438,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// values.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache includes: 42    // => true or false
   /// ```
@@ -440,6 +455,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Return the number of entries in the table.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cache` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// cache size    // => 3
   /// ```
