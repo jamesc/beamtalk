@@ -475,10 +475,9 @@ bind_refuses_project_class_name(#{tmp := Tmp, unique := U}) ->
     ].
 
 %% A dependency class is loaded from a source file outside the project tree.
-bind_refuses_dependency_class_name(#{unique := U}) ->
-    DepDir = filename:join(
-        beamtalk_file:'tempDirectory'(), "wi_bind_dep_" ++ U
-    ),
+bind_refuses_dependency_class_name(#{tmp := Tmp, unique := U}) ->
+    %% A sibling of the project tree, so the class is not classified in-project.
+    DepDir = filename:join(filename:dirname(Tmp), "wi_bind_dep_" ++ U),
     ok = filelib:ensure_path(DepDir),
     ClassName = list_to_binary("WiBindDep" ++ U),
     {_ClassObj, _Path} = define_project_class(DepDir, ClassName),
