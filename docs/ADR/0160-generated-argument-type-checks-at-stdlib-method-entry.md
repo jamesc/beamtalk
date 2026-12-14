@@ -1,7 +1,7 @@
 # ADR 0160: Generated Argument Type Checks at Stdlib Method Entry
 
 ## Status
-Proposed (2026-12-14)
+Accepted (2026-12-14)
 
 ## Context
 
@@ -397,6 +397,7 @@ No source migration for users. Behavioural changes, each stated in the migrating
 
 * **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7), to be added to ADR 0025 when phase 1 lands. Proposed text: *"Amendment (ADR 0160): declared parameter types of stdlib methods are enforced where the method is entered, in the callee or at a call site that bypasses it; a miss raises `type_error` instead of falling back to a dynamic send, and this is a carve-out from amendment §1. Structural typing (principle 4) does not extend to `Block`-typed stdlib parameters: only a real block is accepted. Annotations on user classes remain warnings."*
 * **ADR 0116 (Number-on-the-left arithmetic coercion).** Cited: `Number` parameters with reflected hooks stay unguarded; about 28 `*FromNumber:` DNU rows are designed behaviour.
+* **Follow-up (not part of this ADR).** A follow-up issue adds `Symbol>>asBlock` and `Object>>asBlock` as the explicit way to pass a non-block callable to a `Block`-typed parameter. The full `value`-protocol option stays open as a later, non-breaking ADR.
 * **ADR 0133 (supersedes ADR 0132, callee-side threaded entry points).** Cited: the list-op lowering of non-literal callables (`non_literal_callable_doc`) cites it (see its doc comment); bears on the `Block` question and on the call-site emitters (2a).
 * **ADR 0066 (open-class extension methods).** Cited: extensions compile unguarded (decision 8).
 * **ADR 0007 (Compilable Stdlib with Primitive Injection).** Cited: stdlib methods are `@primitive` bodies. No amendment.
