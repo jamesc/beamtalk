@@ -106,9 +106,7 @@ impl CoreErlangGenerator {
             receiver.span(),
         );
 
-        Ok(Lowered::Value(docvec![
-            form::let_prefix(leaf::var(block_var.clone()), receiver_code),
-            form::let_prefix(leaf::var(cleanup_var.clone()), cleanup_code),
+        let protected = docvec![
             // Not `form::try_of_catch`: `of R` is the bare spelling (not
             // `of <R>`), and the `catch` clause arrives as a finished document.
             "try ",
@@ -116,7 +114,11 @@ impl CoreErlangGenerator {
                 leaf::var(try_result_var.clone()),
                 // BT-4366: each apply is nested in the `try`, so it carries the
                 // `ensure:` send's line itself.
-                self.annotate_current_send_call(docvec!["apply ", leaf::var(block_var), " ()"]),
+                self.annotate_current_send_call(docvec![
+                    "apply ",
+                    leaf::var(block_var.clone()),
+                    " ()"
+                ]),
                 leaf::var(try_result_var),
                 Layout::Flat,
             ),
@@ -131,6 +133,25 @@ impl CoreErlangGenerator {
             leaf::var(result_var),
             " ",
             catch,
+        ];
+        // ADR 0160 §2a: the cleanup block is checked, once bound, before the
+        // protected block runs (a callee guard would run at entry too). The
+        // receiver is the block being protected, so the check keys on `Block`.
+        let protected = if Self::extract_block_literal(cleanup).is_none() {
+            self.with_call_site_arg_checks(
+                "Block",
+                "ensure:",
+                None,
+                &[(0, &cleanup_var)],
+                protected,
+            )
+        } else {
+            protected
+        };
+        Ok(Lowered::Value(docvec![
+            form::let_prefix(leaf::var(block_var), receiver_code),
+            form::let_prefix(leaf::var(cleanup_var.clone()), cleanup_code),
+            protected,
         ]))
     }
 

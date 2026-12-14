@@ -31,7 +31,6 @@ mod type_tests;
 pub(super) use match_lowering::MatchThreading;
 pub(in crate::core_erlang) use type_tests::guard_boolean_test;
 // ADR 0160 phase 1a: read by the callee prologue and call-site emitters (BT-6207, BT-6208).
-#[cfg(test)]
 pub(in crate::core_erlang) use type_tests::argument_guard_test;
 
 use beamtalk_cerl_doc::Document;

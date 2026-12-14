@@ -380,12 +380,35 @@ impl CoreErlangGenerator {
             let fun_var = self.fresh_temp_var("Fun");
             let recv_code = self.expression_doc(receiver)?;
             let args_code = self.expression_doc(args_expr)?;
-            let doc = let_in(
-                leaf::var(fun_var.clone()),
-                recv_code,
-                form::call("erlang", "apply", [leaf::var(fun_var), args_code]),
-                Layout::Flat,
-            );
+            // ADR 0160 §2a: a literal block receiver is a `Block`; its
+            // argument list is checked once bound.
+            let doc = if self.call_site_checks_active("Block", "valueWithArguments:", &[0]) {
+                let args_var = self.fresh_temp_var("Args");
+                let apply = self.with_call_site_arg_checks(
+                    "Block",
+                    "valueWithArguments:",
+                    None,
+                    &[(0, &args_var)],
+                    form::call(
+                        "erlang",
+                        "apply",
+                        [leaf::var(fun_var.clone()), leaf::var(args_var.clone())],
+                    ),
+                );
+                let_in(
+                    leaf::var(fun_var),
+                    recv_code,
+                    let_in(leaf::var(args_var), args_code, apply, Layout::Flat),
+                    Layout::Flat,
+                )
+            } else {
+                let_in(
+                    leaf::var(fun_var.clone()),
+                    recv_code,
+                    form::call("erlang", "apply", [leaf::var(fun_var), args_code]),
+                    Layout::Flat,
+                )
+            };
             return Ok(Some(doc.into()));
         }
         // The non-fun fallback is a dynamic site (BT-4596).
@@ -1254,6 +1277,14 @@ impl CoreErlangGenerator {
                 [leaf::var(recv_var.clone()), leaf::var(args_var.clone())],
             ),
             at,
+        );
+        // ADR 0160 §2a: the `is_function`-true arm proves `Block`.
+        let apply_doc = self.with_call_site_arg_checks(
+            "Block",
+            "valueWithArguments:",
+            None,
+            &[(0, &args_var)],
+            apply_doc,
         );
         let send_doc = self.annotate_call_node_with_line(
             runtime_send_doc(

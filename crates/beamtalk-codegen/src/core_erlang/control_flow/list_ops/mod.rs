@@ -249,11 +249,10 @@ impl CoreErlangGenerator {
             self.non_literal_callable_doc(body, list_op_selector(operation), 1)?
         };
 
-        Ok(
-            self.generate_simple_list_op_footer(
-                list_var, recv_code, body_var, body_code, operation,
-            ),
-        )
+        let checked = Self::extract_block_literal(body).is_none();
+        Ok(self.generate_simple_list_op_footer(
+            list_var, recv_code, body_var, body_code, operation, checked,
+        ))
     }
 
     /// The callable argument of a list op that calls it with `arity`
@@ -426,6 +425,24 @@ impl CoreErlangGenerator {
         ])
     }
 
+    /// ADR 0160 §2a: wraps the `is_list`-true arm of a list-op footer in the
+    /// argument check of its one callable parameter (the first). `checked` is
+    /// `false` for a literal block, which is statically a `Block`. The arm
+    /// proves the receiver is a `List`, so the check keys on `List`.
+    pub(in crate::core_erlang) fn list_arm_arg_checks(
+        &self,
+        selector: &str,
+        callable_var: &str,
+        checked: bool,
+        arm: Document<'static>,
+    ) -> Document<'static> {
+        if checked {
+            self.with_call_site_arg_checks("List", selector, None, &[(0, callable_var)], arm)
+        } else {
+            arm
+        }
+    }
+
     /// Common footer shared by the literal-block and `ValueType`
     /// non-literal-callable paths: guards the receiver with `is_list`,
     /// dispatching to `lists:{operation}` when it is, or falling back to an
@@ -438,6 +455,7 @@ impl CoreErlangGenerator {
         body_var: String,
         body_code: Document<'static>,
         operation: &str,
+        checked: bool,
     ) -> Document<'static> {
         let selector = list_op_selector(operation);
 
@@ -458,6 +476,9 @@ impl CoreErlangGenerator {
         } else {
             list_call
         };
+        // ADR 0160 §2a: the `is_list`-true arm proves `List`; a non-literal
+        // callable is checked here, never in `non_literal_callable_doc`.
+        let list_call = self.list_arm_arg_checks(selector, &body_var, checked, list_call);
 
         docvec![
             "let ",

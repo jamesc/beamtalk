@@ -1,0 +1,7 @@
+# Classes whose parameters get a generated argument check (ADR 0160, decision 8).
+#
+# One class name per line. Blank lines and lines starting with `#` are
+# ignored. A class PR adds its class here; nothing is listed yet, so no
+# generated check is emitted and the generated Core Erlang is unchanged.
+#
+# Read in one place: `is_guarded_class` in `call_site_arg_checks.rs`.
