@@ -46,12 +46,13 @@ teardown(#{monitor := Monitor}) ->
     end.
 
 module_source() ->
-    "-module(" ++ atom_to_list(?MOD) ++ ").\n"
-    "-export(['__beamtalk_meta'/0, class_testSuccess/1]).\n"
-    "'__beamtalk_meta'() ->\n"
-    "    #{module_abi => 5,\n"
-    "      class_method_info => #{testSuccess => #{arity => 0, return_type => none}}}.\n"
-    "class_testSuccess(_ClassSelf) -> recovered.\n".
+    "-module(" ++ atom_to_list(?MOD) ++
+        ").\n"
+        "-export(['__beamtalk_meta'/0, class_testSuccess/1]).\n"
+        "'__beamtalk_meta'() ->\n"
+        "    #{module_abi => 5,\n"
+        "      class_method_info => #{testSuccess => #{arity => 0, return_type => none}}}.\n"
+        "class_testSuccess(_ClassSelf) -> recovered.\n".
 
 class_info() ->
     #{module => ?MOD, superclass => 'Object', instance_methods => #{}, class_methods => #{}}.
@@ -209,44 +210,47 @@ restart_limit_test_() ->
             _ = crashed_class(Name),
             mock_init_always_crashes(),
             ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
-            ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertMatch(
+                {error, {restart_limit, _, _, _}}, beamtalk_class_registry:restart_class(Name)
+            ),
             %% sleep: the 50 ms limit window has to pass; there is no event to wait on
             timer:sleep(80),
             ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
             ?assertEqual(2, start_calls())
         end},
-        {"eager path: a class that crashes again each time stops at the limit", {timeout, 30, fun() ->
-            ok = application:set_env(
-                beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
-            ),
-            Name = ?NAME('EagerLoop'),
-            Capture = beamtalk_test_log:start_capture(error),
-            try
-                {ok, P0} = beamtalk_object_class:start(Name, class_info()),
-                ok = beamtalk_test_wait:monitored_by(P0, beamtalk_class_monitor),
-                %% Two crashes are restarted eagerly (the monitor's own budget is 3).
-                P1 = kill_and_await_restart(Name, P0),
-                P2 = kill_and_await_restart(Name, P1),
-                %% The third is refused by the shared limit, not the monitor's budget.
-                beamtalk_test_proc:kill_and_wait(P2),
-                Refused = fun
-                    (#{level := error, msg := {Fmt, Args}}) when is_list(Fmt) ->
-                        string:find(lists:flatten(io_lib:format(Fmt, Args)), "restart_limit") =/=
-                            nomatch;
-                    (_) ->
-                        false
-                end,
-                ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 10000)),
-                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
-                %% The lazy path shares the limit: it refuses too, with a clear error.
-                Msg = bt_error_message(fun() ->
-                    beamtalk_class_dispatch:class_send(P2, testSuccess, [])
-                end),
-                ?assertNotEqual(nomatch, string:find(Msg, "restart limit"))
-            after
-                beamtalk_test_log:stop_capture(Capture)
-            end
-        end}},
+        {"eager path: a class that crashes again each time stops at the limit",
+            {timeout, 30, fun() ->
+                ok = application:set_env(
+                    beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+                ),
+                Name = ?NAME('EagerLoop'),
+                Capture = beamtalk_test_log:start_capture(error),
+                try
+                    {ok, P0} = beamtalk_object_class:start(Name, class_info()),
+                    ok = beamtalk_test_wait:monitored_by(P0, beamtalk_class_monitor),
+                    %% Two crashes are restarted eagerly (the monitor's own budget is 3).
+                    P1 = kill_and_await_restart(Name, P0),
+                    P2 = kill_and_await_restart(Name, P1),
+                    %% The third is refused by the shared limit, not the monitor's budget.
+                    beamtalk_test_proc:kill_and_wait(P2),
+                    Refused = fun
+                        (#{level := error, msg := {Fmt, Args}}) when is_list(Fmt) ->
+                            string:find(lists:flatten(io_lib:format(Fmt, Args)), "restart_limit") =/=
+                                nomatch;
+                        (_) ->
+                            false
+                    end,
+                    ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 10000)),
+                    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                    %% The lazy path shares the limit: it refuses too, with a clear error.
+                    Msg = bt_error_message(fun() ->
+                        beamtalk_class_dispatch:class_send(P2, testSuccess, [])
+                    end),
+                    ?assertNotEqual(nomatch, string:find(Msg, "restart limit"))
+                after
+                    beamtalk_test_log:stop_capture(Capture)
+                end
+            end}},
         {"concurrent recoveries of one crash restart the class once", fun() ->
             Name = ?NAME('Race'),
             _ = crashed_class(Name),
