@@ -42,6 +42,18 @@
     "expected": "pair: a :: Gadget with: b :: Gadget -> Gadget =>\n    a"
   },
   {
+    "name": "a typed local binding is renamed",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make =>\n    w :: Widget := Widget new.\n    w",
+    "expected": "make =>\n    w :: Gadget := Gadget new.\n    w"
+  },
+  {
+    "name": "a typed block parameter is renamed",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "each: items =>\n    items do: [:w :: Widget | w greet]",
+    "expected": "each: items =>\n    items do: [:w :: Gadget | w greet]"
+  },
+  {
     "name": "a self send is renamed",
     "kind": "selector", "old": "bump", "new": "increase",
     "definition": "bump => 1",

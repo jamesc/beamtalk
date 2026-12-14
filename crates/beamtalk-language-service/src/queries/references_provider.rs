@@ -415,6 +415,21 @@ fn collect_class_refs(
         {
             results.push(Location::new(file_path.clone(), class.span));
         }
+        // `w :: Widget := ...` names a class in its binding's annotation.
+        WalkNode::Expr(Expression::Assignment {
+            type_annotation: Some(annotation),
+            ..
+        }) => collect_type_annotation_refs(annotation, class_name, file_path, results),
+        // So does a typed block parameter, `[:w :: Widget | ...]`.
+        WalkNode::Expr(Expression::Block(block)) => {
+            for annotation in block
+                .parameters
+                .iter()
+                .filter_map(|parameter| parameter.type_annotation.as_ref())
+            {
+                collect_type_annotation_refs(annotation, class_name, file_path, results);
+            }
+        }
         WalkNode::Expr(_) | WalkNode::Pattern(_) => {}
     });
     // A match arm's patterns are reported ahead of its scrutinee; restore

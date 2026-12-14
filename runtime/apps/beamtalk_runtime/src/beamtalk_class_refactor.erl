@@ -949,9 +949,11 @@ method_token_span(Source, OwnerBin, SelectorBin, ClassSide) ->
 
 %% Every reference to the class `ClassNameBin` in `MethodText`, as `{Start,
 %% End}` byte offsets relative to `MethodText`'s own start, taken from the
-%% compiler (`beamtalk_compiler:find_class_reference_spans/2`). A compiler that
-%% cannot answer refuses the rename: skipping the method would leave a
-%% reference to a class that no longer exists.
+%% compiler (`beamtalk_compiler:find_class_reference_spans/2`). A failure of
+%% this call refuses the rename, naming the reason, with nothing changed. It
+%% does not cover a compiler that is down before it: `method_token_span/4`
+%% (`resolve_method_span`) runs first and reads every failure as "not found",
+%% as it did before this call existed, so such a method is skipped.
 -spec class_reference_spans(binary(), binary()) -> [{non_neg_integer(), non_neg_integer()}].
 class_reference_spans(MethodText, ClassNameBin) ->
     Result =
